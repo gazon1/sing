@@ -46,7 +46,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
@@ -55,9 +54,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.mohamedrejeb.richeditor.annotation.ExperimentalRichTextApi
-import com.mohamedrejeb.richeditor.model.rememberRichTextState
-import com.mohamedrejeb.richeditor.ui.material3.RichText
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.linkpreview.LinkPreviewState
 import com.singularity.todo.core.links.InternalLinkSchemes
@@ -70,6 +66,7 @@ import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.components.sheet.rememberAppSheetState
 import com.singularity.todo.core.ui.detail.ConfirmationSheet
 import com.singularity.todo.core.ui.linkpreview.LinkPreview
+import com.singularity.todo.core.ui.rich.RichTextContent
 import com.singularity.todo.core.ui.text.SelectableTextGroup
 import com.singularity.todo.core.ui.text.rememberAppUriHandler
 import com.singularity.todo.feature.nav.NotesRoute
@@ -85,14 +82,50 @@ import com.singularity.todo.feature.notes.presentation.viewmodel.NotePreviewStat
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
-import kotlinx.coroutines.flow.debounce
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.action_cancel
+import singularity_todo.shared.generated.resources.action_cannot_be_undone
+import singularity_todo.shared.generated.resources.back
+import singularity_todo.shared.generated.resources.note_char_count
+import singularity_todo.shared.generated.resources.note_delete
+import singularity_todo.shared.generated.resources.note_delete_title
+import singularity_todo.shared.generated.resources.note_edit
+import singularity_todo.shared.generated.resources.note_not_found
+import singularity_todo.shared.generated.resources.note_title
+import singularity_todo.shared.generated.resources.note_word_count
 import singularity_todo.shared.generated.resources.untitled_note
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
+
+/**
+ * The sheet that asks whether a note is to be deleted.
+ *
+ * Every word of it comes from the bundle: the question, the confirmation and
+ * the warning that the action cannot be taken back. The warning is the same
+ * sentence every destructive confirmation in the app says, so it is one
+ * resource and not one per screen — a Russian reader sees the same words
+ * whether the note, the view or the profile is what is being deleted.
+ *
+ * @param onConfirm Called when the deletion is confirmed.
+ * @param onDismiss Called when the sheet is dismissed without deleting.
+ */
+@Composable
+fun NoteDeleteConfirmationSheet(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ConfirmationSheet(
+        title = stringResource(Res.string.note_delete_title),
+        message = stringResource(Res.string.action_cannot_be_undone),
+        confirmLabel = stringResource(Res.string.note_delete),
+        dismissLabel = stringResource(Res.string.action_cancel),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+    )
+}
 
 // ─── Overlay state ──────────────────────────────────────────────────────────────
 
@@ -132,11 +165,7 @@ fun NotePreviewScreen(
 
     // Delete confirmation sheet
     if (sheets.sheet == NotePreviewSheet.DeleteConfirm) {
-        ConfirmationSheet(
-            title = "Delete note?",
-            message = "This action cannot be undone.",
-            confirmLabel = "Delete",
-            dismissLabel = "Cancel",
+        NoteDeleteConfirmationSheet(
             onConfirm = {
                 viewModel.onIntent(NotePreviewIntent.Delete)
                 sheets.dismissSheet()
@@ -180,10 +209,10 @@ fun NotePreviewScreenContent(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Note") },
+                title = { Text(stringResource(Res.string.note_title)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back))
                     }
                 },
                 actions = {
@@ -218,7 +247,7 @@ fun NotePreviewScreenContent(
                         ) {
                             Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Edit")
+                            Text(stringResource(Res.string.note_edit))
                         }
                         OutlinedButton(
                             onClick = onDelete,
@@ -234,7 +263,7 @@ fun NotePreviewScreenContent(
                                 tint = MaterialTheme.colorScheme.error,
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text("Delete", color = MaterialTheme.colorScheme.error)
+                            Text(stringResource(Res.string.note_delete), color = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
@@ -263,7 +292,7 @@ fun NotePreviewScreenContent(
                                 .padding(padding),
                         contentAlignment = Alignment.Center,
                     ) {
-                        EmptyState(title = "Note not found")
+                        EmptyState(title = stringResource(Res.string.note_not_found))
                     }
                 }
 
@@ -355,10 +384,10 @@ private fun MetaChipsRow(
             MetaLabel(formatRelativeShort(note.updatedAt))
         }
         if (note.wordCount > 0) {
-            MetaLabel("${note.wordCount} words")
+            MetaLabel(pluralStringResource(Res.plurals.note_word_count, note.wordCount, note.wordCount))
         }
         if (note.charCount > 0) {
-            MetaLabel("${note.charCount} chars")
+            MetaLabel(pluralStringResource(Res.plurals.note_char_count, note.charCount, note.charCount))
         }
     }
 }
@@ -458,7 +487,6 @@ private fun BacklinksSheet(
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-@OptIn(ExperimentalRichTextApi::class)
 @Composable
 private fun NotePreviewBody(
     html: String,
@@ -466,13 +494,6 @@ private fun NotePreviewBody(
     onNavigateToNote: (NoteId) -> Unit,
     onNavigateToTask: (TaskId) -> Unit,
 ) {
-    val richTextState = rememberRichTextState()
-    LaunchedEffect(Unit) {
-        snapshotFlow { html }
-            .debounce(100.milliseconds)
-            .collect { richTextState.setHtml(it) }
-    }
-
     // The note body is prose the person wrote, so it is selectable. A link inside it
     // is read by the app's own handler — which is given *this screen's* callbacks, not
     // the app-wide one: a note links to another note, and moving between the two
@@ -497,8 +518,8 @@ private fun NotePreviewBody(
             // either way — the text is left-aligned, and a body that fills the width
             // still fills it — but what the text *is* is smaller, and that is what a
             // selection, a screen reader and an automation see.
-            RichText(
-                state = richTextState,
+            RichTextContent(
+                html = html,
                 modifier = modifier.width(IntrinsicSize.Max),
             )
         }

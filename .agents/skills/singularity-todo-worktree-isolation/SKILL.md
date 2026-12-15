@@ -45,7 +45,7 @@ All worktrees **share the same `.git`** directory with the main checkout. This m
 
 1. **Pre-commit hooks run on the worktree's own files.** The hook resolves its root from Git (`git rev-parse --show-toplevel`), so it compiles the worktree, not the main checkout — a broken main checkout does not block worktree commits, and a broken worktree does not block the main checkout.
 
-2. **A commit compiles before it is made.** Since 2026-10-23 the hook compiles in a worktree too (ADR `2026-10-23-the-commit-hook-compiles-in-a-worktree`): the compile is incremental, and a warm worktree pays seconds. A commit that does not compile does not happen — `git commit --no-verify` is the only way out, and it is a deliberate choice, not the default.
+2. **A commit runs only the cheap staged checks.** The commit hook lints the staged files and nothing else (ADR `2026-12-15-the-commit-runs-only-cheap-staged-checks`): the set of modules a change must compile is Gradle's answer, not a Git diff's, so compilation happens in CI or on demand (`./gw`, `just tcheck`, `./check.sh`).
 
 3. **Main checkout must be on `main`** — don't `git checkout` in the main directory while worktrees exist.
 
@@ -74,13 +74,16 @@ Before starting Epic 2: merge Epic 1 into main, then create Epic 2 worktree from
 
 ## Git Hooks Path Convention
 
-**Hooks live in `.githooks/` (version-controlled)**, not `.git/hooks/`. This allows worktrees to share the same hooks via `core.hooksPath`.
+**Hooks live in `.githooks/` (version-controlled)**, not `.git/hooks/`. Every
+worktree carries its own tracked copy, and Git is given the RELATIVE path
+`.githooks`, which it resolves against the top level of the work tree the
+command runs in. A worktree can therefore never run another checkout's hooks.
 
 ```
-main/.githooks/         ← versioned, canonical copy
+main/.githooks/         ← versioned copy, one per worktree
   pre-commit
-  pre-push
   post-checkout
+  pre-rebase
 
 main/.git/hooks/        ← NOT versioned; managed by git
 ```
@@ -93,24 +96,32 @@ After cloning or creating a worktree, run:
 just setup-hooks
 ```
 
-It resolves the hooks source from the main checkout (three levels up from a worktree's git-dir), preferring the versioned `.githooks/` and falling back to `.git/hooks/` where the versioned copy has not landed yet. It **verifies the directory actually contains an executable `pre-commit` before pointing `core.hooksPath` at it** — pointing `core.hooksPath` at a missing directory does not error; git silently runs no hooks at all (this was the failure mode of the previous recipe, see `docs/decisions/2026-09-28-setup-hooks-broken-githooks-path.md`).
+It writes `core.hooksPath = .githooks` into this worktree's own config — which
+needs `extensions.worktreeConfig`, switched on by the same script — and into
+the shared config, which is what a worktree created later inherits. It
+**verifies that the hooks it needs exist and are executable before pointing
+`core.hooksPath` at anything** — pointing `core.hooksPath` at a missing
+directory does not error; git silently runs no hooks at all (this was the
+failure mode of the previous recipe, see
+`docs/decisions/2026-09-28-setup-hooks-broken-githooks-path.md`).
+
+The SSH keepalive (`core.sshCommand`) is written by the same script into the
+shared config, and only when there is none: a configured value may carry a
+different binary, a port or an identity.
+
+`hk install` is **not** used: hk 1.23.0 cannot install hooks into a linked
+worktree (there `.git` is a file, not a directory), and the repository's hooks
+are plain scripts.
 
 ### Hooks behavior
 
 | Hook | What | Where runs |
 |---|---|---|
-| `pre-commit` | detekt over the changed files + the compile of the modules the change touches | All contexts |
-| `pre-push` | Full fast test suite + detekt | All contexts |
-| `post-checkout` | Clean stale build/classes dirs | All contexts |
+| `pre-commit` | ktlint over the staged Kotlin (blocking) + rumdl over the staged Markdown (advisory) | All contexts |
+| `post-checkout` | Provision this worktree's private Gradle user home | All contexts |
+| `pre-rebase` | Refuse a rebase onto a stale base or with unpushed commits | All contexts |
 
-Pre-commit in worktrees is intentionally lightweight (compile-only). Full test runs belong in CI.
-
-The compile follows the change: the module set comes from the module graph
-(`scripts/changed-modules.py`), so a change to a gate script or a document
-compiles nothing, and a change in a module compiles that module — the modules
-that compile against it are the change's REACH, and the reach is judged by the
-pre-push verdict and by CI (ADR
-`2026-10-23-the-commit-compiles-what-the-change-reaches`).
+The commit does not compile and does not run tests: full runs belong in CI.
 
 ## Gradle wrapper in worktree
 

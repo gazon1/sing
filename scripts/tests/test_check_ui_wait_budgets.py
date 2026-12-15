@@ -536,7 +536,7 @@ class RepositoryAgreementTest(unittest.TestCase):
         self.assertEqual([], mod.scan())
 
     def test_a_root_names_the_tree_that_is_checked(self):
-        """The pre-push hook checks the tree it is pushing, not its worktree."""
+        """The gate checks the tree it is asked about, not its worktree."""
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             (root / 'config' / 'docs').mkdir(parents=True)

@@ -15,6 +15,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.preview.noopClick
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.action_cancel
+import singularity_todo.shared.generated.resources.action_insert
+import singularity_todo.shared.generated.resources.link_dialog_title
+import singularity_todo.shared.generated.resources.link_dialog_url
 
 @Suppress("FunctionSignature")
 @Composable
@@ -27,11 +33,11 @@ fun LinkUrlDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Insert Link") },
+        title = { Text(stringResource(Res.string.link_dialog_title)) },
         text = {
             OutlinedTextField(
                 state = urlState,
-                label = { Text("URL") },
+                label = { Text(stringResource(Res.string.link_dialog_url)) },
                 placeholder = { Text("https://example.com") },
                 lineLimits = TextFieldLineLimits.SingleLine,
                 keyboardOptions =
@@ -56,7 +62,7 @@ fun LinkUrlDialog(
                 },
                 enabled = urlState.text.isNotBlank(),
             ) {
-                Text("Insert")
+                Text(stringResource(Res.string.action_insert))
             }
         },
         dismissButton = {
@@ -64,7 +70,7 @@ fun LinkUrlDialog(
                 focusManager.clearFocus()
                 onDismiss()
             }) {
-                Text("Cancel")
+                Text(stringResource(Res.string.action_cancel))
             }
         },
     )

@@ -107,7 +107,7 @@ class ExitCodeTest(unittest.TestCase):
 class DeadlineTest(unittest.TestCase):
     """The call to `gh` has a deadline, and the deadline is visible.
 
-    The pre-push hook asks for the verdict in the middle of a push: a push
+    The verdict is asked for in the middle of a push: a push
     must not wait for the network, and it must not need a program it cannot
     count on having — which is why the deadline is here and not a `timeout`
     call in the caller.

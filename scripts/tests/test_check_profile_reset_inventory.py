@@ -93,7 +93,7 @@ def build_tree(
     kotlin = root / "shared/src/commonMain/kotlin/com/singularity/todo"
     database = root / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database"
     database.mkdir(parents=True, exist_ok=True)
-    (kotlin / "core/wipe").mkdir(parents=True, exist_ok=True)
+    (kotlin / "application/profile").mkdir(parents=True, exist_ok=True)
     (root / "docs/architecture").mkdir(parents=True, exist_ok=True)
 
     entities = "\n".join(
@@ -120,8 +120,8 @@ def build_tree(
             + ",\n".join(f'        "{index}" to "{content}"' for index, content in consequence.items())
             + ",\n    )\n"
         )
-    (kotlin / "core/wipe/ProfileWipePlan.kt").write_text(
-        "package com.singularity.todo.core.wipe\n\n"
+    (kotlin / "application/profile/ProfileWipePlan.kt").write_text(
+        "package com.singularity.todo.application.profile\n\n"
         "object ProfileWipePlan {\n"
         "    val WIPED: Map<String, String> = mapOf(\n"
         f"{plan},\n"
@@ -133,9 +133,9 @@ def build_tree(
 
     if impl is None:
         impl = "\n".join(f"        deps.{call}(uid)" for call in sorted(set(wiped.values())))
-    (kotlin / "core/wipe/ProfileContentResetter.kt").write_text(
-        "package com.singularity.todo.core.wipe\n\n"
-        "class ProfileContentResetter(private val deps: ProfileWipeDeps) : ContentResetter {\n"
+    (kotlin / "application/profile/ProfileContentResetCoordinator.kt").write_text(
+        "package com.singularity.todo.application.profile\n\n"
+        "class ProfileContentResetCoordinator(private val deps: ProfileResetDeps) : ContentResetter {\n"
         "    override suspend fun resetContent(): ContentResetResult {\n"
         "        val uid = \"user-1\"\n"
         f"{impl}\n"
@@ -339,7 +339,7 @@ class ProfileResetInventoryIndexTest(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        plan = self.root / "shared/src/commonMain/kotlin/com/singularity/todo/core/wipe/ProfileWipePlan.kt"
+        plan = self.root / "shared/src/commonMain/kotlin/com/singularity/todo/application/profile/ProfileWipePlan.kt"
         plan.write_text(
             plan.read_text(encoding="utf-8").replace(
                 '        "table_0_fts" to "table_0",\n',
@@ -358,7 +358,7 @@ class ProfileResetInventoryIndexTest(unittest.TestCase):
             index_entities=self.index_entities,
             consequence=self.consequence,
         )
-        plan = self.root / "shared/src/commonMain/kotlin/com/singularity/todo/core/wipe/ProfileWipePlan.kt"
+        plan = self.root / "shared/src/commonMain/kotlin/com/singularity/todo/application/profile/ProfileWipePlan.kt"
         plan.write_text(
             plan.read_text(encoding="utf-8").replace(
                 '        "table_0_fts" to "table_0",\n',

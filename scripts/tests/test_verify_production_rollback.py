@@ -1,12 +1,12 @@
 """Behavioural tests for the production repository rollback verifier."""
 
+import hashlib
 import os
 import pathlib
 import subprocess
 import tempfile
 import textwrap
 import unittest
-import hashlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 SCRIPT = ROOT / "scripts" / "release" / "verify-production-rollback.sh"

@@ -291,6 +291,8 @@ class TagGroupsViewModelTest {
 
             override suspend fun deleteAllForCurrentProfile(): Result<Int> = error("not used by TagGroupsViewModel")
 
+            override suspend fun deleteAllForUser(userId: UserId): Result<Int> = error("not used by TagGroupsViewModel")
+
             override fun observeInheritedByProject(projectId: ProjectId): Flow<Set<TagGroupId>> =
                 error("not used by TagGroupsViewModel")
 

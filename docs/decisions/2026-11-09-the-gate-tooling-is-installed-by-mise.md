@@ -8,6 +8,10 @@ supersedes: 2026-10-20-the-toolchain-pins-live-in-one-file
 
 # The gate tooling is installed by mise, and mise.toml holds the pins
 
+Later note: the former toolchain-pins meta-test was removed. `mise install`,
+the real tool invocations, actionlint and yamllint are the enforcement now; a
+test that re-encodes the current TOML is not.
+
 ## Context
 
 The pins of the gate tooling used to live in `config/toolchain-versions.env`:
@@ -35,7 +39,7 @@ file nobody read:
 
 So the pins file was a second copy of a fact that mise.toml already held — the
 exact failure the earlier ADR was written to prevent, wearing the clothes of
-the fix. The test caught it: `scripts/tests/test_toolchain_pins.py` held the
+the fix. The test caught it: scripts/tests/test_toolchain_pins.py held the
 two install paths to reading the file, and it went red on thirteen cases when
 main moved the installation to mise.
 
@@ -68,7 +72,7 @@ not a version.
 - `scripts/check-doc-links.sh` names the fix for a missing `lychee` without
   repeating a version.
 
-**`scripts/tests/test_toolchain_pins.py` holds the arrangement in place**, with
+**scripts/tests/test_toolchain_pins.py holds the arrangement in place**, with
 `mise.toml` in place of the pins file: every gate tool has a fixed version
 there, neither install path repeats a version literal, no version literal
 appears anywhere else in the repository, and the resolver answers with the
@@ -132,4 +136,4 @@ pins test asserts that the answer is the pin.
 - `scripts/ci/setup-local-tools.sh`
 - `.github/actions/setup-python-tools/action.yml`
 - `.github/workflows/autofix.yml`
-- `scripts/tests/test_toolchain_pins.py`
+- scripts/tests/test_toolchain_pins.py

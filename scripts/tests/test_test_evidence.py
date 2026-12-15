@@ -24,22 +24,38 @@ the report must not present it as one.
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
 
-MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / "test-evidence.py"
-spec = importlib.util.spec_from_file_location("test_evidence", MODULE_PATH)
-mod = importlib.util.module_from_spec(spec)
-# The module has to be in `sys.modules` before it runs: a dataclass resolves
-# its own module through `sys.modules` when it reads the annotations, and a
-# module that was never registered is a module it cannot find.
-sys.modules[spec.name] = mod
-spec.loader.exec_module(mod)
+# Make the in-checkout package importable before any installed copy.
+# The path is removed after import: modules are already cached in sys.modules,
+# and leaving the checkout path in sys.path would leak into other tests.
+SCRIPTS_SRC = pathlib.Path(__file__).resolve().parent.parent / "src"
+_sys_path_added = str(SCRIPTS_SRC) not in sys.path
+if _sys_path_added:
+    sys.path.insert(0, str(SCRIPTS_SRC))
+try:
+    from evidence import reporter as mod  # noqa: E402
+    from evidence.reporter import (  # noqa: E402
+        Evidence,
+        collect,
+        profile_expectations,
+        render_index,
+        render_manifest,
+    )
+finally:
+    if _sys_path_added:
+        try:
+            sys.path.remove(str(SCRIPTS_SRC))
+        except ValueError:
+            pass
+
+SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "test-evidence.py"
 
 SUITE = (
     '<testsuite name="{cls}" tests="1">'
@@ -637,21 +653,47 @@ class ProfileAndMetadataTest(TreeTestCase):
         manifest = self.root / "build" / "evidence" / "manifest.json"
         return json.loads(manifest.read_text(encoding="utf-8"))
 
-    def test_the_explicit_expectations_win_over_the_profile(self):
-        # A run that knows exactly which tasks it ran says so. Merging the
-        # profile's tasks into that list would report the tasks the run never
-        # promised as missing evidence — an accusation, not a measurement.
+    def test_profile_mode_rejects_manual_expect_override(self):
+        # The profile is the declared source of expectations. Mixing a manual
+        # --expect with --profile would create a second definition that can
+        # drift (the exact defect #2762 closes for the CLI contract).
+        with self.assertRaises(SystemExit) as raised:
+            mod.main(
+                [
+                    "--root", str(self.root),
+                    "--out-dir", "build/evidence",
+                    "--profile", "fast",
+                    "--expect", "shared:jvmTest",
+                ]
+            )
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_profile_mode_rejects_manual_glob_override(self):
+        # --glob is also a manual override of the profile's declared report
+        # locations; mixing it with --profile is rejected for the same reason.
+        with self.assertRaises(SystemExit) as raised:
+            mod.main(
+                [
+                    "--root", str(self.root),
+                    "--out-dir", "build/evidence",
+                    "--profile", "fast",
+                    "--glob", "**/build/test-results/**/*.xml",
+                ]
+            )
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_manual_mode_still_accepts_expect_and_glob(self):
+        # Local/manual mode remains available: explicit --expect/--glob without
+        # --profile is the escape hatch for ad-hoc local runs.
         self.write("shared/build/test-results/jvmTest/TEST-a.xml", _xml(FAILURE))
         manifest = self.run_main(
-            "--profile", "fast",
+            "--glob", "**/build/test-results/**/*.xml",
             "--expect", "shared:jvmTest",
             "--task-outcome", "failed",
         )
         self.assertEqual(manifest["missing_tasks"], [])
-        self.assertEqual(manifest["profile"], "fast")
-        # The profile really does declare more than one task, so the assertion
-        # above is about the merge and not about a profile with a single task.
-        self.assertGreater(len(mod.profile_expectations("fast")), 1)
+        self.assertEqual(manifest["profile"], "")
+        self.assertEqual(len(manifest["reports"]), 1)
 
     def test_the_profile_alone_declares_what_the_run_owes(self):
         manifest = self.run_main("--profile", "fast", "--task-outcome", "passed")
@@ -823,3 +865,166 @@ class MarkdownTest(TreeTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WrapperCliTest(TreeTestCase):
+    """The standalone script remains a working compatibility wrapper."""
+
+    def test_wrapper_script_runs_via_python(self):
+        # The entry point stays usable as `python3 scripts/test-evidence.py ...`
+        # for existing workflows and local usage.
+        self.write("shared/build/test-results/jvmTest/TEST-a.xml", _xml(FAILURE))
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "--root",
+                str(self.root),
+                "--out-dir",
+                "build/evidence",
+                "--profile",
+                "fast",
+                "--task-outcome",
+                "failed",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        manifest = json.loads(
+            (self.root / "build" / "evidence" / "manifest.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(manifest["task_outcome"], "failed")
+        self.assertEqual(manifest["profile"], "fast")
+        self.assertEqual(len(manifest["failures"]), 1)
+        self.assertEqual(manifest["failures"][0]["outcome"], "failed")
+
+    def test_wrapper_rejects_profile_with_manual_override(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "--root",
+                str(self.root),
+                "--out-dir",
+                "build/evidence",
+                "--profile",
+                "fast",
+                "--expect",
+                "shared:jvmTest",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        # argparse usage error: the profile/manual-override conflict is rejected.
+        self.assertEqual(result.returncode, 2, msg=result.stderr + result.stdout)
+        self.assertIn("cannot be combined", result.stderr + result.stdout)
+        self.assertIn("--expect", result.stderr + result.stdout)
+
+    def test_wrapper_runs_from_another_working_directory(self):
+        # The CLI is invoked by workflows/scripts from varying working dirs.
+        self.write("shared/build/test-results/jvmTest/TEST-a.xml", _xml(FAILURE))
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "--root",
+                str(self.root),
+                "--out-dir",
+                "build/evidence",
+                "--profile",
+                "fast",
+                "--task-outcome",
+                "failed",
+            ],
+            cwd=elsewhere,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr + result.stdout)
+        manifest = json.loads(
+            (self.root / "build" / "evidence" / "manifest.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(manifest["profile"], "fast")
+        self.assertEqual(len(manifest["reports"]), 1)
+
+
+class ManifestSchemaContractTest(TreeTestCase):
+    """#2762 — manifest schema is explicit/controlled, not accidental."""
+
+    def test_manifest_has_only_the_controlled_top_level_keys(self):
+        self.write("shared/build/test-results/jvmTest/TEST-a.xml", _xml(FAILURE))
+        evidence = self.collect(task_outcome="failed")
+        evidence.population = "fast"
+        evidence.profile = "fast"
+        evidence.commit = "abc1234"
+        evidence.run_id = "42"
+        manifest = mod.render_manifest(evidence)
+        self.assertEqual(
+            set(manifest.keys()),
+            {
+                "task_outcome",
+                "population",
+                "profile",
+                "commit",
+                "run_id",
+                "metadata",
+                "reports",
+                "failures",
+                "missing_tasks",
+                "unreadable",
+                "expected_tasks",
+                "deferred_tasks",
+                "conditional_tasks",
+                "incomplete",
+            },
+        )
+
+    def test_report_entry_has_only_controlled_keys(self):
+        self.write("shared/build/test-results/jvmTest/TEST-a.xml", _xml(FAILURE))
+        manifest = mod.render_manifest(self.collect(task_outcome="failed"))
+        self.assertEqual(
+            set(manifest["reports"][0].keys()),
+            {"path", "module", "task", "readable", "reason", "counts"},
+        )
+
+    def test_failure_entry_has_only_controlled_keys(self):
+        self.write("shared/build/test-results/jvmTest/TEST-a.xml", _xml(FAILURE))
+        manifest = mod.render_manifest(self.collect(task_outcome="failed"))
+        self.assertEqual(
+            set(manifest["failures"][0].keys()),
+            {"classname", "name", "outcome", "message", "report", "diagnostics"},
+        )
+
+    def test_unreadable_entry_has_only_controlled_keys(self):
+        self.write("shared/build/test-results/jvmTest/TEST-broken.xml", "<testsuite")
+        manifest = mod.render_manifest(self.collect())
+        self.assertEqual(set(manifest["unreadable"][0].keys()), {"path", "reason"})
+
+    def test_relative_path_conversion_preserved_for_reports_and_failures(self):
+        self.write("shared/build/test-results/jvmTest/TEST-a.xml", _xml(FAILURE))
+        evidence = self.collect(task_outcome="failed")
+        manifest = mod.render_manifest(evidence)
+        # Report path is relative.
+        self.assertEqual(
+            manifest["reports"][0]["path"],
+            "shared/build/test-results/jvmTest/TEST-a.xml",
+        )
+        # Failure report path is relative.
+        self.assertEqual(
+            manifest["failures"][0]["report"],
+            "shared/build/test-results/jvmTest/TEST-a.xml",
+        )
+        # No absolute paths leak.
+        for report in manifest["reports"]:
+            self.assertFalse(os.path.isabs(report["path"]), report["path"])
+        for failure in manifest["failures"]:
+            self.assertFalse(os.path.isabs(failure["report"]), failure["report"])

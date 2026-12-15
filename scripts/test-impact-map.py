@@ -95,8 +95,8 @@ _SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-import scanning  # noqa: E402 — the path entry above is the reason for the late import
 import arch_suite  # noqa: E402 — the path entry above is the reason for the late import
+import scanning  # noqa: E402 — the path entry above is the reason for the late import
 
 #: The model of the source roots inventory, shared with the judge that
 #: checks it against the build (`scripts/check-source-roots.py`). Both
@@ -285,7 +285,7 @@ def _load_reach() -> dict[str, list[str]]:
     """The reach of a change in a module — read from the module graph.
 
     The graph lives in `scripts/changed-modules.py`, and it is READ here and
-    not written again: the local verdict, the pre-push gate and the compile
+    not written again: the detekt lane, the test lane and the compile
     gate all read that one copy, and a second copy of it is a second opinion
     about what a change reaches — and the two can disagree.
 

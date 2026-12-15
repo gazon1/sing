@@ -75,6 +75,7 @@ if _added:
     sys.path.insert(0, _scripts_src)
 
 import click
+
 from sgate.commands.base import run
 from sgate.gatekit.gradle import module_build_files
 
@@ -120,7 +121,16 @@ INPUT_RE = re.compile(r'inputs\s*\.\s*(?:dir|files?)\((?P<body>.*?)\)\s*(?:\.|\n
 # declaration the parser cannot see is a declaration the gate does not check, which
 # is the same hole as a missing declaration, with the opposite sign.
 PATH_ARG_RE = re.compile(
-    r'(?P<base>layout\.projectDirectory|rootProject\.projectDirectory|rootProject|project)'
+    # The alternatives are ordered longest-base-first, and the order matters: a
+    # `rootProject.layout.projectDirectory.dir("…")` contains the substring
+    # `layout.projectDirectory`, so the shorter alternative used to match first and the
+    # base came out as `layout.projectDirectory` — a MODULE-relative base for a
+    # REPO-relative path. The root then resolved inside the module, the gate saw a
+    # root inside the module, and skipped it: the tree was never checked. A gate that
+    # cannot see a repo-relative root is a gate that reports green about a tree it
+    # never looked at, which is the failure this script exists to prevent.
+    r'(?P<base>rootProject\.layout\.projectDirectory|rootProject\.projectDirectory'
+    r'|layout\.projectDirectory|rootProject|project)'
     r'\s*\.\s*(?:dir|file)\(\s*"(?P<path>[^"]+)"\s*\)',
     re.S,
 )
@@ -200,6 +210,12 @@ def _resolve(module_dir: pathlib.Path, root: pathlib.Path, base: str, raw: str) 
     module-relative. The base comes from the matched expression, never from the path
     string — a path may legitimately start with `../` and be module-relative, or be
     repo-relative and start with a bare directory name.
+
+    The order in which the bases are chosen is the order in which the expression is
+    matched: the longest base first, because `layout.projectDirectory` is a substring of
+    `rootProject.layout.projectDirectory` and the shorter one would win otherwise. A
+    repo-relative root read as a module-relative one resolves inside the module, and a
+    root inside the module needs no declaration — so the tree is never checked.
     """
     if base.startswith('rootProject'):
         return pathlib.Path(root, raw.lstrip('/')).resolve()

@@ -15,7 +15,7 @@ detekt baseline is not touched either: the baseline is debt, not formatting.
 
 The LAYOUT is not detekt's any more: ktlint is a separate CLI, and the
 formatting is corrected by `scripts/ktlint-lint.py --format` — the same
-script the gate and the pre-push hook run. Two commands, two tools, and
+script the gate and the commit hook run. Two commands, two tools, and
 neither one is a Gradle plugin of the other.
 
 The module list is READ from the build (`changed-modules.py --detekt-tasks`),

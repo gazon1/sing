@@ -1,12 +1,14 @@
 package com.singularity.todo.feature.calendarSync.domain.logic
 
+import com.singularity.todo.feature.calendarSync.domain.model.EventBoundary
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEvent
+import com.singularity.todo.feature.calendarSync.domain.model.toLocalDate
+import com.singularity.todo.feature.calendarSync.domain.model.toLocalTime
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 
 /**
  * The task fields a Google event maps onto, before any id or timestamp is attached.
@@ -21,8 +23,6 @@ data class TaskDraft(
     val description: String? = null,
     val dueDate: LocalDate? = null,
     val dueTime: LocalTime? = null,
-    val endDate: LocalDate? = null,
-    val endTime: LocalTime? = null,
 )
 
 /**
@@ -47,6 +47,17 @@ data class TaskDraft(
  * **All-day events** get a due *date* and no due *time*. The app's model treats a time as
  * the precise part and a date as the coarse part; inventing `00:00` for an all-day event
  * would make it sort and remind as if it were a midnight appointment.
+ *
+ * **The event's end.** An event's end is a fact about the *event*: how long the thing on
+ * the calendar lasts. The task has no field for it, and it must not borrow one. The field it
+ * used to borrow — `Task.endDate`, which is the task's deadline — is the promise the user
+ * makes about the work, and a meeting that ends at noon does not make "by noon" a deadline
+ * the user ever set. So the end stays with the event: the sync shadow records it and the
+ * push path preserves it, and no task ever carries it.
+ *
+ * That is what keeps the two apart on the wire: the event's start is the task's due date,
+ * and the task's deadline is not exported at all — a deadline is a promise to oneself, and
+ * Google Calendar has no field for one.
  */
 object GoogleEventTaskMapper {
     /**
@@ -71,19 +82,19 @@ object GoogleEventTaskMapper {
     ): TaskDraft? {
         if (!event.isLive) return null
 
-        val start = event.startsAt?.toLocalDateTime(timeZone)
-        val end = event.endsAt?.toLocalDateTime(timeZone)
+        // A calendar day is a date and no time; a moment is a date *and* a time, read in
+        // the device's zone. The two are told apart by the boundary's own type, so an
+        // all-day event keeps the date Google gave it in every zone.
+        val start = event.startsAt
 
         return TaskDraft(
             title =
                 event.title?.takeIf { it.isNotBlank() }
                     ?: UNTITLED,
             description = event.description?.takeIf { it.isNotBlank() },
-            dueDate = start?.date,
+            dueDate = start?.toLocalDate(timeZone),
             // An all-day event has a date, not a moment. See the class comment.
-            dueTime = if (event.allDay == true) null else start?.time,
-            endDate = end?.date,
-            endTime = if (event.allDay == true) null else end?.time,
+            dueTime = start?.toLocalTime(timeZone),
         )
     }
 
@@ -112,8 +123,6 @@ object GoogleEventTaskMapper {
             description = draft.description,
             dueDate = draft.dueDate,
             dueTime = draft.dueTime,
-            endDate = draft.endDate,
-            endTime = draft.endTime,
             createdAt = now,
             updatedAt = now,
             userId = userId,
@@ -136,8 +145,6 @@ object GoogleEventTaskMapper {
         val description: String? = null,
         val dueDate: LocalDate? = null,
         val dueTime: LocalTime? = null,
-        val endDate: LocalDate? = null,
-        val endTime: LocalTime? = null,
     ) {
         /** True when the merge asked for no change at all. */
         val isEmpty: Boolean get() = changed.isEmpty()
@@ -152,7 +159,7 @@ object GoogleEventTaskMapper {
         val movesTime: Boolean get() = changed.any { it in TIME_FIELDS }
 
         private companion object {
-            val TIME_FIELDS = setOf(TaskField.DueDate, TaskField.DueTime, TaskField.EndDate, TaskField.EndTime)
+            val TIME_FIELDS = setOf(TaskField.DueDate, TaskField.DueTime)
         }
     }
 
@@ -162,12 +169,10 @@ object GoogleEventTaskMapper {
         Description,
         DueDate,
         DueTime,
-        EndDate,
-        EndTime,
     }
 
     /**
-     * The edits implied by [merge] against the remote event, read in [timeZone].
+     * The edits implied by [merge], read in [timeZone].
      *
      * Only [FieldOutcome.ApplyToTask] contributes. A [FieldOutcome.Push] is the app's own
      * value on its way to Google, a [FieldOutcome.Conflict] keeps what the app already has
@@ -177,7 +182,6 @@ object GoogleEventTaskMapper {
      */
     fun editsFor(
         merge: MergeResult,
-        remote: GoogleEvent,
         timeZone: TimeZone,
     ): TaskEdits {
         // Read through MergeResult's named accessors rather than by position: `fields` is
@@ -187,17 +191,14 @@ object GoogleEventTaskMapper {
         val title = merge.title as? FieldOutcome.ApplyToTask
         val description = merge.description as? FieldOutcome.ApplyToTask
         val start = merge.startsAt as? FieldOutcome.ApplyToTask
-        val end = merge.endsAt as? FieldOutcome.ApplyToTask
         // Counted rather than chained, so adding a task-mapped field later cannot quietly
         // push this guard past the complexity threshold and fail detekt for a reason that
         // reads like noise.
-        if (listOfNotNull(title, description, start, end).isEmpty()) return TaskEdits()
+        if (listOfNotNull(title, description, start).isEmpty()) return TaskEdits()
 
-        // Only the time fields are dropped for an all-day event; `merge.startsAt`/`endsAt`
-        // are consulted on their own terms so an all-day event still moves its dates.
-        val startLocal = (start?.value as? kotlin.time.Instant)?.toLocalDateTime(timeZone)
-        val endLocal = (end?.value as? kotlin.time.Instant)?.toLocalDateTime(timeZone)
-        val isAllDay = remote.allDay == true
+        // The boundary's own type says whether the event has a time of day, so an all-day
+        // event still moves its date and never acquires a midnight.
+        val boundary = start?.value as? EventBoundary
 
         return TaskEdits(
             changed =
@@ -208,17 +209,11 @@ object GoogleEventTaskMapper {
                         add(TaskField.DueDate)
                         add(TaskField.DueTime)
                     }
-                    if (end != null) {
-                        add(TaskField.EndDate)
-                        add(TaskField.EndTime)
-                    }
                 },
             title = title?.value as? String,
             description = description?.value as? String,
-            dueDate = startLocal?.date,
-            dueTime = if (isAllDay) null else startLocal?.time,
-            endDate = endLocal?.date,
-            endTime = if (isAllDay) null else endLocal?.time,
+            dueDate = boundary?.toLocalDate(timeZone),
+            dueTime = boundary?.toLocalTime(timeZone),
         )
     }
 }

@@ -25,6 +25,17 @@ import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.preview.noopClick
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.core.ui.text.UnselectableContent
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.action_create_note
+import singularity_todo.shared.generated.resources.action_create_task
+import singularity_todo.shared.generated.resources.empty_no_notes
+import singularity_todo.shared.generated.resources.empty_no_notes_subtitle
+import singularity_todo.shared.generated.resources.empty_no_results
+import singularity_todo.shared.generated.resources.empty_no_tasks
+import singularity_todo.shared.generated.resources.empty_no_tasks_subtitle
+import singularity_todo.shared.generated.resources.empty_nothing_here
+import singularity_todo.shared.generated.resources.empty_try_different_search
 
 /**
  * Type alias for the `actions` slot in [EmptyState] — allows callers to pass
@@ -118,21 +129,27 @@ inline fun If(
 @Composable
 private fun EmptyStateLightPreview() =
     PreviewThemed(darkTheme = false) {
-        EmptyState(title = "No tasks yet", subtitle = "Tap + to create one")
+        EmptyState(
+            title = stringResource(Res.string.empty_no_tasks),
+            subtitle = stringResource(Res.string.empty_no_tasks_subtitle),
+        )
     }
 
 @Preview
 @Composable
 private fun EmptyStateDarkPreview() =
     PreviewThemed(darkTheme = true) {
-        EmptyState(title = "No results", subtitle = "Try a different search")
+        EmptyState(
+            title = stringResource(Res.string.empty_no_results),
+            subtitle = stringResource(Res.string.empty_try_different_search),
+        )
     }
 
 @Preview
 @Composable
 private fun EmptyStateNoSubtitlePreview() =
     PreviewThemed(darkTheme = false) {
-        EmptyState(title = "Nothing here")
+        EmptyState(title = stringResource(Res.string.empty_nothing_here))
     }
 
 @Preview
@@ -140,12 +157,12 @@ private fun EmptyStateNoSubtitlePreview() =
 private fun EmptyStateWithActionsPreview() =
     PreviewThemed(darkTheme = false) {
         EmptyState(
-            title = "No notes yet",
-            subtitle = "Notes keep your ideas, lists and plans in one place",
+            title = stringResource(Res.string.empty_no_notes),
+            subtitle = stringResource(Res.string.empty_no_notes_subtitle),
             icon = Icons.Filled.Description,
             actions = {
                 FilledTonalButton(onClick = noopClick) {
-                    Text("Create note")
+                    Text(stringResource(Res.string.action_create_note))
                 }
             },
         )
@@ -156,11 +173,11 @@ private fun EmptyStateWithActionsPreview() =
 private fun EmptyStateWithActionsDarkPreview() =
     PreviewThemed(darkTheme = true) {
         EmptyState(
-            title = "No tasks yet",
-            subtitle = "Tap + to create one",
+            title = stringResource(Res.string.empty_no_tasks),
+            subtitle = stringResource(Res.string.empty_no_tasks_subtitle),
             actions = {
                 FilledTonalButton(onClick = noopClick) {
-                    Text("Create task")
+                    Text(stringResource(Res.string.action_create_task))
                 }
             },
         )

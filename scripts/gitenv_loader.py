@@ -3,7 +3,7 @@
 `sgate.gatekit.gitenv` owns the answer to "which git variables must a command
 inside a tree not inherit". The gates import it as a package — but the package
 pulls in `click` and `loguru` when it is imported, and a script that runs with
-the ambient `python3` (the pre-push hook does) cannot count on either. So the
+the ambient `python3` (a script without dependencies does) cannot count on either. So the
 scripts that cannot reach the package load the same file by path, here.
 
 The module is cached under a name of its own, so that every script that
@@ -48,6 +48,9 @@ def load_gitenv():
 
 #: The names git exports to a hook, as the owner states them.
 INHERITED_FROM_HOOK = load_gitenv().INHERITED_FROM_HOOK
+
+#: The names that say where the objects live, as the owner states them.
+INHERITED_OBJECT_STORE = load_gitenv().INHERITED_OBJECT_STORE
 
 #: The environment a git command runs in when its caller is a hook.
 tree_env = load_gitenv().tree_env

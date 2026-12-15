@@ -43,14 +43,16 @@ object AiStatusColors {
 /**
  * What a swipe on a note row is about to do.
  *
- * These name the *consequence*, which is why they are fixed. Archive, un-archive
- * and delete are three different verdicts; a user reading a colour while their
+ * These name the *consequence*, which is why they are fixed. Pin, un-archive and
+ * delete are three different verdicts; a user reading a colour while their
  * thumb is moving is reading the verdict, not the brand.
  */
 object NoteSwipeColors {
-    val Archive = Color(0xFFFFB300)
     val UnArchive = Color(0xFF43A047)
     val Delete = Color(0xFFE53935)
+
+    /** The colour of a swipe that pins a note. */
+    val Pin = Color(0xFF1E88E5)
 }
 
 /**
@@ -63,6 +65,15 @@ object NoteSwipeColors {
  *
  * Eight hues, cycled by profile index, so a ninth profile reuses the first rather
  * than running out of distinguishable colours.
+ *
+ * The *name* of a colour is not here: a colour swatch is a button that carries no
+ * text, so a screen reader has to be told what it is — and what it is told is a
+ * word, which is translated like every other word the app says. The resolver
+ * lives in the presentation layer, where the bundle is reachable; this object
+ * keeps to the colours themselves: the RGB values, their order, and the index a
+ * profile colour is stored under.
+ *
+ * @see com.singularity.todo.feature.profile.presentation.profileColorName
  */
 object ProfileIdentityColors {
     val Blue = Color(0xFF2196F3)
@@ -77,25 +88,6 @@ object ProfileIdentityColors {
     val ordered: List<Color> = listOf(Blue, Green, Red, Orange, Purple, Cyan, Pink, Grey)
 
     fun at(index: Int): Color = ordered[index.mod(ordered.size)]
-
-    /**
-     * The human-readable name of a colour.
-     *
-     * A colour swatch is a button that carries no text, so its name has to come from
-     * somewhere else — a screen reader announces "Blue", not "a blue circle".
-     */
-    fun nameOf(color: Color): String =
-        when (color) {
-            Blue -> "Blue"
-            Green -> "Green"
-            Red -> "Red"
-            Orange -> "Orange"
-            Purple -> "Purple"
-            Cyan -> "Cyan"
-            Pink -> "Pink"
-            Grey -> "Grey"
-            else -> "custom"
-        }
 }
 
 /**

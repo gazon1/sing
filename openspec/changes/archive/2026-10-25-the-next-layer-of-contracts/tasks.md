@@ -39,7 +39,7 @@
 - [x] `config/toolchain-versions.env` holds the four pins
 - [x] `scripts/ci/setup-local-tools.sh` reads it
 - [x] `.github/actions/setup-python-tools/action.yml` reads it
-- [x] `scripts/tests/test_toolchain_pins.py` fails when a pin is written
+- [x] scripts/tests/test_toolchain_pins.py fails when a pin is written
       anywhere else
 
 ## Phase 5 — The preflight runs in CI

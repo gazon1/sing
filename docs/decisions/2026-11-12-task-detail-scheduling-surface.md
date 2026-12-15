@@ -284,6 +284,10 @@ promise the app cannot keep.
   `dueDate`, and it does not change `TaskComputed.isActive`. A deadline is written to
   `endDate` because that is the field the domain already has for a bound on the work;
   the deferred ADR still governs the window semantics.
+  > **Superseded in part (2026-12-13).** `endDate` is the deadline and nothing else:
+  > there is no «end of the active window» any more, and the rule that read it is now
+  > `TaskComputed.hasWorkStarted`. See
+  > `2026-12-13-the-deadline-is-a-deadline-and-an-event-end-is-not-a-task-field.md`.
 - `TaskEditorSheet.Time` — the sheet variant nothing opened — stays as it is; the
   due time is edited inside the date sheet, and the variant is left for the create
   flow, which has the same gap.

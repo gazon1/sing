@@ -1,5 +1,6 @@
 import org.gradle.api.tasks.PathSensitivity
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.io.File
 import java.util.Properties
 import java.time.Duration as JavaDuration
 
@@ -540,6 +541,45 @@ val archPackage =
             "config/docs/arch-suite.properties declares no arch.package — the package the " +
                 "architecture gates live in has to be recorded somewhere.",
         )
+// The production source roots outside :shared's own commonMain that the
+// architecture gates read as *sources*.
+//
+// They are declared once and used twice: as the roots the gate scans, and as the
+// task's inputs. Both matter. A root that is not declared is a root that is not
+// scanned, and a scan of less code reports green exactly like a scan of all of
+// it. A root that is scanned but not an *input* is worse: the task is
+// UP-TO-DATE after a change to that root, so the gate does not run and reports
+// the answer it gave yesterday — a stale green, which is the failure mode that
+// costs the most to notice.
+val archScannedRoots =
+    listOf(
+        "shared/src/androidMain/kotlin",
+        "shared/src/jvmMain/kotlin",
+        "shared/src/jvmAndroidMain/kotlin",
+        "desktopApp/src/main/kotlin",
+    )
+
+// The production root every gate reads but that is not one of the roots above:
+// `:shared`'s own `commonMain`. The rich-text boundary gate walks it, so a change
+// to it has to run the gate again — a root that is scanned but not an *input*
+// leaves the task UP-TO-DATE and reports the answer it gave yesterday.
+val archCommonMainRoot = "shared/src/commonMain/kotlin"
+
+// The other production roots the architecture gates read through the shared
+// Konsist scope — `:core-domain`, `:core-database` and `:mvi`.
+//
+// They are read as *sources* by the gates (the rich-text boundary gate walks them
+// with the rest of the scope), so a change to one of them has to run the gates
+// again. A root that is scanned but not an *input* leaves the task UP-TO-DATE and
+// the gates answer with yesterday's verdict — the stale green, which is the
+// failure mode that costs the most to notice.
+val archScopeRoots =
+    listOf(
+        "core-domain/src/commonMain/kotlin",
+        "core-database/src/commonMain/kotlin",
+        "mvi/src/commonMain/kotlin",
+    )
+
 val archTest =
     tasks.register<Test>("archTest") {
         description = "The architecture gates — the ones that read the whole tree."
@@ -548,6 +588,34 @@ val archTest =
         testClassesDirs = jvmTestSources.output.classesDirs
         classpath = jvmTestSources.runtimeClasspath
         filter { includeTestsMatching("$archPackage.*") }
+
+        // The roots the gates read, declared as inputs: a change to any of them
+        // has to run the gates again, or the answer is the one from yesterday.
+        archScannedRoots.forEachIndexed { index, path ->
+            inputs
+                .dir(rootProject.layout.projectDirectory.dir(path))
+                .withPropertyName("archScannedRoot$index")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+        }
+        // `commonMain` is read by the gates as well — the rich-text boundary
+        // gate walks it for the adapter's own files — so it is an input here.
+        inputs
+            .dir(rootProject.layout.projectDirectory.dir(archCommonMainRoot))
+            .withPropertyName("archCommonMainRoot")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+        // The rest of the scope's roots: read by the gates, so they are inputs too.
+        archScopeRoots.forEachIndexed { index, path ->
+            inputs
+                .dir(rootProject.layout.projectDirectory.dir(path))
+                .withPropertyName("archScopeRoot$index")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+        }
+        // The fixtures the positive controls read. They are files on disk that
+        // never compile, so nothing else would tell the task that they changed.
+        inputs
+            .dir(layout.projectDirectory.dir("src/jvmTest/fixtures"))
+            .withPropertyName("archFixtureRoot")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
         // The fork count is set in the `jvmTest`/`archTest` block below, where both
         // tasks are configured together: one fork for this one, four for the rest.
         // The merge is the same — a retried class must not be counted twice by the
@@ -904,6 +972,34 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
             .dir("mvi/src/commonMain/kotlin")
             .asFile.absolutePath,
     )
+    // The production source sets that are NOT the commonMain roots, and that can
+    // name the rich-editor library at all.
+    //
+    // `CommonMainKonsistScope` reads the commonMain roots. Outside them the
+    // library is not on the compile classpath — `:shared` declares it as
+    // `implementation`, so no consumer of `:shared` inherits it, and the compiler
+    // refuses the import there. Two places can still name it: `:shared`'s own
+    // platform source sets (they see the module's own dependency) and `:desktopApp`
+    // (it declares the library itself). Those are the roots the rich-text boundary
+    // gate has to read; a root that is not declared is a root that is not scanned,
+    // and a scan of less code reports green exactly like a scan of all of it.
+    systemProperty(
+        "platformProductionRoots",
+        archScannedRoots.joinToString(File.pathSeparator) { path ->
+            rootProject.layout.projectDirectory
+                .dir(path)
+                .asFile.absolutePath
+        },
+    )
+    // The fixtures the architecture gates' positive controls read. They sit
+    // outside the Kotlin source path — they exist to be wrong — so the gates
+    // have to be told where they are.
+    systemProperty(
+        "jvmTestFixtures.root",
+        layout.projectDirectory
+            .dir("src/jvmTest/fixtures")
+            .asFile.absolutePath,
+    )
     // Absolute paths to :shared's own test sources and resources, for the tests that
     // read files rather than calling code.
     //
@@ -1209,6 +1305,20 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
             .dir(layout.projectDirectory.dir("src/jvmMain/kotlin"))
             .withPropertyName("jvmMainSources")
             .withPathSensitivity(PathSensitivity.RELATIVE)
+        // The two trees the architecture gates read outside this module and outside
+        // the compilation: the MVI runtime and the ADR core. `CommonMainKonsistScope`,
+        // `SourceScan`, `MviBoundaryTest` and `PlatformSeamGuardTest` read them, and a
+        // root that is not a compile input of this module is a dependency only Gradle
+        // cannot see — so the gate would re-report the previous run's verdict about a
+        // file it had never re-read.
+        inputs
+            .dir(rootProject.layout.projectDirectory.dir("mvi/src/commonMain/kotlin"))
+            .withPropertyName("mviSources")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+        inputs
+            .dir(rootProject.layout.projectDirectory.dir("adr-core/src/commonMain/kotlin"))
+            .withPropertyName("adrCoreCommonMainSources")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
     }
     // Scan roots for ViewModelTestCoverageTest: it matches a production ViewModel
     // against the test classes that mention it, so it needs the commonTest and
@@ -1274,6 +1384,29 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
             .dir("src/jvmMain/kotlin")
             .asFile.absolutePath,
     )
+    // The two trees the roots above point at, declared as inputs of BOTH test tasks.
+    //
+    // They used to be declared nowhere at all, and the roots are handed to BOTH test
+    // tasks — `SearchCostDoesNotGrowTest` and `FtsTaskTitleOrderingTest` read
+    // `coreDatabase.root`, `SearchQueryGrammarAgreementTest` reads `coreDomain.root`,
+    // and none of them live in the architecture package.
+    //
+    // A root handed to a task that does not declare it is a dependency Gradle cannot
+    // see: the tree of `:core-database` is not on the JVM classpath at all, so editing
+    // it invalidated nothing — and the gate that reads it went UP-TO-DATE and
+    // re-reported the previous run's verdict about files it had never re-read.
+    //
+    // The trees are named, not the repository: two directories, each with the module it
+    // belongs to. A whole-repo input would make the task re-run on a change to any file
+    // anywhere, and re-introduce at module scale the staleness this gate exists to prevent.
+    inputs
+        .dir(rootProject.layout.projectDirectory.dir("core-domain/src/commonMain/kotlin"))
+        .withPropertyName("coreDomainSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs
+        .dir(rootProject.layout.projectDirectory.dir("core-database/src/commonMain/kotlin"))
+        .withPropertyName("coreDatabaseCommonMainSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
     // Enable TAGS.md golden regeneration:
     //   ./gradlew :shared:jvmTest -PupdateGoldens=true
     if (project.findProperty("updateGoldens")?.toString() == "true") {
@@ -1497,6 +1630,12 @@ afterEvaluate {
             // silent non-execution that `AndroidFileSourceTest`'s own row in
             // `docs/testing/android-test-inventory.md` recorded as `investigate` (#3087).
             "com/singularity/todo/core/files/AndroidFileSourceTest.class",
+            // The phone's document branch. The export publishes into a document of
+            // somebody else's provider, and two things about that branch are the
+            // app's business: the deletion of a document the export created and
+            // failed to fill, and the size the provider reports for a document that
+            // is there.
+            "com/singularity/todo/core/files/AndroidFileSystemSafTest.class",
             // The E2E build starts after the spotlight tour (#2819). The module lives
             // in androidMain, so the JVM lane cannot reach it.
             "com/singularity/todo/test/stubs/TestOnboardingModuleTest.class",

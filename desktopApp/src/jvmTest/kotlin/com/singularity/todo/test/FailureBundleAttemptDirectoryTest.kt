@@ -2,6 +2,7 @@ package com.singularity.todo.test
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import com.singularity.todo.test.helpers.runDesktopAppTest
+import com.singularity.todo.test.helpers.withRetryAttempts
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.MethodOrderer
 import org.junit.jupiter.api.Order
@@ -42,9 +43,15 @@ class FailureBundleAttemptDirectoryTest {
     @Order(1)
     @Test
     fun `the first failing method keeps a directory of its own`() {
-        assertFailsWith<AssertionError> {
-            runDesktopAppTest(width = TEST_WINDOW_WIDTH, height = TEST_WINDOW_HEIGHT) {
-                fail("the first failure")
+        // One attempt per invocation: the policy of the run is the environment's
+        // (CI runs a pull request with two attempts), and the question of this
+        // test is the directories of one invocation, not the number of attempts
+        // the policy allows.
+        withRetryAttempts(1) {
+            assertFailsWith<AssertionError> {
+                runDesktopAppTest(width = TEST_WINDOW_WIDTH, height = TEST_WINDOW_HEIGHT) {
+                    fail("the first failure")
+                }
             }
         }
 
@@ -62,9 +69,11 @@ class FailureBundleAttemptDirectoryTest {
         val first = attemptDirs().single()
         File(first, "marker.txt").writeText("the first method's diagnostics")
 
-        assertFailsWith<AssertionError> {
-            runDesktopAppTest(width = TEST_WINDOW_WIDTH, height = TEST_WINDOW_HEIGHT) {
-                fail("the second failure")
+        withRetryAttempts(1) {
+            assertFailsWith<AssertionError> {
+                runDesktopAppTest(width = TEST_WINDOW_WIDTH, height = TEST_WINDOW_HEIGHT) {
+                    fail("the second failure")
+                }
             }
         }
 

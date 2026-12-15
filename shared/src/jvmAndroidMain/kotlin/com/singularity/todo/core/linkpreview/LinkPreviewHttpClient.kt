@@ -62,14 +62,13 @@ internal fun createLinkPreviewHttpClient(resolve: (String) -> Array<InetAddress>
  * a real resolver cannot be asked for it offline. An empty list is a refusal OkHttp
  * turns into "no route", so no socket opens.
  */
+@Suppress("ObjectLiteralToLambda") // OkHttp's Dns is not a Kotlin fun interface.
 internal fun vettedDns(resolve: (String) -> Array<InetAddress>): okhttp3.Dns =
-    object : okhttp3.Dns {
-        override fun lookup(hostname: String): List<InetAddress> {
-            val resolved = resolve(hostname).toList()
-            return if (PublicAddresses.isFetchable(hostname, resolved.mapNotNull { it.hostAddress })) {
-                resolved
-            } else {
-                emptyList()
-            }
+    okhttp3.Dns { hostname ->
+        val resolved = resolve(hostname).toList()
+        if (PublicAddresses.isFetchable(hostname, resolved.mapNotNull { it.hostAddress })) {
+            resolved
+        } else {
+            emptyList()
         }
     }

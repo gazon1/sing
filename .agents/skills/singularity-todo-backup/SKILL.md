@@ -82,12 +82,18 @@ which:
 A value carrying a scheme (`://`), a `content:` prefix, or a path separator is
 the second kind; a value carrying none of them is the first.
 
-What differs downstream: a `content://` document is written straight into (no
-sibling to write next to it, no rename to make), while an absolute path is a
-file and gets the temporary-sibling-then-move treatment every file gets. The
-change that follows the snapshot — the chain — is written only for a
-destination inside the backup directory, and an archive saved elsewhere is not
-one of the backups `observeAll` lists: that list is the backup directory.
+What differs downstream: an absolute path is a file and gets the
+temporary-sibling-then-move treatment every file gets. A `content://` document
+has no sibling to write next to it and no rename to make, so the archive is
+built and checked in the app's own storage first and only then copied into the
+document — a document that is new; a document that already holds bytes is
+refused (`BackupStorageError.DestinationNotEmpty`). The copy into a provider's
+document is not atomic, and the export does not claim it is; the copy is
+cancellable, and a cancelled copy is not a publication — the document is taken
+away when the provider lets it go. The change that follows the snapshot — the
+chain — is written only for a destination inside the backup directory, and an
+archive saved elsewhere is not one of the backups `observeAll` lists: that list
+is the backup directory.
 
 ## Failure Families
 

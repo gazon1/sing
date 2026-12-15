@@ -7,12 +7,12 @@ import com.singularity.todo.core.links.InternalLinkSchemes
 import com.singularity.todo.core.links.InternalLinks
 import com.singularity.todo.core.search.FreeTextRule
 import com.singularity.todo.core.search.SearchMode
-import com.singularity.todo.core.search.SearchTextIndex
 import com.singularity.todo.core.search.TextMatchPlan
 import com.singularity.todo.feature.notes.Note
 import com.singularity.todo.feature.notes.toNote
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.search.domain.port.InternalLinkRepository
+import com.singularity.todo.feature.search.domain.port.SearchTextIndex
 import com.singularity.todo.feature.tasks.domain.model.Task
 import kotlinx.coroutines.flow.first
 

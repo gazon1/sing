@@ -1,6 +1,6 @@
 package com.singularity.todo.feature.search
 
-import com.singularity.todo.core.search.IndexedRecord
+import com.singularity.todo.feature.search.domain.IndexedRecord
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.fakes.TestUsers

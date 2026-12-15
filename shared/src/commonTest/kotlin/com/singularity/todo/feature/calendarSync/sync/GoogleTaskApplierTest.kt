@@ -6,6 +6,7 @@ import com.singularity.todo.feature.calendarSync.domain.logic.EventShadowCodec
 import com.singularity.todo.feature.calendarSync.domain.logic.FieldOutcome
 import com.singularity.todo.feature.calendarSync.domain.logic.MergeResult
 import com.singularity.todo.feature.calendarSync.domain.logic.toShadow
+import com.singularity.todo.feature.calendarSync.domain.model.EventBoundary
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEvent
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventId
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventStatus
@@ -24,7 +25,9 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.toInstant
+import kotlinx.datetime.toLocalDateTime
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -88,9 +91,9 @@ class GoogleTaskApplierTest {
         calendarId = "primary",
         title = title,
         description = null,
-        startsAt = startsAt,
-        endsAt = endsAt,
-        allDay = allDay,
+        // The kind of a boundary is carried by its type: a calendar day, or a moment.
+        startsAt = startsAt?.boundary(allDay),
+        endsAt = endsAt?.boundary(allDay),
         location = null,
         recurrenceRule = null,
         status = status,
@@ -98,6 +101,14 @@ class GoogleTaskApplierTest {
         updatedAt = null,
         taskId = null,
     )
+
+    /** An all-day boundary names a calendar day; a timed one names a moment. */
+    private fun Instant.boundary(allDay: Boolean): EventBoundary =
+        if (allDay) {
+            EventBoundary.Day(toLocalDateTime(utc).date)
+        } else {
+            EventBoundary.Moment(this)
+        }
 
     private fun importRow(
         eventId: String = "evt-1",
@@ -162,7 +173,7 @@ class GoogleTaskApplierTest {
 
             applier().adoptPendingImports()
 
-            val row = assertNotNull(db.calendarImportEventDao().get(userId.value, "evt-1"))
+            val row = assertNotNull(db.calendarImportEventDao().get(userId.value, "primary", "evt-1"))
             assertNotNull(row.taskId)
         }
 
@@ -175,7 +186,7 @@ class GoogleTaskApplierTest {
 
             applier().adoptPendingImports()
 
-            val shadow = assertNotNull(db.googleEventShadowDao().get(userId.value, "evt-1"))
+            val shadow = assertNotNull(db.googleEventShadowDao().get(userId.value, "primary", "evt-1"))
             assertEquals(assertNotNull(shadow.taskId), allTasks().single().id.value)
             assertEquals(EventShadowCodec.encode(event().toShadow()), shadow.baseJson)
         }
@@ -217,6 +228,50 @@ class GoogleTaskApplierTest {
         }
 
     @Test
+    fun `an all-day import keeps the exact day Google gave`() =
+        runTest {
+            // The import row stores an all-day boundary as the UTC midnight of that day —
+            // the one instant that names the day itself. Reading it as a moment in the
+            // device's zone is what moved an imported all-day event to the neighbouring
+            // day east of Greenwich.
+            db.calendarImportEventDao().upsert(
+                importRow(
+                    startsAt = LocalDate(2026, 3, 4).atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds(),
+                    endsAt = LocalDate(2026, 3, 5).atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds(),
+                    allDay = true,
+                ),
+            )
+
+            applier().adoptPendingImports()
+
+            val created = allTasks().single()
+            assertEquals(LocalDate(2026, 3, 4), created.dueDate)
+            assertNull(created.dueTime)
+        }
+
+    @Test
+    fun `an imported all-day event goes back to Google with the same days`() =
+        runTest {
+            // The round trip: Google says «the 4th», the app keeps «the 4th», and the event
+            // the app writes back says «the 4th» again — with the end on the 5th, because
+            // the end of an all-day event is the exclusive next day.
+            db.calendarImportEventDao().upsert(
+                importRow(
+                    startsAt = LocalDate(2026, 3, 4).atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds(),
+                    endsAt = LocalDate(2026, 3, 5).atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds(),
+                    allDay = true,
+                ),
+            )
+            val applier = applier()
+            applier.adoptPendingImports()
+
+            val event = applier.desiredEvents("primary").single()
+
+            assertEquals(EventBoundary.Day(LocalDate(2026, 3, 4)), event.startsAt)
+            assertEquals(EventBoundary.Day(LocalDate(2026, 3, 5)), event.endsAt)
+        }
+
+    @Test
     fun `a remote change applies on the row the database holds, not on a stale snapshot`() =
         runTest {
             // A local writer lands between the applier reading the row and the applier
@@ -243,7 +298,7 @@ class GoogleTaskApplierTest {
                     TaskId("task-1"),
                     mergeOf(
                         title = FieldOutcome.ApplyToTask("Dentist moved"),
-                        startsAt = FieldOutcome.ApplyToTask(onePm),
+                        startsAt = FieldOutcome.ApplyToTask(EventBoundary.Moment(onePm)),
                     ),
                     remote,
                 )
@@ -305,7 +360,7 @@ class GoogleTaskApplierTest {
 
             assertEquals(2, result.failed)
             // Nothing linked, so both remain eligible on a later pass.
-            assertNull(db.calendarImportEventDao().get(userId.value, "evt-1")?.taskId)
+            assertNull(db.calendarImportEventDao().get(userId.value, "primary", "evt-1")?.taskId)
         }
 
     // ─── Remote change application ───────────────────────────────────────
@@ -422,7 +477,13 @@ class GoogleTaskApplierTest {
             taskRepo.seed(task)
             reminders.seed(reminderFor("task-1", fireAt = noon.toEpochMilliseconds() - 600_000))
             // Google moved the event two days later.
-            val merge = mergeOf(startsAt = FieldOutcome.ApplyToTask(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)))
+            val merge =
+                mergeOf(
+                    startsAt =
+                        FieldOutcome.ApplyToTask(
+                            EventBoundary.Moment(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
+                        ),
+                )
 
             val result =
                 applier().applyRemoteChange(
@@ -470,7 +531,12 @@ class GoogleTaskApplierTest {
             val result =
                 applier().applyRemoteChange(
                     TaskId("task-1"),
-                    mergeOf(startsAt = FieldOutcome.ApplyToTask(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc))),
+                    mergeOf(
+                        startsAt =
+                            FieldOutcome.ApplyToTask(
+                                EventBoundary.Moment(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
+                            ),
+                    ),
                     event(startsAt = LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
                 )
 
@@ -486,7 +552,12 @@ class GoogleTaskApplierTest {
             val result =
                 applier().applyRemoteChange(
                     TaskId("task-1"),
-                    mergeOf(startsAt = FieldOutcome.ApplyToTask(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc))),
+                    mergeOf(
+                        startsAt =
+                            FieldOutcome.ApplyToTask(
+                                EventBoundary.Moment(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
+                            ),
+                    ),
                     event(startsAt = LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
                 )
 
@@ -506,7 +577,12 @@ class GoogleTaskApplierTest {
             val result =
                 applier().applyRemoteChange(
                     TaskId("task-1"),
-                    mergeOf(startsAt = FieldOutcome.ApplyToTask(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc))),
+                    mergeOf(
+                        startsAt =
+                            FieldOutcome.ApplyToTask(
+                                EventBoundary.Moment(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
+                            ),
+                    ),
                     event(startsAt = LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
                 )
 
@@ -572,7 +648,6 @@ class GoogleTaskApplierTest {
                 title,
                 description,
                 startsAt,
-                FieldOutcome.NoOp,
                 FieldOutcome.NoOp,
                 FieldOutcome.NoOp,
                 FieldOutcome.NoOp,

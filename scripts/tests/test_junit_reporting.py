@@ -125,6 +125,48 @@ class AnnotationOutcomeTest(unittest.TestCase):
         out = run_annotations(self.dir)
         self.assertIn("::error file=src/test/kotlin/FailingTest.kt", out)
 
+    def test_annotation_properties_are_escaped_for_workflow_commands(self):
+        """A comma in a path or a percent in a title is data, not syntax."""
+        _write(
+            self.dir,
+            _xml(
+                '<failure message="assertion failed"/>',
+                cls="Failing:Suite",
+                file=' file="src/test/a,b.kt"',
+            ),
+        )
+        out = run_annotations(self.dir)
+        self.assertIn("file=src/test/a%2Cb.kt", out)
+        self.assertIn("title=com.example.Failing%3ASuite.test", out)
+
+    def test_percent_colon_and_comma_are_escaped_in_every_property(self):
+        """All property delimiters are data, including a percent sign itself."""
+        _write(
+            self.dir,
+            _xml(
+                '<failure message="assertion failed"/>',
+                cls="Failing%:Suite,Part",
+                file=' file="src/test/a,b%25.kt"',
+            ),
+        )
+        out = run_annotations(self.dir)
+        self.assertIn("file=src/test/a%2Cb%2525.kt", out)
+        self.assertIn("title=com.example.Failing%25%3ASuite%2CPart.test", out)
+
+    def test_newlines_and_carriage_returns_in_a_message_are_escaped(self):
+        """XML data cannot turn one annotation into a second workflow command."""
+        _write(
+            self.dir,
+            _xml(
+                '<failure message="first%&#13;&#10;::error file=evil.kt::injected"/>',
+                cls="Failing",
+            ),
+        )
+        out = run_annotations(self.dir)
+        self.assertIn("first%25%0D%0A::error file=evil.kt::injected", out)
+        commands = [line for line in out.splitlines() if line.startswith("::error ")]
+        self.assertEqual(1, len(commands), out)
+
     def test_error_testcase_is_not_counted_as_a_clean_pass(self):
         """F1: the summary line must not claim a pass for it."""
         _write(self.dir, _xml('<error message="boom"/>', cls="Erroring"))
@@ -178,6 +220,32 @@ class AnnotationOutcomeTest(unittest.TestCase):
         _write(self.dir, "<testsuite><testcase></testsuite>")
         out = run_annotations(self.dir)
         self.assertIn("::warning", out)
+
+    def test_several_suites_and_testcases_are_all_reported(self):
+        document = """
+        <testsuites>
+          <testsuite name="first">
+            <testcase classname="Example.Pass" name="ok()"/>
+            <testcase classname="Example.One" name="failed()">
+              <failure message="first"/>
+            </testcase>
+          </testsuite>
+          <testsuite name="second">
+            <testcase classname="Example.Two" name="errored()">
+              <error message="second"/>
+            </testcase>
+            <testcase classname="Example.Three" name="retried()">
+              <flakyFailure message="earlier"/><failure message="terminal"/>
+            </testcase>
+          </testsuite>
+        </testsuites>
+        """
+        _write(self.dir, document)
+        out = run_annotations(self.dir)
+        self.assertIn("3 failure(s)", out)
+        self.assertIn("1 clean pass(es)", out)
+        for classname in ("Example.One", "Example.Two", "Example.Three"):
+            self.assertIn(classname, out)
 
 
 class ReporterAgreementTest(unittest.TestCase):

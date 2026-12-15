@@ -39,6 +39,7 @@ if _added:
     sys.path.insert(0, _scripts_src)
 
 import click
+
 from sgate.commands.base import run
 from sgate.gatekit.gradle import module_build_relpaths
 
@@ -100,7 +101,7 @@ def _gitignore_patterns() -> list[re.Pattern[str]]:
     """Compile .gitignore into anchored regexes.
 
     A reference to a *generated* file is not a broken reference. `DIGEST.md` is
-    gitignored on purpose (see 5c0c2e9d — it is rebuilt by a post-checkout hook),
+    gitignored on purpose (see 5c0c2e9d — it is rebuilt by `just rd`),
     so it is absent in a fresh clone and present after a docs refresh. Reporting
     it as dead made the check environment-dependent: green on a machine where
     someone had run `just docs-regen`, red everywhere else. Consulting
@@ -138,7 +139,7 @@ def is_generated(ref: str) -> bool:
     write plain `DIGEST.md` — and references are resolved by basename elsewhere in
     this script. So the literal-path test missed those entirely, and the gate
     reported them dead on a fresh checkout while passing on any machine where the
-    post-checkout hook had run. That is precisely the environment-dependence the
+    digest had been refreshed. That is precisely the environment-dependence the
     gitignore handling was added to remove; it just did not cover the basename
     form of the same path.
     """

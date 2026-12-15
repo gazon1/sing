@@ -102,10 +102,6 @@ jobs:
       # Pillow (the renderer) and PyYAML (both commands) come from
       # scripts/src/pyproject.toml, which this action installs.
       - uses: ./.github/actions/setup-python-tools
-        with:
-          with-yaml-lint: 'false'
-          with-action-lint: 'false'
-
       # The version is passed to the installer as MAESTRO_VERSION. Checking the
       # variable and then running an unpinned `curl | bash` would assert a pin
       # and install whatever is newest.
@@ -150,9 +146,8 @@ jobs:
           set -euo pipefail
           GPU_MODE=host python3 scripts/ci/provision-avd.py
 
-      # The emulator, booted by the repository's own launcher. `./rm emulator`
-      # prints the serial on stdout and everything else on stderr, so
-      # `serial="$(./rm emulator)"` is the serial and nothing else.
+      # The emulator, booted by the repository's own launcher. The uv entry
+      # point prints the serial on stdout and everything else on stderr.
       #
       # The flags:
       #   -no-window        the runner has no display
@@ -177,7 +172,7 @@ jobs:
           EMULATOR_TIMEOUT: '600'
         run: |
           set -euo pipefail
-          serial="$(./rm emulator)"
+          serial="$(uv run --project scripts/src ensure-emulator)"
           if [ -z "$serial" ]; then
             echo "::error::the emulator did not report a serial"
             exit 1

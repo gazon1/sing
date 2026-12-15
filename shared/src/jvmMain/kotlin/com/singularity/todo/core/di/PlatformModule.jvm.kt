@@ -150,6 +150,7 @@ fun jvmPlatformModule(applicationRoot: File): Module =
         single { get<AppDatabase>().remoteConfigDao() }
         single { get<AppDatabase>().remoteConfigCacheDao() }
         single { get<AppDatabase>().attachmentDao() }
+        single { get<AppDatabase>().attachmentCleanupDao() }
         single { get<AppDatabase>().annotationDao() }
         single { get<AppDatabase>().reminderDao() }
         single { get<AppDatabase>().projectReminderDao() }

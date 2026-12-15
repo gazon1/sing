@@ -58,9 +58,9 @@ _SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
+import arch_suite  # noqa: PLC0415 — scripts are not a package
 from sgate.commands.base import run
 from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file_raw
-import arch_suite  # noqa: PLC0415 — scripts are not a package
 
 CLEAN = 0
 VALIDATION_FAILURE = 1
@@ -118,7 +118,7 @@ def _scanner():
 #: The tag that makes a class slow. A slow class carries the primary tag
 #: `slow` — that is the one the full population (`-Ptest.population=full`) selects
 #: it by — and, since 2026-10-22, a second tag from a dictionary: `slow:konsist`,
-#: `slow:migration`, `slow:data`, `slow:compose`, `slow:platform`. The sub-tag
+#: `slow:migration`, `slow:data`, `slow:compose`, `slow:load`, `slow:platform`. The sub-tag
 #: says what is slow; the primary tag says that the class is.
 SLOW_TAG = "slow"
 

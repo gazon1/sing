@@ -231,13 +231,13 @@ def try_run(args: list[str], **kwargs) -> subprocess.CompletedProcess | None:
     raised `TimeoutExpired` out of every caller, and the run ended with a traceback
     naming a subprocess instead of a verdict naming the device — on exactly the
     runs, an unresponsive emulator, where the reason is the thing being diagnosed.
+
+    Delegates to the shared emulator primitive (same OSError/TimeoutExpired->None
+    contract; non-zero exit returns CompletedProcess so callers decide meaning).
     """
-    try:
-        kwargs.setdefault("stdout", subprocess.PIPE)
-        kwargs.setdefault("stderr", subprocess.PIPE)
-        return run(args, **kwargs)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+    from emulator._device import run_captured
+
+    return run_captured(args, **kwargs)
 
 
 # ── device helpers ─────────────────────────────────────────────────────────────
@@ -247,9 +247,10 @@ def adb(*args: str, timeout: float = 5) -> str | None:
 
 def device_alive(serial: str) -> bool:
     """Both checks: adb get-state == device AND shell echo succeeds."""
-    state_ok = adb("-s", serial, "get-state") == "device"
-    ping_ok = adb("-s", serial, "shell", "echo", "ping") == "ping"
-    return state_ok and ping_ok
+    from emulator._device import adb_device_responsive
+
+    # 5s per probe: preserves the legacy timeout this runner used via adb().
+    return adb_device_responsive(serial, timeout=5)
 
 def device_model(serial: str) -> str:
     return (adb("-s", serial, "shell", "getprop", "ro.product.model") or "").strip()
@@ -271,34 +272,14 @@ def ensure_device(serial: str | None) -> str | None:
     prepended to PYTHONPATH below. `check=True` is meaningful: the command routes
     its verdict through ctx.exit, so a non-zero exit really is a failure.
     """
-    env = {**os.environ}
-    if serial:
-        env["SERIAL"] = serial
-    env["PYTHONPATH"] = os.pathsep.join(
-        filter(None, [str(SRC), env.get("PYTHONPATH", "")])
+    from emulator._device import ensure_device_via_cli
+
+    return ensure_device_via_cli(
+        serial=serial,
+        root=ROOT,
+        scripts_src=SRC,
+        python=sys.executable,
     )
-    try:
-        result = subprocess.run(
-            [sys.executable, "-m", "emulator"],
-            cwd=ROOT,
-            env=env,
-            text=True,
-            check=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        return result.stdout.strip().splitlines()[-1]
-    except subprocess.CalledProcessError as exc:
-        # The emulator module reports its verdict on stderr — which tool is missing,
-        # which exit code, and why. It used to be captured and dropped, so a
-        # acquisition that failed in CI printed "could not produce a ready device"
-        # and the reason lived in a pipe nobody read. In CI that cost a full
-        # 15-minute run to learn that `emulator` was not on PATH.
-        sys.stderr.write(exc.stderr or "")
-        sys.stderr.flush()
-        return None
-    except OSError:
-        return None
 
 
 def gradle(*args: str) -> subprocess.CompletedProcess:

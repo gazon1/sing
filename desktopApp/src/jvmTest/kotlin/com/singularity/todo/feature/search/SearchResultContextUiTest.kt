@@ -4,11 +4,11 @@ package com.singularity.todo.feature.search
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import com.singularity.todo.core.ids.UserId
-import com.singularity.todo.core.search.IndexedRecord
 import com.singularity.todo.core.text.FieldOwnedText
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectId
+import com.singularity.todo.feature.search.domain.IndexedRecord
 import com.singularity.todo.feature.search.presentation.nav.PreviewSearchNavigator
 import com.singularity.todo.feature.search.query.SimpleFilter
 import com.singularity.todo.feature.tasks.domain.model.Task

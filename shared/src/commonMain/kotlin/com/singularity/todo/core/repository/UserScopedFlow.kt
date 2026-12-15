@@ -1,7 +1,6 @@
 package com.singularity.todo.core.repository
 
 import com.singularity.todo.core.ids.UserId
-import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
@@ -17,9 +16,9 @@ import kotlinx.coroutines.flow.flatMapLatest
  * ```
  *
  * How it works:
- * - [ProfileAwareCurrentUser.liveScopedUserId] is a `combine` over two `StateFlow`s, so
+ * - [CurrentUserContext.liveScopedUserId] is a `combine` over two `StateFlow`s, so
  *   it emits the *current* identity synchronously on collection. It is deliberately
- *   NOT [ProfileAwareCurrentUser.scopedUserId]: that one is a `StateFlow` seeded at
+ *   NOT [CurrentUserContext.scopedUserId]: that one is a `StateFlow` seeded at
  *   construction and corrected by an async collector, so collecting it right after a
  *   profile switch yields the previous identity — the old profile's rows, or none.
  * - [flatMapLatest] cancels the previous subscription whenever userId changes,
@@ -34,5 +33,5 @@ import kotlinx.coroutines.flow.flatMapLatest
  *   the same stream of data.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-fun <T> ProfileAwareCurrentUser.observeForCurrentUser(source: (userId: UserId) -> Flow<T>): Flow<T> =
+fun <T> CurrentUserContext.observeForCurrentUser(source: (userId: UserId) -> Flow<T>): Flow<T> =
     liveScopedUserId.flatMapLatest { userId -> source(userId) }

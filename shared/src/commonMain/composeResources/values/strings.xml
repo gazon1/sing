@@ -50,6 +50,15 @@
     <string name="menu_restore">Restore</string>
     <string name="menu_archive">Archive</string>
     <string name="menu_delete">Delete</string>
+    <!-- The menu's projects section: the heading, the way into the full list,
+         and the two ways the tree is folded and unfolded. The label and the
+         icon say the same thing, so they say it in the same words (#2821). -->
+    <string name="menu_projects">Projects</string>
+    <string name="menu_all_projects">All projects</string>
+    <string name="menu_projects_collapse">Collapse projects</string>
+    <string name="menu_projects_expand">Expand projects</string>
+    <string name="menu_project_collapse">Collapse %1$s</string>
+    <string name="menu_project_expand">Expand %1$s</string>
     <!-- The agenda top bar. The infrequent actions live in an overflow menu, and
          a menu row without a label says nothing about what it does. -->
     <string name="agenda_saved_views">Saved views</string>
@@ -240,6 +249,32 @@
     <string name="recurrence_option_yearly_on_date">Yearly on date</string>
     <string name="task_no_start_date">No start date</string>
 
+    <!-- What the create editor says when it drops a rule of its own. A task with
+         several dates is not a series, and the person is told so in the language
+         the screen is drawn in (#2330). -->
+    <string name="task_recurrence_dropped">Repeat cancelled: several dates selected</string>
+
+    <!-- The account screen: the cards it draws, the actions they offer and
+         what they say about the session. The headings and the buttons name
+         the same thing, so they are named the same way (#2821). -->
+    <string name="account_active_profile">Active profile</string>
+    <string name="account_signed_in">Signed in</string>
+    <string name="account_signed_in_as">Signed in as</string>
+    <string name="account_not_signed_in">Not signed in</string>
+    <string name="account_standalone_explanation">This device works on its own. Attach an account to keep your data across devices.</string>
+    <string name="account_title">Account</string>
+    <string name="account_checking_session">Checking the session…</string>
+    <string name="account_security">Security</string>
+    <string name="account_change_password">Change password</string>
+    <string name="account_profiles">Profiles</string>
+    <string name="account_switch_profile">Switch profile</string>
+    <string name="account_switch_profile_explanation">Switch to a different profile (Personal, AI Agent, etc.). Each profile has its own tasks, projects, and tags.</string>
+    <string name="account_attach">Attach account</string>
+    <string name="account_attach_explanation">Create an account using your current anonymous session\'s data.</string>
+    <string name="account_sign_out">Sign out</string>
+    <string name="account_sign_out_signed_in">You will be signed out of this account on this device. Your tasks stay on this device.</string>
+    <string name="account_sign_out_anonymous">You are not signed in. Signing out returns you to the sign-in screen. Your tasks stay on this device.</string>
+
     <!-- The undo offers. The toast that offers to reverse a deletion says what
          was deleted and offers the way back — in the language the screen is
          drawn in, because the toast is part of the screen. -->
@@ -251,5 +286,529 @@
     <string name="subtask_deleted">Subtask "%1$s" deleted</string>
     <string name="series_deleted">Series deleted</string>
 
+    <!-- The rich-text toolbar. The bar's own row and the overflow menu share
+         one vocabulary of formatting actions, and every action is named in the
+         language the screen is drawn in. -->
+    <string name="editor_bold">Bold</string>
+    <string name="editor_italic">Italic</string>
+    <string name="editor_underline">Underline</string>
+    <string name="editor_strikethrough">Strikethrough</string>
+    <string name="editor_heading_1">Heading 1</string>
+    <string name="editor_heading_2">Heading 2</string>
+    <string name="editor_heading_3">Heading 3</string>
+    <string name="editor_bullet_list">Bullet list</string>
+    <string name="editor_numbered_list">Numbered list</string>
+    <string name="editor_inline_code">Inline code</string>
+    <string name="editor_align_left">Align left</string>
+    <string name="editor_align_center">Align center</string>
+    <string name="editor_align_right">Align right</string>
+    <string name="editor_external_link">External link</string>
+    <string name="editor_internal_link">Internal link</string>
+    <string name="editor_remove_link">Remove link</string>
+    <string name="editor_redo">Redo</string>
+    <string name="editor_more_options">More formatting options</string>
+
+    <!-- The links of the editor: the external address dialog and the internal
+         target picker. -->
+    <string name="link_dialog_title">Insert Link</string>
+    <string name="link_dialog_url">URL</string>
+    <string name="action_insert">Insert</string>
+    <string name="link_picker_placeholder">Search notes and tasks...</string>
+    <string name="link_picker_no_results">No results found</string>
+    <string name="link_picker_hint">Type to search notes and tasks</string>
+    <string name="link_kind_note">Note</string>
+    <string name="link_kind_task">Task</string>
+
+    <!-- The empty states. The copy a screen has of its own stays the screen's;
+         these are the ones the shared component and its callers share. -->
+    <string name="empty_no_notes">No notes yet</string>
+    <string name="empty_no_notes_subtitle">Notes keep your ideas, lists and plans in one place</string>
+    <string name="action_create_note">Create note</string>
+    <string name="empty_no_tasks">No tasks yet</string>
+    <string name="empty_no_tasks_subtitle">Tap + to create one</string>
+    <string name="empty_no_tasks_match_filters">No tasks match filters</string>
+    <string name="empty_no_results">No results</string>
+    <string name="empty_no_results_found">No results found</string>
+    <string name="empty_no_results_filters">Nothing matched with these filters.</string>
+    <string name="empty_no_results_query">Nothing matched this search.</string>
+    <string name="empty_try_different_search">Try a different search</string>
+    <string name="empty_search_prompt">Enter a search query</string>
+    <string name="action_clear_filters">Clear filters</string>
+    <string name="action_clear_query">Clear query</string>
+    <string name="empty_nothing_here">Nothing here</string>
+    <string name="action_create_task">Create task</string>
+    <string name="empty_something_went_wrong">Something went wrong</string>
+    <string name="action_retry">Retry</string>
+
+    <!-- Discard-changes dialog (shared). -->
+    <string name="discard_changes_title">Discard changes?</string>
+    <string name="discard_changes_message">You have unsaved changes. If you leave now, your changes will be lost.</string>
+    <string name="discard_changes_discard">Discard</string>
+    <string name="discard_changes_keep_editing">Keep editing</string>
+
+    <!-- Save indicator. -->
+    <string name="saved">Saved</string>
+
+    <!-- Destination names (shell). -->
+    <string name="destination_pomodoro">Pomodoro</string>
+    <string name="destination_statistics">Statistics</string>
+    <string name="destination_calendar">Calendar</string>
+    <string name="destination_notes">Notes</string>
+    <string name="destination_ai_chat">AI Chat</string>
+    <string name="destination_search">Search</string>
+    <string name="destination_external_agent">External Agent</string>
+    <string name="destination_proposals">Proposals</string>
+    <string name="destination_archive">Archive</string>
+    <string name="destination_settings">Settings</string>
+    <string name="destination_ai_usage">AI Usage</string>
+    <string name="destination_profiles">Profiles</string>
+    <string name="destination_attach_account">Attach Account</string>
+    <string name="destination_change_password">Change Password</string>
+    <string name="destination_verify_email">Verify Email</string>
+    <string name="destination_tasks">Tasks</string>
+    <string name="destination_project_tasks">Project Tasks</string>
+    <string name="destination_new_project">New Project</string>
+    <string name="destination_project">Project</string>
+    <string name="destination_attachment">Attachment</string>
+    <string name="destination_projects">Projects</string>
+    <string name="destination_inbox">Inbox</string>
+    <string name="destination_today">Today</string>
+    <string name="destination_upcoming">Upcoming</string>
+    <string name="destination_saved_views">Saved views</string>
+    <string name="destination_saved_view">Saved view</string>
+    <string name="destination_edit_view">Edit view</string>
+    <string name="destination_new_view">New view</string>
+    <string name="destination_blocked">Blocked</string>
+    <string name="destination_stagnant">Stagnant</string>
+    <string name="destination_overdue">Overdue</string>
+    <string name="destination_tags">Tags</string>
+    <string name="destination_tag">Tag</string>
+    <string name="menu_profile_sync">Profile &amp; sync</string>
+    <string name="menu_quick_search">Quick search</string>
+    <string name="menu_account">Account</string>
+    <string name="menu_search_section">Search</string>
+    <string name="menu_destinations">Destinations</string>
+
+    <!-- The backup screen: the title, the two kinds of backup it holds, the
+         actions on an archive, and the questions the dialogs ask. The screen
+         says what the archive is and what the password does, so it says it in
+         the language the screen is drawn in (#3459). -->
+    <string name="backup_title">Backup &amp; Restore</string>
+    <string name="backup_back">Back</string>
+    <string name="backup_create">Create backup</string>
+    <string name="backup_restore">Restore…</string>
+    <string name="backup_restore_action">Restore</string>
+    <string name="backup_archive_contents">An archive carries your account\'s content — tasks, notes, projects, tags, reminders, saved views, attachments and chat history, among others. Pending AI suggestions and staged calendar imports are not carried, and settings are exported separately.</string>
+    <string name="backup_export_settings">Export settings</string>
+    <string name="backup_import_settings">Import settings</string>
+    <string name="backup_working">Working…</string>
+    <string name="backup_last_backup">Last backup created</string>
+    <string name="backup_items_count">%1$d items</string>
+    <string name="backup_local_backups">Local backups</string>
+    <string name="backup_none_yet">No backups yet</string>
+    <string name="backup_cloud_backups">Cloud backups</string>
+    <string name="backup_device_backs_up">This device backs up to the cloud on its own</string>
+    <string name="backup_let_device_back_up">Let this device back up on its own</string>
+    <string name="backup_load_cloud">Load cloud backups</string>
+    <string name="backup_no_archives_in_cloud">No archives in the cloud</string>
+    <string name="backup_settings_ready">Settings snapshot ready</string>
+    <string name="backup_share">Share</string>
+    <string name="backup_push_to_cloud">Push to cloud</string>
+    <string name="backup_push_text">The archive is encrypted with this password before it leaves the device. The server never sees it, and nobody can open the archive without it.</string>
+    <string name="backup_push">Push</string>
+    <string name="backup_restore_from_cloud">Restore from cloud</string>
+    <string name="backup_restore_from_cloud_text">Restore overwrites the current data with the archive %1$s. The archive is encrypted — enter the password it was pushed with.</string>
+    <string name="backup_authorize_title">Back up on its own</string>
+    <string name="backup_authorize_text">This device will keep a copy of your data in the cloud every day, with nobody here to type a password. Enter your backup password once: it wraps a key that stays on this device, and you will need the same password to restore an archive. Archives that are already in the cloud keep the password they were made with.</string>
+    <string name="backup_authorize">Authorize</string>
+    <string name="backup_save_to_file">Save to file</string>
+    <string name="backup_delete">Delete</string>
+    <string name="backup_restore_dialog_title">Restore backup</string>
+    <string name="backup_restore_dialog_text">Restore will overwrite current data. Are you sure?</string>
+    <string name="backup_delete_dialog_title">Delete backup</string>
+    <string name="backup_delete_dialog_text">This backup will be permanently deleted. This action cannot be undone.</string>
+    <string name="backup_password">Password</string>
+
+    <!-- The card of AI suggestions: what it is, the two answers it offers and
+         the fields it asks for. The three marks on the row are affordances, so
+         they carry a spoken name of their own (#3460). -->
+    <string name="proposal_suggestions_title">AI Suggestions</string>
+    <string name="proposal_accept_all">Accept all</string>
+    <string name="proposal_dismiss">Dismiss</string>
+    <string name="proposal_send">Send</string>
+    <string name="proposal_reason_placeholder">Reason (optional)</string>
+    <string name="proposal_value_label">The value you want</string>
+    <string name="proposal_cannot_be_applied">This change cannot be applied: %1$s</string>
+    <string name="proposal_outcome_with_reason">%1$s — %2$s</string>
+    <string name="proposal_accept_label">Accept</string>
+    <string name="proposal_turn_down_label">Turn down</string>
+    <string name="proposal_edit_label">Edit the value</string>
+
+    <plurals name="project_sub_projects_count">
+        <item quantity="one">%1$d sub-project</item>
+        <item quantity="other">%1$d sub-projects</item>
+    </plurals>
+    <plurals name="project_tag_groups_count">
+        <item quantity="one">%1$d tag group</item>
+        <item quantity="other">%1$d tag groups</item>
+    </plurals>
+    <plurals name="project_see_all_tasks">
+        <item quantity="one">See all %1$d task</item>
+        <item quantity="other">See all %1$d tasks</item>
+    </plurals>
+    <string name="project_add_existing_task">Add existing task</string>
+    <string name="project_add_task_placeholder">Add a task...</string>
+    <string name="project_search_tasks_placeholder">Search tasks...</string>
+
+    <string name="auth_sign_up">Sign Up</string>
+    <string name="auth_sign_in">Sign In</string>
+    <string name="auth_toggle_have_account">Already have an account? Sign In</string>
+    <string name="auth_toggle_no_account">Don't have an account? Sign Up</string>
+    <string name="auth_continue_offline">Continue Offline</string>
+    <string name="auth_connect_server">Connect your server</string>
+    <string name="auth_server_config_help">Paste the project URL and the anon key from your Supabase project settings. The anon key is publishable, not a secret.</string>
+    <string name="auth_project_url">Project URL</string>
+    <string name="auth_anon_key_publishable">Anon key (publishable)</string>
+    <string name="auth_save">Save</string>
+    <string name="auth_continue_without_account">Continue without an account</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_cannot_be_undone">This action cannot be undone.</string>
+    <string name="action_create">Create</string>
+    <string name="profile_profiles">Profiles</string>
+    <string name="profile_new">New</string>
+    <string name="profile_delete_title">Delete profile?</string>
+    <string name="profile_delete_message">"%1$s" will be permanently deleted. This cannot be undone.</string>
+    <string name="profile_default">Default</string>
+    <string name="profile_active">Active</string>
+    <string name="profile_new_profile">New Profile</string>
+    <string name="profile_name">Name</string>
+    <string name="profile_emoji">Emoji</string>
+    <string name="profile_color">Colour %1$s</string>
+    <string name="profile_color_selected">, selected</string>
+    <string name="profile_color_blue">Blue</string>
+    <string name="profile_color_green">Green</string>
+    <string name="profile_color_red">Red</string>
+    <string name="profile_color_orange">Orange</string>
+    <string name="profile_color_purple">Purple</string>
+    <string name="profile_color_cyan">Cyan</string>
+    <string name="profile_color_pink">Pink</string>
+    <string name="profile_color_grey">Grey</string>
+    <string name="profile_color_custom">Custom</string>
+    <string name="saved_agenda_delete_view">Delete view?</string>
+    <string name="saved_agenda_add_section">Add section</string>
+    <string name="saved_agenda_no_options_available">No %1$s available yet</string>
+    <string name="saved_agenda_match_all_tags">Match all of these tags</string>
+    <string name="saved_agenda_by_text_pattern">By text pattern</string>
+    <string name="saved_agenda_pattern_help">Tasks whose title matches this regular expression (case-insensitive).</string>
+    <string name="saved_agenda_pattern">Pattern</string>
+    <string name="saved_agenda_pattern_placeholder">e.g. meeting|review</string>
+    <string name="saved_agenda_by_date_range">By date range</string>
+    <string name="saved_agenda_from">From: %1$s</string>
+    <string name="saved_agenda_to">To: %1$s</string>
+    <string name="saved_agenda_to_before_from">"To" must be on or after "From".</string>
+    <string name="notes_selected_count">%1$d selected</string>
+    <string name="notes_exit_selection">Exit selection</string>
+    <string name="notes_delete_selected">Delete selected</string>
+    <string name="notes_title">Notes</string>
+    <string name="notes_sort">Sort</string>
+    <string name="notes_create_note">Create note</string>
+    <string name="notes_search">Search notes</string>
+    <string name="notes_clear_search">Clear search</string>
+    <string name="notes_quick_add">Quick add note...</string>
+    <string name="notes_deleted">"%1$s" deleted</string>
+    <string name="notes_undo">Undo</string>
+    <string name="notes_filter_all">All</string>
+    <string name="notes_filter_pinned">Pinned</string>
+    <string name="notes_filter_archived">Archived</string>
+    <string name="notes_sort_updated_desc">Recently updated</string>
+    <string name="notes_sort_updated_asc">Oldest updated</string>
+    <string name="notes_title_asc">Title A–Z</string>
+    <string name="notes_title_desc">Title Z–A</string>
+    <string name="note_delete_title">Delete note?</string>
+    <string name="note_title">Note</string>
+    <string name="note_edit">Edit</string>
+    <string name="note_delete">Delete</string>
+    <string name="note_not_found">Note not found</string>
+    <plurals name="note_word_count">
+        <item quantity="one">%1$d word</item>
+        <item quantity="other">%1$d words</item>
+    </plurals>
+    <plurals name="note_char_count">
+        <item quantity="one">%1$d char</item>
+        <item quantity="other">%1$d chars</item>
+    </plurals>
+
+    <!-- The built-in empty states. A screen that has nothing to show says one of
+         these; a screen with its own copy keeps its own copy. -->
+
+    <!-- The internal link picker. -->
+
+    <!-- The rich editor toolbar. The words name the action; the picture draws it. -->
+    <string name="editor_blockquote">Blockquote</string>
+    <!-- The saved-agenda editor: the section types it offers, and the description
+         of every selector a section can hold. The domain says what a selector
+         means; these say it in words, in the language the app is in. The dynamic
+         parts - a count, a date, a status, a pattern the user typed - stay in the
+         text as values. -->
+    <string name="saved_agenda_template_active_tasks">Active tasks</string>
+    <string name="saved_agenda_template_completed_tasks">Completed tasks</string>
+    <string name="saved_agenda_template_due_today">Due today</string>
+    <string name="saved_agenda_template_overdue">Overdue</string>
+    <string name="saved_agenda_template_no_date">No date</string>
+    <string name="saved_agenda_template_this_week">This week</string>
+    <string name="saved_agenda_template_next_week">Next week</string>
+    <string name="saved_agenda_template_in_progress">In progress</string>
+    <string name="saved_agenda_template_next_up">Next up</string>
+    <string name="saved_agenda_template_no_state">No state</string>
+    <string name="saved_agenda_template_blocked">Blocked</string>
+    <string name="saved_agenda_template_follow_ups">Follow-ups</string>
+    <string name="saved_agenda_template_by_tag">By tag</string>
+    <string name="saved_agenda_template_by_project">By project</string>
+    <string name="saved_agenda_template_by_priority">By priority</string>
+    <string name="saved_agenda_template_by_status">By status</string>
+
+    <string name="selector_bucket_overdue">Overdue tasks</string>
+    <string name="selector_bucket_today">Today</string>
+    <string name="selector_bucket_tomorrow">Tomorrow</string>
+    <string name="selector_bucket_this_week">This week</string>
+    <string name="selector_bucket_next_week">Next week</string>
+    <string name="selector_bucket_this_month">This month</string>
+    <string name="selector_bucket_next_month">Next month</string>
+    <string name="selector_bucket_yesterday">Yesterday</string>
+    <string name="selector_bucket_no_date">No date</string>
+    <string name="selector_bucket_future">Future tasks</string>
+    <string name="selector_date_range">Date range: %1$s – %2$s</string>
+    <string name="selector_status_active">Active</string>
+    <string name="selector_status_completed">Completed</string>
+    <string name="selector_status_all">All</string>
+    <string name="selector_priority">Priority: %1$s</string>
+    <string name="selector_priority_not">Priority not: %1$s</string>
+    <string name="selector_priority_high">High</string>
+    <string name="selector_priority_medium">Medium</string>
+    <string name="selector_priority_low">Low</string>
+    <string name="selector_priority_none">None</string>
+    <string name="selector_priority_urgent">Urgent</string>
+    <string name="selector_all_tags">All tags: %1$d</string>
+    <string name="selector_any_tag">Any tag: %1$d</string>
+    <string name="selector_no_project">No project</string>
+    <string name="selector_project">Project</string>
+    <plurals name="selector_projects_count">
+        <item quantity="one">%1$d project</item>
+        <item quantity="other">%1$d projects</item>
+    </plurals>
+    <string name="selector_pinned">Pinned</string>
+    <string name="selector_completed">Completed</string>
+    <string name="selector_overdue">Overdue</string>
+    <string name="selector_blocked">Blocked</string>
+    <string name="selector_state_open">No state</string>
+    <string name="selector_state_next_up">Next up</string>
+    <string name="selector_state_in_progress">In progress</string>
+    <string name="selector_follow_up">Follow-ups</string>
+    <string name="selector_stagnant">Stagnant</string>
+    <string name="selector_regexp">Regex: %1$s</string>
+    <plurals name="selector_all_of_rules">
+        <item quantity="one">All of (%1$d rule)</item>
+        <item quantity="other">All of (%1$d rules)</item>
+    </plurals>
+    <plurals name="selector_any_of_rules">
+        <item quantity="one">Any of (%1$d rule)</item>
+        <item quantity="other">Any of (%1$d rules)</item>
+    </plurals>
+    <string name="selector_not">Not: %1$s</string>
+    <string name="selector_all_tasks">All tasks</string>
+    <string name="selector_work_block">Work block: %1$s–%2$s</string>
+
+<!-- Tag groups: the list of groups and the destructive act of removing one.
+         The group's own name is the user's data and stays out of the bundle. -->
+
+    <string name="tag_groups_empty">No tag groups yet</string>
+
+    <string name="tag_group_delete_description">Delete tag group</string>
+
+    <string name="tag_group_delete_title">Delete tag group?</string>
+
+    <string name="tag_group_delete_message">Tags in this group will be ungrouped. The tags themselves are kept.</string>
+
+<!-- The project icon picker: the sheet's own chrome and the search over the
+         emoji catalogue. The emoji themselves are values, not copy. -->
+
+    <string name="project_icon_close">Close</string>
+
+    <string name="project_icon_title">Icon</string>
+
+    <string name="project_icon_none">None</string>
+
+    <string name="project_icon_recent">Recent</string>
+
+    <string name="project_icon_emoji">Emoji</string>
+
+    <string name="project_icon_custom">Custom emoji</string>
+
+    <string name="project_icon_add">Add</string>
+
+    <string name="project_icon_search">Search emoji</string>
+
+    <string name="project_icon_clear_search">Clear search</string>
+
+    <string name="project_icon_no_match">No emoji match &quot;%1$s&quot;</string>
+
+<!-- The project colour picker. -->
+
+    <string name="project_color_title">Color</string>
+
+<!-- The destructive action in a dialog, where there is no menu to name it. -->
+
+    <string name="action_edit">Edit</string>
+
+<!-- The saved-search dialogs: naming a search and renaming one. The name
+         itself is what the user typed and stays out of the bundle. -->
+
+    <string name="search_save_title">Save Search</string>
+
+    <string name="search_rename_title">Rename Search</string>
+
+    <string name="search_name_label">Search name</string>
+
+    <string name="search_rename_action">Rename</string>
+
+<!-- The switch that says which question the search is asking, and what
+         the slower of the two answers costs. -->
+
+    <string name="search_mode_word">Word</string>
+
+    <string name="search_mode_contains">Contains</string>
+
+    <string name="search_mode_contains_note">Contains mode reads every record — slower than the word search.</string>
+
+<!-- The attachment viewer: what the device can and cannot do with a file,
+         and the two ways out of the screen that failed to open it. -->
+
+    <string name="attachment_share">Share</string>
+
+    <string name="attachment_open_again">Open again</string>
+
+    <string name="attachment_no_handler">No installed app can open %1$s.</string>
+
+    <string name="attachment_pass_to_another_app">You can pass it to another app instead.</string>
+
+    <string name="attachment_opening_in_another_app">Opening %1$s in another app.</string>
+
+<!-- The annotation panel: the notes a person made over a text attachment.
+         The quoted text and the note itself are the user's data. -->
+
+    <plurals name="annotations_title">
+        <item quantity="one">Annotations (%1$d)</item>
+        <item quantity="other">Annotations (%1$d)</item>
+    </plurals>
+
+    <string name="annotations_empty">No annotations yet.</string>
+
+    <string name="annotations_label">Notes</string>
+
+    <plurals name="annotations_count">
+        <item quantity="one">Notes (%1$d)</item>
+        <item quantity="other">Notes (%1$d)</item>
+    </plurals>
+
+    <string name="annotation_new">New annotation</string>
+
+    <string name="annotation_edit_title">Edit annotation</string>
+
+    <string name="annotation_text_changed">text changed</string>
+
+    <string name="annotation_no_note">(no note)</string>
+
+    <string name="annotation_start">Start</string>
+
+    <string name="annotation_end">End</string>
+
+    <string name="annotation_selected_text">Selected text</string>
+
+    <string name="annotation_note">Note</string>
+
+<!-- The statistics dashboard: the tabs, the counts and the states each
+         query can be in. The names of tasks, projects and saved views are the
+         user's data and stay out of the bundle. -->
+
+    <string name="statistics_title">Statistics</string>
+
+    <string name="statistics_tab_tasks">Tasks</string>
+
+    <string name="statistics_tab_time">Time</string>
+
+    <string name="statistics_tab_health">Health</string>
+
+    <string name="statistics_loading">Loading…</string>
+
+    <string name="statistics_completed">Completed</string>
+
+    <string name="statistics_avg_per_day">Avg/Day</string>
+
+    <string name="statistics_nothing_recorded">Nothing recorded yet</string>
+
+    <string name="statistics_by_project">By project</string>
+
+    <string name="statistics_more_projects">+%1$d more</string>
+
+    <string name="statistics_no_time_entries">No time entries in the last %1$d days</string>
+
+    <string name="statistics_task_health_unavailable">Task health unavailable</string>
+
+    <string name="statistics_open_tasks">Open tasks</string>
+
+    <string name="statistics_bucket_blocked">Blocked</string>
+
+    <string name="statistics_bucket_stagnant">Not touched in a while</string>
+
+    <string name="statistics_bucket_fine">On track</string>
+
+    <string name="statistics_bucket_overdue_hint">Past the due date and still open</string>
+
+    <string name="statistics_bucket_blocked_hint">Waiting on something that is not finished</string>
+
+    <string name="statistics_bucket_stagnant_hint">Undated, and idle past your staleness threshold</string>
+
+    <string name="statistics_bucket_fine_hint">No overdue, blocked or stagnation condition</string>
+
+    <string name="statistics_median_untouched">Median time untouched: %1$s</string>
+
+    <string name="statistics_under_a_day">under a day</string>
+
+    <string name="statistics_completion_rate">Completion rate: %1$s</string>
+
+    <string name="statistics_completion_rate_empty">Completion rate: nothing created yet</string>
+
+    <string name="statistics_attention_unavailable">The attention list is unavailable</string>
+
+    <string name="statistics_nothing_needs_attention">Nothing needs attention right now</string>
+
+    <string name="statistics_needs_attention">Needs attention</string>
+
+    <string name="statistics_set_aside">Set aside for now</string>
+
+    <string name="statistics_and_more">and %1$d more</string>
+
+<!-- The counts the dashboard shows are counts of days and of items, and a
+         Russian reader counts them with three forms rather than two. -->
+
+    <plurals name="statistics_last_days">
+        <item quantity="one">Last %1$d day</item>
+        <item quantity="other">Last %1$d days</item>
+    </plurals>
+
+    <plurals name="statistics_range_days">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+
+    <plurals name="statistics_days_count">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+
+    <plurals name="statistics_items_not_shown">
+        <item quantity="one">%1$d item is not shown right now</item>
+        <item quantity="other">%1$d items are not shown right now</item>
+    </plurals>
 </resources>
 

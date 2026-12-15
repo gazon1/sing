@@ -989,7 +989,6 @@ machine-readable output; exit code `2` means the command line was wrong,
 | `singularity-adr prune [--keep slug]` | uncited decisions, never deleted (#525) |
 | `singularity-adr validate` | run the repository's ADR status gate |
 | `singularity-adr version [--check]` | which build this is, and does it match the checkout |
-| `singularity-adr upgrade [--check|--force]` | rebuild this binary when it no longer matches |
 
 Global flags:
 
@@ -1013,8 +1012,8 @@ below are the same strings the server sends, so they cannot drift.
 #### Before you push
 
 ```bash
-singularity-adr validate   # what check_adr_status.py will enforce
-singularity-adr stale      # decisions the gate will reject next push
+just adr validate   # what check_adr_status.py will enforce
+just adr stale      # decisions the gate will reject next push
 ```
 
 Both wrap the repository's own Python gates rather than reimplementing them, so a

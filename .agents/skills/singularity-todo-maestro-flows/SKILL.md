@@ -26,17 +26,16 @@ process-verification gotchas) — delegate to `singularity-todo-emulator-launch`
 Device prep (wake, unlock, IME workaround, install, logcat) is
 `singularity-todo-adb-workflow` / `run-maestro`.
 
-**`ensure-emulator` and `run-maestro` have to be on PATH.** Both are console
-scripts of this repository's package, installed into the gate tooling venv of
-the checkout that installed them (`~/.venvs/singularity-todo-<checkout>/bin`):
+**Run the commands through the checkout-local uv project:**
 
 ```bash
-export PATH="$HOME/.venvs/singularity-todo-$(basename "$PWD")/bin:$PATH"
+just setup
+just emulator
+just maestro --dry-run
 ```
 
-`python3 scripts/ci/setup-local-tools.py` creates that venv. `just ui-maestro` and
-`just gate-maestro` call `run-maestro` by name, so the same PATH applies to
-them.
+`just emulator`, `just maestro`, `just ui-maestro` and `just gate-maestro` all
+resolve through `uv run --project scripts/src`.
 
 ## Running
 

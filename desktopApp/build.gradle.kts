@@ -186,7 +186,17 @@ dependencies {
     implementation(libs.koin.core)
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons.extended)
-    implementation(libs.rich.editor.compose)
+    // The editor library is a *test* dependency here, and only a test dependency:
+    // the adapter that owns it lives in :shared, and no production source of the
+    // desktop app names the library. Its tests drive the library's surfaces
+    // directly, which is what a test of the adapter is allowed to do.
+    //
+    // It was `implementation` before, and that put the library on the compile
+    // classpath of production desktop code that has no business naming it. The
+    // runtime still finds it: :shared declares it as `implementation`, and an
+    // implementation dependency is on the runtime classpath of everything that
+    // consumes the module.
+    testImplementation(libs.rich.editor.compose)
     implementation(libs.compose.material)
     implementation(libs.coil.compose)
     implementation(libs.clikt)
@@ -469,6 +479,25 @@ tasks.withType<Test>().configureEach {
     // and this task still reported BUILD SUCCESSFUL. Discovering zero tests is a
     // configuration error, not a pass — see also `TestTagCoverageTest`.
     failOnNoDiscoveredTests = true
+
+    // `RetryCases` is a FIXTURE, not a suite member, and the suite's own
+    // docstring says so: the bodies below are supposed to fail, and they are
+    // executed by `DesktopRetryPolicyTest` in a JUnit Platform run of its own,
+    // which is the only way to see the final JUnit status of a failing test.
+    //
+    // The outer run used to pick the class up anyway (its file is deliberately
+    // not named `*Test.kt`, but the JUnit Platform discovers by annotation,
+    // not by name), and each of its six methods then ABORTED on its
+    // `assumeTrue` guard: six skipped tests in the report, every local run.
+    // `scripts/check-test-runs.py` reads a skipped test as lost coverage
+    // (its ceiling is 0 across the board), so the local lane has been red on
+    // that step since the class landed — the coverage was never lost, the
+    // count was wrong.
+    //
+    // Excluding the class from THIS task realises the documented intent: the
+    // suite does not contain it, and the in-process launcher still runs it —
+    // the filter is Gradle's, and the launcher does not read it.
+    filter { excludeTestsMatching("com.singularity.todo.test.RetryCases") }
 
     // The test JVM is headless BY CONSTRUCTION, not by accident of the host.
     //

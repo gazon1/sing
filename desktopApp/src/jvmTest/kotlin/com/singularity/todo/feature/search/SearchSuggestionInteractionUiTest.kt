@@ -8,7 +8,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import com.singularity.todo.core.ids.UserId
-import com.singularity.todo.core.search.IndexedRecord
 import com.singularity.todo.core.search.SearchMode
 import com.singularity.todo.core.text.FieldOwnedText
 import com.singularity.todo.core.ui.TestTags
@@ -16,6 +15,7 @@ import com.singularity.todo.feature.notes.Note
 import com.singularity.todo.feature.notes.NoteId
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectId
+import com.singularity.todo.feature.search.domain.IndexedRecord
 import com.singularity.todo.feature.search.domain.SavedSearch
 import com.singularity.todo.feature.search.domain.SavedSearchId
 import com.singularity.todo.feature.search.presentation.nav.PreviewSearchNavigator

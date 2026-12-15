@@ -36,8 +36,35 @@
         domain="file"
         path="attachments/" />
 
-    <!-- Settings hold no secrets and are cheap to restore. -->
+    <!--
+      Settings hold no secrets and are cheap to restore.
+
+      The DataStore files live at the *root* of `filesDir` — one file per store,
+      named after the store, not in a `datastore/` directory. So they are listed
+      by name here. A path like `datastore/` matches nothing, and that is not a
+      harmless typo: as soon as this file lists any `<include>`, the system stops
+      backing up everything by default and backs up *only* what is listed. A
+      `datastore/` include therefore silently left the settings out of the backup
+      altogether.
+
+      `user_settings.preferences_pb` — the user-facing preferences.
+      `calendar_sync.preferences_pb` — which calendar to sync into and when it last
+        ran. No token lives here: the Google grant is on the server.
+
+      Deliberately not included, and why:
+        `state.preferences_pb` — the settings-format marker
+          (`settings_schema_version`). Restoring it without the legacy flat-key
+          file it describes would make the one-shot settings migration believe it
+          had already run. It is re-derived on the restored device instead.
+        `settings.preferences_pb` — the legacy flat-key source of that migration.
+        `profile_state.preferences_pb` — the active profile id. The profile it
+          names lives in the database, which is not backed up, so the id would
+          point at nothing.
+    -->
     <include
         domain="file"
-        path="datastore/" />
+        path="user_settings.preferences_pb" />
+    <include
+        domain="file"
+        path="calendar_sync.preferences_pb" />
 </full-backup-content>

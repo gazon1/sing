@@ -479,6 +479,20 @@ internal class SyncEngine(
             crashReporter.report(appError.original(), "sync.enqueue_failed")
         }
 
+    /** Enqueues a captured batch under an explicit sync scope. */
+    suspend fun enqueueAll(
+        entities: List<SyncableEntity>,
+        scope: SyncScope,
+    ): Result<Unit> =
+        runCatchingResult { outboxService.enqueueAll(entities, scope).getOrThrow() }.also { result ->
+            val error = result.exceptionOrNull() ?: return@also
+            val appError = error as? AppError ?: error.toAppError()
+            log.e(appError.original()) {
+                "enqueue failed for a batch of ${entities.size} entities under $scope"
+            }
+            crashReporter.report(appError.original(), "sync.enqueue_failed")
+        }
+
     /**
      * Runs one push + pull cycle.
      */

@@ -1,0 +1,21 @@
+# Waits for a day cell of the mini calendar's month grid to be on the screen.
+#
+# Usage:
+#   env:
+#     DAY_CELL: calendar_mini_day_2026_10_01
+#
+# The cell's testTag carries its date, so the id is computed by
+# helpers/scripts/date.js and handed over as an environment variable. A flow
+# that named the cell itself would have to write a date down, and the selector
+# gate rejects an id it cannot expand.
+#
+# The mini calendar's grid is Monday-anchored and six weeks long, so its first
+# and last cells are not the first and the last of the month: they are the
+# Monday of the week the first falls in, and the Sunday of the sixth week.
+appId: com.singularity.todo
+name: calendar-mini-day-cell
+---
+- extendedWaitUntil:
+    visible:
+      id: "${DAY_CELL}"
+    timeout: 8000

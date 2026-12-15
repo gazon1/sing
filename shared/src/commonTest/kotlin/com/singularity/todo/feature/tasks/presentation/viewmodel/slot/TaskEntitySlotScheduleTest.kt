@@ -251,6 +251,54 @@ class TaskEntitySlotScheduleTest {
             )
         }
 
+    /**
+     * The deadline's time belongs to the deadline.
+     *
+     * A time left behind on a task with no deadline is a time that belongs to nothing — and
+     * it would come back the moment a new deadline was picked without one. So clearing the
+     * deadline clears the time with it.
+     */
+    @Test
+    fun `clearing the deadline clears its time with it`() =
+        runTest {
+            val fakes = SlotFakes()
+            fakes.taskRepo.seed(
+                task("t1").copy(
+                    dueDate = LocalDate(2026, 9, 27),
+                    endDate = LocalDate(2026, 9, 30),
+                    endTime = LocalTime(18, 0),
+                ),
+            )
+            val source =
+                TaskSource(
+                    task("t1").copy(
+                        dueDate = LocalDate(2026, 9, 27),
+                        endDate = LocalDate(2026, 9, 30),
+                        endTime = LocalTime(18, 0),
+                    ),
+                )
+            val slot =
+                TaskEntitySlot(
+                    taskId = TaskId("t1"),
+                    core = fakes.core(),
+                    children = fakes.children(),
+                    scope = testSlotScope(backgroundScope),
+                    taskFlow = source.state,
+                ) {}
+            runCurrent()
+
+            slot.onIntent(
+                TaskDetailIntent.Domain.SetSchedule(
+                    deadline = ScheduleChange.Value(null),
+                ),
+            )
+            runCurrent()
+
+            val written = fakes.taskRepo.tasks.value["t1"]
+            assertNull(written?.endDate)
+            assertNull(written?.endTime, "the deadline's time goes with the deadline")
+        }
+
     @Test
     fun `the whole schedule is written in one go`() =
         runTest {

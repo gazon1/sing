@@ -37,6 +37,15 @@ internal object PopulatedFixture {
      */
     const val RELATIONSHIP_FILE_NAME = "relationships-v45.sql"
 
+    /**
+     * The name of the fixture of the last published release, which is also the name of the
+     * asset on the device.
+     *
+     * The rows of the schema the shipped release wrote (v54) — the version an existing
+     * installation is sitting on when a newer build is installed over it.
+     */
+    const val RELEASED_FILE_NAME = "released-v54.sql"
+
     /** The file the rows live in, next to the exported schemas they belong to. */
     fun file(name: String = FILE_NAME): File {
         val root =

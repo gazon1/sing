@@ -19,7 +19,8 @@ for `2026-11-23-the-seed-helper-waits-for-the-entity-it-seeded` was running:
 
 1. On a cold start the wipe runs before the E2E session is installed. The
    wipe deletes the rows of the profile the app has *at that moment*
-   (`ProfileContentResetter.resetContent()` reads `currentUser.scopedUserId`),
+   (`ProfileContentResetCoordinator.resetContent()` reads
+   `currentUser.scopedUserId`),
    and at that moment the app has no profile identity yet — so the wipe
    reaches an empty scope and deletes nothing. Measured on an emulator: 375
    rows before the link, 375 rows after it, while the same link on a running
@@ -111,7 +112,7 @@ evidence that the chunk landed.
 
 - `scripts/src/emulator/maestro/_fixtures.py` — the runner's reset link.
 - `scripts/src/emulator/maestro/_device.py` — the wait for the main activity.
-- `shared/src/commonMain/kotlin/com/singularity/todo/core/wipe/ProfileContentResetter.kt`
+- `shared/src/commonMain/kotlin/com/singularity/todo/application/profile/ProfileContentResetCoordinator.kt`
   — the wipe, and the profile identity it reads.
 - `Maestro/helpers/launch-clean.yaml` — the helper that says what a clean
   device is.

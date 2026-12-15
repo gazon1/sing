@@ -12,11 +12,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performTextInput
-import com.mohamedrejeb.richeditor.model.RichTextState
 import com.singularity.todo.core.text.Revisioned
 import com.singularity.todo.core.ui.DraftUiState
 import com.singularity.todo.core.ui.TestTags
-import com.singularity.todo.core.ui.rich.EditorSession
+import com.singularity.todo.core.ui.rich.rememberRichTextSession
 import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.theme.SingularityTheme
 import com.singularity.todo.feature.notes.presentation.nav.NotesPreviewWrapper
@@ -156,19 +155,8 @@ private fun Editor() {
         )
     SingularityTheme {
         NotesPreviewWrapper {
-            val richTextState =
-                remember {
-                    RichTextState().also { it.setHtml(draft.bodySource.text) }
-                }
             val session =
-                remember(richTextState) {
-                    EditorSession(
-                        richTextState = richTextState,
-                        lastDispatchedHtml = richTextState.toHtml(),
-                        onBodyChange = { _, _ -> },
-                        id = draft.id,
-                    )
-                }
+                rememberRichTextSession(key = draft.id, initialHtml = draft.bodySource.text) { }
             NoteEditorScreenContent(
                 editorState = DraftUiState(draft = draft),
                 session = session,

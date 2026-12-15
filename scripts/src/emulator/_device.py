@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Callable, NamedTuple
@@ -272,6 +273,97 @@ def device_alive(serial: str) -> bool:
     if not serial:
         return False
     return probe_device_health(serial).state == "alive"
+
+def adb_device_responsive(serial: str, *, timeout: float = 5) -> bool:
+    """Lightweight liveness probe for a serial a runner already holds.
+
+    Two probes, both required: ``adb -s <serial> get-state`` must report
+    ``device`` and ``adb -s <serial> shell echo ping`` must answer ``ping``.
+    Each probe is bounded by ``timeout`` seconds. No timeout retries and no
+    slow/gone classification — callers that need those use
+    :func:`probe_device_health` / :func:`device_alive`.
+
+    This is the shared primitive for standalone runner scripts that need a
+    quick yes/no before continuing; it preserves the \"get-state + echo ping\"
+    contract they already relied on.
+    """
+    state = try_run(["adb", "-s", serial, "get-state"], timeout=timeout)
+    ping = try_run(["adb", "-s", serial, "shell", "echo", "ping"], timeout=timeout)
+    return (
+        state is not None
+        and state.returncode == 0
+        and state.stdout.strip() == "device"
+        and ping is not None
+        and ping.returncode == 0
+        and ping.stdout.strip() == "ping"
+    )
+
+
+def run_captured(args: list[str], **kwargs) -> subprocess.CompletedProcess | None:
+    """Run a command capturing stdout/stderr, returning None on OSError/timeout.
+
+    Unlike :func:`try_run`, a non-zero exit code is returned as a
+    CompletedProcess (the caller decides what it means). Unlike
+    :func:`try_run_detailed`, the timeout/OSError case collapses to None.
+    This matches the standalone runner contract: \"command ran\" vs \"could not
+    run / did not answer\".
+
+    No default timeout is imposed here: callers that need a bounded probe pass
+    ``timeout=...`` explicitly (e.g. the Android liveness probe). Callers that
+    historically ran without a timeout (e.g. the Maestro liveness probe) keep
+    that behaviour unless they pass one.
+    """
+    kwargs.setdefault("stdout", subprocess.PIPE)
+    kwargs.setdefault("stderr", subprocess.PIPE)
+    kwargs.setdefault("text", True)
+    try:
+        return subprocess.run(args, **kwargs)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def ensure_device_via_cli(
+    *,
+    serial: str | None = None,
+    root: Path,
+    scripts_src: Path,
+    python: str | None = None,
+) -> str | None:
+    """Acquire a ready device by invoking ``python -m emulator`` in a subprocess.
+
+    This is the standalone-runner acquisition path: it uses the emulator
+    package as a CLI so the runner works from a bare checkout with nothing on
+    PATH beyond python. Returns the resolved serial, or None on failure.
+
+    Stderr from the emulator CLI is forwarded to this process's stderr so the
+    failure reason is visible (exit code/tool-missing/AVD errors).
+    """
+    env = {**os.environ}
+    if serial:
+        env["SERIAL"] = serial
+    env["PYTHONPATH"] = os.pathsep.join(
+        filter(None, [str(scripts_src), env.get("PYTHONPATH", "")])
+    )
+    cmd = [python or sys.executable, "-m", "emulator"]
+    try:
+        result = subprocess.run(
+            cmd,
+            cwd=root,
+            env=env,
+            text=True,
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        lines = result.stdout.strip().splitlines()
+        return lines[-1] if lines else None
+    except subprocess.CalledProcessError as exc:
+        sys.stderr.write(exc.stderr or "")
+        sys.stderr.flush()
+        return None
+    except OSError:
+        return None
+
 
 
 class DeviceHealth(NamedTuple):

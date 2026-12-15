@@ -28,11 +28,20 @@ object TaskDraftKeys {
     const val TASK_CREATE = "task_create_draft"
 
     /**
+     * The prefix every agenda-section draft key starts with.
+     *
+     * The section id is the tail of the key, so the prefix is what a caller
+     * needs to clear *every* section draft at once — and what a caller needs
+     * to name the namespace without knowing which sections exist.
+     */
+    const val AGENDA_SECTION_PREFIX = "section_create_draft_"
+
+    /**
      * The draft the agenda writes when the user starts a task inside a section.
      *
      * @param sectionId the section the task is started in.
      */
-    fun agendaSection(sectionId: String): String = "section_create_draft_$sectionId"
+    fun agendaSection(sectionId: String): String = AGENDA_SECTION_PREFIX + sectionId
 
     /**
      * The draft the calendar writes when the user starts a task on several dates.
@@ -51,4 +60,28 @@ object TaskDraftKeys {
      * other.
      */
     const val AGENDA_MULTI_DATE = "agenda_multi_date_draft"
+
+    /**
+     * Every draft key the task editor restores from — the app's draft namespace.
+     *
+     * ## Why the list lives here
+     *
+     * The editor reads a draft from one of these keys, and a caller that has to
+     * empty that namespace — the instrumented harness that opens the editor on
+     * an empty draft, the profile reset that erases the profile's content —
+     * must clear exactly these keys and nothing else. A caller that keeps its
+     * own list is a list that drifts: a new prefill key reaches the app and not
+     * the caller, and the caller then clears a namespace the editor no longer
+     * reads while the editor restores a draft the caller believed it had removed.
+     *
+     * The section key is a *prefix*, not a full key: the section ids are not
+     * known ahead of time, so [AGENDA_SECTION_PREFIX] clears all of them.
+     */
+    val EDITOR_RESTORE_PREFIXES: List<String> =
+        listOf(
+            TASK_CREATE,
+            CALENDAR_MULTI_DATE,
+            AGENDA_MULTI_DATE,
+            AGENDA_SECTION_PREFIX,
+        )
 }

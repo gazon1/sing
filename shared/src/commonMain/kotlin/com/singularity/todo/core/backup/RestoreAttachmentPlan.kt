@@ -4,6 +4,7 @@ import co.touchlab.kermit.Logger
 import com.singularity.todo.core.attachments.AttachmentStorage
 import com.singularity.todo.core.ids.nextId
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -40,22 +41,26 @@ internal class RestoreAttachmentPlan(val files: List<RestoreAttachmentFile>) {
     suspend fun giveBack(
         storage: AttachmentStorage,
         log: Logger,
+        lockPaths: Boolean = true,
     ) {
         for (file in files) {
             val copyPath = file.copyPath
             if (copyPath == null) {
-                storage.deleteFile(file.finalPath).fold(
-                    onSuccess = { deleted ->
-                        if (!deleted) {
-                            log.d { "The attachment file ${file.finalPath} was not there to give back" }
-                        }
-                    },
-                    onFailure = { error ->
-                        log.w(error) { "The attachment file ${file.finalPath} was not given back" }
-                    },
-                )
+                withPathLock(lockPaths) { storage.deleteFile(file.finalPath) }
+                    .fold(
+                        onSuccess = { deleted ->
+                            if (!deleted) {
+                                log.d { "The attachment file ${file.finalPath} was not there to give back" }
+                            }
+                        },
+                        onFailure = { error ->
+                            log.w(error) { "The attachment file ${file.finalPath} was not given back" }
+                        },
+                    )
             } else {
-                storage.moveFile(copyPath, file.finalPath).onFailure { error ->
+                withPathLock(lockPaths) {
+                    storage.moveFile(copyPath, file.finalPath)
+                }.onFailure { error ->
                     log.w(error) { "The attachment file ${file.finalPath} was not put back" }
                 }
             }
@@ -69,20 +74,22 @@ internal class RestoreAttachmentPlan(val files: List<RestoreAttachmentFile>) {
     suspend fun release(
         storage: AttachmentStorage,
         log: Logger,
+        lockPaths: Boolean = true,
     ) {
         for (file in files) {
             val copyPath = file.copyPath
             if (copyPath != null) {
-                storage.deleteFile(copyPath).fold(
-                    onSuccess = { deleted ->
-                        if (!deleted) {
-                            log.d { "The copy of the attachment file ${file.finalPath} was not there to remove" }
-                        }
-                    },
-                    onFailure = { error ->
-                        log.w(error) { "The copy of the attachment file ${file.finalPath} was not removed" }
-                    },
-                )
+                withPathLock(lockPaths) { storage.deleteFile(copyPath) }
+                    .fold(
+                        onSuccess = { deleted ->
+                            if (!deleted) {
+                                log.d { "The copy of the attachment file ${file.finalPath} was not there to remove" }
+                            }
+                        },
+                        onFailure = { error ->
+                            log.w(error) { "The copy of the attachment file ${file.finalPath} was not removed" }
+                        },
+                    )
             }
         }
     }
@@ -109,6 +116,7 @@ internal suspend fun planRestoreFiles(
     payload: BackupPayload,
     attachmentBytes: Map<String, ByteArray>,
     log: Logger,
+    lockPaths: Boolean = true,
 ): RestoreAttachmentPlan {
     val token = nextId()
     val files = mutableListOf<RestoreAttachmentFile>()
@@ -123,7 +131,7 @@ internal suspend fun planRestoreFiles(
             val ext = att.mimeType?.substringAfterLast('/') ?: ""
             val finalPath = storage.localPathFor(att.taskId, att.id, ext)
             if (files.none { it.finalPath == finalPath }) {
-                val copy = copyOfTheAccountFile(storage, att.taskId, att.id, ext, finalPath, token)
+                val copy = copyOfTheAccountFile(storage, att.taskId, att.id, ext, finalPath, token, lockPaths)
                 val failure = copy.exceptionOrNull()
                 if (failure != null) {
                     throw failure
@@ -136,7 +144,7 @@ internal suspend fun planRestoreFiles(
     } finally {
         if (!planned) {
             withContext(NonCancellable) {
-                RestoreAttachmentPlan(files).release(storage, log)
+                RestoreAttachmentPlan(files).release(storage, log, lockPaths)
             }
         }
     }
@@ -156,13 +164,21 @@ private suspend fun copyOfTheAccountFile(
     ext: String,
     finalPath: String,
     token: String,
+    lockPaths: Boolean,
 ): Result<String?> =
-    if (!storage.fileExists(finalPath)) {
-        Result.success(null)
-    } else {
-        val path = storage.restoreBackupPathFor(taskId, id, ext, token)
-        storage.copyFile(finalPath, path).map { copied -> if (copied) path else null }
+    withPathLock(lockPaths) {
+        if (!storage.fileExists(finalPath)) {
+            Result.success(null)
+        } else {
+            val path = storage.restoreBackupPathFor(taskId, id, ext, token)
+            storage.copyFile(finalPath, path).map { copied -> if (copied) path else null }
+        }
     }
+
+private suspend fun <T> withPathLock(
+    lockPaths: Boolean,
+    block: suspend () -> T,
+): T = if (lockPaths) AttachmentStorage.pathLock.withLock { block() } else block()
 
 /**
  * Whether the bytes in the archive are the bytes the row describes.

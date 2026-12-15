@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import com.singularity.todo.core.error.runCatchingCancellable
 import java.io.File
+import java.io.FileNotFoundException
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
@@ -94,7 +95,23 @@ class AndroidFileSystem(private val context: Context) : FileSystem {
         )
     }
 
-    override suspend fun delete(path: String): Boolean = File(path).delete()
+    /**
+     * The deletion, which is a document's deletion when the path is one.
+     *
+     * A `content://` URI is a document in somebody else's provider, and the
+     * provider decides whether it may be deleted: some refuse, and the
+     * refusal is an exception the caller is expected to survive. The export
+     * uses this to take away a document it created and failed to fill — and
+     * it does not promise a cleanup the provider does not support.
+     */
+    override suspend fun delete(path: String): Boolean =
+        if (path.startsWith("content:")) {
+            runCatchingCancellable {
+                context.contentResolver.delete(Uri.parse(path), null, null) > 0
+            }.getOrDefault(false)
+        } else {
+            File(path).delete()
+        }
 
     override suspend fun ensureDir(dir: String) {
         File(dir).mkdirs()
@@ -130,7 +147,10 @@ class AndroidFileSystem(private val context: Context) : FileSystem {
     override fun openWrite(path: String): ByteSink {
         val stream =
             if (path.startsWith("content:")) {
-                context.contentResolver.openOutputStream(Uri.parse(path))!!
+                // `"wt"` truncates: the document holds exactly the bytes the
+                // export wrote into it, and not the tail of an earlier write.
+                context.contentResolver.openOutputStream(Uri.parse(path), "wt")
+                    ?: throw FileNotFoundException("Cannot open: $path")
             } else {
                 val file = File(path)
                 file.parentFile?.mkdirs()

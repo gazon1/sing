@@ -11,12 +11,19 @@ import kotlinx.datetime.LocalTime
 import kotlinx.serialization.Serializable
 
 /**
- * Immutable UI state of the task creation screen.
+ * Draft of a task being created.
+ * Persisted via [DraftStore] across process death.
+ *
+ * Uses plain data classes instead of domain entities so the draft is fully
+ * self-contained and serializable without depending on repository entity shapes.
+ *
+ * The title and the description are [FieldOwnedText]s, so every write to them is named: the
+ * field's own text, a seed (the draft as it was stored, a section's prefill), or a clear.
  *
  * ## Why there is no `@Immutable`, and why the file no longer imports Compose
  *
  * The annotation made the compiler compare this state by `equals`, and the
- * draft inside it holds three collections — an `equals` walked all of them on
+ * draft holds three collections — an `equals` walked all of them on
  * every comparison.
  *
  * The draft is listed in the stability contract
@@ -29,24 +36,6 @@ import kotlinx.serialization.Serializable
  * domain-free presentation model has no business depending on the UI
  * toolkit, and the architecture test (`ArchitectureTest.kt`) records the one
  * place where a presentation type still reaches into the domain.
- */
-data class TaskCreateUiState(
-    val draft: TaskDraft = TaskDraft(),
-    val isSaveEnabled: Boolean = false,
-    val error: String? = null,
-    val isDirty: Boolean = false,
-    val isSaving: Boolean = false,
-)
-
-/**
- * Draft of a task being created.
- * Persisted via [DraftStore] across process death.
- *
- * Uses plain data classes instead of domain entities so the draft is fully
- * self-contained and serializable without depending on repository entity shapes.
- *
- * The title and the description are [FieldOwnedText]s, so every write to them is named: the
- * field's own text, a seed (the draft as it was stored, a section's prefill), or a clear.
  */
 @Serializable
 data class TaskDraft(

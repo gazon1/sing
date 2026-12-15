@@ -138,25 +138,6 @@ fun TaskEditorReminderRow(
 }
 
 /**
- * Whether the deadline of the task is overdue.
- *
- * Four rules, and the last one is the one that was missing: a task that is
- * done is never overdue. The deadline of a completed task is a fact about work
- * that is finished — calling it overdue would report the task as late for
- * something it did not leave late.
- *
- * * a completed task is not overdue;
- * * a task without a deadline is not overdue;
- * * a deadline before today is overdue;
- * * a deadline today or later is not.
- */
-fun isDeadlineOverdue(
-    deadline: LocalDate?,
-    today: LocalDate,
-    isCompleted: Boolean,
-): Boolean = !isCompleted && deadline != null && deadline < today
-
-/**
  * The deadline row of the task detail.
  *
  * An overdue deadline says so **in words**. Colour alone is not a fact a

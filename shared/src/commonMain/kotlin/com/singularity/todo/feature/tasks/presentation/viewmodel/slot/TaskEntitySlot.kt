@@ -216,6 +216,7 @@ class TaskEntitySlot(
     private fun Task.applySchedule(intent: TaskDetailIntent.Domain.SetSchedule): Task {
         val date = intent.dueDate.orKeep(dueDate)
         val time = intent.dueTime.orKeep(dueTime)
+        val deadline = intent.deadline.orKeep(endDate)
         // A date that was picked takes the task out of the `someday` bucket — the
         // two cannot live together. The bucket that was chosen takes the date with
         // it. A change that mentions neither leaves the task where it is.
@@ -228,7 +229,12 @@ class TaskEntitySlot(
         return copy(
             dueDate = if (deferred) null else date,
             dueTime = if (deferred || date == null) null else time,
-            endDate = intent.deadline.orKeep(endDate),
+            endDate = deadline,
+            // The deadline's time belongs to the deadline. Clearing the deadline clears the
+            // time with it: a time left behind on a task with no deadline is a time that
+            // belongs to nothing, and it would come back the moment a new deadline was
+            // picked without one.
+            endTime = if (deadline == null) null else endTime,
             someday = deferred,
         )
     }

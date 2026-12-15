@@ -21,6 +21,10 @@ mod traceability '.just/traceability'
 
 set shell := ["bash", "-uc"]
 set unstable
+# Recipe arguments reach the recipe as positional parameters, so an argument with
+# a space stays one argument. The ADR CLI takes titles like "a title with
+# spaces", and a recipe that re-splits them would write a different decision.
+set positional-arguments := true
 
 # ==============================================================================
 # 🎯 DEFAULT
@@ -127,88 +131,43 @@ alias baseline := scripts::baseline-composition
 # 🔧 Setup
 # ==============================================================================
 
-[doc('Install git hooks (pre-commit, pre-push, post-checkout)')]
+[doc('Install tools and synchronize the Python project')]
+[group('setup')]
+setup: setup-hooks
+    mise install
+    uv sync --project scripts/src --group docs --locked
+
+[doc('Point Git at the checked-in hooks of this worktree')]
 [group('setup')]
 setup-hooks:
     #!/bin/bash
     set -euo pipefail
+    bash scripts/hooks/install-hooks.sh
 
-    # Hooks are version-controlled in .githooks/ at the main checkout and shared by
-    # every worktree through core.hooksPath. Pointing core.hooksPath at a directory
-    # that does not exist does NOT error — git silently runs no hooks at all — so
-    # the existence check below is the load-bearing part of this recipe.
-    GITDIR="$(git rev-parse --git-dir)"
-    if [[ "$GITDIR" == */worktrees/* ]]; then
-        # Worktree: --git-dir is <main-root>/.git/worktrees/<name>, so the main
-        # checkout is three levels up from the worktree git-dir.
-        MAIN_ROOT="$(dirname "$(dirname "$(dirname "$GITDIR")")")"
-    else
-        MAIN_ROOT="$(git rev-parse --show-toplevel)"
-    fi
+[group('tooling')]
+sgate *ARGS:
+    uv run --project scripts/src --group docs sgate {{ARGS}}
 
-    # Prefer the version-controlled .githooks/; fall back to the live .git/hooks/
-    # until the versioned copy has landed everywhere. Either way, verify the
-    # directory actually holds the hook before pointing core.hooksPath at it —
-    # git silently runs NO hooks when hooksPath does not exist.
-    HOOKS_SOURCE=""
-    for CANDIDATE in "$MAIN_ROOT/.githooks" "$MAIN_ROOT/.git/hooks"; do
-        if [[ -x "$CANDIDATE/pre-commit" ]]; then
-            HOOKS_SOURCE="$CANDIDATE"
-            break
-        fi
-    done
+# The ADR command line. Gradle builds the distribution and owns its freshness —
+# the recipe never decides on its own whether the binary is stale, because a
+# hand-maintained input list is a second opinion about Gradle's task inputs, and
+# a wrong one is worse than none.
+[doc('Build the ADR CLI with Gradle and run it (e.g. `just adr list`)')]
+[group('tooling')]
+adr *ARGS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ./gw :adr-cli:installDist >&2
+    exec adr-cli/build/install/singularity-adr/bin/singularity-adr "$@"
 
-    if [[ -z "$HOOKS_SOURCE" ]]; then
-        echo "ERROR: no hook directory with an executable pre-commit found under $MAIN_ROOT." >&2
-        echo "Refusing to set core.hooksPath: git would silently run NO hooks." >&2
-        exit 1
-    fi
+[group('tooling')]
+maestro *ARGS:
+    uv run --project scripts/src run-maestro {{ARGS}}
 
-    # Resolve to absolute path: a relative core.hooksPath is resolved from the
-    # *repository root* at hook-execution time, not from CWD.  In a worktree,
-    # repository root != MAIN_ROOT, so ".githooks" would silently resolve to
-    # <worktree-root>/.githooks (which does not exist) instead of the shared
-    # <main-root>/.githooks.  Storing an absolute path avoids this entirely.
-    HOOKS_SOURCE="$(realpath "$HOOKS_SOURCE")"
+[group('tooling')]
+emulator *ARGS:
+    uv run --project scripts/src ensure-emulator {{ARGS}}
 
-    echo "=== Installing hooks from $HOOKS_SOURCE ==="
-
-    # Set for current repo (works for both main checkout and worktrees)
-    git config core.hooksPath "$HOOKS_SOURCE"
-
-    # Also configure any attached worktrees to use the same hooks path.
-    # This handles the case where `just setup-hooks` is run from the main checkout —
-    # all worktrees get the same shared hooks.
-    for WT in $(git worktree list --porcelain 2>/dev/null | awk '{if ($1=="gitdir") print $2}'); do
-        # For a worktree, .git is a FILE (not a directory) containing
-        # "gitdir: <gitdir-path>", so --git-dir returns the actual gitdir.
-        WT_GITDIR="$(git -C "$WT" rev-parse --git-dir)"
-        git -C "$WT_GITDIR" config core.hooksPath "$HOOKS_SOURCE" 2>/dev/null || true
-    done
-
-    echo "=== Hooks installed: $HOOKS_SOURCE ==="
-    ls -la "$HOOKS_SOURCE"/pre-* "$HOOKS_SOURCE"/post-* | awk '{print "  " $NF}'
-
-    # A long pre-push holds git's SSH connection to the remote open and idle.
-    # Git opens the connection BEFORE the hook runs, and the detekt verdict in
-    # the hook takes minutes — so the connection sits there with nothing on it,
-    # GitHub closes it, and the push fails with 141 *after* the hook printed its
-    # own verdict and said the tree was clean.
-    #
-    # The keepalive belongs to the SHARED config, not to a worktree: it is
-    # harmless everywhere, and the per-worktree copy had to be applied by hand
-    # in every worktree — so a fresh worktree or the canonical checkout could
-    # still lose the connection. This recipe already writes the shared config
-    # (core.hooksPath above), so the keepalive is written next to it.
-    #
-    # Only set it when the shared config has no core.sshCommand: a configured
-    # value may carry a different binary, a port or an identity, and
-    # overwriting it would break the push in a way nobody would read as this.
-    # --local is the SHARED config file (the worktree file is --worktree).
-    if [[ -z "$(git config --local --get core.sshCommand || true)" ]]; then
-        git config --local core.sshCommand \
-            "ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=10"
-        echo "core.sshCommand -> ssh with a keepalive (a long pre-push must not outlive the connection)"
-    else
-        echo "core.sshCommand already configured -> left alone (it may carry a binary, port or identity)"
-    fi
+[group('tooling')]
+trace *ARGS:
+    uv run --project scripts/src python -m traceability {{ARGS}}

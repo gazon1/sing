@@ -8,6 +8,7 @@ import com.singularity.todo.test.helpers.restoreFrameClock
 import com.singularity.todo.test.helpers.runDesktopAppTest
 import com.singularity.todo.test.helpers.runIsolatedComposeTest
 import com.singularity.todo.test.helpers.withRestoredFrameClock
+import com.singularity.todo.test.helpers.withRetryAttempts
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
@@ -39,7 +40,7 @@ class FrameClockTest {
     fun `the next attempt sees the frame clock as it was`() {
         val seen = mutableListOf<Boolean>()
 
-        withAttempts(2) {
+        withRetryAttempts(2) {
             assertFailsWith<AssertionError> {
                 runDesktopAppTest(width = TEST_WINDOW_WIDTH, height = TEST_WINDOW_HEIGHT) {
                     seen += mainClock.autoAdvance
@@ -129,36 +130,24 @@ class FrameClockTest {
                 )
             }
 
-        assertFailsWith<AssertionError> {
-            runDesktopAppTest(
-                width = TEST_WINDOW_WIDTH,
-                height = TEST_WINDOW_HEIGHT,
-                bundleCollector = collector,
-            ) {
-                fail("the failure")
+        // One attempt: the policy of the run is the environment's (CI runs a pull
+        // request with two attempts), and every attempt collects a bundle of its
+        // own — the question of this test is the clock the bundle was captured
+        // with, not how many attempts the policy allows.
+        withRetryAttempts(1) {
+            assertFailsWith<AssertionError> {
+                runDesktopAppTest(
+                    width = TEST_WINDOW_WIDTH,
+                    height = TEST_WINDOW_HEIGHT,
+                    bundleCollector = collector,
+                ) {
+                    fail("the failure")
+                }
             }
         }
 
         assertEquals(1, observed.size, "the bundle was not collected: " + observed)
         assertEquals(false, observed.single(), "the bundle captured with a running clock")
-    }
-
-    /** Runs [block] with the retry policy of the harness set to [count] attempts. */
-    private fun <T> withAttempts(
-        count: Int,
-        block: () -> T,
-    ): T {
-        val previous = System.getProperty("retry.maxAttempts")
-        System.setProperty("retry.maxAttempts", count.toString())
-        return try {
-            block()
-        } finally {
-            if (previous == null) {
-                System.clearProperty("retry.maxAttempts")
-            } else {
-                System.setProperty("retry.maxAttempts", previous)
-            }
-        }
     }
 
     private companion object {

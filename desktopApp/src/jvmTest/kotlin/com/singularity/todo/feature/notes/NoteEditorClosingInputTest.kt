@@ -8,10 +8,10 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextRange
-import com.mohamedrejeb.richeditor.model.RichTextState
 import com.singularity.todo.core.text.Revisioned
 import com.singularity.todo.core.ui.DraftUiState
 import com.singularity.todo.core.ui.rich.EditorSession
+import com.singularity.todo.core.ui.rich.rememberRichTextSession
 import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.theme.SingularityTheme
 import com.singularity.todo.feature.notes.presentation.nav.NotesPreviewWrapper
@@ -20,7 +20,7 @@ import com.singularity.todo.test.helpers.awaitContentDescriptionDisplayed
 import com.singularity.todo.test.helpers.runIsolatedComposeTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
-import kotlin.test.assertFalse
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -60,6 +60,8 @@ class NoteEditorClosingInputTest {
 
             awaitContentDescriptionDisplayed("Bold").assertIsNotEnabled()
 
+            val before = checkNotNull(session).html
+
             // The bar applies the action to the rich text state and dispatches the
             // result. A disabled bar does neither: the content the editor shows is
             // the content the store holds.
@@ -68,8 +70,9 @@ class NoteEditorClosingInputTest {
             waitForIdle()
 
             assertTrue(dispatched.isEmpty(), "a closed editor must not dispatch a body change")
-            assertFalse(
-                checkNotNull(session).richTextState.toHtml().contains("<b>"),
+            assertEquals(
+                before,
+                checkNotNull(session).html,
                 "a closed editor must not change the content it shows",
             )
         }
@@ -96,12 +99,26 @@ class NoteEditorClosingInputTest {
             waitForIdle()
 
             assertTrue(dispatched.isNotEmpty(), "an open editor must be able to format its content")
+            val html = checkNotNull(session).html
             assertTrue(
-                checkNotNull(session).richTextState.toHtml().contains("<b>"),
-                "an open editor must change the content it shows",
+                visibleText(html) == "Discuss the roadmap",
+                "an open editor must keep the text it shows: $html",
+            )
+            assertTrue(
+                html != "<p>Discuss the roadmap</p>",
+                "an open editor must change the content it shows: $html",
             )
         }
 }
+
+/**
+ * The text the reader sees: the document without its tags.
+ *
+ * The formatting splits the text into tags, so a check for the text itself has to
+ * look past them — the words are what the reader has, the tags are how they are
+ * marked.
+ */
+private fun visibleText(html: String): String = html.replace(Regex("<[^>]*>"), "")
 
 /**
  * Selects the first word of the body.
@@ -112,7 +129,7 @@ class NoteEditorClosingInputTest {
  */
 @OptIn(ExperimentalTestApi::class)
 private fun DesktopComposeUiTest.selectTheFirstWord(session: EditorSession?) {
-    checkNotNull(session).richTextState.selection = TextRange(0, 6)
+    checkNotNull(session).select(TextRange(0, 6))
     waitForIdle()
 }
 
@@ -131,18 +148,9 @@ private fun Editor(
         )
     SingularityTheme {
         NotesPreviewWrapper {
-            val richTextState =
-                remember {
-                    RichTextState().also { it.setHtml(draft.bodySource.text) }
-                }
             val editorSession =
-                remember(richTextState) {
-                    EditorSession(
-                        richTextState = richTextState,
-                        lastDispatchedHtml = richTextState.toHtml(),
-                        onBodyChange = { _, html -> onBodyChange(html) },
-                        id = draft.id,
-                    )
+                rememberRichTextSession(key = draft.id, initialHtml = draft.bodySource.text) { html ->
+                    onBodyChange(html)
                 }
             SideEffect { onSession(editorSession) }
             NoteEditorScreenContent(

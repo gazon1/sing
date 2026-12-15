@@ -13,13 +13,14 @@
 `docs/decisions/2026-12-04-ci-declares-its-own-checks.md`). Как добавить гейт —
 `docs/architecture/registering-a-gate.md`.
 Джоб `CI gate` в `ci.yml` — тот, что обязан быть зелёным; **branch protection на
-`main` не включена**, и включается она одной строкой, когда `main` станет надёжно
-зелёным:
+`main` включена**: обязательные контексты — `CI gate` и `easement`, strict и
+enforce_admins включены. Правило живёт на ветке, а не в файле:
 `gh api repos/{owner}/{repo}/branches/main/protection -X PUT
--F required_status_checks='{"contexts":["CI gate"]}'` (шапка `ci.yml` говорит то
-же самое). Пока защиты нет, «зелёный CI» — это соглашение, а не блокировка:
-мерж проходит и с красным прогоном. Состав workflow'ев, частей A–G мета-гейта и
-рецепты — скилл `singularity-todo-quality-tools`.
+-F required_status_checks='{"contexts":["CI gate","easement"]}'` (шапка `ci.yml`
+говорит то же самое). Кто владеет каким гейтом — таблица
+раздел «Who owns which check» в `docs/architecture/registering-a-gate.md`. Состав
+workflow'ев, частей A–G мета-гейта и рецепты — скилл
+`singularity-todo-quality-tools`.
 
 **Релизная бухгалтерия — не инвариант приложения.** `scripts/check-release-tags.py`
 проверяет не исходники, а запись о релизах: снимок
@@ -109,7 +110,7 @@ scripts/tests` (≈2,5 мин) запускают **один раз**, пишу�
 | джоб `static` в CI | 98 с | 107 с |
 | сами сорок девять шагов | 14 с (один шаг `sgate run-all`) | ~27 с |
 | шаги подготовки (checkout, mise, toolchain, node) | 79 с | 76 с |
-| сорок девять гейтов локально | 17 с (`./sg run-all`, пул 8) | 97 с (`hk`, подряд) |
+| сорок девять гейтов локально | 17 с (`just sgate run-all`, пул 8) | 97 с (`hk`, подряд) |
 
 **В CI разница — в шуме прогона.** +9 с на джобе, чей разброс между прогонами
 на `main` — от 46 с до 492 с; гейты занимают в нём ~27 с, а всё остальное —

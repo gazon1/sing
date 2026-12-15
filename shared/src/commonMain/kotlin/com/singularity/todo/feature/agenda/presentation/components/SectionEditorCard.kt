@@ -27,7 +27,7 @@ import com.singularity.todo.core.ui.components.DragHandleIcon
 import com.singularity.todo.core.ui.components.DragHandleRow
 import com.singularity.todo.core.ui.components.HandleSide
 import com.singularity.todo.feature.agenda.domain.model.Section
-import com.singularity.todo.feature.agenda.domain.selector.typeDescription
+import com.singularity.todo.feature.agenda.presentation.copy.selectorDescription
 
 /**
  * A section editor card shown in the "edit agenda" screen.
@@ -99,7 +99,7 @@ fun SectionEditorCard(
     ) {
         DragHandleRow(
             text = section.name,
-            subtitle = section.selector.typeDescription,
+            subtitle = selectorDescription(section.selector),
             handleSide = HandleSide.Leading,
             padding =
                 androidx.compose.foundation.layout.PaddingValues(

@@ -62,24 +62,60 @@ object TaskComputed {
     fun isReady(task: Task): Boolean = !task.isCompleted && !task.isTrashed
 
     /**
-     * A task is active on [today] when:
+     * A task is late when its **deadline** has passed and the work is not finished.
+     *
+     * The rule is the deadline and the state of the task, and nothing else: the
+     * deadline says by when the work has to be done, and a finished task cannot
+     * be late for it.
+     *
+     * This is a different question from [isOverdue], which asks about the *due
+     * date*: a task may be due yesterday and still have until Friday, and it may
+     * have a deadline that has passed while its due date is still ahead. The two
+     * rules have one owner each, and neither reads the other's field.
+     */
+    fun isDeadlineOverdue(
+        deadline: LocalDate?,
+        today: LocalDate,
+        isCompleted: Boolean,
+    ): Boolean = !isCompleted && deadline != null && deadline < today
+
+    /**
+     * The work of a task has started on [today] when:
      * - it is not completed and not trashed
      * - it has a `startDate` that is on or before [today] (or has no startDate)
-     * - it has an `endDate` that is on or after [today] (or has no endDate)
      *
-     * If neither `startDate` nor `endDate` is set, the task is considered always active
-     * (subject only to completion/trashed checks).
+     * If no `startDate` is set, the work counts as started (subject only to the
+     * completion and trash checks).
      *
-     * Used by calendar and agenda views to determine whether a task is currently
-     * within its active window.
+     * ## The deadline is not here, and that is the point
+     *
+     * The rule used to read `endDate` as the end of the active window, so a task whose
+     * deadline had passed stopped being active — and the one row that says a deadline has
+     * passed is the very row that calls such a task overdue. The two rules answered the
+     * same question with opposite answers: the deadline row said "late", the window said
+     * "gone", and a task that was late could not be found in the list that was supposed to
+     * show it.
+     *
+     * A deadline is a promise, not a tombstone: it can be broken, and a broken promise is
+     * still work to do. So the deadline is read by the overdue rule (which owns it) and not
+     * here. What takes a task out of the lists is that it is finished, that it is in the
+     * trash, or that its work has not started yet.
+     *
+     * ## Why the name says what it answers
+     *
+     * The rule used to be called `isActive`, and it had no production caller: the lists
+     * it claimed to decide did not ask it, and the name promised an "active window" the
+     * app does not have. It answers one question — has the work started — and it is named
+     * after that question.
+     *
+     * @see TaskComputed.isDeadlineOverdue
      */
-    fun isActive(
+    fun hasWorkStarted(
         task: Task,
         today: LocalDate,
     ): Boolean {
         if (task.isCompleted || task.isTrashed) return false
         val afterStart = task.startDate?.let { today >= it } ?: true
-        val beforeEnd = task.endDate?.let { today <= it } ?: true
-        return afterStart && beforeEnd
+        return afterStart
     }
 }

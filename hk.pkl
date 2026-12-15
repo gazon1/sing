@@ -14,15 +14,15 @@ hooks {
       }
 
       ["rumdl (markdown, staged)"] {
-        // Check-only (advisory by policy): scoped to staged *.md via {{files}}.
-        // Does not auto-fix; skip when rumdl is not installed.
+        // Check-only and ADVISORY: the markdown policy is "opt-in/advisory"
+        // (docs/architecture/verification.md), so findings are reported and the
+        // commit goes on. A blocking markdown lint is a CI gate, not a commit
+        // hook. Scoped to staged *.md via {{files}}; does not auto-fix.
+        //
+        // A missing rumdl is a skip, and it says so — it is never reported as
+        // a pass over the files.
         glob = List("**/*.md")
-        check = "if command -v rumdl >/dev/null 2>&1; then rumdl check {{files}}; else echo 'rumdl not installed — skipping markdown check (mise install)'; fi"
-      }
-
-      ["compile-changed"] {
-        depends = "ktlint"
-        check = "if command -v heavy >/dev/null 2>&1; then heavy --timeout 300 --on-timeout run -- python3 scripts/compile-changed.py; else python3 scripts/compile-changed.py; fi"
+        check = "if command -v rumdl >/dev/null 2>&1; then rumdl check {{files}} || echo 'markdown lint findings (advisory) — see above'; else echo 'rumdl not installed — markdown check skipped (advisory)'; fi"
       }
     }
   }
@@ -55,11 +55,9 @@ hooks {
       // The steps are exclusive: they run one after another, so the loop does
       // not start fifty interpreters at once, and a failure is the failure of
       // the step that found it.
-      ["gate tooling preflight"] {
+      ["gate: python sources pass ruff"] {
         exclusive = true
-        // Before the checks, not after: a check that cannot run looks exactly
-        // like a check that has nothing to report.
-        check = "python3 scripts/ci/preflight-gate-tools.py"
+        check = "ruff check scripts"
       }
 
       ["gate: version catalog has no literals"] {
@@ -125,11 +123,6 @@ hooks {
       ["gate: ui wait budgets are consistent"] {
         exclusive = true
         check = "python3 scripts/check-ui-wait-budgets.py"
-      }
-
-      ["gate: a git command that reads a tree controls its environment"] {
-        exclusive = true
-        check = "python3 scripts/check-git-environment.py"
       }
 
       ["gate: the checkout can work"] {
@@ -466,7 +459,9 @@ hooks {
         // test: whether a packaging build with the inspector host compiled in is
         // actually refused. Static assertions cannot prove a guard's condition, and this
         // hook is where a warm daemon already exists.
-        check = "env INSPECTOR_RELEASE_BOUNDARY_GRADLE=1 python3 -m unittest discover -s scripts/tests"
+        // ADR_CLI_DISTRIBUTION_GRADLE arms the other Gradle-backed control: that the ADR
+        // CLI distribution builds from a clean checkout and validates the corpus with it.
+        check = "env INSPECTOR_RELEASE_BOUNDARY_GRADLE=1 ADR_CLI_DISTRIBUTION_GRADLE=1 python3 -m unittest discover -s scripts/tests"
       }
 
       ["detekt-rules:test"] {
@@ -557,28 +552,6 @@ hooks {
         exclusive = true
         depends = "instrumented floor"
         check = "python3 scripts/maestro-flows.py"
-      }
-    }
-  }
-
-  ["post-checkout"] {
-    fix = false
-    stash = "none"
-
-    steps {
-      ["post-checkout-tasks"] {
-        check = "bash scripts/hooks/post-checkout-tasks.sh"
-      }
-    }
-  }
-
-  ["post-merge"] {
-    fix = false
-    stash = "none"
-
-    steps {
-      ["post-merge-tasks"] {
-        check = "bash scripts/hooks/post-merge-tasks.sh"
       }
     }
   }

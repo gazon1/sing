@@ -35,6 +35,7 @@ import kotlin.test.assertTrue
  */
 @Tag("slow")
 @Tag("slow:compose")
+@Tag("slow:load")
 class DesktopRetryPolicyTest {
     @Test
     fun `an interrupt is not retried and keeps its bundle`() {

@@ -33,6 +33,7 @@ import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.search.domain.port.InternalLinkRepository
 import com.singularity.todo.feature.tags.TagId
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateDiscardState
+import com.singularity.todo.feature.tasks.domain.state.TaskCreateError
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateSeed
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateUiEvent
@@ -45,9 +46,12 @@ import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateViewM
 import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.datetime.LocalDate
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.task_recurrence_dropped
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -89,6 +93,7 @@ fun TaskCreateScreen(
 
     val state by vm.stateFlow.collectAsStateWithLifecycle()
     val discardState by vm.discardState.collectAsStateWithLifecycle()
+    val createError by vm.createError.collectAsStateWithLifecycle()
     val projectsRepo: ProjectsRepository = koinInject()
     val internalLinkRepo: InternalLinkRepository = koinInject()
     val projects by projectsRepo.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
@@ -128,11 +133,16 @@ fun TaskCreateScreen(
     // The disabled button already says what is missing, and a complaint before
     // the first keystroke reads as a screen that opened broken (UXF-12).
     //
-    // The ViewModel recomputes this message on every edit and after a refused
-    // save, and withholds it on the very first pass. Reading it from there is
-    // how "after interaction" needs no second flag here — and how a
-    // persistence failure, which is another message, does not arm this line.
-    val titleError = state.error.takeIf { it == TaskTitleValidation.REQUIRED_MESSAGE }
+    // The ViewModel says what happened — the title cannot be saved, the rule was
+    // dropped — and the screen says it in words. The wording of the title is the
+    // one the editors have always shared, so the create screen and the detail
+    // screen say the same thing about the same title (#2330).
+    val titleError =
+        if (createError == TaskCreateError.TitleRequired) {
+            TaskTitleValidation.REQUIRED_MESSAGE
+        } else {
+            null
+        }
 
     // A failed discard keeps the editor closed: the discarded draft is still in
     // the store, and an editor that opened over it would let the next editor
@@ -154,6 +164,15 @@ fun TaskCreateScreen(
         val message = state.error ?: return@LaunchedEffect
         if (message != TaskTitleValidation.REQUIRED_MESSAGE) {
             snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    // The recurrence rule was dropped: the draft cannot repeat on several dates,
+    // and the person is told so in the language the screen is drawn in (#2330).
+    val recurrenceDroppedMessage = stringResource(Res.string.task_recurrence_dropped)
+    LaunchedEffect(createError) {
+        if (createError == TaskCreateError.RecurrenceDropped) {
+            snackbarHostState.showSnackbar(recurrenceDroppedMessage)
         }
     }
 

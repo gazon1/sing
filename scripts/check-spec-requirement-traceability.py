@@ -50,6 +50,7 @@ if _added:
     sys.path.insert(0, _scripts_src)
 
 import click
+
 from sgate.commands.base import run
 
 CLEAN = 0

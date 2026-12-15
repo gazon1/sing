@@ -17,6 +17,7 @@ import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -84,6 +85,15 @@ internal class SeedAttachmentWriter(
         taskId: TaskId,
         fileName: String,
         content: String,
+    ): SeedAttachmentWrite =
+        AttachmentStorage.pathLock.withLock {
+            writeTextAttachmentLocked(taskId, fileName, content)
+        }
+
+    private suspend fun writeTextAttachmentLocked(
+        taskId: TaskId,
+        fileName: String,
+        content: String,
     ): SeedAttachmentWrite {
         // The name is checked before anything is written: the seed writes
         // text, and a name the app reads as an image or as a document would
@@ -131,14 +141,22 @@ internal class SeedAttachmentWriter(
         // write: the row lands pointing at the new file, and the old one is
         // litter.
         val stale =
-            existing?.localPath?.takeIf { it != target && storage.fileExists(it) }
+            existing?.localPath?.takeIf { it != target }?.takeIf { path ->
+                storage.fileExists(path)
+            }
 
         // The copy of the file the account already had, taken before anything is
         // written. A copy that cannot be taken is a file the seed must not
         // replace: there would be no way to put the original back.
         val backup =
-            if (replaced && storage.fileExists(target)) {
-                copyOfTheFileTheAccountHad(taskId.value, id.value, extension, target).getOrThrow()
+            if (replaced) {
+                copyOfTheFileTheAccountHad(
+                    taskId.value,
+                    id.value,
+                    extension,
+                    target,
+                    lockPaths = false,
+                ).getOrThrow()
             } else {
                 null
             }
@@ -148,14 +166,16 @@ internal class SeedAttachmentWriter(
         // the file was written leaves the copy behind, and a copy is a file
         // the profile grows on every failed seed.
         val path =
-            capturingCancellation(onCancellation = { cancellation -> releaseTheCopy(backup, cancellation) }) {
+            capturingCancellation(
+                onCancellation = { cancellation -> releaseTheCopy(backup, cancellation, lockPaths = false) },
+            ) {
                 storage
                     .saveBytes(taskId.value, id.value, bytes, extension)
                     .getOrElse { error ->
                         // The file was not written, so the copy is not needed any
                         // more - but the failure that stopped the seed is the one
                         // the caller has to see.
-                        releaseTheCopy(backup, error)
+                        releaseTheCopy(backup, error, lockPaths = false)
                         throw error
                     }
             }
@@ -187,25 +207,9 @@ internal class SeedAttachmentWriter(
                         // cut short after the row was committed still knows which
                         // row it wrote: the take-back tells the row the seed
                         // wrote from the row the account had by what is in them.
-                        val row =
-                            Attachment(
-                                id = id,
-                                taskId = taskId,
-                                userId = currentUser.current,
-                                type = AttachmentType.File,
-                                title = fileName,
-                                localPath = path,
-                                fileSizeBytes = bytes.size.toLong(),
-                                mimeType = mimeTypeOf(fileName),
-                                checksum = checksum,
-                                // A row that was there keeps the moment it was made:
-                                // the seed replaced its content, and that is a
-                                // change of the content, not a new row.
-                                createdAt = existing?.createdAt ?: now,
-                                updatedAt = now,
-                            )
+                        val row = attachmentRow(id, taskId, fileName, path, bytes, checksum, existing, now)
                         writtenRow = row
-                        attachments.create(row).getOrThrow()
+                        createAttachment(row, lockPaths = false).getOrThrow()
                     }
                 }
             if (written.isFailure) {
@@ -223,13 +227,40 @@ internal class SeedAttachmentWriter(
                 // and a row that points at a file that is not there is worse
                 // than a file that is not there.
                 writtenRow?.let { row ->
-                    reconcileTheRow(id, existing, row, failure)
+                    reconcileTheRow(id, existing, row, failure, lockPaths = false)
                 }
-                giveBackTheFile(backup, path, failure)
+                giveBackTheFile(backup, path, failure, lockPaths = false)
             }
         }
         return SeedAttachmentWrite(id, path, existing, backup, stale)
     }
+
+    private fun attachmentRow(
+        id: AttachmentId,
+        taskId: TaskId,
+        fileName: String,
+        path: String,
+        bytes: ByteArray,
+        checksum: String,
+        existing: Attachment?,
+        now: Instant,
+    ): Attachment =
+        Attachment(
+            id = id,
+            taskId = taskId,
+            userId = currentUser.current,
+            type = AttachmentType.File,
+            title = fileName,
+            localPath = path,
+            fileSizeBytes = bytes.size.toLong(),
+            mimeType = mimeTypeOf(fileName),
+            checksum = checksum,
+            // A row that was there keeps the moment it was made: the seed
+            // replaced its content, and that is a change of the content, not
+            // a new row.
+            createdAt = existing?.createdAt ?: now,
+            updatedAt = now,
+        )
 
     /**
      * Writes [note] against the first [quote] characters of the attachment
@@ -364,12 +395,13 @@ internal class SeedAttachmentWriter(
         previous: Attachment?,
         written: Attachment,
         error: Throwable?,
+        lockPaths: Boolean,
     ) {
         withContext(NonCancellable) {
             val current = attachments.get(id) ?: return@withContext
             if (!isTheRowTheSeedWrote(current, written)) return@withContext
             if (previous != null) {
-                attachments.create(previous).onFailure { failure -> error?.addSuppressed(failure) }
+                createAttachment(previous, lockPaths).onFailure { failure -> error?.addSuppressed(failure) }
             } else {
                 attachments.delete(id).onFailure { failure -> error?.addSuppressed(failure) }
             }
@@ -419,13 +451,16 @@ internal class SeedAttachmentWriter(
         error: Throwable?,
     ) {
         withContext(NonCancellable) {
-            val previous = write.previous
-            if (previous != null) {
-                attachments.create(previous).onFailure { failure -> error?.addSuppressed(failure) }
-            } else {
-                attachments.delete(write.id).onFailure { failure -> error?.addSuppressed(failure) }
+            AttachmentStorage.pathLock.withLock {
+                val previous = write.previous
+                if (previous != null) {
+                    createAttachment(previous, lockPaths = false)
+                        .onFailure { failure -> error?.addSuppressed(failure) }
+                } else {
+                    attachments.delete(write.id).onFailure { failure -> error?.addSuppressed(failure) }
+                }
+                giveBackTheFile(write.backup, write.path, error, lockPaths = false)
             }
-            giveBackTheFile(write.backup, write.path, error)
         }
     }
 
@@ -447,7 +482,7 @@ internal class SeedAttachmentWriter(
         // nothing points at is litter. A file that cannot be taken away is
         // reported and not thrown - the write has already landed.
         write.stale?.let { path ->
-            storage.deleteFile(path).onFailure { failure ->
+            AttachmentStorage.pathLock.withLock { storage.deleteFile(path) }.onFailure { failure ->
                 error?.addSuppressed(failure)
                 log.w(failure) { "The file the row pointed at, $path, was not taken away" }
             }
@@ -466,12 +501,15 @@ internal class SeedAttachmentWriter(
         id: String,
         extension: String,
         target: String,
+        lockPaths: Boolean = true,
     ): Result<String?> =
-        if (!storage.fileExists(target)) {
-            Result.success(null)
-        } else {
-            val path = storage.scratchPathFor(taskId, id, extension, nextId())
-            storage.copyFile(target, path).map { copied -> if (copied) path else null }
+        withPathLock(lockPaths) {
+            if (!storage.fileExists(target)) {
+                Result.success(null)
+            } else {
+                val path = storage.scratchPathFor(taskId, id, extension, nextId())
+                storage.copyFile(target, path).map { copied -> if (copied) path else null }
+            }
         }
 
     /**
@@ -487,15 +525,16 @@ internal class SeedAttachmentWriter(
         backup: String?,
         path: String,
         error: Throwable?,
+        lockPaths: Boolean = true,
     ) {
         withContext(NonCancellable) {
             if (backup == null) {
-                storage.deleteFile(path).onFailure { failure ->
+                withPathLock(lockPaths) { storage.deleteFile(path) }.onFailure { failure ->
                     error?.addSuppressed(failure)
                     log.w(failure) { "The file the seed wrote at $path was not taken away" }
                 }
             } else {
-                storage.moveFile(backup, path).onFailure { failure ->
+                withPathLock(lockPaths) { storage.moveFile(backup, path) }.onFailure { failure ->
                     error?.addSuppressed(failure)
                     log.w(failure) { "The file at $path was not put back the way the account had it" }
                 }
@@ -514,15 +553,31 @@ internal class SeedAttachmentWriter(
     private suspend fun releaseTheCopy(
         backup: String?,
         error: Throwable?,
+        lockPaths: Boolean = true,
     ) {
         if (backup == null) return
         withContext(NonCancellable) {
-            storage.deleteFile(backup).onFailure { failure ->
+            withPathLock(lockPaths) { storage.deleteFile(backup) }.onFailure { failure ->
                 error?.addSuppressed(failure)
                 log.w(failure) { "The copy of the file at $backup was not taken away" }
             }
         }
     }
+
+    private suspend fun createAttachment(
+        attachment: Attachment,
+        lockPaths: Boolean,
+    ): Result<Attachment> =
+        if (lockPaths) {
+            attachments.create(attachment)
+        } else {
+            attachments.createAssumingPathLock(attachment)
+        }
+
+    private suspend fun <T> withPathLock(
+        lockPaths: Boolean,
+        block: suspend () -> T,
+    ): T = if (lockPaths) AttachmentStorage.pathLock.withLock { block() } else block()
 
     private companion object {
         /** The extension of a file name that carries none. */

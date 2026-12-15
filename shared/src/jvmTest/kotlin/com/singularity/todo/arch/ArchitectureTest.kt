@@ -326,6 +326,12 @@ class ArchitectureTest {
                 "CalendarSyncTaskMapDao.deleteByEventId",
                 "CalendarSyncTaskMapDao.deleteStale",
                 "CalendarSyncTaskMapDao.clearAll",
+                // attachment_cleanup holds the paths of the files a reset has to
+                // delete from the device: it is device-local bookkeeping about the
+                // file system, not user-owned data, and it carries no owner column
+                // to scope by. The row is keyed by the path it names, so the delete
+                // reaches exactly the row it was asked to remove — ledger #19.
+                "AttachmentCleanupDao.delete",
             )
 
         /**
@@ -346,7 +352,7 @@ class ArchitectureTest {
                 // protects is kept, and the ownership it asks for is meaningless for
                 // a reset that owns nothing. The tables it reaches and the ones it
                 // leaves are in `docs/architecture/wipe-inventory.md`.
-                "core/wipe/ProfileContentResetter.kt",
+                "application/profile/ProfileContentResetCoordinator.kt",
             )
 
         /**
@@ -432,7 +438,7 @@ class ArchitectureTest {
         // a rule the index cannot narrow at all.
         //
         // The rule and the shape it produces live in `core/search`, next to the
-        // plan and the port. Everything else asks the rule.
+        // plan. Everything else asks the rule.
         val offenders =
             scope.files
                 .filter { file -> buildsTheQuestionByHand(file.packageName(), file.codeOnly()) }
@@ -601,7 +607,7 @@ class ArchitectureTest {
                 .filter { "MaterialTheme {" in it.codeOnly() }
         assertNoOffenders(
             offenders,
-            "a @Preview must wrap in PreviewThemed, not a bare MaterialTheme — see PreviewSamples.kt",
+            "a @Preview must wrap in PreviewThemed, not a bare MaterialTheme — see the preview samples",
         ) { it.path }
     }
 
@@ -832,8 +838,9 @@ class ArchitectureTest {
             scope.files
                 .filterNot { file -> CORE_DAO_WRITE_ALLOWLIST.any { file.path.endsWith(it) } }
                 .map { it.packageName() to it }
-                .filter { (pkg, _) -> pkg.startsWith("$PKG.core.") }
-                .filter { (pkg, _) -> CORE_DAO_OWNER_PACKAGES.none { pkg == it || pkg.startsWith("$it.") } }
+                .filter { (pkg, _) ->
+                    pkg.startsWith("$PKG.core.") || pkg.startsWith("$PKG.application.")
+                }.filter { (pkg, _) -> CORE_DAO_OWNER_PACKAGES.none { pkg == it || pkg.startsWith("$it.") } }
                 .filter { (_, file) -> writesADao(file.codeOnly()) }
                 .filterNot { (_, file) ->
                     Regex("""class\s+(\w+)""")
@@ -844,7 +851,8 @@ class ArchitectureTest {
                 }.map { (_, file) -> file.path }
         assertNoOffenders(
             offenders,
-            "core/ must not write DAOs directly unless it *is* the repository for that DAO, " +
+            "core/ and application/ must not write DAOs directly unless it *is* the " +
+                "repository for that DAO, " +
                 "or it is a documented allowlist entry (BackupImporter restores for an arbitrary " +
                 "userId, which ambient-scoped repositories cannot express; the profile reset is " +
                 "a cross-repository operation that owns nothing and deletes only the profile's " +

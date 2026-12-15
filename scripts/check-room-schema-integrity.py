@@ -178,6 +178,7 @@ MANUAL_MIGRATIONS: dict[tuple[int, int], str] = {
     (51, 52): "Migration51To52",
     (52, 53): "Migration52To53",
     (54, 55): "Migration54To55",
+    (56, 57): "Migration56To57",
 }
 
 # The list as it was declared, captured before any self-test plants a defect.

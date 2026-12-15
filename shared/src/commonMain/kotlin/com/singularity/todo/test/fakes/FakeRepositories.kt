@@ -1470,13 +1470,15 @@ open class FakeTaskRepository(
      * live sweep leaves behind, so a fake that swept them would hide the defect
      * this operation exists to fix.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
         runCatchingCancellable {
-            val uid = currentUserId()
+            val uid = userId
             val doomed = store.values().filter { it.userId == uid }
             doomed.forEach { store.remove(it.id.value) }
             doomed.size
         }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUserId())
 
     override suspend fun reorderSubtasks(
         parentId: TaskId,
@@ -2421,13 +2423,15 @@ class FakeProjectsRepository(
      * not a sweep of the live ones. The deleted projects are exactly the rows a
      * live sweep leaves behind.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
         runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value
+            val uid = userId
             val doomed = store.values().filter { it.userId == uid }
             doomed.forEach { store.remove(it.id.value) }
             doomed.size
         }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUser.scopedUserId.value)
 
     // ─── SoftDeletable ───────────────────────────────────────────────────────
 
@@ -2818,15 +2822,17 @@ class FakeTagsRepository(
      * The trashed ones matter: the production bulk delete does not filter them out,
      * and a fake that kept them would let a test pass where production leaks.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
         runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value
+            val uid = userId
             val doomed =
                 store.state.value.values
                     .filter { it.userId == uid }
             doomed.forEach { store.remove(it.id.value) }
             doomed.size
         }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUser.scopedUserId.value)
 }
 
 // ─── AttachmentRepository ────────────────────────────────────────────────────
@@ -3254,13 +3260,15 @@ open class FakeNotesRepository(
      * not a sweep of the live ones. The deleted and archived notes are exactly
      * the rows a live sweep leaves behind.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
         runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value
+            val uid = userId
             val doomed = store.values().filter { it.userId == uid }
             doomed.forEach { store.remove(it.id.value) }
             doomed.size
         }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUser.scopedUserId.value)
 
     // ─── SoftDeletable ─────────────────────────────────────────────────────
 
@@ -4107,13 +4115,15 @@ class FakeSavedAgendaViewsRepository(
      * views are left alone — the same isolation production's `user_id` predicate
      * gives.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
         runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value.value
+            val uid = userId.value
             val doomed = store.value.values.filter { it.userId.value == uid }
             store.update { map -> map.filterValues { it.userId.value != uid } }
             doomed.size
         }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUser.scopedUserId.value)
 
     /** Synchronous upsert for tests. */
     fun upsertSync(view: SavedAgendaView) {
@@ -4342,14 +4352,16 @@ class FakeTagGroupRepository(private val currentUser: ProfileAwareCurrentUser = 
     /**
      * Removes every tag group of the current user, trashed ones included.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> {
-        val uid = currentUser.scopedUserId.value
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> {
+        val uid = userId
         val doomed =
             store.state.value.values
                 .filter { it.userId == uid }
         doomed.forEach { store.remove(it.id.value) }
         return Result.success(doomed.size)
     }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUser.scopedUserId.value)
 
     /**
      * A loud failure rather than a fabricated value.

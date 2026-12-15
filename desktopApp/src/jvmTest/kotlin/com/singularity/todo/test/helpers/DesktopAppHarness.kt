@@ -4,7 +4,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import com.singularity.todo.App
 import com.singularity.todo.core.di.coreLoggingModule
 import com.singularity.todo.core.di.domainModule
@@ -139,7 +138,7 @@ private fun MountedApp(
 
 /**
  * Mounts the production [App] composable inside a headless
- * [runDesktopComposeUiTest] — the desktop mirror of a Maestro flow.
+ * [runDesktopComposeTest] — the desktop mirror of a Maestro flow.
  *
  * The Koin graph is assembled per test rather than through `startKoin`, so no
  * process-wide singleton leaks between test classes. It mirrors
@@ -255,7 +254,7 @@ fun runDesktopAppTest(
     // on the way to the caller.
     var originalFailure: Throwable? = null
     try {
-        runDesktopComposeUiTest(width = width, height = height) {
+        runDesktopComposeTest(width = width, height = height) {
             // Before the composition exists: `composeResources` resolves on the JVM from
             // the default locale, so a `ru` host would render Russian and fail every
             // assertion written against the base strings. See [useEnglishTestLocale].
@@ -301,7 +300,7 @@ fun runDesktopAppTest(
             // -Dretry.maxAttempts=0 where "no retry" was meant, and all 45 desktopApp
             // tests failed on every push while the pull_request event, using 2, stayed
             // green and hid it.
-            val requestedAttempts = (System.getProperty("retry.maxAttempts") ?: "1").toIntOrNull() ?: 1
+            val requestedAttempts = (System.getProperty(RETRY_ATTEMPTS_PROPERTY) ?: "1").toIntOrNull() ?: 1
             val maxAttempts = requestedAttempts.coerceAtLeast(1)
             val failOnPassedAfterRetry = (System.getProperty("retry.failOnPassedAfterRetry") ?: "true").toBoolean()
 
@@ -463,6 +462,7 @@ private sealed interface AttemptOutcome {
  * [FailureClassification].
  */
 @OptIn(ExperimentalTestApi::class)
+@Suppress("LongParameterList") // The retry loop keeps each policy seam visible at the call site.
 private suspend fun DesktopComposeUiTest.runRetryLoop(
     test: suspend DesktopComposeUiTest.(Koin) -> Unit,
     app: Koin,
@@ -614,6 +614,7 @@ private fun exhaustedOutcome(
  * restore puts back.
  */
 @OptIn(ExperimentalTestApi::class)
+@Suppress("LongParameterList") // One attempt needs the body and the diagnostics it owns.
 private suspend fun DesktopComposeUiTest.runAttempt(
     attempt: Int,
     isLastAttempt: Boolean,
@@ -715,6 +716,7 @@ private suspend fun DesktopComposeUiTest.runAttempt(
  * @return Whether the collection was interrupted.
  */
 @OptIn(ExperimentalTestApi::class)
+@Suppress("LongParameterList") // Artifact collection receives every live scene resource once.
 private suspend fun collectFailureArtifacts(
     failure: Throwable,
     testInstance: DesktopComposeUiTest,

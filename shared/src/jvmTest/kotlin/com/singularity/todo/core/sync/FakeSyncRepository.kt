@@ -23,6 +23,7 @@ open class FakeSyncRepository(private val testScope: TestScope? = null) : SyncRe
     override val lastPull: StateFlow<Result<PullSummary>?> = _lastPull.asStateFlow()
 
     val enqueuedEntities = mutableListOf<SyncableEntity>()
+    val enqueuedScopes = mutableListOf<SyncScope>()
     var syncOnceCalled = false
     var syncOnceCallCount = 0
 
@@ -52,6 +53,15 @@ open class FakeSyncRepository(private val testScope: TestScope? = null) : SyncRe
     }
 
     override suspend fun enqueue(entities: List<SyncableEntity>): Result<Unit> {
+        enqueuedEntities.addAll(entities)
+        return Result.success(Unit)
+    }
+
+    override suspend fun enqueue(
+        entities: List<SyncableEntity>,
+        scope: SyncScope,
+    ): Result<Unit> {
+        enqueuedScopes.add(scope)
         enqueuedEntities.addAll(entities)
         return Result.success(Unit)
     }

@@ -454,7 +454,15 @@ non-alphanumeric characters with `_`.
 | `CALENDAR_ALL_DAY_MARKER` | `calendar_all_day_marker` | |
 | `CALENDAR_CONTROLS` | `calendar_controls` | |
 | `CALENDAR_DAY_CELL` | `calendar_day_cell` | |
+| `CALENDAR_HOUR_GRID` | `calendar_hour_grid` | |
+| `CALENDAR_MINI_CLOSE` | `calendar_mini_close` | |
+| `CALENDAR_MINI_PANEL` | `calendar_mini_panel` | |
+| `CALENDAR_MINI_SCRIM` | `calendar_mini_scrim` | |
+| `CALENDAR_MINI_SCROLL` | `calendar_mini_scroll` | |
+| `CALENDAR_MINI_TOGGLE` | `calendar_mini_toggle` | |
+| `CALENDAR_MONTH_GRID` | `calendar_month_grid` | |
 | `CALENDAR_MONTH_TITLE` | `calendar_month_title` | |
+| `CALENDAR_NOW_LINE` | `calendar_now_line` | |
 | `CALENDAR_TODAY` | `calendar_today` | |
 | `CALENDAR_VIEW_MODE_TRIGGER` | `calendar_view_mode_trigger` | |
 | `CALENDAR_WEEKDAY_MON` | `calendar_weekday_mon` | |
@@ -606,7 +614,7 @@ use the expanded string directly).
 | `noteItem("01BXFF...")` | `"01BXFF..."` | `note_item_01bxff` | Note cards (desktop unit tests) |
 | `noteItemByTitle("Meeting notes")` | `"Meeting notes"` | `note_item_by_title_meeting_notes` | Note cards (automation) |
 | `agendaSection("Today")` | `"Today"` | `agenda_section_today` | Agenda section headers |
-| `agendaSectionTemplate("By tag")` | `"By tag"` | `agenda_section_template_by_tag` | Section *types* in the add-section sheet |
+| `agendaSectionTemplate("ByTag")` | `"ByTag"` | `agenda_section_template_bytag` | Section *types* in the add-section sheet, named by their kind |
 | `agendaSectionToggle("Overdue")` | `"Overdue"` | `agenda_section_toggle_overdue` | The expand/collapse affordance of an agenda section header |
 | `agendaSectionViewAll("Overdue")` | `"Overdue"` | `agenda_section_view_all_overdue` | The "View all" action of an agenda section header |
 | `agendaSelectorOption("work")` | `"work"` | `agenda_selector_option_work` | Values in the section parameter picker |

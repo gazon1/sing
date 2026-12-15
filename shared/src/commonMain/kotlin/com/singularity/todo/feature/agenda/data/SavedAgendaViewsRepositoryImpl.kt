@@ -113,11 +113,13 @@ class SavedAgendaViewsRepositoryImpl(
      * The views are local content — they are not part of the sync protocol —
      * so nothing is pushed for them.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
         runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value.value
+            val uid = userId.value
             agendaViewDao.deleteAllForUser(uid)
         }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUser.scopedUserId.value)
 
     // ─── Mapping ───────────────────────────────────────────────────────────────
 

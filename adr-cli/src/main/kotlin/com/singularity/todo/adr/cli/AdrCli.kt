@@ -45,7 +45,6 @@ data class ParsedArgs(
     // command itself, so an argument spelling it would be a second way to be
     // wrong.
     val check: Boolean = false,
-    val force: Boolean = false,
 ) {
     companion object {
         private val VALUE_FLAGS = setOf("--days", "--status", "--keep", "--review-by")
@@ -53,7 +52,6 @@ data class ParsedArgs(
         fun parse(argv: List<String>): ParsedArgs {
             var json = false
             var check = false
-            var force = false
             var days: Int? = null
             var status: String? = null
             var reviewBy: String? = null
@@ -67,8 +65,6 @@ data class ParsedArgs(
                     arg == "--json" -> json = true
 
                     arg == "--check" -> check = true
-
-                    arg == "--force" -> force = true
 
                     // Accepted and ignored: `prune` has no delete path at all, so
                     // there is nothing for the flag to switch off.
@@ -99,7 +95,6 @@ data class ParsedArgs(
                 keep = keep,
                 reviewBy = reviewBy,
                 check = check,
-                force = force,
             )
         }
     }
@@ -176,10 +171,6 @@ class AdrCli(
 
             "version" -> {
                 version(args)
-            }
-
-            "upgrade" -> {
-                upgrade(args)
             }
 
             "help", "--help", "-h" -> {
@@ -500,7 +491,7 @@ class AdrCli(
         if (AdrProvenance.isKnown && !AdrProvenance.matches(headSha)) {
             err.appendLine(
                 "adr: binary was built from ${AdrProvenance.gitSha}, checkout is at $headSha — " +
-                    "rebuild with ./gradlew :adr-cli:installDist",
+                    "rebuild with 'just adr' (or ./gradlew :adr-cli:installDist)",
             )
             return ExitCode.ERROR
         }
@@ -540,24 +531,6 @@ class AdrCli(
         const val DEFAULT_STALE_DAYS = 30
         const val DEFAULT_STALE_STATUS = "open"
     }
-
-    /**
-     * Rebuild this binary when it no longer matches the checkout.
-     *
-     * The mechanism lives in [AdrUpgrade] — the isolation argument, the lock, and
-     * the corpus fingerprint all belong with the code that acts on the filesystem,
-     * not with the command surface that renders its result.
-     */
-    private fun upgrade(args: ParsedArgs): Int {
-        val report = AdrUpgrade.run(java.io.File(repoRoot), args.force, args.check)
-        if (args.json) {
-            emit(UpgradeResult(report.action, report.wasStale, report.sha, report.sha, report.seconds))
-        } else {
-            report.outcome?.let { out.appendLine(it) }
-            report.failure?.let { err.appendLine("adr upgrade: $it") }
-        }
-        return report.exitCode
-    }
 }
 
 internal class CliFailure(message: String) : RuntimeException(message)
@@ -574,16 +547,6 @@ data class ListResult(val adrs: List<AdrSummary>)
 /** `singularity-adr version --json`. Both shas are 12 chars or `unknown`. */
 @Serializable
 data class VersionResult(val builtFrom: String, val gitDirty: String, val checkout: String)
-
-/** `singularity-adr upgrade --json`. `action` is one of the three values below. */
-@Serializable
-data class UpgradeResult(
-    val action: String,
-    val wasStale: Boolean,
-    val before: String,
-    val after: String,
-    val seconds: Double,
-)
 
 @Serializable
 data class WriteResult(val slug: String, val path: String, val title: String)

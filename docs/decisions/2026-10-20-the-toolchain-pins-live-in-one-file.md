@@ -59,7 +59,7 @@ no substitution, so it is safe to `source` under `set -euo pipefail`.
 - The values are unchanged. This decision is about *where the pin lives*, not
   about which version.
 
-**`scripts/tests/test_toolchain_pins.py` fails when a pin is written twice.**
+**scripts/tests/test_toolchain_pins.py fails when a pin is written twice.**
 The expected versions are derived from the pins file, not hard-coded in the
 test, and the test scans the repository for the literals: the pins file is the
 one allowed place. The test is not vacuous — a planted duplicate makes it fail.
@@ -120,4 +120,4 @@ breakage.
 - `scripts/ci/preflight-gate-tools.sh`
 - `.github/actions/setup-python-tools/action.yml`
 - `.github/workflows/ci.yml`
-- `scripts/tests/test_toolchain_pins.py`
+- scripts/tests/test_toolchain_pins.py
