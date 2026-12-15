@@ -58,6 +58,25 @@ import com.singularity.todo.feature.tasks.domain.port.TaskRepository
  * moment the user has moved away from, and the deletion would retire the reminder they
  * just set. That is [Outcome.Superseded], and it is not an error: nothing failed, and there
  * is nothing to retry.
+ *
+ * ## The lock, and what it does not do
+ *
+ * The critical section above is held under [ReminderMutationCoordinator], which takes two
+ * locks: the in-process mutex, and — on a host with more than one process — a
+ * [CrossProcessReminderLock].
+ *
+ * The in-process mutex is enough on Android, where the app owns the reminders and fires
+ * them itself. It is **not** enough on the Desktop, where the one-shot delivery runs in
+ * the `fire-reminder` process that systemd starts: that process has its own mutex, and
+ * two mutexes do not serialize anything. Without the cross-process lock the delivery
+ * could read the row, let the app move the reminder, and show the notification for the
+ * old moment — and the re-read before the retirement would not help, because the
+ * notification is already on the screen by then.
+ *
+ * So the guarantee is: the row cannot change between the check and the show, on any host
+ * that has more than one process touching reminders. The re-read before the retirement is
+ * a second line of defence, not the guarantee: it protects the *row* (a row that changed
+ * is not deleted), while the lock protects the *notification*.
  */
 class ReminderDelivery(
     private val reminderRepo: ReminderRepository,
@@ -65,7 +84,8 @@ class ReminderDelivery(
     private val notifier: Notifier,
     /**
      * The lock every reminder change takes, so a delivery cannot retire a row that
-     * another owner is changing right now.
+     * another owner is changing right now — and, on a host with more than one process,
+     * so the row cannot change between the check and the show either.
      *
      * The delivery is the one owner that acts on a row it did not write: it reads the
      * reminder that fired, shows it, and then deletes it because a one-shot has been
@@ -73,6 +93,10 @@ class ReminderDelivery(
      * reminder under the same id. So without this lock the delivery could delete the row
      * the user has just changed: the user's new reminder would be gone, and the alarm
      * armed for it would find no row and show nothing.
+     *
+     * The lock is also what covers the notification itself: the Desktop delivers a
+     * one-shot in another process, and that process's mutex is not the app's mutex. See
+     * the class KDoc.
      */
     private val reminderMutationCoordinator: ReminderMutationCoordinator,
     private val logger: Logger = Logger.withTag("ReminderDelivery"),
@@ -211,9 +235,11 @@ class ReminderDelivery(
      * it — the user picked a new time in the task detail — and deleting it would retire a
      * reminder the user has not seen yet.
      *
-     * The comparison is what makes this safe outside this process as well: a delivery
-     * that runs in another process (the Desktop `fire-reminder` unit) does not share the
-     * lock, and the row is the only thing both processes can agree on.
+     * The comparison is the second line of defence, not the lock: the lock
+     * ([ReminderMutationCoordinator], cross-process included) is what stops the row from
+     * changing between the check and the show. The comparison stops the *deletion* of a row
+     * that is not the one that fired — which also covers the case where the row was
+     * changed by something that does not take the lock at all.
      *
      * A failure to post does not delete the row: the reminder was not shown, and the row
      * is the only record that it is still owed.

@@ -79,6 +79,8 @@ import com.singularity.todo.feature.pomodoro.JvmPomodoroTaskListProvider
 import com.singularity.todo.feature.pomodoro.JvmPomodoroTimer
 import com.singularity.todo.feature.pomodoro.PomodoroTaskListProvider
 import com.singularity.todo.feature.pomodoro.PomodoroTimer
+import com.singularity.todo.feature.reminders.CrossProcessReminderLock
+import com.singularity.todo.feature.reminders.JvmCrossProcessReminderLock
 import com.singularity.todo.feature.reminders.JvmReminderScheduler
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import kotlinx.coroutines.CoroutineDispatcher
@@ -340,6 +342,21 @@ fun jvmPlatformModule(applicationRoot: File): Module =
         // The desktop has no system notification settings to open — the permission is
         // never refused there — so the port reports that it has nothing to open.
         single<NotificationSettingsPort> { JvmNotificationSettingsPort() }
+
+        // ─── Reminders across processes ───────────────────────────────────
+        //
+        // The Desktop delivers a one-shot reminder in a `fire-reminder` process that
+        // systemd runs — a second JVM with its own Koin graph and its own mutex. The
+        // reminder rows are in the shared database, so the two processes write the same
+        // state; the lock that keeps them from interleaving has to be something both can
+        // see, and a file is.
+        //
+        // The path is the app's own directory, so the app and the unit lock the same
+        // file: it does not depend on the profile or on the reminder, and the operating
+        // system releases it if the holder dies.
+        single<CrossProcessReminderLock> {
+            JvmCrossProcessReminderLock(File(applicationDir, "reminder.lock"))
+        }
 
         // ─── Reminder Scheduler ────────────────────────────────────────────
         // Arms one `systemd --user` transient timer per reminder. `ReminderRepository` is

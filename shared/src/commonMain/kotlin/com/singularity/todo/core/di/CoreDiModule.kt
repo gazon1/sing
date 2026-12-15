@@ -342,7 +342,10 @@ fun coreModule(): org.koin.core.module.Module =
         // slot, the calendar sync, the task lifecycle and the delivery all take it.
         // A singleton on purpose — two instances would be two locks, which is the failure
         // this binding exists to remove.
-        single { ReminderMutationCoordinator() }
+        //
+        // The cross-process lock comes from the platform: on the Desktop the delivery
+        // runs in its own `fire-reminder` process, and a mutex does not reach it.
+        single { ReminderMutationCoordinator(get()) }
         // Both platforms fire reminders through this one object. It lives in common code
         // precisely so the Android BroadcastReceiver and the Desktop `fire-reminder` launcher
         // cannot drift on the four steps that decide what the user actually sees.

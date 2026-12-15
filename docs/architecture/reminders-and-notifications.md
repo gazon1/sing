@@ -179,9 +179,11 @@ the row*.
   against a caller that holds the coordinator and waits for the scheduler.
 - **The lock is not reentrant.** An owner that needs two steps takes it once and does both
   inside it.
-- **The lock is process-local.** A lock does not cross a process boundary. The Desktop
-  `fire-reminder` unit runs in another process, so the operations that run there have to
-  be safe on their own — they re-read the row before they act on it.
+- **The lock crosses a process boundary where it has to.** The Desktop `fire-reminder` unit
+  runs in another process, and a `Mutex` does not reach it. So the coordinator takes a
+  second lock, a **cross-process** one, for the same critical section: on Android it is
+  inert (one process owns the reminders), on the Desktop it is a lock file the operating
+  system arbitrates. See `docs/decisions/2026-12-15-the-desktop-reminder-lock-is-a-file.md`.
 
 The calendar sync takes the lock around the *task write and the reminder move together*,
 not around the reminder move alone: the task write is what makes the new due moment
@@ -191,6 +193,33 @@ one task's change and not for the whole import — the rest of the pass does not
 reminders.
 
 See `docs/decisions/2026-12-15-one-lock-for-every-reminder-mutation.md`.
+
+## The Desktop lock crosses the process boundary
+
+The Desktop delivers a one-shot reminder in the `fire-reminder` process that systemd runs —
+a second JVM with its own mutex. Two mutexes do not serialize anything, so the delivery
+could read the row, let the app move the reminder, and show the notification for the old
+moment. Re-reading the row before the retirement does not help: the notification is
+already on the screen by then.
+
+So `ReminderMutationCoordinator` takes a `CrossProcessReminderLock` as well, and holds it
+for the same critical section — the check **and** the show for the delivery, the whole
+change for every other owner. Every owner goes through the coordinator, so there is one
+place that takes the lock and no path that can forget it.
+
+- **Android:** `ProcessLocalReminderLock` — the app owns the reminders and fires them
+  itself, so the in-process mutex is the whole guarantee and the lock does nothing.
+- **Desktop:** `JvmCrossProcessReminderLock` — one file in the app's data directory
+  (`~/.singularity-todo/reminder.lock`), locked with the kernel's advisory lock. The path
+  does not depend on the profile, the reminder or the moment, so both processes lock the
+  same file.
+- **A holder that dies releases the lock.** The kernel holds it on behalf of the open file
+  description, so a killed process releases it exactly as a process that returns normally
+  does. There is no stale lock to break: the file only *names* the lock.
+- **The lock order is coordinator → cross-process lock.** No path takes them the other way
+  round.
+
+See `docs/decisions/2026-12-15-the-desktop-reminder-lock-is-a-file.md`.
 
 ## The delivery is one critical section, and it knows which moment it was armed for
 
@@ -213,8 +242,9 @@ for, not to whatever profile happens to be active when it arrives.
   retry.
 - The row still names that moment → the notification is shown, and a one-shot row is
   retired — but only if it still says what the fired reminder said (the same fire moment
-  and the same offset). The row is the only thing the Desktop `fire-reminder` process and
-  this one can agree on, because the lock does not cross a process boundary.
+  and the same offset). The lock is what keeps the row from changing between the check
+  and the show; the comparison is the second line of defence, and it protects the *row* —
+  it also covers a change made by something that does not take the lock at all.
 - A failed post does not delete the row: the reminder was not shown, and the row is the
   only record that it is still owed.
 - A fire with no expectation (an alarm armed by an older build) is delivered as the row
