@@ -10,6 +10,7 @@ import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.profile.Profile
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.profile.ProfileId
+import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.feature.tasks.domain.model.TaskKind
 import com.singularity.todo.feature.tasks.domain.model.TaskPriority
@@ -426,6 +427,11 @@ object AgendaSeed {
 
                     override suspend fun delete(id: ProfileId): Result<Unit> = Result.success(Unit)
 
+                    override suspend fun deleteWithUnsentChanges(
+                        profileId: ProfileId,
+                        expectedUnsentChanges: Int,
+                    ): Result<ProfileDeleteOutcome> = Result.success(ProfileDeleteOutcome.Deleted)
+
                     override fun activeProfile(): Flow<Profile> = profileStore.map { it[activeProfileId.value]!! }
 
                     override val activeProfileId: StateFlow<ProfileId> = activeProfileId
@@ -441,6 +447,8 @@ object AgendaSeed {
                     override suspend fun ensureDefaults(extraProfiles: List<Triple<String, String, Int>>) {
                         // no-op
                     }
+
+                    override suspend fun unsentChangeCount(profileId: ProfileId): Int = 0
                 }
             }
 

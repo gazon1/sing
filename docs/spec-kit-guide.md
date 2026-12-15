@@ -270,20 +270,22 @@ hooks:
 
 ### Где прописано
 
-- `.github/workflows/ci.yml`, джоба `adr-gate` — фильтр путей
-  (`.specify/**`, `docs/decisions/**`, `openspec/**`) считается в джобе `changes`
-  и передаётся как `needs.changes.outputs.adr`. Раньше это был отдельный workflow
-  `adr-gate.yml` с `paths:`; GitHub применяет `paths:` ко всему workflow, а не к
-  джобе, поэтому при переносе фильтр переехал в условие джобы.
+- `.github/workflows/ci.yml`, джоба `static` — гейт корпуса ADR живёт
+  шагом `adr status vocabulary holds` (`python3 scripts/check_adr_status.py`).
+  Отдельной джобы `adr-gate` в CI больше нет: она требовала Gradle-сборки
+  `:adr-cli` и глобального npm-пакета `openspec`, и падала на установке
+  инструментов, а не на корпусе. Решение —
+  `docs/decisions/2026-12-15-the-adr-gate-runs-as-a-python-step.md`.
 - Гейты — шаги джобы `static` в `.github/workflows/ci.yml` (каждый гейт —
-  отдельный шаг) и шаги `gate: …` в `hk.pkl`. Реестра нет: `openspec stale`
-  проверяет джоба `adr-gate`.
+  отдельный шаг) и шаги `gate: …` в `hk.pkl`. Реестра нет: корпус ADR
+  проверяет джоба `static`, корпус OpenSpec — её же шаг `Speckit validate`.
 
-### Джобы ADR (в ci.yml)
+### Гейты ADR (в ci.yml)
 
-| Джоб | Триггер | Что делает |
+| Гейт | Триггер | Что делает |
 |---|---|---|
-| `adr-gate` | push/PR с ADR-путями либо `main` | ADR validation, stale (advisory), refresh DIGEST, `adr-ci` workflow |
+| `adr status vocabulary holds` | push/PR с ADR-путями либо `main` | словарь статусов, возраст `open`, осиротевший `superseded-by` |
+| `Speckit validate` | push/PR с OpenSpec-путями либо `main` | строгая валидация корпуса OpenSpec |
 
 Джоба `spec-create` в CI больше нет: он запускал `openspec-change` — воркфлоу с
 тремя шагами-approvals, которые ждут человека, — не мог дойти до конца без

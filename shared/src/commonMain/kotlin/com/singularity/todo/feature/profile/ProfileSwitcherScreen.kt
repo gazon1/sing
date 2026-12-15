@@ -29,9 +29,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -93,6 +96,17 @@ private fun ProfileSwitcherContent(
     val state by viewModel.stateFlow.collectAsStateWithLifecycle()
     var showCreateDialog by remember { mutableStateOf(false) }
     var profileToDelete by remember { mutableStateOf<Profile?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    // A failure the user has to be told about: the delete that was stopped
+    // because its queue could not be counted, a profile that could not be
+    // deleted, a switch that did not happen. The ViewModel puts the message in
+    // its state; this is where the user reads it.
+    LaunchedEffect(state.errorMessage) {
+        val message = state.errorMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        viewModel.onIntent(ProfileSwitcherIntent.DismissError)
+    }
 
     if (state.isLoading) {
         LoadingIndicator(modifier = modifier)
@@ -100,6 +114,7 @@ private fun ProfileSwitcherContent(
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(Res.string.profile_profiles)) },
@@ -146,6 +161,49 @@ private fun ProfileSwitcherContent(
             },
         )
     }
+
+    // The delete that is held back: the profile holds changes the server has
+    // not seen, and they go with it. The user is told how many, and decides.
+    state.deleteWarning?.let { warning ->
+        UnsentChangesDialog(
+            warning = warning,
+            onDismiss = { viewModel.onIntent(ProfileSwitcherIntent.DismissDeleteWarning) },
+            onConfirm = { viewModel.onIntent(ProfileSwitcherIntent.ConfirmDelete(warning.profileId)) },
+        )
+    }
+}
+
+/**
+ * The warning that stands between a profile and its deletion.
+ *
+ * It says what would be lost — the changes that are still waiting to be sent —
+ * and offers both answers: keep the profile, or delete it and lose them.
+ */
+@Composable
+private fun UnsentChangesDialog(
+    warning: ProfileDeleteWarning,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val changes = warning.unsentChanges
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Unsent changes") },
+        text = {
+            Text(
+                "\"${warning.profileName}\" has $changes change${if (changes == 1) "" else "s"} " +
+                    "that have not been sent yet. Deleting the profile now loses ${if (changes == 1) "it" else "them"}.",
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("Delete anyway", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Keep profile") }
+        },
+    )
 }
 
 @Composable

@@ -16,8 +16,9 @@ import kotlin.time.Clock
  * Factory for creating HLC timestamps with a fixed device node ID.
  *
  * [nodeId] is loaded asynchronously via [Deferred] on the injected [scope];
- * if accessed before loaded, callers block via [Deferred.getCompleted] which
- * is instantaneous after the first await completes.
+ * the non-suspending minters ([tick], [tock]) read it without waiting, so a
+ * caller that mints a clock before the load is done gets a failure that says
+ * so. Suspending callers ask for readiness first — see [awaitReady].
  *
  * @param scope Injected [AutoCloseableCoroutineScope]. Callers must bind to a
  *              lifecycle that calls [AutoCloseable.close] when done.
@@ -114,6 +115,55 @@ open class HlcFactory(
         }
 
     /**
+     * Waits until the node id and the stored clock are both known.
+     *
+     * ## Why the readiness has to be asked for
+     *
+     * The factory loads both in the background when it is constructed, and the
+     * minters read them without waiting: they are plain functions, callable from
+     * any thread, and a coroutine [Mutex] would mean making every caller suspend.
+     * A caller that reached a minter before the load was done used to get
+     * `IllegalStateException("This job has not completed yet")` — a race between
+     * the process starting and the first clock being minted, dressed as if it were
+     * a bug in the caller. A pull on a freshly started instance hit it, and the
+     * pull failed for a reason that had nothing to do with the pull: the event
+     * was never applied, and the row it carried never arrived.
+     *
+     * So the suspending callers wait for readiness before they mint: after this
+     * returns, both deferreds stay completed for the life of the factory, and the
+     * non-suspending reads cannot race any more.
+     *
+     * ## Why a failed load is rethrown and not waited out
+     *
+     * A load that *failed* is a device that cannot read its node id, and the
+     * failure is the cause of the clock being unusable: waiting for a deferred
+     * that will never complete would hang the sync instead of failing it. So the
+     * cause travels on, and the sync fails with the reason the device gave.
+     */
+    suspend fun awaitReady() {
+        nodeIdDeferred.await()
+        lastHlcDeferred.await()
+    }
+
+    /**
+     * The loaded value — or a failure that says the load is still running.
+     *
+     * The message matters: `Deferred.getCompleted` says only "This job has not
+     * completed yet", which names neither what was missing nor what to do about
+     * it. A failed load is *not* this case: it is completed, and reading it
+     * rethrows the cause the load failed with.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun <T> Deferred<T>.loadedOrFail(what: String): T =
+        if (isCompleted) {
+            getCompleted()
+        } else {
+            error(
+                "The $what is not loaded yet — awaitReady() has to be awaited before a clock is minted",
+            )
+        }
+
+    /**
      * Creates a new tick HLC for a local event.
      *
      * ## Why this is synchronized
@@ -145,8 +195,8 @@ open class HlcFactory(
         var write = false
         val minted =
             synchronized(this) {
-                val node = nodeIdDeferred.getCompleted()
-                val last = _lastHlc ?: lastHlcDeferred.getCompleted()
+                val node = nodeIdDeferred.loadedOrFail("node id")
+                val last = _lastHlc ?: lastHlcDeferred.loadedOrFail("stored clock")
                 Hlc.tick(last = last, node = node, nowMillis = currentTimeMillis()).also {
                     _lastHlc = it
                     // Inside a batch the clock is persisted once, at the end: a profile wipe
@@ -272,8 +322,8 @@ open class HlcFactory(
     fun tock(remote: Hlc): Hlc {
         val merged =
             synchronized(this) {
-                val node = nodeIdDeferred.getCompleted()
-                val local = _lastHlc ?: lastHlcDeferred.getCompleted()
+                val node = nodeIdDeferred.loadedOrFail("node id")
+                val local = _lastHlc ?: lastHlcDeferred.loadedOrFail("stored clock")
                 Hlc.tock(local = local, remote = remote, node = node, nowMillis = currentTimeMillis()).also {
                     _lastHlc = it
                 }
