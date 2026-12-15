@@ -111,12 +111,13 @@ class AlarmHandler(
         //
         // The future filter uses the single `now` captured above; wall-clock time advances
         // between it and each arm, so an imminent reminder can reach the scheduler already
-        // past due and be refused with ReminderNotArmedException. Skip only that raced item
-        // instead of letting one refusal abort the whole batch: it is due now, and the
-        // past-due fire loop above (or the next boot/data-changed catch-up) handles it. Any
-        // other arm failure still propagates to the receiver's CoroutineExceptionHandler or
-        // the catch-up worker, which respectively report and retry — this catch is narrow on
-        // purpose and does not swallow manager/IO failures or CancellationException.
+        // past due and be refused with ReminderNotArmedException. That refusal is narrow-caught
+        // per item so one raced arm does not abort the whole batch. The held snapshot is stale,
+        // though: the catch re-reads the row's CURRENT state and delivers it only if it is still
+        // present and genuinely due — a deleted row is skipped, and a row rescheduled to the
+        // future is left to its own arm path. Any other arm failure still propagates to the
+        // receiver's CoroutineExceptionHandler or the catch-up worker, which respectively report
+        // and retry; this catch does not swallow manager/IO failures or CancellationException.
         reminderRepo
             .observeAllProfiles()
             .first()
@@ -130,8 +131,44 @@ class AlarmHandler(
                     // explicit rethrow even though ReminderNotArmedException is not a CE subtype.
                     throw ce
                 } catch (e: ReminderNotArmedException) {
-                    alarmHandlerLog.w(e) {
-                        "Skipping re-arm of reminder ${reminder.id.value}: its time passed during catch-up"
+                    // The held `reminder` is the stale snapshot from the observeAllProfiles read
+                    // above; never deliver or re-arm from it. Re-read the row's current state via
+                    // the same cross-profile seam. observeAllProfiles is the one sanctioned
+                    // all-profiles read: get(id)/observe(id) are active-profile scoped and would
+                    // return null for another profile's row, and fire(id, userId) reads through
+                    // that same scoped get. The fresh row's own id/userId drive the decision and
+                    // the delivery, preserving profile isolation.
+                    val fresh =
+                        reminderRepo
+                            .observeAllProfiles()
+                            .first()
+                            .firstOrNull { it.id == reminder.id }
+                    val freshNow = clock.now().toEpochMilliseconds()
+                    if (fresh == null) {
+                        // Deleted between the snapshot and the arm. Do not deliver the ghost.
+                        alarmHandlerLog.w(e) {
+                            "Reminder ${reminder.id.value} was refused as past-due during catch-up " +
+                                "but no longer exists; skipping delivery."
+                        }
+                    } else if (fresh.fireAt > freshNow) {
+                        // Rescheduled to a time still ahead. Do not deliver the stale snapshot and
+                        // do not arm a stale timer; the new future time is owned by the reschedule
+                        // path or a later catch-up.
+                        alarmHandlerLog.w(e) {
+                            "Reminder ${reminder.id.value} was refused as past-due during catch-up " +
+                                "but its fresh row is still future (fireAt=${fresh.fireAt}, " +
+                                "now=$freshNow); skipping delivery."
+                        }
+                    } else {
+                        // Still present and now genuinely due. Deliver through the same path the
+                        // past-due queue uses: the post carries the profile-scoped tag, so a
+                        // re-post replaces rather than stacks, and a one-shot is retired only after
+                        // the post succeeds. fireKnown charges the fresh row's own owner.
+                        alarmHandlerLog.w(e) {
+                            "Reminder ${reminder.id.value} raced future→past during catch-up; " +
+                                "delivering its fresh row now."
+                        }
+                        delivery.fireKnown(fresh)
                     }
                 }
             }

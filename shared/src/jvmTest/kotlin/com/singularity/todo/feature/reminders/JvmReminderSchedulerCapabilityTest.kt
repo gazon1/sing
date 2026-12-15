@@ -9,6 +9,10 @@ import com.singularity.todo.test.fakes.FakeReminderRepository
 import com.singularity.todo.test.fakes.TestUsers
 import com.singularity.todo.test.helpers.binaryIsOnPath
 import com.singularity.todo.test.helpers.commandSucceeds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
@@ -16,6 +20,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The Desktop reminder contract, on a host that has `systemd --user`.
@@ -41,6 +46,7 @@ import kotlin.test.assertTrue
  * part most likely to be "tidied up" by someone assuming the three methods should match.
  */
 @Tag("fast")
+@Suppress("LargeClass")
 class JvmReminderSchedulerCapabilityTest {
     private val clock = FakeClock()
 
@@ -48,15 +54,37 @@ class JvmReminderSchedulerCapabilityTest {
     private class RecordingRunner(
         private val exit: Int = 0,
         private val exitFor: (List<String>, List<List<String>>) -> Int? = { _, _ -> null },
+        /**
+         * Optional suspendable gate invoked before a call is recorded. A test can park one
+         * in-flight operation mid-sequence (e.g. after its stops, before its create) by awaiting a
+         * [CompletableDeferred], without real delays. Gates must be non-blocking for every call the
+         * test does not intend to hold.
+         */
+        private val onCall: (suspend (List<String>) -> Unit)? = null,
     ) {
         val calls = mutableListOf<List<String>>()
 
         suspend fun run(argv: List<String>): Int {
+            onCall?.invoke(argv)
             val callsBefore = calls.toList()
             calls += argv
             return exitFor(argv, callsBefore) ?: exit
         }
     }
+
+    /** Coarse call kind used to assert serialized stop/start ordering without brittleness. */
+    private fun callLabel(argv: List<String>): String =
+        when {
+            argv.firstOrNull() == "systemd-run" -> "create"
+
+            argv.take(3) == listOf("systemctl", "--user", "stop") &&
+                argv.getOrNull(3)?.endsWith(".timer") == true -> "stop-timer"
+
+            argv.take(3) == listOf("systemctl", "--user", "stop") &&
+                argv.getOrNull(3)?.endsWith(".service") == true -> "stop-service"
+
+            else -> argv.joinToString(" ")
+        }
 
     private fun scheduler(
         runner: RecordingRunner = RecordingRunner(),
@@ -508,6 +536,162 @@ class JvmReminderSchedulerCapabilityTest {
                 stopsAfterStart,
                 "the stale timer/service must be removed when the new time is already past due",
             )
+        }
+
+    /**
+     * MAJOR-2: the past-due re-check must also run AFTER the blocking stop sequence, not only
+     * before it. `stopUnitOrThrow` runs several bounded subprocess calls (stop timer/service, and
+     * on failure is-active probes), each up to ~10s; a reminder that was future on entry can cross
+     * its fireAt while those run. Arming `systemd-run --on-calendar=@<past>` would create a timer
+     * for a moment that has already gone. The scheduler must refuse with
+     * [ReminderNotArmedException], create no timer, and leave the old unit stopped; the slot's
+     * schedule-failure compensation rolls the saved row back. The scheduler never notifies directly.
+     */
+    @Test
+    fun `time crossing into the past during the stop sequence refuses without arming`() =
+        runTest {
+            // One minute in the future relative to the FakeClock start (epoch 0).
+            val futureFireAt = clock.now().toEpochMilliseconds() + 60_000L
+            val r = reminder(fireAt = futureFireAt)
+            val runner =
+                RecordingRunner(
+                    exitFor = { argv, _ ->
+                        if (argv.take(3) == listOf("systemctl", "--user", "stop")) {
+                            // The wall clock advances while the old timer/service are stopped:
+                            // after the first stop the reminder is already past its fireAt.
+                            clock.advance(120.seconds)
+                        }
+                        // A reachable manager: every stop/is-active/create call succeeds.
+                        0
+                    },
+                )
+            val scheduler = scheduler(runner = runner)
+
+            val thrown =
+                assertFailsWith<ReminderNotArmedException> {
+                    scheduler.schedule(r)
+                }
+            assertTrue(
+                thrown.message?.contains("NOT scheduled") == true,
+                "a fire time that passes during the stop sequence must be an explicit refusal: ${thrown.message}",
+            )
+
+            val unit = unitName(r.userId, r.id)
+            // The old timer and service were stopped as part of the normal reschedule path ...
+            assertTrue(
+                runner.calls.any { it == listOf("systemctl", "--user", "stop", "$unit.timer") },
+                "the old timer must be stopped before the post-stop refusal",
+            )
+            assertTrue(
+                runner.calls.any { it == listOf("systemctl", "--user", "stop", "$unit.service") },
+                "the old service must be stopped before the post-stop refusal",
+            )
+            // ... and no replacement/past calendar timer was created.
+            assertTrue(
+                runner.calls.none { it.firstOrNull() == "systemd-run" },
+                "a reminder whose time passed during stop must not arm a past timer; calls=${runner.calls}",
+            )
+            // Both stops exit 0, so stopUnitOrThrow makes no is-active probes and returns; the
+            // post-stop re-check then refuses. The complete call sequence is exactly two stops.
+            assertEquals(
+                listOf(
+                    listOf("systemctl", "--user", "stop", "$unit.timer"),
+                    listOf("systemctl", "--user", "stop", "$unit.service"),
+                ),
+                runner.calls,
+                "the stop sequence runs, then the post-stop re-check refuses before systemd-run",
+            )
+        }
+
+    /**
+     * MEDIUM-3: schedule/cancel for the same unit must be serialized by a scheduler-owned Mutex.
+     *
+     * The slot's `reminderMutationMutex` does not cover this Koin singleton against
+     * `JvmReminderRearm.run()`, the slot, `GoogleTaskApplier`, cancel/catch-up. This test parks
+     * arm A between its stops and its create (a [CompletableDeferred] gate in the fake runner),
+     * then launches a competing cancel B for the SAME unit and pumps the test dispatcher.
+     *
+     * Without the scheduler mutex, B is not held: its stop calls interleave before A's create
+     * (A stop, A stop, B stop, B stop, A create pending) — the exact stop/create/cancel race.
+     * With the mutex, B blocks on the lock while A holds it and proceeds only after A settles, so
+     * the recorded order is a valid serialized sequence with no interleaving. No sleep/delay: the
+     * gate is the only blocking point, and it is always released in `finally`.
+     */
+    @Test
+    fun `concurrent schedule and cancel for one unit are serialized by the scheduler mutex`() =
+        runTest {
+            // Far future relative to FakeClock epoch 0, so no past-due refusal interferes.
+            val r = reminder(fireAt = 1_800_000_000_000L)
+            val unit = unitName(r.userId, r.id)
+
+            // Gate only the FIRST create call. Stop/is-active calls and any later create pass
+            // through ungated, so compensation/queued calls can never block on this latch.
+            val aAtCreate = CompletableDeferred<Unit>()
+            val releaseA = CompletableDeferred<Unit>()
+            val runner =
+                RecordingRunner(
+                    exit = 0,
+                    onCall = { argv ->
+                        if (argv.firstOrNull() == "systemd-run" && !aAtCreate.isCompleted) {
+                            aAtCreate.complete(Unit)
+                            releaseA.await()
+                        }
+                    },
+                )
+            val scheduler = scheduler(runner = runner)
+
+            val jobA = launch { scheduler.schedule(r) }
+            // A runs its two stops, then parks inside its create call while holding the mutex.
+            aAtCreate.await()
+
+            // The create is gated before it is recorded, so A has exactly its two stops in flight.
+            assertEquals(
+                listOf(
+                    listOf("systemctl", "--user", "stop", "$unit.timer"),
+                    listOf("systemctl", "--user", "stop", "$unit.service"),
+                ),
+                runner.calls.toList(),
+                "harness: A must be parked after its two stops and before its create",
+            )
+
+            try {
+                // Competing cancel for the very same unit while A is parked mid-mutation.
+                val jobB = launch { scheduler.cancel(r.id, r.userId) }
+                // Pump until B either blocks on the mutex (serialized) or runs its stops (race).
+                runCurrent()
+
+                // Serialization invariant: while A holds the lock, B must not have mutated the unit.
+                assertEquals(
+                    2,
+                    runner.calls.size,
+                    "B interleaved with A's in-flight stop/create sequence; the scheduler mutex " +
+                        "must serialize same-unit schedule/cancel. calls=${runner.calls}",
+                )
+
+                // Open A's gate and pump until both operations settle.
+                releaseA.complete(Unit)
+                advanceUntilIdle()
+
+                assertTrue(jobA.isCompleted, "arm A must settle after the gate releases")
+                assertTrue(jobB.isCompleted, "cancel B must settle once A releases the mutex")
+
+                // Valid serialized order: A's full arm (stop, stop, create) completes before B's
+                // cancel stops. No B stop may appear between A's stops and A's create.
+                assertEquals(
+                    listOf(
+                        "stop-timer",
+                        "stop-service",
+                        "create",
+                        "stop-timer",
+                        "stop-service",
+                    ),
+                    runner.calls.map { callLabel(it) },
+                    "same-unit mutations must be serialized; got ${runner.calls}",
+                )
+            } finally {
+                // Always release the gate, including on a red assertion failure, so A never hangs.
+                releaseA.complete(Unit)
+            }
         }
 
     // ─── Cancelling stays silent ───────────────────────────────────────────────

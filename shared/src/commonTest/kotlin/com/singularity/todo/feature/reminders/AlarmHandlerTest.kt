@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.reminders
 
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.feature.alarms.AlarmContract
 import com.singularity.todo.feature.pomodoro.PomodoroPhase
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.fakes.FakeClock
@@ -12,6 +13,8 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -50,9 +53,17 @@ class AlarmHandlerTest {
         /** Ids whose arm should throw the raced-past-due refusal, simulating the scheduler. */
         var notArmedIds: Set<ReminderId> = emptySet()
 
+        /**
+         * Optional side effect run at the start of every arm, before the refusal. Lets a test
+         * advance the clock or mutate the repository while an arm is in flight, modelling the
+         * future→past race deterministically without real delays.
+         */
+        var onArm: (suspend (Reminder) -> Unit)? = null
+
         override val isSupported: Boolean = true
 
         override suspend fun schedule(reminder: Reminder) {
+            onArm?.invoke(reminder)
             if (reminder.id in notArmedIds) {
                 throw ReminderNotArmedException("raced past due: ${reminder.id.value}")
             }
@@ -83,10 +94,11 @@ class AlarmHandlerTest {
         index: Int,
         fireAt: Long,
         recurring: String? = null,
+        userId: UserId = TestUsers.DEFAULT,
     ) = Reminder(
         id = ReminderId("r$index"),
         taskId = TaskId("t$index"),
-        userId = TestUsers.DEFAULT,
+        userId = userId,
         type = ReminderType.Gentle,
         offsetMinutes = 15,
         fireAt = fireAt,
@@ -368,6 +380,160 @@ class AlarmHandlerTest {
             assertTrue(
                 reminderRepo.reminders.value.containsKey(later.id.value),
                 "the armed reminder's row remains",
+            )
+        }
+
+    /**
+     * MAJOR-1 regression: a reminder that is future when the re-arm snapshot is read can be
+     * past due by the time its arm runs. The scheduler refuses that stale arm with
+     * [ReminderNotArmedException]; the catch must not merely log and skip, or the row is left
+     * with no timer and no guaranteed delivery. It re-reads the row's CURRENT state and, when
+     * it is still genuinely due, delivers it through the same [ReminderDelivery] path the
+     * past-due queue uses, retiring a one-shot only after successful delivery.
+     *
+     * The raced row is seeded under a non-active profile on purpose: the fresh read has to be
+     * the cross-profile `observeAllProfiles` seam, because the profile-scoped `get(id)` would
+     * return null for another profile and falsely report it deleted. `fire(id, userId)` reads
+     * through that same scoped `get`, so it is not the cross-profile seam; `fireKnown(fresh)`
+     * delivers the fresh row using its own owner.
+     */
+    @Test
+    fun `a raced future-to-past reminder is delivered from its fresh row and retired`() =
+        runTest {
+            val now = clock.now().toEpochMilliseconds()
+            val raced = reminder(0, fireAt = now + 60_000, userId = UserId("raced-profile"))
+            val later = reminder(1, fireAt = now + 120_000)
+            reminderRepo.seed(raced, later)
+            val scheduler =
+                RecordingScheduler().apply {
+                    notArmedIds = setOf(raced.id)
+                    onArm = { r ->
+                        if (r.id == raced.id) {
+                            // Time crosses the reminder's fireAt while its arm is in flight,
+                            // so the stale snapshot is past due when schedule() refuses it.
+                            clock.advance(120.seconds)
+                        }
+                    }
+                }
+
+            handler(scheduler).catchUp()
+
+            // The refused arm is not recorded as armed, but the batch was not aborted: the
+            // remaining future reminder still armed.
+            assertEquals(
+                listOf(later.id.value),
+                scheduler.scheduled.map { it.value },
+                "a raced refusal must deliver that item and continue arming the rest",
+            )
+
+            // The raced reminder is nevertheless delivered, with its profile-scoped tag.
+            val post =
+                notifier.posts.singleOrNull {
+                    it.tag == AlarmContract.tagFor(raced.userId, raced.id)
+                }
+            assertNotNull(
+                post,
+                "a reminder that raced future→past must still be delivered from its fresh row",
+            )
+            assertEquals(
+                AlarmContract.tagFor(raced.userId, raced.id),
+                post.tag,
+                "the notification tag/profile must be preserved through the fresh delivery",
+            )
+
+            // A one-shot is retired only after successful delivery.
+            assertFalse(
+                reminderRepo.reminders.value.containsKey(raced.id.value),
+                "the delivered one-shot raced reminder must be deleted, not left with no alarm",
+            )
+            // The other future reminder is armed, not delivered; exactly one post happened.
+            assertTrue(
+                notifier.posts.none {
+                    it.tag == AlarmContract.tagFor(later.userId, later.id)
+                },
+                "a still-future reminder must not be posted by the catch-up delivery",
+            )
+            assertEquals(1, notifier.posts.size, "only the raced, now-due reminder is posted")
+        }
+
+    /**
+     * MAJOR-1 branch: if the fresh cross-profile re-read finds the raced row was deleted,
+     * the catch skips delivery rather than posting from the stale held snapshot.
+     */
+    @Test
+    fun `a raced refusal whose fresh row was deleted delivers nothing and continues`() =
+        runTest {
+            val now = clock.now().toEpochMilliseconds()
+            val raced = reminder(0, fireAt = now + 60_000)
+            val later = reminder(1, fireAt = now + 120_000)
+            reminderRepo.seed(raced, later)
+            val scheduler =
+                RecordingScheduler().apply {
+                    notArmedIds = setOf(raced.id)
+                    onArm = { r ->
+                        if (r.id == raced.id) {
+                            // The row is deleted by another path while the arm is in flight.
+                            reminderRepo.delete(r.id, r.userId)
+                            clock.advance(120.seconds)
+                        }
+                    }
+                }
+
+            handler(scheduler).catchUp()
+
+            assertTrue(
+                notifier.posts.none {
+                    it.tag == AlarmContract.tagFor(raced.userId, raced.id)
+                },
+                "a deleted raced reminder must not be delivered from the stale snapshot",
+            )
+            assertEquals(
+                listOf(later.id.value),
+                scheduler.scheduled.map { it.value },
+                "the batch must continue after a deleted raced item",
+            )
+            assertFalse(reminderRepo.reminders.value.containsKey(raced.id.value))
+        }
+
+    /**
+     * MAJOR-1 branch: if the fresh row was rescheduled to a time still strictly in the future,
+     * the catch must not deliver the stale snapshot and must not re-arm a stale timer; the new
+     * future time is owned by the reschedule path / a later catch-up.
+     */
+    @Test
+    fun `a raced refusal whose fresh row is still future is not delivered or stale-armed`() =
+        runTest {
+            val now = clock.now().toEpochMilliseconds()
+            val raced = reminder(0, fireAt = now + 60_000)
+            reminderRepo.seed(raced)
+            val newFireAt = now + 3_600_000L
+            val scheduler =
+                RecordingScheduler().apply {
+                    notArmedIds = setOf(raced.id)
+                    onArm = { r ->
+                        if (r.id == raced.id) {
+                            // The stale arm's time has passed ...
+                            clock.advance(120.seconds)
+                            // ... but the row was concurrently rescheduled well into the future.
+                            reminderRepo.upsert(r.copy(fireAt = newFireAt))
+                        }
+                    }
+                }
+
+            handler(scheduler).catchUp()
+
+            assertTrue(
+                notifier.posts.none {
+                    it.tag == AlarmContract.tagFor(raced.userId, raced.id)
+                },
+                "a rescheduled future reminder must not be delivered from the stale past-due snapshot",
+            )
+            val fresh = reminderRepo.reminders.value[raced.id.value]
+            assertNotNull(fresh, "the rescheduled row still exists")
+            assertEquals(newFireAt, fresh.fireAt, "the fresh future time is retained")
+            assertTrue(
+                scheduler.scheduled.none { it == raced.id },
+                "the catch must not retry the stale arm; the future row is armed by its own path",
             )
         }
 }

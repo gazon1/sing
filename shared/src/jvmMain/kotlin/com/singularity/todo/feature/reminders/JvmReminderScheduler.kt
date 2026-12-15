@@ -8,6 +8,8 @@ import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Clock
@@ -85,9 +87,37 @@ class JvmReminderScheduler(
 
     override val isSupported: Boolean get() = armable
 
+    /**
+     * Serializes this singleton's unit-mutating subprocess sequences (arm/re-arm and cancel).
+     *
+     * The slot's `reminderMutationMutex` only guards the slot's own writes; it does not cover
+     * concurrent callers of this Koin singleton — `JvmReminderRearm.run()`, the slot,
+     * `GoogleTaskApplier`, cancel and boot/data-changed catch-up. Without this lock two arms (or
+     * an arm and a cancel) for the same unit could interleave stop/create/stop and leave a stale
+     * timer or cancel a timer that was just created. This is one scheduler-owned instance field:
+     * no global or file-level mutable state, no keyed-lock registry, no per-call scheduler.
+     *
+     * Non-reentrant: [cancelByTask] enumerates without this lock and then calls the public
+     * [cancel], which acquires and releases it per id. Do NOT wrap [cancelByTask]'s enumeration and
+     * `forEach` in `withLock` — kotlinx `Mutex` is not reentrant, and the nested [cancel] would
+     * deadlock. Waiting on the lock is cancellable (`withLock`), so a waiting coroutine's
+     * CancellationException propagates; the wait is never wrapped in `NonCancellable`.
+     */
+    private val unitMutationMutex = Mutex()
+
     override suspend fun schedule(reminder: Reminder) {
         if (!armable) throw RemindersUnsupportedException("schedule a reminder")
+        // The whole arming sequence — past-due stop/refuse, the reschedule stop, the post-stop
+        // re-check and the create — is one critical section for this unit.
+        unitMutationMutex.withLock { scheduleUnitMutation(reminder) }
+    }
 
+    /**
+     * The unit-mutating body of [schedule], run while [unitMutationMutex] is held. Only the public
+     * [schedule] wrapper calls this, inside `withLock`; the private stop/refuse helpers it invokes
+     * do not acquire the mutex themselves, so there is no re-entrant lock acquisition.
+     */
+    private suspend fun scheduleUnitMutation(reminder: Reminder) {
         val unit = unitName(reminder.userId, reminder.id)
         val now = clock.now().toEpochMilliseconds()
         if (reminder.fireAt <= now) refusePastDueArm(unit, reminder, now)
@@ -98,6 +128,24 @@ class JvmReminderScheduler(
         // meet a leftover unit from a previous run that did not exit cleanly. Stopping a
         // unit that does not exist is harmless; we ignore the exit code.
         stopUnitOrThrow(unit)
+
+        // The stop sequence above runs several bounded subprocess calls (stop timer/service, and
+        // on a non-zero stop the is-active probes), each up to SUBPROCESS_TIMEOUT_MS. A reminder
+        // that was future on entry can cross its fireAt while those run. Re-check the clock AFTER
+        // the old unit is confirmed stopped but BEFORE building/running systemd-run: arming
+        // `--on-calendar=@<past>` would create a timer for a moment that has already gone, a
+        // silent mis-arm. The stale unit is already stopped, so refuse without creating a timer.
+        // The slot's schedule-failure compensation rolls the saved row back (delete a new row, or
+        // restore and re-arm the previous reminder); the scheduler never posts a notification.
+        val afterStopNow = clock.now().toEpochMilliseconds()
+        if (reminder.fireAt <= afterStopNow) {
+            throw ReminderNotArmedException(
+                "Reminder ${reminder.id.value} was NOT scheduled: its fire time " +
+                    "${reminder.fireAt} passed while the previous unit '$unit' was being stopped " +
+                    "(now=$afterStopNow). The old unit was stopped and no new timer was created; " +
+                    "the saved reminder row must be rolled back.",
+            )
+        }
 
         // `@<epoch-seconds>`: systemd resolves this against the **realtime** clock, so a
         // machine that suspends wakes up and still fires at the wall-clock time the user
@@ -174,7 +222,11 @@ class JvmReminderScheduler(
         userId: UserId,
     ) {
         if (!armable) return
-        stopUnit(unitName(userId, id))
+        // Same lock as schedule: an arm and a cancel for one unit must not interleave their
+        // stop/create calls. Idempotent for a missing unit (stopUnit ignores exit codes).
+        unitMutationMutex.withLock {
+            stopUnit(unitName(userId, id))
+        }
     }
 
     /**
@@ -240,7 +292,15 @@ class JvmReminderScheduler(
         }
     }
 
-    /** Enumerates via the repository, then cancels each unit. Same shape as Android. */
+    /**
+     * Enumerates via the repository WITHOUT the scheduler lock, then cancels each unit through the
+     * public locking [cancel]. Same shape as Android.
+     *
+     * No outer `withLock` here: kotlinx `Mutex` is not reentrant, and the per-id [cancel] below
+     * acquires [unitMutationMutex] itself. Holding the lock around the enumeration + `forEach`
+     * would make that nested [cancel] deadlock. Each id's cancel is independently serialized; the
+     * UserId filter keeps another profile's reminders untouched.
+     */
     override suspend fun cancelByTask(
         taskId: TaskId,
         userId: UserId,
