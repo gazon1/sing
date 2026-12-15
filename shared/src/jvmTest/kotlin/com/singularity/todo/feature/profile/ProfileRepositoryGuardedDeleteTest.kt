@@ -176,6 +176,104 @@ class ProfileRepositoryGuardedDeleteTest {
         }
 
     /**
+     * The default profile is not deleted through the repository.
+     *
+     * The switcher hides the delete button for the default profile, but a screen
+     * is not a guarantee: the rule has to hold for every caller — the button, a
+     * deep link, another feature, a test. The default profile is the account's own
+     * namespace, so deleting it would empty the account itself.
+     */
+    @Test
+    fun `the default profile is not deleted through the repository`() =
+        runTest {
+            withFixture { fixture ->
+                val database = fixture.database()
+                seedProfiles(database)
+                val repository = repository(database)
+
+                val outcome = repository.deleteWithUnsentChanges(ProfileId.fromString(DEFAULT_PROFILE), 0)
+
+                assertTrue(outcome.isFailure, "the default profile is not deleted behind the screen's back")
+                assertTrue(
+                    outcome.exceptionOrNull()?.message?.contains("default") == true,
+                    "the refusal says which profile it is about: ${outcome.exceptionOrNull()?.message}",
+                )
+                assertNotNull(
+                    database.profileDao().getById(DEFAULT_PROFILE),
+                    "the default profile is still there",
+                )
+            }
+        }
+
+    /**
+     * A refused delete of the default profile touches nothing else.
+     *
+     * The refusal happens inside the transaction that owns the delete, so no wipe
+     * runs: the other profile and its rows are still there, and the queue of the
+     * profile that was not deleted is untouched.
+     */
+    @Test
+    fun `a refused delete of the default profile leaves the other profiles alone`() =
+        runTest {
+            withFixture { fixture ->
+                val database = fixture.database()
+                seedProfiles(database)
+                database.syncOutboxDao().insert(outbox("patch-1"))
+                val events = Collections.synchronizedList(mutableListOf<String>())
+                val repository =
+                    repository(
+                        database,
+                        contentResetterProvider = { RecordingResetter(events) },
+                    )
+
+                val outcome = repository.deleteWithUnsentChanges(ProfileId.fromString(DEFAULT_PROFILE), 0)
+
+                assertTrue(outcome.isFailure, "the delete is refused")
+                assertTrue(
+                    events.isEmpty(),
+                    "a refused delete wipes nothing: $events",
+                )
+                assertNotNull(
+                    database.profileDao().getById(DEFAULT_PROFILE),
+                    "the default profile is still there",
+                )
+                assertNotNull(
+                    database.profileDao().getById(WORK),
+                    "the other profile is untouched",
+                )
+                assertEquals(
+                    1,
+                    database.syncOutboxDao().countForScope(ACCOUNT, WORK),
+                    "the queue of the profile that was not deleted is untouched",
+                )
+            }
+        }
+
+    /**
+     * The plain delete refuses the default profile too.
+     *
+     * The generic delete is the safe default, and the default profile is the one
+     * profile whose deletion is never safe — whichever entry point asks.
+     */
+    @Test
+    fun `the plain delete refuses the default profile`() =
+        runTest {
+            withFixture { fixture ->
+                val database = fixture.database()
+                seedProfiles(database)
+                val repository = repository(database)
+
+                val result = repository.delete(ProfileId.fromString(DEFAULT_PROFILE))
+
+                assertTrue(result.isFailure, "the plain delete does not delete the default profile")
+                assertNotNull(
+                    database.profileDao().getById(DEFAULT_PROFILE),
+                    "the default profile is still there",
+                )
+            }
+        }
+
+    /**
      * A change that is queued while the delete counts cannot slip into the delete.
      *
      * The count and the delete share one transaction, so a change that another

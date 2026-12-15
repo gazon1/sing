@@ -169,6 +169,36 @@ class ProfileStaleWriterGuardTest {
             }
         }
 
+    /**
+     * A write into the default profile goes through.
+     *
+     * The default profile cannot be deleted, so the guard that refuses a write
+     * into a profile that is gone must not refuse a write into the default one:
+     * it is the account's own namespace, and it is alive as long as the account is.
+     */
+    @Test
+    fun `a write into the default profile goes through`() =
+        runTest {
+            val scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+            try {
+                seedProfiles(db)
+                val owner = Graph(db, scope)
+                val identity = owner.identity
+                identity.switchToProfileNow(ProfileId.default)
+                val tasks = taskRepository(db, identity, FakeSyncRepository())
+
+                val result = tasks.create(task("t1", identity.scopedUserId.value))
+
+                assertTrue(result.isSuccess, "the default profile takes the write: ${result.exceptionOrNull()}")
+                assertNotNull(
+                    db.taskDao().getByIdForUser("t1", ACCOUNT),
+                    "the row is in the default profile's namespace",
+                )
+            } finally {
+                scope.cancel()
+            }
+        }
+
     // ─── The pieces under test ──────────────────────────────────────────────────
 
     /**

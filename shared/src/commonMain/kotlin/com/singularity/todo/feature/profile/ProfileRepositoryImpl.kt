@@ -228,7 +228,8 @@ class ProfileRepositoryImpl(
             val outcome =
                 try {
                     unitOfWork.writeWithAfterCommit { registerAfterCommit ->
-                        if (profileDao.getById(profileId.value) == null) {
+                        val profile = profileDao.getById(profileId.value)
+                        if (profile == null) {
                             // The profile is already gone: there is nothing to delete and
                             // nothing to wipe. A repeated request must not turn into a
                             // second destructive run over content that is not there. The
@@ -236,6 +237,17 @@ class ProfileRepositoryImpl(
                             // there, so the switch waits for the commit here too.
                             registerAfterCommit { switchToTheDefaultProfileAfterCommit(profileId) }
                             ProfileDeleteOutcome.Deleted
+                        } else if (profile.isDefault || profile.id == ProfileId.default.value) {
+                            // The default profile is the account's own namespace: its
+                            // scoped id is the account id, with no profile in front of
+                            // it, so every row the account owns lives under it. Deleting
+                            // it would empty the account itself and leave the process
+                            // working as a scope that no longer exists.
+                            //
+                            // The screen hides the delete button for it, but a screen is
+                            // not a guarantee: the rule lives here, where every caller
+                            // passes — the button, a deep link, a test, another feature.
+                            error("Cannot delete the default profile")
                         } else if (profileDao.count() <= 1) {
                             error("Cannot delete the last remaining profile")
                         } else {
