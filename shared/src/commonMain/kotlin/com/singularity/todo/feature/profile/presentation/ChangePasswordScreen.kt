@@ -36,6 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.ButtonSpinner
 import com.singularity.todo.core.ui.components.CollectEvents
+import com.singularity.todo.core.ui.components.ErrorResultDialog
 import com.singularity.todo.core.ui.components.TopAppBar
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.text.SelectableText
@@ -201,12 +202,9 @@ private fun ChangePasswordForm(
     )
 
     if (errorMessage != null) {
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
+        ErrorResultDialog(
             text = errorMessage,
-            color = MaterialTheme.colorScheme.error,
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.testTag(TestTags.AUTH_ERROR_TEXT),
+            onDismiss = onFieldEdited,
         )
     }
 
