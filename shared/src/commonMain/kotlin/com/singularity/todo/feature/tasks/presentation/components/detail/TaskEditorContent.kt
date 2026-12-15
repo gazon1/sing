@@ -71,7 +71,6 @@ import com.singularity.todo.feature.tasks.domain.model.TaskPriority
 import com.singularity.todo.feature.tasks.domain.model.TaskWorkflowState
 import com.singularity.todo.feature.tasks.domain.state.TaskEditorSheet
 import com.singularity.todo.feature.tasks.presentation.theme.TaskSpacing
-import com.singularity.todo.feature.tasks.preview.TaskPreviewSamples
 import com.singularity.todo.preview.PreviewFixtures
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
