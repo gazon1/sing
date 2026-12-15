@@ -70,22 +70,84 @@ interface ReminderScheduler {
      * ever armed, so "cancelled" is already the true state; throwing would make cleanup
      * paths (deleting a task, dropping a due date) fail for no reason, and would leave
      * the user unable to tidy up rows written by an older build.
+     *
+     * ## What the returned outcome is for
+     *
+     * The alarm and the reminder row are two different pieces of state, owned by two
+     * different systems: the OS scheduler and the database. A cancellation can succeed at
+     * the first and fail at the second, and — much worse — it can *neither* be confirmed
+     * nor denied, because the platform that owns the alarm stopped answering. Returning
+     * [ReminderCancelOutcome.Cancelled] in that case would be a claim the platform cannot
+     * back: "the alarm is gone" when all that is known is "nobody answered".
+     *
+     * So the port reports what it achieved: [ReminderCancelOutcome.Unconfirmed] when the
+     * platform could not be asked or refused to stop the alarm.
+     *
+     * ## Why this is a return value and not an exception
+     *
+     * A cancellation runs on cleanup paths — deleting a task, dropping a due date,
+     * rolling back a failed schedule. An exception there makes the cleanup fail, and a
+     * cleanup that always fails makes the operation it cleans up after impossible: the
+     * user could never delete a task whose alarm the platform stopped tracking. The
+     * caller decides what an unconfirmed cancellation means for it; the port only
+     * refuses to lie about it.
      */
     suspend fun cancel(
         id: ReminderId,
         userId: UserId,
-    )
+    ): ReminderCancelOutcome
 
     /**
      * Cancels all scheduled alarms for every reminder attached to [taskId].
      * Used when a task is deleted or has its due date removed.
      *
      * No-op on an unsupported platform, for the same reason as [cancel].
+     *
+     * Returns [ReminderCancelOutcome.Unconfirmed] if **any** of the alarms could not be
+     * confirmed cancelled — the aggregate is deliberately pessimistic, because a caller
+     * that learns about one unconfirmed alarm learns about all of them.
      */
     suspend fun cancelByTask(
         taskId: TaskId,
         userId: UserId,
-    )
+    ): ReminderCancelOutcome
+}
+
+/**
+ * What a cancellation achieved on the platform that owns the alarm.
+ *
+ * ## Why this is a type and not a boolean
+ *
+ * A boolean cannot say "the alarm was never there" apart from "the alarm was stopped",
+ * and neither of those is the same as "the platform would not answer". The three are
+ * different facts with different consequences, and the difference is the whole point of
+ * the type: a caller that deletes a reminder row needs to know that the row it is
+ * deleting is what stops a stale alarm from delivering anything, and a caller that
+ * re-arms a timer needs to know that the old one is really gone before it creates a
+ * second one.
+ */
+sealed interface ReminderCancelOutcome {
+    /**
+     * The alarm is confirmed gone: it was stopped, or there was nothing to stop.
+     *
+     * The idempotent success. "There was no such unit" and "the unit was stopped" are
+     * the same state — not armed — and both are a successful cancellation.
+     */
+    data object Cancelled : ReminderCancelOutcome
+
+    /**
+     * The platform could not confirm that the alarm is gone.
+     *
+     * [reason] says what was observed, in the platform's own terms, so the fact is
+     * diagnosable from a log line and not only from the fact that something failed.
+     *
+     * The alarm may or may not still be armed. A caller that deletes the reminder row
+     * removes the *other* half of the reminder, and a stale alarm that fires afterwards
+     * finds no row and shows nothing — so deleting the row is safe, and is often the
+     * right thing to do. A caller that re-arms a timer is not: it would create a second
+     * alarm for the same reminder.
+     */
+    data class Unconfirmed(val reason: String) : ReminderCancelOutcome
 }
 
 /**

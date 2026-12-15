@@ -378,6 +378,16 @@ class TaskRemindersSlot(
             }
         }
 
+    /**
+     * Removes the reminder: the alarm first, then the row.
+     *
+     * The row is deleted even when the cancellation could not be confirmed. That is not a
+     * silent loss: the row is the half that keeps a stale alarm harmless — a unit that
+     * fires afterwards finds no row and shows nothing — and refusing to delete it would
+     * leave a reminder the user asked to remove, armed and able to deliver again. The
+     * scheduler logs the unconfirmed cancellation; the user sees a removed reminder, which
+     * is the truth about the reminder itself.
+     */
     private suspend fun clearReminders(task: Task) {
         val userId = core.taskRepo.currentUserId()
         scheduling.reminderScheduler.cancelByTask(task.id, userId)

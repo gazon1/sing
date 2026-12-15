@@ -14,6 +14,7 @@ import com.singularity.todo.feature.agenda.domain.model.AgendaUiEvent
 import com.singularity.todo.feature.agenda.domain.model.DateGrouping
 import com.singularity.todo.feature.agenda.presentation.state.AgendaUiState
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.reminders.ReminderCancelOutcome
 import com.singularity.todo.feature.reminders.ReminderId
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.feature.tasks.domain.model.Task
@@ -120,12 +121,12 @@ class AgendaViewModelTest {
             override suspend fun cancel(
                 id: ReminderId,
                 userId: UserId,
-            ) {}
+            ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
 
             override suspend fun cancelByTask(
                 taskId: com.singularity.todo.feature.tasks.domain.model.TaskId,
                 userId: UserId,
-            ) {}
+            ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
         }
 
     private fun task(
@@ -762,13 +763,14 @@ class AgendaViewModelTest {
             override suspend fun cancel(
                 id: ReminderId,
                 userId: UserId,
-            ) {}
+            ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
 
             override suspend fun cancelByTask(
                 taskId: TaskId,
                 userId: UserId,
-            ) {
+            ): ReminderCancelOutcome {
                 sink += taskId
+                return ReminderCancelOutcome.Cancelled
             }
         }
 

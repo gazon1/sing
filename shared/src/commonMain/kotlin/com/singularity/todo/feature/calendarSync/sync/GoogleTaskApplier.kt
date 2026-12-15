@@ -20,6 +20,7 @@ import com.singularity.todo.feature.calendarSync.domain.model.GoogleEvent
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventId
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventStatus
 import com.singularity.todo.feature.calendarSync.domain.model.isAllDay
+import com.singularity.todo.feature.reminders.ReminderCancelOutcome
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
 import com.singularity.todo.feature.tasks.domain.model.Task
@@ -496,7 +497,16 @@ class GoogleTaskApplier(
                     // re-scheduling without cancelling leaves the old one in place.
                     val rescheduled =
                         runCatchingResult {
-                            reminderScheduler.cancel(shifted.id, userId)
+                            val cancelOutcome = reminderScheduler.cancel(shifted.id, userId)
+                            if (cancelOutcome is ReminderCancelOutcome.Unconfirmed) {
+                                // The old alarm may still be armed, and a replacement for the
+                                // same unit name cannot be created while it is. Arming anyway
+                                // would either fail or leave two alarms for one reminder.
+                                error(
+                                    "the previous alarm could not be confirmed stopped: " +
+                                        cancelOutcome.reason,
+                                )
+                            }
                             reminderScheduler.schedule(shifted)
                         }
                     if (rescheduled.isFailure) {

@@ -23,6 +23,7 @@ import com.singularity.todo.feature.agenda.domain.model.AgendaDefinition
 import com.singularity.todo.feature.agenda.domain.model.AgendaIntent
 import com.singularity.todo.feature.agenda.domain.model.AgendaUiEvent
 import com.singularity.todo.feature.agenda.presentation.state.AgendaUiState
+import com.singularity.todo.feature.reminders.ReminderCancelOutcome
 import com.singularity.todo.feature.tasks.domain.logic.Blocking
 import com.singularity.todo.feature.tasks.domain.model.BlockedBulkCloseRequest
 import com.singularity.todo.feature.tasks.domain.model.BlockedCloseRequest
@@ -846,11 +847,22 @@ class AgendaViewModel(
             // `runCatchingCancellable` rather than a try/catch: cancellation must still
             // propagate, and it hands back a Result, which is what the rest of this
             // function already speaks.
-            runCatchingCancellable {
-                deps.reminderScheduler.cancelByTask(taskId, deps.currentUser.scopedUserId.value)
-            }.onFailure {
-                report(it, CANCEL_REMINDERS_FAILED, "Could not delete — its reminder is still scheduled")
-                return@launch
+            val cancelOutcome =
+                runCatchingCancellable {
+                    deps.reminderScheduler.cancelByTask(taskId, deps.currentUser.scopedUserId.value)
+                }.getOrElse {
+                    report(it, CANCEL_REMINDERS_FAILED, "Could not delete — its reminder is still scheduled")
+                    return@launch
+                }
+            if (cancelOutcome is ReminderCancelOutcome.Unconfirmed) {
+                // The alarm could not be confirmed stopped, but the delete still goes ahead:
+                // the reminder row goes with the task, and a stale unit that fires afterwards
+                // finds no row and shows nothing. Blocking the delete here would make the
+                // task undeletable for as long as the systemd user manager is unreachable.
+                deps.logger.w {
+                    "Task $taskId deleted while its reminder alarm could not be confirmed " +
+                        "stopped: ${cancelOutcome.reason}"
+                }
             }
 
             val deleted = deps.taskRepo.softDelete(taskId)

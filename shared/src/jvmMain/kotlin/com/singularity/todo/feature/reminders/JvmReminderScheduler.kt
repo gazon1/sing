@@ -2,7 +2,9 @@ package com.singularity.todo.feature.reminders
 
 import co.touchlab.kermit.Logger
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.notifications.DBUS_SESSION_BUS_ADDRESS_ENV
 import com.singularity.todo.core.notifications.Notifier
+import com.singularity.todo.core.notifications.XDG_RUNTIME_DIR_ENV
 import com.singularity.todo.core.process.Subprocess
 import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -56,7 +58,20 @@ import kotlin.time.Clock
  * the user manager's environment is not the graphical session's. Without this the unit
  * runs, succeeds, and displays nothing — the worst possible outcome, because every exit
  * code says the reminder fired. The bus socket is derived from `XDG_RUNTIME_DIR`, which
- * is where it lives by specification.
+ * is where it lives by specification, and an explicitly advertised
+ * `DBUS_SESSION_BUS_ADDRESS` wins over it — the same address the notifier's probe
+ * validated, so the unit is handed the bus the app itself believes in.
+ *
+ * ## What a cancellation reports, and what it refuses to report
+ *
+ * Cancelling asks the user manager to stop a unit and then asks whether it really is
+ * stopped. The two questions have different answers: a **missing** unit is already
+ * stopped (an idempotent success), a **refused** stop leaves the unit armed, and an
+ * **unreachable** manager leaves everything unknown. Only the first two are a confirmed
+ * cancellation; the third is reported as [ReminderCancelOutcome.Unconfirmed] rather than
+ * as a success, and it is never raised as an exception — a cancellation that throws makes
+ * every cleanup path fail, and a cleanup that always fails makes the operation it cleans
+ * up after impossible. The full policy is written on [cancel].
  */
 class JvmReminderScheduler(
     private val clock: Clock,
@@ -76,14 +91,29 @@ class JvmReminderScheduler(
     private val userSystemdAvailable: () -> Boolean = ::probeUserSystemd,
 ) : ReminderScheduler {
     /**
+     * Whether this host can arm a **timer** at all.
+     *
+     * One host fact: a systemd user manager that answers. It is read separately from the
+     * delivery capability because the two fail independently, and a cancellation must not
+     * be refused just because notifications stopped working: a unit that was armed while
+     * the notifier was healthy has to be stoppable after the notifier goes away, or the
+     * alarm outlives the reminder it was armed for.
+     */
+    private val schedulingAvailable: Boolean by lazy { userSystemdAvailable() }
+
+    /**
      * Whether this host can actually arm a reminder that will be seen.
      *
      * A **conjunction**, and deliberately so: arming a timer on a host that cannot
      * display a notification produces a reminder that fires invisibly, which is the same
      * class of defect as a reminder that never fires. The two capabilities are checked
      * once, here, so no caller has to know that Desktop's reminder support needs both.
+     *
+     * The delivery half is [Notifier.isSupported], which says a notification *can be
+     * attempted* on this host — not that one will appear. See [JvmNotifier] for the
+     * honest limits of that claim and for what happens when the attempt fails.
      */
-    private val armable: Boolean by lazy { userSystemdAvailable() && notifier.isSupported }
+    private val armable: Boolean by lazy { schedulingAvailable && notifier.isSupported }
 
     override val isSupported: Boolean get() = armable
 
@@ -209,88 +239,189 @@ class JvmReminderScheduler(
     }
 
     /**
-     * Stop the timer and its service.
+     * Stops the timer and its service, and reports what was achieved.
      *
-     * Stays silent when the unit does not exist, and — unlike [schedule] — that silence
-     * is correct rather than a swallowed failure: the state being asked for ("not armed")
-     * is already true. Throwing here would break every cleanup path that runs on task
-     * deletion, and would leave rows written by a build where the unit had already been
-     * reaped by systemd impossible to tidy up.
+     * ## The policy, in one place
+     *
+     * | What was observed | What it means | Outcome |
+     * |---|---|---|
+     * | both stops exited 0 | the unit is stopped | confirmed |
+     * | a stop failed and `is-active` says inactive or "no such unit" | there was nothing to stop, or it is not running | confirmed (idempotent) |
+     * | a stop failed and `is-active` says active | the unit is still armed | unconfirmed |
+     * | a stop failed and the manager did not answer | nobody knows | unconfirmed |
+     *
+     * The distinction that matters is between "confirmed not armed" and "not known". A
+     * missing unit is a successful cancellation — the state being asked for is already
+     * true — while an unreachable manager is an unknown state that must not be reported
+     * as a success.
+     *
+     * ## Why this never throws
+     *
+     * A cancellation runs on cleanup paths: deleting a task, dropping a due date,
+     * rolling back a failed schedule. A cancellation that throws makes those paths fail,
+     * and a cleanup that always fails makes the operation it cleans up after impossible —
+     * the user could never delete a task whose alarm the platform stopped tracking. The
+     * unconfirmed case is therefore *reported* ([ReminderCancelOutcome.Unconfirmed]) and
+     * logged, not raised.
      */
     override suspend fun cancel(
         id: ReminderId,
         userId: UserId,
-    ) {
-        if (!armable) return
+    ): ReminderCancelOutcome {
+        // The scheduling capability alone, not the conjunction: a unit that was armed while
+        // notifications worked must still be stoppable after they stopped working.
+        if (!schedulingAvailable) return ReminderCancelOutcome.Cancelled
+        val unit = unitName(userId, id)
         // Same lock as schedule: an arm and a cancel for one unit must not interleave their
-        // stop/create calls. Idempotent for a missing unit (stopUnit ignores exit codes).
-        unitMutationMutex.withLock {
-            stopUnit(unitName(userId, id))
-        }
+        // stop/create calls.
+        return unitMutationMutex
+            .withLock {
+                val result = stopUnit(unit)
+                when (result.state) {
+                    StopState.STOPPED, StopState.ABSENT -> {
+                        ReminderCancelOutcome.Cancelled
+                    }
+
+                    StopState.STILL_ARMED -> {
+                        ReminderCancelOutcome.Unconfirmed(
+                            "systemctl stop failed for '$unit' and the unit is still active " +
+                                "(timerExit=${result.timerExit}, serviceExit=${result.serviceExit}, " +
+                                "timerIsActiveExit=${result.timerIsActiveExit}, " +
+                                "serviceIsActiveExit=${result.serviceIsActiveExit}); " +
+                                "the unit may still be armed.",
+                        )
+                    }
+
+                    StopState.UNKNOWN -> {
+                        ReminderCancelOutcome.Unconfirmed(
+                            "systemctl stop failed for '$unit' and its stopped state could not be " +
+                                "confirmed (timerExit=${result.timerExit}, serviceExit=${result.serviceExit}, " +
+                                "timerIsActiveExit=${result.timerIsActiveExit}, " +
+                                "serviceIsActiveExit=${result.serviceIsActiveExit}); the systemd user " +
+                                "manager may be unreachable and the unit may still be armed.",
+                        )
+                    }
+                }
+            }.also { outcome ->
+                if (outcome is ReminderCancelOutcome.Unconfirmed) {
+                    logger.e { "Reminder cancel for '$unit' was not confirmed: ${outcome.reason}" }
+                }
+            }
     }
 
     /**
-     * Stops the timer and its service. Ignores exit codes: a missing unit is already
-     * stopped, and a stop failure must not block cleanup paths.
+     * Stops the timer and its service and classifies what happened.
+     *
+     * The exit codes of `systemctl stop` are not enough on their own: a non-zero exit is
+     * what a **missing** unit looks like (systemd exits 5, "unit not loaded"), and it is
+     * also what an **unreachable manager** looks like. Those two must not be confused —
+     * the first is an idempotent success, the second is an unknown state — so a failed
+     * stop is followed by an `is-active` probe that can tell them apart.
      */
-    private suspend fun stopUnit(unit: String) {
-        runCommand(listOf("systemctl", "--user", "stop", "$unit.timer"))
+    private suspend fun stopUnit(unit: String): StopResult {
+        val timerExit = runCommand(listOf("systemctl", "--user", "stop", "$unit.timer"))
         // The service may already be running even after its timer is stopped — a stop of
         // the timer alone would let a due reminder fire after the user cancelled it.
-        runCommand(listOf("systemctl", "--user", "stop", "$unit.service"))
-    }
-
-    /**
-     * Stops the timer and its service before arming a replacement.
-     *
-     * A non-zero exit is not always fatal (`stop` can fail for a missing unit), so we
-     * only fail closed when the old unit still appears active after the stop attempt.
-     * This preserves safe re-cancel of missing units while preventing a false-positive
-     * "rescheduled" result when systemd refused to stop a still-present old unit.
-     */
-    private suspend fun stopUnitOrThrow(unit: String) {
-        val timerExit = runCommand(listOf("systemctl", "--user", "stop", "$unit.timer"))
         val serviceExit = runCommand(listOf("systemctl", "--user", "stop", "$unit.service"))
-        if (timerExit == 0 && serviceExit == 0) return
+        if (timerExit == 0 && serviceExit == 0) {
+            return StopResult(StopState.STOPPED, timerExit, serviceExit)
+        }
 
         // A non-zero stop is normal for a unit that was already reaped: systemd exits 5
         // ("unit not loaded"). `is-active` distinguishes that confirmed absence from a
         // manager/query failure. A reachable manager answers 0 (active), 3 (inactive) or
         // 4 (no such unit); 1 means the manager/transport failed and -1 is our timeout or
         // interrupt sentinel. Treating 1/-1 as "inactive" would fail open and arm a replacement
-        // while the old unit may still be live, so those states fail closed below.
+        // while the old unit may still be live, so those states are unknown, not absent.
         val timerIsActiveExit = runCommand(listOf("systemctl", "--user", "is-active", "$unit.timer"))
         val serviceIsActiveExit = runCommand(listOf("systemctl", "--user", "is-active", "$unit.service"))
 
-        val timerActive = timerIsActiveExit == 0
-        val serviceActive = serviceIsActiveExit == 0
-        if (timerActive || serviceActive) {
-            error(
-                "systemctl stop failed for '$unit' (timerExit=$timerExit, serviceExit=$serviceExit, " +
-                    "timerActive=$timerActive, serviceActive=$serviceActive). The reminder was NOT " +
-                    "rescheduled because the old unit may still be armed.",
-            )
-        }
+        val state =
+            when {
+                timerIsActiveExit == 0 || serviceIsActiveExit == 0 -> {
+                    StopState.STILL_ARMED
+                }
 
-        val timerConfirmedStopped =
-            timerIsActiveExit == IS_ACTIVE_INACTIVE_EXIT ||
-                timerIsActiveExit == IS_ACTIVE_NO_SUCH_UNIT_EXIT
-        val serviceConfirmedStopped =
-            serviceIsActiveExit == IS_ACTIVE_INACTIVE_EXIT ||
-                serviceIsActiveExit == IS_ACTIVE_NO_SUCH_UNIT_EXIT
-        if (!timerConfirmedStopped || !serviceConfirmedStopped) {
-            // The manager is unreachable or the query itself failed, so the old unit's state is
-            // unknown. Do not create the replacement: that could leave two timers or resurrect a
-            // unit the user cancelled. The exit codes are the only diagnostics available here.
-            error(
-                "systemctl stop failed for '$unit' and its stopped state could not be confirmed " +
-                    "(timerExit=$timerExit, serviceExit=$serviceExit, " +
-                    "timerIsActiveExit=$timerIsActiveExit, serviceIsActiveExit=$serviceIsActiveExit). " +
-                    "The reminder was NOT rescheduled because the systemd user manager may be " +
-                    "unreachable and the old unit may still be armed.",
-            )
+                confirmedStopped(timerIsActiveExit) && confirmedStopped(serviceIsActiveExit) -> {
+                    StopState.ABSENT
+                }
+
+                else -> {
+                    StopState.UNKNOWN
+                }
+            }
+        return StopResult(state, timerExit, serviceExit, timerIsActiveExit, serviceIsActiveExit)
+    }
+
+    /** Whether an `is-active` exit code proves the unit is not running. */
+    private fun confirmedStopped(isActiveExit: Int): Boolean =
+        isActiveExit == IS_ACTIVE_INACTIVE_EXIT || isActiveExit == IS_ACTIVE_NO_SUCH_UNIT_EXIT
+
+    /**
+     * Stops the timer and its service before arming a replacement.
+     *
+     * A non-zero exit is not always fatal (`stop` can fail for a missing unit), so we
+     * only fail closed when the old unit still appears active after the stop attempt, or
+     * when its state could not be established at all. This preserves safe re-cancel of
+     * missing units while preventing a false-positive "rescheduled" result when systemd
+     * refused to stop a still-present old unit.
+     */
+    private suspend fun stopUnitOrThrow(unit: String) {
+        val result = stopUnit(unit)
+        when (result.state) {
+            StopState.STOPPED, StopState.ABSENT -> {
+                return
+            }
+
+            StopState.STILL_ARMED -> {
+                error(
+                    "systemctl stop failed for '$unit' (timerExit=${result.timerExit}, " +
+                        "serviceExit=${result.serviceExit}, " +
+                        "timerActive=${result.timerIsActiveExit == 0}, " +
+                        "serviceActive=${result.serviceIsActiveExit == 0}). The reminder was NOT " +
+                        "rescheduled because the old unit may still be armed.",
+                )
+            }
+
+            StopState.UNKNOWN -> {
+                // The manager is unreachable or the query itself failed, so the old unit's state is
+                // unknown. Do not create the replacement: that could leave two timers or resurrect a
+                // unit the user cancelled. The exit codes are the only diagnostics available here.
+                error(
+                    "systemctl stop failed for '$unit' and its stopped state could not be confirmed " +
+                        "(timerExit=${result.timerExit}, serviceExit=${result.serviceExit}, " +
+                        "timerIsActiveExit=${result.timerIsActiveExit}, " +
+                        "serviceIsActiveExit=${result.serviceIsActiveExit}). " +
+                        "The reminder was NOT rescheduled because the systemd user manager may be " +
+                        "unreachable and the old unit may still be armed.",
+                )
+            }
         }
     }
+
+    /** What a stop attempt established about one unit. */
+    private enum class StopState {
+        /** Both stops succeeded: the unit is stopped. */
+        STOPPED,
+
+        /** The unit is confirmed not running — it was never there, or it is inactive. */
+        ABSENT,
+
+        /** The unit is confirmed still running: the stop was refused. */
+        STILL_ARMED,
+
+        /** The manager did not answer, so the unit's state is unknown. */
+        UNKNOWN,
+    }
+
+    /** The exit codes behind a [StopState], kept so every failure is diagnosable. */
+    private data class StopResult(
+        val state: StopState,
+        val timerExit: Int,
+        val serviceExit: Int,
+        val timerIsActiveExit: Int = -1,
+        val serviceIsActiveExit: Int = -1,
+    )
 
     /**
      * Enumerates via the repository WITHOUT the scheduler lock, then cancels each unit through the
@@ -304,13 +435,18 @@ class JvmReminderScheduler(
     override suspend fun cancelByTask(
         taskId: TaskId,
         userId: UserId,
-    ) {
-        if (!armable) return
-        reminderRepo
-            .watchByTask(taskId)
-            .first()
-            .filter { it.userId == userId }
-            .forEach { cancel(it.id, it.userId) }
+    ): ReminderCancelOutcome {
+        if (!schedulingAvailable) return ReminderCancelOutcome.Cancelled
+        val outcomes =
+            reminderRepo
+                .watchByTask(taskId)
+                .first()
+                .filter { it.userId == userId }
+                .map { cancel(it.id, it.userId) }
+        // Pessimistic on purpose: a caller that learns about one unconfirmed alarm learns
+        // about all of them, because it cannot tell which unit is still armed either.
+        return outcomes.firstOrNull { it is ReminderCancelOutcome.Unconfirmed }
+            ?: ReminderCancelOutcome.Cancelled
     }
 
     internal companion object {
@@ -338,7 +474,13 @@ class JvmReminderScheduler(
          * could have displayed the notification.
          */
         fun defaultSessionBusAddress(): String? =
-            System.getenv("XDG_RUNTIME_DIR")?.takeIf { it.isNotBlank() }?.let { "unix:path=$it/bus" }
+            System
+                .getenv(DBUS_SESSION_BUS_ADDRESS_ENV)
+                ?.takeIf { it.isNotBlank() }
+                ?: System
+                    .getenv(XDG_RUNTIME_DIR_ENV)
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { "unix:path=$it/bus" }
 
         /**
          * Whether a `systemd --user` manager is actually reachable on this host.

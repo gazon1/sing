@@ -53,12 +53,12 @@ class JvmReminderRearmTest {
         override suspend fun cancel(
             id: ReminderId,
             userId: UserId,
-        ) = Unit
+        ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
 
         override suspend fun cancelByTask(
             taskId: TaskId,
             userId: UserId,
-        ) = Unit
+        ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
     }
 
     private fun reminder(
@@ -235,12 +235,12 @@ class JvmReminderRearmTest {
                     override suspend fun cancel(
                         id: ReminderId,
                         userId: UserId,
-                    ) = Unit
+                    ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
 
                     override suspend fun cancelByTask(
                         taskId: TaskId,
                         userId: UserId,
-                    ) = Unit
+                    ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
                 }
 
             assertFailsWith<CancellationException> {

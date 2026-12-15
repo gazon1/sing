@@ -3,6 +3,7 @@ package com.singularity.todo.feature.reminders
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.alarms.AlarmContract
 import com.singularity.todo.feature.pomodoro.PomodoroPhase
+import com.singularity.todo.feature.reminders.ReminderCancelOutcome
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeNotifier
@@ -73,12 +74,12 @@ class AlarmHandlerTest {
         override suspend fun cancel(
             id: ReminderId,
             userId: UserId,
-        ) = Unit
+        ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
 
         override suspend fun cancelByTask(
             taskId: TaskId,
             userId: UserId,
-        ) = Unit
+        ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
     }
 
     private fun handler(scheduler: RecordingScheduler = RecordingScheduler()) =

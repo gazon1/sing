@@ -164,6 +164,14 @@ class TaskLifecycleSlot(
                 }.onFailure { onError("Restore failed") }
         }
 
+    /**
+     * Cancels the task's reminder alarms before the task goes away.
+     *
+     * An unconfirmed cancellation does not stop the deletion: the reminder row is deleted
+     * with the task, and a stale alarm that fires afterwards finds no row and shows
+     * nothing. Failing the deletion here instead would leave the user unable to remove a
+     * task while the platform's scheduler is unreachable.
+     */
     private suspend fun cancelReminders(task: Task) {
         val userId = core.taskRepo.currentUserId()
         scheduling.reminderScheduler.cancelByTask(task.id, userId)

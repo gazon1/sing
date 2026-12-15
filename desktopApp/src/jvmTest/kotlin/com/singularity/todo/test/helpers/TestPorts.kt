@@ -32,6 +32,7 @@ import com.singularity.todo.feature.pomodoro.PomodoroState
 import com.singularity.todo.feature.pomodoro.PomodoroTaskListProvider
 import com.singularity.todo.feature.pomodoro.PomodoroTimer
 import com.singularity.todo.feature.reminders.Reminder
+import com.singularity.todo.feature.reminders.ReminderCancelOutcome
 import com.singularity.todo.feature.reminders.ReminderId
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.feature.tasks.domain.model.Task
@@ -231,12 +232,12 @@ class InertReminderScheduler : ReminderScheduler {
     override suspend fun cancel(
         id: ReminderId,
         userId: UserId,
-    ) = Unit
+    ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
 
     override suspend fun cancelByTask(
         taskId: TaskId,
         userId: UserId,
-    ) = Unit
+    ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
 }
 
 /** Empty focus-task list; the flow suite seeds tasks through the database instead. */

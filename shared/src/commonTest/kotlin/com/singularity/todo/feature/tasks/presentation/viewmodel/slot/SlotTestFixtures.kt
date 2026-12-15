@@ -8,6 +8,7 @@ import com.singularity.todo.feature.checklist.ChecklistItem
 import com.singularity.todo.feature.checklist.ChecklistItemId
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.reminders.Reminder
+import com.singularity.todo.feature.reminders.ReminderCancelOutcome
 import com.singularity.todo.feature.reminders.ReminderId
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.feature.tasks.domain.logic.Blocking
@@ -138,6 +139,15 @@ internal class RecordingReminderScheduler(override val isSupported: Boolean = tr
     var onSchedule: (suspend (Reminder) -> Unit)? = null
     var cancelError: Throwable? = null
 
+    /**
+     * What a cancellation reports.
+     *
+     * [ReminderCancelOutcome.Unconfirmed] reproduces a host whose scheduler could not
+     * confirm the alarm was stopped — the case where the row is still the user's to
+     * delete, and the alarm may still fire.
+     */
+    var cancelOutcome: ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
+
     override suspend fun schedule(reminder: Reminder) {
         val configured = scheduleErrors.firstOrNull()
         if (scheduleErrors.isNotEmpty()) scheduleErrors = scheduleErrors.drop(1)
@@ -150,16 +160,18 @@ internal class RecordingReminderScheduler(override val isSupported: Boolean = tr
     override suspend fun cancel(
         id: ReminderId,
         userId: UserId,
-    ) {
+    ): ReminderCancelOutcome {
         cancelledIds += id
         cancelError?.let { throw it }
+        return cancelOutcome
     }
 
     override suspend fun cancelByTask(
         taskId: TaskId,
         userId: UserId,
-    ) {
+    ): ReminderCancelOutcome {
         cancelledTasks += taskId
+        return cancelOutcome
     }
 }
 

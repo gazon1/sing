@@ -2,6 +2,7 @@ package com.singularity.todo.test.fakes
 
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.reminders.Reminder
+import com.singularity.todo.feature.reminders.ReminderCancelOutcome
 import com.singularity.todo.feature.reminders.ReminderId
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -29,6 +30,15 @@ import com.singularity.todo.feature.tasks.domain.model.TaskId
 open class FakeReminderScheduler(
     /** When true, [schedule] throws. Used to exercise the "moved but could not re-arm" path. */
     private val failOnSchedule: Boolean = false,
+    /**
+     * What a cancellation reports.
+     *
+     * Defaults to the confirmed outcome. [ReminderCancelOutcome.Unconfirmed] reproduces the
+     * Desktop backend's honest answer on a host whose systemd manager stopped answering —
+     * the case where the alarm may still be armed and the caller has to decide what that
+     * means for the row it is about to delete.
+     */
+    private val cancelOutcome: ReminderCancelOutcome = ReminderCancelOutcome.Cancelled,
     override val isSupported: Boolean = true,
 ) : ReminderScheduler {
     /** Every alarm this scheduler has been asked to arm, in order. */
@@ -49,20 +59,22 @@ open class FakeReminderScheduler(
     override suspend fun cancel(
         id: ReminderId,
         userId: UserId,
-    ) {
+    ): ReminderCancelOutcome {
         cancelled += id
         armed.remove(armKey(id, userId))
+        return cancelOutcome
     }
 
     override suspend fun cancelByTask(
         taskId: TaskId,
         userId: UserId,
-    ) {
+    ): ReminderCancelOutcome {
         cancelled +=
             armed.values
                 .filter { it.taskId == taskId && it.userId == userId }
                 .map { it.id }
         armed.entries.removeAll { it.value.taskId == taskId && it.value.userId == userId }
+        return cancelOutcome
     }
 
     /** The alarm believed armed for [id], or null. The question the table cannot answer. */

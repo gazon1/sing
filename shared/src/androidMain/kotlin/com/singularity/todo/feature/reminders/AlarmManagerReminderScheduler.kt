@@ -64,22 +64,32 @@ class AlarmManagerReminderScheduler(
         )
     }
 
+    /**
+     * Cancels the alarm, and confirms it.
+     *
+     * `AlarmManager.cancel` is a local, synchronous call into the platform: it either
+     * removes the alarm or there is nothing to remove. There is no third answer here, so
+     * the outcome is always [ReminderCancelOutcome.Cancelled] — unlike the Desktop
+     * backend, which asks a user manager that may not be answering.
+     */
     override suspend fun cancel(
         id: ReminderId,
         userId: com.singularity.todo.core.ids.UserId,
-    ) {
+    ): ReminderCancelOutcome {
         alarmManager.cancel(buildPending(id, userId, includeExtras = false))
+        return ReminderCancelOutcome.Cancelled
     }
 
     override suspend fun cancelByTask(
         taskId: TaskId,
         userId: com.singularity.todo.core.ids.UserId,
-    ) {
+    ): ReminderCancelOutcome {
         reminderRepo
             .watchByTask(taskId)
             .first()
             .filter { it.userId == userId }
             .forEach { cancel(it.id, it.userId) }
+        return ReminderCancelOutcome.Cancelled
     }
 
     // ─── PendingIntent builders ─────────────────────────────────────────────────
