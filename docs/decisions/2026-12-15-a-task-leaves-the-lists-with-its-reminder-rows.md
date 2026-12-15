@@ -1,0 +1,92 @@
+---
+title: "A task leaves the lists with its reminder rows"
+date: 2026-12-15
+tags: [reminders, tasks, lifecycle]
+status: accepted
+---
+
+## Context
+
+`TaskRepository.softDelete` is a soft delete: it writes `archivedAt` on the **task** row and
+touches nothing in the reminder store. The task's reminders are separate rows, owned by the
+reminder repository.
+
+The deletion path cancelled the task's alarms and then soft-deleted the task, on the
+assumption that the reminder rows go with the task. They do not. So after a delete:
+
+- the reminder row was still there, and the task detail screen's reminder list — which
+  watches by task id — could still show a reminder for a task that is gone;
+- an alarm the platform could not confirm as stopped (`ReminderCancelOutcome.Unconfirmed`)
+  still had a row to deliver, and `ReminderDelivery` deliberately shows a generic
+  `Task Reminder` notification when the task is missing — so the user got a notification
+  for a task they had deleted.
+
+Archiving took the same repository call but not the same cleanup: it went straight to the
+soft delete, so an archived task kept its reminders armed.
+
+## Idea
+
+1. **Cancel the alarms, then soft-delete the task.** The alarm that cannot be confirmed is
+   the platform's problem; the row deletion is ours.
+2. **Delete the rows too, under the reminder lock.** Stop the alarm, delete the rows, then
+   soft-delete the task.
+3. **Treat an unconfirmed cancellation as a failure of the cleanup.** Refuse the deletion
+   until the platform confirms the alarm is gone.
+
+Option 1 leaves the row behind, which is the whole problem. Option 3 makes the task
+undeletable whenever the user manager is unreachable — a cleanup that always fails makes
+the operation it cleans up after impossible, and the user could never remove a task whose
+alarm the platform stopped tracking.
+
+## Decision
+
+**Deletion and archiving are one step, and it removes the alarms *and* the rows.** Both
+call the same `removeReminders`, under the shared reminder lock: `cancelByTask` first, then
+`deleteByTask` on the reminder repository.
+
+**An unconfirmed cancellation does not keep the rows.** The row is what makes a leftover
+alarm harmless: an alarm that fires afterwards finds no row and shows nothing. Deleting
+the rows is therefore the safe half of the cleanup, and it is the half that honours the
+user's intent — a reminder they removed must not be able to deliver again.
+
+**A failed row deletion keeps the task.** The rows are the thing that makes the leftover
+alarm harmless, so a failure there is reported as an error and the task is *not*
+soft-deleted: the task stays where the user can see it and try again. A task that is gone
+while its reminder row is still there is a reminder the user can neither see nor remove.
+
+**The soft delete happens only after the reminders are gone.** The order is: stop the
+alarms, delete the rows, soft-delete the task.
+
+## Rationale
+
+**Why the row deletion decides the outcome.** The two halves fail differently. The alarm
+belongs to the OS scheduler, and the platform may be unable to say whether it is gone — the
+platform's uncertainty. The row belongs to us, and it is the half that decides what a
+leftover alarm can do: nothing, if there is no row. So the platform's uncertainty is
+absorbed by deleting the row, and our own write failing is what blocks the deletion.
+
+**Why a failed cleanup blocks the deletion instead of being reported and ignored.** The
+failure mode of ignoring it is a task the user deleted whose reminder still delivers. The
+failure mode of blocking it is a delete the user has to retry. The second is visible and
+recoverable; the first is a notification for a task that no longer exists, and it comes
+back every time the leftover alarm fires.
+
+**Why archive is the same path.** Archiving is the task leaving the active lists, and an
+alarm that outlives it fires for a task the user can no longer see there. Two
+implementations of one destructive lifecycle step are two contracts, and they drift.
+
+## Consequences
+
+- A deleted or archived task has no reminder rows, so nothing is left to deliver and the
+  screen shows no reminder for it.
+- A platform that cannot confirm a cancellation no longer blocks the delete.
+- A failure to delete the rows leaves the task alone and reports the error — the delete is
+  retried rather than half-done.
+- The soft delete no longer implies the reminders are gone by itself: every destructive
+  path has to say so.
+
+## Links
+
+- `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/presentation/viewmodel/slot/TaskLifecycleSlot.kt`
+- `shared/src/commonMain/kotlin/com/singularity/todo/feature/reminders/ReminderDelivery.kt`
+- `docs/architecture/reminders-and-notifications.md`

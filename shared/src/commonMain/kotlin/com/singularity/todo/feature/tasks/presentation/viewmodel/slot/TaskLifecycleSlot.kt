@@ -22,8 +22,10 @@ import kotlinx.coroutines.launch
  * navigates away without offering a way back. Splitting them into two intents keeps that
  * difference explicit at the call site instead of hiding it behind a flag.
  *
- * A deleted task's reminders are cancelled first. Leaving the alarm scheduled would make
- * it fire for a task the user can no longer see.
+ * A deleted task's reminders are removed first — the alarm stopped and the row deleted.
+ * Leaving the alarm scheduled would make it fire for a task the user can no longer see,
+ * and leaving the row behind would leave a reminder nobody can remove. Archiving is the
+ * same step for the same reason: both are the task leaving the active lists.
  *
  * [TaskLifecycleState.recentlyDeleted] is deliberately not part of the screen's assembled
  * state — nothing renders it, and keeping it out means a delete does not recompute the
@@ -59,7 +61,16 @@ class TaskLifecycleSlot(
         scope.launch {
             val task = taskFlow.value ?: return@launch
             _state.update { it.copy(recentlyDeleted = task) }
-            cancelReminders(task)
+            val removed = removeReminders(task)
+            if (removed.isFailure) {
+                // The task stays: a task that is gone while its reminder row is still there
+                // is a reminder the user cannot see and cannot remove, and an armed alarm
+                // that can still deliver it. Failing the deletion instead leaves the task
+                // in place, where the user can try again.
+                _state.update { it.copy(recentlyDeleted = null) }
+                onError("Delete failed")
+                return@launch
+            }
             core.taskRepo
                 .softDelete(task.id)
                 .onSuccess { onUndoDelete(task) }
@@ -73,6 +84,12 @@ class TaskLifecycleSlot(
         scope.launch {
             val task = taskFlow.value ?: return@launch
             _state.update { it.copy(recentlyDeleted = task) }
+            val removed = removeReminders(task)
+            if (removed.isFailure) {
+                _state.update { it.copy(recentlyDeleted = null) }
+                onError("Archive failed")
+                return@launch
+            }
             core.taskRepo
                 .softDelete(task.id)
                 .onSuccess { onUndoArchive(task) }
@@ -165,20 +182,41 @@ class TaskLifecycleSlot(
         }
 
     /**
-     * Cancels the task's reminder alarms before the task goes away.
+     * Removes the task's reminders: the alarms first, then the rows.
      *
-     * An unconfirmed cancellation does not stop the deletion: the reminder row is deleted
-     * with the task, and a stale alarm that fires afterwards finds no row and shows
-     * nothing. Failing the deletion here instead would leave the user unable to remove a
-     * task while the platform's scheduler is unreachable.
+     * Both halves, and the order matters. The alarm is stopped first, so no alarm can
+     * fire while the rows are still there. The rows are deleted anyway, because a row is
+     * what makes a stale alarm harmless — a unit that fires afterwards finds no row and
+     * shows nothing — and a reminder the user asked to remove must not stay armed and able
+     * to deliver again.
+     *
+     * An **unconfirmed** cancellation is not a reason to keep the rows: the platform did
+     * not confirm that the unit is stopped, but the row is gone either way, so the alarm
+     * that may still be armed has nothing to deliver. Failing the deletion here instead
+     * would leave the user unable to remove a task while the platform's scheduler is
+     * unreachable — which is the worse outcome, because it makes the cleanup
+     * impossible rather than noisy.
+     *
+     * A **failed row deletion** is the opposite: the rows are what make the leftover alarm
+     * harmless, so a failure there is reported and the task is left alone. A task that is
+     * gone while its reminder row is still there is a reminder the user cannot see and
+     * cannot remove, and an armed alarm that can still deliver it.
+     *
+     * The whole thing is one critical section under the shared reminder lock, so a
+     * calendar sync that is moving this task's reminders right now cannot re-arm an alarm
+     * for a task that is being deleted: the two would interleave, and the alarm the sync
+     * armed would outlive the task.
+     *
+     * Deleting and archiving are the same path, and they are the same path on purpose:
+     * both are the task leaving the active lists, and an alarm that outlives either of
+     * them fires for a task the user can no longer see there. Two implementations of one
+     * destructive lifecycle step are two contracts, and they drift.
      */
-    private suspend fun cancelReminders(task: Task) {
+    private suspend fun removeReminders(task: Task): Result<Unit> {
         val userId = core.taskRepo.currentUserId()
-        // Under the shared reminder lock, so a calendar sync that is moving this task's
-        // reminders right now cannot re-arm an alarm for a task that is being deleted:
-        // the two would interleave, and the alarm the sync armed would outlive the task.
-        scheduling.reminderMutationCoordinator.mutate {
+        return scheduling.reminderMutationCoordinator.mutate {
             scheduling.reminderScheduler.cancelByTask(task.id, userId)
+            scheduling.reminderRepo.deleteByTask(task.id)
         }
     }
 }
