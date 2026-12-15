@@ -70,6 +70,16 @@ it reachable.
 - The panel is hidden while days are being picked, in both layouts. Two grids
   whose taps mean different things — "open this day" and "pick this day" —
   is a trap the user walks into without being told.
+- The panel takes the height its caller gives it, and the height is a budget
+  the dates pay for out of. Six weeks of dates, the weekday labels and the
+  header want about 450 dp; a window with less than that - a phone in
+  landscape, a split screen - cannot show all of it at once. The panel keeps
+  its header, its close control and its weekday labels where they are, and
+  the six weeks scroll up and down inside the space that is left. The header
+  and the close control sit outside the scrolling area, so the control that
+  closes the panel is never the thing that scrolled away. The sideways scroll
+  of the matrix is untouched: width and height are separate budgets, and a
+  narrow panel still scrolls sideways inside a short one.
 
 ## Rationale
 
@@ -109,11 +119,17 @@ the pick is about.
   scrolling the matrix; the first and the last date are both reachable, and
   no two dates overlap. A date that cannot be seen is still a date that can
   be hit — the panel scrolls, the targets do not shrink.
+- On a window shorter than the six weeks the last week used to be drawn past
+  the bottom edge of the panel, where no finger could reach it: the panel was
+  limited in height, but nothing inside it could move. Now the weeks scroll,
+  the last week is reachable in a short window, and the close control stays
+  on screen.
 
 ## Links
 
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/calendar/presentation/components/calendar/MiniCalendarPanel.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/calendar/presentation/screen/CalendarContent.kt`
 - `desktopApp/src/jvmTest/kotlin/com/singularity/todo/feature/calendar/presentation/screen/CalendarContentNarrowTest.kt`
+- `desktopApp/src/jvmTest/kotlin/com/singularity/todo/feature/calendar/presentation/screen/MiniCalendarTouchTargetTest.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/TestTags.kt`
 - `Maestro/TAGS.md`

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
@@ -63,6 +64,13 @@ import kotlinx.datetime.LocalDate
  * — the weekday labels and the date grid together — is wider than the panel
  * and scrolls sideways. The labels are inside the same scrolling column, so a
  * label always stands over the date it names.
+ *
+ * The height is the same story. Six weeks of dates, the weekday labels and
+ * the header want about 450 dp, and a window with less than that — a phone in
+ * landscape, a split screen — cannot show all of it at once. The panel takes
+ * the height its caller gives it, the dates are the part that gives way, and
+ * they scroll up and down inside it: the header and the close control stay
+ * where they are, and the last week of the month is as reachable as the first.
  */
 @Composable
 fun MiniCalendarPanel(
@@ -74,7 +82,7 @@ fun MiniCalendarPanel(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalCalendarPalette.current
-    val scrollState = rememberScrollState()
+    val horizontalScrollState = rememberScrollState()
 
     BoxWithConstraints(
         modifier =
@@ -87,16 +95,19 @@ fun MiniCalendarPanel(
         // dates smaller than a finger.
         val matrixWidth =
             MINI_MATRIX_MIN_WIDTH.coerceAtLeast(maxWidth - MINI_PANEL_PADDING * 2f)
+        // A panel with no height to give (an unbounded parent) has nothing to
+        // scroll inside, and the dates take the room they need.
+        val heightIsBounded = maxHeight != Dp.Infinity
 
         Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = MINI_PANEL_PADDING, vertical = 16.dp),
+                    .padding(horizontal = MINI_PANEL_PADDING, vertical = MINI_PANEL_V_PADDING),
         ) {
             MiniCalendarHeader(monthAnchor = monthAnchor, onClose = onClose)
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(MINI_HEADER_GAP))
 
             MiniCalendarMatrix(
                 monthAnchor = monthAnchor,
@@ -104,7 +115,18 @@ fun MiniCalendarPanel(
                 selectedDate = selectedDate,
                 onDateSelected = onDateSelected,
                 matrixWidth = matrixWidth,
-                scrollState = scrollState,
+                horizontalScrollState = horizontalScrollState,
+                heightIsBounded = heightIsBounded,
+                // The dates get the height the header left them and scroll
+                // inside it. `fill = false` keeps the panel from stretching
+                // to the bottom of a tall window: a panel with room to spare
+                // hugs its six weeks, a panel without it scrolls them.
+                modifier =
+                    if (heightIsBounded) {
+                        Modifier.weight(1f, fill = false)
+                    } else {
+                        Modifier
+                    },
             )
 
             // The filter rows that used to sit here (Project / Tags / Priority / Tasks /
@@ -169,16 +191,19 @@ private fun MiniCalendarMatrix(
     selectedDate: LocalDate,
     onDateSelected: (LocalDate) -> Unit,
     matrixWidth: Dp,
-    scrollState: ScrollState,
+    horizontalScrollState: ScrollState,
+    heightIsBounded: Boolean,
+    modifier: Modifier = Modifier,
 ) {
     val palette = LocalCalendarPalette.current
     val weekdayLabels = listOf("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
     val gridDates = remember(monthAnchor) { monthGridDates(monthAnchor) }
+    val verticalScrollState = rememberScrollState()
     Row(
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
-                .horizontalScroll(scrollState)
+                .horizontalScroll(horizontalScrollState)
                 .testTag(TestTags.CALENDAR_MINI_SCROLL),
     ) {
         Column(modifier = Modifier.width(matrixWidth)) {
@@ -199,22 +224,39 @@ private fun MiniCalendarMatrix(
 
             Spacer(Modifier.height(8.dp))
 
-            gridDates.chunked(7).forEach { week ->
-                Row(
-                    modifier =
+            // The weeks are the part of the panel that gives way. When the
+            // panel has less height than the six weeks need, this column is
+            // the viewport: it takes the height the header left, and the
+            // weeks inside it scroll up and down under the weekday labels.
+            // With no height to give (an unbounded parent) there is nothing
+            // to scroll and the weeks take the room they need.
+            Column(
+                modifier =
+                    if (heightIsBounded) {
                         Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                ) {
-                    week.forEach { date ->
-                        MiniDateCell(
-                            date = date,
-                            isCurrentMonth = date.month == monthAnchor.month,
-                            isToday = date == today,
-                            isSelected = date == selectedDate,
-                            onClick = { onDateSelected(date) },
-                            modifier = Modifier.weight(1f),
-                        )
+                            .weight(1f, fill = false)
+                            .verticalScroll(verticalScrollState)
+                    } else {
+                        Modifier
+                    },
+            ) {
+                gridDates.chunked(7).forEach { week ->
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                    ) {
+                        week.forEach { date ->
+                            MiniDateCell(
+                                date = date,
+                                isCurrentMonth = date.month == monthAnchor.month,
+                                isToday = date == today,
+                                isSelected = date == selectedDate,
+                                onClick = { onDateSelected(date) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }
@@ -289,6 +331,20 @@ private fun MiniDateCell(
  * are the panel's whole width, and the panel is sized from that.
  */
 internal val MINI_PANEL_PADDING = 12.dp
+
+/**
+ * The panel's inner padding above and below.
+ *
+ * It is part of the height budget: a panel in a short window gives this
+ * padding and the header back to the dates, so the six weeks get what is
+ * left.
+ */
+internal val MINI_PANEL_V_PADDING = 16.dp
+
+/**
+ * The gap between the header and the weekday labels.
+ */
+private val MINI_HEADER_GAP = 16.dp
 
 /**
  * The width the matrix never goes below: seven columns of a full-size

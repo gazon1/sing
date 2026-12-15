@@ -7,6 +7,7 @@ import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.ui.TestTags
@@ -391,5 +392,108 @@ class MiniCalendarTouchTargetTest {
                         " wide target — the minimum is 48 dp",
                 )
             }
+        }
+
+    // ─── a window too short for six weeks ─────────────────────────────────
+    //
+    // Six weeks of dates, the weekday labels and the header want about
+    // 450 dp. A window with less height than that — a phone in landscape, a
+    // split screen — cannot show all of it at once, and the panel used to
+    // answer that by drawing the last weeks past its own bottom edge, where
+    // no finger could reach them. The dates are the part that gives way: the
+    // panel takes the height it is given, and the weeks scroll inside it.
+
+    /** A window with less height than the six weeks of a month need. */
+    private val shortWindow = 420
+
+    @Test
+    fun `a short window keeps the panel and the close control inside the window`() =
+        runIsolatedComposeTest(width = window, height = shortWindow) {
+            setContent {
+                ProvideCalendarPalette {
+                    CalendarContent(state = state(), onIntent = {})
+                }
+            }
+
+            val panel = unclippedBoundsOfTag(TestTags.CALENDAR_MINI_PANEL)
+            assertTrue(
+                panel.top >= 0.dp,
+                "the panel runs past the top of the window: " + panel,
+            )
+            assertTrue(
+                panel.bottom <= shortWindow.dp,
+                "the panel runs past the bottom of the window: " + panel,
+            )
+
+            val close = unclippedBoundsOfTag(TestTags.CALENDAR_MINI_CLOSE)
+            assertTrue(
+                close.top >= 0.dp && close.bottom <= shortWindow.dp,
+                "the close control is out of the window: " + close,
+            )
+        }
+
+    @Test
+    fun `a short window scrolls the weeks and keeps the last one reachable`() =
+        runIsolatedComposeTest(width = window, height = shortWindow) {
+            val intents = mutableListOf<CalendarIntent>()
+            setContent {
+                ProvideCalendarPalette {
+                    CalendarContent(state = state(), onIntent = { intents += it })
+                }
+            }
+
+            val panel = unclippedBoundsOfTag(TestTags.CALENDAR_MINI_PANEL)
+            val last = gridDates.last()
+            val before = boundsOf(last)
+            assertTrue(
+                before.bottom > panel.bottom ||
+                    before.bottom - before.top < TouchTarget.MinSize,
+                "the last week is already fully visible, so the window is not " +
+                    "short enough for this test to mean anything: the date is at " +
+                    before + " and the panel ends at " + panel.bottom,
+            )
+
+            // The header stays where it is: the weeks move, the month and the
+            // close control do not.
+            val closeBefore = unclippedBoundsOfTag(TestTags.CALENDAR_MINI_CLOSE)
+
+            awaitTag(TestTags.CALENDAR_MINI_SCROLL).performTouchInput {
+                swipeUp()
+            }
+            waitForIdle()
+
+            val after = boundsOf(last)
+            assertTrue(
+                after.top < before.top,
+                "the weeks did not move when the matrix was scrolled up: the " +
+                    "date was at " + before + " and is at " + after,
+            )
+            assertTrue(
+                after.bottom - after.top >= TouchTarget.MinSize,
+                "the last date is cut by the edge of the panel: the date is at " + after,
+            )
+            assertTrue(
+                after.top >= panel.top && after.bottom <= panel.bottom,
+                "the last week is still out of the panel after the matrix was " +
+                    "scrolled up: the date is at " + after + " and the panel is " + panel,
+            )
+
+            val closeAfter = unclippedBoundsOfTag(TestTags.CALENDAR_MINI_CLOSE)
+            assertEquals(
+                closeBefore,
+                closeAfter,
+                "the close control moved when the weeks were scrolled",
+            )
+
+            intents.clear()
+            awaitTag(TestTags.calendarMiniDay(isoLocalDate(last))).performTouchInput {
+                click(Offset(2f, 2f))
+            }
+            assertEquals(
+                listOf(CalendarIntent.DayClicked(last)),
+                intents.filterIsInstance<CalendarIntent.DayClicked>(),
+                "the last date of the grid cannot be picked after the matrix " +
+                    "was scrolled up",
+            )
         }
 }
