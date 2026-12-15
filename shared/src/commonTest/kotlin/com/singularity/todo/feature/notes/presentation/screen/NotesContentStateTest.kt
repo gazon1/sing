@@ -64,13 +64,11 @@ class NotesContentStateTest {
                 ),
             )
 
-        val ready =
-            state.toContentState() as? ContentState.Ready<*>
-                ?: fail("the ready branch carries the notes")
+        val ready = assertIs<ContentState.Ready<List<Note>>>(state.toContentState())
 
         assertEquals(
             listOf("Pinned", "Unpinned"),
-            (ready.value as List<*>).map { (it as Note).title },
+            ready.value.map(Note::title),
             "the pinned note comes first",
         )
     }
