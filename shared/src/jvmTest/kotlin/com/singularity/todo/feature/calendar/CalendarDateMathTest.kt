@@ -1,5 +1,7 @@
 package com.singularity.todo.feature.calendar
 
+import com.singularity.todo.feature.calendar.domain.logic.SUPPORTED_FIRST_MONTH
+import com.singularity.todo.feature.calendar.domain.logic.SUPPORTED_LAST_MONTH
 import com.singularity.todo.feature.calendar.domain.logic.YearMonth
 import com.singularity.todo.feature.calendar.domain.logic.firstDayOfMonth
 import com.singularity.todo.feature.calendar.domain.logic.goNext
@@ -7,6 +9,7 @@ import com.singularity.todo.feature.calendar.domain.logic.goPrevious
 import com.singularity.todo.feature.calendar.domain.logic.headerLabel
 import com.singularity.todo.feature.calendar.domain.logic.lastDayOfMonth
 import com.singularity.todo.feature.calendar.domain.logic.monthGridDates
+import com.singularity.todo.feature.calendar.domain.logic.monthPageCount
 import com.singularity.todo.feature.calendar.domain.logic.monthPageRange
 import com.singularity.todo.feature.calendar.domain.logic.pageForYearMonth
 import com.singularity.todo.feature.calendar.domain.logic.toLocalDate
@@ -23,7 +26,9 @@ import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.MethodSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * Tests for [com.singularity.todo.feature.calendar.domain.logic] date arithmetic.
@@ -271,10 +276,190 @@ class CalendarDateMathTest {
         }
     }
 
+    // ─── the pager's bounds ──────────────────────────────────────────────────
+
+    @ParameterizedTest(name = "anchor {0}")
+    @MethodSource("edgeAnchors")
+    fun `every page of the window maps to a valid month`(anchor: YearMonth) {
+        val count = monthPageCount(anchor)
+        val months = (0 until count).map { yearMonthForPage(anchor, it) }
+
+        months.forEach { month ->
+            val valid = requireNotNull(month) { "every page of the window has a month" }
+            assertEquals(true, valid.year in 1900..2200, "$valid is inside the supported domain")
+        }
+        // No page skips a month and no two pages share one.
+        months.zipWithNext { a, b ->
+            assertEquals(1, b!!.monthIndex - a!!.monthIndex, "the window's months follow each other")
+        }
+    }
+
+    @ParameterizedTest(name = "anchor {0}")
+    @MethodSource("edgeAnchors")
+    fun `the page count and the anchor page are the ones the pager uses`(anchor: YearMonth) {
+        val (start, end) = monthPageRange(anchor)
+
+        assertEquals(
+            end.monthIndex - start.monthIndex + 1,
+            monthPageCount(anchor),
+            "the pager has one page per month of the window",
+        )
+        val anchorPage = pageForYearMonth(anchor, anchor)
+        assertEquals(anchor, yearMonthForPage(anchor, anchorPage!!), "the anchor sits on its own page")
+    }
+
+    @Test
+    fun `the window at the minimum month starts there and is short on the past side`() {
+        val anchor = YearMonth(1900, Month.JANUARY)
+        val (start, end) = monthPageRange(anchor)
+
+        assertEquals(YearMonth(1900, Month.JANUARY), start)
+        assertEquals(YearMonth(1910, Month.JANUARY), end)
+        assertEquals(121, monthPageCount(anchor))
+        assertEquals(0, pageForYearMonth(anchor, anchor), "the anchor is the first page at the edge")
+    }
+
+    @Test
+    fun `the window at the maximum month ends there and is short on the future side`() {
+        val anchor = YearMonth(2200, Month.DECEMBER)
+        val (start, end) = monthPageRange(anchor)
+
+        assertEquals(YearMonth(2190, Month.DECEMBER), start)
+        assertEquals(YearMonth(2200, Month.DECEMBER), end)
+        assertEquals(121, monthPageCount(anchor))
+        assertEquals(120, pageForYearMonth(anchor, anchor))
+    }
+
+    @Test
+    fun `the window of an anchor well inside the domain is the full span`() {
+        val anchor = YearMonth(2026, Month.SEPTEMBER)
+        val (start, end) = monthPageRange(anchor)
+
+        assertEquals(YearMonth(2016, Month.SEPTEMBER), start)
+        assertEquals(YearMonth(2036, Month.SEPTEMBER), end)
+        assertEquals(241, monthPageCount(anchor))
+        assertEquals(120, pageForYearMonth(anchor, anchor), "the anchor keeps the middle page")
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("edgeAnchors")
+    fun `page and month are inverse on the first, the middle and the last page`(anchor: YearMonth) {
+        val last = monthPageCount(anchor) - 1
+        val pages = listOf(0, last / 2, last)
+
+        pages.forEach { page ->
+            val month = yearMonthForPage(anchor, page)
+            assertEquals(page, pageForYearMonth(anchor, month!!), "$anchor page $page round-trips")
+        }
+    }
+
+    @Test
+    fun `a target outside the window has no page`() {
+        val anchor = YearMonth(1900, Month.JANUARY)
+
+        assertNull(
+            pageForYearMonth(anchor, YearMonth(1950, Month.JUNE)),
+            "the window of the minimum month reaches only to 1910",
+        )
+        assertNull(pageForYearMonth(anchor, YearMonth(2200, Month.DECEMBER)))
+    }
+
+    @Test
+    fun `a page outside the window has no month`() {
+        val anchor = YearMonth(1900, Month.JANUARY)
+
+        assertNull(yearMonthForPage(anchor, monthPageCount(anchor)), "the window of the minimum month ends at 1910")
+        assertNull(yearMonthForPage(anchor, -1))
+    }
+
+    @Test
+    fun `a month outside the supported domain is rejected`() {
+        assertFailsWith<IllegalArgumentException> { YearMonth(1899, Month.DECEMBER) }
+        assertFailsWith<IllegalArgumentException> { YearMonth(2201, Month.JANUARY) }
+    }
+
+    // ─── the span contract ───────────────────────────────────────────────────
+
+    @Test
+    fun `a negative span is rejected`() {
+        val anchor = YearMonth(2026, Month.SEPTEMBER)
+
+        assertFailsWith<IllegalArgumentException> { monthPageRange(anchor, span = -1) }
+        assertFailsWith<IllegalArgumentException> { monthPageCount(anchor, span = -1) }
+        assertFailsWith<IllegalArgumentException> { yearMonthForPage(anchor, page = 0, span = -1) }
+        assertFailsWith<IllegalArgumentException> { pageForYearMonth(anchor, anchor, span = -1) }
+    }
+
+    @Test
+    fun `a span of the largest size does not overflow the range`() {
+        val anchor = YearMonth(2026, Month.SEPTEMBER)
+        val (start, end) = monthPageRange(anchor, span = Int.MAX_VALUE)
+
+        assertEquals(SUPPORTED_FIRST_MONTH, start)
+        assertEquals(SUPPORTED_LAST_MONTH, end)
+        assertEquals(
+            SUPPORTED_LAST_MONTH.monthIndex - SUPPORTED_FIRST_MONTH.monthIndex + 1,
+            monthPageCount(anchor, span = Int.MAX_VALUE),
+        )
+    }
+
+    @Test
+    fun `the range of a huge span stays inside the supported domain`() {
+        val anchor = YearMonth(2026, Month.SEPTEMBER)
+        val (start, end) = monthPageRange(anchor, span = Int.MAX_VALUE)
+
+        assertTrue(start.monthIndex >= SUPPORTED_FIRST_MONTH.monthIndex)
+        assertTrue(end.monthIndex <= SUPPORTED_LAST_MONTH.monthIndex)
+        assertEquals(
+            end.monthIndex - start.monthIndex + 1,
+            monthPageCount(anchor, span = Int.MAX_VALUE),
+            "the count and the range say the same thing",
+        )
+    }
+
+    @Test
+    fun `the page count is positive for every month of the domain`() {
+        val anchors =
+            listOf(
+                SUPPORTED_FIRST_MONTH,
+                YearMonth(1950, Month.JUNE),
+                YearMonth(2026, Month.SEPTEMBER),
+                SUPPORTED_LAST_MONTH,
+            )
+
+        anchors.forEach { anchor ->
+            assertTrue(monthPageCount(anchor) > 0, "$anchor has pages")
+            val (start, end) = monthPageRange(anchor)
+            assertEquals(end.monthIndex - start.monthIndex + 1, monthPageCount(anchor))
+        }
+    }
+
+    @Test
+    fun `a page of a huge span still names the month it holds`() {
+        val anchor = YearMonth(2026, Month.SEPTEMBER)
+        val page = pageForYearMonth(anchor, YearMonth(1900, Month.JANUARY), span = Int.MAX_VALUE)!!
+
+        assertEquals(YearMonth(1900, Month.JANUARY), yearMonthForPage(anchor, page, span = Int.MAX_VALUE))
+    }
+
     // ═══════════════════════════════════════════════════════════════════════════
     // companion object — all @MethodSource providers in one place
     // ═══════════════════════════════════════════════════════════════════════════
     companion object {
+        @JvmStatic
+        fun edgeAnchors(): List<Arguments> =
+            listOf(
+                Arguments.of(YearMonth(1900, Month.JANUARY)),
+                Arguments.of(YearMonth(1900, Month.FEBRUARY)),
+                Arguments.of(YearMonth(1909, Month.DECEMBER)),
+                Arguments.of(YearMonth(1910, Month.JANUARY)),
+                Arguments.of(YearMonth(2026, Month.SEPTEMBER)),
+                Arguments.of(YearMonth(2190, Month.DECEMBER)),
+                Arguments.of(YearMonth(2191, Month.JANUARY)),
+                Arguments.of(YearMonth(2199, Month.DECEMBER)),
+                Arguments.of(YearMonth(2200, Month.DECEMBER)),
+            )
+
         @JvmStatic
         fun goNextCases(): List<Arguments> =
             listOf(

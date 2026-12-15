@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.ui.TestTags
@@ -893,7 +894,7 @@ private fun RadioRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable(enabled = enabled, onClick = onClick)
+                .clickable(enabled = enabled, onClick = onClick, role = Role.RadioButton)
                 // Applied before `clickable` so the tag lands on the node that owns the
                 // click, matching how SettingsRow tags itself: one semantic node for the
                 // whole row rather than a tagged wrapper around an untagged clickable.
