@@ -230,6 +230,11 @@ object Subprocess {
             // threw, so without this catch the child would be leaked and the interrupt status
             // would stay swallowed. This is a specific interrupt boundary, not a generic catch.
             subprocessLog.w(e) { "subprocess wait interrupted, destroying child: $argv" }
+            // The cleanup runs to its end even if it is interrupted again, and it reports
+            // whether the child was confirmed gone. The interrupt stays the primary cause:
+            // the return value is the same `-1` for a timeout and for an interrupt, and the
+            // cleanup's own trouble is logged as an extra, never as a replacement for the
+            // reason the wait ended.
             destroyAndReap(process, argv)
             Thread.currentThread().interrupt()
             TIMED_OUT_EXIT_CODE
@@ -243,22 +248,74 @@ object Subprocess {
      * `false`, the process is not confirmed dead. We do not claim it was terminated: the caller
      * still reports the existing `-1` timeout/interrupt contract, and the unconfirmed reap is
      * logged with the argv so a possibly-leaked child is diagnosable.
+     *
+     * ## Why a repeated interrupt does not end the cleanup
+     *
+     * The cleanup is the one place where being interrupted is most damaging: a second
+     * interrupt arriving inside a grace wait used to escape as an
+     * [java.lang.InterruptedException],
+     * which ended the cleanup *before* the SIGKILL escalation and left the child alive and
+     * unreaped — while the interrupt flag stayed cleared, so the caller could not even tell
+     * that it had been interrupted.
+     *
+     * So an interrupt during cleanup is caught, remembered, and the escalation continues:
+     * SIGTERM, then SIGKILL, each with its own bounded wait. The interrupt flag is restored
+     * only after the last wait, because restoring it earlier would make the next `waitFor`
+     * throw immediately and cut the escalation short.
+     *
+     * @return true when the child was confirmed gone, false when its death could not be
+     *   confirmed. A false is never reported as a successful reap.
      */
     private fun destroyAndReap(
         process: Process,
         argv: List<String>,
-    ) {
-        process.destroy()
-        if (!process.waitFor(DESTROY_GRACE_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
-            process.destroyForcibly()
-            if (!process.waitFor(DESTROY_GRACE_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+    ): Boolean {
+        var interrupted = false
+        var confirmed = false
+        try {
+            // `destroy` is best-effort: a child that is already gone, or a process handle
+            // that refuses the signal, must not stop the SIGKILL escalation below.
+            runCatching { process.destroy() }
+            confirmed = awaitGraceReap(process, argv) { interrupted = true }
+            if (!confirmed) {
+                runCatching { process.destroyForcibly() }
+                confirmed = awaitGraceReap(process, argv) { interrupted = true }
+            }
+        } finally {
+            if (!confirmed) {
                 subprocessLog.w {
                     "subprocess child could not be confirmed reaped even after SIGKILL; " +
                         "it may still be alive: $argv"
                 }
             }
+            // Restored last, on purpose: an interrupt flag set while the cleanup still has a
+            // wait to run makes that wait throw at once, which is exactly the escalation this
+            // method exists to complete.
+            if (interrupted) Thread.currentThread().interrupt()
         }
+        return confirmed
     }
+
+    /**
+     * One bounded grace wait that survives a repeated interrupt.
+     *
+     * An interrupt here is reported as "not confirmed" rather than as an exception: the
+     * child may or may not be gone, and the caller must go on to the SIGKILL step rather than
+     * leave the child alive. [onInterrupted] records the interrupt so the flag can be
+     * restored once the whole cleanup is over.
+     */
+    private fun awaitGraceReap(
+        process: Process,
+        argv: List<String>,
+        onInterrupted: () -> Unit,
+    ): Boolean =
+        try {
+            process.waitFor(DESTROY_GRACE_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (e: InterruptedException) {
+            subprocessLog.w(e) { "subprocess cleanup interrupted, escalating to SIGKILL: $argv" }
+            onInterrupted()
+            false
+        }
 
     /**
      * Run [argv] and return its standard output, or null when it could not be started or
