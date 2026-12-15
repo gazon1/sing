@@ -1,9 +1,16 @@
 ---
 title: "Branch protection is unavailable, so the gates are advisory in fact"
 date: 2026-10-07
-status: accepted
+status: superseded
+superseded-by: 2026-12-15-the-merge-gate-is-a-required-ci-check
 tags: [ci, process, testing]
 ---
+
+> **Superseded (2026-12-15):** branch protection is available now — the
+> repository is public — and the rule is set: `main` requires the `CI gate` and
+> `easement` contexts. The statement below is kept as the record of why the
+> gates were advisory for the time it took to get there. See
+> [2026-12-15-the-merge-gate-is-a-required-ci-check](./2026-12-15-the-merge-gate-is-a-required-ci-check.md).
 
 # Branch protection is unavailable, so the gates are advisory in fact
 

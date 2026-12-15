@@ -89,3 +89,50 @@ the snapshot.
   object store of the commits being pushed kept — so a rule that reads a tree
   of its own must build its own environment — see
   `scripts/src/sgate/gatekit/gitenv.py` (`tree_env()`, the owner of that answer).
+
+## Who owns which check
+
+Every check this repository runs has one owner, and the owner is either a
+required CI status check on a protected branch or an explicitly advisory local
+step. The table below says what each check does, which CI job runs it, and
+which status context has to be green before a pull request can merge.
+
+`main` is protected. Two contexts have to be green:
+
+| Context | Workflow | Job | What it means |
+|---|---|---|---|
+| `CI gate` | CI (`.github/workflows/ci.yml`) | `ci-gate` | The aggregate: the static gates, the test lanes, detekt, the Android lanes, the agent review and the affected-test lane all finished, and none of them failed. |
+| `easement` | easement (`.github/workflows/easement.yml`) | `check` | The architecture boundaries hold on the merge result. |
+
+The rule lives on the branch, not in a file:
+
+```bash
+gh api repos/gazon1/sing/branches/main/protection \
+  -X PUT -F required_status_checks='{"contexts":["CI gate","easement"]}'
+```
+
+| Check | What it judges | CI owner | Required context |
+|---|---|---|---|
+| version catalogue | a hardcoded version literal in the tree | CI → `Static gates` → "version catalog has no literals" | `CI gate` |
+| maestro selectors | an unknown id: selector in a Maestro flow | CI → `Static gates` → "maestro selectors valid" | `CI gate` |
+| UI wait budgets | the instrumented and Maestro budgets disagree | CI → `Static gates` → "ui wait budgets are consistent" | `CI gate` |
+| maestro flow catalogue | the catalogue does not match the flows | CI → `Static gates` → "maestro flow catalogue is current" | `CI gate` |
+| DI fixture sync | a Koin definition and the fixture table disagree | CI → `Static gates` → "DI fixture matches the definitions" | `CI gate` |
+| ktlint | the formatting of the Kotlin sources | CI → `detekt` → "ktlint (formatting)" | `CI gate` |
+| detekt | the semantics of the modules the change reaches | CI → `detekt` → "Gradle (detekt)" | `CI gate` |
+| the gate suite's own tests | the tooling's tests | CI → `Static gates` → "the tooling's own tests" | `CI gate` |
+| the application tests | the JVM, Android and E2E lanes | CI → `JVM tests`, `Android (free|pro)`, `e2e.yml` | `CI gate` for the JVM and Android lanes; the E2E workflow is classified separately |
+| easement | the architecture boundaries | easement → `check` | `easement` |
+| markdown formatting (rumdl) | the formatting of the Markdown | no CI owner — the commit hook runs it as an advisory step | advisory |
+| the CI verdict of a commit | what GitHub thinks of a commit | none — it is a query, not a check | advisory |
+
+Two things are worth naming about the table:
+
+- **CI judges the merge result, not the branch tip.** The retired pre-push
+  hook judged the tree that was being pushed, in a throwaway detached
+  worktree. That tree is not the tree GitHub merges, which is why the hook
+  could only ever be partial.
+- **Advisory is a decision, not a gap.** rumdl is advisory because the
+  repository's Markdown policy has called it opt-in since it was introduced
+  (ADR `docs/decisions/2026-12-15-the-commit-runs-only-cheap-staged-checks.md`),
+  and the CI verdict of a commit is a report, run by hand.
