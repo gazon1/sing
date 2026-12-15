@@ -93,3 +93,5 @@ job had, expressed as a filter the `changes` job already computes.
 - `scripts/check_adr_status.py`
 - `adr-cli/src/main/kotlin/com/singularity/todo/adr/cli/AdrCli.kt`
 - ADR `2026-11-09-ci-does-not-create-openspec-changes`
+- ADR `2026-12-15-the-adr-cli-is-built-by-gradle-and-run-by-just` — its claim
+  that CI installs the ADR distribution is superseded in part by this one
