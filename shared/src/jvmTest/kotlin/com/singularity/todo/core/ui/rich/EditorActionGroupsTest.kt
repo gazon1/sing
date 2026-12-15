@@ -117,11 +117,15 @@ class EditorActionGroupsTest {
      * from the class itself: a new action is declared there, and a test that reads
      * it fails until the action is offered somewhere.
      */
-    private fun declaredActionNames(): Set<String> =
-        EditorAction::class.java.declaredClasses
-            // The nested objects are the actions; the nested enum and the
-            // companion are not.
-            .filter { !it.isEnum && !it.isInterface && EditorAction::class.java.isAssignableFrom(it) }
-            .map { it.simpleName }
-            .toSet()
+    private fun declaredActionNames(): Set<String> {
+        val names =
+            EditorAction::class.java.declaredClasses
+                // The nested objects are the actions; the nested enum and the
+                // companion are not.
+                .filter { !it.isEnum && !it.isInterface && EditorAction::class.java.isAssignableFrom(it) }
+                .map { it.simpleName }
+                .toSet()
+        assertTrue(names.isNotEmpty(), "reflection must discover sealed EditorAction members")
+        return names
+    }
 }

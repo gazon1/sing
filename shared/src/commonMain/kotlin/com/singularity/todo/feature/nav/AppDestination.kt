@@ -545,6 +545,7 @@ fun AppDestination.title(): String =
  *
  * Exhaustive so adding a destination without a string fails at compile time.
  */
+@Suppress("CyclomaticComplexMethod")
 fun AppDestination.titleRes(): StringResource =
     when (this) {
         AppDestination.Pomodoro -> Res.string.destination_pomodoro
@@ -578,6 +579,7 @@ fun AppDestination.titleRes(): StringResource =
  *
  * Exhaustive so a new tab destination cannot ship without a stable tag key.
  */
+@Suppress("CyclomaticComplexMethod")
 fun AppDestination.navTabKey(): String =
     when (this) {
         AppDestination.Pomodoro -> "pomodoro"

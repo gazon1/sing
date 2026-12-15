@@ -97,7 +97,8 @@ class EditorHistoryTest {
     /** Undoes every step the history holds. */
     private fun undoAll(session: EditorSession) {
         var steps = 0
-        while (session.canUndo && steps < STEP_LIMIT) {
+        while (session.canUndo) {
+            assertTrue(steps < STEP_LIMIT, "undo did not converge within $STEP_LIMIT steps")
             session.undo()
             steps++
         }
@@ -106,7 +107,8 @@ class EditorHistoryTest {
     /** Redoes every step the history holds. */
     private fun redoAll(session: EditorSession) {
         var steps = 0
-        while (session.canRedo && steps < STEP_LIMIT) {
+        while (session.canRedo) {
+            assertTrue(steps < STEP_LIMIT, "redo did not converge within $STEP_LIMIT steps")
             session.redo()
             steps++
         }

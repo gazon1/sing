@@ -1018,7 +1018,6 @@ private fun TaskEditorContentFilledPreview() =
 private fun TaskEditorContentDarkPreview() =
     PreviewThemed(darkTheme = true, useSurface = false) {
         val today = PreviewFixtures.today
-        val sampleTask = TaskPreviewSamples.task(id = "t2", title = "Review PR")
         TaskEditorContent(
             taskId = "",
             titleState = TextFieldState("Review PR"),
