@@ -4,6 +4,7 @@ import com.singularity.todo.core.schedule.WorkingDays
 import com.singularity.todo.feature.agenda.domain.logic.AgendaPresets
 import com.singularity.todo.feature.nav.AgendaStartRoute
 import com.singularity.todo.feature.nav.AppDestination
+import com.singularity.todo.feature.nav.titleRes
 import kotlinx.datetime.DayOfWeek
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
@@ -146,15 +147,17 @@ class AgendaWorkingDayTest {
      */
     @Test
     fun `the today destination's header names the tab on a working day and on a day off`() {
-        val tabLabel = AppDestination.AgendaGraph(AgendaStartRoute.Today).title
+        val tabLabel = AppDestination.AgendaGraph(AgendaStartRoute.Today).titleRes().key
+        val todayTitle = AgendaPresets.Today.title
 
+        assertEquals("destination_today", tabLabel)
         assertEquals(
-            tabLabel,
+            todayTitle,
             forToday(DayOfWeek.WEDNESDAY).title,
             "on a working day the header must name the tab the user is looking at",
         )
         assertEquals(
-            tabLabel,
+            todayTitle,
             forToday(DayOfWeek.SATURDAY).title,
             "on a day off the header must name the same tab",
         )
@@ -163,12 +166,20 @@ class AgendaWorkingDayTest {
     @Test
     fun `the other agenda destinations still name their tab`() {
         assertEquals(
-            AppDestination.AgendaGraph(AgendaStartRoute.Inbox).title,
-            AgendaPresets.Inbox.title,
+            "destination_inbox",
+            AppDestination.AgendaGraph(AgendaStartRoute.Inbox).titleRes().key,
         )
         assertEquals(
-            AppDestination.AgendaGraph(AgendaStartRoute.Upcoming).title,
+            AgendaPresets.Inbox.title,
+            "Inbox",
+        )
+        assertEquals(
+            "destination_upcoming",
+            AppDestination.AgendaGraph(AgendaStartRoute.Upcoming).titleRes().key,
+        )
+        assertEquals(
             AgendaPresets.Upcoming.title,
+            "Upcoming",
         )
     }
 }

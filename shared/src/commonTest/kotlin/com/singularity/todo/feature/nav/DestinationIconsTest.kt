@@ -68,7 +68,7 @@ class DestinationIconsTest {
         val shared = DestinationKind.tabs.groupBy { it.icon.glyphName() }.filterValues { it.size > 1 }
         assertTrue(
             shared.isEmpty(),
-            "Bottom-bar tabs sharing one glyph: ${shared.values.flatten().map { it.title }}",
+            "Bottom-bar tabs sharing one glyph: ${shared.values.flatten().map { it.titleRes().key }}",
         )
     }
 
@@ -77,14 +77,14 @@ class DestinationIconsTest {
         val shared = agendaRoutes.groupBy { it.icon.glyphName() }.filterValues { it.size > 1 }
         assertTrue(
             shared.isEmpty(),
-            "Agenda start routes sharing one glyph: ${shared.values.flatten().map { it.title }}",
+            "Agenda start routes sharing one glyph: ${shared.values.flatten().map { it.titleRes().key }}",
         )
     }
 
     @Test
     fun theAgendaRoutesDoNotReuseTheTasksGlyph() {
         val borrowed =
-            agendaRoutes.filter { it.icon.glyphName() in tasksGlyphs }.map { it.title }
+            agendaRoutes.filter { it.icon.glyphName() in tasksGlyphs }.map { it.titleRes().key }
         assertTrue(
             borrowed.isEmpty(),
             "Agenda start routes drawn with the tasks' glyph: $borrowed",
@@ -118,9 +118,9 @@ class DestinationIconsTest {
     @Test
     fun noDestinationIsDrawnWithTheDoneTick() {
         val drawn =
-            AppMenu.allDestinations.map { it.title to it.icon } +
-                DestinationKind.tabs.map { it.title to it.icon } +
-                agendaRoutes.map { it.title to it.icon }
+            AppMenu.allDestinations.map { it.titleRes().key to it.icon } +
+                DestinationKind.tabs.map { it.titleRes().key to it.icon } +
+                agendaRoutes.map { it.titleRes().key to it.icon }
         val offenders = drawn.filter { (_, icon) -> icon.glyphName() == "Check" }.map { it.first }
         assertTrue(
             offenders.isEmpty(),

@@ -48,11 +48,11 @@ class AppMenuTest {
             )
             assertTrue(
                 entry.id !=
-                    entry.label
+                    entry.labelRes.key
                         .lowercase()
-                        .replace(" ", "")
+                        .replace(".", "_")
                         .replace("-", "_"),
-                "The id of '${entry.destination}' is derived from its label: ${entry.id}",
+                "The id of '${entry.destination}' is derived from its label resource: ${entry.id}",
             )
         }
     }
