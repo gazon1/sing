@@ -87,8 +87,13 @@ interface ReminderScheduler {
     val isSupported: Boolean
 
     suspend fun schedule(reminder: Reminder)
-    suspend fun cancel(id: ReminderId, userId: UserId)
-    suspend fun cancelByTask(taskId: TaskId, userId: UserId)
+    suspend fun cancel(id: ReminderId, userId: UserId): ReminderCancelOutcome
+    suspend fun cancelByTask(taskId: TaskId, userId: UserId): ReminderCancelOutcome
+}
+
+sealed interface ReminderCancelOutcome {
+    data object Cancelled : ReminderCancelOutcome
+    data class Unconfirmed(val reason: String) : ReminderCancelOutcome
 }
 ```
 
@@ -98,8 +103,20 @@ silently no-op), and it throws `ReminderNotArmedException` when a specific suppo
 refused — today, when the reminder's fire time is already past at arm time (a raced arm the
 slot's early pre-write check could not catch). A past-due arm is never a silent success: the
 slot catches the refusal and rolls the row back, deleting a new reminder or restoring and
-re-arming the previous one. `cancel()`/`cancelByTask()` stay no-ops because "not armed" is
-already true.
+re-arming the previous one. `cancel()`/`cancelByTask()` stay no-ops on an unsupported
+platform because "not armed" is already true.
+
+On a supported platform they **report** what they achieved. `ReminderCancelOutcome.Cancelled`
+means the alarm is confirmed gone — it was stopped, or there was nothing to stop (a missing
+unit is an idempotent success). `ReminderCancelOutcome.Unconfirmed(reason)` means the
+platform could not confirm it: the stop was refused and the unit is still active, or the
+systemd user manager did not answer. A cancellation never throws: it runs on cleanup paths
+(deleting a task, dropping a due date), and a cleanup that always fails makes the operation
+it cleans up after impossible. Callers decide what an unconfirmed cancellation means:
+cleanup paths proceed (deleting the reminder row is safe — a stale alarm that fires later
+finds no row and shows nothing), while a re-arm refuses to arm a second timer over a
+possibly-live first one. See
+`docs/decisions/2026-12-15-a-desktop-cancellation-reports-what-it-confirmed.md`.
 
 ## AlarmManagerReminderScheduler
 
@@ -142,12 +159,12 @@ class AlarmReceiver : BroadcastReceiver(), KoinComponent {
 
 `JvmReminderScheduler` is backed by `systemd --user` transient timers:
 
-- `isSupported = userSystemdAvailable() && notifier.isSupported` (real capability probe).
+- `isSupported = userSystemdAvailable() && notifier.isSupported` (real capability probe). The two halves are read separately: `cancel`/`cancelByTask` need only a reachable user manager, so a unit armed while notifications worked stays stoppable after notifications break.
 - `userSystemdAvailable()` requires both `systemd-run --user --version` (binary present) and a successful `systemctl --user show-environment` (reachable user manager). An installed binary without a usable user manager is reported as unsupported.
-- `JvmNotifier.isSupported` probes `notify-send --version` (binary present). It is **not** a guarantee that a notification daemon/D-Bus session can display notifications; delivery errors are detected at fire time.
+- `JvmNotifier.isSupported` probes **both** `notify-send --version` (binary present) **and** the session bus (the bus socket exists on the filesystem — an address whose transport cannot be inspected counts as present, because unverifiable is not absent). It means *a notification can be attempted on this host*, **not** that one will appear: whether a notification daemon answers that bus is not measured, because a bus call would need a dependency this repository does not have and a trial notification would put a visible notification on the user's screen as the price of asking. The attempt is the proof: `post()` raises on a non-zero `notify-send` exit, the caller reports a failed delivery, and the one-shot reminder row is **kept** rather than retired.
 - `schedule()` stops any existing unit with the same name before arming a future reminder. If the reminder time is already past due, it still stops any existing same-name unit (so a past-due reschedule cannot leave the old timer armed), creates no new timer, and then **throws `ReminderNotArmedException`** rather than returning normally. The slot catches this and rolls back: a new reminder's row is deleted and its alarm cancelled; an edit restores the previous row and re-arms its timer. There is no immediate or past notification fallback.
 - Future scheduling runs `systemd-run --user --unit=... --on-calendar=@<epoch-seconds> ... <launcher> fire-reminder <reminderId> <userId>`.
-- `cancel()`/`cancelByTask()` stop named units only (no host-wide enumeration).
+- `cancel()`/`cancelByTask()` stop named units only (no host-wide enumeration). Both stops must succeed for a confirmed cancellation; a failed stop is followed by an `is-active` probe, because a missing unit (systemd exit 5) and an unreachable manager (exit 1) look identical to the stop itself. `is-active` answering inactive (3) or "no such unit" (4) is a confirmed cancellation; active (0) or no answer at all is `Unconfirmed`.
 - `JvmReminderFireCommand.parse()` parses the fire command from argv; `JvmReminderFireRunner`
   resolves the active profile before firing so profile-scoped repository reads see the row.
 - `JvmReminderRearm.run()` re-arms future reminders on desktop app launch.
@@ -162,6 +179,7 @@ Limitations (current, by implementation):
 - If a one-shot Desktop reminder fires but `notify-send` fails, `ReminderDelivery` does not delete the row (so it is not silently lost), but there is no automatic retry path for that missed fire on Desktop; the row may remain until user action or a future product decision adds explicit retry semantics.
 - Reschedule is not atomic: the old unit is stopped before the replacement is created. If the replacement arm fails (including a raced past-due refusal), the scheduler throws and the slot compensates under its mutation mutex: for a new reminder it deletes the row and cancels the alarm; for an edit it restores the previous row and re-arms the previous reminder's timer. The stopped old unit is re-created by that re-arm; the stop-to-re-arm window remains non-atomic.
 - Subprocess cleanup is bounded, not a guarantee of termination. A timed-out or interrupted `systemctl`/`systemd-run`/`notify-send` child is sent SIGTERM, given a bounded grace wait, then SIGKILL and a second bounded reap wait. If even the post-SIGKILL wait does not confirm the child exited, the runner logs that the reap could not be confirmed (including the argv) and still returns the existing `-1` timeout/interrupt code; it does not wait indefinitely or claim the process is gone.
+- A **repeated** interrupt during the cleanup does not cut the escalation short: an interrupted grace wait is recorded as "not confirmed", the SIGKILL step still runs, and the thread's interrupt flag is restored only after the last wait — restoring it earlier would make the next bounded wait throw at once. The interrupt stays the primary cause; the cleanup's own trouble is logged as an extra, never as a replacement for it.
 
 Supported desktop target is Linux with a systemd user session and `notify-send`/notification daemon.
 
