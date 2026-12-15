@@ -11,6 +11,7 @@ import com.singularity.todo.feature.calendarSync.domain.model.GoogleEvent
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventId
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventStatus
 import com.singularity.todo.feature.reminders.Reminder
+import com.singularity.todo.feature.reminders.ReminderCancelOutcome
 import com.singularity.todo.feature.reminders.ReminderId
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -64,7 +65,7 @@ class GoogleTaskApplierTest {
         taskRepo.tasks.value.values
             .toList()
 
-    private fun applier() =
+    private fun applier(scheduler: FakeReminderScheduler = this.scheduler) =
         GoogleTaskApplier(
             taskRepository = taskRepo,
             reminderRepository = reminders,
@@ -563,6 +564,143 @@ class GoogleTaskApplierTest {
 
             assertEquals(1, result.updated)
             assertEquals(0, result.remindersMoved)
+        }
+
+    /**
+     * MAJOR: a move whose cancellation could not be confirmed changes nothing.
+     *
+     * The old alarm may still be armed. A row that said the new time would make that
+     * alarm deliver the reminder at the *old* moment — before the time the user chose —
+     * and a replacement could not be armed over it either. So the row keeps the time it
+     * had, and the alarm that may still be armed still matches it.
+     */
+    @Test
+    fun `an unconfirmed cancellation leaves the reminder where it was`() =
+        runTest {
+            val unconfirmed =
+                FakeReminderScheduler(
+                    cancelOutcome =
+                        ReminderCancelOutcome.Unconfirmed("the systemd user manager did not answer"),
+                )
+            val task = task(dueDate = LocalDate(2026, 3, 4), dueTime = LocalTime(12, 0))
+            taskRepo.seed(task)
+            val original = noon.toEpochMilliseconds() - 600_000
+            val reminder = reminderFor("task-1", fireAt = original)
+            reminders.seed(reminder)
+            // The reminder was armed before the move: that is the alarm the unconfirmed
+            // cancellation is about.
+            unconfirmed.schedule(reminder)
+
+            val result =
+                applier(unconfirmed).applyRemoteChange(
+                    TaskId("task-1"),
+                    mergeOf(
+                        startsAt =
+                            FieldOutcome.ApplyToTask(
+                                EventBoundary.Moment(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
+                            ),
+                    ),
+                    event(startsAt = LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
+                )
+
+            assertEquals(0, result.remindersMoved, "a reminder that did not move is not counted as moved")
+            assertEquals(
+                original,
+                assertNotNull(reminders.get(ReminderId("rem-1"))).fireAt,
+                "the row must keep the time the alarm it may still carry fires at",
+            )
+            assertEquals(
+                original,
+                assertNotNull(unconfirmed.armedFor(ReminderId("rem-1"), userId)).fireAt,
+                "the alarm that could not be confirmed stopped is still the one for the old time",
+            )
+        }
+
+    /**
+     * MAJOR: a replacement alarm the platform refused leaves the reminder where it was.
+     *
+     * The row is written only after the alarm exists, so a refused arm cannot leave a
+     * row that says a time nothing will fire. The previous alarm is put back, so the
+     * reminder the user set up survives the move instead of being silently lost.
+     */
+    @Test
+    fun `a refused replacement alarm leaves the reminder where it was`() =
+        runTest {
+            val refusing = FakeReminderScheduler(refuseFirstReplacementArm = true)
+            val task = task(dueDate = LocalDate(2026, 3, 4), dueTime = LocalTime(12, 0))
+            taskRepo.seed(task)
+            val original = noon.toEpochMilliseconds() - 600_000
+            val reminder = reminderFor("task-1", fireAt = original)
+            reminders.seed(reminder)
+            // The first arming succeeds; the replacement is the one that is refused.
+            refusing.schedule(reminder)
+
+            val result =
+                applier(refusing).applyRemoteChange(
+                    TaskId("task-1"),
+                    mergeOf(
+                        startsAt =
+                            FieldOutcome.ApplyToTask(
+                                EventBoundary.Moment(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
+                            ),
+                    ),
+                    event(startsAt = LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
+                )
+
+            assertEquals(0, result.remindersMoved)
+            assertEquals(
+                original,
+                assertNotNull(reminders.get(ReminderId("rem-1"))).fireAt,
+                "a refused arm must not leave the new time in the row",
+            )
+            assertEquals(
+                original,
+                assertNotNull(refusing.armedFor(ReminderId("rem-1"), userId)).fireAt,
+                "the previous alarm is the one that belongs to the row that stayed",
+            )
+        }
+
+    /**
+     * MAJOR: a row the database refused leaves the reminder where it was.
+     *
+     * The alarm was armed for the new time and the row could not be written, so the two
+     * would disagree: the alarm would fire at a moment the row does not name. The new
+     * alarm is dropped and the previous one restored.
+     */
+    @Test
+    fun `a refused row write leaves the reminder where it was`() =
+        runTest {
+            val task = task(dueDate = LocalDate(2026, 3, 4), dueTime = LocalTime(12, 0))
+            taskRepo.seed(task)
+            val original = noon.toEpochMilliseconds() - 600_000
+            val reminder = reminderFor("task-1", fireAt = original)
+            reminders.seed(reminder)
+            scheduler.schedule(reminder)
+            reminders.upsertOverride = Result.failure(IllegalStateException("write rejected"))
+
+            val result =
+                applier().applyRemoteChange(
+                    TaskId("task-1"),
+                    mergeOf(
+                        startsAt =
+                            FieldOutcome.ApplyToTask(
+                                EventBoundary.Moment(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
+                            ),
+                    ),
+                    event(startsAt = LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
+                )
+
+            assertEquals(0, result.remindersMoved)
+            assertEquals(
+                original,
+                assertNotNull(reminders.get(ReminderId("rem-1"))).fireAt,
+                "a write the database refused must not leave the new time in the row",
+            )
+            assertEquals(
+                original,
+                assertNotNull(scheduler.armedFor(ReminderId("rem-1"), userId)).fireAt,
+                "the alarm that belongs to the row that stayed is the previous one",
+            )
         }
 
     @Test

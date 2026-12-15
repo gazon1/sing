@@ -20,6 +20,7 @@ import com.singularity.todo.feature.calendarSync.domain.model.GoogleEvent
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventId
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventStatus
 import com.singularity.todo.feature.calendarSync.domain.model.isAllDay
+import com.singularity.todo.feature.reminders.Reminder
 import com.singularity.todo.feature.reminders.ReminderCancelOutcome
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
@@ -457,10 +458,40 @@ class GoogleTaskApplier(
      * pattern the app recomputes, not a single point in time, and rewriting it from a new
      * due date would corrupt the series rather than move it.
      *
-     * A reminder that lands in the past is still written. The alternative — dropping it —
-     * would delete something the user asked for on the strength of a scheduling detail they
-     * never saw, and the notification layer already has a defined behaviour for a
-     * past-due reminder.
+     * ## What a move is allowed to leave behind
+     *
+     * A move is not one write, it is three acts on two halves of one reminder: the row in
+     * the database and the alarm in the OS. The two have to agree. A row that says a time
+     * no alarm will fire is a reminder that never arrives; a live alarm over a row that
+     * says something else delivers the reminder at the wrong moment — earlier than the
+     * user asked for, because the delivery reads the row by id and never checks its
+     * `fireAt` against the alarm that fired.
+     *
+     * So the move is done in the only order that cannot leave the two apart:
+     *
+     * 1. **Cancel the old alarm, and require the confirmation.** While the old alarm may
+     *    still be armed, a replacement for the same reminder cannot be armed safely, and
+     *    the row must keep the old time — the old alarm may still fire, and it fires at
+     *    the old time.
+     * 2. **Arm the replacement.** If the arm is refused — a past-due time, a manager that
+     *    would not arm it — nothing is written: the row keeps the old time and the
+     *    previous alarm is put back, so the reminder still exists as the user left it.
+     * 3. **Write the new time.** The row is written last, once the alarm exists, so the
+     *    database never holds a time that no alarm will fire. If the write fails, the new
+     *    alarm is dropped and the previous one restored.
+     *
+     * A reminder that only got its row rewritten is **not** moved: the notification would
+     * still fire at the old time, and counting it would tell the sync engine that the
+     * reminders follow the task when they do not.
+     *
+     * ## A move that lands in the past
+     *
+     * Both schedulers refuse to arm a past-due alarm — a moment that has passed cannot
+     * produce a notification. So a move that lands in the past is not a move: the arm is
+     * refused, the row keeps the time it had, and the previous alarm is put back. The
+     * reminder the user set up therefore survives the move instead of being rewritten to
+     * a time that can never fire, and what happens to a reminder whose moment has passed
+     * is the next re-arm's decision, not this method's.
      */
     private suspend fun moveReminders(
         before: Task,
@@ -487,44 +518,108 @@ class GoogleTaskApplier(
             .first()
             .filter { it.recurringPattern == null }
             .forEach { reminder ->
-                val shifted = reminder.copy(fireAt = reminder.fireAt + deltaMs)
-                val result = runCatchingResult { reminderRepository.upsert(shifted) }
-                if (result.isSuccess) {
-                    // The row write above is not the reschedule. The alarm is armed once, at
-                    // creation, and nothing observes the table; without this the notification
-                    // fires at the *old* time and the new time is never armed at all.
-                    // Cancel first because Android's alarm is keyed by reminder id, and
-                    // re-scheduling without cancelling leaves the old one in place.
-                    val rescheduled =
-                        runCatchingResult {
-                            val cancelOutcome = reminderScheduler.cancel(shifted.id, userId)
-                            if (cancelOutcome is ReminderCancelOutcome.Unconfirmed) {
-                                // The old alarm may still be armed, and a replacement for the
-                                // same unit name cannot be created while it is. Arming anyway
-                                // would either fail or leave two alarms for one reminder.
-                                error(
-                                    "the previous alarm could not be confirmed stopped: " +
-                                        cancelOutcome.reason,
-                                )
-                            }
-                            reminderScheduler.schedule(shifted)
-                        }
-                    if (rescheduled.isFailure) {
-                        // Counted, not thrown: a failed alarm leaves the notification late,
-                        // which is recoverable, whereas throwing here would abandon the rest
-                        // of the import and the task edits already applied.
-                        logger.w(rescheduled.exceptionOrNull()) {
-                            "Moved reminder ${shifted.id.value} in the database but could not re-arm its alarm"
-                        }
-                    }
-                    moved++
-                } else {
-                    logger.w(result.exceptionOrNull()) {
-                        "Could not move reminder ${reminder.id.value} with task $taskId"
-                    }
-                }
+                if (moveReminder(reminder, deltaMs)) moved++
             }
         return moved
+    }
+
+    /**
+     * Moves one reminder, and reports whether it moved.
+     *
+     * The order and the compensation are described on [moveReminders]; this is that
+     * description as code. Every failure ends with the reminder in a state the user can
+     * still understand: the row keeps the time it had, and the alarm that belongs to it
+     * is either the one that was already there or the one that is put back.
+     */
+    private suspend fun moveReminder(
+        reminder: Reminder,
+        deltaMs: Long,
+    ): Boolean {
+        val shifted = reminder.copy(fireAt = reminder.fireAt + deltaMs)
+
+        // 1. The old alarm has to be gone before a replacement can be armed, and its
+        //    disappearance has to be confirmed. An unconfirmed cancellation means the old
+        //    alarm may still be live: arming a replacement over it would leave two alarms
+        //    for one reminder, and writing the new time would make the old alarm deliver
+        //    the reminder before the time the user chose.
+        val cancelled = runCatchingResult { reminderScheduler.cancel(reminder.id, userId) }
+        val outcome = cancelled.getOrNull()
+        if (outcome !is ReminderCancelOutcome.Cancelled) {
+            // Two ways to get here: the cancellation itself failed, or it answered that
+            // it could not confirm the alarm is gone. Both mean the same thing for the
+            // move — the old alarm may still be live — and both say why in the log.
+            val detail =
+                (outcome as? ReminderCancelOutcome.Unconfirmed)?.reason
+                    ?: cancelled.exceptionOrNull()?.message
+                    ?: "the cancellation failed"
+            logger.w(cancelled.exceptionOrNull()) {
+                "The previous alarm of reminder ${reminder.id.value} could not be confirmed " +
+                    "stopped ($detail); its time was left where it was"
+            }
+            return false
+        }
+
+        // 2. The replacement alarm, before the row. A row that says a time no alarm will
+        //    fire is a reminder that never arrives, and the write is the cheap, reversible
+        //    half — the arm is not.
+        val armed = runCatchingResult { reminderScheduler.schedule(shifted) }
+        if (armed.isFailure) {
+            // The old alarm is gone and the new one was refused — a past-due time, or a
+            // manager that would not arm it. The row still says the old time, so the old
+            // alarm is the one that belongs to it: put it back.
+            restorePreviousAlarm(reminder)
+            logger.w(armed.exceptionOrNull()) {
+                "Could not arm the new alarm of reminder ${reminder.id.value}; " +
+                    "its time was left where it was"
+            }
+            return false
+        }
+
+        // 3. The row, last. `upsert` returns a `Result` of its own, so a successful call
+        //    can still be a business failure — a constraint, a write the database
+        //    refused. That is not an exception, so both outcomes are inspected separately:
+        //    a row that was not written is a row that still says the old time.
+        val persisted = runCatchingResult { reminderRepository.upsert(shifted) }
+        val saved = persisted.getOrNull()?.isSuccess == true
+        if (!saved) {
+            // The alarm is armed but the row was not written. Drop the new alarm and put
+            // the previous one back: the row never held the new time, so the previous
+            // alarm is the one that belongs to it.
+            val dropped = runCatchingResult { reminderScheduler.cancel(shifted.id, userId) }
+            if (dropped.getOrNull() !is ReminderCancelOutcome.Cancelled) {
+                // The new alarm may still be armed over a row that kept its old time.
+                // The move cannot undo that — the platform did not confirm the stop — so
+                // it is said out loud rather than left to be discovered at fire time.
+                logger.w(dropped.exceptionOrNull()) {
+                    "The new alarm of reminder ${reminder.id.value} could not be confirmed " +
+                        "stopped; it may fire over the row that kept its old time"
+                }
+            }
+            restorePreviousAlarm(reminder)
+            logger.w(persisted.exceptionOrNull() ?: persisted.getOrNull()?.exceptionOrNull()) {
+                "Could not move reminder ${reminder.id.value} with task ${reminder.taskId.value}"
+            }
+            return false
+        }
+        return true
+    }
+
+    /**
+     * Puts the previous alarm back after a move that did not happen.
+     *
+     * Best effort, and deliberately not fatal: the previous moment may be in the past by
+     * now — the task moved earlier — and both schedulers refuse a past-due arm. The
+     * failure is logged rather than raised, because a row whose alarm is missing is
+     * recoverable by the next re-arm, while an exception here would abandon the rest of
+     * the import and the task edits already applied.
+     */
+    private suspend fun restorePreviousAlarm(reminder: Reminder) {
+        runCatchingResult { reminderScheduler.schedule(reminder) }
+            .onFailure { error ->
+                logger.w(error) {
+                    "Could not restore the previous alarm of reminder ${reminder.id.value}"
+                }
+            }
     }
 
     private fun Task.withEdits(edits: GoogleEventTaskMapper.TaskEdits): Task =
