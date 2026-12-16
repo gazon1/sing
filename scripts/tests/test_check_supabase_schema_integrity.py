@@ -102,6 +102,84 @@ class PolicyTargetTest(unittest.TestCase):
         self.assertEqual([], gate.check(ONE_FUNCTION, "m.sql"))
 
 
+class GrantSignatureTest(unittest.TestCase):
+    """A grant is resolved by signature, so a grant on a signature nobody creates fails.
+
+    The failure it caused: `2026-10-07-sync_schema.sql` granted EXECUTE on
+    `sync_events_since(bigint, integer)` while the file creates the function with a third
+    defaulted argument. The statement failed at replay, and under `ON_ERROR_STOP` it
+    aborted the rest of the file — including the `sync_field_allowlist` seed, without
+    which the server refuses every write. Nothing in the file said so, and the gate that
+    reads the file did not look.
+    """
+
+    ONE_FUNCTION_WITH_A_GRANT = """
+-- Fingerprint
+--
+--   0123456789abcdef0123456789abcdef  sync_events_since(p_since_lsn bigint, p_limit integer, p_profile text)
+--
+create or replace function public.sync_events_since(p_since_lsn bigint, p_limit integer, p_profile text default '')
+returns jsonb language sql as $$ select '[]'::jsonb $$;
+
+grant execute on function public.sync_events_since(bigint, integer, text) to authenticated;
+"""
+
+    def test_a_grant_on_the_created_signature_is_accepted(self):
+        self.assertEqual([], gate.check(self.ONE_FUNCTION_WITH_A_GRANT, "m.sql"))
+
+    def test_a_grant_on_a_signature_the_file_does_not_create_is_reported(self):
+        broken = self.ONE_FUNCTION_WITH_A_GRANT.replace(
+            "grant execute on function public.sync_events_since(bigint, integer, text)",
+            "grant execute on function public.sync_events_since(bigint, integer)",
+        )
+        errors = gate.check(broken, "m.sql")
+        self.assertTrue(any("sync_events_since(bigint, integer)" in e for e in errors), errors)
+
+    def test_a_grant_on_a_function_nobody_creates_is_reported(self):
+        # The other half: the function is not in the file at all. The statement cannot
+        # resolve, and a grant that cannot resolve is not a permission — it is a claim.
+        broken = self.ONE_FUNCTION_WITH_A_GRANT + (
+            "\ngrant execute on function public.sync_ghost(text) to authenticated;\n"
+        )
+        errors = gate.check(broken, "m.sql")
+        self.assertTrue(any("sync_ghost" in e for e in errors), errors)
+
+    def test_a_granted_function_may_be_created_in_another_file(self):
+        # The migrations are a sequence, so a grant may name a function another file
+        # creates. The corpus is what the directory holds; a grant resolved against it is
+        # fine, and a gate that reported it would train everyone to ignore the gate.
+        corpus = {"sync_ghost": {("text",)}}
+        granted = "\ngrant execute on function public.sync_ghost(text) to authenticated;\n"
+        errors = gate.check(ONE_FUNCTION + granted, "m.sql", corpus)
+        self.assertEqual([], errors)
+
+    def test_a_default_argument_does_not_change_the_signature(self):
+        # The parameter is named, typed and defaulted. The grant names the type only, and
+        # the two have to be read as the same signature — a rule that dropped the default
+        # would report a grant that resolves.
+        granted = """
+-- Fingerprint
+--
+--   0123456789abcdef0123456789abcdef  sync_paged(p_since_lsn bigint, p_profile text)
+--
+create or replace function public.sync_paged(p_since_lsn bigint, p_profile text default '')
+returns jsonb language sql as $$ select '[]'::jsonb $$;
+
+grant execute on function public.sync_paged(bigint, text) to authenticated;
+"""
+        errors = gate.check(granted, "m.sql")
+        self.assertEqual([], errors)
+
+    def test_a_grant_quoted_in_a_comment_is_not_a_grant(self):
+        # A comment that quotes a grant would make the grant look real, and a rule that
+        # read it would report a file that is fine.
+        commented = ONE_FUNCTION + (
+            "\n-- grant execute on function public.sync_ghost(text) to authenticated;\n"
+        )
+        errors = gate.check(commented, "m.sql")
+        self.assertFalse(any("sync_ghost" in e for e in errors), errors)
+
+
 class EmptySubjectTest(unittest.TestCase):
     """The risk is not a bad file, it is a gate with nothing to look at."""
 

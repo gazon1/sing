@@ -926,12 +926,17 @@ revoke all on function public.sync_apply_ops(text, text, text, jsonb, jsonb) fro
 revoke all on function public.sync_insert_row(text, text, text, jsonb, jsonb) from public, anon, authenticated;
 
 grant execute on function public.sync_batch_apply(jsonb)      to authenticated;
-grant execute on function public.sync_events_since(bigint, integer) to authenticated;
+-- The signature is the one the file creates: the feed takes a third, defaulted
+-- argument (the profile filter), so a grant that names two arguments names a function
+-- that does not exist. The statement then fails, and under ON_ERROR_STOP it takes the
+-- rest of the file with it — including the field allowlist below, without which the
+-- server refuses every write.
+grant execute on function public.sync_events_since(bigint, integer, text) to authenticated;
 grant execute on function public.sync_health()                 to authenticated;
 grant execute on function public.sync_transfer_ownership(uuid) to authenticated;
 
 grant execute on function public.sync_batch_apply(jsonb)      to service_role;
-grant execute on function public.sync_events_since(bigint, integer) to service_role;
+grant execute on function public.sync_events_since(bigint, integer, text) to service_role;
 grant execute on function public.sync_health()                 to service_role;
 grant execute on function public.sync_transfer_ownership(uuid) to service_role;
 grant execute on function public.sync_apply_ops(text, text, text, jsonb, jsonb) to service_role;

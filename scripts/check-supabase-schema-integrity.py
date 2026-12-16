@@ -21,6 +21,10 @@ the part a reader trusts.
 3. **Every table a policy names is created in the file.** RLS is the part of a snapshot that
    looks authoritative and is the part that decides whether one account can read another's
    tasks; a policy pointing at a table the file does not define is a policy nobody reviewed.
+4. **Every grant on a function names a signature the migrations create.** Postgres resolves
+   a grant by signature, so a grant that names a signature nobody creates fails at replay —
+   and under `ON_ERROR_STOP` it aborts the rest of the file, which is how the
+   `sync_field_allowlist` seed once went missing from a from-scratch deploy (2026-12-16).
 
 ## What it deliberately does not check
 
@@ -75,8 +79,150 @@ CREATE_POLICY_ON = re.compile(
     r"^\s*create\s+policy\s+\w+\s+on\s+(\w+)", re.M | re.I
 )
 
+#: `create or replace function public.sync_health(` — the head of a definition. The
+#: argument list that follows it is read with a paren matcher, not a regex, because the
+#: list may span lines and may carry a default value.
+FUNCTION_HEAD = re.compile(
+    r"create\s+(?:or\s+replace\s+)?function\s+(?:public\.)?(\w+)\s*\(", re.I
+)
 
-def check(text: str, name: str) -> list[str]:
+#: `grant execute on function public.f(bigint, integer)` and the `revoke` form.
+GRANT_ON_FUNCTION = re.compile(
+    r"\b(?:grant|revoke)\b[^;]*?\bon\s+function\s+(?:public\.)?(\w+)\s*\(([^)]*)\)",
+    re.I,
+)
+
+#: Postgres type aliases that name the same type as their canonical spelling.
+TYPE_ALIASES = {
+    "int": "integer",
+    "int4": "integer",
+    "int8": "bigint",
+    "bool": "boolean",
+}
+
+
+def strip_comments(text: str) -> str:
+    """The text with its `--` and `/* */` comments removed.
+
+    A comment that quotes a grant would make the grant look real, and a comment that
+    quotes a definition would make the definition look absent. Neither is what the file
+    does when it is replayed, so the comments go before anything is read out of it.
+    """
+    out: list[str] = []
+    index = 0
+    in_string = False
+    while index < len(text):
+        char = text[index]
+        if char == "'":
+            in_string = not in_string
+        elif not in_string:
+            if text.startswith("--", index):
+                end = text.find("\n", index)
+                index = len(text) if end == -1 else end
+                continue
+            if text.startswith("/*", index):
+                end = text.find("*/", index + 2)
+                index = len(text) if end == -1 else end + 2
+                continue
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
+def argument_list(text: str, open_index: int) -> str:
+    """The text between the parentheses that open at `open_index`, and where they close."""
+    depth = 0
+    in_string = False
+    for index in range(open_index, len(text)):
+        char = text[index]
+        if char == "'":
+            in_string = not in_string
+            continue
+        if in_string:
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return text[open_index + 1 : index]
+    return text[open_index + 1 :]
+
+
+def split_arguments(arguments: str) -> list[str]:
+    """The argument list split on its top-level commas."""
+    parts: list[str] = []
+    current: list[str] = []
+    depth = 0
+    in_string = False
+    for char in arguments:
+        if char == "'":
+            in_string = not in_string
+        elif not in_string:
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+            elif char == "," and depth == 0:
+                parts.append("".join(current))
+                current = []
+                continue
+        current.append(char)
+    parts.append("".join(current))
+    return [part.strip() for part in parts if part.strip()]
+
+
+def normalize_type(type_text: str) -> str:
+    """One canonical spelling of a type, so `int` and `integer` are the same type."""
+    normalized = " ".join(type_text.lower().split())
+    return TYPE_ALIASES.get(normalized, normalized)
+
+
+def argument_types(argument: str) -> tuple[str, ...]:
+    """The type of one argument, without its name, its mode and its default."""
+    lowered = argument.lower()
+    default_at = lowered.find(" default ")
+    if default_at != -1:
+        argument = argument[:default_at]
+    tokens = argument.split()
+    if tokens and tokens[0].lower() in {"in", "out", "inout", "variadic"}:
+        tokens = tokens[1:]
+    # A named parameter reads `name type`; an unnamed one is the type alone.
+    types = tokens[1:] if len(tokens) >= 2 else tokens
+    if not types:
+        return ()
+    return (normalize_type(" ".join(types)),)
+
+
+def function_signatures(text: str) -> dict[str, set[tuple[str, ...]]]:
+    """Every function the file creates, with the signature it creates it under."""
+    signatures: dict[str, set[tuple[str, ...]]] = {}
+    body = strip_comments(text)
+    for match in FUNCTION_HEAD.finditer(body):
+        name = match.group(1)
+        arguments = argument_list(body, match.end() - 1)
+        types: list[str] = []
+        for argument in split_arguments(arguments):
+            types.extend(argument_types(argument))
+        signatures.setdefault(name, set()).add(tuple(types))
+    return signatures
+
+
+def function_grants(text: str) -> list[tuple[str, tuple[str, ...]]]:
+    """Every grant or revoke on a function, with the signature it names."""
+    grants: list[tuple[str, tuple[str, ...]]] = []
+    body = strip_comments(text)
+    for name, arguments in GRANT_ON_FUNCTION.findall(body):
+        types = tuple(normalize_type(part) for part in split_arguments(arguments))
+        grants.append((name, types))
+    return grants
+
+
+def check(
+    text: str,
+    name: str,
+    corpus: dict[str, set[tuple[str, ...]]] | None = None,
+) -> list[str]:
     errors: list[str] = []
 
     functions = CREATE_FUNCTION.findall(text)
@@ -121,6 +267,33 @@ def check(text: str, name: str) -> list[str]:
             f"global, so the second creation silently replaces the first."
         )
 
+    # A grant is resolved by signature, so a grant that names a signature nobody creates
+    # is a statement that fails when the file is replayed. It fails quietly in a loop
+    # that ignores errors and loudly under ON_ERROR_STOP, where it takes the rest of the
+    # file with it — the `sync_field_allowlist` seed was lost that way once.
+    signatures = function_signatures(text)
+    for function, types in function_grants(text):
+        own = signatures.get(function)
+        known = own if own is not None else (corpus or {}).get(function)
+        if known is None:
+            errors.append(
+                f"{name}: the grant on '{function}' names a function that no migration "
+                f"file creates. Postgres resolves a grant by signature, so this statement "
+                f"fails at replay and takes the rest of the file with it under "
+                f"ON_ERROR_STOP."
+            )
+            continue
+        if types in known:
+            continue
+        subject = "this file" if own is not None else "the migrations"
+        created = "; ".join(", ".join(signature) for signature in sorted(known))
+        errors.append(
+            f"{name}: the grant on '{function}({', '.join(types)})' names a signature "
+            f"{subject} does not create — it creates '{function}({created})'. The "
+            f"statement fails at replay, and under ON_ERROR_STOP it aborts the rest of "
+            f"the file."
+        )
+
     return errors
 
 
@@ -135,19 +308,27 @@ def main_for(directories: list[str]) -> int:
     errors: list[str] = []
     scanned = 0
 
+    corpus: dict[str, set[tuple[str, ...]]] = {}
+    files: list[tuple[str, str]] = []
     for raw in directories:
         directory = pathlib.Path(raw)
-        files = sorted(directory.glob("*.sql")) if directory.is_dir() else []
-        if not files:
+        found = sorted(directory.glob("*.sql")) if directory.is_dir() else []
+        if not found:
             click.echo(
                 f"no .sql files under {directory} — the path this gate reads has moved, and a "
                 f"gate that scans nothing reports success",
                 err=True,
             )
             return IO_ERROR
-        scanned += len(files)
-        for path in files:
-            errors += check(path.read_text(encoding="utf-8"), path.name)
+        scanned += len(found)
+        for path in found:
+            text = path.read_text(encoding="utf-8")
+            files.append((path.name, text))
+            for function, signature in function_signatures(text).items():
+                corpus.setdefault(function, set()).update(signature)
+
+    for name, text in files:
+        errors += check(text, name, corpus)
 
     if errors:
         for error in errors:
