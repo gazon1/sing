@@ -12,6 +12,7 @@ import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * A child process with both directions open.
@@ -197,6 +198,66 @@ object Subprocess {
                     .start()
             awaitExitCode(process, timeoutMillis, argv)
         }.getOrDefault(-1)
+
+    /**
+     * What a command said, and how it ended.
+     *
+     * Both halves are needed by a caller that reads a command's answer: the output is
+     * the answer, and the exit code says whether the answer may be believed.
+     */
+    data class CapturedCommand(
+        /** The child's exit code, or `-1` when it could not be started or the wait was interrupted. */
+        val exitCode: Int,
+        /** What the child wrote to stdout; empty when there was none to read. */
+        val stdout: String,
+    )
+
+    /**
+     * Run [argv] and return its exit code together with what it wrote to stdout.
+     *
+     * The narrow sibling of [runQuietly] and [runCapturing]: a caller that must read
+     * what a command said *and* know whether it succeeded cannot use either of them —
+     * one throws the output away, the other throws the exit code away. Reading a unit's
+     * properties back from systemd is such a caller: the properties say which moment a
+     * timer is armed for, and the exit code says whether the manager answered at all.
+     *
+     * Standard error is discarded, exactly as in [runQuietly]: nothing here treats a
+     * command's diagnostics as data.
+     *
+     * The wait is bounded by [timeoutMillis], and a child that does not finish in time
+     * is destroyed and reaped the way [runQuietly] does — the result then carries the
+     * timeout exit code, so a caller cannot mistake a hung child for an answer.
+     *
+     * The output is read on its own thread: a child that writes more than a pipe buffer
+     * holds blocks until somebody reads it, and the reader has to exist *while* the
+     * child runs, not after it.
+     */
+    fun captureOutput(
+        argv: List<String>,
+        timeoutMillis: Long,
+    ): CapturedCommand =
+        runCatching {
+            val process =
+                ProcessBuilder(argv)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start()
+            val output = AtomicReference("")
+            val reader =
+                Thread {
+                    val text =
+                        runCatching { process.inputStream.bufferedReader().readText() }
+                            .getOrDefault("")
+                    output.set(text.take(MAX_CAPTURED_OUTPUT_CHARS))
+                }
+            reader.isDaemon = true
+            reader.start()
+            val exitCode = awaitExitCode(process, timeoutMillis, argv)
+            // The child is gone — or was destroyed on timeout — so its pipe is closed and
+            // the reader ends. The join is bounded anyway: a reader that somehow outlives
+            // it must not hold the caller hostage.
+            reader.join(OUTPUT_JOIN_MILLIS)
+            CapturedCommand(exitCode, if (reader.isAlive) "" else output.get())
+        }.getOrElse { CapturedCommand(-1, "") }
 
     /**
      * Waits for [process], destroying and reaping it on timeout or interrupt.
@@ -470,6 +531,12 @@ private val subprocessLog =
 
 /** Exit code reported when a bounded subprocess times out; non-zero like any failure. */
 private const val TIMED_OUT_EXIT_CODE = -1
+
+/** How long a captured-output reader may outlive the child it reads from. */
+private const val OUTPUT_JOIN_MILLIS = 1_000L
+
+/** The most a captured command may say; a host command that writes more is truncated. */
+private const val MAX_CAPTURED_OUTPUT_CHARS = 1_048_576
 
 /** How long to wait for SIGTERM to reap a timed-out child before SIGKILL. */
 private const val DESTROY_GRACE_MILLIS = 1_000L

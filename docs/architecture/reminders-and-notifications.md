@@ -357,6 +357,16 @@ class AlarmReceiver : BroadcastReceiver(), KoinComponent {
   moved while the pass ran is armed for its current moment rather than for the one in the
   snapshot (arming the snapshot would replace the timer of the moved reminder and leave
   the row and the timer describing different moments).
+- The re-arm **asks the alarm store what is armed before it arms anything**. An alarm that
+  is already armed for this reminder and this moment is left exactly as it is: nothing is
+  stopped and nothing is created. The unit name cannot answer that question — it is reused
+  when a reminder is re-timed, because the id is the same — so the unit's own command line
+  is read instead: the service the timer triggers runs `fire-reminder <reminderId> <userId>
+  <fireAt>`, and those arguments say whose reminder the unit is and which moment it was
+  armed for. A unit armed for another moment (or another reminder) is replaced, a unit
+  that is not there is created, and a user manager that does not answer leaves the unit
+  alone and fails the arm: an unknown state is not an absent unit. See
+  `docs/decisions/2026-12-16-the-desktop-re-arm-keeps-the-timer-that-is-already-armed.md`.
 
 Limitations (current, by implementation):
 
@@ -367,6 +377,12 @@ Limitations (current, by implementation):
 - Starting the app again does not replay missed notifications; it only re-arms future ones.
 - If a one-shot Desktop reminder fires but `notify-send` fails, `ReminderDelivery` does not delete the row (so it is not silently lost), but there is no automatic retry path for that missed fire on Desktop; the row may remain until user action or a future product decision adds explicit retry semantics.
 - Reschedule is not atomic: the old unit is stopped before the replacement is created. If the replacement arm fails (including a raced past-due refusal), the scheduler throws and the slot compensates under the shared reminder lock: for a new reminder it deletes the row and cancels the alarm; for an edit it restores the previous row and re-arms the previous reminder's timer. The stopped old unit is re-created by that re-arm; the stop-to-re-arm window remains non-atomic.
+- The re-arm does not replace a timer that is already armed for the row's moment, so a
+  transient systemd failure cannot take a working timer away. A timer armed for **another**
+  moment is still replaced without atomicity: it cannot deliver anything (the delivery drops
+  a fire whose moment the row no longer names), so the loss is not a lost notification, but
+  the replacement is still created after the old unit was stopped, and the re-arm has no
+  compensation for it.
 - Subprocess cleanup is bounded, not a guarantee of termination. A timed-out or interrupted `systemctl`/`systemd-run`/`notify-send` child is sent SIGTERM, given a bounded grace wait, then SIGKILL and a second bounded reap wait. If even the post-SIGKILL wait does not confirm the child exited, the runner logs that the reap could not be confirmed (including the argv) and still returns the existing `-1` timeout/interrupt code; it does not wait indefinitely or claim the process is gone.
 - A **repeated** interrupt during the cleanup does not cut the escalation short: an interrupted grace wait is recorded as "not confirmed", the SIGKILL step still runs, and the thread's interrupt flag is restored only after the last wait — restoring it earlier would make the next bounded wait throw at once. The interrupt stays the primary cause; the cleanup's own trouble is logged as an extra, never as a replacement for it.
 

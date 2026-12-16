@@ -81,6 +81,7 @@ import com.singularity.todo.feature.pomodoro.PomodoroTaskListProvider
 import com.singularity.todo.feature.pomodoro.PomodoroTimer
 import com.singularity.todo.feature.reminders.CrossProcessReminderLock
 import com.singularity.todo.feature.reminders.JvmCrossProcessReminderLock
+import com.singularity.todo.feature.reminders.JvmReminderArming
 import com.singularity.todo.feature.reminders.JvmReminderScheduler
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import kotlinx.coroutines.CoroutineDispatcher
@@ -368,7 +369,13 @@ fun jvmPlatformModule(applicationRoot: File): Module =
         // needed by `cancelByTask` to enumerate the task's reminders; there is no
         // system-wide job list to enumerate, which is the containment property that
         // outlived the deleted `at` backend.
-        single<ReminderScheduler> { JvmReminderScheduler(get(), get(), get()) }
+        //
+        // Bound as the narrow arming contract first: the launch-time re-arm asks the
+        // alarm store what is armed before it arms anything, and only the Desktop backend
+        // can answer that. One instance, two views of it — the re-arm asks for the narrow
+        // one, everything else for the port.
+        single<JvmReminderArming> { JvmReminderScheduler(get(), get(), get()) }
+        single<ReminderScheduler> { get<JvmReminderArming>() }
 
         // ─── Sync Scheduler ─────────────────────────────────────────────────
 

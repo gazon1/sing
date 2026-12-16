@@ -44,8 +44,9 @@ class JvmReminderRearmTest {
     private class RecordingScheduler(
         private val supported: Boolean = true,
         private val failing: Set<String> = emptySet(),
+        private val alreadyArmed: Set<String> = emptySet(),
         private val lock: RecordingCrossProcessLock? = null,
-    ) : ReminderScheduler {
+    ) : JvmReminderArming {
         val scheduled = mutableListOf<ReminderId>()
 
         /** The moment every arm was asked for: the moment the row said, not the moment of the snapshot. */
@@ -56,13 +57,23 @@ class JvmReminderRearmTest {
 
         override val isSupported: Boolean get() = supported
 
-        override suspend fun schedule(reminder: Reminder) {
+        override suspend fun ensureArmed(reminder: Reminder): JvmReminderArming.Outcome {
             if (reminder.id.value in failing) {
                 throw IllegalStateException("systemd-run exited 1 for ${reminder.id.value}")
             }
             scheduled += reminder.id
             scheduledFireAt += reminder.fireAt
             armedUnderLock = lock?.held
+            return if (reminder.id.value in alreadyArmed) {
+                JvmReminderArming.Outcome.AlreadyArmed
+            } else {
+                JvmReminderArming.Outcome.Armed
+            }
+        }
+
+        /** The port's replacement arming. The re-arm never uses it; it is here for the port. */
+        override suspend fun schedule(reminder: Reminder) {
+            ensureArmed(reminder)
         }
 
         override suspend fun cancel(
@@ -264,6 +275,37 @@ class JvmReminderRearmTest {
         }
 
     /**
+     * A reminder whose alarm is armed already is armed, and nothing more.
+     *
+     * The pass runs on every launch, over reminders that are usually already armed. The
+     * pass asks the alarm store what is armed, so an alarm that is armed for this reminder
+     * and this moment is left alone — and the report says so, because a launch that found
+     * everything armed is not a launch that armed nothing.
+     */
+    @Test
+    fun `a reminder whose alarm is armed already is not armed again`() =
+        runTest {
+            val scheduler = RecordingScheduler(alreadyArmed = setOf("r0"))
+            val rows = listOf(reminder(index = 0), reminder(index = 1))
+
+            val report =
+                JvmReminderRearm.run(
+                    scheduler = scheduler,
+                    reminders = rows,
+                    nowEpochMs = now,
+                    coordinator = ReminderMutationCoordinator(),
+                    repository = seeded(rows),
+                )
+
+            assertEquals(2, report.armed)
+            assertEquals(1, report.alreadyArmed)
+            assertTrue(
+                "already armed" in report.describe(),
+                "the summary must say that an alarm was left alone: ${report.describe()}",
+            )
+        }
+
+    /**
      * Calling it twice must not stack duplicate timers.
      *
      * It runs on every launch, so idempotency is not a nicety — it is the difference between one timer per reminder and one per
@@ -308,10 +350,13 @@ class JvmReminderRearmTest {
     fun `cancellation during re-arm propagates`() =
         runTest {
             val scheduler =
-                object : ReminderScheduler {
+                object : JvmReminderArming {
                     override val isSupported: Boolean = true
 
                     override suspend fun schedule(reminder: Reminder): Unit = throw CancellationException("cancelled")
+
+                    override suspend fun ensureArmed(reminder: Reminder): JvmReminderArming.Outcome =
+                        throw CancellationException("cancelled")
 
                     override suspend fun cancel(
                         id: ReminderId,

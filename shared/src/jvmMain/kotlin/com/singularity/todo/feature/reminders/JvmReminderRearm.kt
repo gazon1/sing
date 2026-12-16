@@ -51,12 +51,28 @@ import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
  * section, and no owner can move the reminder between them. The scheduler cannot do this
  * itself — it does not own the row, so it cannot tell which version of it the caller
  * meant to restore.
+ *
+ * ## The property that matters, part three: a working timer is left working
+ *
+ * This pass runs on **every** launch, over reminders that are usually already armed and
+ * working. Arming them the way an edit arms a reminder — stop the unit, create it again —
+ * destroys a working timer whenever the creation of its successor fails, and the reminder
+ * is then left in the database with no alarm behind it: the row says it is set, and it will
+ * not arrive.
+ *
+ * So the pass asks the alarm store what is armed, and arms only what is not: an alarm that
+ * is already armed for this reminder and this moment is left exactly as it is. The check
+ * and the arm are one call — [JvmReminderArming.ensureArmed] — so nothing can slip between
+ * "it is armed" and "it stays armed".
  */
 object JvmReminderRearm {
     /** What one re-arm attempt did with one candidate. */
     private enum class ArmOutcome {
         /** The row was there, in the future, and the scheduler armed it. */
         Armed,
+
+        /** The row was there, in the future, and an alarm for it was armed already. */
+        AlreadyArmed,
 
         /** The row is there, but its moment has passed. */
         PastDue,
@@ -84,6 +100,14 @@ object JvmReminderRearm {
          * Deleted between the snapshot and the arm: nothing to arm, and nothing failed.
          */
         val skippedMissing: Int = 0,
+        /**
+         * Of the armed ones, the ones whose alarm was armed already and was left alone.
+         *
+         * A launch that re-arms nothing because everything was armed is not a launch that
+         * armed nothing, and the two say different things about the state of the host: the
+         * first says the timers are there, the second says they are not.
+         */
+        val alreadyArmed: Int = 0,
         /** Whether the platform supports arming at all. `false` means nothing was attempted. */
         val supported: Boolean,
     ) {
@@ -107,7 +131,8 @@ object JvmReminderRearm {
 
                 else -> {
                     val gone = if (skippedMissing > 0) "; $skippedMissing no longer there" else ""
-                    "re-armed $armed reminder(s); $skippedPastDue already past due$gone"
+                    val kept = if (alreadyArmed > 0) " ($alreadyArmed already armed)" else ""
+                    "re-armed $armed reminder(s)$kept; $skippedPastDue already past due$gone"
                 }
             }
     }
@@ -131,7 +156,7 @@ object JvmReminderRearm {
      * failures without capturing output.
      */
     suspend fun run(
-        scheduler: ReminderScheduler,
+        scheduler: JvmReminderArming,
         reminders: List<Reminder>,
         nowEpochMs: Long,
         coordinator: ReminderMutationCoordinator,
@@ -139,10 +164,16 @@ object JvmReminderRearm {
         onFailure: (Reminder, Throwable) -> Unit = { _, _ -> },
     ): Report {
         if (!scheduler.isSupported) {
-            return Report(armed = 0, failed = emptyList(), skippedPastDue = 0, supported = false)
+            return Report(
+                armed = 0,
+                failed = emptyList(),
+                skippedPastDue = 0,
+                supported = false,
+            )
         }
 
         var armed = 0
+        var alreadyArmed = 0
         val failed = mutableListOf<ReminderId>()
         var skippedPastDue = 0
         var skippedMissing = 0
@@ -166,16 +197,31 @@ object JvmReminderRearm {
                         }
 
                         else -> {
-                            scheduler.schedule(current)
-                            ArmOutcome.Armed
+                            when (scheduler.ensureArmed(current)) {
+                                JvmReminderArming.Outcome.AlreadyArmed -> ArmOutcome.AlreadyArmed
+                                JvmReminderArming.Outcome.Armed -> ArmOutcome.Armed
+                            }
                         }
                     }
                 }
             }.onSuccess { outcome ->
                 when (outcome) {
-                    ArmOutcome.Armed -> armed += 1
-                    ArmOutcome.PastDue -> skippedPastDue += 1
-                    ArmOutcome.Missing -> skippedMissing += 1
+                    ArmOutcome.Armed -> {
+                        armed += 1
+                    }
+
+                    ArmOutcome.AlreadyArmed -> {
+                        armed += 1
+                        alreadyArmed += 1
+                    }
+
+                    ArmOutcome.PastDue -> {
+                        skippedPastDue += 1
+                    }
+
+                    ArmOutcome.Missing -> {
+                        skippedMissing += 1
+                    }
                 }
             }.onFailure { error ->
                 failed += candidate.id
@@ -185,6 +231,7 @@ object JvmReminderRearm {
 
         return Report(
             armed = armed,
+            alreadyArmed = alreadyArmed,
             failed = failed,
             skippedPastDue = skippedPastDue,
             skippedMissing = skippedMissing,

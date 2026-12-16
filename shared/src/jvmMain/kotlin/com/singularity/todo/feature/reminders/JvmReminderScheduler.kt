@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.CoroutineContext
 import kotlin.time.Clock
 
 /**
@@ -80,16 +79,26 @@ class JvmReminderScheduler(
     private val sessionBusAddress: String? = defaultSessionBusAddress(),
     private val launcherPath: String = REMINDER_LAUNCHER_PATH,
     /**
-     * The dispatcher the blocking subprocess runner executes on. Injected (as in
-     * `JvmNotifier`) so production runs host commands on the blocking IO pool while tests
-     * supply their own runner and stay on the test dispatcher.
+     * The runner for the host commands whose **exit code** is the answer.
+     *
+     * Injected (as in `JvmNotifier`) so production runs host commands on the blocking IO
+     * pool while tests supply their own runner and stay on the test dispatcher.
      */
-    private val ioContext: CoroutineContext = Dispatchers.IO,
     private val runCommand: suspend (List<String>) -> Int = { argv ->
-        withContext(ioContext) { Subprocess.runQuietly(argv, SUBPROCESS_TIMEOUT_MS) }
+        withContext(Dispatchers.IO) { Subprocess.runQuietly(argv, SUBPROCESS_TIMEOUT_MS) }
+    },
+    /**
+     * The runner for the commands whose **answer** matters, not just their exit code.
+     *
+     * `systemctl show` answers with the unit's properties; an exit code alone cannot say
+     * which moment a timer is armed for. Injected next to [runCommand] so a test can
+     * script the answer without a systemd on the host.
+     */
+    private val runCommandCapturing: suspend (List<String>) -> Subprocess.CapturedCommand = { argv ->
+        withContext(Dispatchers.IO) { Subprocess.captureOutput(argv, SUBPROCESS_TIMEOUT_MS) }
     },
     private val userSystemdAvailable: () -> Boolean = ::probeUserSystemd,
-) : ReminderScheduler {
+) : JvmReminderArming {
     /**
      * Whether this host can arm a **timer** at all.
      *
@@ -143,6 +152,192 @@ class JvmReminderScheduler(
     }
 
     /**
+     * Makes sure an alarm for [reminder] is armed, without destroying one that already is.
+     *
+     * ## The difference from [schedule]
+     *
+     * [schedule] is a **replacement**: the caller means "this reminder is now at this
+     * moment", so the old unit has to go before a new one can take its name. That is right
+     * for an edit and wrong for the launch-time re-arm, which runs over reminders that are
+     * usually already armed and working: a replacement destroys a working timer whenever
+     * the creation of its successor fails, and the reminder is then left in the database
+     * with no alarm behind it.
+     *
+     * So this asks the alarm store what is armed before it touches anything.
+     *
+     * ## What it reads, and why the name is not enough
+     *
+     * The unit name says which reminder a unit belongs to and nothing about which moment
+     * it is armed for: the name is reused when the reminder is re-timed, because the id is
+     * the same. The moment is read from the unit's own command line instead — the service
+     * the timer triggers runs `fire-reminder <reminderId> <userId> <fireAt>`, and that argv
+     * says both whose reminder the unit is and which moment it was armed for. A unit whose
+     * command line does not name this reminder and this moment is a unit for something
+     * else, and it is replaced rather than trusted.
+     *
+     * ## What it refuses to assume
+     *
+     * An unreachable manager is not an absent unit. When the probe answers with anything
+     * but active, inactive or no-such-unit, the state of the unit is unknown — and this
+     * throws without stopping or creating anything. An unknown state must not turn into a
+     * destructive guess.
+     */
+    override suspend fun ensureArmed(reminder: Reminder): JvmReminderArming.Outcome {
+        if (!armable) throw RemindersUnsupportedException("arm a reminder")
+        // The same lock as schedule: an arm and a cancel for one unit must not interleave
+        // their stop/create calls.
+        return unitMutationMutex.withLock { ensureArmedUnitMutation(reminder) }
+    }
+
+    /**
+     * The unit-mutating body of [ensureArmed], run while [unitMutationMutex] is held.
+     */
+    private suspend fun ensureArmedUnitMutation(reminder: Reminder): JvmReminderArming.Outcome {
+        val unit = unitName(reminder.userId, reminder.id)
+        when (val existing = inspectArmedUnit(unit, reminder)) {
+            is ExistingUnit.ArmedForThisMoment -> {
+                logger.d {
+                    "Unit $unit is already armed for reminder ${reminder.id.value} at ${reminder.fireAt}"
+                }
+                return JvmReminderArming.Outcome.AlreadyArmed
+            }
+
+            is ExistingUnit.Unknown -> {
+                error(
+                    "The state of unit '$unit' could not be established (${existing.reason}). " +
+                        "The reminder was NOT re-armed: an unknown state is not an absent " +
+                        "unit, and no unit was stopped or created.",
+                )
+            }
+
+            is ExistingUnit.NotArmed, is ExistingUnit.Stale -> {
+                // Nothing is armed, or something is armed for another moment: the unit is
+                // replaced below.
+            }
+        }
+
+        // A reminder whose moment has passed is not armed, and nothing is stopped either:
+        // an alarm armed for this very moment may be about to fire, and the delivery — not
+        // the re-arm — decides whether it is still the reminder the row names.
+        val now = clock.now().toEpochMilliseconds()
+        if (reminder.fireAt <= now) {
+            throw ReminderNotArmedException(
+                "Reminder ${reminder.id.value} was NOT armed: its fire time " +
+                    "${reminder.fireAt} passed before the unit '$unit' could be checked " +
+                    "(now=$now). No unit was stopped and no timer was created.",
+            )
+        }
+
+        // Replacing a unit drops the old one first: systemd-run refuses to create a
+        // transient unit whose name is already taken.
+        stopUnitOrThrow(unit)
+
+        // The stop above runs several bounded subprocess calls, and a reminder that was
+        // future on entry can cross its fireAt while they run. Re-check the clock AFTER the
+        // old unit is confirmed stopped but BEFORE creating the replacement: arming a
+        // past moment would create a timer for a time that has already gone.
+        val afterStopNow = clock.now().toEpochMilliseconds()
+        if (reminder.fireAt <= afterStopNow) {
+            throw ReminderNotArmedException(
+                "Reminder ${reminder.id.value} was NOT armed: its fire time " +
+                    "${reminder.fireAt} passed while the previous unit '$unit' was being " +
+                    "stopped (now=$afterStopNow). The old unit was stopped and no new timer " +
+                    "was created.",
+            )
+        }
+
+        armUnit(reminder)
+        return JvmReminderArming.Outcome.Armed
+    }
+
+    /**
+     * What the alarm store says about the unit of one reminder.
+     *
+     * The four cases are the four things that can be true, and they are not the same
+     * thing: only [ArmedForThisMoment] may be left alone, only [NotArmed] and [Stale] may
+     * be replaced, and [Unknown] may be neither.
+     */
+    private sealed interface ExistingUnit {
+        /** The unit is armed for exactly this reminder and this moment. */
+        data object ArmedForThisMoment : ExistingUnit
+
+        /** No alarm is armed for this reminder. */
+        data object NotArmed : ExistingUnit
+
+        /** A unit exists, but it is armed for another moment or for another reminder. */
+        data class Stale(val reason: String) : ExistingUnit
+
+        /** The platform did not answer, so nothing may be assumed about the unit. */
+        data class Unknown(val reason: String) : ExistingUnit
+    }
+
+    /**
+     * Reads what is armed for one reminder, without changing anything.
+     *
+     * The probe answers first whether a timer is armed at all; only then is the unit's
+     * command line read, to learn *which* moment it is armed for. Reading the command
+     * line of a unit that is not armed would answer for a unit that is gone.
+     */
+    private suspend fun inspectArmedUnit(
+        unit: String,
+        reminder: Reminder,
+    ): ExistingUnit {
+        val timerExit = runCommand(listOf(SYSTEMCTL, "--user", "is-active", "$unit.timer"))
+        return when (timerExit) {
+            0 -> {
+                // The timer is armed. Which moment is it armed for? Its own command line says.
+                val shown =
+                    runCommandCapturing(
+                        listOf(
+                            SYSTEMCTL,
+                            "--user",
+                            "show",
+                            "$unit.service",
+                            "--property=ExecStart",
+                            "--value",
+                        ),
+                    )
+                if (shown.exitCode != 0) {
+                    ExistingUnit.Unknown("systemctl show exited ${shown.exitCode} for '$unit.service'")
+                } else if (shown.stdout.contains(armMarker(reminder))) {
+                    ExistingUnit.ArmedForThisMoment
+                } else {
+                    ExistingUnit.Stale("'$unit' is armed for another moment or another reminder")
+                }
+            }
+
+            // The manager answered: the unit is not running, or it is not there. Both are
+            // confirmed facts about a unit that cannot deliver anything.
+            IS_ACTIVE_INACTIVE_EXIT, IS_ACTIVE_NO_SUCH_UNIT_EXIT -> {
+                ExistingUnit.NotArmed
+            }
+
+            // The manager did not answer (exit 1), or the probe itself failed (-1). The
+            // state of the unit is unknown, and unknown is not absent.
+            else -> {
+                ExistingUnit.Unknown("systemctl is-active exited $timerExit for '$unit.timer'")
+            }
+        }
+    }
+
+    /**
+     * The part of a unit's command line that says whose reminder it is and which moment it
+     * is armed for.
+     *
+     * The unit is created with `fire-reminder <reminderId> <userId> <fireAt>`, and systemd
+     * reports that command line back in the service's `ExecStart` property. The marker is
+     * the arguments without the launcher path, so it does not depend on where the app was
+     * installed.
+     */
+    private fun armMarker(reminder: Reminder): String =
+        listOf(
+            JvmReminderFireCommand.COMMAND,
+            reminder.id.value,
+            reminder.userId.value,
+            reminder.fireAt.toString(),
+        ).joinToString(" ")
+
+    /**
      * The unit-mutating body of [schedule], run while [unitMutationMutex] is held. Only the public
      * [schedule] wrapper calls this, inside `withLock`; the private stop/refuse helpers it invokes
      * do not acquire the mutex themselves, so there is no re-entrant lock acquisition.
@@ -176,6 +371,19 @@ class JvmReminderScheduler(
                     "the saved reminder row must be rolled back.",
             )
         }
+
+        armUnit(reminder)
+    }
+
+    /**
+     * Creates the transient timer for [reminder].
+     *
+     * The one place that knows the shape of the unit, shared by [schedule] (which always
+     * replaces) and [ensureArmed] (which replaces only when it has to). The caller has
+     * already established that the name is free and that the moment is still ahead.
+     */
+    private suspend fun armUnit(reminder: Reminder) {
+        val unit = unitName(reminder.userId, reminder.id)
 
         // `@<epoch-seconds>`: systemd resolves this against the **realtime** clock, so a
         // machine that suspends wakes up and still fires at the wall-clock time the user

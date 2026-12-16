@@ -1,0 +1,290 @@
+package com.singularity.todo.feature.reminders
+
+import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.process.Subprocess
+import com.singularity.todo.feature.tasks.domain.model.TaskId
+import com.singularity.todo.test.fakes.FakeClock
+import com.singularity.todo.test.fakes.FakeNotifier
+import com.singularity.todo.test.fakes.FakeReminderRepository
+import com.singularity.todo.test.fakes.TestUsers
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Tag
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * The re-arm's question: what is armed already, and what may be touched.
+ *
+ * ## The defect this pins
+ *
+ * The launch-time re-arm armed every future reminder the way an edit arms one: stop the
+ * same-named unit, then create it again. `systemd-run` refuses to create a unit whose
+ * name is taken, so the stop is not an implementation detail — it is what makes the
+ * creation possible at all.
+ *
+ * That makes the re-arm destructive on every launch: the timer that is working right now
+ * is stopped first, and if the creation then fails — a transient systemd error, a full
+ * user manager, a manager that just went away — the reminder is left in the database
+ * with no alarm behind it. The row says it is set, and it will not arrive.
+ *
+ * ## The property under test
+ *
+ * A timer that is armed **for this reminder and this moment** is left exactly as it is.
+ * The unit name cannot answer that question — it is reused when the reminder is
+ * re-timed, because the id is the same — so the unit's own command line is read: it says
+ * whose reminder the unit is and which moment it was armed for.
+ *
+ * The other half of the property is what must **not** happen: an unknown state is not an
+ * absent unit. A manager that does not answer leaves the timer alone and fails the arm,
+ * rather than being read as "there is nothing to keep".
+ */
+@Tag("fast")
+class JvmReminderSchedulerEnsureArmedTest {
+    /** The moment every reminder in this file is armed for. */
+    private val fireAt = 1_800_000_000_000L
+
+    /**
+     * A host that answers with whatever the scenario needs.
+     *
+     * Every command is scripted: the probe that says whether a timer is armed, the
+     * `show` that reads the unit's command line, the stops, and the creation.
+     */
+    private class ScriptedHost(
+        private val timerIsActiveExit: Int = 0,
+        private val shownExecStart: String? = null,
+        private val showExit: Int = 0,
+        private val stopExit: Int = 0,
+        private val runExit: Int = 0,
+    ) {
+        val calls = mutableListOf<List<String>>()
+
+        fun exitFor(argv: List<String>): Int =
+            when {
+                argv.getOrNull(2) == "is-active" -> timerIsActiveExit
+                argv.getOrNull(2) == "stop" -> stopExit
+                argv.getOrNull(2) == "show" -> showExit
+                argv.getOrNull(0) == "systemd-run" -> runExit
+                else -> 0
+            }
+
+        fun capturedFor(argv: List<String>): Subprocess.CapturedCommand =
+            if (argv.getOrNull(2) == "show") {
+                Subprocess.CapturedCommand(showExit, shownExecStart.orEmpty())
+            } else {
+                Subprocess.CapturedCommand(0, "")
+            }
+
+        /** Whether a call to [systemd-run] was made. */
+        val armed: Boolean get() = calls.any { it.getOrNull(0) == "systemd-run" }
+
+        /** Whether any unit was stopped. */
+        val stopped: Boolean get() = calls.any { it.getOrNull(2) == "stop" }
+    }
+
+    private fun scheduler(host: ScriptedHost) =
+        JvmReminderScheduler(
+            clock = FakeClock(),
+            reminderRepo = FakeReminderRepository(),
+            notifier = FakeNotifier(supported = true),
+            sessionBusAddress = "unix:path=/run/user/1000/bus",
+            launcherPath = "/opt/singularity-todo/bin/singularity-todo",
+            runCommand = { argv ->
+                host.calls += argv
+                host.exitFor(argv)
+            },
+            runCommandCapturing = { argv ->
+                host.calls += argv
+                host.capturedFor(argv)
+            },
+            userSystemdAvailable = { true },
+        )
+
+    private fun reminder(
+        id: ReminderId = ReminderId("r1"),
+        userId: UserId = TestUsers.DEFAULT,
+        fireAt: Long = this.fireAt,
+    ) = Reminder(
+        id = id,
+        taskId = TaskId("t1"),
+        userId = userId,
+        type = ReminderType.Gentle,
+        offsetMinutes = 15,
+        fireAt = fireAt,
+        recurringPattern = null,
+    )
+
+    /** What systemd reports back for a unit armed for this reminder and this moment. */
+    private fun execStartFor(
+        reminder: Reminder,
+        armedFireAt: Long = reminder.fireAt,
+    ): String =
+        "{ path=/opt/singularity-todo/bin/singularity-todo ; " +
+            "argv[]=/opt/singularity-todo/bin/singularity-todo " +
+            "${JvmReminderFireCommand.COMMAND} ${reminder.id.value} ${reminder.userId.value} " +
+            "$armedFireAt ; ignore_errors=no ; start_time=[...] ; stop_time=[...] ; pid=0 ; " +
+            "status=0/0 }"
+
+    /**
+     * The property: a timer that is armed for this moment is not touched.
+     *
+     * Nothing is stopped and nothing is created. That is the whole point: a timer that
+     * survives a launch untouched cannot be taken away by a transient failure of the
+     * creation that follows it.
+     */
+    @Test
+    fun `an alarm armed for this moment is left alone`() =
+        runTest {
+            val r = reminder()
+            val host = ScriptedHost(shownExecStart = execStartFor(r))
+
+            val outcome = scheduler(host).ensureArmed(r)
+
+            assertEquals(JvmReminderArming.Outcome.AlreadyArmed, outcome)
+            assertFalse(host.stopped, "an armed timer must not be stopped: ${host.calls}")
+            assertFalse(host.armed, "an armed timer must not be created again: ${host.calls}")
+        }
+
+    /**
+     * A reminder with no timer at all is armed the ordinary way.
+     *
+     * The re-arm exists for the reminders whose timer died with the user manager, and
+     * those must still be armed.
+     */
+    @Test
+    fun `a reminder without a timer is armed`() =
+        runTest {
+            val r = reminder()
+            // `is-active` answering 4: the manager says there is no such unit.
+            val host = ScriptedHost(timerIsActiveExit = 4)
+
+            val outcome = scheduler(host).ensureArmed(r)
+
+            assertEquals(JvmReminderArming.Outcome.Armed, outcome)
+            assertTrue(host.armed, "the timer must be created: ${host.calls}")
+            val run = host.calls.first { it.getOrNull(0) == "systemd-run" }
+            assertTrue(
+                run.contains("--on-calendar=@${r.fireAt / 1000}"),
+                "the timer must be armed for the moment of the row: $run",
+            )
+            assertTrue(run.contains(r.fireAt.toString()), "the unit must carry the moment: $run")
+        }
+
+    /**
+     * A timer armed for another moment is replaced.
+     *
+     * The reminder was re-timed and the old timer is still there. The old timer cannot
+     * deliver anything any more — the delivery compares the moment the timer fired for
+     * with the moment the row names — so it is replaced rather than kept.
+     */
+    @Test
+    fun `an alarm armed for another moment is replaced`() =
+        runTest {
+            val r = reminder()
+            val host = ScriptedHost(shownExecStart = execStartFor(r, armedFireAt = r.fireAt - 60_000L))
+
+            val outcome = scheduler(host).ensureArmed(r)
+
+            assertEquals(JvmReminderArming.Outcome.Armed, outcome)
+            assertTrue(host.stopped, "the stale unit must be stopped: ${host.calls}")
+            assertTrue(host.armed, "the replacement must be created: ${host.calls}")
+        }
+
+    /**
+     * A unit that belongs to another reminder is not trusted, even at the right moment.
+     *
+     * The check is about the reminder and the moment together: a unit whose command line
+     * names a different reminder is not this reminder's alarm, whatever moment it carries.
+     */
+    @Test
+    fun `an alarm that belongs to another reminder is replaced`() =
+        runTest {
+            val r = reminder()
+            val other = reminder(id = ReminderId("r-other"))
+            val host = ScriptedHost(shownExecStart = execStartFor(other))
+
+            val outcome = scheduler(host).ensureArmed(r)
+
+            assertEquals(JvmReminderArming.Outcome.Armed, outcome)
+            assertTrue(host.stopped, "a unit of another reminder must be stopped: ${host.calls}")
+            assertTrue(host.armed, "the replacement must be created: ${host.calls}")
+        }
+
+    /**
+     * An unreachable manager is not an absent unit.
+     *
+     * `is-active` answering 1 means the manager did not answer. The state of the timer is
+     * unknown, and unknown is not absent: nothing is stopped, nothing is created, and the
+     * arm fails loudly instead of destroying a timer nobody could look at.
+     */
+    @Test
+    fun `an unreachable manager leaves the timer alone and fails the arm`() =
+        runTest {
+            val r = reminder()
+            val host = ScriptedHost(timerIsActiveExit = 1)
+
+            val failure = assertFailsWith<IllegalStateException> { scheduler(host).ensureArmed(r) }
+
+            assertTrue(
+                "unknown state is not an absent unit" in failure.message.orEmpty(),
+                "the failure must say why nothing was touched: ${failure.message}",
+            )
+            assertFalse(host.stopped, "an unknown state must not stop anything: ${host.calls}")
+            assertFalse(host.armed, "an unknown state must not create anything: ${host.calls}")
+        }
+
+    /**
+     * A unit whose command line cannot be read is an unknown state too.
+     *
+     * The timer is armed — `is-active` says so — but what it is armed for cannot be read,
+     * so it cannot be claimed to be this reminder's alarm.
+     */
+    @Test
+    fun `an alarm whose command line cannot be read is not trusted`() =
+        runTest {
+            val r = reminder()
+            val host = ScriptedHost(showExit = 1, shownExecStart = null)
+
+            assertFailsWith<IllegalStateException> { scheduler(host).ensureArmed(r) }
+
+            assertFalse(host.stopped, "an unreadable unit must not be stopped: ${host.calls}")
+            assertFalse(host.armed, "an unreadable unit must not be replaced: ${host.calls}")
+        }
+
+    /**
+     * A failed creation is not an armed alarm.
+     *
+     * The arm throws, so the caller — the re-arm pass — counts it as a failure and says
+     * so, instead of reporting a reminder as armed when no timer exists.
+     */
+    @Test
+    fun `a failed creation is not an armed alarm`() =
+        runTest {
+            val r = reminder()
+            val host = ScriptedHost(timerIsActiveExit = 4, runExit = 1)
+
+            val failure = assertFailsWith<IllegalStateException> { scheduler(host).ensureArmed(r) }
+
+            assertTrue("systemd-run exited 1" in failure.message.orEmpty(), "unexpected: ${failure.message}")
+        }
+
+    /**
+     * The ordinary arming still replaces the unit.
+     *
+     * The ensure path is the re-arm's; an edit still means "this reminder is now at this
+     * moment", and its unit has to give way to the new one.
+     */
+    @Test
+    fun `the ordinary arming still replaces the unit`() =
+        runTest {
+            val r = reminder()
+            val host = ScriptedHost(shownExecStart = execStartFor(r))
+
+            scheduler(host).schedule(r)
+
+            assertTrue(host.stopped, "the old unit must be stopped: ${host.calls}")
+            assertTrue(host.armed, "the new unit must be created: ${host.calls}")
+        }
+}
