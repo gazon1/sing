@@ -619,18 +619,50 @@ def load_modules(settings: pathlib.Path | None = None) -> dict[str, Module]:
     return load_module_graph(settings).modules
 
 
+#: The paths that are a production INPUT of a module and live OUTSIDE the
+#: directory of that module.
+#:
+#: `config/app-config/` holds the Pkl modules of the application
+#: configuration: the build evaluates them, generates the Kotlin of them, and
+#: `commonMain` compiles the result — so the directory is an input of
+#: `:shared` and not of the gates, even though it lives under `config/`.
+#: Without this mapping a change of the configuration owns NO module: the
+#: auto-fix run that follows the owners corrects nothing, and the run reads as
+#: a tree nobody touched.
+#:
+#: The mapping is an EXPLICIT fact about this repository, and it is read by
+#: the same mechanism that reads the module directories: one answer to "who
+#: owns this path", and not a second one that a lane has to know about.
+EXTERNAL_INPUT_AREAS: dict[str, str] = {
+    'config/app-config/': 'shared',
+}
+
+
 def path_modules(modules: dict[str, Module]) -> dict[str, str]:
     """Which module owns which path prefix, longest prefix first.
 
     A module with no trustworthy directory owns no path. Duplicate prefixes
     are a graph error; one path must never silently belong to the last module
     a dictionary happened to visit.
+
+    The prefixes of the EXTERNAL INPUTS are added here too: a path that
+    lives outside every module directory and is still an input of one is
+    owned by that module, and the owner of a path is what the lanes read.
     """
     prefixes: dict[str, str] = {}
     for name, module in modules.items():
         if not module.directory:
             continue
         prefix = f'{module.directory}/'
+        previous = prefixes.get(prefix)
+        if previous is not None and previous != name:
+            raise ModuleGraphError(
+                f'{prefix!r} is owned by both :{previous} and :{name}'
+            )
+        prefixes[prefix] = name
+    for prefix, name in EXTERNAL_INPUT_AREAS.items():
+        if name not in modules:
+            continue
         previous = prefixes.get(prefix)
         if previous is not None and previous != name:
             raise ModuleGraphError(
@@ -949,6 +981,35 @@ GATE_AREAS = (
     'openspec/',
 )
 
+#: The configuration directories that are production INPUTS of a module.
+#:
+#: `config/app-config/` holds the Pkl modules of the application
+#: configuration: the build evaluates them, generates the Kotlin of them, and
+#: `commonMain` compiles the result. A change there is a change to the
+#: application, and a plan that treats it as a change to the gates alone
+#: would select no consumer check at all — the change would look harmless and
+#: the compile that would have said otherwise never ran.
+#:
+#: The rule is NARROW on purpose: the other files under `config/` are the
+#: tools' own configuration, and they keep the gate-only routing they have.
+#:
+#: The areas are the EXTERNAL INPUTS of [EXTERNAL_INPUT_AREAS]: one fact, read
+#: in two places — the routing of the plan and the ownership of a path — and
+#: not two facts that can drift apart.
+PRODUCTION_CONFIG_AREAS = tuple(EXTERNAL_INPUT_AREAS)
+
+#: The tasks that produce the application configuration.
+#:
+#: They are named in the plan when the configuration changes, because the plan
+#: is what the developer reads: a Pkl edit that generates different Kotlin has
+#: to say that the generation is part of the answer, and not only the tests
+#: that happen to compile the result.
+APP_CONFIG_TASKS = (
+    ':shared:generateAppConfig',
+    ':shared:evaluateAppConfig',
+    ':shared:generateAppConfigValues',
+)
+
 #: The modules the build declares, and the paths they own.
 #:
 #: Read once, at import, so that a reader of this file sees the module list
@@ -1134,6 +1195,20 @@ def plan(paths: list[str]) -> tuple[list[str], list[str]]:
         if path.startswith(BUILD_AREAS):
             everything = True
             reasons.append(f'{path} — the build itself changed')
+            continue
+        if path.startswith(PRODUCTION_CONFIG_AREAS):
+            # The application configuration is a production input of `:shared`,
+            # and the tree checks still run for it: the configuration lives
+            # under `config/`, and a change under `config/` is a change to the
+            # gates as well.
+            modules.add('shared')
+            gates = True
+            for task in APP_CONFIG_TASKS:
+                if task not in tasks:
+                    tasks.append(task)
+            reasons.append(
+                f'{path} — the application configuration is a production input of :shared',
+            )
             continue
         if path.startswith(GATE_AREAS):
             gates = True

@@ -242,8 +242,8 @@ class FakeSettingsRepository(initialUserId: String = TestUsers.DEFAULT.value) : 
     // ── AI (flat — AiSettingsStore reads via SettingsReader) ────────────────
 
     private val _aiProvider = MutableStateFlow("openai")
-    private val _aiModel = MutableStateFlow("gpt-4o-mini")
-    private val _aiBaseUrl = MutableStateFlow("https://api.openai.com/v1")
+    private val _aiModel = MutableStateFlow(SettingsDefaults.Ai.MODEL)
+    private val _aiBaseUrl = MutableStateFlow(SettingsDefaults.Ai.BASE_URL)
     private val _aiSystemPrompt = MutableStateFlow(SettingsRepository.DEFAULT_SYSTEM_PROMPT)
 
     override val aiProvider: Flow<String> = _aiProvider

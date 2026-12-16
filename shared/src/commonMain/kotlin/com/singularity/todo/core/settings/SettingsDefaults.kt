@@ -1,5 +1,6 @@
 package com.singularity.todo.core.settings
 
+import com.singularity.todo.core.config.AppConfigValues
 import com.singularity.todo.core.reminders.ReminderOffset
 
 /**
@@ -32,8 +33,13 @@ object SettingsDefaults {
     object Ai {
         // Not const: depends on enum entry property access at runtime.
         const val PROVIDER: String = "openai"
-        const val MODEL: String = "gpt-4o-mini"
-        const val BASE_URL: String = "https://api.openai.com/v1"
+
+        // The model and the endpoint are the ones the Pkl configuration
+        // declares (`config/app-config/AppConfig.pkl`), evaluated at build
+        // time. The generated constants are inlined, so the DataStore default
+        // and the fallback of the client read the same value.
+        const val MODEL: String = AppConfigValues.LLM_DEFAULT_MODEL_ID
+        const val BASE_URL: String = AppConfigValues.LLM_OPEN_AI_BASE_URL
         const val SYSTEM_PROMPT: String = "You are a helpful productivity assistant. Be concise and actionable."
     }
 
