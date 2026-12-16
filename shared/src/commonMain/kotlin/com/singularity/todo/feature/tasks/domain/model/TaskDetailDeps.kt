@@ -19,6 +19,7 @@ import com.singularity.todo.feature.proposals.domain.usecase.ApplyProposalItemUs
 import com.singularity.todo.feature.proposals.domain.usecase.EditProposalItemUseCase
 import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.reminders.ReminderScheduler
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
 import com.singularity.todo.feature.search.domain.port.InternalLinkRepository
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
@@ -146,6 +147,14 @@ data class TaskSchedulingDeps(
      * changed by one owner at a time whichever owner that is.
      */
     val reminderMutationCoordinator: ReminderMutationCoordinator,
+    /**
+     * Removes a task's reminders together with the task itself.
+     *
+     * The rule about what may fail during that cleanup is stated once, in one place,
+     * because it is the same rule everywhere a task leaves the active lists — the task
+     * detail screen, the project screen, the proposal dispatch, the seed writer.
+     */
+    val reminderCleanup: TaskReminderCleanup,
     val timeZoneProvider: TimeZoneProvider,
     /**
      * Whether a notification can be shown *right now*.

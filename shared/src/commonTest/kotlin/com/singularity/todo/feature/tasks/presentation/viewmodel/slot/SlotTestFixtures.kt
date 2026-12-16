@@ -12,6 +12,7 @@ import com.singularity.todo.feature.reminders.ReminderCancelOutcome
 import com.singularity.todo.feature.reminders.ReminderId
 import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.reminders.ReminderScheduler
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.tasks.domain.logic.Blocking
 import com.singularity.todo.feature.tasks.domain.logic.RecurrenceCalculator
 import com.singularity.todo.feature.tasks.domain.model.BlockedCloseRequest
@@ -296,6 +297,12 @@ internal class SlotFakes(
             reminderRepo = reminderRepo,
             reminderScheduler = scheduler,
             reminderMutationCoordinator = reminderMutationCoordinator,
+            reminderCleanup =
+                TaskReminderCleanup(
+                    scheduler = scheduler,
+                    reminderRepo = reminderRepo,
+                    coordinator = reminderMutationCoordinator,
+                ),
             timeZoneProvider = TEST_TZ,
             notifier = notifier,
         )
@@ -405,6 +412,7 @@ internal fun slot(
     taskId = TaskId("t1"),
     core = fakes.core(),
     children = fakes.children(),
+    scheduling = fakes.scheduling(),
     context = fakes.context(),
     scope = testSlotScope(scope),
     taskFlow = source.state,

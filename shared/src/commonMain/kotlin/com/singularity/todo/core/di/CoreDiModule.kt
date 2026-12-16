@@ -92,6 +92,7 @@ import com.singularity.todo.feature.backup.BackupViewModel
 import com.singularity.todo.feature.reminders.AlarmHandler
 import com.singularity.todo.feature.reminders.ReminderDelivery
 import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.reminders.data.ProjectRemindersRepositoryImpl
 import com.singularity.todo.feature.reminders.data.ReminderRepositoryImpl
 import com.singularity.todo.feature.reminders.domain.port.ProjectRemindersRepository
@@ -346,6 +347,11 @@ fun coreModule(): org.koin.core.module.Module =
         // The cross-process lock comes from the platform: on the Desktop the delivery
         // runs in its own `fire-reminder` process, and a mutex does not reach it.
         single { ReminderMutationCoordinator(get()) }
+        // The one implementation of "a task leaves the active lists and takes its
+        // reminders with it". Every owner of a delete goes through it — the task
+        // detail screen, the project screen, the proposal dispatch, the seed writer —
+        // so the rule about what may fail is stated once.
+        single { TaskReminderCleanup(get(), get(), get()) }
         // Both platforms fire reminders through this one object. It lives in common code
         // precisely so the Android BroadcastReceiver and the Desktop `fire-reminder` launcher
         // cannot drift on the four steps that decide what the user actually sees.

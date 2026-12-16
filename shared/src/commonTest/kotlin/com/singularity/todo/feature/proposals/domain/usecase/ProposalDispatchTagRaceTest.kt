@@ -18,6 +18,7 @@ import com.singularity.todo.test.fakes.FakeTagsRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeTimeTrackingRepository
 import com.singularity.todo.test.fakes.TestUsers
+import com.singularity.todo.test.fakes.testReminderCleanup
 import io.qameta.allure.Epic
 import io.qameta.allure.Feature
 import kotlinx.coroutines.CompletableDeferred
@@ -90,6 +91,7 @@ class ProposalDispatchTagRaceTest {
             projects = projects,
             deleteProject = DeleteProjectUseCase(projects, tasks),
             clock = clock,
+            reminderCleanup = testReminderCleanup(),
         )
     }
 

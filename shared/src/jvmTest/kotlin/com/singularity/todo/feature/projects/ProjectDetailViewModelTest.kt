@@ -24,6 +24,7 @@ import com.singularity.todo.feature.projects.presentation.RecentEmojiStore
 import com.singularity.todo.feature.projects.presentation.state.ProjectBriefUiState
 import com.singularity.todo.feature.projects.presentation.state.ProjectDetailUiState
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetailViewModel
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskFilter
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -42,6 +43,7 @@ import com.singularity.todo.test.fakes.FakeTagGroupRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeTasksSettingsRepository
 import com.singularity.todo.test.fakes.FakeUnitOfWork
+import com.singularity.todo.test.fakes.testReminderCleanup
 import com.singularity.todo.test.helpers.VmScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -156,6 +158,7 @@ class ProjectDetailViewModelTest {
         notificationsSettings: FakeNotificationsSettingsRepository = this.fakeNotificationSettings,
         recentEmojiStore: RecentEmojiStore = RecentEmojiStore(FakePreferencesDataStore(), scope = scope),
         projectReview: ProjectReviewUseCase? = null,
+        reminderCleanup: TaskReminderCleanup = testReminderCleanup(),
         vmScope: AutoCloseableCoroutineScope = AutoCloseableCoroutineScope(scope.coroutineContext),
         writerScope: CoroutineScope = scope,
     ): ProjectDetailViewModel {
@@ -180,6 +183,7 @@ class ProjectDetailViewModelTest {
                 updateTask = UpdateTaskUseCase(fakeTaskRepo, FakeClock(TEST_NOW)),
                 createTaskUseCase = CreateTaskUseCase(fakeTaskRepo, FakeClock(TEST_NOW), fakeCurrentUser),
                 projectReminders = fakeProjectReminders,
+                reminderCleanup = reminderCleanup,
                 notificationsSettings = notificationsSettings,
                 recentEmojiStore = recentEmojiStore,
                 clock = FakeClock(TEST_NOW),

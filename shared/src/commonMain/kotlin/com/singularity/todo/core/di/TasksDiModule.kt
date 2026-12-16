@@ -266,6 +266,7 @@ fun tasksModule(): org.koin.core.module.Module =
                                 reminderRepo = get(),
                                 reminderScheduler = get(),
                                 reminderMutationCoordinator = get(),
+                                reminderCleanup = get(),
                                 timeZoneProvider = get(),
                                 notifier = get(),
                             ),
