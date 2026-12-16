@@ -36,7 +36,7 @@ The module is **not referenced by any other module**, so no production feature c
 ### How to run it
 
 ```
-./gw :desktop-ai:test                  # 21 offline tests, no key, no network
+./gw :desktop-ai:test                  # 26 offline tests, no key, no network
 ./gw :desktop-ai:run                   # the demo: a read-only turn and an approved write
 ./gw :desktop-ai:verifySpringIsolation # Spring must not be in the mobile/shared graphs
 ./gw :desktop-ai:springFootprint       # what Spring AI Agent adds to the desktop classpath
@@ -171,6 +171,20 @@ checking project**, with the attributes of the target module's own runtime class
 `:shared`'s Android runtime is read *as* the Android runtime, and not as the JVM one. The rule itself is one prefix
 test: no component whose group starts with `org.springframework` (or `org.springaicommunity`).
 
+### 8. A close that only asks is not a close
+
+`SpikeScope.close()` cancels the scope and calls `executor.shutdownNow()`, and that is not a shutdown:
+`shutdownNow()` interrupts the threads that are running and drops the tasks that are queued, and it returns before any
+of them has finished. A caller that saw the close return could not tell whether the scope still owned a running
+thread — so the acceptance criteria of #3571, which claim a bounded shutdown, were not met by the code.
+
+The JDK has the missing half in three lines: `awaitTermination(timeout, unit)` blocks until the executor has
+terminated and answers with a boolean when the bound passes. The scope now waits (five seconds), and a shutdown that
+did not happen is reported as a failure (`SpikeScopeShutdownException`) instead of being hidden. An interrupt of the
+calling thread ends the wait at once, and the interrupt status is restored by hand — the JDK clears it when it
+throws. The decision is in
+`docs/decisions/2026-12-16-spike-scope-close-waits-for-its-threads.md`.
+
 ## The isolation check
 
 `:desktop-ai:verifySpringIsolation` resolves and reads five graphs — `:shared`'s `androidRuntimeClasspath`,
@@ -231,5 +245,6 @@ These were **not** demonstrated by the spike, and the verdict below does not dep
 ## Files
 
 - module: `desktop-ai/` (sources, tests, `build.gradle.kts` with the two verification tasks)
-- tests: `desktop-ai/src/test/kotlin/com/singularity/todo/desktopai/` — 21 tests, all `@Tag("fast")`
-- decision: `docs/decisions/2026-12-16-advanced-orchestration-stays-app-owned.md`
+- tests: `desktop-ai/src/test/kotlin/com/singularity/todo/desktopai/` — 26 tests, all `@Tag("fast")`
+- decisions: `docs/decisions/2026-12-16-advanced-orchestration-stays-app-owned.md`,
+  `docs/decisions/2026-12-16-spike-scope-close-waits-for-its-threads.md`
