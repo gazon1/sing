@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.serialization.TypeToken
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.projects.domain.model.ProjectId
@@ -33,7 +32,7 @@ class DeleteProjectTool(
     private val proposals: ProposalRepository,
     private val currentUser: ProfileAwareCurrentUser,
     private val clock: Clock,
-) : SimpleTool<DeleteProjectInput>(TypeToken.of(DeleteProjectInput::class.java), NAME, DESCRIPTION) {
+) : JsonTool<DeleteProjectInput>(DeleteProjectInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: DeleteProjectInput): String {
         val result =
             runCatchingCancellable {

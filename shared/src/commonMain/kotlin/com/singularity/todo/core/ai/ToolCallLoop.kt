@@ -1,8 +1,8 @@
 package com.singularity.todo.core.ai
 
+import co.touchlab.kermit.Logger
 import com.singularity.todo.core.llm.AgentEvent
 import com.singularity.todo.core.llm.ToolCallStatus
-import com.singularity.todo.core.llm.contract.AppTool
 import com.singularity.todo.core.llm.contract.ChatMessage
 import com.singularity.todo.core.llm.contract.ModelStreamFrame
 import com.singularity.todo.core.llm.contract.ToolCall
@@ -19,17 +19,19 @@ import kotlinx.serialization.json.Json
  * One chat turn in which the model may call tools, expressed entirely in app-owned contracts.
  */
 internal class ToolCallLoop(
-    private val tools: List<AppTool>,
+    tools: List<AppTool>,
     private val maxRounds: Int = DEFAULT_MAX_ROUNDS,
     json: Json = Json { ignoreUnknownKeys = true },
 ) {
-    private val toolsByName: Map<String, AppTool> = tools.associateBy { it.definition.name }
+    private val logger = Logger.withTag("ToolCallLoop")
+
+    private val toolsByName: Map<String, AppTool> = tools.associateBy { it.name }
     private val definitions: List<ToolDefinition> = tools.map { it.definition }
     private val json: Json = json
 
     fun run(
         initialMessages: List<ChatMessage>,
-        stream: (List<ChatMessage>, List<ToolDefinition>) -> Flow<ModelStreamFrame>,
+        stream: suspend (List<ChatMessage>, List<ToolDefinition>) -> Flow<ModelStreamFrame>,
     ): Flow<AgentEvent> =
         flow {
             var current: List<ChatMessage> = initialMessages
@@ -73,7 +75,7 @@ internal class ToolCallLoop(
         current: List<ChatMessage>,
         definitions: List<ToolDefinition>,
         callPrefix: String,
-        stream: (List<ChatMessage>, List<ToolDefinition>) -> Flow<ModelStreamFrame>,
+        stream: suspend (List<ChatMessage>, List<ToolDefinition>) -> Flow<ModelStreamFrame>,
         onText: suspend (String) -> Unit,
     ): RoundOutcome {
         val text = StringBuilder()
@@ -93,7 +95,13 @@ internal class ToolCallLoop(
                     val arguments =
                         try {
                             json.parseToJsonElement(frame.arguments)
-                        } catch (e: Exception) {
+                        } catch (cancellation: CancellationException) {
+                            throw cancellation
+                        } catch (malformed: SerializationException) {
+                            // The model sent arguments that are not JSON. The tool's own
+                            // decoder will report the mismatch back to the model with the
+                            // tool's schema; this log says which call it was.
+                            logger.w(malformed) { "tool call ${frame.name} carried arguments that are not JSON" }
                             kotlinx.serialization.json.JsonNull
                         }
                     calls +=

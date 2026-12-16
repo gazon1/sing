@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.serialization.TypeToken
+import com.singularity.todo.core.ai.JsonTool
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -26,11 +25,7 @@ data class SearchDocsInput(
  * decision attached.
  */
 class SearchDocsTool(private val storage: AdrStorage) :
-    SimpleTool<SearchDocsInput>(
-        TypeToken.of(SearchDocsInput::class.java),
-        NAME,
-        DESCRIPTION,
-    ) {
+    JsonTool<SearchDocsInput>(SearchDocsInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: SearchDocsInput): String {
         val envelope = storage.search.searchDocuments(args.query, SearchScope.from(args.scope), args.limit)
         return Json.encodeToString(SearchEnvelope.serializer(), envelope)

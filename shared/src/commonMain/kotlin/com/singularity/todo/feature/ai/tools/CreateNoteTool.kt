@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.serialization.TypeToken
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.core.ai.ToolOutputJson
 import com.singularity.todo.feature.notes.NoteId
 import com.singularity.todo.feature.notes.domain.NoteContentMapper
@@ -56,7 +55,7 @@ class CreateNoteTool(
     private val proposals: ProposalRepository,
     private val currentUser: ProfileAwareCurrentUser,
     private val clock: Clock,
-) : SimpleTool<CreateNoteInput>(TypeToken.of(CreateNoteInput::class.java), NAME, DESCRIPTION) {
+) : JsonTool<CreateNoteInput>(CreateNoteInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: CreateNoteInput): String {
         val title = args.title.trim()
 

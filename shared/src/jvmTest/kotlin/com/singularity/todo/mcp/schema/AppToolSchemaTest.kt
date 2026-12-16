@@ -1,6 +1,6 @@
 package com.singularity.todo.mcp.schema
 
-import ai.koog.agents.core.tools.SimpleTool
+import com.singularity.todo.core.ai.AppTool
 import com.singularity.todo.core.platform.TimeZoneProvider
 import com.singularity.todo.feature.ai.tools.CreateTaskTool
 import com.singularity.todo.feature.ai.tools.GetTaskTool
@@ -35,19 +35,19 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Locks in the schema-builder contract that MCP clients depend on:
+ * Locks in the schema contract that MCP clients depend on:
  *  - The `\$schema` field is NEVER populated (it's the JSON Schema dialect URI).
  *  - Required parameters show up under `required`.
  *  - Optional parameters show up under `properties` but not `required`.
  *  - `anyOf` (e.g. `String?`) renders correctly.
  *  - Lists and nested objects descend recursively.
  *
- * We drive the builder through real tool descriptors (ListTasksTool, GetTaskTool, …)
- * rather than hand-rolling ToolDescriptor instances — the Koog constructor
- * signature isn't part of the public API we want to lock in.
+ * We drive the builder through real tools (ListTasksTool, GetTaskTool, …) rather than
+ * hand-rolling definitions: the tool's own serializer is what derives its schema, and a
+ * hand-rolled one would prove nothing about what the client will read.
  */
 @Tag("fast")
-class KoogJsonSchemaBuilderTest {
+class AppToolSchemaTest {
     @Test
     fun schema_field_is_never_populated_for_any_tool() {
         // The MCP SDK serializes ToolSchema.schema: String? as `$schema`, which
@@ -55,23 +55,23 @@ class KoogJsonSchemaBuilderTest {
         // embed the schema JSON there again, Fred Perry's Todo List (and
         // Claude Code) reject every tool with "unsupported dialect".
         for (tool in dataOnlyTools()) {
-            val descriptor = (tool as SimpleTool<*>).descriptor
-            val built = KoogJsonSchemaBuilder.build(descriptor)
+            val definition = tool.definition
+            val built = AppToolSchema.build(definition)
             assertNull(
                 actual = built.schema,
-                message = "Tool ${descriptor.name} must not populate \$schema; got '${built.schema}'",
+                message = "Tool ${definition.name} must not populate \$schema; got '${built.schema}'",
             )
             assertNull(
                 actual = built.defs,
-                message = "Tool ${descriptor.name} must not populate \$defs; got '${built.defs}'",
+                message = "Tool ${definition.name} must not populate \$defs; got '${built.defs}'",
             )
         }
     }
 
     @Test
     fun properties_contain_every_required_and_optional_parameter() {
-        val descriptor = (listTasksTool() as SimpleTool<*>).descriptor
-        val built = KoogJsonSchemaBuilder.build(descriptor)
+        val definition = listTasksTool().definition
+        val built = AppToolSchema.build(definition)
         val properties = built.properties ?: error("properties should not be null")
         // projectId, limit
         assertTrue("projectId" in properties.keys, "projectId must be in properties")
@@ -80,8 +80,8 @@ class KoogJsonSchemaBuilderTest {
 
     @Test
     fun required_field_lists_required_parameters() {
-        val descriptor = (getTaskTool() as SimpleTool<*>).descriptor
-        val built = KoogJsonSchemaBuilder.build(descriptor)
+        val definition = getTaskTool().definition
+        val built = AppToolSchema.build(definition)
         val required = built.required ?: emptyList()
         assertTrue("taskId" in required, "taskId should be required for get_task")
     }
@@ -91,12 +91,12 @@ class KoogJsonSchemaBuilderTest {
         // ToolSchema.type is hard-coded to "object" by the SDK; verify our builder
         // doesn't accidentally null it out through JsonObject construction.
         for (tool in dataOnlyTools()) {
-            val descriptor = (tool as SimpleTool<*>).descriptor
-            val built = KoogJsonSchemaBuilder.build(descriptor)
+            val definition = tool.definition
+            val built = AppToolSchema.build(definition)
             assertEquals(
                 expected = "object",
                 actual = built.type,
-                message = "Tool ${descriptor.name} should have type=object",
+                message = "Tool ${definition.name} should have type=object",
             )
         }
     }
@@ -105,8 +105,8 @@ class KoogJsonSchemaBuilderTest {
     fun anyof_renders_for_nullable_fields() {
         // create_task has many String? fields (description, projectId, …) — the
         // schema must use anyOf with [null, string] so MCP clients accept either.
-        val descriptor = (createTaskTool() as SimpleTool<*>).descriptor
-        val built = KoogJsonSchemaBuilder.build(descriptor)
+        val definition = createTaskTool().definition
+        val built = AppToolSchema.build(definition)
         val properties = built.properties ?: error("properties should not be null")
         val description = properties["description"] as? JsonObject ?: error("description must be object")
         val anyOf = description["anyOf"] as? JsonArray ?: error("description should use anyOf for nullable")
@@ -119,8 +119,8 @@ class KoogJsonSchemaBuilderTest {
     fun array_property_renders_items() {
         // create_task takes `tagIds: List<String>` — verify the schema marks
         // it as an array with string items, not collapses it to a bare string.
-        val descriptor = (createTaskTool() as SimpleTool<*>).descriptor
-        val built = KoogJsonSchemaBuilder.build(descriptor)
+        val definition = createTaskTool().definition
+        val built = AppToolSchema.build(definition)
         val properties = built.properties ?: error("properties should not be null")
         val tagIds = properties["tagIds"] as? JsonObject ?: error("tagIds must be an object")
         assertEquals("array", tagIds["type"]?.jsonPrimitive?.content)
@@ -134,12 +134,12 @@ class KoogJsonSchemaBuilderTest {
         // the no-`schema` check, no *property* inside the schema object
         // should ever be named "$schema".
         for (tool in dataOnlyTools()) {
-            val descriptor = (tool as SimpleTool<*>).descriptor
-            val built = KoogJsonSchemaBuilder.build(descriptor)
+            val definition = tool.definition
+            val built = AppToolSchema.build(definition)
             val properties = built.properties ?: continue
             assertFalse(
                 actual = "\$schema" in properties.keys,
-                message = "Tool ${descriptor.name} inputSchema.properties must not carry \$schema key",
+                message = "Tool ${definition.name} inputSchema.properties must not carry \$schema key",
             )
         }
     }
@@ -214,7 +214,7 @@ class KoogJsonSchemaBuilderTest {
         )
 
     /** Tools that don't need an LLM executor at construction time. */
-    private fun dataOnlyTools(): List<Any> =
+    private fun dataOnlyTools(): List<AppTool> =
         listOf(
             listTasksTool(),
             getTaskTool(),

@@ -29,7 +29,7 @@ import kotlin.time.measureTimedValue
  * ```
  * single<TextGenPort> { UsageRecordingTextGen(get(), get(), get(), get()) }
  * ```
- * where the delegate is the underlying Koog-backed implementation.
+ * where the delegate is the underlying model-backed implementation.
  */
 class UsageRecordingTextGen(
     private val delegate: TextGenPort,

@@ -2,19 +2,15 @@
 
 package com.singularity.todo.core.ai
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.prompt.Prompt
-import ai.koog.prompt.dsl.prompt
-import ai.koog.prompt.streaming.StreamFrame
-import ai.koog.serialization.TypeToken
-import ai.koog.utils.time.KoogClock
-import com.singularity.todo.core.ai.koog.KoogToolCallLoop
 import com.singularity.todo.core.llm.AgentEvent
 import com.singularity.todo.core.llm.ToolCallStatus
+import com.singularity.todo.core.llm.contract.ChatMessage
+import com.singularity.todo.core.llm.contract.ModelStreamFrame
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.builtins.serializer
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,7 +19,7 @@ import kotlin.test.assertTrue
 /**
  * A tool that answers, and remembers that it ran.
  */
-private class AnsweringTool : SimpleTool<Unit>(TypeToken.of(Unit::class.java), NAME, DESCRIPTION) {
+private class AnsweringTool : JsonTool<Unit>(Unit.serializer(), NAME, DESCRIPTION) {
     var ran: Boolean = false
         private set
 
@@ -41,7 +37,7 @@ private class AnsweringTool : SimpleTool<Unit>(TypeToken.of(Unit::class.java), N
 /**
  * A tool that fails, so the failure can be seen.
  */
-private class FailingTool : SimpleTool<Unit>(TypeToken.of(Unit::class.java), NAME, DESCRIPTION) {
+private class FailingTool : JsonTool<Unit>(Unit.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: Unit): String = throw IllegalStateException("the tool broke")
 
     companion object {
@@ -60,11 +56,11 @@ private class FailingTool : SimpleTool<Unit>(TypeToken.of(Unit::class.java), NAM
  */
 @Tag("fast")
 class ToolCallActivityTest {
-    private fun conversation(): Prompt =
-        prompt(Prompt.Empty, KoogClock.System) {
-            system("you are a test")
-            user("hello")
-        }
+    private fun conversation(): List<ChatMessage> =
+        listOf(
+            ChatMessage.System("you are a test"),
+            ChatMessage.User("hello"),
+        )
 
     /**
      * The model's rounds, one after the other.
@@ -74,25 +70,25 @@ class ToolCallActivityTest {
      * tool call would ask for one on every round, and the loop's cap would be the only
      * thing that stopped it.
      */
-    private class ScriptedModel(private val rounds: List<List<StreamFrame>>) {
+    private class ScriptedModel(private val rounds: List<List<ModelStreamFrame>>) {
         private var round = 0
 
-        fun next(): Flow<StreamFrame> {
-            val frames = rounds.getOrElse(round) { listOf(StreamFrame.TextDelta("done")) }
+        fun next(): Flow<ModelStreamFrame> {
+            val frames = rounds.getOrElse(round) { listOf(ModelStreamFrame.TextDelta("done")) }
             round++
             return flowOf(*frames.toTypedArray())
         }
     }
 
-    private fun scripted(vararg rounds: List<StreamFrame>): ScriptedModel = ScriptedModel(rounds.toList())
+    private fun scripted(vararg rounds: List<ModelStreamFrame>): ScriptedModel = ScriptedModel(rounds.toList())
 
     @Test
     fun theTextArrivesAsDeltas() =
         runTest {
             val events =
-                KoogToolCallLoop(tools = emptyList())
+                ToolCallLoop(tools = emptyList())
                     .run(conversation()) { _, _ ->
-                        flowOf(StreamFrame.TextDelta("Hello "), StreamFrame.TextDelta("there"))
+                        flowOf(ModelStreamFrame.TextDelta("Hello "), ModelStreamFrame.TextDelta("there"))
                     }.toList()
 
             val text = events.filterIsInstance<AgentEvent.TextDelta>().joinToString("") { it.text }
@@ -103,8 +99,8 @@ class ToolCallActivityTest {
     fun aTurnEndsWithCompletion() =
         runTest {
             val events =
-                KoogToolCallLoop(tools = emptyList())
-                    .run(conversation()) { _, _ -> flowOf(StreamFrame.TextDelta("done")) }
+                ToolCallLoop(tools = emptyList())
+                    .run(conversation()) { _, _ -> flowOf(ModelStreamFrame.TextDelta("done")) }
                     .toList()
 
             assertTrue(
@@ -119,12 +115,12 @@ class ToolCallActivityTest {
             val tool = AnsweringTool()
             val model =
                 scripted(
-                    listOf(StreamFrame.ToolCallComplete(id = "c1", name = AnsweringTool.NAME, content = "{}")),
-                    listOf(StreamFrame.TextDelta("done")),
+                    listOf(ModelStreamFrame.ToolCallComplete(id = "c1", name = AnsweringTool.NAME, arguments = "{}")),
+                    listOf(ModelStreamFrame.TextDelta("done")),
                 )
 
             val events =
-                KoogToolCallLoop(tools = listOf(tool))
+                ToolCallLoop(tools = listOf(tool))
                     .run(conversation()) { _, _ -> model.next() }
                     .toList()
 
@@ -140,12 +136,12 @@ class ToolCallActivityTest {
         runTest {
             val model =
                 scripted(
-                    listOf(StreamFrame.ToolCallComplete(id = "c1", name = FailingTool.NAME, content = "{}")),
-                    listOf(StreamFrame.TextDelta("done")),
+                    listOf(ModelStreamFrame.ToolCallComplete(id = "c1", name = FailingTool.NAME, arguments = "{}")),
+                    listOf(ModelStreamFrame.TextDelta("done")),
                 )
 
             val events =
-                KoogToolCallLoop(tools = listOf(FailingTool()))
+                ToolCallLoop(tools = listOf(FailingTool()))
                     .run(conversation()) { _, _ -> model.next() }
                     .toList()
 
@@ -158,12 +154,12 @@ class ToolCallActivityTest {
         runTest {
             val model =
                 scripted(
-                    listOf(StreamFrame.ToolCallComplete(id = "c1", name = AnsweringTool.NAME, content = "{}")),
-                    listOf(StreamFrame.TextDelta("done")),
+                    listOf(ModelStreamFrame.ToolCallComplete(id = "c1", name = AnsweringTool.NAME, arguments = "{}")),
+                    listOf(ModelStreamFrame.TextDelta("done")),
                 )
 
             val events =
-                KoogToolCallLoop(tools = listOf(AnsweringTool()))
+                ToolCallLoop(tools = listOf(AnsweringTool()))
                     .run(conversation()) { _, _ -> model.next() }
                     .toList()
 
@@ -176,12 +172,12 @@ class ToolCallActivityTest {
         runTest {
             val model =
                 scripted(
-                    listOf(StreamFrame.ToolCallComplete(id = null, name = AnsweringTool.NAME, content = "{}")),
-                    listOf(StreamFrame.TextDelta("done")),
+                    listOf(ModelStreamFrame.ToolCallComplete(id = null, name = AnsweringTool.NAME, arguments = "{}")),
+                    listOf(ModelStreamFrame.TextDelta("done")),
                 )
 
             val events =
-                KoogToolCallLoop(tools = listOf(AnsweringTool()))
+                ToolCallLoop(tools = listOf(AnsweringTool()))
                     .run(conversation()) { _, _ -> model.next() }
                     .toList()
 
@@ -196,17 +192,17 @@ class ToolCallActivityTest {
             val model =
                 scripted(
                     listOf(
-                        StreamFrame.ToolCallComplete(
+                        ModelStreamFrame.ToolCallComplete(
                             id = "c1",
                             name = AnsweringTool.NAME,
-                            content = """{"id":"t-42"}""",
+                            arguments = """{"id":"t-42"}""",
                         ),
                     ),
-                    listOf(StreamFrame.TextDelta("done")),
+                    listOf(ModelStreamFrame.TextDelta("done")),
                 )
 
             val events =
-                KoogToolCallLoop(tools = listOf(AnsweringTool()))
+                ToolCallLoop(tools = listOf(AnsweringTool()))
                     .run(conversation()) { _, _ -> model.next() }
                     .toList()
 

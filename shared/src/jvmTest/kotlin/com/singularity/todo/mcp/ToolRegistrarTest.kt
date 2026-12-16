@@ -1,12 +1,12 @@
 package com.singularity.todo.mcp
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.agents.core.tools.Tool
-import ai.koog.serialization.TypeToken
+import com.singularity.todo.core.ai.AppTool
+import com.singularity.todo.core.llm.contract.ToolDefinition
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
+import kotlinx.serialization.json.JsonElement
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
@@ -26,8 +26,12 @@ import kotlin.test.assertTrue
  */
 @Tag("fast")
 class ToolRegistrarTest {
-    private class EnabledTool : SimpleTool<Unit>(TypeToken.of(Unit::class.java), NAME, DESCRIPTION) {
-        override suspend fun execute(args: Unit): String = "{}"
+    private class EnabledTool : AppTool {
+        override val name: String = NAME
+        override val description: String = DESCRIPTION
+        override val definition: ToolDefinition = ToolDefinition(NAME, DESCRIPTION, EMPTY_SCHEMA)
+
+        override suspend fun execute(arguments: JsonElement): String = "{}"
 
         companion object {
             const val NAME = "enabled_tool"
@@ -35,8 +39,12 @@ class ToolRegistrarTest {
         }
     }
 
-    private class DisabledTool : SimpleTool<Unit>(TypeToken.of(Unit::class.java), NAME, DESCRIPTION) {
-        override suspend fun execute(args: Unit): String = "{}"
+    private class DisabledTool : AppTool {
+        override val name: String = NAME
+        override val description: String = DESCRIPTION
+        override val definition: ToolDefinition = ToolDefinition(NAME, DESCRIPTION, EMPTY_SCHEMA)
+
+        override suspend fun execute(arguments: JsonElement): String = "{}"
 
         companion object {
             const val NAME = "disabled_tool"
@@ -52,7 +60,11 @@ class ToolRegistrarTest {
      * pulled the graph out from under another test's registrar. A registrar that
      * resolves its own dependencies cannot be tested without that kind of shared state.
      */
-    private fun tools(): List<Tool<*, *>> = listOf(EnabledTool(), DisabledTool())
+    private fun tools(): List<AppTool> = listOf(EnabledTool(), DisabledTool())
+
+    private companion object {
+        const val EMPTY_SCHEMA = "{\"type\":\"object\",\"properties\":{}}"
+    }
 
     private fun server(): Server =
         Server(

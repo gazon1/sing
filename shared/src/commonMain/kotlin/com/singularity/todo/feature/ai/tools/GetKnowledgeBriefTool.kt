@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.serialization.TypeToken
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.core.ai.ToolOutputJson
 import com.singularity.todo.feature.notes.Note
 import com.singularity.todo.feature.notes.domain.NoteContentMapper
@@ -85,11 +84,7 @@ class GetKnowledgeBriefTool(
     private val notesRepository: NotesRepository,
     private val projectsRepository: ProjectsRepository,
     private val taskRepository: TaskRepository,
-) : SimpleTool<GetKnowledgeBriefInput>(
-        TypeToken.of(GetKnowledgeBriefInput::class.java),
-        NAME,
-        DESCRIPTION,
-    ) {
+) : JsonTool<GetKnowledgeBriefInput>(GetKnowledgeBriefInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: GetKnowledgeBriefInput): String {
         val projectId = args.projectId?.trim()?.takeIf { it.isNotEmpty() }
         val taskId = args.taskId?.trim()?.takeIf { it.isNotEmpty() }

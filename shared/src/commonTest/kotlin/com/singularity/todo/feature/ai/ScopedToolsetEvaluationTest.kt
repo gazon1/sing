@@ -2,18 +2,15 @@
 
 package com.singularity.todo.feature.ai
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.agents.core.tools.Tool
-import ai.koog.prompt.Prompt
-import ai.koog.prompt.dsl.prompt
-import ai.koog.prompt.streaming.StreamFrame
-import ai.koog.serialization.TypeToken
-import ai.koog.utils.time.KoogClock
+import com.singularity.todo.core.ai.AppTool
+import com.singularity.todo.core.ai.JsonTool
+import com.singularity.todo.core.ai.ToolCallLoop
 import com.singularity.todo.core.ai.filterTools
-import com.singularity.todo.core.ai.koog.KoogToolCallLoop
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.llm.AgentEvent
 import com.singularity.todo.core.llm.ToolCallStatus
+import com.singularity.todo.core.llm.contract.ChatMessage
+import com.singularity.todo.core.llm.contract.ModelStreamFrame
 import com.singularity.todo.feature.ai.tools.UpdateTaskTool
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -51,7 +48,7 @@ private const val CROSS_CUTTING_DOMAIN = "ai"
  * the loop's events tell "the call was honoured" apart from "the call was refused".
  */
 private class StubTool(private val toolName: String) :
-    SimpleTool<StubArgs>(TypeToken.of(StubArgs::class.java), toolName, "A stand-in for the $toolName tool.") {
+    JsonTool<StubArgs>(StubArgs.serializer(), toolName, "A stand-in for the $toolName tool.") {
     override suspend fun execute(args: StubArgs): String = """{"tool":"$toolName"}"""
 }
 
@@ -61,11 +58,11 @@ private class StubTool(private val toolName: String) :
  * The loop asks the model again after every round in which the model called a tool, so
  * a script has one entry per round.
  */
-private class ScriptedModel(private val rounds: List<List<StreamFrame>>) {
+private class ScriptedModel(private val rounds: List<List<ModelStreamFrame>>) {
     private var round = 0
 
-    fun next(): Flow<StreamFrame> {
-        val frames = rounds.getOrElse(round) { listOf(StreamFrame.TextDelta("done")) }
+    fun next(): Flow<ModelStreamFrame> {
+        val frames = rounds.getOrElse(round) { listOf(ModelStreamFrame.TextDelta("done")) }
         round++
         return flowOf(*frames.toTypedArray())
     }
@@ -175,8 +172,8 @@ class ScopedToolsetEvaluationTest {
     private fun toolbox(
         scope: Set<String>?,
         flags: Map<String, Boolean> = emptyMap(),
-        real: Map<String, Tool<*, *>> = emptyMap(),
-    ): List<Tool<*, *>> {
+        real: Map<String, AppTool> = emptyMap(),
+    ): List<AppTool> {
         val effective = scope?.plus(CROSS_CUTTING_DOMAIN)
         val entries = McpToolCatalog.catalog.filter { effective == null || it.domain in effective }
         val tools = entries.map { entry -> real[entry.name] ?: StubTool(entry.name) }
@@ -187,28 +184,32 @@ class ScopedToolsetEvaluationTest {
     private fun entry(name: String): McpToolCatalog.ToolEntry = McpToolCatalog.catalog.single { it.name == name }
 
     /** The script of the scenario: the expected call, the mistaken call, the answer. */
-    private fun script(scenario: Scenario): List<List<StreamFrame>> =
+    private fun script(scenario: Scenario): List<List<ModelStreamFrame>> =
         listOf(
             listOf(
-                StreamFrame.ToolCallComplete(id = "c1", name = scenario.expectedTool, content = scenario.expectedArgs),
+                ModelStreamFrame.ToolCallComplete(
+                    id = "c1",
+                    name = scenario.expectedTool,
+                    arguments = scenario.expectedArgs,
+                ),
             ),
-            listOf(StreamFrame.ToolCallComplete(id = "c2", name = scenario.confusableTool, content = "{}")),
-            listOf(StreamFrame.TextDelta("done")),
+            listOf(ModelStreamFrame.ToolCallComplete(id = "c2", name = scenario.confusableTool, arguments = "{}")),
+            listOf(ModelStreamFrame.TextDelta("done")),
         )
 
     /** Runs one turn of the scenario against one toolbox and reports what happened. */
     private suspend fun runTurn(
         scenario: Scenario,
-        tools: List<Tool<*, *>>,
+        tools: List<AppTool>,
     ): Turn {
         val model = ScriptedModel(script(scenario))
         val events =
-            KoogToolCallLoop(tools = tools)
+            ToolCallLoop(tools = tools)
                 .run(
-                    prompt(Prompt.Empty, KoogClock.System) {
-                        system("you are a test")
-                        user(scenario.prompt)
-                    },
+                    listOf(
+                        ChatMessage.System("you are a test"),
+                        ChatMessage.User(scenario.prompt),
+                    ),
                 ) { _, _ -> model.next() }
                 .toList()
 
@@ -225,7 +226,7 @@ class ScopedToolsetEvaluationTest {
                 .associate { it.id to it.name }
 
         return Turn(
-            offered = tools.map { it.descriptor.name },
+            offered = tools.map { it.name },
             calls = finalStatus.size,
             executed = finalStatus.filterValues { it == ToolCallStatus.COMPLETED }.keys.map { namesById.getValue(it) },
             refused = finalStatus.filterValues { it == ToolCallStatus.FAILED }.keys.map { namesById.getValue(it) },
@@ -311,7 +312,7 @@ class ScopedToolsetEvaluationTest {
                     McpToolCatalog.catalog
                         .filter { it.domain == CROSS_CUTTING_DOMAIN }
                         .map { it.name }
-                val scopedNames = scoped.map { it.descriptor.name }
+                val scopedNames = scoped.map { it.name }
                 assertTrue(
                     crossCutting.all { it in scopedNames },
                     "${scenario.title}: a scope must carry the $CROSS_CUTTING_DOMAIN domain, " +
@@ -321,7 +322,7 @@ class ScopedToolsetEvaluationTest {
                 val writeBehavior = McpToolCatalog.catalog.associate { it.name to it.writeBehavior }
                 val scopedWrites =
                     scoped
-                        .map { it.descriptor.name }
+                        .map { it.name }
                         .filter { writeBehavior[it] != WriteBehavior.READ_ONLY }
 
                 assertTrue(
@@ -338,9 +339,9 @@ class ScopedToolsetEvaluationTest {
 
             val scoped = toolbox(scope = setOf("notes", "projects"), flags = flags)
 
-            assertFalse("delete_note" in scoped.map { it.descriptor.name }, "a disabled tool must stay disabled")
-            assertFalse("list_projects" in scoped.map { it.descriptor.name }, "a disabled tool must stay disabled")
-            assertTrue("get_note" in scoped.map { it.descriptor.name }, "the tools that are on must still be there")
+            assertFalse("delete_note" in scoped.map { it.name }, "a disabled tool must stay disabled")
+            assertFalse("list_projects" in scoped.map { it.name }, "a disabled tool must stay disabled")
+            assertTrue("get_note" in scoped.map { it.name }, "the tools that are on must still be there")
         }
 
     @Test

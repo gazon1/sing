@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.serialization.TypeToken
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import kotlinx.serialization.Serializable
@@ -13,7 +12,7 @@ data class GetProjectInput(val projectId: String)
 data class GetProjectOutput(val id: String, val name: String, val description: String?)
 
 class GetProjectTool(private val projectsRepository: ProjectsRepository) :
-    SimpleTool<GetProjectInput>(TypeToken.of(GetProjectInput::class.java), NAME, DESCRIPTION) {
+    JsonTool<GetProjectInput>(GetProjectInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: GetProjectInput): String {
         val project = projectsRepository.get(ProjectId(args.projectId))
         val output =

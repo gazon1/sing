@@ -1,8 +1,10 @@
 package com.singularity.todo.core.llm.contract
 
+import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
+@Tag("fast")
 class ContractSmokeTest {
     @Test
     fun modelIdHoldsValues() {
