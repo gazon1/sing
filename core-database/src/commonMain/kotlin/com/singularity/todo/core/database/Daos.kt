@@ -2,6 +2,7 @@ package com.singularity.todo.core.database
 
 import androidx.room3.Dao
 import androidx.room3.Insert
+import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
 import androidx.room3.Transaction
 import androidx.room3.Upsert
@@ -2801,7 +2802,14 @@ interface ProjectInheritedTagGroupDao {
     /**
      * Unscoped upsert for the backup-restore path.
      * The join table carries no `user_id`; the owning project scopes the write.
+     *
+     * The conflict strategy is REPLACE, and the row is the reason why that is
+     * safe: the row carries nothing but the two ends of the link, so a row that
+     * is already there and a row that replaces it are the same row. A plain
+     * insert of a row that is already there is an error instead - and a
+     * restore whose base and whose change both carry the same link row would
+     * fail on the second payload, over a row it had already written.
      */
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(ref: ProjectInheritedTagGroupCrossRef)
 }

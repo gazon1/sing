@@ -411,6 +411,11 @@ non-alphanumeric characters with `_`.
 | `BACKUP_PUSH_BUTTON` | `backup_push` | |
 | `BACKUP_RESTORE_BUTTON` | `backup_restore_button` | |
 | `BACKUP_RESTORE_FROM_CLOUD_PREFIX` | `backup_restore_from_cloud_` | |
+| `BACKUP_RESTORE_ITEM_PREFIX` | `backup_restore_item_` | |
+| `BACKUP_RESTORE_MODE_CONFIRM` | `backup_restore_mode_confirm` | |
+| `BACKUP_RESTORE_MODE_KEEP` | `backup_restore_mode_keep` | |
+| `BACKUP_RESTORE_MODE_REPLACE` | `backup_restore_mode_replace` | |
+| `BACKUP_RESTORE_REPORT` | `backup_restore_report` | |
 | `BACKUP_TOP_BAR_BACK` | `backup_top_bar_back` | |
 
 ### Profile
@@ -626,6 +631,7 @@ use the expanded string directly).
 | `Dialog.title("discard")` | `"discard"` | `dialog_title_discard` | Dialog title |
 | `taskAction("Archive")` | `"Archive"` | `task_action_archive` | Long-press action rows |
 | `backupRestoreFromCloud("singularity_backup_1.zip")` | `"singularity_backup_1.zip"` | `backup_restore_from_cloud_singularity_backup_1_zip` | The Restore button of one archive in the cloud |
+| `backupRestoreItem("singularity_backup_1.zip")` | `"singularity_backup_1.zip"` | `backup_restore_item_singularity_backup_1_zip` | The Restore button of one archive in the list of local backups |
 | `profileItem("Personal")` | `"Personal"` | `profile_item_personal` | Profile list items |
 | `acpAgentChip("gemini-cli")` | `"gemini-cli"` | `acp_agent_chip_gemini_cli` | The chip that selects one agent of the registry |
 | `genUi("whatsnew")` | `"whatsnew"` | `genui_whatsnew` | GenUI surfaces |
