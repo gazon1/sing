@@ -51,8 +51,7 @@ class SpikeAgentTest {
                             AssistantMessage.ToolCall("write-1", "function", "create_tag", """{"name":"spike"}"""),
                         ),
                     ).build(),
-            )
-            .reply(finalAnswer)
+            ).reply(finalAnswer)
 
     /** The tools that ran, as the model saw them. */
     private fun toolsThatRan(model: ScriptedChatModel): List<String> =
