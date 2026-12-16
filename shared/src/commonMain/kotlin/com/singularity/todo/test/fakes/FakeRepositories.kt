@@ -456,6 +456,9 @@ class FakeBackupRepository : BackupRepository {
 
     /** The password the last cloud restore was given, as text. */
     var lastRestoredPassword: String? = null
+
+    /** What the last cloud restore was told to do about the rows the account already holds. */
+    var lastRestoreFromCloudKeepExisting: Boolean = false
         private set
 
     /** The password the last device authorization was given, as text. */
@@ -540,9 +543,11 @@ class FakeBackupRepository : BackupRepository {
     override suspend fun restoreFromCloud(
         remoteRef: String,
         password: CharArray,
+        keepExistingRows: Boolean,
     ): Result<RestoreResult> {
         lastRestoredRemoteRef = remoteRef
         lastRestoredPassword = password.concatToString()
+        lastRestoreFromCloudKeepExisting = keepExistingRows
         return restoreFromCloudResult
     }
 

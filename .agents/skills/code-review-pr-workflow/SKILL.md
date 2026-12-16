@@ -303,7 +303,7 @@ left nothing behind is a review the next reader cannot see.
 request, so the run that opened it finds no review and is red. After the review is
 posted, re-run the workflow: apply the `agent-reviewed` label (a pull-request-scoped
 trigger), or push. A run triggered by a *comment* would not help — GitHub counts the
-checks of such a run on the default branch, so the green would land on main and not on
+checks of such a run on the default branch, so the green would land there and not on
 the pull request.
 
 The reviewer and the author run under the same account, so "separate" is a fact about
@@ -363,7 +363,7 @@ Once all comments are resolved:
 
 If you merged the PR (author role):
 
-1. Verify CI is green on main
+1. Verify CI is green on the merged integration branch (`dev`), or on `main` for a release PR
 2. Update PROGRESS.md if this is part of an epic
 3. File retro ADR if significant findings during review
 

@@ -158,19 +158,8 @@ LOCAL_SURFACE = ROOT / "hk.pkl"
 #: The file that declares the populations and their properties — the same file
 #: the build reads. `settings.gradle.kts` and `build.gradle.kts` load it with
 #: Java's Properties parser, which reads both separators; this gate reads the
-#: populations through `workflow_gradle` (one reader for the mapping) and the
-#: properties itself, because no reader of them existed.
+#: whole file through `workflow_gradle`, the one reader for the contract.
 POPULATIONS_FILE = wg.POPULATIONS_FILE
-
-#: `population.property: value` — a property of a population.
-#:
-#: The COLON separator is what keeps a property out of the population mapping:
-#: the Python reader of the populations splits on `=`, so a property written
-#: with `=` would be read as a population named after the property.
-PROPERTY = re.compile(
-    r"^(?P<name>[A-Za-z0-9][A-Za-z0-9_-]*)\."
-    r"(?P<property>[A-Za-z0-9][A-Za-z0-9_-]*)\s*:\s*(?P<value>.*)$"
-)
 
 #: `TEST_POPULATION=full` — a population a workflow can select. A literal
 #: `-Ptest.population=full` selects one too, and is read the same way.
@@ -219,37 +208,6 @@ def _without_comments(text: str) -> str:
     )
 
 
-def read_properties(
-    path: pathlib.Path,
-) -> tuple[dict[tuple[str, str], str], list[tuple[int, str]]]:
-    """The properties the file declares, and the lines that spell them wrong.
-
-    Returns `({(population, property): value}, [(line number, line)])`. The
-    second list holds the lines that look like a property but are written with
-    `=`: the Python reader of the populations would read them as populations of
-    their own, so they are a finding rather than a property.
-    """
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise RuntimeError(f"the named test populations are unreadable: {path} ({exc})") from exc
-    properties: dict[tuple[str, str], str] = {}
-    miswritten: list[tuple[int, str]] = []
-    for lineno, raw in enumerate(text.splitlines(), start=1):
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        match = PROPERTY.match(line)
-        if match:
-            properties[(match["name"], match["property"])] = match["value"].strip()
-            continue
-        if "=" in line:
-            name = line.partition("=")[0].strip()
-            if "." in name:
-                miswritten.append((lineno, line))
-    return properties, miswritten
-
-
 def _questions() -> tuple[set[str], set[str], list[tuple[str, str]]]:
     """`(selectable populations, asked properties, name comparisons)`.
 
@@ -285,19 +243,11 @@ def _property_violations(verbose: bool = False) -> tuple[list[str], list[str], l
     listing: list[str] = []
 
     selectable, asked, compared = _questions()
-    properties, miswritten = read_properties(POPULATIONS_FILE)
-
-    for lineno, line in miswritten:
-        violations.append(
-            f"{POPULATIONS_FILE.name}:{lineno}: {line!r} is written with '=' — a property is "
-            f"written 'population.property: value', or the reader of the populations reads "
-            f"it as a population of its own"
-        )
+    populations, properties, parser_problems = wg.read_populations(POPULATIONS_FILE)
+    violations.extend(parser_problems)
 
     if not (selectable or asked or compared):
         return violations, notes, listing
-
-    populations = wg.load_populations()
 
     for name in sorted(selectable):
         if name not in populations:

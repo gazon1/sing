@@ -176,6 +176,16 @@ kover = "0.9.11"
 kotlinSdk = "0.16.0"
 kotlinxIo = "0.9.3"
 
+# Pkl — the configuration language.
+#
+# `pkl-tools` is the fat jar that carries the evaluator AND the official
+# Kotlin code generator (`org.pkl.codegen.kotlin.Main`). One version pins both,
+# so the generator and the language that describes the modules can never drift
+# apart. The proof that the generated Kotlin is usable from `commonMain` lives
+# in `shared/build.gradle.kts`; the boundary ADR is
+# `docs/decisions/2026-12-16-the-pkl-app-config-boundary.md`.
+pkl = "0.33.1"
+
 # The importer CLI's argument parser. A JVM library, used only by :import-cli.
 clikt = "5.2.1"
 datafaker = "3.0.0"
@@ -411,6 +421,11 @@ datafaker = { module = "net.datafaker:datafaker", version.ref = "datafaker" }
 detekt-api = { module = "dev.detekt:detekt-api", version.ref = "detekt" }
 detekt-test = { module = "dev.detekt:detekt-test", version.ref = "detekt" }
 detekt-test-utils = { module = "dev.detekt:detekt-test-utils", version.ref = "detekt" }
+
+# The Pkl tools — the fat jar that carries the Pkl evaluator AND the official
+# Kotlin code generator (`org.pkl.codegen.kotlin.Main`). It is a BUILD-TIME
+# dependency of `:shared` only: it never reaches an application artifact.
+pkl-tools = { module = "org.pkl-lang:pkl-tools", version.ref = "pkl" }
 
 [bundles]
 # Koin — core DI + Compose integration + annotations, always together

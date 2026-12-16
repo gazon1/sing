@@ -62,6 +62,7 @@ import com.singularity.todo.feature.tags.data.TagGroupRepositoryImpl
 import com.singularity.todo.feature.tags.data.TagsRepositoryImpl
 import com.singularity.todo.feature.tasks.data.TaskRepositoryImpl
 import com.singularity.todo.feature.tasks.domain.logic.DependencyValidatorImpl
+import com.singularity.todo.feature.tasks.domain.model.EditorDraftKey
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskDraftKeys
 import com.singularity.todo.feature.tasks.domain.model.TaskKind
@@ -2232,26 +2233,6 @@ class ProfileResetReachesTheWholeProfileTest {
     }
 
     /**
-     * The draft keys the editors write, read from the constants of `TaskDraftKeys`.
-     *
-     * The writers and the cleanup are two different members of the same object: the
-     * editors save under the constants, and the reset clears the prefixes in
-     * `EDITOR_RESTORE_PREFIXES`. Reading the writers from the constants — rather
-     * than from the cleanup list — is what keeps this check from being circular: a
-     * list built from the cleanup list would supply its own expectations, and a
-     * writer that used a key the cleanup did not name would never be noticed.
-     *
-     * The constants are read by reflection, so a key added to the object is picked
-     * up here without the test being edited — and the check below says whether the
-     * cleanup reaches it.
-     */
-    private fun writerDraftKeys(): List<String> =
-        TaskDraftKeys::class.java.fields
-            .filter { it.type == String::class.java }
-            .map { it.get(null) as String }
-            .distinct()
-
-    /**
      * The draft keys the editors write, expanded into the concrete keys a user
      * would have written.
      *
@@ -2260,34 +2241,63 @@ class ProfileResetReachesTheWholeProfileTest {
      * and not the others is a clear that reached the prefix by luck.
      */
     private fun editorScenarioDraftKeys(): List<String> =
-        writerDraftKeys().flatMap { key ->
-            if (key == TaskDraftKeys.AGENDA_SECTION_PREFIX) {
+        TaskDraftKeys.EDITOR_RESTORE_PREFIXES.flatMap { prefix ->
+            if (prefix == TaskDraftKeys.AGENDA_SECTION_PREFIX) {
                 listOf("inbox", "today", "someday", "week-42").map { section ->
                     TaskDraftKeys.agendaSection(section)
                 }
             } else {
-                listOf(key)
+                listOf(prefix)
             }
         }
 
     /**
-     * Every draft key the editors write is inside the namespace the reset clears.
+     * Every declared draft key is taken by the profile reset.
      *
-     * The two lists are independent: the keys come from the writers' constants, the
-     * prefixes from the cleanup. A key the editors write and the cleanup does not
-     * name is a draft that survives the reset — and it is the *editor* that is then
-     * wrong, because it restores a draft the user believes was erased.
+     * The declaration says which keys the editors write and what a reset does with
+     * each of them. This test watches the reset rather than the list it was given:
+     * a draft is written under every declared key, the reset runs, and every key
+     * the declaration clears is empty afterwards.
+     *
+     * A key that the declaration does not clear survives — and that is the decision
+     * the declaration makes, stated in one place.
      */
     @Test
-    fun `every draft key the editors write is inside the namespace the reset clears`() {
-        val prefixes = TaskDraftKeys.EDITOR_RESTORE_PREFIXES
+    fun `every declared draft key is taken by the profile reset`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "declared_drafts.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
 
-        writerDraftKeys().forEach { key ->
-            assertTrue(
-                prefixes.any { prefix -> key == prefix || key.startsWith(prefix) },
-                "the editors write a draft at $key and the reset does not clear it — " +
-                    "the cleanup's prefixes are $prefixes",
-            )
+            EditorDraftKey.entries.forEach { entry ->
+                store.save(entry.key, leftoverDraft(), TaskDraft.serializer())
+            }
+
+            resetter(draftStore = store).resetContent()
+
+            EditorDraftKey.entries.forEach { entry ->
+                val left = store.load(entry.key, TaskDraft.serializer())
+                if (entry.clearedOnProfileReset) {
+                    assertNull(
+                        left,
+                        "the draft at ${entry.key} is the profile's content and the reset " +
+                            "must take it with it",
+                    )
+                } else {
+                    assertNotNull(
+                        left,
+                        "the declaration says the draft at ${entry.key} is not the profile's " +
+                            "content, so the reset must leave it",
+                    )
+                }
+            }
+        } finally {
+            storeScope.cancel()
         }
     }
 

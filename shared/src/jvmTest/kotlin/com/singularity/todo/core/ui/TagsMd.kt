@@ -462,6 +462,15 @@ object TagsMd {
                 )
             }
 
+            "backupRestoreItem" -> {
+                DynamicMeta(
+                    fnName,
+                    "Backup",
+                    "singularity_backup_1.zip",
+                    "The Restore button of one archive in the list of local backups",
+                )
+            }
+
             "SavedSearches.chip" -> {
                 DynamicMeta(fnName, "Search", "My search", "Saved search chips")
             }
