@@ -2,9 +2,11 @@ package com.singularity.todo.feature.flows.profile
 
 import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.feature.profile.presentation.SignOutExplanation
 import com.singularity.todo.feature.profile.presentation.signOutExplanation
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
@@ -27,8 +29,8 @@ class SignOutExplanationTest {
         val signedIn = signOutExplanation(SIGNED_IN)
         val anonymous = signOutExplanation(Session.Anonymous(userId = UserId.anonymous))
 
-        assertTrue(signedIn.isNotBlank(), "the signed-in card explains nothing")
-        assertTrue(anonymous.isNotBlank(), "the anonymous card explains nothing")
+        assertEquals(SignOutExplanation.SignedIn, signedIn, "the signed-in card explains nothing")
+        assertEquals(SignOutExplanation.Anonymous, anonymous, "the anonymous card explains nothing")
         assertNotEquals(
             signedIn,
             anonymous,

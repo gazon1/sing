@@ -192,6 +192,15 @@ private class CutShortAfterCommit(private val delegate: AttachmentRepository) : 
 
     override suspend fun create(attachment: Attachment): Result<Attachment> {
         val written = delegate.create(attachment)
+        return cutShortUnlessTakeBack(written)
+    }
+
+    override suspend fun createAssumingPathLock(attachment: Attachment): Result<Attachment> {
+        val written = delegate.createAssumingPathLock(attachment)
+        return cutShortUnlessTakeBack(written)
+    }
+
+    private fun cutShortUnlessTakeBack(written: Result<Attachment>): Result<Attachment> {
         if (!cutShort) {
             cutShort = true
             throw CancellationException("the seed was cut short after the row was committed")

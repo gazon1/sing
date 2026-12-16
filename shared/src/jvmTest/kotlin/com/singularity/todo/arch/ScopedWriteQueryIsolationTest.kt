@@ -296,6 +296,9 @@ class ScopedWriteQueryIsolationTest {
                 "DELETE FROM sync_state" to
                     "drains every scope at once — used on sign-out; leaving another " +
                     "account's cursor behind would resume it inside the wrong history",
+                "DELETE FROM attachment_cleanup WHERE localPath = :localPath" to
+                    "attachment_cleanup is a device-local table of cleanup jobs with no " +
+                    "user dimension; each job is identified by the file path it tracks",
             )
     }
 }

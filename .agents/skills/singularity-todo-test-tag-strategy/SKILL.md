@@ -40,6 +40,10 @@ class TaskDetailViewModelTest {
 }
 ```
 
+A class whose wall-clock budget can expire under host load also carries
+`@Tag("slow:load")`. Run that slice with `-Ptest.tags=slow:load`; the primary
+`slow` tag stays present because the named populations select on it.
+
 **Where to put the import:** after the JUnit 5 platform imports, before the class declaration:
 
 ```kotlin
@@ -131,17 +135,18 @@ do not rely on a tag to schedule it.
 ### CI Tag Handling
 
 CI runs **two populations**, and the decision is made in ONE place — the
-"Select test population" step of the `tests` job in `.github/workflows/ci.yml` —
-and every later Gradle invocation in that job reads the resulting
+"Select test population" step of the `changes` job in `.github/workflows/ci.yml`
+— and every later Gradle invocation in the suite job reads the resulting
 `$TEST_POPULATION`.
 
 | event | population | what runs |
 |---|---|---|
-| `pull_request` without the `run-full-tests` label | `fast` | the fast classes |
-| `pull_request` with the label | `full` | everything |
-| `push` | `fast` | the fast classes |
+| PR into `dev` without the `run-full-tests` label | `fast` | the fast classes |
+| PR into `dev` with the label | `full` | everything |
+| PR into `main` (`dev -> main` or an emergency head) | `full` | everything, regardless of labels |
+| `push` to `dev` or `main` | `fast` | the fast classes; `push main` is the minimal exact-SHA post-merge release gate without coverage/slow/detekt, so it never repeats the full suite |
 | `schedule` (nightly, 01:00 UTC) | `full` | everything |
-| `workflow_dispatch` | `full` | everything |
+| `workflow_dispatch` | requested | defaults to `full`; syntax is checked before output and the whole populations file plus exact key membership are validated through `workflow_gradle` |
 
 A population is a NAME. The tags it selects live in
 `config/test-populations.properties` — one file, read by the build, by the

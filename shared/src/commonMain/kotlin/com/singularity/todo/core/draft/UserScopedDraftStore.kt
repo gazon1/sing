@@ -1,5 +1,6 @@
 package com.singularity.todo.core.draft
 
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.CurrentUserContext
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerializationStrategy
@@ -57,5 +58,12 @@ class UserScopedDraftStore(private val currentUser: CurrentUserContext, private 
      */
     override suspend fun clearPrefix(prefix: String) {
         delegate.clearPrefix(userIdPrefix + prefix)
+    }
+
+    override suspend fun clearPrefixForUser(
+        userId: UserId,
+        prefix: String,
+    ) {
+        delegate.clearPrefix("${userId.value}:$prefix")
     }
 }

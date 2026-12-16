@@ -1,7 +1,10 @@
 package com.singularity.todo.application.di
 
+import com.singularity.todo.application.profile.ProfileCleanupRecovery
 import com.singularity.todo.application.profile.ProfileContentResetCoordinator
 import com.singularity.todo.application.profile.ProfileResetDeps
+import com.singularity.todo.core.coroutines.createBackgroundScope
+import com.singularity.todo.core.observability.crashReportingFailureHandler
 import com.singularity.todo.core.wipe.ContentResetter
 import org.koin.core.module.Module
 import org.koin.dsl.module
@@ -28,7 +31,11 @@ fun applicationModule(): Module =
         // tables it reaches is production behaviour: it lives in the application
         // layer, and `scripts/ci/check-profile-reset-inventory.py` keeps it, the
         // inventory document and the Room schema in step.
-        single<ContentResetter> {
+        // The coordinator is bound by its own type as well as by the port: the
+        // recovery that finishes an interrupted cleanup needs the concrete class,
+        // and there must be only one of them, so that the port and the recovery
+        // see the same journal.
+        single {
             ProfileContentResetCoordinator(
                 deps =
                     ProfileResetDeps(
@@ -43,6 +50,7 @@ fun applicationModule(): Module =
                         timeEntryDao = get(),
                         savedSearchDao = get(),
                         attachmentDao = get(),
+                        attachmentCleanupDao = get(),
                         annotationDao = get(),
                         attachmentStorage = get(),
                         proposalDao = get(),
@@ -52,6 +60,8 @@ fun applicationModule(): Module =
                         googleEventShadowDao = get(),
                         chatConversationDao = get(),
                         chatMessageDao = get(),
+                        // The journal of the work the wipe owes outside the database.
+                        profileCleanupObligationDao = get(),
                         // The reset runs in one transaction, so that a failure in the
                         // middle of it leaves the profile whole rather than half
                         // deleted. The repositories' own writes join it.
@@ -59,6 +69,18 @@ fun applicationModule(): Module =
                     ),
                 draftStore = get(),
                 currentUser = get(),
+                clock = get(),
+            )
+        }
+        single<ContentResetter> { get<ProfileContentResetCoordinator>() }
+
+        // A process that died between the commit of a profile delete and the work
+        // that waited for it left the obligation behind. The recovery picks it up
+        // when the entry point starts it.
+        single {
+            ProfileCleanupRecovery(
+                coordinator = get(),
+                scope = createBackgroundScope(crashReportingFailureHandler(get())),
             )
         }
     }

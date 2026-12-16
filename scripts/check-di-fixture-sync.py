@@ -23,7 +23,7 @@ every definition in the graph and fails on the first one that cannot be built.
 What it cannot do is fail *early*. This gate reads the same two facts from the
 sources — the parameter types a definition destructures, and the values the
 fixture hands it — and compares them without a JVM, so it runs in the static
-gates and in the pre-push hook, in seconds.
+gates and in the commit hook, in seconds.
 
 What it compares
 ----------------
@@ -74,9 +74,8 @@ from sgate.gatekit.findings import BLOCKING, Finding
 CLEAN = 0
 VALIDATION_FAILURE = 1
 
-#: The repository root — the tree to check. The pre-push hook runs this script
-#: against a throwaway checkout of the tree being pushed, while the script
-#: itself comes from the repository the hook runs in, so the root is an argument
+#: The repository root — the tree to check. A caller may name another tree,
+#: so the root is an argument and not a derivation.
 #: and not a derivation.
 DEFAULT_ROOT = Path(__file__).resolve().parent.parent
 

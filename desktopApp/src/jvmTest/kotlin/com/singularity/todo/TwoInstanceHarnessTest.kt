@@ -1,6 +1,7 @@
 package com.singularity.todo
 
 import com.singularity.todo.core.database.AppDatabase
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.sync.BatchPushRequest
 import com.singularity.todo.core.sync.DeltaPatch
 import com.singularity.todo.core.sync.DocType
@@ -9,15 +10,23 @@ import com.singularity.todo.core.sync.FieldOp
 import com.singularity.todo.core.sync.Hlc
 import com.singularity.todo.core.sync.SyncApiClient
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.test.helpers.TwoInstanceHarness
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Tag
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
@@ -25,6 +34,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Two app instances, two databases, one server.
@@ -183,4 +193,283 @@ class TwoInstanceHarnessTest {
                 assertEquals("task-1", events.single().entityId)
             }
         }
+
+    /**
+     * A change pushed on one instance lands in the other instance's own rows.
+     *
+     * The row is written where the pull happens: the receiving instance's
+     * database, through the app's own pull path. The pushing instance is left
+     * with nothing, because it never wrote the row — it pushed a change, and a
+     * push is not a row.
+     *
+     * The pull is asked for, not waited for: nothing in the harness polls, so
+     * what the instance holds afterwards is decided by the test.
+     */
+    @Test
+    fun `a change pushed on one instance lands in the other instance's rows`() =
+        runTest {
+            TwoInstanceHarness.start().use { harness ->
+                val taskId = TaskId("pulled-task")
+                val task =
+                    Task(
+                        id = taskId,
+                        title = "Pushed on A",
+                        description = null,
+                        userId = UserId(harness.instanceA.account),
+                        createdAt = Clock.System.now(),
+                        updatedAt = Clock.System.now(),
+                    )
+
+                val response =
+                    harness.instanceA.syncClient.batchPush(
+                        BatchPushRequest(
+                            deviceId = "device-a",
+                            profileId = ProfileId.default.value,
+                            patches = listOf(taskPatch(task)),
+                        ),
+                    )
+                assertTrue(response.results.single().ok, "the push must be accepted by the server")
+
+                harness.instanceB.pull()
+
+                val onB =
+                    assertNotNull(
+                        harness.instanceB.tasks.get(taskId),
+                        "the pushed task must reach the receiving instance's own rows",
+                    )
+                assertEquals(task.title, onB.title)
+                assertNull(
+                    harness.instanceA.tasks.get(taskId),
+                    "the pushing instance must not hold the row it pushed",
+                )
+            }
+        }
+
+    /**
+     * The patch that carries a task to the server.
+     *
+     * The whole task travels, minus the four fields the server owns: the id is
+     * the row's key, the owner comes from the session, and the version and the
+     * clock are the server's and the writer's.
+     */
+    private fun taskPatch(task: Task): DeltaPatch =
+        DeltaPatch(
+            patchId = "patch-${task.id.value}",
+            entityId = task.id.value,
+            entityType = DocType.Task,
+            baseVersion = 0L,
+            hlc = Hlc.of(1_000L, 0, "device-a"),
+            ops =
+                task
+                    .toJson()
+                    .filterKeys { it !in SERVER_OWNED_FIELDS }
+                    .map { (field, value) -> FieldChange(field, FieldOp.SET, value) },
+        )
+
+    /**
+     * A restart is the same application, opened again.
+     *
+     * The file is the same one — that is what makes it a restart and not a
+     * second application — and the new graph really works on it: the row the
+     * first graph wrote is still there, read through the new one. The old
+     * graph is closed, because a graph that outlived its database would keep
+     * answering with rows nobody can write to any more.
+     */
+    @Test
+    fun `a restart keeps the database file and what is in it`() =
+        runTest {
+            TwoInstanceHarness.start().use { harness ->
+                val deviceA = harness.instanceA
+                val path = deviceA.databasePath
+                val database = deviceA.database
+                val koin = deviceA.koin
+
+                val taskId = TaskId("restart-task")
+                deviceA.tasks
+                    .create(
+                        Task(
+                            id = taskId,
+                            title = "Written before the restart",
+                            description = null,
+                            userId = UserId(deviceA.account),
+                            createdAt = Clock.System.now(),
+                            updatedAt = Clock.System.now(),
+                        ),
+                    ).getOrThrow()
+
+                val restarted = harness.restart(deviceA)
+
+                assertEquals(path, restarted.databasePath, "the restart opens the same file")
+                assertNotSame(koin, restarted.koin, "the restart builds a new graph")
+                assertDatabaseClosed(database, "the old database is closed")
+                assertNotNull(
+                    restarted.tasks.get(taskId),
+                    "the new graph reads the file the old graph wrote",
+                )
+            }
+        }
+
+    /**
+     * A restart keeps the queue.
+     *
+     * The queue is in the database, so it survives the restart like any other
+     * row — and a restart that lost it would lose the user's work, which is
+     * the one thing a restart may not do.
+     */
+    @Test
+    fun `a restart keeps the changes that are waiting to be sent`() =
+        runTest {
+            TwoInstanceHarness.start().use { harness ->
+                val deviceA = harness.instanceA
+                deviceA.connection.online = false
+
+                deviceA.tasks
+                    .create(
+                        Task(
+                            id = TaskId("restart-queued"),
+                            title = "Queued before the restart",
+                            description = null,
+                            userId = UserId(deviceA.account),
+                            createdAt = Clock.System.now(),
+                            updatedAt = Clock.System.now(),
+                        ),
+                    ).getOrThrow()
+                assertEquals(1, deviceA.pendingChanges(), "the change is waiting to be sent")
+
+                val restarted = harness.restart(deviceA)
+
+                assertEquals(
+                    1,
+                    restarted.pendingChanges(),
+                    "the queue lives in the database, so the restart keeps it",
+                )
+            }
+        }
+
+    /**
+     * A restart that cannot rebuild leaves nothing open behind it.
+     *
+     * The old instance is closed before the new one is built, so a build that
+     * fails cannot leave the old graph and its database open on the side —
+     * holding a file that is about to be thrown away.
+     */
+    @Test
+    fun `a restart that cannot rebuild leaves the old instance closed`() =
+        runTest {
+            TwoInstanceHarness.start().use { harness ->
+                val deviceA = harness.instanceA
+                val database = deviceA.database
+
+                // The file the instance works on is replaced by a directory of
+                // the same name: the new graph cannot open it.
+                val path = File(deviceA.databasePath)
+                assertTrue(path.delete(), "the database file must be there to be replaced")
+                assertTrue(path.mkdirs(), "the directory must be there instead")
+
+                assertFailsWith<Exception> {
+                    harness.restart(deviceA)
+                }
+
+                assertDatabaseClosed(
+                    database,
+                    "the old database is closed even though the rebuild failed",
+                )
+            }
+        }
+
+    /**
+     * A profile switch that fails does not leave the pull waiting at the gate.
+     *
+     * The gate holds a pull inside the server so a device-side action can
+     * happen while that pull is in flight. If the action fails and the gate is
+     * not released, the pull waits for ever — and the failure that caused it
+     * is swallowed by the hang it left behind: the scenario does not fail, it
+     * stops.
+     *
+     * So the pull that was waiting is released whatever happened, and it goes
+     * through.
+     */
+    @Test
+    fun `a failed profile switch releases the pull it was holding`() =
+        runTest {
+            TwoInstanceHarness.start().use { harness ->
+                val deviceB = harness.instanceB
+
+                // The pull waits at the gate, and the switch that follows is
+                // expected to fail. What matters is that the failure does not
+                // leave the pull waiting: the gate is released on the way out
+                // of the critical section, whatever happened inside it.
+                val gate = harness.server.pausePulls()
+                val pulling = async { deviceB.pull() }
+                try {
+                    gate.awaitPull()
+                    assertFailsWith<IllegalStateException> {
+                        // A profile that does not exist: the switch cannot happen.
+                        deviceB.switchToProfile(ProfileId.fromString("no-such-profile"))
+                    }
+                } finally {
+                    gate.release()
+                }
+
+                // The pull went through: the gate did not hold it for ever.
+                val outcome =
+                    withContext(Dispatchers.Default) {
+                        withTimeout(30.seconds) {
+                            pulling.await()
+                        }
+                    }
+                assertNotNull(outcome, "the pull finished once the gate was released")
+            }
+        }
+
+    /**
+     * Closing the harness closes everything it opened.
+     *
+     * Both graphs, both databases, and the temporary directory they lived in:
+     * a harness that left a database open would hold a file that nothing can
+     * clean up, and one that left the directory would leave the rows behind
+     * for the next test to find.
+     */
+    @Test
+    fun `closing the harness closes both graphs and both databases and removes the files`() =
+        runTest {
+            val harness = TwoInstanceHarness.start()
+            val pathA = harness.instanceA.databasePath
+            val pathB = harness.instanceB.databasePath
+            val databaseA = harness.instanceA.database
+            val databaseB = harness.instanceB.database
+
+            harness.close()
+
+            assertDatabaseClosed(databaseA, "instance A's database is closed")
+            assertDatabaseClosed(databaseB, "instance B's database is closed")
+            assertFalse(File(pathA).exists(), "instance A's file is gone with the directory")
+            assertFalse(File(pathB).exists(), "instance B's file is gone with the directory")
+            assertFailsWith<Exception> {
+                harness.instanceA.koin.get<SyncApiClient>()
+            }
+        }
+
+    private companion object {
+        /** The fields the server owns: a patch that names one of them is refused whole. */
+        val SERVER_OWNED_FIELDS = setOf("id", "userId", "serverVersion", "hlc")
+    }
+
+    /**
+     * Asserts that the database is closed.
+     *
+     * Room 3 has no `isOpen` to read, so the closed state is observed the way a
+     * caller meets it: the next query on the database fails, because the
+     * database answers nothing any more.
+     */
+    private suspend fun assertDatabaseClosed(
+        database: AppDatabase,
+        message: String,
+    ) {
+        val failure =
+            assertFailsWith<IllegalStateException> {
+                database.profileDao().getById("closed-database-probe")
+            }
+        assertEquals("Database is closed", failure.message, message)
+    }
 }

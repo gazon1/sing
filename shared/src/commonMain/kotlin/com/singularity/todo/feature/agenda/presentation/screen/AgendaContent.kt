@@ -74,7 +74,8 @@ import com.singularity.todo.feature.tasks.domain.model.TaskMarking
 import com.singularity.todo.feature.tasks.presentation.components.list.SwipeableTaskRow
 import com.singularity.todo.feature.tasks.presentation.components.list.TaskRowFlat
 import com.singularity.todo.feature.tasks.presentation.model.TaskUi
-import com.singularity.todo.preview.PreviewSamples
+import com.singularity.todo.feature.tasks.preview.TaskPreviewSamples
+import com.singularity.todo.preview.PreviewFixtures
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.persistentListOf
@@ -758,7 +759,7 @@ private fun AgendaContentEmptyPreview() =
             state =
                 AgendaUiState.Loaded(
                     sections = persistentListOf(),
-                    today = PreviewSamples.today,
+                    today = PreviewFixtures.today,
                 ),
             title = "Agenda",
             onIntent = {},
@@ -769,40 +770,40 @@ private fun AgendaContentEmptyPreview() =
 @Composable
 private fun AgendaContentLoadedPreview() =
     PreviewThemed(darkTheme = false, useSurface = false) {
-        val today = PreviewSamples.today
+        val today = PreviewFixtures.today
         val yesterday = today.minus(1, DateTimeUnit.DAY)
         val tomorrow = today.plus(1, DateTimeUnit.DAY)
 
         val overdueTask =
-            PreviewSamples.task(
+            TaskPreviewSamples.task(
                 id = "t1",
                 title = "Overdue task",
                 dueDate = yesterday,
                 completed = false,
             )
         val todayTask =
-            PreviewSamples.task(
+            TaskPreviewSamples.task(
                 id = "t2",
                 title = "Due today",
                 dueDate = today,
                 completed = false,
             )
         val completedTask =
-            PreviewSamples.task(
+            TaskPreviewSamples.task(
                 id = "t3",
                 title = "Completed task",
                 dueDate = today,
                 completed = true,
             )
         val pinnedTask =
-            PreviewSamples.task(
+            TaskPreviewSamples.task(
                 id = "t4",
                 title = "Pinned task",
                 dueDate = tomorrow,
                 pinned = true,
             )
         val noDateTask =
-            PreviewSamples.task(
+            TaskPreviewSamples.task(
                 id = "t5",
                 title = "No date set",
                 dueDate = null,
@@ -874,10 +875,10 @@ private fun AgendaContentLoadedPreview() =
 @Composable
 private fun AgendaContentSelectionModePreview() =
     PreviewThemed(darkTheme = false, useSurface = false) {
-        val today = PreviewSamples.today
+        val today = PreviewFixtures.today
 
-        val task1 = PreviewSamples.task(id = "t1", title = "Task 1", dueDate = today)
-        val task2 = PreviewSamples.task(id = "t2", title = "Task 2", dueDate = today)
+        val task1 = TaskPreviewSamples.task(id = "t1", title = "Task 1", dueDate = today)
+        val task2 = TaskPreviewSamples.task(id = "t2", title = "Task 2", dueDate = today)
 
         AgendaContent(
             state =
@@ -908,7 +909,7 @@ private fun AgendaContentSelectionModePreview() =
 @Composable
 private fun AgendaContentDarkPreview() =
     PreviewThemed(darkTheme = true, useSurface = false) {
-        val today = PreviewSamples.today
+        val today = PreviewFixtures.today
 
         AgendaContent(
             state =
@@ -921,11 +922,16 @@ private fun AgendaContentDarkPreview() =
                                 tasks =
                                     persistentListOf(
                                         AgendaRowItem(
-                                            task = PreviewSamples.task(id = "t1", title = "Review PR", dueDate = today),
+                                            task =
+                                                TaskPreviewSamples.task(
+                                                    id = "t1",
+                                                    title = "Review PR",
+                                                    dueDate = today,
+                                                ),
                                         ),
                                         AgendaRowItem(
                                             task =
-                                                PreviewSamples.task(
+                                                TaskPreviewSamples.task(
                                                     id = "t2",
                                                     title = "Send report",
                                                     dueDate = today,

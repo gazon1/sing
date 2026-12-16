@@ -1,5 +1,7 @@
 package com.singularity.todo.application.profile
 
+import com.singularity.todo.core.attachments.AttachmentCleanupDao
+import com.singularity.todo.core.attachments.AttachmentCleanupEntity
 import com.singularity.todo.core.attachments.AttachmentDao
 import com.singularity.todo.core.attachments.AttachmentStorage
 import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationDao
@@ -8,9 +10,13 @@ import com.singularity.todo.core.database.ReminderDao
 import com.singularity.todo.core.database.SavedSearchDao
 import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.draft.DraftStore
+import com.singularity.todo.core.error.runCatchingCancellable
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.CurrentUserContext
 import com.singularity.todo.core.wipe.ContentResetResult
 import com.singularity.todo.core.wipe.ContentResetter
+import com.singularity.todo.core.wipe.ProfileCleanupObligationDao
+import com.singularity.todo.core.wipe.ProfileCleanupObligationEntity
 import com.singularity.todo.feature.agenda.domain.port.SavedAgendaViewsRepository
 import com.singularity.todo.feature.ai.chat.data.ChatConversationDao
 import com.singularity.todo.feature.ai.chat.data.ChatMessageDao
@@ -26,6 +32,8 @@ import com.singularity.todo.feature.tags.domain.port.TagGroupRepository
 import com.singularity.todo.feature.tasks.domain.model.TaskDraftKeys
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.feature.timetracking.data.TimeEntryDao
+import kotlinx.coroutines.sync.withLock
+import kotlin.time.Clock
 
 /**
  * The dependencies of a profile reset.
@@ -45,6 +53,7 @@ data class ProfileResetDeps(
     val timeEntryDao: TimeEntryDao,
     val savedSearchDao: SavedSearchDao,
     val attachmentDao: AttachmentDao,
+    val attachmentCleanupDao: AttachmentCleanupDao,
     val annotationDao: AttachmentAnnotationDao,
     val proposalDao: ProposalDao,
     val proposalItemDao: ProposalItemDao,
@@ -53,6 +62,16 @@ data class ProfileResetDeps(
     val googleEventShadowDao: GoogleEventShadowDao,
     val chatConversationDao: ChatConversationDao,
     val chatMessageDao: ChatMessageDao,
+    /**
+     * The journal of the work the wipe owes outside the database.
+     *
+     * The rows of the wipe are undone by a rollback; the work that waits for them
+     * is not. The obligation is written in the same transaction as the wipe, so a
+     * rollback leaves no obligation and a commit cannot lose one — and a process
+     * that dies between the commit and the work finds the obligation again when
+     * it starts.
+     */
+    val profileCleanupObligationDao: ProfileCleanupObligationDao,
     val attachmentStorage: AttachmentStorage,
     /**
      * The transaction the whole reset runs in.
@@ -88,7 +107,7 @@ data class ProfileResetDeps(
  * ## Why some tables go through a repository and others through a DAO
  *
  * A repository's bulk delete carries semantics a DAO delete does not. The task
- * repository's `deleteAllForCurrentProfile` also pushes the tombstone of every
+ * repository's `deleteAllForUser` also pushes the tombstone of every
  * task it removes, so the server converges on the same set the device lost — the
  * same goes for notes, projects, agenda views, tags and tag groups. A table whose
  * repository has no such coupling is deleted through its DAO, which grew the
@@ -118,9 +137,10 @@ class ProfileContentResetCoordinator(
     private val deps: ProfileResetDeps,
     private val draftStore: DraftStore,
     private val currentUser: CurrentUserContext,
+    private val clock: Clock,
 ) : ContentResetter {
-    override suspend fun resetContent(): ContentResetResult {
-        val uid = currentUser.scopedUserId.value.value
+    override suspend fun resetContent(afterCommit: ((suspend () -> Unit) -> Unit)?): ContentResetResult {
+        val uid = currentUser.scopedUserId.value
 
         // The attachment files are deleted after the transaction commits, not inside
         // it: a file is not a row, so a rollback cannot bring it back. Deleting it
@@ -128,64 +148,22 @@ class ProfileContentResetCoordinator(
         // gone — a broken attachment in a profile that is still there. A file that
         // outlives its row is the lesser evil: it is invisible, and the profile it
         // belonged to no longer exists.
-        val attachmentFiles =
-            deps.unitOfWork.write {
-                // The rows that hang off a parent first.
-                deps.proposalItemDao.deleteAllForUser(uid)
-                deps.annotationDao.deleteAllForUser(uid)
-
-                // The rows that stand on their own.
-                deps.proposalDao.deleteAllForUser(uid)
-                val attachmentFiles =
-                    deps.attachmentDao.listAllForUser(uid).mapNotNull { row ->
-                        row.localPath?.takeIf { it.isNotBlank() }
-                    }
-                deps.attachmentDao.deleteAllForUser(uid)
-                deps.savedSearchDao.deleteAllForUser(uid)
-                deps.timeEntryDao.deleteAllForUser(uid)
-                deps.reminderDao.deleteAllForUser(uid)
-                deps.projectReminderDao.deleteAllForUser(uid)
-                deps.calendarImportEventDao.deleteAllForUser(uid)
-                deps.calendarSyncTaskMapDao.clearAll(uid)
-                deps.googleEventShadowDao.deleteAllForUser(uid)
-                // Messages carry a foreign key to conversations, so wipe them first.
-                deps.chatMessageDao.deleteAllForUser(uid)
-                deps.chatConversationDao.deleteAllForUser(uid)
-
-                // The rows that are the profile's content proper.
-                deps.tagsRepository.deleteAllForCurrentProfile().getOrThrow()
-                deps.tagGroupRepository.deleteAllForCurrentProfile().getOrThrow()
-                deps.taskRepository.deleteAllForCurrentProfile().getOrThrow()
-                deps.notesRepository.deleteAllForCurrentProfile().getOrThrow()
-                deps.projectsRepository.deleteAllForCurrentProfile().getOrThrow()
-                deps.savedAgendaViewsRepository.deleteAllForCurrentProfile().getOrThrow()
-
-                attachmentFiles
-            }
-
-        attachmentFiles.forEach { deps.attachmentStorage.deleteFile(it) }
-
-        // The drafts are not in the database, so no database wipe reaches them.
         //
-        // The keys are the app's own list, not "everything the store holds": the store
-        // shares its `DataStore` with the app's settings, and a clear of the whole
-        // namespace would take the settings with it. Clearing the drafts the editor
-        // reads is the reset's business; the settings are not the profile's content.
-        // The list also names the reach: the same prefixes go whichever store the
-        // graph resolved, so the clear cannot wander into the settings' keys. What
-        // the resolved store still decides is *whose* drafts those are — the
-        // user-scoped one prefixes them with the current identity, so the clear
-        // reaches the active profile's drafts and nobody else's. The graph test
-        // pins that wrapper; the empty prefix is what this change stopped relying
-        // on.
-        // The clears are separate `DataStore` edits and therefore not atomic:
-        // a failure midway leaves the prefixes cleared so far cleared and the
-        // reset fails loudly. That is deliberate — the drafts live outside the
-        // database, so no Room transaction could cover them anyway, and a
-        // half-cleared draft set is recoverable (the editor just finds no
-        // draft) while a half-wiped database would not be.
-        TaskDraftKeys.EDITOR_RESTORE_PREFIXES.forEach { prefix ->
-            draftStore.clearPrefix(prefix)
+        // The wait is for the transaction that **owns** the reset, not for this
+        // block: a reset that runs inside another transaction — the profile delete
+        // is one — has not committed when its own block returns, and deleting the
+        // files then would take the bytes away from rows a rollback is about to
+        // bring back. The caller that owns the transaction hands its registrar down,
+        // and the work runs when that transaction commits.
+        if (afterCommit == null) {
+            // Nobody owns a transaction around this call, so the reset opens one of
+            // its own and registers the cleanup with it.
+            deps.unitOfWork.writeWithAfterCommit { register -> wipeContent(uid, register) }
+        } else {
+            // The caller owns the transaction around this call: the rows are written
+            // into it, and the cleanup is registered with the caller's registrar, so
+            // it runs after the caller's transaction commits.
+            wipeContent(uid, afterCommit)
         }
 
         return ContentResetResult(
@@ -193,5 +171,206 @@ class ProfileContentResetCoordinator(
                 ProfileWipePlan.WIPED.keys.toList() +
                     ProfileWipePlan.EMPTIED_BY_CONSEQUENCE.keys.toList(),
         )
+    }
+
+    /**
+     * The rows of the profile, in the order the wipe plan names them.
+     *
+     * The cleanup work is registered with [registerAfterCommit], so the files are
+     * deleted when the transaction that owns the wipe commits — and never before.
+     */
+    private suspend fun wipeContent(
+        uid: UserId,
+        registerAfterCommit: (suspend () -> Unit) -> Unit,
+    ) {
+        // The rows that hang off a parent first.
+        deps.proposalItemDao.deleteAllForUser(uid.value)
+        deps.annotationDao.deleteAllForUser(uid.value)
+
+        // The rows that stand on their own.
+        deps.proposalDao.deleteAllForUser(uid.value)
+        val attachmentRows = deps.attachmentDao.listAllForUser(uid.value)
+        attachmentRows.forEach { row ->
+            val path = row.localPath
+            if (path != null && path.isNotBlank()) {
+                deps.attachmentCleanupDao.insert(
+                    AttachmentCleanupEntity(
+                        localPath = path,
+                    ),
+                )
+            }
+        }
+        deps.attachmentDao.deleteAllForUser(uid.value)
+        deps.savedSearchDao.deleteAllForUser(uid.value)
+        deps.timeEntryDao.deleteAllForUser(uid.value)
+        deps.reminderDao.deleteAllForUser(uid.value)
+        deps.projectReminderDao.deleteAllForUser(uid.value)
+        deps.calendarImportEventDao.deleteAllForUser(uid.value)
+        deps.calendarSyncTaskMapDao.clearAll(uid.value)
+        deps.googleEventShadowDao.deleteAllForUser(uid.value)
+        // Messages carry a foreign key to conversations, so wipe them first.
+        deps.chatMessageDao.deleteAllForUser(uid.value)
+        deps.chatConversationDao.deleteAllForUser(uid.value)
+
+        // The rows that are the profile's content proper.
+        deps.tagsRepository.deleteAllForUser(uid).getOrThrow()
+        deps.tagGroupRepository.deleteAllForUser(uid).getOrThrow()
+        deps.taskRepository.deleteAllForUser(uid).getOrThrow()
+        deps.notesRepository.deleteAllForUser(uid).getOrThrow()
+        deps.projectsRepository.deleteAllForUser(uid).getOrThrow()
+        deps.savedAgendaViewsRepository.deleteAllForUser(uid).getOrThrow()
+
+        // The work that lives outside the database is registered inside the
+        // transaction, so it runs when the transaction that owns the wipe commits.
+        //
+        // The obligation to clear the drafts is *written* inside the transaction as
+        // well: it is the journal of work that cannot be undone by a rollback, and a
+        // callback held in memory is lost with the process. A row that is written
+        // here is a row that a rollback takes back with everything else, and a row
+        // that survives the commit is the promise the next run has to keep.
+        writeDraftsObligation(uid)
+        registerAfterCommit { payDraftsObligation(uid.value) }
+        registerAfterCommit { processAttachmentCleanup() }
+    }
+
+    /**
+     * Writes the obligation to clear the drafts of the wiped profile.
+     *
+     * The identity of the obligation is derived from the profile it is about, so a
+     * wipe that runs twice for the same profile writes the same row rather than a
+     * second one, and a retry after a crash finds the row that is already there.
+     */
+    private suspend fun writeDraftsObligation(uid: UserId) {
+        deps.profileCleanupObligationDao.insert(
+            ProfileCleanupObligationEntity(
+                id = ProfileCleanupObligationEntity.draftsObligationId(uid.value),
+                kind = ProfileCleanupObligationEntity.KIND_DRAFTS,
+                scopedUserId = uid.value,
+                state = ProfileCleanupObligationEntity.STATE_PENDING,
+                createdAt = clock.now().toEpochMilliseconds(),
+            ),
+        )
+    }
+
+    /**
+     * Pays the drafts obligation: clears the drafts, then forgets the obligation.
+     *
+     * The order matters. The row is removed only after the drafts are actually
+     * gone, so a failure of the clear leaves the obligation standing and the next
+     * run tries again. Clearing the drafts twice is harmless — the clear reaches
+     * the prefixes of one profile and leaves the others alone — so a retry after a
+     * crash cannot damage anything.
+     */
+    private suspend fun payDraftsObligation(scopedUserId: String) {
+        clearDrafts(UserId(scopedUserId))
+        deps.profileCleanupObligationDao.delete(
+            ProfileCleanupObligationEntity.draftsObligationId(scopedUserId),
+            scopedUserId,
+        )
+    }
+
+    /**
+     * Finishes the work a previous run owed.
+     *
+     * Called when the application starts: a process that died between the commit of
+     * a profile delete and the work that waited for it left the obligation behind,
+     * and this is where it is picked up. Every obligation is independent — one that
+     * fails does not stop the others, because the drafts of one profile must not be
+     * held hostage by the attachments of another.
+     *
+     * The failures are collected and reported at the end: the caller has to learn
+     * that some of the work is still owed, and it has to learn about all of it.
+     */
+    suspend fun resumePendingObligations() {
+        var firstFailure: Throwable? = null
+        for (obligation in deps.profileCleanupObligationDao.listAll()) {
+            val failure = runCatchingCancellable { payObligation(obligation) }.exceptionOrNull() ?: continue
+            if (firstFailure == null) {
+                firstFailure = failure
+            } else if (failure !== firstFailure) {
+                firstFailure.addSuppressed(failure)
+            }
+        }
+        firstFailure?.let { throw it }
+    }
+
+    /** Pays one obligation, according to what it is about. */
+    private suspend fun payObligation(obligation: ProfileCleanupObligationEntity) {
+        when (obligation.kind) {
+            ProfileCleanupObligationEntity.KIND_DRAFTS -> {
+                payDraftsObligation(obligation.scopedUserId)
+            }
+
+            else -> {
+                // An obligation this build does not know how to pay stays where it
+                // is: dropping it would throw away a promise the app cannot keep,
+                // and the failure says so out loud.
+                error(
+                    "Unknown profile cleanup obligation: ${obligation.kind} (${obligation.id})",
+                )
+            }
+        }
+    }
+
+    /**
+     * Clears the editor drafts of the profile that was wiped.
+     *
+     * The drafts are not in the database, so no database wipe reaches them — and
+     * that is exactly why they cannot be cleared *inside* the transaction: a
+     * rollback brings the rows back and cannot bring a draft back. A draft that
+     * was cleared before the commit and a profile that was rolled back are the
+     * user's work, gone for good, over a delete that never happened.
+     *
+     * So the clear waits for the commit of the transaction that owns the wipe.
+     *
+     * The keys are the app's own list, not "everything the store holds": the store
+     * shares its `DataStore` with the app's settings, and a clear of the whole
+     * namespace would take the settings with it. Clearing the drafts the editor
+     * reads is the reset's business; the settings are not the profile's content.
+     * The list also names the reach: the same prefixes go whichever store the
+     * graph resolved, so the clear cannot wander into the settings' keys. What
+     * the resolved store still decides is *whose* drafts those are — the
+     * user-scoped one prefixes them with the current identity, so the clear
+     * reaches the active profile's drafts and nobody else's. The graph test
+     * pins that wrapper; the empty prefix is what this change stopped relying
+     * on.
+     *
+     * The clears are separate `DataStore` edits and therefore not atomic:
+     * a failure midway leaves the prefixes cleared so far cleared and the
+     * reset fails loudly. That is deliberate — the drafts live outside the
+     * database, so no Room transaction could cover them anyway, and a
+     * half-cleared draft set is recoverable (the editor just finds no
+     * draft) while a half-wiped database would not be.
+     */
+    private suspend fun clearDrafts(uid: UserId) {
+        TaskDraftKeys.EDITOR_RESTORE_PREFIXES.forEach { prefix ->
+            draftStore.clearPrefixForUser(uid, prefix)
+        }
+    }
+
+    private suspend fun processAttachmentCleanup() {
+        val rows = deps.attachmentCleanupDao.listAll()
+        var firstError: Throwable? = null
+        for (row in rows) {
+            val failure = runCatchingCancellable { processCleanupRow(row) }.exceptionOrNull() ?: continue
+            if (firstError == null) firstError = failure
+        }
+        firstError?.let { throw it }
+    }
+
+    private suspend fun processCleanupRow(row: AttachmentCleanupEntity) {
+        AttachmentStorage.pathLock.withLock {
+            if (deps.attachmentDao.listByLocalPath(row.localPath).isNotEmpty()) {
+                deps.attachmentCleanupDao.delete(row.localPath)
+                return@withLock
+            }
+            val result = deps.attachmentStorage.deleteFile(row.localPath)
+            if (result.isSuccess) {
+                deps.attachmentCleanupDao.delete(row.localPath)
+            } else {
+                throw result.exceptionOrNull()
+                    ?: IllegalStateException("attachment cleanup failed for ${row.localPath}")
+            }
+        }
     }
 }

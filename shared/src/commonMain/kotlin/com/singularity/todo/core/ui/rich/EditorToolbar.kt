@@ -18,7 +18,6 @@ import androidx.compose.material.icons.filled.FormatAlignCenter
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.filled.FormatListNumbered
-import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.FormatStrikethrough
 import androidx.compose.material.icons.filled.FormatUnderlined
 import androidx.compose.material.icons.filled.Link
@@ -27,6 +26,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -50,6 +50,28 @@ import androidx.compose.ui.unit.dp
 import com.mohamedrejeb.richeditor.model.HeadingStyle
 import com.mohamedrejeb.richeditor.model.RichTextState
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.editor_align_center
+import singularity_todo.shared.generated.resources.editor_align_left
+import singularity_todo.shared.generated.resources.editor_align_right
+import singularity_todo.shared.generated.resources.editor_bold
+import singularity_todo.shared.generated.resources.editor_bullet_list
+import singularity_todo.shared.generated.resources.editor_external_link
+import singularity_todo.shared.generated.resources.editor_heading_1
+import singularity_todo.shared.generated.resources.editor_heading_2
+import singularity_todo.shared.generated.resources.editor_heading_3
+import singularity_todo.shared.generated.resources.editor_inline_code
+import singularity_todo.shared.generated.resources.editor_internal_link
+import singularity_todo.shared.generated.resources.editor_italic
+import singularity_todo.shared.generated.resources.editor_more_options
+import singularity_todo.shared.generated.resources.editor_numbered_list
+import singularity_todo.shared.generated.resources.editor_redo
+import singularity_todo.shared.generated.resources.editor_remove_link
+import singularity_todo.shared.generated.resources.editor_strikethrough
+import singularity_todo.shared.generated.resources.editor_underline
+import singularity_todo.shared.generated.resources.undo
 
 /**
  * Pure extension that maps an [EditorAction] onto a [RichTextState].
@@ -77,10 +99,6 @@ internal fun RichTextState.apply(action: EditorAction): RichTextState =
         EditorAction.Bullet -> apply { toggleUnorderedList() }
 
         EditorAction.Ordered -> apply { toggleOrderedList() }
-
-        // Quote: the richeditor library has no first-class blockquote toggle.
-        // Blockquotes are supported in HTML round-trip but require explicit HTML editing.
-        EditorAction.Quote -> this
 
         EditorAction.ExternalLink -> this
 
@@ -141,11 +159,6 @@ internal fun RichTextState.isActive(action: EditorAction): Boolean =
             isOrderedList
         }
 
-        EditorAction.Quote -> {
-            false
-        }
-
-        // no blockquote state in library
         EditorAction.ExternalLink -> {
             isLink
         }
@@ -184,7 +197,7 @@ internal fun RichTextState.isActive(action: EditorAction): Boolean =
 internal data class ToolbarButton(
     val action: EditorAction,
     val icon: ImageVector,
-    val label: String,
+    val label: StringResource,
     val glyph: String? = null,
 )
 
@@ -193,85 +206,76 @@ internal data class ToolbarButton(
  * decides how an action looks. Exhaustive, so an action cannot reach the bar
  * without a glyph and a name.
  *
- * [EditorAction.Quote] is mapped for exhaustiveness but never rendered: the
- * library has no blockquote toggle, so neither list offers it.
  */
 internal fun toolbarButtonFor(action: EditorAction): ToolbarButton =
     when (action) {
         EditorAction.Bold -> {
-            ToolbarButton(action, Icons.Filled.FormatBold, "Bold")
+            ToolbarButton(action, Icons.Filled.FormatBold, Res.string.editor_bold)
         }
 
         EditorAction.Italic -> {
-            ToolbarButton(action, Icons.Filled.FormatItalic, "Italic")
+            ToolbarButton(action, Icons.Filled.FormatItalic, Res.string.editor_italic)
         }
 
         EditorAction.Underline -> {
-            ToolbarButton(action, Icons.Filled.FormatUnderlined, "Underline")
+            ToolbarButton(action, Icons.Filled.FormatUnderlined, Res.string.editor_underline)
         }
 
         EditorAction.Strike -> {
-            ToolbarButton(action, Icons.Filled.FormatStrikethrough, "Strikethrough")
+            ToolbarButton(action, Icons.Filled.FormatStrikethrough, Res.string.editor_strikethrough)
         }
 
         EditorAction.H1 -> {
-            ToolbarButton(action, Icons.Filled.Title, "Heading 1", glyph = "H1")
+            ToolbarButton(action, Icons.Filled.Title, Res.string.editor_heading_1, glyph = "H1")
         }
 
         EditorAction.H2 -> {
-            ToolbarButton(action, Icons.Filled.Title, "Heading 2", glyph = "H2")
+            ToolbarButton(action, Icons.Filled.Title, Res.string.editor_heading_2, glyph = "H2")
         }
 
         EditorAction.H3 -> {
-            ToolbarButton(action, Icons.Filled.Title, "Heading 3", glyph = "H3")
+            ToolbarButton(action, Icons.Filled.Title, Res.string.editor_heading_3, glyph = "H3")
         }
 
         EditorAction.Bullet -> {
-            ToolbarButton(action, Icons.AutoMirrored.Filled.FormatListBulleted, "Bullet list")
+            ToolbarButton(action, Icons.AutoMirrored.Filled.FormatListBulleted, Res.string.editor_bullet_list)
         }
 
         EditorAction.Ordered -> {
-            ToolbarButton(action, Icons.Filled.FormatListNumbered, "Numbered list")
+            ToolbarButton(action, Icons.Filled.FormatListNumbered, Res.string.editor_numbered_list)
         }
 
         EditorAction.Code -> {
-            ToolbarButton(action, Icons.Filled.Code, "Inline code")
-        }
-
-        EditorAction.Quote -> {
-            ToolbarButton(action, Icons.Filled.FormatQuote, "Blockquote")
+            ToolbarButton(action, Icons.Filled.Code, Res.string.editor_inline_code)
         }
 
         EditorAction.AlignLeft -> {
-            ToolbarButton(action, Icons.AutoMirrored.Filled.FormatAlignLeft, "Align left")
+            ToolbarButton(action, Icons.AutoMirrored.Filled.FormatAlignLeft, Res.string.editor_align_left)
         }
 
         EditorAction.AlignCenter -> {
-            ToolbarButton(action, Icons.Filled.FormatAlignCenter, "Align center")
+            ToolbarButton(action, Icons.Filled.FormatAlignCenter, Res.string.editor_align_center)
         }
 
         EditorAction.AlignRight -> {
-            ToolbarButton(action, Icons.AutoMirrored.Filled.FormatAlignRight, "Align right")
+            ToolbarButton(action, Icons.AutoMirrored.Filled.FormatAlignRight, Res.string.editor_align_right)
         }
 
         EditorAction.ExternalLink -> {
-            ToolbarButton(action, Icons.Filled.Link, "External link")
+            ToolbarButton(action, Icons.Filled.Link, Res.string.editor_external_link)
         }
 
         EditorAction.InternalLink -> {
-            ToolbarButton(action, Icons.Filled.Link, "Internal link")
+            ToolbarButton(action, Icons.Filled.Link, Res.string.editor_internal_link)
         }
 
         EditorAction.RemoveLink -> {
-            ToolbarButton(action, Icons.Filled.LinkOff, "Remove link")
+            ToolbarButton(action, Icons.Filled.LinkOff, Res.string.editor_remove_link)
         }
     }
 
 /** The row, from [EditorAction.primary]. */
 private val primaryButtons: List<ToolbarButton> = EditorAction.primary.map(::toolbarButtonFor)
-
-/** The menu, from [EditorAction.overflow]. */
-private val overflowButtons: List<ToolbarButton> = EditorAction.overflow.map(::toolbarButtonFor)
 
 /**
  * The picture at the start of an overflow row: the level word for a heading, the
@@ -305,6 +309,51 @@ private fun activeActionTint(isActive: Boolean): Color =
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
+
+/** Undo is available only when the bar is enabled and the history has something to undo. */
+internal fun isUndoEnabled(
+    enabled: Boolean,
+    canUndo: Boolean,
+): Boolean = enabled && canUndo
+
+/** Redo is available only when the bar is enabled and the history has something to redo. */
+internal fun isRedoEnabled(
+    enabled: Boolean,
+    canRedo: Boolean,
+): Boolean = enabled && canRedo
+
+/**
+ * Whether an action is offered by the toolbar in the current context.
+ *
+ * Link actions belong to the caller; remove-link is offered only on a link.
+ */
+internal fun EditorAction.isOffered(
+    hasExternalLink: Boolean,
+    hasInternalLink: Boolean,
+    isLink: Boolean,
+): Boolean =
+    when (target) {
+        EditorAction.Target.EXTERNAL_LINK -> hasExternalLink
+        EditorAction.Target.INTERNAL_LINK -> hasInternalLink
+        EditorAction.Target.REMOVE_LINK -> isLink
+        EditorAction.Target.DOCUMENT -> true
+    }
+
+internal fun visibleOverflowGroups(
+    hasExternalLink: Boolean,
+    hasInternalLink: Boolean,
+    isLink: Boolean,
+): List<List<EditorAction>> =
+    EditorAction.overflowGroups
+        .map { group ->
+            group.filter { action ->
+                action.isOffered(
+                    hasExternalLink = hasExternalLink,
+                    hasInternalLink = hasInternalLink,
+                    isLink = isLink,
+                )
+            }
+        }.filter { it.isNotEmpty() }
 
 /**
  * Sticky formatting toolbar for the rich-text editor.
@@ -362,7 +411,7 @@ fun EditorToolbar(
             ) {
                 Icon(
                     button.icon,
-                    contentDescription = button.label,
+                    contentDescription = stringResource(button.label),
                     modifier = Modifier.size(22.dp),
                 )
             }
@@ -374,7 +423,7 @@ fun EditorToolbar(
         val canUndo = session.canUndo
         IconButton(
             onClick = { session.undo() },
-            enabled = enabled && canUndo,
+            enabled = isUndoEnabled(enabled = enabled, canUndo = canUndo),
             colors =
                 IconButtonDefaults.iconButtonColors(
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -382,14 +431,14 @@ fun EditorToolbar(
         ) {
             Icon(
                 Icons.AutoMirrored.Filled.Undo,
-                contentDescription = "Undo",
+                contentDescription = stringResource(Res.string.undo),
                 modifier = Modifier.size(22.dp),
             )
         }
         val canRedo = session.canRedo
         IconButton(
             onClick = { session.redo() },
-            enabled = enabled && canRedo,
+            enabled = isRedoEnabled(enabled = enabled, canRedo = canRedo),
             colors =
                 IconButtonDefaults.iconButtonColors(
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -397,7 +446,7 @@ fun EditorToolbar(
         ) {
             Icon(
                 Icons.AutoMirrored.Filled.Redo,
-                contentDescription = "Redo",
+                contentDescription = stringResource(Res.string.editor_redo),
                 modifier = Modifier.size(22.dp),
             )
         }
@@ -413,7 +462,7 @@ fun EditorToolbar(
         ) {
             Icon(
                 Icons.Default.MoreVert,
-                contentDescription = "More formatting options",
+                contentDescription = stringResource(Res.string.editor_more_options),
                 modifier = Modifier.size(22.dp),
             )
         }
@@ -428,46 +477,51 @@ fun EditorToolbar(
             // so Maestro id: selectors can find items inside the menu.
             modifier = Modifier.mapTestTagsAsResourceIds(),
         ) {
-            overflowButtons.forEach { button ->
-                val isVisible =
-                    when (button.action.target) {
-                        EditorAction.Target.EXTERNAL_LINK -> onLinkClick != null
+            // The families are drawn as families: a divider between them, so the
+            // menu reads as groups instead of a flat list of a dozen rows.
+            //
+            // A family whose actions are all hidden is dropped whole — a divider
+            // with nothing between it and the next one reads as an accident.
+            val visibleGroups =
+                visibleOverflowGroups(
+                    hasExternalLink = onLinkClick != null,
+                    hasInternalLink = onInternalLinkClick != null,
+                    isLink = session.isLink,
+                ).map { group -> group.map(::toolbarButtonFor) }
 
-                        EditorAction.Target.INTERNAL_LINK -> onInternalLinkClick != null
+            visibleGroups.forEachIndexed { index, buttons ->
+                if (index > 0) {
+                    HorizontalDivider()
+                }
+                buttons.forEach { button ->
+                    val isActive = session.isActive(button.action)
+                    DropdownMenuItem(
+                        text = { Text(stringResource(button.label)) },
+                        onClick = {
+                            when (button.action.target) {
+                                EditorAction.Target.EXTERNAL_LINK -> {
+                                    overflowExpanded = false
+                                    onLinkClick?.invoke()
+                                }
 
-                        // A link can only be removed while the selection is on one.
-                        EditorAction.Target.REMOVE_LINK -> session.isLink
+                                EditorAction.Target.INTERNAL_LINK -> {
+                                    overflowExpanded = false
+                                    onInternalLinkClick?.invoke()
+                                }
 
-                        EditorAction.Target.DOCUMENT -> true
-                    }
-                if (!isVisible) return@forEach
-                val isActive = session.isActive(button.action)
-                DropdownMenuItem(
-                    text = { Text(button.label) },
-                    onClick = {
-                        when (button.action.target) {
-                            EditorAction.Target.EXTERNAL_LINK -> {
-                                overflowExpanded = false
-                                onLinkClick?.invoke()
+                                EditorAction.Target.DOCUMENT,
+                                EditorAction.Target.REMOVE_LINK,
+                                -> {
+                                    session.apply(button.action)
+                                }
                             }
-
-                            EditorAction.Target.INTERNAL_LINK -> {
-                                overflowExpanded = false
-                                onInternalLinkClick?.invoke()
-                            }
-
-                            EditorAction.Target.DOCUMENT,
-                            EditorAction.Target.REMOVE_LINK,
-                            -> {
-                                session.apply(button.action)
-                            }
-                        }
-                    },
-                    enabled = enabled,
-                    leadingIcon = {
-                        ToolbarGlyph(button = button, tint = activeActionTint(isActive))
-                    },
-                )
+                        },
+                        enabled = enabled,
+                        leadingIcon = {
+                            ToolbarGlyph(button = button, tint = activeActionTint(isActive))
+                        },
+                    )
+                }
             }
         }
 

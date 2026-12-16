@@ -93,6 +93,7 @@ import com.singularity.todo.feature.checklist.domain.port.ChecklistRepository
 import com.singularity.todo.feature.profile.Profile
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.profile.ProfileId
+import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectDocument
@@ -121,6 +122,7 @@ import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskSeriesId
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.feature.tasks.domain.usecase.TaskMutationsUseCase
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
@@ -1470,13 +1472,15 @@ open class FakeTaskRepository(
      * live sweep leaves behind, so a fake that swept them would hide the defect
      * this operation exists to fix.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
         runCatchingCancellable {
-            val uid = currentUserId()
+            val uid = userId
             val doomed = store.values().filter { it.userId == uid }
             doomed.forEach { store.remove(it.id.value) }
             doomed.size
         }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUserId())
 
     override suspend fun reorderSubtasks(
         parentId: TaskId,
@@ -2212,6 +2216,21 @@ class FakeAuthRepository(initialSession: Session = Session.Anonymous(TestUsers.D
         return runCatchingCancellable { _currentSession.value = signedInAs(currentUserId, email) }
     }
 
+    /**
+     * Signs the fake in as [userId] — an account other than the one it holds.
+     *
+     * [signIn] keeps the current identity on purpose: a sign-in that swapped
+     * the owner would orphan every row a test had already seeded. This is the
+     * explicit opposite — a test that needs two accounts on one device says
+     * so here, and nothing else in this fake changes identity.
+     */
+    fun signInAs(
+        userId: UserId,
+        email: String,
+    ) {
+        _currentSession.value = signedInAs(userId, email)
+    }
+
     override suspend fun startLocalSession(): Result<Unit> =
         runCatchingCancellable { _currentSession.value = Session.Anonymous(currentUserId) }
 
@@ -2445,13 +2464,15 @@ class FakeProjectsRepository(
      * not a sweep of the live ones. The deleted projects are exactly the rows a
      * live sweep leaves behind.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
         runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value
+            val uid = userId
             val doomed = store.values().filter { it.userId == uid }
             doomed.forEach { store.remove(it.id.value) }
             doomed.size
         }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUser.scopedUserId.value)
 
     // ─── SoftDeletable ───────────────────────────────────────────────────────
 
@@ -2842,15 +2863,17 @@ class FakeTagsRepository(
      * The trashed ones matter: the production bulk delete does not filter them out,
      * and a fake that kept them would let a test pass where production leaks.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
         runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value
+            val uid = userId
             val doomed =
                 store.state.value.values
                     .filter { it.userId == uid }
             doomed.forEach { store.remove(it.id.value) }
             doomed.size
         }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUser.scopedUserId.value)
 }
 
 // ─── AttachmentRepository ────────────────────────────────────────────────────
@@ -3278,13 +3301,15 @@ open class FakeNotesRepository(
      * not a sweep of the live ones. The deleted and archived notes are exactly
      * the rows a live sweep leaves behind.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
         runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value
+            val uid = userId
             val doomed = store.values().filter { it.userId == uid }
             doomed.forEach { store.remove(it.id.value) }
             doomed.size
         }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUser.scopedUserId.value)
 
     // ─── SoftDeletable ─────────────────────────────────────────────────────
 
@@ -3867,15 +3892,94 @@ class FakeProfileRepository : ProfileRepository {
         }
 
     override suspend fun delete(id: ProfileId): Result<Unit> {
-        if (_profiles.value.size <= 1) {
-            return Result.failure(IllegalStateException("Cannot delete the last remaining profile"))
-        }
-        _profiles.value = _profiles.value.filter { it.id != id }
-        if (_activeProfileId.value == id) {
-            _activeProfileId.value = _profiles.value.first().id
+        val outcome = deleteWithUnsentChanges(id, expectedUnsentChanges = 0).getOrThrow()
+        if (outcome is ProfileDeleteOutcome.UnsentChangesChanged) {
+            return Result.failure(
+                IllegalStateException(
+                    "The profile ${id.value} still holds ${outcome.unsentChanges} unsent changes",
+                ),
+            )
         }
         return Result.success(Unit)
     }
+
+    /**
+     * Deletes the profile only while its queue still holds what the caller expected.
+     *
+     * The check happens here, where the delete happens — the same place the real
+     * repository makes it, and for the same reason: a count that is read in the
+     * ViewModel and a delete that happens later are two moments, and a change
+     * that lands between them is a change nobody warned about.
+     */
+    override suspend fun deleteWithUnsentChanges(
+        profileId: ProfileId,
+        expectedUnsentChanges: Int,
+    ): Result<ProfileDeleteOutcome> {
+        deleteAttempts++
+        deleteEntered?.complete(Unit)
+        deleteFailure?.let { return Result.failure(it) }
+        deleteGate?.await()
+        // The hook runs before the queue is counted, so a test can make the queue
+        // move in the window between the caller's count and this one.
+        deleteCheckHook?.invoke(profileId)
+        val unsent = unsentChangeCounts[profileId] ?: 0
+        if (unsent != expectedUnsentChanges) {
+            return Result.success(ProfileDeleteOutcome.UnsentChangesChanged(unsent))
+        }
+        if (_profiles.value.size <= 1) {
+            return Result.failure(IllegalStateException("Cannot delete the last remaining profile"))
+        }
+        _profiles.value = _profiles.value.filter { it.id != profileId }
+        if (_activeProfileId.value == profileId) {
+            _activeProfileId.value = _profiles.value.first().id
+        }
+        return Result.success(ProfileDeleteOutcome.Deleted)
+    }
+
+    /**
+     * Runs just before the queue is counted at delete time.
+     *
+     * A test that needs the queue to move between the count the ViewModel made and
+     * the count the repository makes hangs its change here.
+     */
+    var deleteCheckHook: (suspend (ProfileId) -> Unit)? = null
+
+    /**
+     * Makes the delete fail, leaving the profile where it is.
+     *
+     * A fake that can only delete hides the half of the contract that matters
+     * to the caller: a delete that is refused must be *reported* as refused, and
+     * a caller that treats a refusal as a success has thrown the profile away
+     * in its own head while the row is still there.
+     */
+    var deleteFailure: Throwable? = null
+
+    /**
+     * How many times the delete was asked for.
+     *
+     * A caller that asks twice must be told apart from a caller that asked
+     * once: the count is what says "one delete happened" rather than "the
+     * profile is gone", which is a very different claim.
+     */
+    var deleteAttempts: Int = 0
+
+    /**
+     * Holds the delete until the gate is completed.
+     *
+     * A delete that takes time is what makes a second request a *second*
+     * delete rather than a repeat of the same one: the second request arrives
+     * while the first is still in the repository, and the caller can see which
+     * one the ViewModel kept.
+     */
+    var deleteGate: CompletableDeferred<Unit>? = null
+
+    /**
+     * Completes when the delete is entered.
+     *
+     * The signal that the delete has started, so a test can hold it there
+     * without a delay and without guessing how long the delete takes.
+     */
+    var deleteEntered: CompletableDeferred<Unit>? = null
 
     // ─── Profile-specific observers ────────────────────────────────────────────
 
@@ -3925,6 +4029,39 @@ class FakeProfileRepository : ProfileRepository {
                 )
         }
     }
+
+    /**
+     * How many changes each profile reports as still waiting to be sent.
+     *
+     * The fake holds no queue of its own, so the number a test needs is the
+     * one it sets. A profile that is not named here has nothing unsent.
+     */
+    var unsentChangeCounts: Map<ProfileId, Int> = emptyMap()
+
+    /**
+     * Makes the count of unsent changes fail.
+     *
+     * Without this a fake can only ever answer "zero", and a caller that reads
+     * a zero as "there is nothing queued" never learns the difference between
+     * an empty queue and a queue it could not read — which is the difference
+     * between a profile that may go and a profile that must not.
+     */
+    var unsentChangeCountFailure: Throwable? = null
+
+    override suspend fun unsentChangeCount(profileId: ProfileId): Int {
+        unsentChangeCountGate?.await()
+        unsentChangeCountFailure?.let { throw it }
+        return unsentChangeCounts[profileId] ?: 0
+    }
+
+    /**
+     * Holds the count until the gate is completed.
+     *
+     * A count that takes time is what makes two requests for the same profile
+     * two requests rather than one: the second arrives while the first is
+     * still waiting, and the caller can see which one the ViewModel kept.
+     */
+    var unsentChangeCountGate: CompletableDeferred<Unit>? = null
 }
 
 /**
@@ -4131,13 +4268,15 @@ class FakeSavedAgendaViewsRepository(
      * views are left alone — the same isolation production's `user_id` predicate
      * gives.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
         runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value.value
+            val uid = userId.value
             val doomed = store.value.values.filter { it.userId.value == uid }
             store.update { map -> map.filterValues { it.userId.value != uid } }
             doomed.size
         }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUser.scopedUserId.value)
 
     /** Synchronous upsert for tests. */
     fun upsertSync(view: SavedAgendaView) {
@@ -4366,14 +4505,16 @@ class FakeTagGroupRepository(private val currentUser: ProfileAwareCurrentUser = 
     /**
      * Removes every tag group of the current user, trashed ones included.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> {
-        val uid = currentUser.scopedUserId.value
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> {
+        val uid = userId
         val doomed =
             store.state.value.values
                 .filter { it.userId == uid }
         doomed.forEach { store.remove(it.id.value) }
         return Result.success(doomed.size)
     }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUser.scopedUserId.value)
 
     /**
      * A loud failure rather than a fabricated value.

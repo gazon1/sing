@@ -1,5 +1,7 @@
 package com.singularity.todo.test.fakes
 
+import com.singularity.todo.core.attachments.AttachmentCleanupDao
+import com.singularity.todo.core.attachments.AttachmentCleanupEntity
 import com.singularity.todo.core.attachments.AttachmentDao
 import com.singularity.todo.core.attachments.AttachmentEntity
 import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationDao
@@ -56,6 +58,8 @@ import com.singularity.todo.core.sync.SyncShadowDao
 import com.singularity.todo.core.sync.SyncShadowEntity
 import com.singularity.todo.core.sync.SyncStateDao
 import com.singularity.todo.core.sync.SyncStateEntity
+import com.singularity.todo.core.wipe.ProfileCleanupObligationDao
+import com.singularity.todo.core.wipe.ProfileCleanupObligationEntity
 import com.singularity.todo.feature.ai.chat.data.ChatConversationDao
 import com.singularity.todo.feature.ai.chat.data.ChatConversationEntity
 import com.singularity.todo.feature.ai.chat.data.ChatMessageDao
@@ -115,6 +119,9 @@ class FakeAppDatabase : AppDatabase() {
     @Suppress("BackingPropertyNaming")
     private val _syncShadow = MutableStateFlow<Map<SyncShadowKey, SyncShadowEntity>>(emptyMap())
     private val _attachments = MutableStateFlow<Map<String, AttachmentEntity>>(emptyMap())
+
+    private val _attachmentCleanup = FakeAttachmentCleanupDao()
+    private val _profileCleanupObligations = FakeProfileCleanupObligationDao()
     private val _annotations =
         MutableStateFlow<Map<String, AttachmentAnnotationEntity>>(emptyMap())
     private val _reminders =
@@ -194,6 +201,10 @@ class FakeAppDatabase : AppDatabase() {
     override fun syncShadowDao(): SyncShadowDao = FakeSyncShadowDao(_syncShadow)
 
     override fun attachmentDao(): AttachmentDao = FakeAttachmentDao(_attachments)
+
+    override fun attachmentCleanupDao(): AttachmentCleanupDao = _attachmentCleanup
+
+    override fun profileCleanupObligationDao(): ProfileCleanupObligationDao = _profileCleanupObligations
 
     override fun annotationDao(): AttachmentAnnotationDao = FakeAttachmentAnnotationDao(_annotations)
 
@@ -309,6 +320,7 @@ class FakeAppDatabase : AppDatabase() {
         _tags.value = emptyMap()
         _outbox.value = emptyMap()
         _attachments.value = emptyMap()
+        _attachmentCleanup.rows.clear()
         _annotations.value = emptyMap()
         _reminders.value = emptyMap()
         _projectReminders.value = emptyMap()
@@ -2246,6 +2258,11 @@ private class FakeSyncOutboxDao(private val store: MutableStateFlow<Map<String, 
 
     override suspend fun countForOwner(ownerId: String): Int = store.value.values.count { it.ownerId == ownerId }
 
+    override suspend fun countForScope(
+        ownerId: String,
+        profileId: String,
+    ): Int = store.value.values.count { it.ownerId == ownerId && it.profileId == profileId }
+
     override suspend fun clearAll() {
         store.value = emptyMap()
     }
@@ -2609,6 +2626,9 @@ private class FakeAttachmentDao(private val store: MutableStateFlow<Map<String, 
     override suspend fun listAllForUser(userId: String): List<AttachmentEntity> =
         store.value.values.filter { it.userId == userId }
 
+    override suspend fun listByLocalPath(localPath: String): List<AttachmentEntity> =
+        store.value.values.filter { it.localPath == localPath && it.deletedAt == null }
+
     override suspend fun listDeletedForUser(userId: String): List<AttachmentEntity> =
         store.value.values.filter { it.userId == userId && it.deletedAt != null }
 
@@ -2644,6 +2664,62 @@ private class FakeAttachmentDao(private val store: MutableStateFlow<Map<String, 
         store.update { current ->
             val existing = current[id] ?: return@update current
             current + (id to fn(existing))
+        }
+    }
+}
+
+// ─── AttachmentCleanupDao ───────────────────────────────────────────────────
+
+private class FakeAttachmentCleanupDao : AttachmentCleanupDao {
+    val rows = mutableListOf<AttachmentCleanupEntity>()
+
+    override suspend fun listAll(): List<AttachmentCleanupEntity> = rows.sortedBy { it.localPath }
+
+    override suspend fun insert(entity: AttachmentCleanupEntity) {
+        rows.removeAll { it.localPath == entity.localPath }
+        rows.add(entity)
+    }
+
+    override suspend fun delete(localPath: String): Int {
+        val index = rows.indexOfFirst { it.localPath == localPath }
+        return if (index >= 0) {
+            rows.removeAt(index)
+            1
+        } else {
+            0
+        }
+    }
+}
+
+// ─── ProfileCleanupObligationDao ───────────────────────────────────────────────
+
+/**
+ * In-memory stand-in for [ProfileCleanupObligationDao].
+ *
+ * Mirrors the real predicates: the rows are listed oldest first, an insert replaces
+ * the row with the same identity, and a delete removes exactly one row and says how
+ * many it removed.
+ */
+private class FakeProfileCleanupObligationDao : ProfileCleanupObligationDao {
+    private val rows = mutableListOf<ProfileCleanupObligationEntity>()
+
+    override suspend fun listAll(): List<ProfileCleanupObligationEntity> = rows.sortedBy { it.createdAt }
+
+    override suspend fun insert(entity: ProfileCleanupObligationEntity) {
+        rows.removeAll { it.id == entity.id }
+        rows.add(entity)
+    }
+
+    override suspend fun delete(
+        id: String,
+        scopedUserId: String,
+    ): Int {
+        val index = rows.indexOfFirst { it.id == id && it.scopedUserId == scopedUserId }
+        return if (index >= 0) {
+            rows.removeAt(index)
+            1
+        } else {
+            0
         }
     }
 }

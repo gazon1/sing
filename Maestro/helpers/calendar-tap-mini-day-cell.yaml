@@ -1,0 +1,19 @@
+# Opens a day by tapping its cell in the mini calendar's month grid.
+#
+# Usage:
+#   env:
+#     DAY_CELL: calendar_mini_day_2026_10_15
+#
+# The cell is addressed by the testTag that carries its date, not by the day
+# number as text: the grid composes the month before and the month after the
+# one on screen, so the same number is on the screen more than once, and only
+# the tag says which day it is.
+appId: com.singularity.todo
+name: calendar-tap-mini-day-cell
+---
+- extendedWaitUntil:
+    visible:
+      id: "${DAY_CELL}"
+    timeout: 8000
+- tapOn:
+    id: "${DAY_CELL}"

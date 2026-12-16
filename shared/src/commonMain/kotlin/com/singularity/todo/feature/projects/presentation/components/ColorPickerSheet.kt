@@ -15,6 +15,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.ui.components.ColorSwatch
 import com.singularity.todo.feature.projects.presentation.theme.ProjectColorPalette
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.project_color_title
 
 /**
  * Color picker sheet for project color selection.
@@ -28,7 +31,10 @@ fun ColorPickerSheet(
     onDismiss: () -> Unit,
 ) {
     Column(modifier = Modifier.padding(24.dp)) {
-        Text("Color", style = MaterialTheme.typography.titleMedium)
+        Text(
+            stringResource(Res.string.project_color_title),
+            style = MaterialTheme.typography.titleMedium,
+        )
         Spacer(Modifier.height(16.dp))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),

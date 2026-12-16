@@ -337,7 +337,7 @@ fun coreModule(): org.koin.core.module.Module =
             )
         }
 
-        single<ReminderRepository> { ReminderRepositoryImpl(get(), get(), get()) }
+        single<ReminderRepository> { ReminderRepositoryImpl(get(), get(), get(), get()) }
         // One lock for every change to a reminder, whoever makes it: the task detail
         // slot, the calendar sync, the task lifecycle and the delivery all take it.
         // A singleton on purpose — two instances would be two locks, which is the failure
@@ -354,7 +354,7 @@ fun coreModule(): org.koin.core.module.Module =
         // can be tested without a `BroadcastReceiver`, and the receiver is left with the
         // `Intent` parsing and `goAsync()` that are genuinely Android's.
         single { AlarmHandler(get(), get(), get(), get(), get()) }
-        single<ProjectRemindersRepository> { ProjectRemindersRepositoryImpl(get(), get(), get()) }
+        single<ProjectRemindersRepository> { ProjectRemindersRepositoryImpl(get(), get(), get(), get()) }
 
         // ─── Ports ───────────────────────────────────────────────────────────
 

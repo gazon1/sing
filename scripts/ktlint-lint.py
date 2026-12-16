@@ -10,7 +10,7 @@ about a single file — "is this formatted?" — was answered in minutes.
 
 ktlint now owns the formatting, and detekt owns the semantics. This script is
 the seam: it runs the ktlint CLI over the Kotlin sources of a tree and reports
-what it found, so the same check can run in CI, in the pre-push hook and over
+what it found, so the same check can run in CI, in the commit hook and over
 the changed files only.
 
 What it runs
@@ -41,7 +41,7 @@ import sys
 #: The answer to "which git variables must a command inside a tree not inherit"
 #: belongs to `sgate.gatekit.gitenv`. This script has no third-party dependency,
 #: so it cannot import the package (it pulls in `click` and `loguru`) — it loads
-#: the owner by path, the way `scripts/pre-push-verdict.py` does. The loader
+#: the owner by path, the way the scripts that cannot reach the package do. The loader
 #: sits beside this script and is therefore importable without a path of its
 #: own.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -70,7 +70,7 @@ def kotlin_files(root: pathlib.Path) -> list[pathlib.Path]:
     the copies of the sources in `build/` and in the IDE caches, and a lint
     over those is a lint over files nobody edits.
 
-    The git command runs in `tree_env()`: the pre-push hook is invoked by git
+    The git command runs in `tree_env()`: a hook is invoked by git
     with `GIT_DIR` and friends exported, and they name the tree the hook runs
     in — not necessarily the tree this script was asked about.
     """

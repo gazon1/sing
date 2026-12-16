@@ -29,7 +29,7 @@ class SelectorTemplateTest {
         val fixed = SelectorTemplate.catalogue.filterIsInstance<SelectorTemplate.Fixed>()
         assertTrue(fixed.isNotEmpty(), "the editor must still offer the parameterless types")
         for (template in fixed) {
-            assertFalse(template.requiresParameters, "${template.label} should not open a second step")
+            assertFalse(template.requiresParameters, "${template.kind} should not open a second step")
             assertEquals(template.selector, template.resolve(emptySet()))
         }
     }
@@ -128,7 +128,7 @@ class SelectorTemplateTest {
         for (template in SelectorTemplate.catalogue.filter { it.requiresParameters }) {
             assertNull(
                 template.resolve(emptySet()),
-                "${template.label}: Selector.Tags(emptySet()) matches no task — the editor must " +
+                "${template.kind}: Selector.Tags(emptySet()) matches no task — the editor must " +
                     "refuse the section instead of adding an always-empty header",
             )
         }
@@ -151,9 +151,28 @@ class SelectorTemplateTest {
         )
     }
 
+    /**
+     * The catalogue says what the picker offers, and it says it by *kind*.
+     *
+     * The kind is what the bundle's word is looked up by, so two templates of
+     * the same kind would show the same word twice and a template without a
+     * kind would have nothing to show. The kind is also the whole identity of a
+     * template now: the label it used to carry was an English sentence, and an
+     * English sentence is not a thing the domain should hold.
+     */
     @Test
-    fun `the catalogue has unique labels`() {
-        val labels = SelectorTemplate.catalogue.map { it.label }
-        assertEquals(labels.size, labels.toSet().size, "duplicate labels make the picker ambiguous: $labels")
+    fun `the catalogue has unique kinds`() {
+        val kinds = SelectorTemplate.catalogue.map { it.kind }
+        assertEquals(kinds.size, kinds.toSet().size, "duplicate kinds make the picker ambiguous: $kinds")
+    }
+
+    /** Every kind the domain knows is offered: a kind nothing offers is a kind nobody can pick. */
+    @Test
+    fun `the catalogue offers every kind`() {
+        assertEquals(
+            SelectorTemplateKind.entries.toSet(),
+            SelectorTemplate.catalogue.map { it.kind }.toSet(),
+            "every section type the domain knows must be offered by the editor",
+        )
     }
 }

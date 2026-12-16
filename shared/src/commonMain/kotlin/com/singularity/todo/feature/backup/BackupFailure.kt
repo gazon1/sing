@@ -95,12 +95,23 @@ fun backupFailure(
             BackupFailure(FOREIGN_ARCHIVE, "That file is not a Singularity backup")
         }
 
+        is BackupPayloadError.InconsistentSnapshot -> {
+            BackupFailure(
+                INCONSISTENT_SNAPSHOT,
+                "This backup could not be made because the account's data does not hold together — nothing was changed",
+            )
+        }
+
         is BackupStorageError.FileNotFound -> {
             BackupFailure(FILE_NOT_FOUND, "That backup is not on the device")
         }
 
         is BackupStorageError.DeviceNotAuthorized -> {
             BackupFailure(DEVICE_NOT_AUTHORIZED, "This device is not allowed to back up on its own")
+        }
+
+        is BackupStorageError.DestinationNotEmpty -> {
+            BackupFailure(DESTINATION_NOT_EMPTY, "That destination already holds a file — save under a new name")
         }
 
         // A failure that is not one of the backup's own is still ours to phrase
@@ -177,6 +188,9 @@ const val SCHEMA_TOO_OLD = "backup.schema_too_old"
 /** The archive names another application. */
 const val FOREIGN_ARCHIVE = "backup.foreign_archive"
 
+/** The account's data does not hold together, so the archive was refused. */
+const val INCONSISTENT_SNAPSHOT = "backup.inconsistent_snapshot"
+
 /** The file is not on the device. */
 const val FILE_NOT_FOUND = "backup.file_not_found"
 
@@ -185,3 +199,6 @@ const val FOREIGN_KEY_CONSTRAINT = "backup.foreign_key_constraint"
 
 /** The device is not allowed to push on its own. */
 const val DEVICE_NOT_AUTHORIZED = "backup.device_not_authorized"
+
+/** The destination already holds bytes, and is not this export's to write into. */
+const val DESTINATION_NOT_EMPTY = "backup.destination_not_empty"

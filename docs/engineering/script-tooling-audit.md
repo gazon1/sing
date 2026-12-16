@@ -6,6 +6,14 @@
 > It goes stale whenever the tooling changes; a change to the tooling updates
 > this file in the same commit.
 >
+> **#3643 delta.** The pre-push hook and the machinery it owned are gone:
+> `.githooks/pre-push`, `scripts/pre-push-hook.py`, `scripts/pre-push-verdict.py`,
+> `scripts/pre-push-ratchet.py`, `scripts/measure-verdict-cost.py`,
+> `scripts/run-gate-tests.py`, `scripts/package-binding.py` and
+> `scripts/rumdl-advisory-files.py` are deleted, and the rows below that still
+> name them describe the `af40cdc` snapshot, not the current tree. CI judges
+> the merge result, and `main` requires it.
+>
 > **#3262 delta at `7ecbfb9a047`.** The current tree has 664 tracked files under
 > `scripts/` and 200 files matching `scripts/tests/test_*.py`; the snapshot
 > below still says 657 and 205. The package manifest is now the one under
@@ -284,8 +292,8 @@ one of:
 
 | Entry point | Purpose | I/O | Callers | Test | Disposition |
 |---|---|---|---|---|---|
-| `scripts/hooks/post-checkout-tasks.sh` | post-checkout tasks (called by hk) | — | hk.pkl; docs ×1 | no | KEEP |
-| `scripts/hooks/post-merge-tasks.sh` | post-merge tasks (called by hk) | — | hk.pkl; docs ×1 | no | KEEP |
+| `scripts/hooks/post-checkout-tasks.sh` | post-checkout tasks: the worktree's private Gradle home | — | `.githooks/post-checkout`; docs ×1 | yes | KEEP |
+| `scripts/hooks/install-hooks.sh` | install the hooks into this worktree: a relative hooks path in the worktree's own config and the shared one | — | justfile; docs ×2 | yes | KEEP |
 
 ### local loop (40)
 
@@ -295,7 +303,7 @@ one of:
 | `scripts/changed-modules.py` | changed-modules.py — which checks a change makes worth running. | --base, --explain, --detekt-tasks | ci.yml; mod.just; scripts ×6; skills ×2; other ×4; docs ×23; imported by 4 | yes | KEEP |
 | `scripts/ci-verdict.py` | ci-verdict.py — the CI verdict of a commit, a branch or a pull request. | --workflow, --repo, --runs, --json | scripts ×2; docs ×8; imported by 1 | yes | KEEP |
 | `scripts/compare-test-selection.py` | compare-test-selection.py — what the change to the selector changed. | --base, --paths | docs ×2 | yes | KEEP |
-| `scripts/compile-changed.py` | compile-changed.py — compile the modules a change touches, and only those. | --base, --list, --json | hk.pkl; scripts ×1; docs ×4 | yes | KEEP |
+| `scripts/compile-changed.py` | compile-changed.py — compile the modules a change touches, and only those. | --base, --list, --json | hk.pkl; scripts ×1; docs ×4 | no | DELETE (2026-12-15, #3642 — Gradle owns the task graph) |
 | `scripts/dependabot_bump.py` | Какой версиионный бамп несёт pull request Dependabot. | — | dependabot-auto-merge.yml | no | KEEP |
 | `scripts/dependency_decision.py` | Что решено по зависимости. | — | dependabot-auto-merge.yml | no | KEEP |
 | `scripts/doctor.py` | doctor.py — one call that says whether this checkout is sound. | — | scripts ×3; other ×1; docs ×1 | yes | KEEP |
@@ -530,7 +538,6 @@ Named by hk, CI, Just or a hook, and by no test file:
 `check-coverage-contract.py`, `check-selectable-text-coverage.py`,
 `check_adr_status.py`, `ci/check-tag-entity-normalized.py`,
 `dependabot_bump.py`, `dependency_decision.py`,
-`hooks/post-checkout-tasks.sh`, `hooks/post-merge-tasks.sh`,
 `instrumented-run-summary.py`, `print-source-tree.py`,
 `refresh-issues-snapshot.py`, `release/install-and-smoke-msi.ps1`,
 `run-evals.py`.

@@ -6,6 +6,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.singularity.todo.core.ui.BundleGreetingLocalizer
 import com.singularity.todo.core.ui.Greeting
@@ -13,6 +15,8 @@ import com.singularity.todo.core.ui.components.DateLabels
 import com.singularity.todo.core.ui.components.Notification
 import com.singularity.todo.core.ui.components.rememberDateLabels
 import com.singularity.todo.core.ui.rememberAppResourceEnvironment
+import com.singularity.todo.feature.notes.presentation.screen.NoteDeleteConfirmationSheet
+import com.singularity.todo.feature.profile.presentation.ProfileColorSwatches
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailUiEvent
 import com.singularity.todo.feature.tasks.presentation.screen.toUndoNotification
 import kotlinx.coroutines.runBlocking
@@ -135,6 +139,71 @@ class AndroidLocaleResourceTest {
             }
             assertEquals("Сб, 05 сен 2026", labels?.dueDate(saturday))
         }
+    }
+
+    /**
+     * The colour a profile wears is named in the phone's language.
+     *
+     * A colour swatch carries no text, so its name is the only thing a screen
+     * reader can announce. The names used to be English words written in the
+     * theme object, so a Russian phone said "Цвет Blue" - half in one
+     * language, half in the other. The words are the bundle's now, and the
+     * phone reads them through its own resource environment.
+     */
+    @Test
+    fun the_colour_names_are_said_in_the_phone_s_language() {
+        startSwatches()
+
+        inPhoneLanguage("en-US") {
+            compose.onNodeWithContentDescription("Colour Blue").assertExists()
+        }
+
+        inPhoneLanguage("ru-RU") {
+            compose.onNodeWithContentDescription("Цвет Синий").assertExists()
+        }
+    }
+
+    /**
+     * The warning that a deletion cannot be taken back is in the phone's
+     * language too - the same sentence every destructive confirmation says.
+     */
+    @Test
+    fun the_delete_warning_is_said_in_the_phone_s_language() {
+        startDeleteDialog()
+
+        inPhoneLanguage("en-US") {
+            compose.onNodeWithText("This action cannot be undone.").assertExists()
+        }
+
+        inPhoneLanguage("ru-RU") {
+            compose.onNodeWithText("Это действие нельзя отменить.").assertExists()
+        }
+    }
+
+    /**
+     * The colour swatches, drawn where the words are read.
+     *
+     * The version is read inside the `key`, so a change of the phone's
+     * configuration makes the swatches read their words again - in the
+     * environment that is in force now, not the one they were in before.
+     */
+    private fun startSwatches() {
+        compose.setContent {
+            key(version.value) {
+                ProfileColorSwatches(selectedIndex = 7, onSelect = {})
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    /** The delete confirmation, drawn where the words are read. */
+    private fun startDeleteDialog() {
+        compose.setContent {
+            key(version.value) {
+                NoteDeleteConfirmationSheet(onConfirm = {}, onDismiss = {})
+            }
+        }
+        compose.waitForIdle()
     }
 
     /**

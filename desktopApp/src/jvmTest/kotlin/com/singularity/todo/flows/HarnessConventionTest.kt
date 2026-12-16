@@ -454,6 +454,10 @@ class HarnessConventionTest {
                 // it has no scrollable parent.
                 "TextFieldBridgeFlowTest.kt" to "FAB_ADD_TASK is shell chrome, not a drawer item; always visible",
                 "EmptyStateTest.kt" to "pre-existing non-scroll CD calls on drawer labels",
+                // The profile colour swatches are a row of chips inside the create-profile
+                // dialog, not drawer entries; the row has no scrollable parent at all.
+                "ProfileColorSwatchesTest.kt" to
+                    "profile colour swatches are dialog chips, not drawer items; no scrollable parent",
                 "CalendarTopBarNarrowTest.kt" to "pre-existing non-scroll CD calls on drawer labels",
                 "DesktopBackClosesWindowTest.kt" to "pre-existing non-scroll CD calls on drawer labels",
                 "SearchScreenSheetSmokeTest.kt" to "pre-existing non-scroll CD calls on drawer labels",

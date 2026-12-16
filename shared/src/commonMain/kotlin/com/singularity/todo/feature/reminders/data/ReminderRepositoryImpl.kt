@@ -3,6 +3,7 @@
 package com.singularity.todo.feature.reminders.data
 
 import com.singularity.todo.core.database.ReminderDao
+import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.database.toEpochMillis
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.ids.UserId
@@ -27,6 +28,7 @@ class ReminderRepositoryImpl(
     private val dao: ReminderDao,
     private val clock: Clock,
     private val currentUser: ProfileAwareCurrentUser,
+    private val unitOfWork: UnitOfWork,
 ) : ReminderRepository {
     // ─── Generic CRUD (ambient user) ─────────────────────────────────────────
 
@@ -55,10 +57,15 @@ class ReminderRepositoryImpl(
 
     override suspend fun upsert(reminder: Reminder): Result<Unit> =
         runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value
-            currentUser.assertCanWrite(entityId = reminder.id.value, entityUserId = reminder.userId)
-            val toInsert = reminder.copy(userId = uid)
-            dao.upsert(toInsert.toEntity(clock.now().toEpochMillis()))
+            // The guard and the row are one transaction: the guard reads the
+            // profile row, and a delete that commits between the read and the
+            // write would leave the reminder in a profile that is gone.
+            unitOfWork.write {
+                val uid = currentUser.scopedUserId.value
+                currentUser.assertCanWrite(entityId = reminder.id.value, entityUserId = reminder.userId)
+                val toInsert = reminder.copy(userId = uid)
+                dao.upsert(toInsert.toEntity(clock.now().toEpochMillis()))
+            }
         }
 
     override suspend fun delete(

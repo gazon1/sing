@@ -232,6 +232,26 @@ Constraints:
 - Archive budget is enforced in the archive form; on overflow the command fails with diagnostics and does not bypass/truncate. The directory form is not a backup and is not bounded by it.
 - Attachments are not generated in this stage.
 
+## Distribution
+
+`installDist` builds an unpacked JVM distribution at `import-cli/build/install/singularity-import/`.
+
+```bash
+./gw :import-cli:installDist
+```
+
+Measured on 2026-12-14 (commit `fee29e68`, clean install): **200 MB, 312 jars**. The size is the cost of `:import-cli` depending on `:shared`: the distribution carries the Compose Desktop runtime, the Koog/OpenAI stack, Room/SQLite, and `material-icons-extended` even though the CLI only uses the backup/model/domain surface. Largest jars:
+
+| Jar | Size |
+|---|---:|
+| `skiko-awt-runtime-all-0.156.1.jar` | 43 MB |
+| `material-icons-extended-desktop-1.7.3.jar` | 37 MB |
+| `shared-jvm.jar` | 20 MB |
+| `foundation-desktop-1.13.0-beta02.jar` | 5.0 MB |
+| `material3-desktop-1.13.0-beta02.jar` | 5.0 MB |
+
+Compare: `:adr-cli:installDist` is 5.0 MB / 9 jars because it depends on `:adr-core`/`:core-base` instead of `:shared` (see `docs/decisions/2026-12-14-the-module-graph-stays-as-it-is.md`).
+
 ## Scenario configs
 
 `generate --config <path>` runs a checked-in scenario file instead of the flat flags. A scenario is a versioned JSON file; decoding is strict (unknown fields are rejected) and only JSON is supported — no YAML parser, no Python runtime.

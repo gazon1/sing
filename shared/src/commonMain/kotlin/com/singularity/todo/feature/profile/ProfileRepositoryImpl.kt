@@ -2,19 +2,57 @@ package com.singularity.todo.feature.profile
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import com.singularity.todo.core.database.AfterCommitFailure
 import com.singularity.todo.core.database.ProfileDao
 import com.singularity.todo.core.database.ProfileEntity
+import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.error.runCatchingCancellable
+import com.singularity.todo.core.sync.SyncOutboxDao
 import com.singularity.todo.core.wipe.ContentResetter
+import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Instant
+
+/**
+ * The collaborators [ProfileRepositoryImpl] reaches, and that a process may not have.
+ *
+ * Every one of them is optional, and every one of them is a *provider* rather than
+ * the collaborator itself: the repository must not be the reason a graph is built
+ * with a collaborator it never asks for. A process without a content resetter cannot
+ * wipe content, one without a current user cannot name its user, and one without a
+ * sync queue cannot count what is unsent — and each of those is a state the
+ * repository still answers sensibly in.
+ *
+ * They travel together in one bundle so that a new need is one field rather than
+ * one more constructor parameter: the constructor already carries everything a
+ * profile repository needs, and it should not grow a parameter per question.
+ *
+ * @property contentResetterProvider wipes the content of a profile that is deleted.
+ * @property currentUserProvider the identity the process works as.
+ * @property syncOutboxDaoProvider the queue the profile's unsent changes are counted
+ *   in. Null when the process has no queue to look at — and a count that cannot be
+ *   read is not a count of zero, so the absence is reported rather than answered.
+ * @property unitOfWorkProvider the transaction the delete and its queue check run in.
+ *   The check and the delete are one step only because they share a transaction:
+ *   a count that is read in one moment and a delete that happens in another is a
+ *   window, and a change that lands in the window is a change nobody warned about.
+ */
+data class ProfileRepositoryCollaborators(
+    val contentResetterProvider: () -> ContentResetter? = { null },
+    val currentUserProvider: () -> ProfileAwareCurrentUser? = { null },
+    val syncOutboxDaoProvider: () -> SyncOutboxDao? = { null },
+    val unitOfWorkProvider: () -> UnitOfWork? = { null },
+)
 
 /**
  * Room + DataStore implementation of [ProfileRepository].
@@ -33,6 +71,8 @@ import kotlin.time.Instant
  * @param fixedProfileId the profile this process works as, when it was told one.
  * @param legacyProfileStateStore the file the active profile used to live in, read once
  *   to move the key out of it. Null when there is nothing to move.
+ * @param collaborators the collaborators the repository reaches but that a process
+ *   may not have. See [ProfileRepositoryCollaborators].
  */
 class ProfileRepositoryImpl(
     private val profileDao: ProfileDao,
@@ -41,8 +81,7 @@ class ProfileRepositoryImpl(
     private val scope: CoroutineScope,
     private val fixedProfileId: ProfileId? = null,
     legacyProfileStateStore: DataStore<Preferences>? = null,
-    private val contentResetterProvider: () -> ContentResetter? = { null },
-    private val currentUserProvider: () -> ProfileAwareCurrentUser? = { null },
+    private val collaborators: ProfileRepositoryCollaborators = ProfileRepositoryCollaborators(),
 ) : ProfileRepository {
     /**
      * The stored active profile, or null when this process does not have one.
@@ -105,41 +144,251 @@ class ProfileRepositoryImpl(
             updated.toDomain()
         }
 
-    override suspend fun delete(id: ProfileId): Result<Unit> {
-        if (fixedProfileId != null && id == fixedProfileId) {
-            return Result.failure(
-                IllegalStateException("Cannot delete the profile this process works as"),
-            )
+    /**
+     * Deletes the profile — but only while its queue is empty.
+     *
+     * The generic delete is the safe default: a profile that still holds changes
+     * the server has not seen is not deleted behind the user's back, and the caller
+     * that wants the other answer asks for it by name — see
+     * [deleteWithUnsentChanges].
+     */
+    override suspend fun delete(id: ProfileId): Result<Unit> =
+        deleteWithUnsentChanges(id, expectedUnsentChanges = 0).fold(
+            onSuccess = { outcome ->
+                when (outcome) {
+                    is ProfileDeleteOutcome.Deleted -> {
+                        Result.success(Unit)
+                    }
+
+                    is ProfileDeleteOutcome.DeletedWithPendingCleanup -> {
+                        // The delete committed — the profile is gone. The work that waits
+                        // for the commit is still owed and the journal keeps it, but the
+                        // answer to "is the profile deleted" is yes, and saying otherwise
+                        // would invite a second destructive run over content that is
+                        // already gone.
+                        Result.success(Unit)
+                    }
+
+                    is ProfileDeleteOutcome.UnsentChangesChanged -> {
+                        Result.failure(
+                            IllegalStateException(
+                                "The profile ${id.value} still holds ${outcome.unsentChanges} unsent changes",
+                            ),
+                        )
+                    }
+                }
+            },
+            onFailure = { failure -> Result.failure(failure) },
+        )
+
+    /**
+     * Deletes the profile only while its queue still holds [expectedUnsentChanges]
+     * changes — and counts the queue where the delete happens.
+     *
+     * The count and the delete share one transaction, and that is the whole point.
+     * A count that is read in the ViewModel and a delete that happens later are two
+     * moments with a window between them: a change that is queued in that window
+     * goes with the profile, and the user was warned about a number that no longer
+     * held. Inside one transaction the queue is either the one the user was shown
+     * or a different one that is reported instead of acted upon.
+     *
+     * A transaction also serializes the delete against the writes that queue
+     * changes: they are writes to the same database, so a change that is committed
+     * before the delete is counted by it, and a change committed after it belongs
+     * to a profile that is already gone rather than to one that was deleted on a
+     * stale count.
+     */
+    override suspend fun deleteWithUnsentChanges(
+        profileId: ProfileId,
+        expectedUnsentChanges: Int,
+    ): Result<ProfileDeleteOutcome> =
+        runCatchingCancellable {
+            if (fixedProfileId != null && profileId == fixedProfileId) {
+                error("Cannot delete the profile this process works as")
+            }
+            val unitOfWork =
+                collaborators.unitOfWorkProvider()
+                    ?: error(
+                        "No unit of work is available to delete the profile ${profileId.value} safely",
+                    )
+            val outbox =
+                collaborators.syncOutboxDaoProvider()
+                    ?: error(
+                        "No sync queue is available to count the unsent changes of ${profileId.value}",
+                    )
+            val owner =
+                collaborators
+                    .currentUserProvider()
+                    ?.userId
+                    ?.value
+                    ?.value
+                    ?: error(
+                        "No current user is available to count the unsent changes of ${profileId.value}",
+                    )
+            val outcome =
+                try {
+                    unitOfWork.writeWithAfterCommit { registerAfterCommit ->
+                        val profile = profileDao.getById(profileId.value)
+                        if (profile == null) {
+                            // The profile is already gone: there is nothing to delete and
+                            // nothing to wipe. A repeated request must not turn into a
+                            // second destructive run over content that is not there. The
+                            // process still has to stop working as a profile that is not
+                            // there, so the switch waits for the commit here too.
+                            registerAfterCommit { switchToTheDefaultProfileAfterCommit(profileId) }
+                            ProfileDeleteOutcome.Deleted
+                        } else if (profile.isDefault || profile.id == ProfileId.default.value) {
+                            // The default profile is the account's own namespace: its
+                            // scoped id is the account id, with no profile in front of
+                            // it, so every row the account owns lives under it. Deleting
+                            // it would empty the account itself and leave the process
+                            // working as a scope that no longer exists.
+                            //
+                            // The screen hides the delete button for it, but a screen is
+                            // not a guarantee: the rule lives here, where every caller
+                            // passes — the button, a deep link, a test, another feature.
+                            error("Cannot delete the default profile")
+                        } else if (profileDao.count() <= 1) {
+                            error("Cannot delete the last remaining profile")
+                        } else {
+                            val unsent = outbox.countForScope(owner, profileId.value)
+                            if (unsent != expectedUnsentChanges) {
+                                // The queue moved since the caller counted it: the profile stays,
+                                // and the caller is told what the queue holds now.
+                                ProfileDeleteOutcome.UnsentChangesChanged(unsent)
+                            } else {
+                                // The switch is registered **before** the wipe, so it is the
+                                // first thing that waits for the commit: the profile is gone
+                                // from the moment the transaction commits, and the work that
+                                // follows it — the files, the drafts — may fail or be
+                                // cancelled. The process must not go on working as a profile
+                                // the database has already forgotten, so the switch cannot be
+                                // the thing that a later failure takes away.
+                                registerAfterCommit { switchToTheDefaultProfileAfterCommit(profileId) }
+                                wipeProfile(profileId, registerAfterCommit)
+                                ProfileDeleteOutcome.Deleted
+                            }
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    // The cancellation is the caller's, and it travels on as it is: a
+                    // cancellation is not a failure of the delete, and swallowing it
+                    // would keep the coroutine running past the boundary that was
+                    // supposed to stop it.
+                    throw cancelled
+                } catch (committed: AfterCommitFailure) {
+                    // The transaction committed: the profile is gone. What failed is the
+                    // work that waits for the commit — the files, the drafts — and it is
+                    // still owed; the journal keeps it. This is not a rollback, and it
+                    // must not be reported as one: the profile is gone, the process has
+                    // to stop working as it, and the caller has to be told the truth.
+                    ProfileDeleteOutcome.DeletedWithPendingCleanup(committed)
+                }
+            outcome
         }
-        if (profileDao.count() <= 1) {
-            return Result.failure(IllegalStateException("Cannot delete the last remaining profile"))
+
+    /**
+     * Points the process at the default profile, waiting for the commit first.
+     *
+     * The switch is not allowed to be lost to the cancellation of the caller: the
+     * profile is gone from the moment the transaction commits, and a caller that
+     * stops listening must not leave the process working as a profile the database
+     * has forgotten. So the switch runs outside the cancellation of the caller — the
+     * one thing that has to happen after the commit whatever else does not.
+     */
+    private suspend fun switchToTheDefaultProfileAfterCommit(id: ProfileId) {
+        withContext(NonCancellable) {
+            switchActiveProfileIfItWasDeleted(id)
         }
-        // Cascade the profile's content first, so the rows do not orphan under
-        // the profile's scoped userId. The resetter is active-profile scoped, so
-        // point the current user at the profile being deleted for the duration.
-        val currentUser = currentUserProvider()
+    }
+
+    /**
+     * The delete itself: the profile's content first, then the profile's row.
+     *
+     * The content goes first so that the rows do not orphan under the profile's
+     * scoped userId. The resetter is active-profile scoped, so the current user is
+     * pointed at the profile being deleted for the duration — and put back where it
+     * was, whatever happens.
+     *
+     * The [registerAfterCommit] of the transaction this delete runs in is handed to
+     * the resetter: the files of the deleted attachments are deleted when this
+     * transaction commits, and not before — a rollback brings the rows back, and it
+     * cannot bring the files back.
+     */
+    private suspend fun wipeProfile(
+        id: ProfileId,
+        registerAfterCommit: (suspend () -> Unit) -> Unit,
+    ) {
+        val currentUser = collaborators.currentUserProvider()
         val previousProfileId = currentUser?.profileId?.value
         try {
             currentUser?.switchToProfileNow(id)
-            contentResetterProvider()?.resetContent()
+            collaborators.contentResetterProvider()?.resetContent(registerAfterCommit)
         } finally {
             if (previousProfileId != null && previousProfileId != id) {
                 currentUser?.switchToProfileNow(previousProfileId)
             }
         }
         profileDao.deleteById(id.value)
-        // If we deleted the active profile, switch to default. A process with a fixed
-        // profile has no active profile of its own to switch, and no store to switch it in.
+    }
+
+    /**
+     * Points the process at the default profile when the profile it was working as
+     * is gone.
+     *
+     * A process with a fixed profile has no active profile of its own to switch, and
+     * no store to switch it in.
+     */
+    private suspend fun switchActiveProfileIfItWasDeleted(id: ProfileId) {
         if (_activeProfileId.value == id && activeProfileState != null) {
             val default = profileDao.getDefault()
             if (default != null) {
                 activeProfileState.write(ProfileId.fromString(default.id))
             }
         }
-        return Result.success(Unit)
     }
 
     // ── Profile-specific observers ─────────────────────────────────────────────
+
+    /**
+     * How many of the profile's changes are still queued.
+     *
+     * The queue is keyed by the pair the sync scope is keyed by — the account
+     * and the profile — and the push path takes the rows of the *active*
+     * profile only. So a profile's own count is what says whether it still
+     * holds changes the server has not seen.
+     *
+     * The account is the session's own user id, not the profile-scoped one:
+     * the queue is written under the raw account, and the scoped id would
+     * match nothing.
+     *
+     * A process that cannot answer — one without a session, or one whose graph
+     * has no outbox — does not answer zero. Zero is a claim: it says the
+     * profile's changes have all been sent. A process that could not look has
+     * no claim to make, and a caller that reads its silence as "nothing is
+     * queued" deletes a profile whose changes are still waiting — and strands
+     * them, because the scope they belong to is never active again.
+     *
+     * So the missing collaborator is reported as the failure it is, and the
+     * caller decides what to do about it.
+     */
+    override suspend fun unsentChangeCount(profileId: ProfileId): Int {
+        val dao =
+            collaborators.syncOutboxDaoProvider()
+                ?: error(
+                    "No sync queue is available to count the unsent changes of ${profileId.value}",
+                )
+        val owner =
+            collaborators
+                .currentUserProvider()
+                ?.userId
+                ?.value
+                ?.value
+                ?: error(
+                    "No current user is available to count the unsent changes of ${profileId.value}",
+                )
+        return dao.countForScope(owner, profileId.value)
+    }
 
     override fun activeProfile(): Flow<Profile> =
         _activeProfileId.map { id ->

@@ -17,7 +17,7 @@ import com.singularity.todo.feature.proposals.domain.model.ProposalTargetKind
 import com.singularity.todo.feature.proposals.domain.model.TaskValue
 import com.singularity.todo.feature.proposals.presentation.components.ProposalCardsSection
 import com.singularity.todo.feature.tasks.domain.model.TaskPriority
-import com.singularity.todo.preview.PreviewSamples
+import com.singularity.todo.preview.PreviewFixtures
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.persistentListOf
@@ -81,8 +81,8 @@ private fun TaskDetailProposalSectionPreview() =
                         targetId = "t1",
                         userId = UserId.anonymous,
                         source = ProposalSource.Detail,
-                        createdAt = PreviewSamples.now,
-                        updatedAt = PreviewSamples.now,
+                        createdAt = PreviewFixtures.now,
+                        updatedAt = PreviewFixtures.now,
                         items =
                             listOf(
                                 ProposalItem.pending(

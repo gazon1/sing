@@ -24,7 +24,9 @@ Three sync scenarios (`SYNC-INCOMING-01`, `SYNC-OFFLINE-01`, `SYNC-PROFILES-01`)
 
 ## Consequences
 
-- Implemented: `SharedSyncServer` (shared test double), `TwoInstanceHarness` (desktop test helper), and the `SYNC-INCOMING-01` desktop carrier (`SyncIncoming01ScenarioTest`, #2572). Carrier tests for `SYNC-OFFLINE-01` and `SYNC-PROFILES-01` do not exist yet.
+- Implemented: `SharedSyncServer` (shared test double), `TwoInstanceHarness` (desktop test helper), and the `SYNC-INCOMING-01` desktop carrier (`SyncIncoming01ScenarioTest`, #2572).
+- The `SYNC-OFFLINE-01` desktop carrier landed in #2684 (`SyncOffline01ScenarioTest`): the harness grew a restart seam (`TwoInstanceHarness.restart` — the same database file under a fresh Koin graph) and a `SwitchableSyncApiClient` whose three states are *offline* (the request never leaves), *flapping* (the request reaches the server and the answer is lost) and *online*.
+- The `SYNC-PROFILES-01` desktop carrier landed in #2685 (`SyncProfiles01ScenarioTest`): the harness grew a per-instance account (`InstanceHandle.signIn`), a profile switch that refuses to lie (`switchToProfile` throws when the switch did not happen, and the default profile is seeded so it can be switched back to), and a gate on the server's pull (`SharedSyncServer.pausePulls`) so a profile switch can be interleaved with a pull that is in flight. The profile itself reaches the other device through the server's profile table, not through the feed — the protocol has no `DocType.Profile` yet; see ADR `2026-12-14-the-profile-record-does-not-travel-yet`.
 - The harness reuses existing building blocks (`AppDatabaseFactory`, `buildDesktopAppKoin` / `runDesktopAppTest` assembly, `Fake*` doubles); it adds no new dependency.
 - Risk: two Compose scenes in one JVM may fight over the Skiko/GL context; if a UI-level carrier needs that, fall back to process-level (two JVMs sharing a file) — but that loses the deterministic clock. The current `SYNC-INCOMING-01` carrier avoids this by driving graph/repository state and draft behavior directly.
 

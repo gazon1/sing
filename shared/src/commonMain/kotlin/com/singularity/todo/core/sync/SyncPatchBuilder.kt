@@ -40,6 +40,11 @@ internal class SyncPatchBuilder(
         scope: SyncScope,
         nowMillis: Long,
     ): DeltaPatch {
+        // The clock factory loads its node id and its stored clock in the
+        // background; the first patch of a freshly started instance can be built
+        // before those loads are done. Waiting for them here is what keeps a
+        // startup race from failing a push with a clock that was not ready yet.
+        hlcFactory.awaitReady()
         val shadow = shadowDao.get(scope.ownerId, scope.profileId, entity.docType.key, entity.syncId)
         val built = buildPatch(entity, scope, nowMillis, shadow, hlcFactory.tick())
         shadowDao.upsert(built.shadow)
@@ -86,6 +91,9 @@ internal class SyncPatchBuilder(
     ) {
         if (entities.isEmpty()) return
 
+        // The same readiness wait as in [build]: the clocks are minted up front,
+        // so the wait belongs before the batch, not inside it.
+        hlcFactory.awaitReady()
         val clocks = hlcFactory.batched { entities.map { hlcFactory.tick() } }
 
         var next = 0

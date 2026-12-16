@@ -48,7 +48,7 @@ import com.singularity.todo.core.ui.textfields.rememberAnchoredTextFieldState
 import com.singularity.todo.feature.search.domain.SavedSearch
 import com.singularity.todo.feature.search.domain.SavedSearchId
 import com.singularity.todo.feature.search.savedSearchSuggestions
-import com.singularity.todo.preview.PreviewSamples
+import com.singularity.todo.preview.PreviewFixtures
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -349,6 +349,6 @@ private fun previewSavedSearch(
     userId = UserId.anonymous,
     name = name,
     queryString = query,
-    createdAt = PreviewSamples.now,
-    updatedAt = PreviewSamples.now,
+    createdAt = PreviewFixtures.now,
+    updatedAt = PreviewFixtures.now,
 )

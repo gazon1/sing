@@ -36,7 +36,7 @@ object ProfileWipePlan {
      */
     val WIPED: Map<String, String> =
         mapOf(
-            "agenda_views" to "savedAgendaViewsRepository.deleteAllForCurrentProfile",
+            "agenda_views" to "savedAgendaViewsRepository.deleteAllForUser",
             "ai_proposal" to "proposalDao.deleteAllForUser",
             "ai_proposal_item" to "proposalItemDao.deleteAllForUser",
             "attachment_annotations" to "annotationDao.deleteAllForUser",
@@ -45,19 +45,19 @@ object ProfileWipePlan {
             "calendar_sync_task_map" to "calendarSyncTaskMapDao.clearAll",
             "chat_conversations" to "chatConversationDao.deleteAllForUser",
             "chat_messages" to "chatMessageDao.deleteAllForUser",
-            "checklist_items" to "taskRepository.deleteAllForCurrentProfile",
+            "checklist_items" to "taskRepository.deleteAllForUser",
             "google_event_shadow" to "googleEventShadowDao.deleteAllForUser",
-            "notes" to "notesRepository.deleteAllForCurrentProfile",
+            "notes" to "notesRepository.deleteAllForUser",
             "project_reminders" to "projectReminderDao.deleteAllForUser",
-            "projects" to "projectsRepository.deleteAllForCurrentProfile",
-            "project_tag_groups" to "projectsRepository.deleteAllForCurrentProfile",
+            "projects" to "projectsRepository.deleteAllForUser",
+            "project_tag_groups" to "projectsRepository.deleteAllForUser",
             "saved_searches" to "savedSearchDao.deleteAllForUser",
-            "tag_groups" to "tagGroupRepository.deleteAllForCurrentProfile",
-            "tags" to "tagsRepository.deleteAllForCurrentProfile",
-            "task_dependencies" to "taskRepository.deleteAllForCurrentProfile",
+            "tag_groups" to "tagGroupRepository.deleteAllForUser",
+            "tags" to "tagsRepository.deleteAllForUser",
+            "task_dependencies" to "taskRepository.deleteAllForUser",
             "task_reminders" to "reminderDao.deleteAllForUser",
-            "tasks" to "taskRepository.deleteAllForCurrentProfile",
-            "task_tags" to "taskRepository.deleteAllForCurrentProfile",
+            "tasks" to "taskRepository.deleteAllForUser",
+            "task_tags" to "taskRepository.deleteAllForUser",
             "time_entries" to "timeEntryDao.deleteAllForUser",
         )
 

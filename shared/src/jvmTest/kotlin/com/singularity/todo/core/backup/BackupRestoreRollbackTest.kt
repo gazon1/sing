@@ -20,9 +20,13 @@ import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.test.fakes.FakeTasksSettingsRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.BeforeEach
@@ -418,6 +422,51 @@ class BackupRestoreRollbackTest {
             )
         }
 
+    @Test
+    fun `a restore holds the path lock until its transaction commits`() =
+        runTest {
+            val source = File(fixture.directory(), "attachment-1.dat")
+            source.writeBytes("the bytes of the archive".encodeToByteArray())
+            val base =
+                writeArchive(
+                    payload(
+                        tasks = listOf(taskRow("task-1")),
+                        attachments = listOf(attachmentRow()),
+                    ),
+                    "base.zip",
+                    attachments = listOf("attachment-1.dat" to source.absolutePath),
+                )
+            val reachedEnd = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            val restored =
+                async {
+                    importer(
+                        unitOfWork = GatedUnitOfWork(RoomUnitOfWork(db), reachedEnd, finish),
+                    ).import(
+                        ImportOptions(
+                            sourcePath = base,
+                            targetUserId = owner,
+                        ),
+                    )
+                }
+
+            reachedEnd.await()
+            val acquired = CompletableDeferred<Unit>()
+            val contender =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    AttachmentStorage.pathLock.withLock { acquired.complete(Unit) }
+                }
+            assertFalse(
+                acquired.isCompleted,
+                "another path operation acquired the lock while the restore transaction was open",
+            )
+
+            finish.complete(Unit)
+            assertTrue(restored.await().isSuccess, "the restore must land once the transaction commits")
+            contender.join()
+            assertTrue(acquired.isCompleted, "the path lock is released after the commit")
+        }
+
     /**
      * A restore whose attachment write fails leaves the account's file and
      * row as they were.
@@ -714,5 +763,37 @@ class BackupRestoreRollbackTest {
                 events += "end"
             }
         }
+
+        override suspend fun <R> writeWithAfterCommit(block: suspend ((suspend () -> Unit) -> Unit) -> R): R {
+            events += "begin"
+            try {
+                return delegate.writeWithAfterCommit(block)
+            } finally {
+                events += "end"
+            }
+        }
+    }
+
+    /** A transaction that stays open after its block, before the commit. */
+    private class GatedUnitOfWork(
+        private val delegate: UnitOfWork,
+        private val reachedEnd: CompletableDeferred<Unit>,
+        private val finish: CompletableDeferred<Unit>,
+    ) : UnitOfWork {
+        override suspend fun <R> write(block: suspend () -> R): R =
+            delegate.write {
+                val result = block()
+                reachedEnd.complete(Unit)
+                finish.await()
+                result
+            }
+
+        override suspend fun <R> writeWithAfterCommit(block: suspend ((suspend () -> Unit) -> Unit) -> R): R =
+            delegate.writeWithAfterCommit { register ->
+                val result = block(register)
+                reachedEnd.complete(Unit)
+                finish.await()
+                result
+            }
     }
 }

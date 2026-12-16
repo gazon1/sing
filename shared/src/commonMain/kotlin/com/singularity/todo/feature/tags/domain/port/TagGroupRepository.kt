@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.tags.domain.port
 
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.tags.domain.model.CreateTagGroupInput
 import com.singularity.todo.feature.tags.domain.model.TagGroup
 import com.singularity.todo.feature.tags.domain.model.TagGroupId
@@ -61,4 +62,6 @@ interface TagGroupRepository {
      * @return how many rows were deleted.
      */
     suspend fun deleteAllForCurrentProfile(): Result<Int>
+
+    suspend fun deleteAllForUser(userId: UserId): Result<Int>
 }

@@ -17,6 +17,7 @@ import com.singularity.todo.core.repository.observeForCurrentUser
 import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.core.sync.SyncableEntity
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.profile.syncScopeForScopedUserId
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.tags.domain.model.CreateTagGroupInput
 import com.singularity.todo.feature.tags.domain.model.TagGroup
@@ -209,10 +210,10 @@ class TagGroupRepositoryImpl(
      * a single-group delete releases them: the profile wipe takes the tags too, so
      * there is nothing left to re-point.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
         runCatchingCancellable {
             unitOfWork.write {
-                val uid = currentUser.scopedUserId.value.value
+                val uid = userId.value
                 val doomed = tagGroupDao.listAllForUser(uid)
                 val removed = tagGroupDao.deleteAllForUser(uid)
                 val now = clock.now()
@@ -220,10 +221,12 @@ class TagGroupRepositoryImpl(
                 // disk for every tag group it removed.
                 val tombstones: List<SyncableEntity> =
                     doomed.map { row -> row.toTagGroup().copy(deletedAt = now) }
-                syncRepository.enqueue(tombstones).getOrThrow()
+                syncRepository.enqueue(tombstones, syncScopeForScopedUserId(userId)).getOrThrow()
                 removed
             }
         }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUser.scopedUserId.value)
 }
 
 // ─── Mappers (internal, used within the same module) ─────────────────────────

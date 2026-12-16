@@ -154,6 +154,11 @@ private fun testDataLayerModule(): Module =
         single { get<AppDatabase>().remoteConfigDao() }
         single { get<AppDatabase>().remoteConfigCacheDao() }
         single { get<AppDatabase>().attachmentDao() }
+        single { get<AppDatabase>().attachmentCleanupDao() }
+        // The journal of the work a profile wipe owes outside the database: the
+        // production platform module binds it, so the test module has to bind it
+        // too — `TestPlatformModuleParityTest` is the one that says so.
+        single { get<AppDatabase>().profileCleanupObligationDao() }
         single { get<AppDatabase>().reminderDao() }
         single { get<AppDatabase>().projectReminderDao() }
         single { get<AppDatabase>().checklistDao() }

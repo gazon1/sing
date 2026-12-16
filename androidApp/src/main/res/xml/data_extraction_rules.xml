@@ -22,9 +22,20 @@
         <include
             domain="file"
             path="attachments/" />
+        <!--
+          The settings DataStore files live at the root of `filesDir`, one file per
+          store, not in a `datastore/` directory — so they are listed by name.
+          `datastore/` matched nothing, and a listed `<include>` turns the
+          default "back up everything" off, so the settings were silently left
+          out of the backup. See `backup_rules.xml` for the full reasoning and for
+          what is deliberately not included.
+        -->
         <include
             domain="file"
-            path="datastore/" />
+            path="user_settings.preferences_pb" />
+        <include
+            domain="file"
+            path="calendar_sync.preferences_pb" />
     </cloud-backup>
 
     <device-transfer>
@@ -34,8 +45,12 @@
         <include
             domain="file"
             path="attachments/" />
+        <!-- The same settings stores as in `cloud-backup`. -->
         <include
             domain="file"
-            path="datastore/" />
+            path="user_settings.preferences_pb" />
+        <include
+            domain="file"
+            path="calendar_sync.preferences_pb" />
     </device-transfer>
 </data-extraction-rules>

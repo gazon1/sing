@@ -89,7 +89,21 @@ export HK_TIMING_JSON="$COST_FILE"
 
 echo -e "${YELLOW}=== check.sh [$LANE lane] — the steps are declared in hk.pkl ===${NC}"
 
-hk check --all --profile "$LANE" || {
+# `--jobs 1` is not a performance choice -- it is a correctness one.
+#
+# hk splits the file list of a step into batches (auto-batching: 1 MB of file
+# content per batch) and runs the batches in parallel. The check steps below
+# are not file-scoped -- they run the same command whatever the batch is -- so
+# a batch is a second copy of the whole step. Two Gradle invocations at once,
+# in one project, corrupt each other's intermediates: the lane fails with
+# `java.io.EOFException` on a test task, `Unable to delete directory`, or a
+# missing `processDebugMainManifest` output -- and the failing step is a
+# different one on every run.
+#
+# One batch at a time removes the second copy. CI is not affected: it declares
+# its own checks (ADR docs/decisions/2026-12-04-ci-declares-its-own-checks.md)
+# and runs each Gradle task once.
+hk check --all --profile "$LANE" --jobs 1 || {
     echo -e "${RED}the ${LANE} lane FAILED — see the step named above${NC}"
     exit 1
 }

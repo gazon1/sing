@@ -12,14 +12,59 @@
 другой, ловит ревью, а не гейт (ADR
 `docs/decisions/2026-12-04-ci-declares-its-own-checks.md`). Как добавить гейт —
 `docs/architecture/registering-a-gate.md`.
-Джоб `CI gate` в `ci.yml` — тот, что обязан быть зелёным; **branch protection на
-`main` не включена**, и включается она одной строкой, когда `main` станет надёжно
-зелёным:
-`gh api repos/{owner}/{repo}/branches/main/protection -X PUT
--F required_status_checks='{"contexts":["CI gate"]}'` (шапка `ci.yml` говорит то
-же самое). Пока защиты нет, «зелёный CI» — это соглашение, а не блокировка:
-мерж проходит и с красным прогоном. Состав workflow'ев, частей A–G мета-гейта и
-рецепты — скилл `singularity-todo-quality-tools`.
+Джобом `CI gate` управляет `ci.yml`; это обязательный check GitHub Actions
+(`github-actions`, app id 15368). Фактическое состояние GitHub: default branch —
+`dev`; branch protection включена на `dev` и `main` с обязательными контекстами
+`CI gate` и `easement`, strict и enforce_admins. Правило живёт на ветке:
+`gh api repos/{owner}/{repo}/branches/{branch}/protection -X PUT` с
+`required_status_checks='{"contexts":["CI gate","easement"]}'`. Кто владеет
+каким гейтом — раздел «Who owns which check» в
+`docs/architecture/registering-a-gate.md`. Состав workflow'ев, частей A–G
+мета-гейта и рецепты — скилл `singularity-todo-quality-tools`.
+
+**Двухветочная модель.** Целевая модель — `dev` как интеграционная ветка и
+default branch, `main` как production/release. Обычные изменения идут PR в `dev`;
+`main` получает их через PR `dev -> main`. Аварийный hotfix прямо в `main` — узкое
+исключение с обязательным back-merge в `dev`. Обязательный approval не требуется:
+у репозитория один maintainer, и правило self-review было бы невозможно исполнить.
+
+**Маршрутизация CI по событиям.**
+
+`changes`, `concurrency` и `ci-gate` запускаются на каждом событии. Jobs
+`static`, `tests`, `detekt` и `android` на PR в `dev` зависят от path filters;
+на `push` и на PR в `main` `static`, `tests` и `android` запускаются
+независимо от фильтров, а `detekt` запускается так же, кроме push в `main`.
+`quick` существует только для `dev` PR с population `fast`, а `publish-allure`
+— только для push в `dev`, schedule и manual dispatch. Проверка ADR-корпуса
+идёт шагом внутри `static` (`adr status vocabulary holds`), отдельного
+`adr-gate` job больше нет.
+
+| событие | population | что запускается |
+|---|---|---|
+| PR в `dev`, обычная ветка | `fast` | path-filtered `static`/`tests`/`detekt`/`android`, `quick`, безусловные `changes`/`concurrency`/`ci-gate`; без coverage и Allure |
+| PR в `dev` с меткой `run-full-tests` | `full` | те же path-filtered jobs, `quick` пропущен, включены slow-тесты и coverage floors; Allure не публикуется |
+| PR `dev -> main` (и любой PR в `main`) | `full` | `static`, `tests`, `detekt` и `android` безусловно, slow-тесты и coverage floors; `quick` и `publish-allure` пропущены; метка не может понизить population до `fast` |
+| push в `dev` | `fast` | безусловные `static`/`tests`/`detekt`/`android` + `changes`/`concurrency`/`ci-gate`; coverage включён, после `tests` доступна advisory-публикация Allure |
+| push в `main` | `fast` | минимальный exact-SHA post-merge gate: `static`, fast `tests` без coverage/slow, `android`, `concurrency`, `changes`; `CI gate` требует success всех пяти, `detekt`/`quick`/`publish-allure` пропущены |
+| nightly schedule | `full` | безусловные `static`/`tests`/`detekt`/`android` + `changes`/`concurrency`/`ci-gate`; slow-тесты, coverage и публикация Allure |
+| `workflow_dispatch` | явно выбранный | те же безусловные jobs и `publish-allure`; default `full`; синтаксис имени и точное наличие ключа проверяются общим reader'ом `config/test-populations.properties` |
+
+`TEST_POPULATION` выбирается один раз в джобе `changes`; каждый test-capable
+Gradle-вызов в `tests` читает его. `quick` — отдельный сигнал для PR в `dev`:
+он по-прежнему запускает `fast`-подмножество и сравнивает изменение с базовой
+веткой PR (`SGATE_BASE_REF`), а не подменяет обязательный прогон.
+`SGATE_BASE_REF` передаётся только шагам `detekt baseline ratchet` и
+`Select the affected tests`: глобальная переменная workflow протекла бы в
+изолированные Git-тесты gate tooling. Если явно заданный base (`--base` или
+`SGATE_BASE_REF`) не разрешается в merge-base, ratchet падает; fallback на `HEAD`
+остаётся только для локального репозитория без запрошенного base.
+
+`push main` — это отдельный post-merge release gate для финального squash-коммита:
+PR `dev -> main` уже прогнал полный набор на своём synthetic merge SHA, а push в
+`main` проверяет сам итоговый SHA быстрым населением и release-critical
+компиляциями/тестами, не повторяя slow-тесты, coverage и detekt. `release.yml`
+по-прежнему требует успешный `ci.yml` именно для SHA тега; проверка точного SHA не
+ослабляется.
 
 **Релизная бухгалтерия — не инвариант приложения.** `scripts/check-release-tags.py`
 проверяет не исходники, а запись о релизах: снимок
@@ -45,14 +90,25 @@ Fedora 45 в контейнере ставит предыдущий RPM, про�
 `docs/how-to/update-channels.md`.
 
 **Шаг с условием — то же самое, только по фильтру.** OpenSpec-валидация идёт,
-когда изменился корпус `openspec/**` (или прогон на `main`/вручную), проверка
-smoke-набора — когда изменился корпус Maestro (или прогон вручную; на `main`
+когда изменился корпус `openspec/**` (или прогон на `dev`/`main`/вручную), проверка
+smoke-набора — когда изменился корпус Maestro (или прогон вручную; на trunk
 её проверяет сам Maestro-воркфлоу, `e2e.yml`). Фильтры считает тот же
 `dorny/paths-filter`, второй реестр путей в репозитории нет.
 
-**Проверка слов на телефоне — блокирующая, а device-тир в целом — нет.** Device-тир
-(`android-device-tests.yml`) на каждом PR гоняет два класса: `AppStartupTest` —
- advisory smoke, который не блокирует мерж (эмулятор — самая шаткая часть CI, ADR
+**Что требуется для merge, а что — отдельные workflow.** `CI gate` объединяет
+продуктовые проверки: static gates, JVM-набор (fast/full по событию), concurrency,
+detekt, Android production/test compilation. Android instrumentation
+(`android-device-tests.yml`) и Maestro (`e2e.yml`) — отдельные workflow: их
+результаты видны в Actions, но они не входят в `CI gate`; branch protection на
+`dev` и `main` требует только `CI gate` и `easement` (см. выше). Политику
+instrumented-тира (перевод на локальный physical-device
+запуск) ведёт #2834; пока hosted workflow активен, его нельзя описывать как
+покрытый `CI gate`.
+
+**Проверка слов на телефоне — блокирующая, а device-тир в целом — нет.** Пока
+hosted device-workflow активен, он на PR в `main` гоняет два класса:
+`AppStartupTest` — advisory smoke, который не блокирует мерж (эмулятор — самая
+шаткая часть CI, ADR
 `docs/decisions/2026-10-20-android-instrumented-smoke-on-every-pr.md`), и
 `AndroidLocaleResourceTest` — проверка того, что телефон читает бандл приложения на языке
 телефона. У второго класса **свой вердикт**: класс, который прогнался и упал, роняет PR
@@ -122,6 +178,11 @@ scripts/tests` (≈2,5 мин) запускают **один раз**, пишу�
 сериализована. Цена принята: один декларативный список вместо раннера.
 
 ## Публикация Allure: отчёт не блокирует ни мерж, ни релиз
+
+Публикация идёт на push в интеграционную `dev`, в nightly и при ручном запуске
+(`publish-allure`). PR `dev -> main` прогоняет полный набор и оставляет JUnit/Allure
+evidence в артефактах, но не публикует Pages; push в `main` не повторяет тяжёлый
+набор, поэтому и не публикует отчёт.
 
 Джоб `publish-allure` — лист `CI gate`, а `release.yml` требует успешного прогона
 `ci.yml` для тегируемого коммита. Значит, всё, что публикует отчёт, стоит на
