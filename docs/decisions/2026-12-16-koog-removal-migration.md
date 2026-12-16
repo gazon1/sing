@@ -107,6 +107,10 @@ Koog's `Tool` in the same position, not beside it.
   `2026-10-02-usage-recording-textgen-architecture.md` describes, and an absent
   provider number is not turned into a zero. The contract type that would have
   carried it — `TokenUsage` — is gone rather than left behind empty.
+- The tool call id the transport reports is the provider's id, not the id object
+  rendered as a string. The loop joins a tool's result to the call that asked for
+  it by that id, so an id that does not survive the trip is a result nobody can
+  place.
 - `KoogRemovalGateTest` fails on a Kotlin reference to the `ai.koog` package anywhere
   in the repository and on a Gradle file that names the dependency — with a positive
   control, because a scan that cannot fail is not a gate.
