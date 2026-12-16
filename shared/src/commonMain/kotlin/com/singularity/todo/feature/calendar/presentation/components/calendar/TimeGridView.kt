@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -44,7 +45,7 @@ import com.singularity.todo.core.ui.LocalHaptic
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.TouchTarget
 import com.singularity.todo.core.ui.components.platformVerticalScrollbar
-import com.singularity.todo.feature.calendar.domain.logic.dayOfWeekShort
+import com.singularity.todo.core.ui.components.rememberDateLabels
 import com.singularity.todo.feature.calendar.domain.logic.isoLocalDate
 import com.singularity.todo.feature.calendar.domain.model.CalendarTaskUi
 import com.singularity.todo.feature.calendar.presentation.theme.CalendarPalette
@@ -187,11 +188,15 @@ private fun DayHeaderRow(
     palette: CalendarPalette,
     onDayClick: ((LocalDate) -> Unit)?,
 ) {
+    // The weekday the user reads is the one their language writes; the tag the
+    // flow addresses stays English (see [WEEKDAY_TAG_KEYS]).
+    val weekdayLabels = rememberDateLabels().weekdayHeaders
     Row(modifier = Modifier.fillMaxWidth()) {
         Spacer(modifier = Modifier.width(TIME_COLUMN_WIDTH))
         dates.forEach { date ->
             DayHeaderCell(
                 date = date,
+                weekday = weekdayLabels[date.dayOfWeek.ordinal],
                 isToday = date == today,
                 compact = compact,
                 palette = palette,
@@ -245,6 +250,7 @@ private fun AllDayStrip(
 @Composable
 private fun DayHeaderCell(
     date: LocalDate,
+    weekday: String,
     isToday: Boolean,
     compact: Boolean,
     palette: CalendarPalette,
@@ -260,7 +266,7 @@ private fun DayHeaderCell(
         modifier =
             modifier
                 .testTag(TestTags.CALENDAR_DAY_CELL)
-                .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+                .then(if (onClick != null) Modifier.clickable(role = Role.Button) { onClick() } else Modifier)
                 .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.Start,
     ) {
@@ -292,9 +298,9 @@ private fun DayHeaderCell(
                 )
             }
         }
-        val weekday: @Composable () -> Unit = {
+        val weekdayLabel: @Composable () -> Unit = {
             Text(
-                text = date.dayOfWeekShort(),
+                text = weekday,
                 color = palette.textSecondary,
                 fontSize = if (compact) 11.sp else 14.sp,
                 // One line: in a narrow column "Wed" used to break into single
@@ -308,13 +314,13 @@ private fun DayHeaderCell(
             // 20 dp badge plus the label). Stack them; each stays one line.
             Column {
                 dayNumber()
-                weekday()
+                weekdayLabel()
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 dayNumber()
                 Spacer(modifier = Modifier.width(6.dp))
-                weekday()
+                weekdayLabel()
             }
         }
     }
@@ -409,7 +415,7 @@ private fun NarrowTaskMarker(
             Modifier
                 .fillMaxWidth()
                 .height(TouchTarget.MinSize)
-                .clickable(onClick = onClick)
+                .clickable(onClick = onClick, role = Role.Button)
                 .semantics { contentDescription = task.title }
                 .testTag(TestTags.CALENDAR_ALL_DAY_MARKER),
         verticalAlignment = Alignment.CenterVertically,

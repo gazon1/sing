@@ -12,6 +12,7 @@ import com.singularity.todo.feature.calendar.domain.state.CalendarIntent
 import com.singularity.todo.feature.calendar.domain.state.CalendarUiState
 import com.singularity.todo.feature.calendar.presentation.theme.ProvideCalendarPalette
 import com.singularity.todo.test.helpers.assertTagDisplayed
+import com.singularity.todo.test.helpers.assertTagInMergedTree
 import com.singularity.todo.test.helpers.assertTagNotExists
 import com.singularity.todo.test.helpers.awaitTag
 import com.singularity.todo.test.helpers.clickTagFirst
@@ -58,6 +59,44 @@ class CalendarContentNarrowTest {
         selectedDates = persistentSetOf(today),
         isDateSelectionMode = selectionMode,
     )
+
+    /**
+     * The overlay's scrim is the control that dismisses the mini calendar, and
+     * the Maestro flow taps it. On a narrow window the mini calendar is a layer
+     * over the grid, and the layer's scrim is the control that takes it away —
+     * so it has to be addressable in the **merged** tree, the tree a flow drives.
+     */
+    @Test
+    fun `the overlay's scrim is addressable in the merged tree`() =
+        runIsolatedComposeTest(width = window, height = 800) {
+            setContent {
+                ProvideCalendarPalette {
+                    CalendarContent(state = state(), onIntent = {})
+                }
+            }
+
+            assertTagInMergedTree(TestTags.CALENDAR_MINI_SCRIM, "calendar mini overlay")
+        }
+
+    /**
+     * The selection bar's two buttons are the only way out of the picking mode,
+     * and the bar is a `Surface` — which merges its descendants. A button's tag
+     * below a merging `Surface` is in the tree but not in the **merged** one, so
+     * the buttons are proven addressable here rather than assumed.
+     */
+    @Test
+    fun `the selection bar's buttons are addressable in the merged tree`() =
+        runIsolatedComposeTest(width = window, height = 800) {
+            setContent {
+                ProvideCalendarPalette {
+                    CalendarContent(state = state(selectionMode = true), onIntent = {})
+                }
+            }
+
+            assertTagInMergedTree(TestTags.Calendar.SELECTION_BAR, "calendar selection bar")
+            assertTagInMergedTree(TestTags.Calendar.CANCEL_SELECTION, "calendar selection bar")
+            assertTagInMergedTree(TestTags.Calendar.CREATE_ON_SELECTED, "calendar selection bar")
+        }
 
     @Test
     fun `the mini calendar stays inside the window and leaves the bar usable`() =
