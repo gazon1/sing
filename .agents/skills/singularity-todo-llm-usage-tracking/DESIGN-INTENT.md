@@ -151,8 +151,11 @@ package com.singularity.todo.feature.ai.usage
 
 import com.singularity.todo.feature.ai.ModelPricing
 import com.singularity.todo.core.observability.ToolUsageEvent
-import com.singularity.todo.core.llm.contract.TokenUsage
 import kotlinx.datetime.Clock
+
+// The shape the transport would report. It does not exist in the code today — the
+// contract carries no usage at all (ADR `2026-12-16-koog-removal-migration`).
+data class ProviderUsage(val promptTokens: Int?, val completionTokens: Int?, val totalTokens: Int?)
 
 /**
  * Extracts token usage from the transport's reported usage.
@@ -161,7 +164,7 @@ import kotlinx.datetime.Clock
 object UsageExtractor {
 
     fun extract(
-        usage: TokenUsage?,
+        usage: ProviderUsage?,
         toolName: String,
         modelId: String,
         durationMs: Long,

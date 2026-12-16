@@ -15,5 +15,3 @@ interface CompletionPort {
         tools: List<ToolDefinition>,
     ): Flow<ModelStreamFrame>
 }
-
-data class TokenUsage(val promptTokens: Int?, val completionTokens: Int?, val totalTokens: Int?)

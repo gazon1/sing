@@ -101,6 +101,12 @@ Koog's `Tool` in the same position, not beside it.
   `KoogToolCallLoop`, `KoogJsonSchemaBuilder` and `KoogJsonElementAdapter` are deleted.
 - `KoogCompletionPort` was a bridge, not a destination: it is deleted too, and
   `CompletionPort` is the only model seam.
+- The transport models no usage. `CompletionPort` carries the messages, the model
+  and the tool definitions, and nothing else: there is no usage field to fill in,
+  so none was invented. The app's token accounting keeps the approximation ADR
+  `2026-10-02-usage-recording-textgen-architecture.md` describes, and an absent
+  provider number is not turned into a zero. The contract type that would have
+  carried it — `TokenUsage` — is gone rather than left behind empty.
 - `KoogRemovalGateTest` fails on a Kotlin reference to the `ai.koog` package anywhere
   in the repository and on a Gradle file that names the dependency — with a positive
   control, because a scan that cannot fail is not a gate.

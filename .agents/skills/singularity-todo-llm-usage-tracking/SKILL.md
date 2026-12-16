@@ -285,8 +285,8 @@ val answer = completionPort.complete(messages, model, tools)
 // never reads the usage the transport reported
 
 // ✅ CORRECT — once the contract carries it: `ChatMessage.Assistant` grows a
-// `usage: TokenUsage?` field, and the recorder reads it. Today the contract does not
-// carry it, and `UsageRecordingTextGen` approximates the counts from the text length.
+// `usage` field, and the recorder reads it. Today the contract does not carry it, and
+// `UsageRecordingTextGen` approximates the counts from the text length.
 
 // ❌ WRONG — storing cost as Double (floating point errors)
 val cost = inputTokens * pricePerMillion / 1_000_000  // Double!
