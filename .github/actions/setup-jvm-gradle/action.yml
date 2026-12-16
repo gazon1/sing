@@ -26,6 +26,15 @@ runs:
   steps:
     - uses: actions/setup-java@v6
       with:
+        # Zulu 21 is the JDK the whole build asks for: every module declares
+        # jvmToolchain(21), and gradle/gradle-daemon-jvm.properties pins the
+        # daemon to Zulu 21 with a download URL for it. Nothing in the build
+        # asks for another JDK, so nothing in the build has to reach the Gradle
+        # Plugin Portal for a toolchain resolver — see
+        # docs/decisions/2026-12-17-the-build-needs-one-jdk-not-a-portal-plugin.md.
+        # The vendor matters as well as the version: the daemon criteria name
+        # AZUL, and this is the only distribution that matches them, so the
+        # runner does not download a second JDK before it starts.
         java-version: 21
         distribution: zulu
 

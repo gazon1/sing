@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.text.OwnedText
 import com.singularity.todo.core.ui.TestTags
@@ -123,6 +124,7 @@ fun ProjectHeroSection(
                         .clip(CircleShape)
                         .background(projectColor)
                         .clickable(
+                            role = Role.Button,
                             onClickLabel = "Change project icon and color",
                             onClick = actions::onOpenColorSheet,
                         ),

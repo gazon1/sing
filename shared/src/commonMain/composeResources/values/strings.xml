@@ -132,6 +132,9 @@
          description, not the icon. -->
     <string name="calendar_previous_month">Previous month</string>
     <string name="calendar_next_month">Next month</string>
+    <!-- The label that stands in for the events a narrow calendar cell had to
+         hide. It opens the day, so it says how many it is standing in for. -->
+    <string name="calendar_more_tasks">+%1$d more</string>
     <!-- The planning surface of the task detail: the due date, its time, the
          deadline and the reminder are four independent facts, and each of them
          says its own name and its own value. -->

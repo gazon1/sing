@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.settings.EphemeralState
@@ -66,7 +67,7 @@ private fun StorageSection(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onOpenAttachmentsFolder)
+                    .clickable(onClick = onOpenAttachmentsFolder, role = Role.Button)
                     .padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.Start,
             verticalAlignment = Alignment.CenterVertically,
@@ -109,7 +110,7 @@ private fun LogsSection(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = !logExportEphemeral.isExporting, onClick = onExportLogs)
+                    .clickable(enabled = !logExportEphemeral.isExporting, onClick = onExportLogs, role = Role.Button)
                     .padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.Start,
             verticalAlignment = Alignment.CenterVertically,
