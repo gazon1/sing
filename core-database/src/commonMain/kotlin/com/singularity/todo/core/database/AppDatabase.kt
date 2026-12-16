@@ -13,6 +13,12 @@ import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationDao
 import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationEntity
 import com.singularity.todo.core.config.RemoteConfigCacheDao
 import com.singularity.todo.core.config.RemoteConfigCacheEntity
+import com.singularity.todo.core.sync.ProfileLifecycleOutboxDao
+import com.singularity.todo.core.sync.ProfileLifecycleOutboxEntity
+import com.singularity.todo.core.sync.ProfileLifecycleStateDao
+import com.singularity.todo.core.sync.ProfileLifecycleStateEntity
+import com.singularity.todo.core.sync.ProfileTombstoneDao
+import com.singularity.todo.core.sync.ProfileTombstoneEntity
 import com.singularity.todo.core.sync.RemoteConfigDao
 import com.singularity.todo.core.sync.RemoteConfigEntity
 import com.singularity.todo.core.sync.SyncDeadLetterDao
@@ -56,7 +62,7 @@ import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
  * The tests now read this. A migration that forgot to bump the annotation still
  * fails them, which is the behaviour worth keeping.
  */
-const val SCHEMA_VERSION = 59
+const val SCHEMA_VERSION = 60
 
 /**
  * The oldest schema version this build can upgrade a database from.
@@ -92,6 +98,9 @@ const val OLDEST_SUPPORTED_SCHEMA_VERSION = 5
         SyncOutboxEntity::class,
         SyncDeadLetterEntity::class,
         SyncStateEntity::class,
+        ProfileLifecycleOutboxEntity::class,
+        ProfileLifecycleStateEntity::class,
+        ProfileTombstoneEntity::class,
         RemoteConfigEntity::class,
         AttachmentEntity::class,
         AttachmentCleanupEntity::class,
@@ -188,7 +197,10 @@ const val OLDEST_SUPPORTED_SCHEMA_VERSION = 5
         // 58 -> 59 adds the profile cleanup journal: the work a profile wipe owes
         // outside the database, so that a process that dies between the commit and
         // the work can find it again.
+        // 59 -> 60 adds the account-scoped profile lifecycle journal, cursor and
+        // tombstone.
         AutoMigration(from = 58, to = 59, spec = Migration58To59::class),
+        AutoMigration(from = 59, to = 60, spec = Migration59To60::class),
     ],
     exportSchema = true,
 )
@@ -210,6 +222,12 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun syncDeadLetterDao(): SyncDeadLetterDao
 
     abstract fun syncStateDao(): SyncStateDao
+
+    abstract fun profileLifecycleOutboxDao(): ProfileLifecycleOutboxDao
+
+    abstract fun profileLifecycleStateDao(): ProfileLifecycleStateDao
+
+    abstract fun profileTombstoneDao(): ProfileTombstoneDao
 
     abstract fun syncShadowDao(): SyncShadowDao
 

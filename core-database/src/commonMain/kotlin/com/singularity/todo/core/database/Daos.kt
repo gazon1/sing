@@ -2506,6 +2506,9 @@ interface ProfileDao {
     @Query("SELECT * FROM profiles WHERE is_default = 1 LIMIT 1")
     suspend fun getDefault(): ProfileEntity?
 
+    @Query("SELECT * FROM profiles WHERE user_id = :userId AND is_default = 1 LIMIT 1")
+    suspend fun getDefaultForUser(userId: String): ProfileEntity?
+
     @Query("SELECT name FROM profiles")
     suspend fun allNames(): List<String>
 

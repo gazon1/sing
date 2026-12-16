@@ -164,6 +164,62 @@ class SyncEngine(
 }
 ```
 
+## Account-wide profile lifecycle
+
+Profiles do not travel as documents. A profile is the namespace a document cursor belongs
+to, so a deleted profile has no active document scope from which another device could
+learn that it is gone. Lifecycle therefore has its own protocol:
+
+```
+profile mutation -> account lifecycle outbox -> profile_lifecycle_upsert/delete
+                                                         |
+                 profile metadata + durable tombstone <--+
+                                                         |
+                 profile_lifecycle_since(account cursor) -> apply locally -> advance cursor
+```
+
+`sync_profiles` is the server's authoritative current-state row, keyed by
+`(owner_id, id)`. It carries `deleted_at` and `profile_lifecycle_lsn`; a global sequence
+supplies the position and a unique index keeps it unique within the account. Repeating a
+delete returns the existing tombstone rather than appending another event. Tombstones are
+retained indefinitely in this version.
+
+The migration backfills the rows the server already holds. A profile that exists only on one
+device is unknown to the server until that device touches it: a rename or update pushes it,
+and a delete creates its tombstone row directly, so the removal still reaches the other
+devices. Nothing waits for a full re-seed.
+
+Lifecycle mutations take an account-scoped transaction advisory lock, then the
+profile-scoped lock; this makes lifecycle LSN order follow commit order within an
+account. Document batches take only the profile-scoped lock. This is the delete-versus-
+push serialization point: a push that committed first is removed by the later delete;
+a push that runs after delete sees `profile_deleted` and writes neither a document nor
+a normal event.
+
+On the device, `profile_lifecycle_outbox` stores operation ID, owner, profile, operation
+and payload. The local mutation and the intent commit in one transaction. The account
+cursor lives in `profile_lifecycle_state`; a successful tombstone is recorded in
+`profile_tombstone` before the cursor advances. These tables are account-level, not
+profile content: a profile reset must not clear them.
+
+`ProfileLifecycleSync` runs before document push/pull and uses the signed-in account, not
+the active profile. A remote tombstone stops its scoped document outbox, copies pending
+patches to `sync_dead_letter` with `profile_deleted`, clears only that profile's content,
+and selects a valid fallback. If the deleted profile was the last one, the fallback gets a
+new ID; the tombstoned ID is never reused. This quarantine preserves rejected work on
+a dead-letter shelf; a user-facing recovery surface remains follow-up work in #3550.
+
+The server keeps the row whose `updatedAt` is the newer one and says so in the answer to a
+mutation (`stale`). The client applies that answer: a rename the server refused is applied
+from the answer, or the two devices disagree with no pull to correct them. A delivery that
+failed stays queued with a backoff and does not stop the batch behind it or the account's
+document sync; a feed that cannot be read does stop the document cycle, because a stale
+profile's patches must not be pushed before its tombstone is known.
+
+The local `profiles` table holds the signed-in account's profiles. Every account's default
+profile is literally called `default`, so a row another account left behind is taken over by
+the account the feed delivers it to — one row may not decide whether an account syncs.
+
 ## The seed composition
 
 Located: `core/sync/SeedPlanner.kt` (the mechanics), `bootstrap/AppSeedComposition.kt`
@@ -308,6 +364,9 @@ class TwoDeviceHarness {
 | `core/sync/SeedContributor.kt` | The seam: what a feature contributes to the seed |
 | `bootstrap/AppSeedComposition.kt` | Which features seed, in which order, and which are mandatory |
 | `core/sync/SyncApi.kt` | Transport interface — no method takes an owner id |
+| `core/sync/ProfileLifecycleApi.kt` | Account-wide lifecycle transport — upsert, delete, changes since |
+| `feature/profile/ProfileLifecycleSync.kt` | Flushes lifecycle intents, applies tombstones and owns account-cycle ordering |
+| `feature/profile/ProfileLifecycleJournal.kt` | Durable, account-scoped local lifecycle intent writer |
 | `core/sync/SyncRpc.kt` | One-method port the transport is built over |
 | `core/sync/SyncWire.kt` | Wire names and the refusals a malformed response gets |
 | `core/refresh/RefreshCoordinator.kt` | The one owner of a refresh: archive first, then one sync cycle |

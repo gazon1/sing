@@ -6,6 +6,7 @@ import com.singularity.todo.core.config.RemoteConfigPort
 import com.singularity.todo.core.coroutines.createBackgroundScope
 import com.singularity.todo.core.coroutines.loggingBackgroundFailureHandler
 import com.singularity.todo.core.platform.monoClockMillis
+import com.singularity.todo.core.sync.AccountLifecycleSync
 import com.singularity.todo.core.sync.DataStoreHlcStore
 import com.singularity.todo.core.sync.DataStoreSyncPrefs
 import com.singularity.todo.core.sync.HlcFactory
@@ -13,6 +14,7 @@ import com.singularity.todo.core.sync.HlcStore
 import com.singularity.todo.core.sync.OutboxService
 import com.singularity.todo.core.sync.PatchRetryPolicy
 import com.singularity.todo.core.sync.PostgrestSyncRpc
+import com.singularity.todo.core.sync.ProfileLifecycleApi
 import com.singularity.todo.core.sync.PullEventHandler
 import com.singularity.todo.core.sync.PullPhase
 import com.singularity.todo.core.sync.PushPhase
@@ -20,6 +22,7 @@ import com.singularity.todo.core.sync.RemoteConfigRepository
 import com.singularity.todo.core.sync.RemoteConfigRepositoryImpl
 import com.singularity.todo.core.sync.RoomSyncStateRepository
 import com.singularity.todo.core.sync.SeedPlanner
+import com.singularity.todo.core.sync.SupabaseProfileLifecycleApi
 import com.singularity.todo.core.sync.SupabaseSyncApiClient
 import com.singularity.todo.core.sync.SyncApiClient
 import com.singularity.todo.core.sync.SyncAuthBridge
@@ -92,6 +95,7 @@ fun syncModule(): org.koin.core.module.Module =
         // response has to become an AppError — is testable without a network.
         single<SyncRpc> { PostgrestSyncRpc(get()) }
         single<SyncApiClient> { SupabaseSyncApiClient(get<SyncRpc>()) }
+        single<ProfileLifecycleApi> { SupabaseProfileLifecycleApi(get()) }
 
         // SyncPrefs: DataStore-backed (not in-memory).
         single<SyncPrefs> { DataStoreSyncPrefs(get(), get(), clock = get()) }
@@ -330,6 +334,7 @@ private fun Scope.syncEngine(): SyncEngine {
         _deadLetterDao = get(),
         writerProvider = { get<SyncDocumentWriter>() },
         scheduler = get(),
+        accountLifecycleSync = get<AccountLifecycleSync>(),
         retryPolicy = get(),
         clock = get(),
         scope = get(),

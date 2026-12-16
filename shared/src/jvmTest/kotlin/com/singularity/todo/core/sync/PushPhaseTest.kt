@@ -265,6 +265,31 @@ class PushPhaseTest {
             assertEquals("owner-A", dead.rows.first().ownerId)
         }
 
+    @Test
+    fun `a patch rejected by a profile tombstone is preserved on the dead-letter shelf`() =
+        runTest {
+            val api = FakeSyncApiClient()
+            val outbox = FakeSyncOutboxDao()
+            val dead = FakeSyncDeadLetterDao()
+            val (p, phaseScope) = phase(api, outbox = outbox, deadLetter = dead)
+            outbox.insert(outboxRow("p-deleted"))
+            api.pushResponses.addLast(
+                BatchPushResponse(
+                    listOf(PatchResult("p-deleted", ok = false, error = SyncProtocol.PROFILE_DELETED)),
+                ),
+            )
+
+            val result = p.push()
+            advanceUntilIdle()
+            phaseScope.close()
+
+            val ok = assertIs<PhaseResult.Ok<PushSummary>>(result)
+            assertEquals(1, ok.value.failed)
+            val preserved = dead.getAll().single()
+            assertEquals(SyncProtocol.PROFILE_DELETED, preserved.lastError)
+            assertTrue(outbox.getPending(Long.MAX_VALUE, "owner-push", "profile-1").isEmpty())
+        }
+
     // ─── planPush: empty and not-signed-in ──────────────────────────────────
 
     @Test

@@ -478,6 +478,11 @@ class ProfileDeleteAfterCommitTest {
             afterCommit?.invoke { throw CleanupUnavailable() }
             return ContentResetResult(emptyList())
         }
+
+        override suspend fun resetContentFor(
+            user: UserId,
+            afterCommit: ((suspend () -> Unit) -> Unit)?,
+        ): ContentResetResult = resetContent(afterCommit)
     }
 
     /** A resetter whose own work fails, so the transaction never commits. */
@@ -485,6 +490,11 @@ class ProfileDeleteAfterCommitTest {
         override suspend fun resetContent(afterCommit: ((suspend () -> Unit) -> Unit)?): ContentResetResult {
             error("the wipe fails")
         }
+
+        override suspend fun resetContentFor(
+            user: UserId,
+            afterCommit: ((suspend () -> Unit) -> Unit)?,
+        ): ContentResetResult = resetContent(afterCommit)
     }
 
     /**
@@ -498,12 +508,22 @@ class ProfileDeleteAfterCommitTest {
             afterCommit?.invoke { throw CancellationException("the caller stopped listening") }
             return ContentResetResult(emptyList())
         }
+
+        override suspend fun resetContentFor(
+            user: UserId,
+            afterCommit: ((suspend () -> Unit) -> Unit)?,
+        ): ContentResetResult = resetContent(afterCommit)
     }
 
     /** A resetter that is interrupted inside the transaction, so it never commits. */
     private class CancellingResetter : ContentResetter {
         override suspend fun resetContent(afterCommit: ((suspend () -> Unit) -> Unit)?): ContentResetResult =
             throw CancellationException("the caller stopped listening")
+
+        override suspend fun resetContentFor(
+            user: UserId,
+            afterCommit: ((suspend () -> Unit) -> Unit)?,
+        ): ContentResetResult = resetContent(afterCommit)
     }
 
     /** A resetter that says how many times the destructive path ran. */
@@ -515,6 +535,11 @@ class ProfileDeleteAfterCommitTest {
             wipes++
             return ContentResetResult(emptyList())
         }
+
+        override suspend fun resetContentFor(
+            user: UserId,
+            afterCommit: ((suspend () -> Unit) -> Unit)?,
+        ): ContentResetResult = resetContent(afterCommit)
     }
 
     /**
@@ -541,6 +566,11 @@ class ProfileDeleteAfterCommitTest {
             afterCommit?.invoke { secondRan.complete(Unit) }
             return ContentResetResult(emptyList())
         }
+
+        override suspend fun resetContentFor(
+            user: UserId,
+            afterCommit: ((suspend () -> Unit) -> Unit)?,
+        ): ContentResetResult = resetContent(afterCommit)
     }
 
     /** The failure the cleanup after the commit raises. */

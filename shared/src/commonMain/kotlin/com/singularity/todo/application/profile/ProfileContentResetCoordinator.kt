@@ -139,8 +139,14 @@ class ProfileContentResetCoordinator(
     private val currentUser: CurrentUserContext,
     private val clock: Clock,
 ) : ContentResetter {
-    override suspend fun resetContent(afterCommit: ((suspend () -> Unit) -> Unit)?): ContentResetResult {
-        val uid = currentUser.scopedUserId.value
+    override suspend fun resetContent(afterCommit: ((suspend () -> Unit) -> Unit)?): ContentResetResult =
+        resetContentFor(currentUser.scopedUserId.value, afterCommit)
+
+    override suspend fun resetContentFor(
+        user: UserId,
+        afterCommit: ((suspend () -> Unit) -> Unit)?,
+    ): ContentResetResult {
+        val uid = user
 
         // The attachment files are deleted after the transaction commits, not inside
         // it: a file is not a row, so a rollback cannot bring it back. Deleting it

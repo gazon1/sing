@@ -234,6 +234,21 @@ interface SyncOutboxDao {
     )
 
     /**
+     * Drops every patch an account has queued for one profile.
+     *
+     * Owner-scoped and profile-scoped, because the server's profile deletion removed
+     * that profile's documents in the same transaction: a patch for it has nothing left
+     * to update, and a patch for another profile of the same account still does. The
+     * scope covers patches the deletion itself queued — they carry new patch ids, so
+     * deleting the older ones by id would leave them to be pushed and refused.
+     */
+    @Query("DELETE FROM sync_outbox WHERE owner_id = :ownerId AND profile_id = :profileId")
+    suspend fun deleteForScope(
+        ownerId: String,
+        profileId: String,
+    ): Int
+
+    /**
      * Deletes the queued patches of **many** entities at once — the batched form of
      * [deleteByEntity], with the same owner scope.
      *

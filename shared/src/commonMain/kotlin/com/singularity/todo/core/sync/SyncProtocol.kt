@@ -233,6 +233,9 @@ object SyncProtocol {
     /** The row exists but is not this owner's to change. */
     const val ROW_UNAVAILABLE = "row_unavailable"
 
+    /** The profile was deleted; a stale document patch may never recreate it. */
+    const val PROFILE_DELETED = "profile_deleted"
+
     /**
      * Codes a retry cannot fix.
      *
@@ -257,6 +260,7 @@ object SyncProtocol {
             TOO_LARGE,
             FIELD_NOT_WRITABLE,
             ROW_UNAVAILABLE,
+            PROFILE_DELETED,
         )
 }
 
