@@ -168,10 +168,10 @@ its old time, and the next re-arm decides what happens to a moment that has pass
 ## One lock for every reminder mutation
 
 `ReminderMutationCoordinator` is the single lock every change to a reminder takes — the
-task detail screen, the calendar sync, the task deletion path and the delivery. A reminder
-is two halves (the row and the alarm) and the halves only mean something while they agree,
-so the unit of serialization is *one reminder, changed by one owner, from one snapshot of
-the row*.
+task detail screen, the calendar sync, the task deletion path, the delivery and the Desktop
+launch-time re-arm. A reminder is two halves (the row and the alarm) and the halves only
+mean something while they agree, so the unit of serialization is *one reminder, changed by
+one owner, from one snapshot of the row*.
 
 - **Lock order: coordinator → scheduler.** The scheduler's own mutex (the one that
   serializes the `systemctl` calls) is always the inner one. No path takes them the
@@ -347,12 +347,17 @@ class AlarmReceiver : BroadcastReceiver(), KoinComponent {
 - `cancel()`/`cancelByTask()` stop named units only (no host-wide enumeration). Both stops must succeed for a confirmed cancellation; a failed stop is followed by an `is-active` probe, because a missing unit (systemd exit 5) and an unreachable manager (exit 1) look identical to the stop itself. `is-active` answering inactive (3) or "no such unit" (4) is a confirmed cancellation; active (0) or no answer at all is `Unconfirmed`.
 - `JvmReminderFireCommand.parse()` parses the fire command from argv; `JvmReminderFireRunner`
   resolves the active profile before firing so profile-scoped repository reads see the row.
-- `JvmReminderRearm.run()` re-arms future reminders on desktop app launch.
+- `JvmReminderRearm.run()` re-arms future reminders on desktop app launch. It reads every
+  candidate row again under the reminder coordinator and arms the row it read: the launch
+  snapshot says which reminders exist, not the moment they fire now, so a reminder that was
+  moved while the pass ran is armed for its current moment rather than for the one in the
+  snapshot (arming the snapshot would replace the timer of the moved reminder and leave
+  the row and the timer describing different moments).
 
 Limitations (current, by implementation):
 
 - Transient timers disappear when the user manager stops (reboot, logout, `systemctl --user daemon-reload`).
-- On the next app launch, `JvmReminderRearm.run()` re-arms only reminders whose `fireAt` is still in the future (`fireAt > nowEpochMs`).
+- On the next app launch, `JvmReminderRearm.run()` re-arms only reminders whose `fireAt` is still in the future (`fireAt > nowEpochMs`) — the `fireAt` of the row as it is read again under the coordinator.
 - Reminders whose time passed while the user manager/app was gone are skipped and are **not** delivered automatically.
 - JVM Desktop has no Android `BOOT_COMPLETED`-style catch-up for missed reminders.
 - Starting the app again does not replay missed notifications; it only re-arms future ones.

@@ -56,6 +56,15 @@ check with a gap in it, and the gap is where the race lives. Every other owner t
 same lock for the whole of its change, because every owner goes through the coordinator —
 there is one place that takes the lock, so there is no path that can forget it.
 
+**An owner that acts on a snapshot reads the row again.** The launch-time re-arm starts
+from a snapshot of the reminder rows: it says which reminders exist, not the moment they
+fire now. A reminder that is moved while the pass runs would otherwise be armed for the
+moment in the snapshot, and the arm would replace the timer of the moved reminder — the
+row would say one moment, the timer another, and the delivery would drop the notification
+as superseded. The re-arm therefore reads the row again and arms the row it read, both
+inside one coordinator block. The scheduler cannot do this itself: it does not own the
+row, so it cannot tell which version of it the caller meant to restore.
+
 **One key, and it is stable.** The lock file is named by the app's data directory, which
 both processes resolve the same way. It does not depend on the profile, the reminder or the
 moment, and one file for the whole reminder subsystem is deliberate: a key that every owner

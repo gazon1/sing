@@ -33,6 +33,7 @@ import com.singularity.todo.feature.reminders.JvmReminderFireCommand
 import com.singularity.todo.feature.reminders.JvmReminderFireRunner
 import com.singularity.todo.feature.reminders.JvmReminderRearm
 import com.singularity.todo.feature.reminders.ReminderDelivery
+import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
 import com.singularity.todo.feature.tasks.domain.usecase.RepairRecurringSeriesUseCase
@@ -301,16 +302,23 @@ internal class DesktopLaunchCli : CliktCommand(name = "singularity-todo") {
  */
 private suspend fun rearmReminders(koin: Koin) {
     val log = Logger.withTag("rearm-reminders")
+    val repository = koin.get<ReminderRepository>()
     val report =
         JvmReminderRearm.run(
             scheduler = koin.get<ReminderScheduler>(),
             // Cross-profile, like the Android catch-up: a reminder for a profile that is not
             // active must still be armed, or it never fires until its owner switches to it.
-            reminders = koin.get<ReminderRepository>().observeAllProfiles().first(),
+            reminders = repository.observeAllProfiles().first(),
             // The graph's clock, not `Clock.System`: every other time decision in this codebase
             // reads it from DI so a test can drive it. A second time source in the same file is
             // how the two drift.
             nowEpochMs = koin.get<Clock>().now().toEpochMilliseconds(),
+            // The list above is a snapshot, and a snapshot says nothing about the moment a
+            // reminder fires now: the user or the calendar sync can move it while this pass
+            // runs. The re-arm therefore reads the row again and arms it under the
+            // coordinator, so it cannot replace the timer of a reminder that has been moved.
+            coordinator = koin.get<ReminderMutationCoordinator>(),
+            repository = repository,
             onFailure = { reminder, error ->
                 log.e(error) { "Failed to re-arm reminder ${reminder.id.value}" }
             },
