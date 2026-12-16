@@ -244,8 +244,8 @@ val verifySpringIsolation =
                     } catch (failure: Exception) {
                         offences +=
                             label +
-                                " could not be resolved, so it could not be judged: " +
-                                failure.message
+                            " could not be resolved, so it could not be judged: " +
+                            failure.message
                         return@forEach
                     }
                 judged += label
@@ -258,8 +258,7 @@ val verifySpringIsolation =
                 coordinates
                     .filter { coordinate ->
                         forbiddenPrefixes.any { prefix -> coordinate.startsWith(prefix) }
-                    }
-                    .forEach { coordinate ->
+                    }.forEach { coordinate ->
                         offences += label + " reaches " + coordinate
                     }
             }
