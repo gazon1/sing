@@ -54,7 +54,7 @@ jobs:
           set -euo pipefail
           version="$(python3 scripts/toolchain-version.py 'github:mokevnin/easement')" || exit 1
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: mokevnin/easement@v0.11.3
+      - uses: mokevnin/easement@v0.11.4
         with:
           version: ${{ steps.easement-version.outputs.version }}
           diff: origin/main
