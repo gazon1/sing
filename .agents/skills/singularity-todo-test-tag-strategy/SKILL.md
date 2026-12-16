@@ -141,12 +141,13 @@ CI runs **two populations**, and the decision is made in ONE place — the
 
 | event | population | what runs |
 |---|---|---|
-| PR into `dev` without the `run-full-tests` label | `fast` | the fast classes |
-| PR into `dev` with the label | `full` | everything |
-| PR into `main` (`dev -> main` or an emergency head) | `full` | everything, regardless of labels |
-| `push` to `dev` or `main` | `fast` | the fast classes; `push main` is the minimal exact-SHA post-merge release gate without coverage/slow/detekt, so it never repeats the full suite |
-| `schedule` (nightly, 01:00 UTC) | `full` | everything |
-| `workflow_dispatch` | requested | defaults to `full`; syntax is checked before output and the whole populations file plus exact key membership are validated through `workflow_gradle` |
+| PR into `dev` | `fast` | only `quick` affected tests; the full suite, detekt, coverage and Allure are skipped |
+| PR into `main` (`dev -> main` or an emergency head) | `full` | everything, with slow tests and coverage floors, regardless of labels |
+| `push` to `dev` | `fast` | the fast classes without coverage/detekt/Allure |
+| `push` to `main` | `fast` | minimal exact-SHA post-merge release gate without coverage/slow/detekt, so it never repeats the full suite |
+| `schedule` (nightly, 01:00 UTC) | `full` | everything with coverage and Allure |
+| `schedule` (weekly cold, Sunday 06:00 UTC) | `full` | everything with Gradle and Robolectric caches disabled |
+| `workflow_dispatch` | requested | defaults to `full`; `cold_cache=true` disables the caches; syntax is checked before output and the whole populations file plus exact key membership are validated through `workflow_gradle` |
 
 A population is a NAME. The tags it selects live in
 `config/test-populations.properties` — one file, read by the build, by the

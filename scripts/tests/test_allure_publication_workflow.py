@@ -88,13 +88,13 @@ GATE_RESULT_ENV = (
     "ALLURE",
 )
 GATE_DEFAULT_RESULTS = {
-    "STATIC": "success",
+    "STATIC": "skipped",
     "TESTS": "skipped",
-    "CONCURRENCY": "success",
+    "CONCURRENCY": "skipped",
     "ANDROID": "skipped",
     "CHANGES": "success",
     "QUICK": "success",
-    "DETEKT": "success",
+    "DETEKT": "skipped",
     "ALLURE": "skipped",
 }
 
@@ -108,12 +108,11 @@ def _run_gate_script(
         key: value
         for key, value in os.environ.items()
         if key not in GATE_RESULT_ENV
-        and key not in ("GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_BASE_REF", "POPULATION")
+        and key not in ("GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_BASE_REF")
     }
     environment["GITHUB_EVENT_NAME"] = "pull_request"
     environment["GITHUB_REF"] = "refs/pull/1/merge"
     environment["GITHUB_BASE_REF"] = "dev"
-    environment["POPULATION"] = "fast"
     environment.update(GATE_DEFAULT_RESULTS)
     environment.update({key: str(value) for key, value in overrides.items()})
     for name in omit:
@@ -150,10 +149,9 @@ def _condition_of(name: str) -> str:
 class JobShapeTest(unittest.TestCase):
     """The job itself: when it runs and with what permissions."""
 
-    def test_the_job_publishes_on_a_push_on_the_integration_branch(self):
+    def test_the_job_does_not_publish_on_a_push_to_the_integration_branch(self):
         condition = str(_job().get("if") or "")
-        self.assertIn("github.ref == 'refs/heads/dev'", condition)
-        self.assertIn("github.event_name == 'push'", condition)
+        self.assertNotIn("github.event_name == 'push'", condition)
 
     def test_the_job_publishes_on_the_schedule_and_on_a_manual_run(self):
         condition = str(_job().get("if") or "")
@@ -444,64 +442,64 @@ class GateScriptTest(unittest.TestCase):
         self._assert_fails(result)
         self.assertIn("FAILED: failure", result.stdout)
 
-    def test_ordinary_pull_request_allows_path_filtered_jobs_to_skip(self):
-        for job in ("STATIC", "TESTS", "ANDROID", "DETEKT"):
+    def test_fast_dev_pr_allows_heavy_and_path_filtered_jobs_to_skip(self):
+        for job in ("STATIC", "TESTS", "ANDROID", "DETEKT", "CONCURRENCY"):
             with self.subTest(job=job):
                 self._assert_passes(self._run_gate(**{job: "skipped"}))
-        self._assert_passes(
-            self._run_gate(
-                STATIC="skipped",
-                TESTS="skipped",
-                ANDROID="skipped",
-                DETEKT="skipped",
-            )
-        )
-        self._assert_passes(self._run_gate(QUICK="skipped", POPULATION="full"))
+                self._assert_fails(self._run_gate(**{job: "failure"}))
+                self._assert_fails(self._run_gate(**{job: "cancelled"}))
 
     def test_fast_dev_pr_requires_quick_signal(self):
         self._assert_fails(self._run_gate(QUICK="skipped"))
+        self._assert_fails(self._run_gate(QUICK="failure"))
 
     def test_non_filtered_events_require_unconditional_leaves(self):
-        unconditional = {
-            "STATIC": "success",
-            "TESTS": "success",
-            "ANDROID": "success",
-            "DETEKT": "success",
-            "QUICK": "skipped",
-        }
         scenarios = (
             {
-                **unconditional,
                 "GITHUB_EVENT_NAME": "pull_request",
                 "GITHUB_REF": "refs/pull/1/merge",
                 "GITHUB_BASE_REF": "main",
-                "POPULATION": "full",
+                "required": ("STATIC", "TESTS", "CONCURRENCY", "ANDROID", "DETEKT"),
+                "optional": ("QUICK",),
             },
             {
-                **unconditional,
                 "GITHUB_EVENT_NAME": "push",
                 "GITHUB_REF": "refs/heads/dev",
                 "GITHUB_BASE_REF": "",
+                "required": ("STATIC", "TESTS", "CONCURRENCY", "ANDROID"),
+                "optional": ("QUICK", "DETEKT"),
             },
             {
-                **unconditional,
                 "GITHUB_EVENT_NAME": "schedule",
                 "GITHUB_REF": "refs/heads/main",
                 "GITHUB_BASE_REF": "",
+                "required": ("STATIC", "TESTS", "CONCURRENCY", "ANDROID", "DETEKT"),
+                "optional": ("QUICK",),
             },
             {
-                **unconditional,
                 "GITHUB_EVENT_NAME": "workflow_dispatch",
                 "GITHUB_REF": "refs/heads/dev",
                 "GITHUB_BASE_REF": "",
+                "required": ("STATIC", "TESTS", "CONCURRENCY", "ANDROID", "DETEKT"),
+                "optional": ("QUICK",),
             },
         )
         for scenario in scenarios:
+            environment = {
+                key: "success"
+                for key in ("STATIC", "TESTS", "CONCURRENCY", "ANDROID", "DETEKT", "CHANGES")
+            }
+            environment["QUICK"] = "skipped"
+            environment["ALLURE"] = "skipped"
+            environment.update({key: value for key, value in scenario.items() if key not in ("required", "optional")})
             with self.subTest(event=scenario["GITHUB_EVENT_NAME"]):
-                self._assert_passes(self._run_gate(**scenario))
-                for job in ("STATIC", "TESTS", "ANDROID", "DETEKT"):
+                self._assert_passes(self._run_gate(**environment))
+                for job in scenario["required"]:
                     with self.subTest(event=scenario["GITHUB_EVENT_NAME"], job=job):
-                        self._assert_fails(self._run_gate(**{**scenario, job: "skipped"}))
+                        self._assert_fails(self._run_gate(**{**environment, job: "skipped"}))
+                for job in scenario["optional"]:
+                    with self.subTest(event=scenario["GITHUB_EVENT_NAME"], job=job):
+                        self._assert_passes(self._run_gate(**{**environment, job: "skipped"}))
 
     def test_unexpected_event_or_branch_fails_the_gate(self):
         for scenario in (
@@ -512,13 +510,17 @@ class GateScriptTest(unittest.TestCase):
             with self.subTest(scenario=scenario):
                 self._assert_fails(self._run_gate(**scenario))
 
-    def test_ordinary_pull_request_requires_changes_and_concurrency(self):
-        for job in ("CHANGES", "CONCURRENCY"):
-            for result in ("skipped", "failure", "cancelled"):
-                with self.subTest(job=job, result=result):
-                    self._assert_fails(self._run_gate(**{job: result}))
-            with self.subTest(job=job, result="missing"):
-                self._assert_fails(self._run_gate(omit=(job,)))
+    def test_fast_dev_pr_requires_changes_and_judges_skipped_concurrency(self):
+        for result in ("skipped", "failure", "cancelled"):
+            with self.subTest(job="CHANGES", result=result):
+                self._assert_fails(self._run_gate(CHANGES=result))
+        self._assert_fails(self._run_gate(omit=("CHANGES",)))
+
+        self._assert_passes(self._run_gate(CONCURRENCY="skipped"))
+        for result in ("failure", "cancelled"):
+            with self.subTest(job="CONCURRENCY", result=result):
+                self._assert_fails(self._run_gate(CONCURRENCY=result))
+        self._assert_fails(self._run_gate(omit=("CONCURRENCY",)))
 
     def test_any_missing_job_result_fails_the_gate(self):
         for job in GATE_RESULT_ENV:

@@ -17,12 +17,6 @@ on:
     branches: [dev, main]
   pull_request:
     branches: [dev, main]
-    # `labeled` is here so the `run-full-tests` label can start a full run on
-    # its own, without a new push. Without it in `types`, a pull_request event
-    # fires only on opened/synchronize/reopened — the label would be recorded
-    # and nothing would run. Same device as the device tier
-    # (.github/workflows/android-device-tests.yml), which already does this.
-    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
     inputs:
       population:
@@ -30,9 +24,17 @@ on:
         required: true
         default: full
         type: string
+      cold_cache:
+        description: "Run without Gradle or Robolectric caches"
+        required: false
+        default: false
+        type: boolean
   schedule:
     # Nightly full test suite at 01:00 UTC — before e2e (02:00) and android-device-tests (03:00)
     - cron: "0 1 * * *"
+    # Weekly full run without caches, Sunday 06:00 UTC. A run that only ever sees
+    # warm caches stops proving that a fresh clone can resolve and build the tree.
+    - cron: "0 6 * * 0"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
@@ -50,8 +52,6 @@ jobs:
       scripts: ${{ steps.filter.outputs.scripts }}
       android: ${{ steps.filter.outputs.android }}
       shared: ${{ steps.filter.outputs.shared }}
-      desktop: ${{ steps.filter.outputs.desktop }}
-      all: ${{ steps.filter.outputs.all }}
       # The population every job in this run selects, decided ONCE and
       # published. A job that spelled its own selector would be a second answer
       # to the same question, and two answers drift — the map once selected the
@@ -114,12 +114,6 @@ jobs:
               - 'shared/src/jvmMain/**'
               - 'core-domain/**'
               - 'core-database/**'
-            desktop:
-              - 'desktopApp/**'
-              - 'shared/src/jvmMain/**'
-              - 'shared/src/jvmAndroidMain/**'
-              - 'core-domain/**'
-              - 'core-database/**'
             release:
               - 'config/docs/releases-snapshot.json'
             openspec:
@@ -139,16 +133,13 @@ jobs:
               - 'scripts/src/emulator/**'
               - 'scripts/src/scanners/**'
               - 'scripts/src/sgate/**'
-            all:
-              - '**'
 
       # The population is decided HERE, in the one job that has nothing else to
       # do, and every job that runs tests reads the answer from this output.
       #
-      #   PR into dev without run-full-tests → fast
-      #   PR into dev with    run-full-tests → full
+      #   PR into dev                        → fast
       #   PR dev -> main (or any PR into main) → full
-      #   push to dev or main                 → fast
+      #   push to dev or main                → fast
       #   schedule                            → full
       #   manual dispatch                     → the requested population
       #
@@ -172,23 +163,10 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.ref }}
           PR_HEAD: ${{ github.event.pull_request.head.ref }}
-          LABEL_NAME: ${{ github.event.label.name }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           PUSH_BRANCH: ${{ github.ref_name }}
           MANUAL_POPULATION: ${{ inputs.population }}
         run: |
           set -euo pipefail
-
-          has_full_label() {
-            if [ "${LABEL_NAME:-}" = "run-full-tests" ]; then
-              return 0
-            fi
-            if printf '%s' "${PR_LABELS:-null}" \
-              | jq -e 'type == "array" and index("run-full-tests") != null' >/dev/null 2>&1; then
-              return 0
-            fi
-            return 1
-          }
 
           case "$EVENT_NAME" in
             schedule)
@@ -224,16 +202,14 @@ jobs:
               case "${PR_BASE:-}" in
                 main)
                   # dev -> main is the normal release path and always runs the
-                  # full population. Any other PR into main is conservative too:
-                  # a label can add tests, never remove them.
+                  # full population. Any other PR into main is conservative too.
                   echo "TEST_POPULATION=full" >> "$GITHUB_OUTPUT"
                   ;;
                 dev)
-                  if has_full_label; then
-                    echo "TEST_POPULATION=full" >> "$GITHUB_OUTPUT"
-                  else
-                    echo "TEST_POPULATION=fast" >> "$GITHUB_OUTPUT"
-                  fi
+                  # Ordinary development PRs are the fast integration signal.
+                  # Full validation belongs to dev -> main, the schedule and
+                  # manual dispatch, not to an opt-in label on this path.
+                  echo "TEST_POPULATION=fast" >> "$GITHUB_OUTPUT"
                   ;;
                 *)
                   echo "::error::unexpected pull_request base '${PR_BASE:-}' — expected dev or main" >&2
@@ -309,8 +285,10 @@ jobs:
       # `actions: read`. Without it the cache restore is refused and the gate
       # that resolves the build runs against a cold Gradle home again.
       actions: read
-    # Run when scripts/docs changed, or when the corpus changed, or on a push to
-    # the integration or production branch, on the schedule, or on workflow_dispatch.
+    # On a dev pull request this lane is path-filtered to the tooling and docs
+    # it reads. Push dev/main, dev -> main PRs, the schedule and manual dispatch
+    # run the whole gate tree. There is no catch-all `all` filter: it made every
+    # change select this lane and left the filters as decoration.
     #
     # The corpus is `scripts/**`, `config/**`, `.github/**`, `.githooks/**`. The
     # checks below read the configuration as well as the scripts, and the
@@ -320,7 +298,6 @@ jobs:
       (
         needs.changes.outputs.scripts == 'true'
         || needs.changes.outputs.gates == 'true'
-        || needs.changes.outputs.all == 'true'
         || (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'))
         || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main')
         || github.event_name == 'schedule'
@@ -580,10 +557,11 @@ jobs:
 
   # ── The detekt job ───────────────────────────────────────────────────────
   #
-  # Detekt's verdict, and nothing else. It runs on pull requests, a push to
-  # dev, the schedule and manual dispatch, and skips push main because the full
-  # dev -> main PR already judged it and the post-merge gate is deliberately
-  # minimal.
+  # Detekt's verdict, and nothing else. It runs on the full validation paths:
+  # a dev -> main PR, the schedule and manual dispatch. A dev PR is the fast
+  # signal and does not pay detekt's minutes; push dev and the minimal exact-SHA
+  # push main gate do not repeat it either. The dev -> main PR is the gate that
+  # judges the code before it reaches main.
   #
   # Detekt used to be judged TWICE: once by the `static` job (which auto-fixed
   # the tree it had already checked) and once by the suite job's invocation.
@@ -602,20 +580,9 @@ jobs:
     timeout-minutes: 75
     needs: [changes]
     if: >
-      (
-        github.event_name != 'push'
-        || github.ref != 'refs/heads/main'
-      )
-      && (
-        needs.changes.outputs.android == 'true'
-        || needs.changes.outputs.shared == 'true'
-        || needs.changes.outputs.desktop == 'true'
-        || needs.changes.outputs.all == 'true'
-        || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
-        || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main')
-        || github.event_name == 'schedule'
-        || github.event_name == 'workflow_dispatch'
-      )
+      (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main')
+      || github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
     permissions:
       actions: read
       # `contents: write` for the auto-correct branch and for nothing else.
@@ -626,6 +593,7 @@ jobs:
       - uses: ./.github/actions/setup-jvm-gradle
         with:
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+          cache-disabled: ${{ (github.event_name == 'workflow_dispatch' && inputs.cold_cache == true) || (github.event_name == 'schedule' && github.event.schedule == '0 6 * * 0') }}
 
       # The formatting tool, pinned. The job that judges the code needs the
       # formatter as much as it needs the analyser: ktlint owns the layout
@@ -769,9 +737,9 @@ jobs:
       # -PwithPro=true (settings.gradle.kts:120-126), so it belongs to the matrix
       # leg that passes that flag.
       #
-      # `-Pcoverage.enabled=false`: the pull-request path does not measure
-      # coverage, and this job runs no tests — but the property says so in the
-      # job rather than in a default somebody changes later.
+      # `-Pcoverage.enabled=false`: this job runs no tests and measures no
+      # coverage — the property says so in the job rather than in a default
+      # somebody changes later.
       - name: Gradle (detekt)
         run: |
           set -o pipefail
@@ -830,8 +798,9 @@ jobs:
   # ── The affected-test job ─────────────────────────────────────────────────
   #
   # The fast signal: the tests this change can break, and nothing else. It
-  # runs beside the suite job, not instead of it — the suite job is the
-  # verdict, this job is the answer to "how long until I know".
+  # is the test lane for a pull request into dev, where it answers "how long
+  # until I know". The full suite is the verdict on dev -> main, the schedule
+  # and manual dispatch; quick does not run there.
   #
   # It runs on pull requests only. On a push to the trunk the base reference
   # IS the head, so the comparison is empty and the job would report "the
@@ -842,16 +811,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     needs: [changes]
-    # This job is the fast signal: it answers "what is worth running first".
-    # When the run's population is `full`, the suite job runs the whole
-    # population — every module the map can select, at every tag — and the
-    # answer this job would give is a subset of a run that already happened.
-    # The two jobs then do the same work twice, and the second one costs 371 s.
-    #
-    # The population is read from the job that decided it, not from a label
-    # spelled here: one answer to "which half runs" is what keeps the two
-    # jobs from drifting apart.
-    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.population != 'full' }}
+    # The fast signal runs on dev PRs only. A dev -> main PR runs the full
+    # suite, so repeating a subset of it as `quick` would buy no new evidence.
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' }}
     permissions:
       actions: read
       contents: read
@@ -867,6 +829,7 @@ jobs:
       - uses: ./.github/actions/setup-jvm-gradle
         with:
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+          cache-disabled: ${{ (github.event_name == 'workflow_dispatch' && inputs.cold_cache == true) || (github.event_name == 'schedule' && github.event.schedule == '0 6 * * 0') }}
 
       # The Android target compiles in this job (androidHostTest and the
       # androidApp task), so the platform the build declares has to be present.
@@ -896,10 +859,8 @@ jobs:
       #
       # The FAST population, and it is the fast population by contract (R5):
       # this job answers "what is worth running first", and the answer is the
-      # fast half. The `changes` job publishes the population the SUITE job
-      # runs — on a dev -> main PR or a `run-full-tests` PR that is `full` — so
-      # the two jobs select different halves on purpose. The signal runs BESIDE
-      # the suite; it is not a copy of it, and it does not claim to be.
+      # fast half. It runs only on dev PRs; the suite job owns dev -> main,
+      # push, schedule and manual runs.
       - name: Select the affected tests
         id: selection
         env:
@@ -970,16 +931,15 @@ jobs:
     # conclusion is about the clock.
     timeout-minutes: 75
     needs: [changes]
-    # Run when any app code changed, on a push to the integration or production
-    # trunk, the schedule or workflow_dispatch. On push main this is the fast
-    # population without coverage: the minimal exact-SHA post-merge validation;
-    # slow tests and the coverage agent were already run by the dev -> main PR.
+    # Run on the full-validation and trunk paths: dev -> main PRs, pushes to dev
+    # and main, the schedule and workflow_dispatch. A dev PR does not run this
+    # job: it gets the affected-test signal, path-filtered static gates and the
+    # minimal Android compilation instead. On push dev the population is fast
+    # without coverage or slow tests; on push main the fast population is the
+    # minimal exact-SHA post-merge gate. The dev -> main PR runs full with slow
+    # tests and coverage.
     if: >
-      needs.changes.outputs.android == 'true'
-      || needs.changes.outputs.shared == 'true'
-      || needs.changes.outputs.desktop == 'true'
-      || needs.changes.outputs.all == 'true'
-      || (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'))
+      (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'))
       || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main')
       || github.event_name == 'schedule'
       || github.event_name == 'workflow_dispatch'
@@ -993,10 +953,10 @@ jobs:
       # parity gate reads that as an opaque token, which is what lets the
       # decision live in one place instead of in every job.
       TEST_POPULATION: ${{ needs.changes.outputs.population }}
-      # Coverage is measured only where it is wanted (push to dev, schedule,
-      # manual dispatch, dev -> main PR, or a PR labelled run-full-tests).
-      # A single run carries both verdicts: tests always, coverage conditionally.
-      COVERAGE_ENABLED: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/dev') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.label.name == 'run-full-tests' || contains(github.event.pull_request.labels.*.name, 'run-full-tests')))) && 'true' || 'false' }}
+      # Coverage is measured on the full validation paths only: dev -> main,
+      # the schedule and manual dispatch. Push dev and push main stay on the
+      # fast population without the Kover agent.
+      COVERAGE_ENABLED: ${{ ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main')) && 'true' || 'false') }}
     steps:
       # The id is what lets the steps below say "the checkout succeeded" —
       # they run after a cancellation, and running the reporter on a runner
@@ -1007,6 +967,7 @@ jobs:
       - uses: ./.github/actions/setup-jvm-gradle
         with:
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+          cache-disabled: ${{ (github.event_name == 'workflow_dispatch' && inputs.cold_cache == true) || (github.event_name == 'schedule' && github.event.schedule == '0 6 * * 0') }}
 
       # The suite compiles and runs the Android target
       # (`:shared:testAndroidHostTest`), so the platform the build declares has
@@ -1035,20 +996,15 @@ jobs:
       # READS it — the same pattern the device tier uses for its two modes
       # (REQ-20), applied to the JVM tier.
       #
-      #   pull_request without the label → fast
-      #   pull_request with    the label → full
-      #   push                          → fast
-      #   schedule / manual             → full
+      #   PR into dev                   → fast
+      #   PR into main                  → full
+      #   push to dev or main           → fast
+      #   schedule / manual             → full / requested
       #
       # The population is a NAME. The tags it selects live in
       # `config/test-populations.properties`, which the build and the gates
       # read: the workflow never spells a tag list, so the workflow and the
       # build cannot disagree about what "full" means.
-      #
-      # The label arrives two ways and BOTH are needed: the `labeled` event
-      # carries it in `github.event.label.name`, and every later push carries
-      # it in the PR's label list. Reading only one of them means the label
-      # works until the next commit and then silently stops working.
       #
       # The two steps that decided and checked it now live in the `changes`
       # job, and this job reads the answer from `needs.changes.outputs`.
@@ -1485,8 +1441,8 @@ jobs:
       # invocation that re-runs a test task against a different population
       # measures something the earlier gates did not count. So the slow classes
       # of the ADR modules run when this job runs the full population
-      # (nightly, or a pull request labelled `run-full-tests`), and the job's
-      # population is the only thing that decides it.
+      # (dev -> main, nightly or manual dispatch), and the job's population is
+      # the only thing that decides it.
       #
       # Placement is load-bearing, and it is the placement rule of
       # `check-build-output-readers.py`: a step that reads build output has to
@@ -1617,9 +1573,8 @@ jobs:
       # classes happened; in a fast-only population the slow classes did not run,
       # there is no report, and "there is no report" is not a pass — it is the
       # absence of the run this step checks. So the step says so and stops, and
-      # the population that includes the slow half (nightly, or a pull request
-      # labelled `run-full-tests`) is where the slow classes are held to their
-      # reports.
+      # the population that includes the slow half (dev -> main, nightly or
+      # manual dispatch) is where the slow classes are held to their reports.
       #
       # "Does this population include the slow half?" is asked of the
       # populations file, not of the NAME: the file declares `includes-slow` for
@@ -1646,14 +1601,11 @@ jobs:
       - name: Post-rebase DI compile
         run: python3 scripts/check-rebase-compiles.py
 
-      # The app coverage floors are NOT on the pull-request path: they are the
-      # conditional steps below, gated on `COVERAGE_ENABLED`, which this job
-      # measures only on a push, the schedule, a manual run or a labelled pull
-      # request. An ordinary pull request runs the suite WITHOUT the agent, so a
-      # coverage number measured on that run would be a number about a different
-      # build than the one the floor is declared against — and a pull request
-      # that failed a coverage floor would be failing on a measurement it never
-      # took.
+      # The app coverage floors are measured where they are enforced: the
+      # conditional steps below are gated on `COVERAGE_ENABLED`, which is on for
+      # dev -> main, the schedule and manual dispatch. Push dev and push main
+      # run the suite WITHOUT the agent, so a coverage number measured on those
+      # paths would describe a build the floor was not declared for.
       #
       # The detekt-rules floor stays HERE, and it is not an oversight: it is a
       # gate about the custom rules, not about the app's coverage, and it is
@@ -1802,11 +1754,11 @@ jobs:
   #
   # A slow class that no REQUIRED job runs is a class whose breakage nobody
   # sees. The `Slow tests ran` step of the suite job holds the slow half to
-  # its report — but only in the population that includes the slow half (the
-  # nightly, or a pull request labelled `run-full-tests`). An ordinary pull
-  # request runs the fast half, and the concurrency classes are not in it: the
-  # step says so and stops. This lane is the other half. It runs exactly those
-  # classes, on every pull request, and the merge gate waits for it.
+  # its report — but only in the population that includes the slow half (dev ->
+  # main, the nightly, manual dispatch). This lane is the other half, so the
+  # fast push paths still run exactly these classes; a dev PR skips the lane
+  # with the rest of the full-validation work, while dev -> main, push and the
+  # schedule wait for it.
   #
   # The four classes are the ones the write guarantee needs, and they are not all
   # concurrency tests: three open two instances of one database file and prove
@@ -1835,8 +1787,15 @@ jobs:
     name: Concurrency tests
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # These four release-critical classes run on every event, including the
-    # exact final SHA on push main.
+    # These four release-critical classes run on the full-validation paths and
+    # on both trunk pushes, including the exact final SHA on push main. A dev PR
+    # is the fast signal only; the dev -> main PR and the nightly carry this
+    # gate before production.
+    if: >
+      github.event_name == 'push'
+      || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main')
+      || github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
     permissions:
       actions: read
       contents: read
@@ -1846,6 +1805,7 @@ jobs:
       - uses: ./.github/actions/setup-jvm-gradle
         with:
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+          cache-disabled: ${{ (github.event_name == 'workflow_dispatch' && inputs.cold_cache == true) || (github.event_name == 'schedule' && github.event.schedule == '0 6 * * 0') }}
 
       - name: The concurrency tests
         run: |
@@ -1889,13 +1849,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     needs: [changes]
-    # Run when android/shared code changed, or on the integration or production
-    # trunk, the schedule or workflow_dispatch. The push-main leg is part of the
-    # exact-SHA post-merge release gate: production and test-source compilation.
+    # A dev PR gets the smallest compilation signal: path-filtered to Android
+    # and shared changes, and only the free matrix leg compiles. The
+    # full free/pro matrix is for dev -> main, push dev/main (including the
+    # exact-SHA post-merge gate), the schedule and workflow_dispatch.
     if: >
-      needs.changes.outputs.android == 'true'
-      || needs.changes.outputs.shared == 'true'
-      || needs.changes.outputs.all == 'true'
+      (
+        github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev'
+        && (
+          needs.changes.outputs.android == 'true'
+          || needs.changes.outputs.shared == 'true'
+        )
+      )
       || (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'))
       || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main')
       || github.event_name == 'schedule'
@@ -1944,30 +1909,59 @@ jobs:
           # that it packages at all.
           - variant: pro
             flags: "-PwithPro=true"
-            tasks: ":pro:detekt :androidApp:compileDebugKotlin :androidApp:assembleDebug :pro:testDebugUnitTest"
+            tasks: ":androidApp:compileDebugKotlin :androidApp:assembleDebug :pro:testDebugUnitTest"
     steps:
       - uses: actions/checkout@v7
+        if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && matrix.variant == 'pro') }}
 
       - uses: ./.github/actions/setup-jvm-gradle
+        if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && matrix.variant == 'pro') }}
         with:
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+          cache-disabled: ${{ (github.event_name == 'workflow_dispatch' && inputs.cold_cache == true) || (github.event_name == 'schedule' && github.event.schedule == '0 6 * * 0') }}
 
       # The Android variants compile in this job, so the platform the build
       # declares has to be present before the first Gradle invocation.
       - uses: ./.github/actions/setup-android-sdk
+        if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && matrix.variant == 'pro') }}
 
-      # `-Pcoverage.enabled=false`: this job is on the pull-request path, and
-      # the pull-request path carries no instrumented suite. The pro leg runs
-      # `:pro:testDebugUnitTest`, and without the opt-out the Kover agent
-      # attaches to it — the cost of a measurement nobody asked for, paid on
-      # the path that is supposed to answer in minutes. The coverage job is
-      # where the measurement belongs.
+      # The dev PR keeps only the free compile leg: no pro detekt, no APK
+      # assembly, no Gradle test task. It is path-filtered above, so a
+      # tooling/docs PR pays nothing for Android at all.
+      - name: Compile the Android target (dev pull request)
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && matrix.variant == 'free' }}
+        run: ./gradlew --continue ${{ matrix.flags }} ${{ matrix.tasks }} -Pcoverage.enabled=false
+
+      # `-Pcoverage.enabled=false`: this job carries no instrumented suite on
+      # any path. The pro leg runs `:pro:testDebugUnitTest`, and without the
+      # opt-out the Kover agent attaches to it — the cost of a measurement
+      # nobody asked for. The coverage job is where the measurement belongs.
       - name: Compile / lint / test
+        if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev') }}
         run: ./gradlew --continue ${{ matrix.flags }} ${{ matrix.tasks }} -Pcoverage.enabled=false
         env:
           # AppTracer tokens — only meaningful for pro, ignored (plugin disabled) for free.
           TRACER_APP_TOKEN: ${{ secrets.TRACER_APP_TOKEN }}
           TRACER_PLUGIN_TOKEN: ${{ secrets.TRACER_PLUGIN_TOKEN }}
+
+      # `:pro:detekt` is the one detekt task the `detekt` job cannot see: the
+      # pro catalogue exists only under `-PwithPro=true`. It stays on the
+      # full-validation paths and the exact-SHA push-main gate, and is absent
+      # from the short push-dev integration check. It is a separate invocation
+      # only because the matrix leg's other tasks must not carry it onto push
+      # dev; the detekt job remains the verdict owner.
+      - name: Gradle (pro detekt)
+        if: >-
+          ${{
+            matrix.variant == 'pro' &&
+            (
+              (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+              (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main') ||
+              github.event_name == 'schedule' ||
+              github.event_name == 'workflow_dispatch'
+            )
+          }}
+        run: ./gradlew --no-parallel ${{ matrix.flags }} :pro:detekt -Pcoverage.enabled=false
 
       # There is no debug APK to upload any more. The free leg does not assemble
       # one (see the matrix above), and the pro leg assembles the *pro* variant,
@@ -1987,12 +1981,15 @@ jobs:
   # `skipped`, so checking only for "no failures" would pass on a skipped job.
   #
   # Needs [static, tests, concurrency, android, changes, quick, detekt, publish-allure].
-  # `changes` and `concurrency` run on every event and must succeed. Path-filtered
-  # jobs may be skipped on pull requests into dev; `quick` is required on fast dev
-  # PRs and may be skipped on a full population; detekt is skipped on push main.
-  # On push main the gate is the post-merge release-critical gate for the exact
-  # final SHA: static, tests (fast population), concurrency, android and changes
-  # must all succeed; skipped is not accepted for those five leaves.
+  # `changes` runs on every event and must succeed. A dev PR is the fast path:
+  # `quick` is required; `static`, `android`, `tests`, `concurrency` and detekt
+  # may be skipped only where their event/path conditions allow it, and a
+  # failure is never accepted as a skip. A dev -> main PR requires static,
+  # tests (full population with slow tests and coverage), concurrency, Android
+  # and detekt. Push dev and push main require static, fast tests, concurrency
+  # and Android, and allow detekt/quick skipped; push main remains the minimal
+  # exact-SHA post-merge gate. Schedule and manual dispatch require the full
+  # set, and Allure stays advisory.
   #
   # `quick` and `detekt` are in the list because they now carry verdicts: the
   # affected-test job is the pull request's fast signal, and detekt is judged
@@ -2025,7 +2022,6 @@ jobs:
           QUICK: ${{ needs.quick.result }}
           DETEKT: ${{ needs.detekt.result }}
           ALLURE: ${{ needs.publish-allure.result }}
-          POPULATION: ${{ needs.changes.outputs.population }}
         run: |
           echo "job results: $STATIC $TESTS $CONCURRENCY $ANDROID $CHANGES $QUICK $DETEKT"
           echo "allure publication: $ALLURE"
@@ -2055,9 +2051,9 @@ jobs:
             done
           }
 
-          # `changes` and `concurrency` have no path filter and run on every
-          # event. A skipped or missing result is never a valid answer.
-          require_success "mandatory job" CHANGES CONCURRENCY
+          # `changes` runs on every event. A skipped or missing result is never
+          # a valid answer.
+          require_success "mandatory job" CHANGES
 
           # A skipped job is valid only where the event's job condition allows
           # it. Everywhere else a missing, cancelled or failed verdict fails.
@@ -2065,15 +2061,11 @@ jobs:
             pull_request)
               case "${GITHUB_BASE_REF:-}" in
                 dev)
-                  require_allowed STATIC TESTS ANDROID DETEKT
-                  if [ "${POPULATION:-}" = "full" ]; then
-                    require_allowed QUICK
-                  else
-                    require_success "fast pull request" QUICK
-                  fi
+                  require_success "integration pull request" QUICK
+                  require_allowed STATIC TESTS CONCURRENCY ANDROID DETEKT
                   ;;
                 main)
-                  require_success "main pull request" STATIC TESTS ANDROID DETEKT
+                  require_success "main pull request" STATIC TESTS CONCURRENCY ANDROID DETEKT
                   require_allowed QUICK
                   ;;
                 *)
@@ -2085,14 +2077,13 @@ jobs:
             push)
               case "${GITHUB_REF:-}" in
                 refs/heads/dev)
-                  require_success "integration push" STATIC TESTS ANDROID DETEKT
-                  require_allowed QUICK
+                  require_success "integration push" STATIC TESTS CONCURRENCY ANDROID
+                  require_allowed QUICK DETEKT
                   ;;
                 refs/heads/main)
                   # This is the release-critical post-merge gate for the exact
-                  # final SHA: together with the two mandatory leaves above,
-                  # these three may not be skipped.
-                  require_success "post-merge release gate" STATIC TESTS ANDROID
+                  # final SHA: none of these leaves may be skipped.
+                  require_success "post-merge release gate" STATIC TESTS CONCURRENCY ANDROID
                   require_allowed QUICK DETEKT
                   ;;
                 *)
@@ -2102,7 +2093,7 @@ jobs:
               esac
               ;;
             schedule|workflow_dispatch)
-              require_success "$GITHUB_EVENT_NAME" STATIC TESTS ANDROID DETEKT
+              require_success "$GITHUB_EVENT_NAME" STATIC TESTS CONCURRENCY ANDROID DETEKT
               require_allowed QUICK
               ;;
             *)
@@ -2144,13 +2135,8 @@ jobs:
     if: >-
       ${{
         always() && !cancelled() &&
-        (
-          (github.event_name == 'push' && github.ref == 'refs/heads/dev') ||
-          (
-            (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-            (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
-          )
-        ) &&
+        (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+        (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') &&
         needs.tests.result != 'skipped' &&
         needs.tests.result != 'cancelled'
       }}

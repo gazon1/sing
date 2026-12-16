@@ -1881,6 +1881,27 @@ object TestTags {
      */
     const val BACKUP_PUSH_BUTTON = "backup_push"
 
+    /**
+     * The two modes of a restore, and the button that confirms the choice.
+     *
+     * The mode is the choice the person makes about the rows the account
+     * already holds, and it is a dialog of its own: a flow that cannot reach
+     * the choice cannot test it.
+     */
+    const val BACKUP_RESTORE_MODE_REPLACE = "backup_restore_mode_replace"
+
+    const val BACKUP_RESTORE_MODE_KEEP = "backup_restore_mode_keep"
+
+    const val BACKUP_RESTORE_MODE_CONFIRM = "backup_restore_mode_confirm"
+
+    /** The card that says what the last restore did. */
+    const val BACKUP_RESTORE_REPORT = "backup_restore_report"
+
+    /** The restore action of one archive in the list. */
+    const val BACKUP_RESTORE_ITEM_PREFIX = "backup_restore_item_"
+
+    fun backupRestoreItem(id: String) = "${BACKUP_RESTORE_ITEM_PREFIX}${slug(id)}"
+
     // ─── Profile ────────────────────────────────────────────────────────────
     const val PROFILE_CREATE_BUTTON = "profile_create_button"
     const val PROFILE_CREATE_NAME_INPUT = "profile_create_name_input"

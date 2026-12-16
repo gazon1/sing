@@ -53,10 +53,16 @@ import kotlin.time.Clock
  *
  * ## How the failure is injected
  *
- * Where a real restore fails: a row that points at a row that is not there.
- * `notes.project_id` is a foreign key, so a note that belongs to a project the
- * archive does not carry cannot be written, and the write that fails sits in
- * the middle of the chain - where the damage is.
+ * Where a real restore fails: a row that cannot be written at all. A chat
+ * message hangs off its conversation by a foreign key, so a message whose
+ * conversation the archive does not carry and the account does not hold
+ * cannot be written, and the write that fails sits in the middle of the chain
+ * - where the damage is.
+ *
+ * A note that belongs to a project the archive does not carry would not do:
+ * a reference to a row that is not there is cleared, and the note comes back
+ * on its own - see `BackupReferences`, which is the one rule every reference
+ * the importer writes is resolved against.
  *
  * ## The files are a separate thing
  *
@@ -103,11 +109,14 @@ class BackupRestoreRollbackTest {
         runTest {
             val base = writeArchive(payload(tasks = listOf(taskRow("task-1"))), "base.zip")
             val first = delta(payload(tasks = listOf(taskRow("task-2"))))
-            val failing = delta(payload(notes = listOf(noteWithoutItsProject())))
+            val failing = delta(payload(chatMessages = listOf(messageWithoutItsConversation())))
 
             val restored = restore(base, entries = listOf(first, failing))
 
-            assertTrue(restored.isFailure, "the restore must fail: the note points at a project that is not there")
+            assertTrue(
+                restored.isFailure,
+                "the restore must fail: the message hangs off a conversation that is not there",
+            )
             assertEquals(
                 emptyList(),
                 db
@@ -124,11 +133,14 @@ class BackupRestoreRollbackTest {
     fun `a failure in the last change rolls the whole chain back`() =
         runTest {
             val base = writeArchive(payload(tasks = listOf(taskRow("task-1"))), "base.zip")
-            val failing = delta(payload(notes = listOf(noteWithoutItsProject())))
+            val failing = delta(payload(chatMessages = listOf(messageWithoutItsConversation())))
 
             val restored = restore(base, entries = listOf(failing))
 
-            assertTrue(restored.isFailure, "the restore must fail: the note points at a project that is not there")
+            assertTrue(
+                restored.isFailure,
+                "the restore must fail: the message hangs off a conversation that is not there",
+            )
             assertEquals(
                 emptyList(),
                 db
@@ -158,11 +170,14 @@ class BackupRestoreRollbackTest {
                     payload(tasks = listOf(taskRow("task-1", "the archive\u0027s row"), taskRow("task-2"))),
                     "base.zip",
                 )
-            val failing = delta(payload(notes = listOf(noteWithoutItsProject())))
+            val failing = delta(payload(chatMessages = listOf(messageWithoutItsConversation())))
 
             val restored = restore(base, entries = listOf(failing), keepExisting = true)
 
-            assertTrue(restored.isFailure, "the restore must fail: the note points at a project that is not there")
+            assertTrue(
+                restored.isFailure,
+                "the restore must fail: the message hangs off a conversation that is not there",
+            )
             assertEquals(
                 listOf("task-1"),
                 db
@@ -211,11 +226,14 @@ class BackupRestoreRollbackTest {
                     ),
                     "base.zip",
                 )
-            val failing = delta(payload(notes = listOf(noteWithoutItsProject())))
+            val failing = delta(payload(chatMessages = listOf(messageWithoutItsConversation())))
 
             val restored = restore(base, entries = listOf(failing))
 
-            assertTrue(restored.isFailure, "the restore must fail: the note points at a project that is not there")
+            assertTrue(
+                restored.isFailure,
+                "the restore must fail: the message hangs off a conversation that is not there",
+            )
             assertEquals(
                 listOf("task-0"),
                 db
@@ -255,11 +273,14 @@ class BackupRestoreRollbackTest {
                     "base.zip",
                     attachments = listOf("attachment-1.dat" to source.absolutePath),
                 )
-            val failing = delta(payload(notes = listOf(noteWithoutItsProject())))
+            val failing = delta(payload(chatMessages = listOf(messageWithoutItsConversation())))
 
             val restored = restore(base, entries = listOf(failing))
 
-            assertTrue(restored.isFailure, "the restore must fail: the note points at a project that is not there")
+            assertTrue(
+                restored.isFailure,
+                "the restore must fail: the message hangs off a conversation that is not there",
+            )
             assertEquals(
                 emptyList(),
                 db.attachmentDao().listAllForUser(owner.value).map { it.id },
@@ -354,11 +375,14 @@ class BackupRestoreRollbackTest {
                     "base.zip",
                     attachments = listOf("attachment-1.dat" to source.absolutePath),
                 )
-            val failing = delta(payload(notes = listOf(noteWithoutItsProject())))
+            val failing = delta(payload(chatMessages = listOf(messageWithoutItsConversation())))
 
             val restored = restore(base, entries = listOf(failing))
 
-            assertTrue(restored.isFailure, "the restore must fail: the note points at a project that is not there")
+            assertTrue(
+                restored.isFailure,
+                "the restore must fail: the message hangs off a conversation that is not there",
+            )
             assertEquals(
                 accountBytes.toList(),
                 fs.readBytes(accountPath).toList(),
@@ -574,12 +598,25 @@ class BackupRestoreRollbackTest {
             updatedAt = now,
         )
 
-    /** A note that belongs to a project the archive does not carry. */
-    private fun noteWithoutItsProject() =
-        NoteDto(
-            id = "note-1",
-            title = "A note without its project",
-            projectId = "project-missing",
+    /**
+     * A message that hangs off a conversation the archive does not carry.
+     *
+     * The row cannot be written: the message hangs off the conversation by a
+     * foreign key, and there is no conversation to hang it off. The importer
+     * refuses the payload rather than repairing it — a message whose
+     * conversation is missing is a word of the archive that would be lost on
+     * the way in.
+     *
+     * A note whose project is missing would not do: a reference to a row that
+     * is not there is cleared, and the note comes back on its own — see
+     * `BackupReferences`.
+     */
+    private fun messageWithoutItsConversation() =
+        ChatMessageDto(
+            id = "message-1",
+            conversationId = "conversation-missing",
+            content = "A message without its conversation",
+            position = 0,
             createdAt = now,
             updatedAt = now,
         )
@@ -592,6 +629,7 @@ class BackupRestoreRollbackTest {
         taskTags: List<TaskTagDto> = emptyList(),
         removals: Map<BackupEntityKind, List<String>> = emptyMap(),
         attachments: List<AttachmentDto> = emptyList(),
+        chatMessages: List<ChatMessageDto> = emptyList(),
     ) = BackupPayload(
         schemaVersion = BackupFormat.SCHEMA_VERSION,
         tasks = tasks,
@@ -600,6 +638,7 @@ class BackupRestoreRollbackTest {
         taskTags = taskTags,
         removals = removals,
         attachments = attachments,
+        chatMessages = chatMessages,
     )
 
     // \u2500\u2500 the archive \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
