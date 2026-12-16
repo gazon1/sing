@@ -142,7 +142,7 @@ class JvmReminderSchedulerEnsureArmedTest {
 
             val outcome = scheduler(host).ensureArmed(r)
 
-            assertEquals(JvmReminderArming.Outcome.AlreadyArmed, outcome)
+            assertEquals(ReminderArming.Outcome.AlreadyArmed, outcome)
             assertFalse(host.stopped, "an armed timer must not be stopped: ${host.calls}")
             assertFalse(host.armed, "an armed timer must not be created again: ${host.calls}")
         }
@@ -162,7 +162,7 @@ class JvmReminderSchedulerEnsureArmedTest {
 
             val outcome = scheduler(host).ensureArmed(r)
 
-            assertEquals(JvmReminderArming.Outcome.Armed, outcome)
+            assertEquals(ReminderArming.Outcome.Armed, outcome)
             assertTrue(host.armed, "the timer must be created: ${host.calls}")
             val run = host.calls.first { it.getOrNull(0) == "systemd-run" }
             assertTrue(
@@ -187,7 +187,7 @@ class JvmReminderSchedulerEnsureArmedTest {
 
             val outcome = scheduler(host).ensureArmed(r)
 
-            assertEquals(JvmReminderArming.Outcome.Armed, outcome)
+            assertEquals(ReminderArming.Outcome.Armed, outcome)
             assertTrue(host.stopped, "the stale unit must be stopped: ${host.calls}")
             assertTrue(host.armed, "the replacement must be created: ${host.calls}")
         }
@@ -207,7 +207,7 @@ class JvmReminderSchedulerEnsureArmedTest {
 
             val outcome = scheduler(host).ensureArmed(r)
 
-            assertEquals(JvmReminderArming.Outcome.Armed, outcome)
+            assertEquals(ReminderArming.Outcome.Armed, outcome)
             assertTrue(host.stopped, "a unit of another reminder must be stopped: ${host.calls}")
             assertTrue(host.armed, "the replacement must be created: ${host.calls}")
         }

@@ -31,7 +31,7 @@ package com.singularity.todo.feature.reminders
  * moment** is left exactly as it is: nothing is stopped, nothing is created, and a
  * transient failure of systemd cannot take a working timer away.
  */
-interface JvmReminderArming : ReminderScheduler {
+interface ReminderArming : ReminderScheduler {
     /**
      * Makes sure an alarm for [reminder] is armed, without destroying one that already is.
      *
@@ -46,7 +46,7 @@ interface JvmReminderArming : ReminderScheduler {
      * Throws when the reminder could not be armed. A caller that returns normally
      * believes the reminder has an alarm; a failed attempt is not an armed reminder.
      */
-    suspend fun ensureArmed(reminder: Reminder): JvmReminderArming.Outcome
+    suspend fun ensureArmed(reminder: Reminder): ReminderArming.Outcome
 
     /** What an [ensureArmed] call achieved. */
     sealed interface Outcome {

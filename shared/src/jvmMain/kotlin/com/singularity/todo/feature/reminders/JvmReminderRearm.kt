@@ -62,7 +62,7 @@ import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
  *
  * So the pass asks the alarm store what is armed, and arms only what is not: an alarm that
  * is already armed for this reminder and this moment is left exactly as it is. The check
- * and the arm are one call — [JvmReminderArming.ensureArmed] — so nothing can slip between
+ * and the arm are one call — [ReminderArming.ensureArmed] — so nothing can slip between
  * "it is armed" and "it stays armed".
  */
 object JvmReminderRearm {
@@ -156,7 +156,7 @@ object JvmReminderRearm {
      * failures without capturing output.
      */
     suspend fun run(
-        scheduler: JvmReminderArming,
+        scheduler: ReminderArming,
         reminders: List<Reminder>,
         nowEpochMs: Long,
         coordinator: ReminderMutationCoordinator,
@@ -198,8 +198,8 @@ object JvmReminderRearm {
 
                         else -> {
                             when (scheduler.ensureArmed(current)) {
-                                JvmReminderArming.Outcome.AlreadyArmed -> ArmOutcome.AlreadyArmed
-                                JvmReminderArming.Outcome.Armed -> ArmOutcome.Armed
+                                ReminderArming.Outcome.AlreadyArmed -> ArmOutcome.AlreadyArmed
+                                ReminderArming.Outcome.Armed -> ArmOutcome.Armed
                             }
                         }
                     }

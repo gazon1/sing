@@ -81,8 +81,8 @@ import com.singularity.todo.feature.pomodoro.PomodoroTaskListProvider
 import com.singularity.todo.feature.pomodoro.PomodoroTimer
 import com.singularity.todo.feature.reminders.CrossProcessReminderLock
 import com.singularity.todo.feature.reminders.JvmCrossProcessReminderLock
-import com.singularity.todo.feature.reminders.JvmReminderArming
 import com.singularity.todo.feature.reminders.JvmReminderScheduler
+import com.singularity.todo.feature.reminders.ReminderArming
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -374,8 +374,8 @@ fun jvmPlatformModule(applicationRoot: File): Module =
         // alarm store what is armed before it arms anything, and only the Desktop backend
         // can answer that. One instance, two views of it — the re-arm asks for the narrow
         // one, everything else for the port.
-        single<JvmReminderArming> { JvmReminderScheduler(get(), get(), get()) }
-        single<ReminderScheduler> { get<JvmReminderArming>() }
+        single<ReminderArming> { JvmReminderScheduler(get(), get(), get()) }
+        single<ReminderScheduler> { get<ReminderArming>() }
 
         // ─── Sync Scheduler ─────────────────────────────────────────────────
 

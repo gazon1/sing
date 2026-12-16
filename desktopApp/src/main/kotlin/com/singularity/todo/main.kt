@@ -30,10 +30,10 @@ import com.singularity.todo.feature.calendarSync.work.GoogleSyncPeriodicTrigger
 import com.singularity.todo.feature.nav.deeplink.DeepLinkRegistry
 import com.singularity.todo.feature.nav.deeplink.DeepLinkTarget
 import com.singularity.todo.feature.profile.ProfileBootstrapper
-import com.singularity.todo.feature.reminders.JvmReminderArming
 import com.singularity.todo.feature.reminders.JvmReminderFireCommand
 import com.singularity.todo.feature.reminders.JvmReminderFireRunner
 import com.singularity.todo.feature.reminders.JvmReminderRearm
+import com.singularity.todo.feature.reminders.ReminderArming
 import com.singularity.todo.feature.reminders.ReminderDelivery
 import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
@@ -317,7 +317,7 @@ private suspend fun rearmReminders(koin: Koin) {
             // what is armed before it arms anything, so a timer that is already armed for
             // this reminder and this moment is left alone instead of being destroyed and
             // created again — a recreation that fails would leave the reminder unarmed.
-            scheduler = koin.get<JvmReminderArming>(),
+            scheduler = koin.get<ReminderArming>(),
             // Cross-profile, like the Android catch-up: a reminder for a profile that is not
             // active must still be armed, or it never fires until its owner switches to it.
             reminders = repository.observeAllProfiles().first(),

@@ -42,8 +42,8 @@ not.
 
 ## Decision
 
-The re-arm asks before it arms. `JvmReminderScheduler` gained a narrow JVM-local contract,
-`JvmReminderArming.ensureArmed(reminder)`, which:
+The re-arm asks before it arms. `JvmReminderScheduler` gained a narrow port,
+`ReminderArming.ensureArmed(reminder)`, which:
 
 - reads `systemctl --user is-active <unit>.timer` — active (0), inactive (3) and "no such
   unit" (4) are the three answers that mean something, and anything else is unknown;
@@ -92,7 +92,7 @@ manager outage into a destroyed timer on every launch.
 
 ## Links
 
-- `shared/src/jvmMain/kotlin/com/singularity/todo/feature/reminders/JvmReminderArming.kt`
+- `shared/src/commonMain/kotlin/com/singularity/todo/feature/reminders/ReminderArming.kt`
 - `shared/src/jvmMain/kotlin/com/singularity/todo/feature/reminders/JvmReminderScheduler.kt`
 - `shared/src/jvmMain/kotlin/com/singularity/todo/feature/reminders/JvmReminderRearm.kt`
 - `docs/architecture/reminders-and-notifications.md`

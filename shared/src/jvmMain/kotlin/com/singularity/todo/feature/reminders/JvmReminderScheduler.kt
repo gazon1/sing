@@ -98,7 +98,7 @@ class JvmReminderScheduler(
         withContext(Dispatchers.IO) { Subprocess.captureOutput(argv, SUBPROCESS_TIMEOUT_MS) }
     },
     private val userSystemdAvailable: () -> Boolean = ::probeUserSystemd,
-) : JvmReminderArming {
+) : ReminderArming {
     /**
      * Whether this host can arm a **timer** at all.
      *
@@ -182,7 +182,7 @@ class JvmReminderScheduler(
      * throws without stopping or creating anything. An unknown state must not turn into a
      * destructive guess.
      */
-    override suspend fun ensureArmed(reminder: Reminder): JvmReminderArming.Outcome {
+    override suspend fun ensureArmed(reminder: Reminder): ReminderArming.Outcome {
         if (!armable) throw RemindersUnsupportedException("arm a reminder")
         // The same lock as schedule: an arm and a cancel for one unit must not interleave
         // their stop/create calls.
@@ -192,14 +192,14 @@ class JvmReminderScheduler(
     /**
      * The unit-mutating body of [ensureArmed], run while [unitMutationMutex] is held.
      */
-    private suspend fun ensureArmedUnitMutation(reminder: Reminder): JvmReminderArming.Outcome {
+    private suspend fun ensureArmedUnitMutation(reminder: Reminder): ReminderArming.Outcome {
         val unit = unitName(reminder.userId, reminder.id)
         when (val existing = inspectArmedUnit(unit, reminder)) {
             is ExistingUnit.ArmedForThisMoment -> {
                 logger.d {
                     "Unit $unit is already armed for reminder ${reminder.id.value} at ${reminder.fireAt}"
                 }
-                return JvmReminderArming.Outcome.AlreadyArmed
+                return ReminderArming.Outcome.AlreadyArmed
             }
 
             is ExistingUnit.Unknown -> {
@@ -247,7 +247,7 @@ class JvmReminderScheduler(
         }
 
         armUnit(reminder)
-        return JvmReminderArming.Outcome.Armed
+        return ReminderArming.Outcome.Armed
     }
 
     /**

@@ -46,7 +46,7 @@ class JvmReminderRearmTest {
         private val failing: Set<String> = emptySet(),
         private val alreadyArmed: Set<String> = emptySet(),
         private val lock: RecordingCrossProcessLock? = null,
-    ) : JvmReminderArming {
+    ) : ReminderArming {
         val scheduled = mutableListOf<ReminderId>()
 
         /** The moment every arm was asked for: the moment the row said, not the moment of the snapshot. */
@@ -57,7 +57,7 @@ class JvmReminderRearmTest {
 
         override val isSupported: Boolean get() = supported
 
-        override suspend fun ensureArmed(reminder: Reminder): JvmReminderArming.Outcome {
+        override suspend fun ensureArmed(reminder: Reminder): ReminderArming.Outcome {
             if (reminder.id.value in failing) {
                 throw IllegalStateException("systemd-run exited 1 for ${reminder.id.value}")
             }
@@ -65,9 +65,9 @@ class JvmReminderRearmTest {
             scheduledFireAt += reminder.fireAt
             armedUnderLock = lock?.held
             return if (reminder.id.value in alreadyArmed) {
-                JvmReminderArming.Outcome.AlreadyArmed
+                ReminderArming.Outcome.AlreadyArmed
             } else {
-                JvmReminderArming.Outcome.Armed
+                ReminderArming.Outcome.Armed
             }
         }
 
@@ -350,12 +350,12 @@ class JvmReminderRearmTest {
     fun `cancellation during re-arm propagates`() =
         runTest {
             val scheduler =
-                object : JvmReminderArming {
+                object : ReminderArming {
                     override val isSupported: Boolean = true
 
                     override suspend fun schedule(reminder: Reminder): Unit = throw CancellationException("cancelled")
 
-                    override suspend fun ensureArmed(reminder: Reminder): JvmReminderArming.Outcome =
+                    override suspend fun ensureArmed(reminder: Reminder): ReminderArming.Outcome =
                         throw CancellationException("cancelled")
 
                     override suspend fun cancel(
