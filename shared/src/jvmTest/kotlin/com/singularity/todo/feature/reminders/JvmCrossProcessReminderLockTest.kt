@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.reminders
 
+import com.singularity.todo.core.error.runCatchingCancellable
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -48,6 +49,16 @@ class JvmCrossProcessReminderLockTest {
 
         /** How often the holder's output file is looked at while waiting for its line. */
         const val POLL_MS = 50L
+
+        /**
+         * How long the holder process is given to start and take the lock.
+         *
+         * The holder is a second JVM, launched from its source file, and the source
+         * launcher compiles that file before it runs: on a loaded machine that is seconds,
+         * not milliseconds. The budget is generous on purpose — the test is about the
+         * kernel's lock, not about how fast a JVM starts.
+         */
+        const val HOLDER_STARTUP_SECONDS = 120L
     }
 
     @TempDir
@@ -213,7 +224,9 @@ class JvmCrossProcessReminderLockTest {
 
         scope.launch {
             failure.set(
-                runCatching { lock.withLock { throw IllegalStateException("the block failed") } }.exceptionOrNull(),
+                runCatchingCancellable {
+                    lock.withLock { throw IllegalStateException("the block failed") }
+                }.exceptionOrNull(),
             )
             done.countDown()
         }
@@ -319,7 +332,11 @@ class JvmCrossProcessReminderLockTest {
         val holder = startHolder(java, file)
         val scope = CoroutineScope(SupervisorJob())
         try {
-            assertEquals("locked", holder.firstLine(TIMEOUT_SECONDS), "the holder must take the lock first")
+            assertEquals(
+                "locked",
+                holder.firstLine(HOLDER_STARTUP_SECONDS),
+                "the holder must take the lock first",
+            )
             assertFalse(
                 lockIsFree(file),
                 "the other process holds the operating system's lock",
