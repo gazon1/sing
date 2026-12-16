@@ -192,14 +192,12 @@ waits for a line in the log and prints the tail **once** (exit 0 — found, 1 �
 timed out, 2 — wrong arguments). A poll loop is the same waiting, only
 more expensive.
 
-## Pushing to a PR branch — without `--no-verify`
+## Pushing to a PR branch
 
-The `pre-push` hook (`.githooks/pre-push`) checks the **pushable tree**: the
-structural gates plus `detekt --auto-correct` (which fixes most of the
-findings itself). Skipping the hook sends the same finding to CI — minutes
-instead of half an hour. `--no-verify` is for WIP commits only.
+The push is a transport operation: there is no local pre-push hook any more
+(#3643). CI judges the merge result, and ~main~ requires the ~CI gate~ and
+~easement~ contexts — a red check blocks the merge, and a push that skipped it
+sends the finding to CI.
 
-The hook also carries the tree rules (on the pushable tree, not the working
-one): the gate suite and the detekt sweep. The full gate suite is deliberately
-*not* in the hook (1 m 17 s, and two thirds of it is gates that have to run
-everything).
+To have the answer before the push, run the checks yourself: ~./check.sh~ (the
+whole loop) or ~hk check --all~.

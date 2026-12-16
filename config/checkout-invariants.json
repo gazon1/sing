@@ -7,7 +7,7 @@
 
   "why": {
     "bare": "A bare checkout refuses every command ('this operation must be run in a work tree'), so nothing can be committed and no tree can be judged.",
-    "hooks_path": "Git runs NO hooks when the path does not exist, and it runs them silently. A path that leads nowhere is a gate that reports success because nothing ever asked it a question.",
-    "ssh_keepalive": "Git opens the SSH connection to the remote BEFORE the pre-push hook runs, and the hook takes minutes. Without a keepalive the connection dies in the middle, and the push fails with 141 after the hook already said the tree was clean."
+    "hooks_path": "Git runs NO hooks when the path does not exist, and it runs them silently. A path that leads nowhere is a gate that reports success because nothing ever asked it a question. The path is relative so that every worktree resolves its own tracked hooks; an absolute path names one checkout's hooks for all of them.",
+    "ssh_keepalive": "A connection to the remote that idles long enough is closed by the other side, and the push dies with 141 — after the local work was already done. The keepalive is independent of the hooks: it lives in the shared config and is never overwritten."
   }
 }

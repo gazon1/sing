@@ -36,7 +36,9 @@ just sgate checkout-state   # what this checkout carries
 The Python tools are the uv project at `scripts/src`. Its environment is
 `scripts/src/.venv`, so linked worktrees cannot share or overwrite one another's
 source. The gate steps also bind **this checkout's package** before they run
-(`scripts/package-binding.py`), and the CLI's `whereami` says what it serves:
+The gate scripts also bind **this checkout's package** before they run (each
+script puts its own `scripts/src` first on `sys.path`), and the CLI's
+`whereami` says what it serves:
 
 ```bash
 just setup

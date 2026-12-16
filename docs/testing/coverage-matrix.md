@@ -18,7 +18,7 @@ the table carries the one-line version so a row is readable in a diff.
 | ● | automated |
 | ⊘ | scenario is deprecated — retired deliberately, not an obligation |
 
-**141 scenarios · 91/160 claimed cells automated · 69 holes**
+**141 scenarios · 93/160 claimed cells automated · 67 holes**
 
 ## feature.agenda
 
@@ -212,8 +212,8 @@ the table carries the one-line version so a row is readable in a diff.
 | `SYNC-FAILED-01` | Deal with a change that could not be sent | ○ | ○ | There is a visible way to reach the screen. It lists the item, its kind, why it failed, when, and how many times it… |
 | `SYNC-INCOMING-01` | Receive a change on the field being typed into | ◇ | ● | Text being typed on A is not overwritten by the incoming change, and the due date still updates. When the same field… |
 | `SYNC-LOCAL-01` | A task created with no connectivity is kept and appears once back online | ○ | — | The task is still there, so work done without a network was written to local storage rather than queued in memory and… |
-| `SYNC-OFFLINE-01` | Work with no network and watch the queue drain | ◇ | ◇ | The indicator shows how many changes are waiting, and the count survives a restart. Restoring the network drains it to… |
-| `SYNC-PROFILES-01` | Have a profile follow the account to another device | ◇ | ◇ | The profile arrives on B under the same name with no duplicate. Switching profiles during a sync does not let the… |
+| `SYNC-OFFLINE-01` | Work with no network and watch the queue drain | ◇ | ● | The indicator shows how many changes are waiting, and the count survives a restart. Restoring the network drains it to… |
+| `SYNC-PROFILES-01` | Have a profile follow the account to another device | ◇ | ● | The profile arrives on B under the same name with no duplicate. Switching profiles during a sync does not let the… |
 | `SYNC-PROTO-01` | Meet a server the app is too old for | ○ | ○ | The user is told to update the app to keep syncing. Local work is not blocked and no data is damaged. Proposed rather… |
 | `SYNC-SETTINGS-01` | Change how often sync runs | ○ | ● | The new interval takes effect without a restart and survives one. |
 | `SYNC-SIGNOUT-01` | Sign out and sign back in as somebody else | ○ | ○ | The first sign-out confirms briefly and leaves no way back into the signed-in state. With unsent changes the user is… |
@@ -304,9 +304,7 @@ Claimed but not automated:
 - `SYNC-INCOMING-01` / android
 - `SYNC-LOCAL-01` / android
 - `SYNC-OFFLINE-01` / android
-- `SYNC-OFFLINE-01` / desktop
 - `SYNC-PROFILES-01` / android
-- `SYNC-PROFILES-01` / desktop
 - `SYNC-PROTO-01` / android
 - `SYNC-PROTO-01` / desktop
 - `SYNC-SETTINGS-01` / android

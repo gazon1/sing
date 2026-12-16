@@ -1162,7 +1162,7 @@ subprojects {
             }
 
             // The gate entry. `:module:detekt` is the task every script in this
-            // repository runs (CI, `hk`, the pre-push hook, `just detekt`), so the
+            // repository runs (CI, `hk`, `just detekt`), so the
             // analysis is wired into it rather than into a new task nobody calls.
             //
             // FINALIZER, NOT DEPENDENCY
@@ -1406,7 +1406,7 @@ subprojects {
 // included — while the comment next to it claimed the cache stayed "warm for
 // configuration and compilation tasks". A flag is a property of the invocation;
 // this is a property of the task, and it holds in every invocation: CI, the
-// pre-push hook, and a local run.
+// CI, and a local run.
 allprojects {
     tasks.withType<Test>().configureEach {
         outputs.cacheIf { false }

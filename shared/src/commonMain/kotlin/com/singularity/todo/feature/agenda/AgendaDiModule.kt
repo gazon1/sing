@@ -48,7 +48,7 @@ fun agendaModule(): Module =
     module {
         // ─── Repository ─────────────────────────────────────────────────────
 
-        single<SavedAgendaViewsRepository> { SavedAgendaViewsRepositoryImpl(get(), get(), get()) }
+        single<SavedAgendaViewsRepository> { SavedAgendaViewsRepositoryImpl(get(), get(), get(), get()) }
 
         single<DateGroupingSettingsRepository> {
             DataStoreDateGroupingSettingsRepository(get(), get<ProfileAwareCurrentUser>().scopedUserId)

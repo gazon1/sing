@@ -107,6 +107,7 @@ if _SCRIPTS_SRC not in sys.path:
     sys.path.insert(0, _SCRIPTS_SRC)
 
 import source_roots  # noqa: E402 — the path entry above is the reason for the late import
+import workflow_gradle as wg  # noqa: E402 — one reader for the population contract
 
 #: The directory the arch suite lives in. A test there is a statement about the
 #: TREE, not about one class: `CommonMainJvmApiTest` walks every file of
@@ -285,7 +286,7 @@ def _load_reach() -> dict[str, list[str]]:
     """The reach of a change in a module — read from the module graph.
 
     The graph lives in `scripts/changed-modules.py`, and it is READ here and
-    not written again: the local verdict, the pre-push gate and the compile
+    not written again: the detekt lane, the test lane and the compile
     gate all read that one copy, and a second copy of it is a second opinion
     about what a change reaches — and the two can disagree.
 
@@ -531,25 +532,15 @@ class UnknownPopulation(Exception):
 def populations() -> dict[str, list[str]]:
     """The declared populations: a name -> the tags it selects.
 
-    The file is read the way `config/test-populations.properties` documents
-    itself: `=` separates a population from its tags, `:` separates a
-    population from one of its properties. A line with no `=` is a property
-    and is not a population of its own.
+    The contract and its validation live in `workflow_gradle`, the same reader
+    the build-facing gates use. A malformed or duplicate key is an error, not
+    an empty or partial mapping.
     """
-    declared: dict[str, list[str]] = {}
-    path = ROOT / POPULATIONS_FILE
-    if not path.is_file():
-        return declared
-    for line in path.read_text(encoding='utf-8').splitlines():
-        line = line.split('#', 1)[0].strip()
-        if not line or '=' not in line:
-            continue
-        name, _, tags = line.partition('=')
-        name = name.strip()
-        if not name:
-            continue
-        declared[name] = [tag.strip() for tag in tags.split(',') if tag.strip()]
-    return declared
+    try:
+        declared = wg.load_populations(ROOT / POPULATIONS_FILE)
+    except RuntimeError as error:
+        raise UnknownPopulation(str(error)) from error
+    return {name: list(tags) for name, tags in declared.items()}
 
 
 def default_population() -> str:

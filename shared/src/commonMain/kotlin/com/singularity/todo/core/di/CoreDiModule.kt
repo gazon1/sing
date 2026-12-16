@@ -336,7 +336,7 @@ fun coreModule(): org.koin.core.module.Module =
             )
         }
 
-        single<ReminderRepository> { ReminderRepositoryImpl(get(), get(), get()) }
+        single<ReminderRepository> { ReminderRepositoryImpl(get(), get(), get(), get()) }
         // Both platforms fire reminders through this one object. It lives in common code
         // precisely so the Android BroadcastReceiver and the Desktop `fire-reminder` launcher
         // cannot drift on the four steps that decide what the user actually sees.
@@ -345,7 +345,7 @@ fun coreModule(): org.koin.core.module.Module =
         // can be tested without a `BroadcastReceiver`, and the receiver is left with the
         // `Intent` parsing and `goAsync()` that are genuinely Android's.
         single { AlarmHandler(get(), get(), get(), get(), get()) }
-        single<ProjectRemindersRepository> { ProjectRemindersRepositoryImpl(get(), get(), get()) }
+        single<ProjectRemindersRepository> { ProjectRemindersRepositoryImpl(get(), get(), get(), get()) }
 
         // ─── Ports ───────────────────────────────────────────────────────────
 

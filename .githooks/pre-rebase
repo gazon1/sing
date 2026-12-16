@@ -72,7 +72,7 @@ def scrub_git_environment() -> None:
     a repository that is not this checkout: a hook that inherits `GIT_DIR`
     reads the branches of somebody else's repository, and answers about them.
     The list of names is owned by `sgate.gatekit.gitenv`; this hook reaches it
-    by path, the way the pre-push hook does, because the package itself pulls
+    by path, the way the commit hook does, because the package itself pulls
     in dependencies an ambient `python3` cannot count on.
 
     A hook that cannot clear the names does not run: it says so and stops,

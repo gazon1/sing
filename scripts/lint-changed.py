@@ -14,7 +14,7 @@ baseline, the same rule set as the module's own `detekt` task, with a smaller
 input. A finding here is the finding CI reports.
 
 The formatting is checked over the same files, with the same script the CI job
-and the pre-push hook use — so the three surfaces cannot disagree about what
+and the commit hook use — so the surfaces cannot disagree about what
 the formatting rules are.
 
 What "changed" means
@@ -142,8 +142,8 @@ def kotlin_files(paths: list[str]) -> list[pathlib.Path]:
 def ktlint_command(files: list[pathlib.Path]) -> list[str]:
     """The ktlint invocation that checks exactly these files.
 
-    The same script the CI job and the pre-push hook run, so the three
-    surfaces cannot disagree about what the formatting rules are.
+    The same script the CI job and the commit hook run, so the surfaces
+    cannot disagree about what the formatting rules are.
     """
     launcher = os.environ.get("LINT_CHANGED_KTLINT")
     if not launcher:

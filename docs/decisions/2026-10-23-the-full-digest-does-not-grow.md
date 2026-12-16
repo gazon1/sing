@@ -186,12 +186,35 @@ worst window is unchanged at 0.980, because it sits at N=80, before the two deci
 The gate found this again, and the record is amended again rather than the gate
 weakened.
 
+It moved a fourth time on 2026-12-15, by the same mechanism as the third
+move: nothing was added to the prefix, but a decision *inside* it changed status.
+`2026-10-23-the-commit-compiles-what-the-change-reaches` was marked superseded by
+`2026-12-15-the-commit-runs-only-cheap-staged-checks`, so it left the index of the
+decisions in force and every window that contains it moved. The last-50 rate is
+therefore **0.220** and not 0.200, the last-100 rate **0.210** and not 0.200, the
+last-200 rate **0.225** and not 0.220, and the whole-corpus rate **0.290** and not
+0.289; the index section's worst window of 50 is unchanged at 0.220, and the whole
+file's worst window is unchanged at 0.980, because it sits at N=80, before the moved
+decision. The gate found this again, and the record is amended again rather than the
+gate weakened.
+It moved a fifth time on 2026-12-15, by the same mechanism as the third and
+the fourth move: nothing was added to the prefix, but eleven decisions *inside*
+it changed status. The eleven decisions the retired pre-push hook owned were
+marked superseded by `2026-12-15-the-push-is-a-transport-operation`, so they
+left the index of the decisions in force and every window that contains them
+moved. The last-100 rate is therefore **0.200** and not 0.210; the last-50 rate
+is unchanged at 0.220, the last-200 rate is unchanged at 0.225, and the
+whole-corpus rate is unchanged at 0.290; the index section's worst window of 50
+is unchanged at 0.220, and the whole file's worst window is unchanged at 0.980,
+because it sits at N=80, before the moved decisions. The gate found this again,
+and the record is amended again rather than the gate weakened.
+
 | what | measured |
 |---|---|
-| the last 50 decisions | 0.200 lines each |
+| the last 50 decisions | 0.220 lines each |
 | the last 100 decisions | 0.200 lines each |
-| the last 200 decisions | 0.220 lines each |
-| the whole corpus | 0.289 lines each |
+| the last 200 decisions | 0.225 lines each |
+| the whole corpus | 0.290 lines each |
 | the index section alone, the worst window of 50 in the history | 0.220 lines each |
 | the whole file, the worst window of 50 in the history, at N=80 | 0.980 lines each |
 

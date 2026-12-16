@@ -74,8 +74,6 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Iterator
 
-import yaml
-
 #: A Gradle invocation. ``./gw`` is the repository's pass-through wrapper.
 _GRADLE = re.compile(r"(?:^|[\s;&|(])(?:\./gradlew|\./gw)\b")
 
@@ -95,6 +93,99 @@ POPULATION = re.compile(r"-Ptest\.population[= ]([^\s;&|)]+)")
 #: per checkout rather than once per machine.
 POPULATIONS_FILE = pathlib.Path(__file__).resolve().parents[2] / "config" / "test-populations.properties"
 
+#: A population or property name in the properties file.
+_IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
+
+def read_populations(
+    path: pathlib.Path | None = None,
+) -> tuple[dict[str, tuple[str, ...]], dict[tuple[str, str], str], list[str]]:
+    """Read and validate the populations file.
+
+    Returns ``(populations, properties, problems)``. The file has one
+    grammar: ``name=tag,tag`` declares a population and
+    ``name.property: value`` declares one of its properties. Blank lines and
+    ``#`` comments are ignored; every other line must match one of those two
+    forms, keys must be unique, and every property must name a declared
+    population. ``problems`` is a list of human-readable findings, empty when
+    the file is valid.
+
+    This is the repository's one reader for the populations file. The build
+    reads the same contract through Java's Properties parser; the gate, the
+    affected-test map and the workflow's population check all read it here.
+    """
+    source = path or POPULATIONS_FILE
+    try:
+        text = source.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise RuntimeError(f"the named test populations are unreadable: {source} ({exc})") from exc
+
+    populations: dict[str, tuple[str, ...]] = {}
+    properties: dict[tuple[str, str], str] = {}
+    property_lines: list[tuple[int, str, str]] = []
+    problems: list[str] = []
+
+    for lineno, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+
+        if "=" in line:
+            name, _, value = line.partition("=")
+            name = name.strip()
+            value = value.strip()
+            if "." in name or ":" in name:
+                problems.append(
+                    f"{source}:{lineno}: {line!r} is written with '=' — a property is "
+                    "written 'population.property: value', or the reader of the populations "
+                    "reads it as a population of its own"
+                )
+                continue
+            if not _IDENTIFIER.fullmatch(name):
+                problems.append(f"{source}:{lineno}: invalid population name {name!r}")
+                continue
+            if name in populations:
+                problems.append(f"{source}:{lineno}: duplicate population {name!r}")
+                continue
+            tags = tuple(part.strip() for part in value.split(","))
+            if not value or any(not tag for tag in tags):
+                problems.append(f"{source}:{lineno}: population {name!r} has no tags: {line!r}")
+                continue
+            populations[name] = tags
+            continue
+
+        if ":" in line:
+            key, _, value = line.partition(":")
+            key = key.strip()
+            value = value.strip()
+            population, dot, prop = key.partition(".")
+            if not dot or not _IDENTIFIER.fullmatch(population) or not _IDENTIFIER.fullmatch(prop):
+                problems.append(f"{source}:{lineno}: invalid property line: {line!r}")
+                continue
+            if not value:
+                problems.append(f"{source}:{lineno}: property {key!r} has no value")
+                continue
+            if (population, prop) in properties:
+                problems.append(f"{source}:{lineno}: duplicate property {key!r}")
+                continue
+            properties[(population, prop)] = value
+            property_lines.append((lineno, population, prop))
+            continue
+
+        problems.append(f"{source}:{lineno}: unrecognized line: {line!r}")
+
+    for lineno, population, prop in property_lines:
+        if population not in populations:
+            problems.append(
+                f"{source}:{lineno}: property {population}.{prop} names an undeclared "
+                f"population {population!r}"
+            )
+
+    if not populations:
+        problems.append(f"{source}: no populations are declared")
+
+    return populations, properties, problems
+
 
 @lru_cache(maxsize=1)
 def load_populations(path: pathlib.Path | None = None) -> dict[str, tuple[str, ...]]:
@@ -105,34 +196,20 @@ def load_populations(path: pathlib.Path | None = None) -> dict[str, tuple[str, .
     compare populations it does not understand, and "I did not look" and "they
     agree" look exactly the same in the output.
     """
-    source = path or POPULATIONS_FILE
-    try:
-        text = source.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise RuntimeError(f"the named test populations are unreadable: {source} ({exc})") from exc
-    populations: dict[str, tuple[str, ...]] = {}
-    for line in text.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        name, _, value = line.partition("=")
-        tags = tuple(part.strip() for part in value.split(",") if part.strip())
-        if not name.strip() or not tags:
-            raise RuntimeError(f"{source}: a population without tags: {line!r}")
-        populations[name.strip()] = tags
-    if not populations:
-        raise RuntimeError(f"{source}: no populations are declared")
+    populations, _properties, problems = read_populations(path)
+    if problems:
+        raise RuntimeError("\n".join(problems))
     return populations
 
 
-def population_tags(population: str) -> tuple[str, ...]:
+def population_tags(population: str, path: pathlib.Path | None = None) -> tuple[str, ...]:
     """The tags the named population selects.
 
     An unknown name is an error, not a silent empty selection: an empty
     selection would look like "this invocation selects nothing", which is a
     different claim than "this invocation names a population nobody declared".
     """
-    populations = load_populations()
+    populations = load_populations(path)
     if population not in populations:
         known = ", ".join(sorted(populations))
         raise RuntimeError(
@@ -541,6 +618,8 @@ def iter_steps(path: pathlib.Path, root: pathlib.Path | None = None) -> Iterator
     or a single line, and the shape of the scalar is not a fact about the
     workflow that a gate about workflow order should depend on.
     """
+    import yaml
+
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     for job_name, job in (data.get("jobs") or {}).items():
         if not isinstance(job, dict):
@@ -568,4 +647,5 @@ __all__ = [
     "population_tags",
     "profile_population",
     "profile_tasks",
+    "read_populations",
 ]
