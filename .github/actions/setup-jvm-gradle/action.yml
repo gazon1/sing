@@ -2,7 +2,8 @@ name: Setup JVM + Gradle
 description: >
   JDK 21 and Gradle with one cache policy for every workflow.
   Only runs on main write the Gradle cache; PRs and tags restore it read-only,
-  so a PR cannot evict or poison the cache that main depends on.
+  so a PR cannot evict or poison the cache that main depends on. A cold run
+  disables both caches and proves the tree still resolves from a fresh home.
 
 inputs:
   cache-encryption-key:
@@ -13,6 +14,12 @@ inputs:
       without it works, and is quietly slower and less provable.
     required: false
     default: ""
+  cache-disabled:
+    description: >
+      When true, neither Gradle nor the Robolectric cache is read or written.
+      Used by the schedule/manual cold run.
+    required: false
+    default: "false"
 
 runs:
   using: composite
@@ -35,6 +42,7 @@ runs:
     # the repository is public or GitHub Enterprise is in use (#313).
     - uses: gradle/actions/setup-gradle@v5
       with:
+        cache-disabled: ${{ inputs.cache-disabled }}
         cache-read-only: ${{ github.ref != 'refs/heads/main' }}
         cache-encryption-key: ${{ inputs.cache-encryption-key }}
         # Exclude transforms and instrumented jars — they are content-addressed and
@@ -65,6 +73,7 @@ runs:
     # Same policy as the Gradle cache above: main saves, PRs and tags restore
     # read-only, so a PR cannot evict the copy main depends on.
     - name: Restore the Robolectric android-all jars
+      if: ${{ inputs.cache-disabled != 'true' }}
       uses: actions/cache/restore@v4
       with:
         path: ~/.m2/repository/org/robolectric
@@ -73,7 +82,7 @@ runs:
           robolectric-android-all-
 
     - name: Save the Robolectric android-all jars
-      if: github.ref == 'refs/heads/main'
+      if: ${{ inputs.cache-disabled != 'true' && github.ref == 'refs/heads/main' }}
       uses: actions/cache/save@v4
       with:
         path: ~/.m2/repository/org/robolectric

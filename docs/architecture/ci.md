@@ -30,29 +30,29 @@ default branch, `main` как production/release. Обычные изменен�
 
 **Маршрутизация CI по событиям.**
 
-`changes`, `concurrency` и `ci-gate` запускаются на каждом событии. Jobs
-`static`, `tests`, `detekt` и `android` на PR в `dev` зависят от path filters;
-на `push` и на PR в `main` `static`, `tests` и `android` запускаются
-независимо от фильтров, а `detekt` запускается так же, кроме push в `main`.
-`quick` существует только для `dev` PR с population `fast`, а `publish-allure`
-— только для push в `dev`, schedule и manual dispatch. Проверка ADR-корпуса
-идёт шагом внутри `static` (`adr status vocabulary holds`), отдельного
-`adr-gate` job больше нет.
+`changes` и `ci-gate` запускаются на каждом событии. В `changes` больше нет
+catch-all фильтра `all: '**'` и output `all`: path filters снова решают, какие
+пути действительно запускают `static` и Android-компиляцию. `quick` существует
+только для PR в `dev`, `tests` и `detekt` — только для полного контура и
+trunk-путей, `concurrency` пропускается на `dev` PR, а `publish-allure` — только
+для schedule и manual dispatch. Проверка ADR-корпуса идёт шагом внутри `static`
+(`adr status vocabulary holds`), отдельного `adr-gate` job больше нет.
 
 | событие | population | что запускается |
 |---|---|---|
-| PR в `dev`, обычная ветка | `fast` | path-filtered `static`/`tests`/`detekt`/`android`, `quick`, безусловные `changes`/`concurrency`/`ci-gate`; без coverage и Allure |
-| PR в `dev` с меткой `run-full-tests` | `full` | те же path-filtered jobs, `quick` пропущен, включены slow-тесты и coverage floors; Allure не публикуется |
-| PR `dev -> main` (и любой PR в `main`) | `full` | `static`, `tests`, `detekt` и `android` безусловно, slow-тесты и coverage floors; `quick` и `publish-allure` пропущены; метка не может понизить population до `fast` |
-| push в `dev` | `fast` | безусловные `static`/`tests`/`detekt`/`android` + `changes`/`concurrency`/`ci-gate`; coverage включён, после `tests` доступна advisory-публикация Allure |
+| PR в `dev` | `fast` | `quick`; path-filtered `static` только для `scripts`/`gates`; path-filtered компиляция Android (free leg) только для изменений Android/shared; `changes`/`ci-gate`; `tests`, `detekt`, `concurrency`, coverage и Allure пропущены |
+| PR `dev -> main` (и любой PR в `main`) | `full` | `static`, `tests` с slow-тестами и coverage floors, `detekt`, полный `android`, `concurrency`, `changes`, `ci-gate`; `quick` и `publish-allure` пропущены |
+| push в `dev` | `fast` | `static`, fast `tests` без coverage/slow, `android`, `concurrency`, `changes`, `ci-gate`; `detekt`, `quick` и `publish-allure` пропущены |
 | push в `main` | `fast` | минимальный exact-SHA post-merge gate: `static`, fast `tests` без coverage/slow, `android`, `concurrency`, `changes`; `CI gate` требует success всех пяти, `detekt`/`quick`/`publish-allure` пропущены |
-| nightly schedule | `full` | безусловные `static`/`tests`/`detekt`/`android` + `changes`/`concurrency`/`ci-gate`; slow-тесты, coverage и публикация Allure |
-| `workflow_dispatch` | явно выбранный | те же безусловные jobs и `publish-allure`; default `full`; синтаксис имени и точное наличие ключа проверяются общим reader'ом `config/test-populations.properties` |
+| nightly schedule | `full` | безусловные `static`/`tests`/`detekt`/`android`/`concurrency` + `changes`/`ci-gate`; slow-тесты, coverage и публикация Allure |
+| weekly schedule | `full` | тот же полный набор без Gradle/Robolectric-кэшей: холодный прогон проверяет свежий Gradle home |
+| `workflow_dispatch` | явно выбранный | те же безусловные jobs, `concurrency` и `publish-allure`; default `full`; `cold_cache=true` отключает Gradle/Robolectric-кэши; синтаксис имени и точное наличие ключа проверяются общим reader'ом `config/test-populations.properties` |
 
 `TEST_POPULATION` выбирается один раз в джобе `changes`; каждый test-capable
 Gradle-вызов в `tests` читает его. `quick` — отдельный сигнал для PR в `dev`:
-он по-прежнему запускает `fast`-подмножество и сравнивает изменение с базовой
-веткой PR (`SGATE_BASE_REF`), а не подменяет обязательный прогон.
+это единственный JVM-test job на этом пути; он запускает `fast`-подмножество и
+сравнивает изменение с базовой веткой PR (`SGATE_BASE_REF`). Полный набор на
+`dev` PR не запускается: его несут `dev -> main`, schedule и manual dispatch.
 `SGATE_BASE_REF` передаётся только шагам `detekt baseline ratchet` и
 `Select the affected tests`: глобальная переменная workflow протекла бы в
 изолированные Git-тесты gate tooling. Если явно заданный base (`--base` или
@@ -65,6 +65,12 @@ PR `dev -> main` уже прогнал полный набор на своём s
 компиляциями/тестами, не повторяя slow-тесты, coverage и detekt. `release.yml`
 по-прежнему требует успешный `ci.yml` именно для SHA тега; проверка точного SHA не
 ослабляется.
+
+**Осознанный компромисс.** PR в `dev` не запускает полный JVM-набор и detekt:
+ошибка, которую ловит только этот набор, может попасть в интеграционную ветку и
+быть поймана на `dev -> main`, на weekly/nightly прогоне или на push. Это цена
+быстрого `dev`; полный вердикт живёт на пути в `main` и в scheduled/manual
+контуре, а не на каждом развивающем PR.
 
 **Релизная бухгалтерия — не инвариант приложения.** `scripts/check-release-tags.py`
 проверяет не исходники, а запись о релизах: снимок
@@ -179,10 +185,10 @@ scripts/tests` (≈2,5 мин) запускают **один раз**, пишу�
 
 ## Публикация Allure: отчёт не блокирует ни мерж, ни релиз
 
-Публикация идёт на push в интеграционную `dev`, в nightly и при ручном запуске
-(`publish-allure`). PR `dev -> main` прогоняет полный набор и оставляет JUnit/Allure
-evidence в артефактах, но не публикует Pages; push в `main` не повторяет тяжёлый
-набор, поэтому и не публикует отчёт.
+Публикация идёт в nightly и при ручном запуске (`publish-allure`). PR
+`dev -> main` прогоняет полный набор и оставляет JUnit/Allure evidence в
+артефактах, но не публикует Pages; push в `dev` и `main` не повторяют полный
+набор и отчёт не публикуют.
 
 Джоб `publish-allure` — лист `CI gate`, а `release.yml` требует успешного прогона
 `ci.yml` для тегируемого коммита. Значит, всё, что публикует отчёт, стоит на
