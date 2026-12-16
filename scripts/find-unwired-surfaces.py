@@ -95,6 +95,13 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # be reported. The library publishes its surface on purpose, and the fixture's
 # production code is a consumer fixture, so both carry an exemption — scoped to the file
 # the row names, so an exemption cannot hide a same-named symbol anywhere else.
+#
+# `:desktop-ai` is here for the same reason: it is a module of this repository, and a
+# module the gate does not read is a module whose unwired code cannot be reported. The
+# Spring AI spike it holds publishes its surface on purpose — the stable-API comparison
+# path (`ChatClientSpike`) is called by the spike's own test, because the comparison
+# needs both sides running and the stable side has no production caller to have — so it
+# carries an exemption, scoped to the file the row names.
 SOURCE_ROOTS = [
     "shared/src",
     "androidApp/src",
@@ -108,6 +115,7 @@ SOURCE_ROOTS = [
     "import-cli/src",
     "mvi/src",
     "mvi-consumer/src",
+    "desktop-ai/src",
     "pro/src",
     "tools/unwritten-properties/src",
 ]
