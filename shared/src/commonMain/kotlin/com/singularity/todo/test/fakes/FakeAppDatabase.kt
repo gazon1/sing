@@ -2296,6 +2296,72 @@ private class FakeSyncDeadLetterDao(private val store: MutableStateFlow<Map<Stri
 
     override suspend fun countForOwner(ownerId: String): Int = store.value.values.count { it.ownerId == ownerId }
 
+    /**
+     * `INSERT ... ON CONFLICT DO NOTHING` — an inbound row is written once, and a
+     * second write of the same key is ignored rather than replacing it.
+     *
+     * @return the new row's id, or -1 when the row was already there.
+     */
+    override suspend fun insertInbound(entity: SyncDeadLetterEntity): Long {
+        if (store.value.containsKey(entity.patchId)) return -1L
+        store.update { it + (entity.patchId to entity) }
+        return 1L
+    }
+
+    /**
+     * `UPDATE ... SET attempts = attempts + 1 WHERE patch_id = :id AND owner_id =
+     * :ownerId` — the owner filter is the guard, so another account's key is not
+     * counted.
+     */
+    override suspend fun bumpInboundDelivery(
+        id: String,
+        ownerId: String,
+    ): Int {
+        val row = store.value[id] ?: return 0
+        if (row.ownerId != ownerId) return 0
+        store.update { current -> current + (id to row.copy(attempts = row.attempts + 1)) }
+        return 1
+    }
+
+    /**
+     * The newest `keep` inbound rows of the owner survive; the older ones go, and
+     * an outbound patch is never touched.
+     */
+    override suspend fun trimInboundForOwner(
+        ownerId: String,
+        keep: Int,
+    ): Int {
+        val doomed =
+            store.value.values
+                .filter { it.ownerId == ownerId && SyncDeadLetterEntity.isInboundKey(it.patchId) }
+                .sortedByDescending { it.failedAt }
+                .drop(keep)
+        if (doomed.isEmpty()) return 0
+        val doomedIds = doomed.map { it.patchId }.toSet()
+        store.update { current -> current.filterKeys { it !in doomedIds } }
+        return doomed.size
+    }
+
+    /** The outbound-only delete refuses an inbound key. */
+    override suspend fun deleteOutbound(id: String): Int {
+        if (SyncDeadLetterEntity.isInboundKey(id)) return 0
+        val present = store.value.containsKey(id)
+        store.update { it - id }
+        return if (present) 1 else 0
+    }
+
+    /** The owner's outbound patches — the ones that could be put back. */
+    override suspend fun countOutboundForOwner(ownerId: String): Int =
+        store.value.values.count {
+            it.ownerId == ownerId && !SyncDeadLetterEntity.isInboundKey(it.patchId)
+        }
+
+    /** The owner's inbound unreadable events — the ones that cannot be retried. */
+    override suspend fun countInboundForOwner(ownerId: String): Int =
+        store.value.values.count {
+            it.ownerId == ownerId && SyncDeadLetterEntity.isInboundKey(it.patchId)
+        }
+
     override suspend fun clearAll() {
         store.value = emptyMap()
     }

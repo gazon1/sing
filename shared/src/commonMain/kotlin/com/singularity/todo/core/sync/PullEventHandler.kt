@@ -102,7 +102,14 @@ internal class PullEventHandler(
                             log.w {
                                 "Pull event [${event.entityId}][${event.eventType}][lsn=${event.serverLsn}]: data is not JsonObject, skipping"
                             }
-                            return ApplyOutcome.Skipped("the event payload is not a document")
+                            // The bytes are there and they are not a document: the
+                            // event is corrupt, not merely empty. It is skipped,
+                            // and shelved so the dropped remote change is a record
+                            // rather than a silence.
+                            return ApplyOutcome.Skipped(
+                                "the event payload is not a document",
+                                corrupt = true,
+                            )
                         }
                 applyRemote(writer.documentFromRow(event.entityId, obj))
                 log.d { "Pull event [${event.eventType}][lsn=${event.serverLsn}]: applied" }
@@ -191,6 +198,11 @@ internal class PullEventHandler(
             return ApplyOutcome.Skipped(
                 "the event payload does not decode: " +
                     (e.message ?: e::class.simpleName.orEmpty()),
+                // The payload was there and could not be read. The event is
+                // shelved in the dead-letter store, so the remote change this
+                // device dropped is a record rather than a log line nobody
+                // reads.
+                corrupt = true,
             )
         }
         // Anything else that escapes the apply is a write that did not happen: a full

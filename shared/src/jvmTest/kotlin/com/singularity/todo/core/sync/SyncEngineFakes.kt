@@ -36,9 +36,30 @@ import kotlin.time.Duration
  * Open so tests can create throwing subclasses for error-path coverage.
  */
 open class FakeSyncOutboxDao : SyncOutboxDao {
-    val rows = mutableListOf<SyncOutboxEntity>()
+    /**
+     * The queue, as it stands right now.
+     *
+     * The rows live in a [MutableStateFlow] and this is a *view* over it, so a
+     * mutation publishes — including one a test makes through the list directly.
+     * That is what makes [watchPending] a flow rather than a snapshot: the flow is
+     * taken before the row is queued, and the row still arrives.
+     *
+     * The earlier version handed back a snapshot captured when `watchPending()` was
+     * called, so a test that took the flow first and queued a patch afterwards saw
+     * an empty queue forever — the same defect the dead-letter fake in this file
+     * carried until the guard contract made it visible. #2138.
+     */
+    private val queue = MutableStateFlow<List<SyncOutboxEntity>>(emptyList())
 
-    override fun watchPending(): Flow<List<SyncOutboxEntity>> = MutableStateFlow(snapshot())
+    /** The rows, live: every mutation through this list publishes. */
+    val rows: MutableList<SyncOutboxEntity> = LiveRows()
+
+    /**
+     * The queue as Room reports it: a cold flow over the current rows, oldest
+     * first, so a flow taken before a patch was queued reports that patch once it
+     * is.
+     */
+    override fun watchPending(): Flow<List<SyncOutboxEntity>> = queue.map { snapshot(it) }
 
     /**
      * Honours both of [SyncOutboxDao.getPending]'s filters, or a test asserts on a fake
@@ -54,7 +75,7 @@ open class FakeSyncOutboxDao : SyncOutboxDao {
         ownerId: String,
         profileId: String,
     ): List<SyncOutboxEntity> =
-        snapshot()
+        snapshot(queue.value)
             .filter { it.ownerId == ownerId && it.profileId == profileId }
             .filter { it.claimToken == null }
             .filter {
@@ -156,7 +177,46 @@ open class FakeSyncOutboxDao : SyncOutboxDao {
         rows.clear()
     }
 
-    private fun snapshot(): List<SyncOutboxEntity> = rows.sortedBy { it.createdAt }
+    private fun snapshot(rows: List<SyncOutboxEntity>): List<SyncOutboxEntity> = rows.sortedBy { it.createdAt }
+
+    /**
+     * The live view over the queue.
+     *
+     * Every mutation writes the whole list back into the flow, so the flow and the
+     * list can never disagree — which is the whole point of the fake being a view
+     * rather than a copy.
+     */
+    private inner class LiveRows : AbstractMutableList<SyncOutboxEntity>() {
+        override val size: Int get() = queue.value.size
+
+        override fun get(index: Int): SyncOutboxEntity = queue.value[index]
+
+        override fun set(
+            index: Int,
+            element: SyncOutboxEntity,
+        ): SyncOutboxEntity {
+            val replaced = queue.value[index]
+            publish { it.toMutableList().apply { set(index, element) } }
+            return replaced
+        }
+
+        override fun add(
+            index: Int,
+            element: SyncOutboxEntity,
+        ) {
+            publish { it.toMutableList().apply { add(index, element) } }
+        }
+
+        override fun removeAt(index: Int): SyncOutboxEntity {
+            val removed = queue.value[index]
+            publish { it.toMutableList().apply { removeAt(index) } }
+            return removed
+        }
+
+        private fun publish(transform: (List<SyncOutboxEntity>) -> List<SyncOutboxEntity>) {
+            queue.value = transform(queue.value)
+        }
+    }
 }
 
 /**
@@ -328,6 +388,74 @@ class FakeSyncDeadLetterDao : SyncDeadLetterDao {
 
     /** `SELECT COUNT(*) ... WHERE owner_id = :ownerId` — the owner's rows only. */
     override suspend fun countForOwner(ownerId: String): Int = store.value.count { it.ownerId == ownerId }
+
+    /**
+     * `INSERT ... ON CONFLICT DO NOTHING` — an inbound row is written once, and a
+     * second write of the same key is ignored rather than replacing it.
+     *
+     * @return the new row's id, or -1 when the row was already there.
+     */
+    override suspend fun insertInbound(entity: SyncDeadLetterEntity): Long {
+        if (store.value.any { it.patchId == entity.patchId }) return -1L
+        store.value = store.value + entity
+        return 1L
+    }
+
+    /**
+     * `UPDATE ... SET attempts = attempts + 1 WHERE patch_id = :id AND owner_id =
+     * :ownerId` — the owner filter is the guard, so another account's key is not
+     * counted.
+     */
+    override suspend fun bumpInboundDelivery(
+        id: String,
+        ownerId: String,
+    ): Int {
+        val index = store.value.indexOfFirst { it.patchId == id && it.ownerId == ownerId }
+        if (index < 0) return 0
+        store.value =
+            store.value.toMutableList().also { rows ->
+                rows[index] = rows[index].copy(attempts = rows[index].attempts + 1)
+            }
+        return 1
+    }
+
+    /**
+     * The newest `keep` inbound rows of the owner survive; the older ones go, and
+     * an outbound patch is never touched.
+     */
+    override suspend fun trimInboundForOwner(
+        ownerId: String,
+        keep: Int,
+    ): Int {
+        val doomed =
+            store.value
+                .filter { it.ownerId == ownerId && SyncDeadLetterEntity.isInboundKey(it.patchId) }
+                .sortedByDescending { it.failedAt }
+                .drop(keep)
+        if (doomed.isEmpty()) return 0
+        store.value = store.value.filterNot { it in doomed }
+        return doomed.size
+    }
+
+    /** The outbound-only delete refuses an inbound key. */
+    override suspend fun deleteOutbound(id: String): Int {
+        if (SyncDeadLetterEntity.isInboundKey(id)) return 0
+        val present = store.value.any { it.patchId == id }
+        store.value = store.value.filterNot { it.patchId == id }
+        return if (present) 1 else 0
+    }
+
+    /** The owner's outbound patches — the ones that could be put back. */
+    override suspend fun countOutboundForOwner(ownerId: String): Int =
+        store.value.count {
+            it.ownerId == ownerId && !SyncDeadLetterEntity.isInboundKey(it.patchId)
+        }
+
+    /** The owner's inbound unreadable events — the ones that cannot be retried. */
+    override suspend fun countInboundForOwner(ownerId: String): Int =
+        store.value.count {
+            it.ownerId == ownerId && SyncDeadLetterEntity.isInboundKey(it.patchId)
+        }
 
     /**
      * `DELETE FROM sync_dead_letter` — the wholesale drain, for a reset with no owner

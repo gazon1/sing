@@ -272,19 +272,35 @@ open class PatchRetryPolicy(
     private val maxDelayMs: Long = 60 * 60 * 1000L,
     val maxAttempts: Int = 10,
 ) {
+    init {
+        // The policy is public and open, so its constructor values are an input
+        // somebody can get wrong. An invalid configuration is rejected here rather
+        // than producing a schedule nobody can reason about: a zero base delay is a
+        // hot loop, a cap below the base delay is a schedule that never grows, and
+        // a zero attempt budget shelves the first failure without ever trying.
+        require(baseDelayMs > 0) { "baseDelayMs must be positive, was $baseDelayMs" }
+        require(maxDelayMs > 0) { "maxDelayMs must be positive, was $maxDelayMs" }
+        require(maxDelayMs >= baseDelayMs) {
+            "maxDelayMs ($maxDelayMs) must be at least baseDelayMs ($baseDelayMs)"
+        }
+        require(maxAttempts > 0) { "maxAttempts must be positive, was $maxAttempts" }
+    }
+
     /** Delay before attempt number [attempts] (1-based: the first failure is 1). */
     open fun delayFor(attempts: Int): Long {
         require(attempts >= 1) { "attempts must be at least 1, was $attempts" }
-        val shift = (attempts - 1).coerceAtMost(MAX_SHIFT)
-        val delay = baseDelayMs shl shift
-        return if (delay < 0 || delay > maxDelayMs) maxDelayMs else delay
+        // Doubling with the cap checked *before* the multiply, not after: the old
+        // shift-based arithmetic overflowed into a negative delay, and a negative
+        // delay is shorter than the base — the opposite of what a cap is for.
+        var delay = baseDelayMs
+        var step = 1
+        while (step < attempts && delay < maxDelayMs) {
+            delay = if (delay > maxDelayMs / 2) maxDelayMs else delay * 2
+            step++
+        }
+        return delay
     }
 
     /** Whether a patch that has failed [attempts] times has run out of retries. */
     open fun isExhausted(attempts: Int): Boolean = attempts >= maxAttempts
-
-    private companion object {
-        /** 2^30 ms is about 12 days; beyond that the shift is pointless. */
-        const val MAX_SHIFT = 30
-    }
 }

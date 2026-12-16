@@ -101,6 +101,9 @@ class OwnerScopedEraser(private val database: AppDatabase, private val log: (Str
         // patches whose rows no longer exist, and the server would be told about a
         // document the device has forgotten.
         val outbox = database.syncOutboxDao().deleteForOwner(resolved.ownerId)
+        // The shelf's two kinds are counted apart before it is emptied: the erase
+        // takes both of them, and the report says which was which.
+        val deadLetterInbound = database.syncDeadLetterDao().countInboundForOwner(resolved.ownerId)
         val deadLetter = database.syncDeadLetterDao().deleteForOwner(resolved.ownerId)
         val shadow = database.syncShadowDao().deleteForOwner(resolved.ownerId)
 
@@ -123,6 +126,7 @@ class OwnerScopedEraser(private val database: AppDatabase, private val log: (Str
                 chatMessages = chatMessages,
                 outbox = outbox,
                 deadLetter = deadLetter,
+                deadLetterInbound = deadLetterInbound,
                 shadows = shadow,
             )
         log(
@@ -175,7 +179,9 @@ class OwnerScopedEraser(private val database: AppDatabase, private val log: (Str
         val tasks = preview.countTasks(scopes)
 
         val outbox = database.syncOutboxDao().countForOwner(resolved.ownerId)
-        val deadLetter = database.syncDeadLetterDao().countForOwner(resolved.ownerId)
+        val shelf = database.syncDeadLetterDao()
+        val deadLetter = shelf.countForOwner(resolved.ownerId)
+        val deadLetterInbound = shelf.countInboundForOwner(resolved.ownerId)
         val shadow = database.syncShadowDao().countForOwner(resolved.ownerId)
 
         return EraseCounts(
@@ -196,6 +202,7 @@ class OwnerScopedEraser(private val database: AppDatabase, private val log: (Str
             chatMessages = chatMessages,
             outbox = outbox,
             deadLetter = deadLetter,
+            deadLetterInbound = deadLetterInbound,
             shadows = shadow,
         )
     }
@@ -228,6 +235,14 @@ data class EraseCounts(
     override val deadLetter: Int = 0,
     override val shadows: Int = 0,
     // ── Erase-specific ─────────────────────────────────────────────────────
+    // The shelved rows that are *remote changes this device could not read*: the
+    // shelf holds two kinds of row, this device's own patches that the server would
+    // not take and inbound events whose payload arrived and could not be decoded. A
+    // number that says "12 shelved patches" is a lie when three of them are the
+    // second kind — they are not patches, they cannot be retried, and they are
+    // evidence of a change the server holds and this device does not. The erase
+    // removes both kinds; this says which of them there were.
+    val deadLetterInbound: Int = 0,
     val tagRefs: Int = 0,
     val dependencies: Int = 0,
     val checklists: Int = 0,
@@ -235,6 +250,12 @@ data class EraseCounts(
 ) : OwnerOperationCounts {
     /** Every row removed that hangs off a parent by id rather than carrying its own owner. */
     val childRows: Int get() = tagRefs + dependencies + checklists + inheritedTagGroups
+
+    /**
+     * The shelved rows that are this device's own patches — the ones that could be
+     * put back on the outbox.
+     */
+    val deadLetterOutbound: Int get() = deadLetter - deadLetterInbound
 
     /** Whether anything at all was removed. */
     override val isEmpty: Boolean

@@ -110,6 +110,11 @@ Prose — no gate checks this section.
 (`Dispatchers.Default`), `initLogging()`, `platformModule()`, `aiToolsModule()`
 (32 Koog tools), `createKoogPromptExecutor()`, `onSecondaryClick()`.
 
+`createHttpClient()` takes an `HttpRetryPolicy`: `None` for every client but
+the calendar one, `SafeRead` for the Google Calendar reads - a bounded retry
+that replays a `GET` and nothing else (ADR
+`2026-12-16-the-retry-ownership-is-per-boundary.md`).
+
 `isDesktop` was removed — determine the platform through a concrete actual, not a
 flag.
 

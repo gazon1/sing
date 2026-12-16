@@ -47,6 +47,9 @@ import kotlin.test.fail
  *
  * | member | pinned by |
  * | --- | --- |
+ * | queue `watchPending` flow delivery | `the queue reports a patch queued after the flow was taken` |
+ * | queue `getPending` | `the queue's pending read is the account's and the profile's` |
+ * | queue `deleteForOwner` / `countForOwner` | `the queue's owner erase takes only that owner's rows` |
  * | shelf `deleteForOwner` | `the shelf's owner erase takes only that owner's rows` |
  * | shelf `countForOwner` | `the shelf's count is the owner's own` |
  * | shelf `delete` | `the shelf's patch-id delete takes that patch and nothing else` |
@@ -91,11 +94,93 @@ import kotlin.test.fail
 @Tag("slow")
 @Tag("slow:data")
 abstract class SyncDaoGuardContractTest {
+    /** The queue under test. */
+    protected abstract val outboxDao: SyncOutboxDao
+
     /** The shelf under test. */
     protected abstract val deadLetterDao: SyncDeadLetterDao
 
     /** The shadow under test. */
     protected abstract val shadowDao: SyncShadowDao
+
+    /**
+     * A patch queued after the flow was taken still arrives.
+     *
+     * The queue's flow is taken *before* the row exists — that is the whole point of
+     * a flow rather than a read. A fake that captured a snapshot when `watchPending()`
+     * was called hands back an empty queue forever, and every test that then asserts
+     * "the patch is on the queue" passes against a queue that cannot report anything.
+     * #2138.
+     */
+    @Test
+    fun `the queue reports a patch queued after the flow was taken`() =
+        runTest {
+            val queue = outboxDao.watchPending()
+
+            assertTrue(queue.first().isEmpty(), "the queue starts empty")
+
+            val queued = CompletableDeferred<Int>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                queue.collect { rows -> if (rows.isNotEmpty()) queued.complete(rows.size) }
+            }
+
+            outboxDao.insert(outboxRow("patch-a", OWNER_A, PROFILE_ONE))
+
+            assertEquals(
+                1,
+                awaitEmission(queued, "the queued patch"),
+                "a flow taken before the patch was queued must report it without being re-collected",
+            )
+            assertEquals(1, queue.first().size, "and re-collecting reports it as well")
+        }
+
+    /**
+     * The sending read is the account's and the profile's.
+     *
+     * `getPending` is what a push is built from, and the push is authenticated as
+     * one account under one profile. A row belonging to another account — or to
+     * another profile of the same account — must not be in that list, or it is sent
+     * as this account's work. REQ-UA-019.
+     */
+    @Test
+    fun `the queue's pending read is the account's and the profile's`() =
+        runTest {
+            outboxDao.insert(outboxRow("patch-a", OWNER_A, PROFILE_ONE))
+            outboxDao.insert(outboxRow("patch-b", OWNER_A, PROFILE_TWO))
+            outboxDao.insert(outboxRow("patch-c", OWNER_B, PROFILE_ONE))
+
+            val pending = outboxDao.getPending(now = NOW, ownerId = OWNER_A, profileId = PROFILE_ONE)
+
+            assertEquals(
+                listOf("patch-a"),
+                pending.map { it.patchId },
+                "only the account's own profile's work is sendable",
+            )
+        }
+
+    /**
+     * The owner erase takes the owner's rows and reports how many it took.
+     *
+     * The count is what the erase preview shows, so a DAO that returned a wrong
+     * number would have the account told what it is about to lose. And the erase is
+     * owner-scoped: another account's queued work survives it, because the queue
+     * holds several accounts' work at once (REQ-UA-006 keeps work across a sign-out).
+     */
+    @Test
+    fun `the queue's owner erase takes only that owner's rows`() =
+        runTest {
+            outboxDao.insert(outboxRow("patch-a", OWNER_A, PROFILE_ONE))
+            outboxDao.insert(outboxRow("patch-b", OWNER_A, PROFILE_TWO))
+            outboxDao.insert(outboxRow("patch-c", OWNER_B, PROFILE_ONE))
+
+            assertEquals(2, outboxDao.countForOwner(OWNER_A), "the count is the owner's own")
+            assertEquals(1, outboxDao.countForOwner(OWNER_B))
+
+            assertEquals(2, outboxDao.deleteForOwner(OWNER_A), "the erase reports how many rows it took")
+
+            assertEquals(0, outboxDao.countForOwner(OWNER_A))
+            assertEquals(1, outboxDao.countForOwner(OWNER_B), "another account's queued work survives")
+        }
 
     @Test
     fun `the shelf's owner erase takes only that owner's rows`() =
@@ -488,6 +573,21 @@ abstract class SyncDaoGuardContractTest {
         attempts = 10,
     )
 
+    /** A queued patch, as the queue holds it. */
+    private fun outboxRow(
+        patchId: String,
+        ownerId: String,
+        profileId: String,
+    ) = SyncOutboxEntity(
+        patchId = patchId,
+        ownerId = ownerId,
+        profileId = profileId,
+        entityId = "entity-$patchId",
+        entityType = TASK,
+        payload = """{"title":"patch"}""",
+        createdAt = 1L,
+    )
+
     /** A shadow row, as the shadow holds it. */
     private fun shadowRow(
         ownerId: String,
@@ -515,6 +615,9 @@ abstract class SyncDaoGuardContractTest {
         const val PROFILE_TWO = "profile-2"
         const val TASK = "task"
 
+        /** A moment late enough that no patch is held back by its backoff. */
+        private const val NOW = 1_000L
+
         /** How long an open flow is given to report a change. Generous: it is a wait, not a deadline. */
         private const val FLOW_TIMEOUT_MS = 10_000L
     }
@@ -539,6 +642,8 @@ class RoomSyncDaoGuardContractTest : SyncDaoGuardContractTest() {
 
     private val db: AppDatabase by lazy { fixture.database("sync-guards") }
 
+    override val outboxDao: SyncOutboxDao get() = db.syncOutboxDao()
+
     override val deadLetterDao: SyncDeadLetterDao get() = db.syncDeadLetterDao()
 
     override val shadowDao: SyncShadowDao get() = db.syncShadowDao()
@@ -555,6 +660,8 @@ class RoomSyncDaoGuardContractTest : SyncDaoGuardContractTest() {
 class SharedFakeSyncDaoGuardContractTest : SyncDaoGuardContractTest() {
     private val database = FakeAppDatabase()
 
+    override val outboxDao: SyncOutboxDao get() = database.syncOutboxDao()
+
     override val deadLetterDao: SyncDeadLetterDao get() = database.syncDeadLetterDao()
 
     override val shadowDao: SyncShadowDao get() = database.syncShadowDao()
@@ -569,8 +676,11 @@ class SharedFakeSyncDaoGuardContractTest : SyncDaoGuardContractTest() {
  */
 @Tag("fast")
 class JvmFakeSyncDaoGuardContractTest : SyncDaoGuardContractTest() {
+    private val outbox = FakeSyncOutboxDao()
     private val deadLetter = FakeSyncDeadLetterDao()
     private val shadow = FakeSyncShadowDao()
+
+    override val outboxDao: SyncOutboxDao get() = outbox
 
     override val deadLetterDao: SyncDeadLetterDao get() = deadLetter
 

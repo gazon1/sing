@@ -56,7 +56,7 @@ import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
  * The tests now read this. A migration that forgot to bump the annotation still
  * fails them, which is the behaviour worth keeping.
  */
-const val SCHEMA_VERSION = 59
+const val SCHEMA_VERSION = 60
 
 /**
  * The oldest schema version this build can upgrade a database from.
@@ -189,6 +189,12 @@ const val OLDEST_SUPPORTED_SCHEMA_VERSION = 5
         // outside the database, so that a process that dies between the commit and
         // the work can find it again.
         AutoMigration(from = 58, to = 59, spec = Migration58To59::class),
+        // 59 -> 60 adds sync_dead_letter.profile_id: a shelved patch names the
+        // profile it was queued under, so putting it back on the outbox is a fact
+        // rather than a choice. Room derives the column from the entity; the
+        // legacy rows are carried forward unassigned rather than guessed at.
+        // See Migration59To60.
+        AutoMigration(from = 59, to = 60, spec = Migration59To60::class),
     ],
     exportSchema = true,
 )

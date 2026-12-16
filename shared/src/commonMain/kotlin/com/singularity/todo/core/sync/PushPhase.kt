@@ -193,6 +193,7 @@ internal class PushPhase(
      * patches in this plan — it is captured at plan-building time and used throughout
      * response processing rather than re-reading the current scope.
      */
+    @Suppress("TooGenericExceptionCaught") // a push may fail in many ways; the fatal ones must escape
     private suspend fun pushWithPlan(
         ready: PushPlan.Ready,
         session: Session,
@@ -206,7 +207,13 @@ internal class PushPhase(
             PhaseResult.Ok(counts.toSummary())
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Throwable) {
+        } catch (e: Exception) {
+            // Only recoverable failures are converted. A fatal `Error` — an
+            // `OutOfMemoryError`, a `StackOverflowError` — is not a transport
+            // failure and must not become an ordinary failed push: it would be
+            // reported, retried and shelved like a patch the server refused.
+            // Such an error escapes this boundary and takes the process down,
+            // which is the correct outcome for a fatal runtime failure.
             val error = e.toAppError()
             phases.pushFailed(error, pending.size)
             PhaseResult.Failed(error)
@@ -462,6 +469,13 @@ internal class PushPhase(
                     // stays that patch's. A profile that moved in between must not
                     // file it under the wrong account.
                     ownerId = entity.ownerId,
+                    // Carried from the row being shelved, for the same reason the
+                    // owner is: the patch is set aside because of what happened to
+                    // it, so it stays that patch's. A profile switch between the
+                    // failure and the shelving must not file it under the wrong
+                    // profile — and a shelved patch that cannot say its profile
+                    // cannot be put back on the outbox without choosing one. #2138.
+                    profileId = entity.profileId,
                     entityId = entity.entityId,
                     entityType = entity.entityType,
                     payload = entity.payload,

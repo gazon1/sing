@@ -177,14 +177,24 @@ sealed interface ApplyOutcome {
     data object Applied : ApplyOutcome
 
     /**
-     * This event cannot be applied and never will be — a payload that is absent or is
-     * not a document. Retrying re-delivers the same bytes, so the cursor advances past
-     * it and the event is counted as dropped.
+     * Whether the event was *there* and could not be read.
      *
-     * Advancing is the whole point. A permanently unusable event that blocked the cursor
-     * would stop the account syncing anything else, forever, over one bad row.
+     * A payload that is present but is not a document, or that does not decode
+     * into one, is corrupt: the bytes arrived and this device cannot make sense
+     * of them. A payload that is absent, or an event written by a newer client,
+     * is not corrupt — there is nothing broken to record.
+     *
+     * The difference decides whether the event is shelved as a record of a remote
+     * change this device dropped, or merely counted as dropped. #2493.
+     *
+     * An event that cannot be applied and never will be — a payload that is absent, or
+     * written by a newer client — is not corrupt: there is nothing broken to record.
+     * Retrying re-delivers the same bytes, so the cursor advances past it and the event
+     * is counted as dropped. Advancing is the whole point: a permanently unusable event
+     * that blocked the cursor would stop the account syncing anything else, forever,
+     * over one bad row.
      */
-    data class Skipped(val reason: String) : ApplyOutcome
+    data class Skipped(val reason: String, val corrupt: Boolean = false) : ApplyOutcome
 
     /**
      * This event could not be applied but a later attempt might succeed — a delete
@@ -350,6 +360,7 @@ internal class SyncEngine(
             scope = scope,
             hlcFactory = hlcFactory,
             shadowDao = shadowDao,
+            deadLetterDao = _deadLetterDao,
         ),
 ) : AutoCloseable {
     private class CompositeCloseable(

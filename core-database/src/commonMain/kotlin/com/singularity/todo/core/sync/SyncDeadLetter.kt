@@ -54,17 +54,79 @@ data class SyncDeadLetterEntity(
      * are not different in this respect, and neither is the weaker of the two.
      */
     @ColumnInfo("owner_id", defaultValue = "''") val ownerId: String,
+    /**
+     * The profile the work was queued under.
+     *
+     * The outbox row names the profile it belongs to and the shadow's key is
+     * `(owner, profile)`, so a shelved patch was the one row of the three sync tables
+     * that could not say where it came from — and putting it back on the outbox had to
+     * *choose* a profile rather than know one. #2138.
+     *
+     * The profile is part of what a row says, not a new filter on the queries: an
+     * account's shelved work is still the account's, whatever profile it was queued
+     * under, so `deleteForOwner` and `countForOwner` keep their owner-scoped meaning.
+     *
+     * A SQL default of `''` and a Kotlin default of `""`, like the outbox's own
+     * `profile_id`: rows written before the column existed are carried forward
+     * *unassigned* rather than attributed to a guess (see `Migration59To60`), and a
+     * legacy row's profile is simply unknown.
+     */
+    @ColumnInfo("profile_id", defaultValue = "''") val profileId: String = "",
     @ColumnInfo("entity_id") val entityId: String,
     @ColumnInfo("entity_type") val entityType: String,
     val payload: String,
     @ColumnInfo("created_at") val createdAt: Long,
     @ColumnInfo("failed_at") val failedAt: Long,
+    /**
+     * How many times this row has been *seen*.
+     *
+     * For an outbound patch that is the number of failed deliveries it took to exhaust
+     * the retry budget. For an inbound row it is the number of deliveries of the same
+     * unreadable event — the server sends the same bytes every time, so the count is
+     * how often this device was told about a change it cannot read.
+     */
     val attempts: Int,
     @ColumnInfo("last_error") val lastError: String? = null,
-)
+) {
+    companion object {
+        /**
+         * The prefix every inbound row's key carries.
+         *
+         * The shelf holds two kinds of row in one table, told apart by the key:
+         *
+         * - an **outbound patch** this device could not deliver (key = the patch id,
+         *   which is a uuid, and can be put back on the outbox);
+         * - an **inbound event** this device could not read (key = `pull:…`, and
+         *   cannot be retried — the server sends the same bytes on every delivery).
+         *
+         * The prefix is written into the SQL of the kind-scoped statements below, so the
+         * two copies of it must agree: the DAO tests pin that agreement, by building a
+         * key with this constant and asking the real database what kind it is.
+         */
+        const val INBOUND_PREFIX = "pull:"
+
+        /** Whether [patchId] names an inbound event rather than an outbound patch. */
+        fun isInboundKey(patchId: String): Boolean = patchId.startsWith(INBOUND_PREFIX)
+
+        /**
+         * The key an unreadable inbound event is shelved under.
+         *
+         * Deterministic in the event itself, so the same event delivered twice is the
+         * same row: the second sighting is ignored rather than replacing the first.
+         */
+        fun corruptEventId(
+            ownerId: String,
+            profileId: String,
+            lsn: Long,
+            entityType: String,
+            entityId: String,
+        ): String = "$INBOUND_PREFIX$ownerId:$profileId:$lsn:$entityType:$entityId"
+    }
+}
 
 /**
- * DAO for patches that exhausted their retries.
+ * DAO for patches that exhausted their retries, and for the inbound events this
+ * device could not read.
  *
  * ## The guards, and where they come from
  *
@@ -78,7 +140,8 @@ data class SyncDeadLetterEntity(
  *   `getPending`, the sending path, which filters on `owner_id` *and* `profile_id`.
  *   Nothing here moves a patch: the shelf's job is to hold work, not to deliver it.
  * - **owner-scoped erase and count** — `deleteForOwner`, `countForOwner`. REQ-UA-017's
- *   erase, and the preview that precedes it.
+ *   erase, and the preview that precedes it. Both kinds of row are the account's, so
+ *   the erase takes both.
  * - **patch-id-keyed** — `delete`. A patch id is a UUID, so it names one row; the
  *   outbox's `delete` is keyed the same way.
  * - **global** — `clearAll`, the wholesale drain. No production path calls it: a
@@ -92,20 +155,27 @@ data class SyncDeadLetterEntity(
  *
  * Every row states its owner at construction (see `SyncDeadLetterEntity.ownerId`), and
  * the one empty-string owner the schema can produce — the SQL default that
- * `Migration37To38` needs to make its `ALTER` legal — is never the owner of a live row:
+ * `Migration37To38` needs for its `ALTER` — is never the owner of a live row:
  * that migration deletes the table's contents in the same migration, before the default
  * can address anything. So `deleteForOwner` and `countForOwner` scope every row that
  * exists, and a switch cannot leave a row behind that neither would see. `sync_outbox`
  * is identical on both counts, which is what makes this the same guard set rather than
  * a simulation of it.
  *
- * ## What the shelf does not carry
+ * ## The two kinds of row
  *
- * No profile. The outbox row names the profile it belongs to and the shadow's key is
- * `(owner, profile)`, so a shelved patch is the one row of the three that cannot say
- * which profile it was queued under — and putting it back on the outbox therefore
- * cannot be done profile-correctly. That is a gap in the shelf's shape, not in its
- * guards, and it is a schema change rather than a query.
+ * The shelf holds an outbound patch (this device could not deliver it) and an inbound
+ * event (this device could not read it) in one table, told apart by the key. The
+ * difference is not cosmetic — the two kinds cannot be treated alike:
+ *
+ * - an outbound patch **can** be put back on the outbox, so `deleteOutbound` deletes it
+ *   and refuses an inbound key: a restore must not put somebody else's change on the
+ *   outbox, where it would be sent as this device's own work;
+ * - an inbound event **cannot** be retried — the server sends the same bytes on every
+ *   delivery — so it is written once, with the ignored insert, and every later
+ *   delivery of the same event only bumps its delivery count;
+ * - the inbound rows are capped per account ([trimInboundForOwner]), because the pull
+ *   path writes one per unreadable event and nothing ever removes them.
  */
 @Dao
 interface SyncDeadLetterDao {
@@ -130,6 +200,62 @@ interface SyncDeadLetterDao {
     suspend fun insert(entity: SyncDeadLetterEntity)
 
     /**
+     * Writes an inbound row, and ignores the write when that row is already there.
+     *
+     * The inbound rows are keyed by the event they came from, so the same event
+     * delivered twice is the same row. The second sighting must not replace the first:
+     * the row says when this device first saw the change, and how many deliveries there
+     * have been since. Replacing it would move its timestamps and reset its count.
+     *
+     * @return the new row's id, or `-1` when the row was already there — which is the
+     *   signal to count the delivery instead of writing the row.
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertInbound(entity: SyncDeadLetterEntity): Long
+
+    /**
+     * Counts one more delivery of an inbound row.
+     *
+     * Owner-scoped: a key that belongs to another account is not this account's row to
+     * count, and the bump must not reach it.
+     *
+     * @return how many rows were updated — zero when this owner has no such row.
+     */
+    @Query(
+        "UPDATE sync_dead_letter SET attempts = attempts + 1 " +
+            "WHERE patch_id = :id AND owner_id = :ownerId",
+    )
+    suspend fun bumpInboundDelivery(
+        id: String,
+        ownerId: String,
+    ): Int
+
+    /**
+     * Drops an account's oldest inbound rows, keeping the newest [keep] of them.
+     *
+     * The pull path writes a row per unreadable event, and nothing ever removes one,
+     * so the shelf would grow for as long as the account kept pulling. The cap is per
+     * account, because one account's unreadable events are not another's business.
+     *
+     * Only the inbound rows are touched: an outbound patch is the user's own work and
+     * is never trimmed away by a policy about rows this device could not read.
+     *
+     * @return how many rows were dropped.
+     */
+    @Query(
+        "DELETE FROM sync_dead_letter " +
+            "WHERE owner_id = :ownerId AND patch_id LIKE 'pull:%' " +
+            "AND patch_id NOT IN (" +
+            "SELECT patch_id FROM sync_dead_letter " +
+            "WHERE owner_id = :ownerId AND patch_id LIKE 'pull:%' " +
+            "ORDER BY failed_at DESC LIMIT :keep)",
+    )
+    suspend fun trimInboundForOwner(
+        ownerId: String,
+        keep: Int,
+    ): Int
+
+    /**
      * Removes a dead-lettered patch so it can be put back on the outbox.
      *
      * @return how many rows were removed, so a caller can tell "restored" from
@@ -138,6 +264,19 @@ interface SyncDeadLetterDao {
      */
     @Query("DELETE FROM sync_dead_letter WHERE patch_id = :id")
     suspend fun delete(id: String): Int
+
+    /**
+     * Removes an outbound patch — and refuses an inbound key.
+     *
+     * The put-back path is the reason: an inbound row is a remote change this device
+     * could not read, and putting it on the outbox would send somebody else's change
+     * as this device's own work. The delete therefore reports nothing deleted rather
+     * than doing it.
+     *
+     * @return how many rows were removed — zero for an inbound key.
+     */
+    @Query("DELETE FROM sync_dead_letter WHERE patch_id = :id AND patch_id NOT LIKE 'pull:%'")
+    suspend fun deleteOutbound(id: String): Int
 
     /**
      * Drops every account's shelved patches.
@@ -160,6 +299,10 @@ interface SyncDeadLetterDao {
      * REQ-UA-017's erase. Without the owner filter this would take the incoming
      * account's shelved work with it — the shelf can hold rows from several accounts,
      * since REQ-UA-006 keeps work across a sign-out.
+     *
+     * Both kinds of row go: an outbound patch and an inbound unreadable event are
+     * both that account's work, and an erase that left one behind would leave a row
+     * that nothing can ever remove.
      */
     @Query("DELETE FROM sync_dead_letter WHERE owner_id = :ownerId")
     suspend fun deleteForOwner(ownerId: String): Int
@@ -167,4 +310,21 @@ interface SyncDeadLetterDao {
     /** Count rows owned by [ownerId], without deleting. For preview before erase. */
     @Query("SELECT COUNT(*) FROM sync_dead_letter WHERE owner_id = :ownerId")
     suspend fun countForOwner(ownerId: String): Int
+
+    /**
+     * Count the owner's **outbound** patches — the ones that could be put back on the
+     * outbox.
+     *
+     * The erase's summary has to say what it will remove, and "12 shelved patches"
+     * is a lie when three of them are remote changes this device could not read.
+     */
+    @Query("SELECT COUNT(*) FROM sync_dead_letter WHERE owner_id = :ownerId AND patch_id NOT LIKE 'pull:%'")
+    suspend fun countOutboundForOwner(ownerId: String): Int
+
+    /**
+     * Count the owner's **inbound** unreadable events — the ones that cannot be
+     * retried and are not this device's own work.
+     */
+    @Query("SELECT COUNT(*) FROM sync_dead_letter WHERE owner_id = :ownerId AND patch_id LIKE 'pull:%'")
+    suspend fun countInboundForOwner(ownerId: String): Int
 }

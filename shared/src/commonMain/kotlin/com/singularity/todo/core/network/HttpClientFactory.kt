@@ -37,8 +37,17 @@ import io.ktor.client.plugins.HttpTimeout
  *
  * Callers that want something else — a bulk import that legitimately takes minutes — build
  * their own client and say why. They do not widen this one for everybody.
+ *
+ * ## Why the retry policy is a parameter
+ *
+ * The retry plugin is installed on a client, so a policy that reached every
+ * request of a shared client would also reach the OAuth form submissions and
+ * the calendar writes that travel over it. The policy is therefore chosen
+ * here, and the only one that exists besides "no retry" is
+ * [HttpRetryPolicy.SafeRead], whose predicates replay a `GET` and
+ * nothing else.
  */
-expect fun createHttpClient(): HttpClient
+expect fun createHttpClient(retry: HttpRetryPolicy = HttpRetryPolicy.None): HttpClient
 
 /** Timeouts shared by every client this project builds. */
 internal object NetworkTimeouts {
