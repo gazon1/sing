@@ -21,24 +21,39 @@ the part a reader trusts.
 3. **Every table a policy names is created in the file.** RLS is the part of a snapshot that
    looks authoritative and is the part that decides whether one account can read another's
    tasks; a policy pointing at a table the file does not define is a policy nobody reviewed.
-4. **Every grant or revoke on a function names a signature the migrations create.** Postgres
-   resolves a grant by signature, so a grant that names a signature nobody creates fails at
-   replay — and under `ON_ERROR_STOP` it aborts the rest of the file, which is how the
-   `sync_field_allowlist` seed once went missing from a from-scratch deploy (2026-12-16).
+4. **Every grant or revoke on a function names a signature that exists when the statement
+   runs.** Postgres resolves a grant by signature, so a grant that names a signature nobody
+   creates yet fails at replay — and under `ON_ERROR_STOP` it aborts the rest of the file,
+   which is how the `sync_field_allowlist` seed once went missing from a from-scratch deploy
+   (2026-12-16).
+
+## The migrations are a sequence, and the gate reads them in order
+
+The migrations are applied one after another, and a statement only sees what the statements
+before it created. So the gate resolves a grant against the state of the database *at the
+moment the statement runs*: the functions the earlier migrations created, plus the ones this
+file created above the grant — and nothing else. A grant on a function a later migration
+creates is a statement that fails on a fresh deploy, and a reader that resolves it against
+the whole history says the file is fine.
+
+That is why the gate models the statements in order: a creation adds a signature, a
+`drop function` removes one, and a grant is resolved against the state as it stands.
 
 ## How it reads SQL
 
 The function rules read the PostgreSQL grammar, not a hand-written lexer: `pglast` parses
-the file into statements, and the rules read the definition and the grant out of the parsed
-tree. That is the substrate ADR `2026-12-12-python-infra-uses-standard-parsers-and-uv.md`
+the file into statements, and the rules read the definition, the drop and the grant out of
+the parsed tree. That is the substrate ADR `2026-12-12-python-infra-uses-standard-parsers-and-uv.md`
 chose for this repository — a string, a comment or a dollar-quoted function body is not a
 SQL command, and the grammar is what knows the difference. A reader that mistakes the text
-inside a function body for a declaration reports a file that is fine, or passes a file that
-is not.
+inside a function body for a declaration reports a file that is fine, or passes a file that is
+not.
 
 The table, policy and index rules still read the text. A migration may create a table inside
 a PL/pgSQL block (`2026-12-14-profile_lifecycle_sync.sql` does), and the grammar does not
-expose what such a block creates at run time.
+expose what such a block creates at run time. A function created or dropped inside such a block
+is a gap in the model, and the gate says so rather than resolving grants against a state it
+cannot know.
 
 ## What it deliberately does not check
 
@@ -109,6 +124,12 @@ CREATE_TABLE = re.compile(r"^\s*create\s+table\s+(?:if\s+not\s+exists\s+)?(\w+)"
 CREATE_INDEX = re.compile(r"^\s*create\s+(?:unique\s+)?index\s+(?:if\s+not\s+exists\s+)?(\w+)", re.M | re.I)
 
 CREATE_POLICY_ON = re.compile(r"^\s*create\s+policy\s+\w+\s+on\s+(\w+)", re.M | re.I)
+
+#: A function created or dropped inside a PL/pgSQL block. The grammar exposes the
+#: block as a string, so the gate cannot see what it does to the set of functions —
+#: and a gate that resolves grants against a state it cannot know is a gate that
+#: reports success where it has no evidence.
+FUNCTION_IN_BLOCK = re.compile(r"\b(create\s+(or\s+replace\s+)?function|drop\s+function)\b", re.I)
 
 #: PostgreSQL type names that name the same type as another spelling. Postgres
 #: identifies a function by its *input* argument types, and those types have
@@ -232,10 +253,36 @@ class Grant:
         return f"{self.schema}.{self.name}({arguments})"
 
 
-def normalize_type(type_text: str) -> str:
-    """One canonical spelling of a type, so `int8` and `bigint` are the same type."""
-    lowered = " ".join(type_text.lower().split())
-    return BUILTIN_TYPES.get(lowered, lowered)
+@dataclass(frozen=True)
+class CreateFunction:
+    """A function definition, in the order the migration states it."""
+
+    signature: Signature
+    replace: bool
+
+
+@dataclass(frozen=True)
+class DropFunction:
+    """A dropped function. `types` is `None` when every overload is dropped."""
+
+    schema: str
+    name: str
+    types: tuple[str, ...] | None
+    if_exists: bool
+
+
+@dataclass(frozen=True)
+class GrantFunction:
+    """A grant or a revoke that names a function."""
+
+    grant: Grant
+
+
+@dataclass(frozen=True)
+class Unreadable:
+    """A statement whose effect on the set of functions the gate cannot know."""
+
+    description: str
 
 
 def _canonical_type(type_name) -> str:
@@ -277,68 +324,158 @@ def _statements(text: str):
     return pg_parse_sql(text)
 
 
-def function_signatures(text: str) -> list[Signature]:
-    """Every function the file creates, with the signature it creates it under."""
-    signatures: list[Signature] = []
+def _signature_of(statement) -> Signature:
+    """The identity of a function definition."""
+    schema, name = _qualified_name(statement.funcname)
+    types: list[str] = []
+    for parameter in statement.parameters or []:
+        # An OUT argument and a TABLE column are outputs: Postgres identifies
+        # the function by its input arguments alone.
+        if _mode_value(parameter.mode) in {"o", "t"}:
+            continue
+        types.append(_canonical_type(parameter.argType))
+    return Signature(schema, name, tuple(types))
+
+
+def _types_of(target) -> tuple[str, ...] | None:
+    """The argument types a statement names, or `None` when it names no signature."""
+    if getattr(target, "args_unspecified", False):
+        return None
+    arguments = getattr(target, "objfuncargs", None) or []
+    return tuple(_canonical_type(argument.argType) for argument in arguments)
+
+
+def operations(text: str) -> list:
+    """The statements of one migration file, in the order the server reads them.
+
+    Only the statements that change the set of functions are returned: a creation, a
+    drop, a grant or a revoke. A statement whose effect the gate cannot know — a
+    function created inside a PL/pgSQL block, a renamed function — comes back as
+    `Unreadable`, so the gate reports it instead of resolving grants against a
+    state it does not have.
+    """
+    found: list = []
     for raw in _statements(text):
         statement = raw.stmt
-        if not isinstance(statement, pg_ast.CreateFunctionStmt):
-            continue
-        schema, name = _qualified_name(statement.funcname)
-        types: list[str] = []
-        for parameter in statement.parameters or []:
-            # An OUT argument and a TABLE column are outputs: Postgres identifies
-            # the function by its input arguments alone.
-            if _mode_value(parameter.mode) in {"o", "t"}:
+        if isinstance(statement, pg_ast.CreateFunctionStmt):
+            found.append(CreateFunction(_signature_of(statement), bool(statement.replace)))
+        elif isinstance(statement, pg_ast.DropStmt):
+            if statement.removeType != PgObjectType.OBJECT_FUNCTION:
                 continue
-            types.append(_canonical_type(parameter.argType))
-        signatures.append(Signature(schema, name, tuple(types)))
-    return signatures
+            for target in statement.objects:
+                schema, name = _qualified_name(target.objname)
+                found.append(
+                    DropFunction(schema, name, _types_of(target), bool(statement.missing_ok))
+                )
+        elif isinstance(statement, pg_ast.GrantStmt):
+            if statement.objtype != PgObjectType.OBJECT_FUNCTION:
+                continue
+            for target in statement.objects:
+                objname = getattr(target, "objname", None)
+                if objname is None:
+                    # `grant execute on all functions in schema public` names no
+                    # signature: Postgres resolves it when the statement runs.
+                    continue
+                schema, name = _qualified_name(objname)
+                found.append(GrantFunction(Grant(schema, name, _types_of(target))))
+        elif isinstance(statement, pg_ast.RenameStmt):
+            if statement.renameType == PgObjectType.OBJECT_FUNCTION:
+                found.append(
+                    Unreadable(
+                        "a function is renamed. The gate follows the functions the "
+                        "migrations create, and a rename moves one out of that set."
+                    )
+                )
+        elif isinstance(statement, pg_ast.DoStmt):
+            body = " ".join(str(argument.arg or "") for argument in statement.args or [])
+            if FUNCTION_IN_BLOCK.search(body):
+                found.append(
+                    Unreadable(
+                        "a function is created or dropped inside a PL/pgSQL block. The "
+                        "gate cannot see what such a block does to the set of functions, "
+                        "so it cannot resolve the grants that follow it."
+                    )
+                )
+    return found
+
+
+def function_signatures(text: str) -> list[Signature]:
+    """Every function the file creates, with the signature it creates it under."""
+    return [
+        operation.signature
+        for operation in operations(text)
+        if isinstance(operation, CreateFunction)
+    ]
 
 
 def function_grants(text: str) -> list[Grant]:
     """Every grant or revoke on a function, with the signature it names."""
-    grants: list[Grant] = []
-    for raw in _statements(text):
-        statement = raw.stmt
-        if not isinstance(statement, pg_ast.GrantStmt):
-            continue
-        if statement.objtype != PgObjectType.OBJECT_FUNCTION:
-            continue
-        for target in statement.objects:
-            objname = getattr(target, "objname", None)
-            if objname is None:
-                # `grant execute on all functions in schema public` names no
-                # signature: Postgres resolves it when the statement runs.
-                continue
-            schema, name = _qualified_name(objname)
-            if getattr(target, "args_unspecified", False):
-                types: tuple[str, ...] | None = None
-            else:
-                arguments = getattr(target, "objfuncargs", None) or []
-                types = tuple(_canonical_type(argument.argType) for argument in arguments)
-            grants.append(Grant(schema, name, types))
-    return grants
+    return [
+        operation.grant
+        for operation in operations(text)
+        if isinstance(operation, GrantFunction)
+    ]
 
 
-def check(
-    text: str,
-    name: str,
-    corpus: set[Signature] | frozenset[Signature] | None = None,
-) -> list[str]:
-    errors: list[str] = []
-
-    try:
-        signatures = function_signatures(text)
-        grants = function_grants(text)
-    except PgParseError as error:
+def _grant_findings(name: str, grant: Grant, live: set[Signature], later: set[Signature]) -> list[str]:
+    """The findings of one grant, resolved against the state the statement runs in."""
+    if grant.types is None:
+        overloads = sorted(s for s in live if s.schema == grant.schema and s.name == grant.name)
+        if overloads:
+            return []
+        created_later = sorted(
+            s for s in later if s.schema == grant.schema and s.name == grant.name
+        )
+        if created_later:
+            spelled = "; ".join(signature.spell() for signature in created_later)
+            return [
+                f"{name}: the grant on '{grant.spell()}' names a function that does not exist "
+                f"when the statement runs — a later migration creates '{spelled}'. Postgres "
+                f"resolves a grant by signature, so this statement fails at replay and takes "
+                f"the rest of the file with it under ON_ERROR_STOP."
+            ]
         return [
-            f"{name}: the file cannot be read as PostgreSQL ({error}). A gate that cannot "
-            f"parse the file cannot say the file is consistent."
+            f"{name}: the grant on '{grant.spell()}' names a function that does not exist "
+            f"when the statement runs. Postgres resolves a grant by signature, so this "
+            f"statement fails at replay and takes the rest of the file with it under "
+            f"ON_ERROR_STOP."
         ]
 
+    wanted = Signature(grant.schema, grant.name, grant.types)
+    if wanted in live:
+        return []
+    created = sorted(s for s in live if s.schema == grant.schema and s.name == grant.name)
+    if created:
+        spelled = "; ".join(signature.spell() for signature in created)
+        return [
+            f"{name}: the grant on '{grant.spell()}' names a signature the migrations do "
+            f"not create at that point — they create '{spelled}'. The statement fails at "
+            f"replay, and under ON_ERROR_STOP it aborts the rest of the file."
+        ]
+    created_later = sorted(s for s in later if s.schema == grant.schema and s.name == grant.name)
+    if created_later:
+        spelled = "; ".join(signature.spell() for signature in created_later)
+        return [
+            f"{name}: the grant on '{grant.spell()}' names a signature that does not exist "
+            f"when the statement runs — a later migration creates '{spelled}'. The statement "
+            f"fails at replay, and under ON_ERROR_STOP it aborts the rest of the file."
+        ]
+    return [
+        f"{name}: the grant on '{grant.spell()}' names a function that does not exist "
+        f"when the statement runs. Postgres resolves a grant by signature, so this "
+        f"statement fails at replay and takes the rest of the file with it under "
+        f"ON_ERROR_STOP."
+    ]
+
+
+def _file_findings(text: str, name: str, found: list) -> list[str]:
+    """The findings that belong to the file rather than to the order it runs in."""
+    errors: list[str] = []
+    signatures = [
+        operation.signature for operation in found if isinstance(operation, CreateFunction)
+    ]
     functions = {signature.name for signature in signatures}
-    fingerprinted = [f for _, f in FINGERPRINT.findall(text)]
+    fingerprinted = [fn for _, fn in FINGERPRINT.findall(text)]
 
     missing = [fn for fn in sorted(functions) if fn not in fingerprinted]
     for fn in missing:
@@ -384,47 +521,76 @@ def check(
             f"global, so the second creation silently replaces the first."
         )
 
-    # A grant is resolved by signature, so a grant that names a signature nobody creates
-    # is a statement that fails when the file is replayed. It fails quietly in a loop
-    # that ignores errors and loudly under ON_ERROR_STOP, where it takes the rest of the
-    # file with it — the `sync_field_allowlist` seed was lost that way once.
-    #
-    # The corpus is every signature the migrations create, not this file's share of
-    # them: the migrations are a sequence, and a grant may name a function an earlier
-    # file creates. A function of the same name with a different signature in this
-    # file does not hide that.
-    known = set(corpus or ()) | set(signatures)
-    for grant in grants:
-        if grant.types is None:
-            overloads = sorted(s for s in known if s.schema == grant.schema and s.name == grant.name)
-            if overloads:
-                continue
-            errors.append(
-                f"{name}: the grant on '{grant.spell()}' names a function that no migration "
-                f"file creates. Postgres resolves a grant by signature, so this statement "
-                f"fails at replay and takes the rest of the file with it under "
-                f"ON_ERROR_STOP."
-            )
-            continue
-        wanted = Signature(grant.schema, grant.name, grant.types)
-        if wanted in known:
-            continue
-        created = sorted(s for s in known if s.schema == grant.schema and s.name == grant.name)
-        if not created:
-            errors.append(
-                f"{name}: the grant on '{grant.spell()}' names a function that no migration "
-                f"file creates. Postgres resolves a grant by signature, so this statement "
-                f"fails at replay and takes the rest of the file with it under "
-                f"ON_ERROR_STOP."
-            )
-            continue
-        spelled = "; ".join(signature.spell() for signature in created)
-        errors.append(
-            f"{name}: the grant on '{grant.spell()}' names a signature the migrations do "
-            f"not create — they create '{spelled}'. The statement fails at replay, and "
-            f"under ON_ERROR_STOP it aborts the rest of the file."
-        )
+    return errors
 
+
+def _process(
+    name: str,
+    text: str,
+    found: list,
+    state: set[Signature],
+    later: set[Signature],
+) -> tuple[list[str], set[Signature]]:
+    """Run one file's statements against the state the migrations have reached.
+
+    Returns the findings of the file and the state the next file starts from.
+    """
+    errors = _file_findings(text, name, found)
+    live = set(state)
+
+    for operation in found:
+        if isinstance(operation, CreateFunction):
+            if operation.signature in live and not operation.replace:
+                errors.append(
+                    f"{name}: function '{operation.signature.spell()}' is created, but it "
+                    f"already exists — a plain `create function` of an existing function "
+                    f"fails at replay. Use `create or replace`."
+                )
+            live.add(operation.signature)
+        elif isinstance(operation, DropFunction):
+            dropped = [
+                signature
+                for signature in live
+                if signature.schema == operation.schema
+                and signature.name == operation.name
+                and (operation.types is None or signature.types == operation.types)
+            ]
+            if not dropped and not operation.if_exists:
+                errors.append(
+                    f"{name}: the drop of '{operation.schema}.{operation.name}' names a "
+                    f"function that does not exist when the statement runs, and it is not "
+                    f"`if exists`. The statement fails at replay."
+                )
+            for signature in dropped:
+                live.discard(signature)
+        elif isinstance(operation, GrantFunction):
+            errors += _grant_findings(name, operation.grant, live, later)
+        elif isinstance(operation, Unreadable):
+            errors.append(f"{name}: {operation.description}")
+
+    return errors, live
+
+
+def check(
+    text: str,
+    name: str,
+    corpus: set[Signature] | frozenset[Signature] | None = None,
+) -> list[str]:
+    """The findings of one migration file.
+
+    `corpus` is the state the migrations have reached *before* this file: the
+    functions the earlier files created. A grant in this file is resolved against
+    that state and against what this file creates above it — never against a
+    function a later migration creates.
+    """
+    try:
+        found = operations(text)
+    except PgParseError as error:
+        return [
+            f"{name}: the file cannot be read as PostgreSQL ({error}). A gate that cannot "
+            f"parse the file cannot say the file is consistent."
+        ]
+    errors, _ = _process(name, text, found, set(corpus or ()), set())
     return errors
 
 
@@ -447,7 +613,6 @@ def main_for(directories: list[str]) -> int:
         )
         return IO_ERROR
 
-    corpus: set[Signature] = set()
     files: list[tuple[str, str]] = []
     for raw in directories:
         directory = pathlib.Path(raw)
@@ -469,12 +634,13 @@ def main_for(directories: list[str]) -> int:
                 return IO_ERROR
             files.append((path.name, text))
 
-    # The corpus is the whole migration history: a grant in one file may name a
-    # function an earlier file creates. A file that cannot be parsed stops the run —
-    # the corpus it would have contributed is not evidence.
+    # Every file is read and parsed before any of them is judged: a file the parser
+    # cannot read is a file whose grants cannot be checked, and the corpus it would
+    # have contributed is not evidence.
+    parsed: list[tuple[str, str, list]] = []
     for name, text in files:
         try:
-            corpus.update(function_signatures(text))
+            parsed.append((name, text, operations(text)))
         except PgParseError as error:
             click.echo(
                 f"supabase schema integrity: {name}: the file cannot be read as PostgreSQL "
@@ -483,8 +649,25 @@ def main_for(directories: list[str]) -> int:
             )
             return VALIDATION_FAILURE
 
-    for name, text in files:
-        errors += check(text, name, corpus)
+    # The migrations are applied in order, and a statement sees only what the
+    # statements before it created. So the files are read in order, and each grant is
+    # resolved against the state the database is in when that statement runs.
+    created_by_file = [
+        {
+            operation.signature
+            for operation in found
+            if isinstance(operation, CreateFunction)
+        }
+        for _, _, found in parsed
+    ]
+
+    state: set[Signature] = set()
+    for index, (name, text, found) in enumerate(parsed):
+        later: set[Signature] = set()
+        for later_creates in created_by_file[index + 1 :]:
+            later |= later_creates
+        file_errors, state = _process(name, text, found, state, later)
+        errors += file_errors
 
     if errors:
         for error in errors:

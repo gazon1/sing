@@ -10,7 +10,9 @@ says the migration file is fine; it says nothing about whether the rule can see 
 which is the only question that can bite tomorrow.
 """
 
+import contextlib
 import importlib.util
+import io
 import pathlib
 import sys
 import tempfile
@@ -636,6 +638,229 @@ create policy sync_tasks_owner_policy on sync_tasks using (true);
                 encoding="utf-8",
             )
             self.assertEqual(gate.VALIDATION_FAILURE, gate.main_for([d]))
+
+
+class MigrationOrderTest(unittest.TestCase):
+    """The migrations are applied in order, and a statement sees only what came before.
+
+    The order is the whole point: a grant is resolved by signature, and a signature
+    exists only once the statement that creates it has run. A reader that resolves a
+    grant against the whole history passes a file that fails on a fresh deploy — the
+    grant executes before the function exists.
+    """
+
+    CREATE_F = (
+        "create or replace function public.f(p_value text) returns text "
+        "language sql as $$ select p_value $$;"
+    )
+
+    def _write(self, directory: str, *entries: tuple[str, tuple[str, ...], list[str]]) -> None:
+        """Write migration files in the order they are applied.
+
+        Each entry is a filename, the functions the file creates (so the file's
+        fingerprint header agrees with it) and the statements of the file.
+        """
+        for filename, functions, statements in entries:
+            header = "\n".join(
+                f"--   0123456789abcdef0123456789abcdef  {name}(x)" for name in functions
+            )
+            path = pathlib.Path(directory) / filename
+            path.write_text(
+                f"-- Fingerprint\n--\n{header}\n--\n" + "\n".join(statements) + "\n",
+                encoding="utf-8",
+            )
+
+    def test_a_grant_on_a_function_an_earlier_migration_creates_is_accepted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self._write(
+                directory,
+                ("001-create.sql", ("f",), [self.CREATE_F]),
+                ("002-grant.sql", (), ["grant execute on function public.f(text) to authenticated;"]),
+            )
+            self.assertEqual(gate.CLEAN, gate.main_for([directory]))
+
+    def test_a_grant_on_a_function_a_later_migration_creates_is_reported(self):
+        # The order the other way round: the grant runs before the function exists, so
+        # the statement fails on a fresh deploy. A reader that resolves grants against
+        # the whole history calls this file fine.
+        with tempfile.TemporaryDirectory() as directory:
+            self._write(
+                directory,
+                ("001-grant.sql", (), ["grant execute on function public.f(text) to authenticated;"]),
+                ("002-create.sql", ("f",), [self.CREATE_F]),
+            )
+            self.assertEqual(gate.VALIDATION_FAILURE, gate.main_for([directory]))
+
+    def test_a_grant_on_a_function_a_later_migration_creates_says_so(self):
+        # The finding has to point at the migration that creates it, or the reader has
+        # to go looking for it.
+        with tempfile.TemporaryDirectory() as directory:
+            self._write(
+                directory,
+                ("001-grant.sql", (), ["grant execute on function public.f(text) to authenticated;"]),
+                ("002-create.sql", ("f",), [self.CREATE_F]),
+            )
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                gate.main_for([directory])
+            self.assertIn("a later migration creates", stderr.getvalue())
+
+    def test_a_grant_above_the_creation_it_names_is_reported(self):
+        # The same rule inside one file: the statements run in the order they are
+        # written, and a grant above the creation does not see it.
+        text = migration(
+            "grant execute on function public.f(text) to authenticated;",
+            "create or replace function public.f(p_value text) returns text "
+            "language sql as $$ select p_value $$;",
+        )
+        errors = gate.check(text, "m.sql")
+        self.assertTrue(
+            any("does not exist when the statement runs" in error for error in errors), errors
+        )
+
+    def test_a_grant_below_the_creation_it_names_is_accepted(self):
+        text = migration(
+            "create or replace function public.f(p_value text) returns text "
+            "language sql as $$ select p_value $$;",
+            "grant execute on function public.f(text) to authenticated;",
+        )
+        self.assertEqual([], gate.check(text, "m.sql"))
+
+    def test_a_grant_after_a_drop_is_reported(self):
+        # The function existed, and the migration dropped it. A grant after the drop
+        # names a function that is not there any more.
+        with tempfile.TemporaryDirectory() as directory:
+            self._write(
+                directory,
+                ("001-create.sql", ("f",), [self.CREATE_F]),
+                ("002-drop.sql", (), ["drop function public.f(text);"]),
+                ("003-grant.sql", (), ["grant execute on function public.f(text) to authenticated;"]),
+            )
+            self.assertEqual(gate.VALIDATION_FAILURE, gate.main_for([directory]))
+
+    def test_a_grant_after_the_function_is_created_again_is_accepted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self._write(
+                directory,
+                ("001-create.sql", ("f",), [self.CREATE_F]),
+                ("002-drop.sql", (), ["drop function public.f(text);"]),
+                ("003-create.sql", ("f",), [self.CREATE_F]),
+                ("004-grant.sql", (), ["grant execute on function public.f(text) to authenticated;"]),
+            )
+            self.assertEqual(gate.CLEAN, gate.main_for([directory]))
+
+    def test_a_drop_of_a_function_that_does_not_exist_is_reported(self):
+        # Postgres fails the statement, and under ON_ERROR_STOP it takes the rest of the
+        # file with it. `if exists` is the way to say the drop is optional.
+        with tempfile.TemporaryDirectory() as directory:
+            self._write(
+                directory,
+                ("001-drop.sql", (), ["drop function public.f(text);"]),
+            )
+            self.assertEqual(gate.VALIDATION_FAILURE, gate.main_for([directory]))
+
+    def test_a_drop_with_if_exists_is_accepted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self._write(
+                directory,
+                ("001-drop.sql", (), ["drop function if exists public.f(text);"]),
+            )
+            self.assertEqual(gate.CLEAN, gate.main_for([directory]))
+
+    def test_several_overloads_can_be_dropped_at_once(self):
+        # `drop function f(a, b), f(c)` removes both, and a grant that names one of them
+        # afterwards no longer resolves.
+        with tempfile.TemporaryDirectory() as directory:
+            self._write(
+                directory,
+                (
+                    "001-create.sql",
+                    ("f", "g"),
+                    [
+                        "create or replace function public.f(p_value text) returns text "
+                        "language sql as $$ select p_value $$;",
+                        "create or replace function public.g(p_value text) returns text "
+                        "language sql as $$ select p_value $$;",
+                    ],
+                ),
+                ("002-drop.sql", (), ["drop function public.f(text), public.g(text);"]),
+                ("003-grant.sql", (), ["grant execute on function public.f(text) to authenticated;"]),
+            )
+            self.assertEqual(gate.VALIDATION_FAILURE, gate.main_for([directory]))
+
+    def test_a_grant_without_a_signature_resolves_against_the_overloads_that_exist(self):
+        # `grant execute on function public.f` names the function, and Postgres resolves
+        # it to the overloads that exist at that moment.
+        with tempfile.TemporaryDirectory() as directory:
+            self._write(
+                directory,
+                ("001-create.sql", ("f",), [self.CREATE_F]),
+                ("002-grant.sql", (), ["grant execute on function public.f to authenticated;"]),
+            )
+            self.assertEqual(gate.CLEAN, gate.main_for([directory]))
+
+    def test_a_grant_without_a_signature_does_not_resolve_against_a_later_overload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self._write(
+                directory,
+                ("001-grant.sql", (), ["grant execute on function public.f to authenticated;"]),
+                ("002-create.sql", ("f",), [self.CREATE_F]),
+            )
+            self.assertEqual(gate.VALIDATION_FAILURE, gate.main_for([directory]))
+
+    def test_a_plain_create_of_an_existing_function_is_reported(self):
+        # `create function` of a function that exists fails at replay; only
+        # `create or replace` updates one.
+        with tempfile.TemporaryDirectory() as directory:
+            self._write(
+                directory,
+                ("001-create.sql", ("f",), [self.CREATE_F]),
+                (
+                    "002-create.sql",
+                    ("f",),
+                    [
+                        "create function public.f(p_value text) returns text "
+                        "language sql as $$ select p_value $$;"
+                    ],
+                ),
+            )
+            self.assertEqual(gate.VALIDATION_FAILURE, gate.main_for([directory]))
+
+    def test_a_create_or_replace_of_an_existing_function_is_accepted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self._write(
+                directory,
+                ("001-create.sql", ("f",), [self.CREATE_F]),
+                ("002-replace.sql", ("f",), [self.CREATE_F]),
+            )
+            self.assertEqual(gate.CLEAN, gate.main_for([directory]))
+
+    def test_a_function_created_inside_a_plpgsql_block_is_reported(self):
+        # The block is a string to the grammar, so the gate cannot know what it does to
+        # the set of functions. A gate that resolves grants against a state it cannot
+        # know is a gate that reports success where it has no evidence.
+        with tempfile.TemporaryDirectory() as directory:
+            self._write(
+                directory,
+                (
+                    "001-block.sql",
+                    (),
+                    [
+                        "do $do$ begin create function public.f(p_value text) returns text "
+                        "language sql as $body$ select p_value $body$; end $do$;"
+                    ],
+                ),
+            )
+            self.assertEqual(gate.VALIDATION_FAILURE, gate.main_for([directory]))
+
+    def test_a_renamed_function_is_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self._write(
+                directory,
+                ("001-create.sql", ("f",), [self.CREATE_F]),
+                ("002-rename.sql", (), ["alter function public.f(text) rename to g;"]),
+            )
+            self.assertEqual(gate.VALIDATION_FAILURE, gate.main_for([directory]))
 
 
 if __name__ == "__main__":

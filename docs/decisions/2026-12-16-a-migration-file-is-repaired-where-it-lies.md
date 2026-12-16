@@ -62,8 +62,8 @@ function of the same name with a different signature hid a grant that resolved.
 ## Idea
 
 Repair the statement in the file that carries it, and make the gate that reads the
-migrations read the grants as well — with the PostgreSQL grammar, and against the whole
-migration history.
+migrations read the grants as well — with the PostgreSQL grammar, and in the order the
+migrations are applied.
 
 ## Decision
 
@@ -85,11 +85,28 @@ chose for this repository: PostgreSQL syntax belongs to a PostgreSQL parser. A g
 cannot read a construct says so and fails — it never reports success where it has no
 evidence.
 
-**The corpus is the whole migration history.** A grant is resolved against every
-signature every migration creates, not against the current file's share of them: the
-migrations are a sequence, and a grant may name a function an earlier file creates. A
-function of the same name with a different signature in the current file does not hide
-that, and a function of the same name in another schema is not it.
+**A grant is resolved against the state the database is in when the statement runs.**
+The migrations are applied one after another, and a statement sees only what the
+statements before it created. So the gate reads the files in order, and inside a file it
+reads the statements in the order they are written: a creation adds a signature, a
+`drop function` removes one, and a grant is resolved against the state as it stands.
+
+A grant may name a function an earlier migration created — that is the normal case — and
+it may not name a function a later migration creates: that statement fails on a fresh
+deploy, and under `ON_ERROR_STOP` it takes the rest of the file with it. A reader that
+resolves grants against the whole history calls such a file fine, which is the defect
+this rule exists to catch.
+
+**The gate models the statements that change the set of functions, and says so when it
+cannot.** A creation, a drop, a grant and a revoke are modelled. A function created or
+dropped inside a PL/pgSQL block, and a renamed function, are not: the block is a string
+to the grammar, and a rename moves a function out of the set the gate follows. Both are
+reported as findings rather than resolved against a state the gate does not have — a gate
+that skips what it cannot read is a gate that reports success where it has no evidence.
+
+**A drop is a statement too.** `drop function` removes the signature it names, and a
+grant after the drop no longer resolves. A drop of a function that does not exist fails
+at replay, unless it says `if exists`.
 
 **An `OUT` argument is not part of a function's identity.** Postgres identifies a function
 by its input arguments; a default value, a parameter's name, a type modifier and an
@@ -122,10 +139,17 @@ the file with it only when the deploy happens to stop on the first error.
 about PostgreSQL: which parameters are inputs, that `int8` and `bigint` are one type,
 that `numeric(10,2)` and `numeric` name one function, that a dollar-quoted body is a string. A hand-written reader has to re-decide all of that, and every place it guesses differently from the server is a place the gate reports a file that is fine or passes a file that is not. The parser is already a dependency of the scripts project, so this costs no new dependency and no second grammar.
 
-**The corpus, not the file.** The migrations are a sequence and the gate reads the
-directory. Resolving a grant against the file that carries it answers a question nobody
-asked: the statement that fails at replay is the one whose subject does not exist in the
-database, and the database is what all the migrations together create.
+**The order, not the corpus.** The statement that fails at replay is the one whose
+subject does not exist in the database *at that point*. A database is not the union of
+every migration — it is the result of running them, one after another. So the gate runs
+them the same way: a grant in the first migration cannot see a function the second one
+creates, and a grant in the second one can.
+
+The first version of the rule resolved grants against the union of every migration the
+directory held, which is the one model that cannot be true of any database: it passes a
+file that fails on a fresh deploy, and it would have hidden the very defect this ADR is
+about — the repair is in the first migration, and the function it grants on is created in
+the same file, so the order inside the file has to be part of the model too.
 
 ## Consequences
 
@@ -147,6 +171,16 @@ database, and the database is what all the migrations together create.
 - The table, policy and index rules still read the text. A migration may create a table
   inside a PL/pgSQL block — `2026-12-14-profile_lifecycle_sync.sql` does — and the
   grammar does not expose what such a block creates at run time.
+- The function rules model the statements that change the set of functions: a creation, a
+  drop, a grant, a revoke. A function created inside a PL/pgSQL block, or renamed, is
+  reported as a finding rather than resolved against a state the gate cannot know. The
+  gate is not a catalog emulator and does not try to be one: it follows the functions the
+  migrations create, in the order they create them.
+- The state the gate keeps is the set of function identities the migrations create. It
+  does not model a function that a migration creates and a later one drops and a third
+  one creates again — it does: the drop removes the identity and the creation puts it
+  back — but it does not model anything about a function's body, its owner or its
+  privileges beyond whether the statement that names it resolves.
 
 ## Links
 
