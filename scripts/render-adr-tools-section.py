@@ -243,7 +243,7 @@ def _description_after(text: str, pos: int, path: pathlib.Path) -> str:
 
 
 def tool_descriptions() -> dict[str, str]:
-    """`name` -> description for every Koog tool class in [TOOLS_DIR].
+    """`name` -> description for every app tool class in [TOOLS_DIR].
 
     Read from the same constants the MCP server puts into its tool schema, so a
     description in a document cannot disagree with what an agent is told when it

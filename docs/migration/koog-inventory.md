@@ -1,6 +1,11 @@
 # Koog inventory (issue #3564)
 
-Generated from production/test sources on 2026-12-16. All Koog imports below are scheduled
+> **Closed.** This is the record of what the removal touched, kept for the history. Every
+> file listed below is gone or rewritten, and the gate that keeps it gone is
+> `shared/src/jvmTest/kotlin/com/singularity/todo/arch/KoogRemovalGateTest.kt`. The plan is
+> ADR `docs/decisions/2026-12-16-koog-removal-migration.md`.
+
+Generated from production/test sources on 2026-12-16. All Koog imports below were scheduled
 for removal by issues #3565-#3569. No production behavior change in this step.
 
 ## Production (commonMain)

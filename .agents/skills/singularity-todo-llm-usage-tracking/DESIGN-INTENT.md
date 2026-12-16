@@ -12,7 +12,7 @@ that do not exist. It would then write against them.
 (`ToolUsageEvent`, `DailyUsage`, `ToolUsage`, `ModelUsage`), the concrete
 recorder `RoomUsageRecorder`, `LlmUsageEntity` with
 `LlmUsageDao`, and `AiUsageScreen`. There is no port interface, no pricing table,
-and nothing reads Koog's `metaInfo`.
+and nothing reads a provider's usage metadata.
 
 If you are implementing any of this, start here, but verify each symbol against the
 code before you rely on it — the surrounding text is 2026-era design, not a
@@ -138,36 +138,39 @@ internal object ModelPricing {
 > codebase. Do not write against it. This section is kept as design intent for
 > whoever builds it — verify every other symbol in it against the code too.
 
-## UsageExtractor — Reading Koog metaInfo
+## UsageExtractor — Reading the provider's usage metadata
 
-Koog 1.1.1 exposes usage via `Message.Assistant.metaInfo`:
+The usage the provider reports has to reach the app through the app-owned contract: the
+transport reads it and puts it on the answer (`ChatMessage.Assistant`), and the extractor reads
+it from there. The sketch below is written against that shape, not against any agent framework —
+the framework that used to sit here is gone (ADR `2026-12-16-koog-removal-migration`).
 
 ```kotlin
 // shared/src/commonMain/.../core/observability/RoomUsageRecorder.kt
 package com.singularity.todo.feature.ai.usage
 
-import ai.koog.prompt.executor.model.ResponseMetaInfo
 import com.singularity.todo.feature.ai.ModelPricing
 import com.singularity.todo.core.observability.ToolUsageEvent
+import com.singularity.todo.core.llm.contract.TokenUsage
 import kotlinx.datetime.Clock
 
 /**
- * Extracts token usage from Koog's ResponseMetaInfo.
+ * Extracts token usage from the transport's reported usage.
  * Handles provider differences (OpenAI / Anthropic / Ollama).
  */
 object UsageExtractor {
 
     fun extract(
-        metaInfo: ResponseMetaInfo?,
+        usage: TokenUsage?,
         toolName: String,
         modelId: String,
         durationMs: Long,
         error: String?,
         profileId: String,
     ): ToolUsageEvent {
-        val inputTokens = metaInfo?.inputTokensCount ?: 0
-        val outputTokens = metaInfo?.outputTokensCount ?: 0
-        val totalTokens = metaInfo?.totalTokensCount ?: (inputTokens + outputTokens)
+        val inputTokens = usage?.promptTokens ?: 0
+        val outputTokens = usage?.completionTokens ?: 0
+        val totalTokens = usage?.totalTokens ?: (inputTokens + outputTokens)
 
         val costMicros = ModelPricing.priceOrNull(modelId, inputTokens, outputTokens)
 

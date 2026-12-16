@@ -46,7 +46,7 @@ This pattern was established during the Lotti cherry-pick (Phase C + Phase F).
 └──────────────────────────┬──────────────────────────────────────┘
                            │
 ┌──────────────────────────▼──────────────────────────────────────┐
-│  Koog SimpleTool<T>  (registered in AiToolsModule)              │
+│  AppTool / JsonTool<I>  (registered in AiToolsModule)           │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -302,7 +302,7 @@ val useCase = SummarizeNoteUseCase(SummarizeNoteTool(fakeTextGen))
 
 ## See Also
 
-- `singularity-todo-koog-agent` — how Koog tools are registered in the AI agent
+- `singularity-todo-ai-agent` — how tools are registered in the AI agent
 - `docs/architecture/mcp-server.md` — how AI tools are exposed via MCP
 - `singularity-todo-feature-scaffold` — canonical CRUD feature template
 - `singularity-todo-sheet-extraction` — how to wire bottom sheets to screens

@@ -7,7 +7,7 @@ description: 'Audit tool to verify that a feature follows clean architecture: pr
 
 Use after creating or refactoring a feature to verify layer boundaries are respected.
 
-> **Automated since 2026-09-26:** layer rules 1–3, the Koog-import ban, the
+> **Automated since 2026-09-26:** layer rules 1–3, the framework-import ban, the
 > `java.io.File` ban, the `*RepositoryImpl`-only-in-DI rule and the `*Blocking`-method
 > ban run as hard-failing Konsist tests in
 > `shared/src/jvmTest/kotlin/com/singularity/todo/arch/ArchitectureTest.kt`

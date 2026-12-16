@@ -184,7 +184,7 @@ committing.
 Coverage is configured **once, at settings level** (`settings.gradle.kts`), and the
 report is aggregated across every module's test JVM. It instruments only
 `com.singularity.todo.*` — not a performance tweak: the IntelliJ coverage runtime
-keeps one `ClassData` per loaded class, and the Koog classpath alone contributes
+keeps one `ClassData` per loaded class, and the model-client classpath alone contributes
 3,000+ of them (ADR `2026-09-25-test-jvm-heap-default`).
 
 ```bash
