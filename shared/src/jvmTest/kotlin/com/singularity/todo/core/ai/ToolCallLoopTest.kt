@@ -110,7 +110,7 @@ class ToolCallLoopTest {
 
             val text =
                 textOf(
-                    ToolCallLoop(tools = emptyList())
+                    KoogToolCallLoop(tools = emptyList())
                         .run(initialPrompt(), model::stream)
                         .toList(),
                 )
@@ -140,7 +140,7 @@ class ToolCallLoopTest {
 
             val text =
                 textOf(
-                    ToolCallLoop(tools = listOf(tool))
+                    KoogToolCallLoop(tools = listOf(tool))
                         .run(initialPrompt(), model::stream)
                         .toList(),
                 )
@@ -168,7 +168,7 @@ class ToolCallLoopTest {
                     ),
                 )
 
-            ToolCallLoop(tools = listOf(tool))
+            KoogToolCallLoop(tools = listOf(tool))
                 .run(initialPrompt(), model::stream)
                 .toList()
 
@@ -206,7 +206,7 @@ class ToolCallLoopTest {
 
             val text =
                 textOf(
-                    ToolCallLoop(tools = emptyList())
+                    KoogToolCallLoop(tools = emptyList())
                         .run(initialPrompt(), model::stream)
                         .toList(),
                 )
@@ -246,7 +246,7 @@ class ToolCallLoopTest {
 
             val text =
                 textOf(
-                    ToolCallLoop(tools = listOf(failing))
+                    KoogToolCallLoop(tools = listOf(failing))
                         .run(initialPrompt(), model::stream)
                         .toList(),
                 )
@@ -283,7 +283,7 @@ class ToolCallLoopTest {
 
             val text =
                 textOf(
-                    ToolCallLoop(tools = listOf(tool), maxRounds = 2)
+                    KoogToolCallLoop(tools = listOf(tool), maxRounds = 2)
                         .run(initialPrompt(), model::stream)
                         .toList(),
                 )
@@ -319,7 +319,7 @@ class ToolCallLoopTest {
 
             val text =
                 textOf(
-                    ToolCallLoop(tools = listOf(tool))
+                    KoogToolCallLoop(tools = listOf(tool))
                         .run(initialPrompt(), model::stream)
                         .toList(),
                 )
@@ -345,7 +345,7 @@ class ToolCallLoopTest {
             val tool = EchoTool()
             val model = ScriptedModel(listOf(listOf(StreamFrame.TextDelta("hi"))))
 
-            ToolCallLoop(tools = listOf(tool))
+            KoogToolCallLoop(tools = listOf(tool))
                 .run(initialPrompt(), model::stream)
                 .toList()
 

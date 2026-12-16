@@ -7,8 +7,8 @@ import ai.koog.agents.core.tools.ToolRegistry
 import ai.koog.prompt.Prompt
 import ai.koog.prompt.dsl.prompt
 import ai.koog.utils.time.KoogClock
+import com.singularity.todo.core.ai.KoogToolCallLoop
 import com.singularity.todo.core.ai.RecordingTool
-import com.singularity.todo.core.ai.ToolCallLoop
 import com.singularity.todo.core.ai.filterTools
 import com.singularity.todo.core.ai.resolveModelWithFlags
 import com.singularity.todo.core.config.RemoteConfigPort
@@ -195,7 +195,7 @@ class KoogAgentService(
                     user(message)
                 }
 
-            ToolCallLoop(tools = callableTools)
+            KoogToolCallLoop(tools = callableTools)
                 .run(p) { conversation, descriptors ->
                     streamingExecutor.executeStreaming(conversation, model, descriptors)
                 }.collect { event -> emit(event) }

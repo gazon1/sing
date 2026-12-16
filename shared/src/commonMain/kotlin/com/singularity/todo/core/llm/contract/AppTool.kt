@@ -8,5 +8,6 @@ import kotlinx.serialization.json.JsonElement
  */
 interface AppTool {
     val definition: ToolDefinition
+
     suspend fun execute(arguments: JsonElement): String
 }

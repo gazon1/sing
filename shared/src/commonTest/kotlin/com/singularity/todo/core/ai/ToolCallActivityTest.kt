@@ -89,7 +89,7 @@ class ToolCallActivityTest {
     fun theTextArrivesAsDeltas() =
         runTest {
             val events =
-                ToolCallLoop(tools = emptyList())
+                KoogToolCallLoop(tools = emptyList())
                     .run(conversation()) { _, _ ->
                         flowOf(StreamFrame.TextDelta("Hello "), StreamFrame.TextDelta("there"))
                     }.toList()
@@ -102,7 +102,7 @@ class ToolCallActivityTest {
     fun aTurnEndsWithCompletion() =
         runTest {
             val events =
-                ToolCallLoop(tools = emptyList())
+                KoogToolCallLoop(tools = emptyList())
                     .run(conversation()) { _, _ -> flowOf(StreamFrame.TextDelta("done")) }
                     .toList()
 
@@ -123,7 +123,7 @@ class ToolCallActivityTest {
                 )
 
             val events =
-                ToolCallLoop(tools = listOf(tool))
+                KoogToolCallLoop(tools = listOf(tool))
                     .run(conversation()) { _, _ -> model.next() }
                     .toList()
 
@@ -144,7 +144,7 @@ class ToolCallActivityTest {
                 )
 
             val events =
-                ToolCallLoop(tools = listOf(FailingTool()))
+                KoogToolCallLoop(tools = listOf(FailingTool()))
                     .run(conversation()) { _, _ -> model.next() }
                     .toList()
 
@@ -162,7 +162,7 @@ class ToolCallActivityTest {
                 )
 
             val events =
-                ToolCallLoop(tools = listOf(AnsweringTool()))
+                KoogToolCallLoop(tools = listOf(AnsweringTool()))
                     .run(conversation()) { _, _ -> model.next() }
                     .toList()
 
@@ -180,7 +180,7 @@ class ToolCallActivityTest {
                 )
 
             val events =
-                ToolCallLoop(tools = listOf(AnsweringTool()))
+                KoogToolCallLoop(tools = listOf(AnsweringTool()))
                     .run(conversation()) { _, _ -> model.next() }
                     .toList()
 
@@ -205,7 +205,7 @@ class ToolCallActivityTest {
                 )
 
             val events =
-                ToolCallLoop(tools = listOf(AnsweringTool()))
+                KoogToolCallLoop(tools = listOf(AnsweringTool()))
                     .run(conversation()) { _, _ -> model.next() }
                     .toList()
 

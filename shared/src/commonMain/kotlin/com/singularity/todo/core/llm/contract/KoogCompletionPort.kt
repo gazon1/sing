@@ -15,6 +15,5 @@ class KoogCompletionPort : CompletionPort {
         messages: List<ChatMessage>,
         model: ModelId,
         tools: List<ToolDefinition>,
-    ): kotlinx.coroutines.flow.Flow<ModelStreamFrame> =
-        kotlinx.coroutines.flow.emptyFlow()
+    ): kotlinx.coroutines.flow.Flow<ModelStreamFrame> = kotlinx.coroutines.flow.emptyFlow()
 }

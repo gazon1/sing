@@ -9,7 +9,7 @@ import ai.koog.prompt.dsl.prompt
 import ai.koog.prompt.streaming.StreamFrame
 import ai.koog.serialization.TypeToken
 import ai.koog.utils.time.KoogClock
-import com.singularity.todo.core.ai.ToolCallLoop
+import com.singularity.todo.core.ai.KoogToolCallLoop
 import com.singularity.todo.core.ai.filterTools
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.llm.AgentEvent
@@ -203,7 +203,7 @@ class ScopedToolsetEvaluationTest {
     ): Turn {
         val model = ScriptedModel(script(scenario))
         val events =
-            ToolCallLoop(tools = tools)
+            KoogToolCallLoop(tools = tools)
                 .run(
                     prompt(Prompt.Empty, KoogClock.System) {
                         system("you are a test")
