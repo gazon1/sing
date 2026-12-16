@@ -9,6 +9,7 @@ import ai.koog.prompt.message.MessagePart
 import ai.koog.prompt.streaming.StreamFrame
 import ai.koog.serialization.TypeToken
 import ai.koog.utils.time.KoogClock
+import com.singularity.todo.core.ai.koog.KoogToolCallLoop
 import com.singularity.todo.core.llm.AgentEvent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf

@@ -9,8 +9,8 @@ import ai.koog.prompt.dsl.prompt
 import ai.koog.prompt.streaming.StreamFrame
 import ai.koog.serialization.TypeToken
 import ai.koog.utils.time.KoogClock
-import com.singularity.todo.core.ai.KoogToolCallLoop
 import com.singularity.todo.core.ai.filterTools
+import com.singularity.todo.core.ai.koog.KoogToolCallLoop
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.llm.AgentEvent
 import com.singularity.todo.core.llm.ToolCallStatus

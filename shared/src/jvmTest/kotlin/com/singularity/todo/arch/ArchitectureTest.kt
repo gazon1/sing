@@ -406,7 +406,7 @@ class ArchitectureTest {
                 "$PKG.feature.genui",
                 "$PKG.core.di",
                 "$PKG.core.llm",
-                "$PKG.core.ai",
+                "$PKG.core.ai.koog",
             )
     }
 

@@ -1,4 +1,4 @@
-package com.singularity.todo.core.ai
+package com.singularity.todo.core.ai.koog
 
 import ai.koog.agents.core.tools.Tool
 import ai.koog.agents.core.tools.ToolDescriptor
