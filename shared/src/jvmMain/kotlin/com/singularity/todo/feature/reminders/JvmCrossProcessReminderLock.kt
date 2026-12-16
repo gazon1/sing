@@ -1,16 +1,21 @@
 package com.singularity.todo.feature.reminders
 
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
+import java.nio.channels.OverlappingFileLockException
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.coroutineContext
 
 /**
  * The Desktop lock: one file, one key, held across processes.
@@ -66,6 +71,16 @@ import kotlin.coroutines.coroutineContext
  * thread stays the owner forever, which blocks every later reminder on the host. A
  * coroutine mutex has no thread affinity: it is released by the coroutine that took it,
  * wherever that coroutine happens to run.
+ *
+ * ## Waiting for the lock is cancellable
+ *
+ * The kernel's lock is a blocking wait, and a blocking wait that cannot be cancelled is
+ * a wait that outlives the coroutine that asked for it: the thread stays parked until
+ * the holder is done, and the delivery it was going to make is a delivery nobody asked
+ * for any more. The acquisition therefore runs on a thread of its own, and a cancelled
+ * coroutine interrupts that thread — the kernel's lock answers an interrupted waiter
+ * with a [java.nio.channels.FileLockInterruptionException] instead of waiting for the
+ * holder. The cancelled waiter never runs the block.
  */
 class JvmCrossProcessReminderLock(
     private val lockFile: File,
@@ -84,21 +99,98 @@ class JvmCrossProcessReminderLock(
             lockFile.parentFile?.mkdirs()
             val jvmMutex = jvmMutexes.computeIfAbsent(lockFile.absolutePath) { Mutex() }
             jvmMutex.withLock {
-                FileChannel
-                    .open(lockFile.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
-                    .use { channel ->
-                        channel.lock().use {
-                            // A coroutine that was cancelled while it waited for the lock
-                            // must not deliver a notification nobody is waiting for any
-                            // more. The kernel lock cannot be interrupted by a coroutine
-                            // cancellation, so the cancellation is checked here, once the
-                            // lock is ours and before the block runs.
-                            coroutineContext.ensureActive()
-                            block()
-                        }
+                val channel =
+                    FileChannel.open(
+                        lockFile.toPath(),
+                        StandardOpenOption.CREATE,
+                        StandardOpenOption.WRITE,
+                    )
+                try {
+                    val lock = channel.acquireLockCancellable()
+                    try {
+                        // A coroutine that was cancelled while it waited for the lock
+                        // must not deliver a notification nobody is waiting for any
+                        // more. The cancellation is checked here, once the lock is ours
+                        // and before the block runs.
+                        currentCoroutineContext().ensureActive()
+                        block()
+                    } finally {
+                        lock.release()
                     }
+                } finally {
+                    channel.close()
+                }
             }
         }
+
+    /**
+     * Takes the kernel's lock, and gives it up when the coroutine is cancelled.
+     *
+     * The kernel's lock is a blocking wait, and the thread that waits in it cannot be
+     * cancelled by a coroutine cancellation: the wait runs until the holder is done.
+     * The wait therefore runs on a thread of its own, which the cancellation interrupts —
+     * the kernel answers an interrupted waiter with a
+     * [java.nio.channels.FileLockInterruptionException] rather than with the lock.
+     *
+     * A lock that arrives after the cancellation is released again instead of being
+     * handed to a coroutine that will never run its block: a lock nobody releases is a
+     * reminder that never fires.
+     */
+    private suspend fun FileChannel.acquireLockCancellable(): FileLock =
+        suspendCancellableCoroutine { continuation ->
+            val acquirer =
+                Thread(
+                    acquire@{
+                        acquireOnThisThread(continuation)
+                    },
+                    "reminder-lock-acquire",
+                )
+            acquirer.isDaemon = true
+            continuation.invokeOnCancellation { acquirer.interrupt() }
+            acquirer.start()
+        }
+
+    /**
+     * Takes the lock on the thread that waits for it, and hands it to the coroutine.
+     *
+     * This is not a suspending function on purpose: the wait happens in the kernel, and
+     * the coroutine that asked for the lock is somewhere else — suspended, waiting for
+     * this thread to answer.
+     */
+    private fun FileChannel.acquireOnThisThread(continuation: CancellableContinuation<FileLock>) {
+        val acquired =
+            try {
+                lock()
+            } catch (failure: IOException) {
+                // The waiter was interrupted, or the file could not be locked: either
+                // way the coroutine has to hear about it.
+                if (continuation.isActive) {
+                    continuation.resumeWith(Result.failure(failure))
+                }
+                return
+            } catch (failure: OverlappingFileLockException) {
+                // Another owner of this JVM holds the lock. The registry above keeps
+                // that from happening, but the answer has to reach the coroutine if it
+                // does.
+                if (continuation.isActive) {
+                    continuation.resumeWith(Result.failure(failure))
+                }
+                return
+            }
+        // A lock that arrives after the cancellation is released again: the
+        // onCancellation handler is what releases it.
+        continuation.resume(acquired) { _, held, _ -> held.releaseQuietly() }
+    }
+
+    /** Releases a lock whose owner is gone; a failure to release is not worth a crash. */
+    private fun FileLock.releaseQuietly() {
+        try {
+            release()
+        } catch (_: IOException) {
+            // The channel is closed right after this anyway: the kernel drops the lock
+            // with the open file description.
+        }
+    }
 
     private companion object {
         /** One lock per file path per JVM; see the class KDoc. */

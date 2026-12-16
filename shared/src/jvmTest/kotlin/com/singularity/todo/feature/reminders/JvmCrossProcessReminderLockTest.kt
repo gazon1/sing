@@ -381,6 +381,60 @@ class JvmCrossProcessReminderLockTest {
     }
 
     /**
+     * An owner cancelled while it waits for the kernel's lock gives the wait up.
+     *
+     * The wait for the kernel's lock is a blocking wait, and a blocking wait that
+     * ignores the cancellation parks its thread until the holder is done — the delivery
+     * it was going to make is a delivery nobody asked for any more, and the thread it
+     * parks is a thread the host cannot use for anything else in the meantime.
+     *
+     * The holder here is another process: only the kernel's lock makes this wait real,
+     * and a mutex of this JVM would be waiting for a coroutine, not for a process.
+     */
+    @Test
+    fun `an owner cancelled while it waits for the kernel lock gives the wait up`() {
+        val java = File(System.getProperty("java.home"), "bin/java")
+        assumeTrue(java.isFile, "no java binary to run the holder with")
+        val file = lockFile()
+        val holder = startHolder(java, file)
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            assertEquals(
+                "locked",
+                holder.firstLine(HOLDER_STARTUP_SECONDS),
+                "the holder must take the lock first",
+            )
+
+            val lock = JvmCrossProcessReminderLock(file)
+            val entered = AtomicReference(false)
+            val waiter = scope.launch { lock.withLock { entered.set(true) } }
+            assertTrue(
+                awaitKernelWait(),
+                "the waiter is blocked in the kernel's lock",
+            )
+
+            val done = CountDownLatch(1)
+            waiter.invokeOnCompletion { done.countDown() }
+            waiter.cancel()
+            assertTrue(
+                done.await(TIMEOUT_SECONDS, TimeUnit.SECONDS),
+                "the cancelled waiter gives the wait up instead of parking until the holder is done",
+            )
+            assertFalse(entered.get(), "the cancelled waiter must not run the block")
+
+            holder.kill()
+            assertEquals(
+                "free",
+                probeLockState(java, file),
+                "the cancelled waiter left no lock behind",
+            )
+        } finally {
+            scope.cancel()
+            holder.kill()
+        }
+    }
+
+    /**
      * A dispatcher that runs every continuation on a thread of its own.
      *
      * It is how the test makes the thread hop certain: the lock is taken on one thread and
@@ -404,6 +458,34 @@ class JvmCrossProcessReminderLockTest {
      */
     private suspend fun hopToAnotherThread() {
         yield()
+    }
+
+    /**
+     * Waits until a waiter of this JVM is blocked in the kernel's lock.
+     *
+     * The acquisition runs on a thread of its own, and that thread is the evidence: a
+     * waiter that is parked in the kernel's lock has a stack that says so, and a thread
+     * that never gets that far is a waiter that never reached the kernel. The answer is
+     * looked for, not waited out with a fixed delay.
+     *
+     * The state of the thread is not the evidence: a wait in a native call shows up as
+     * [Thread.State.RUNNABLE], because the thread is not waiting for a monitor — it is
+     * inside the kernel.
+     */
+    private fun awaitKernelWait(): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS)
+        while (System.nanoTime() < deadline) {
+            val blocked =
+                Thread.getAllStackTraces().entries.any { (thread, stack) ->
+                    thread.name == "reminder-lock-acquire" &&
+                        stack.any { frame ->
+                            frame.className.contains("FileChannel") && frame.methodName == "lock"
+                        }
+                }
+            if (blocked) return true
+            Thread.sleep(POLL_MS)
+        }
+        return false
     }
 
     /**
