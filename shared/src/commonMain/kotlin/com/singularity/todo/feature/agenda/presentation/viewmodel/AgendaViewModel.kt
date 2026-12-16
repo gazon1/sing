@@ -3,7 +3,6 @@ package com.singularity.todo.feature.agenda.presentation.viewmodel
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.coroutines.ReloadTrigger
 import com.singularity.todo.core.coroutines.reloadOn
-import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.error.toMessage
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
@@ -23,7 +22,6 @@ import com.singularity.todo.feature.agenda.domain.model.AgendaDefinition
 import com.singularity.todo.feature.agenda.domain.model.AgendaIntent
 import com.singularity.todo.feature.agenda.domain.model.AgendaUiEvent
 import com.singularity.todo.feature.agenda.presentation.state.AgendaUiState
-import com.singularity.todo.feature.reminders.ReminderCancelOutcome
 import com.singularity.todo.feature.tasks.domain.logic.Blocking
 import com.singularity.todo.feature.tasks.domain.model.BlockedBulkCloseRequest
 import com.singularity.todo.feature.tasks.domain.model.BlockedCloseRequest
@@ -99,6 +97,15 @@ class AgendaViewModel(
      * hazard, where it did fire as an NPE.
      */
     val definition: AgendaDefinition = definition
+
+    /**
+     * The delete of a task — and of a selection of tasks — with its reminders.
+     *
+     * The rules about what a delete may leave behind, and about which lock holds the
+     * three writes together, belong to that sequence and not to the screen: see
+     * [AgendaTaskDeletion].
+     */
+    private val deletion = AgendaTaskDeletion(deps)
 
     /**
      * Today, in the user's own time zone.
@@ -712,22 +719,30 @@ class AgendaViewModel(
     /**
      * Delete all selected tasks via soft-delete, then offer a single Undo that
      * restores every one of them. Exits selection mode on completion.
+     *
+     * The reminders of the selected tasks go with them, exactly as one task's do:
+     * a soft delete touches the task row and nothing else, so the reminders of a
+     * deleted task would stay in the table — armed, deliverable, and attached to a
+     * task the user can no longer see in the active lists.
+     *
+     * The cleanup and the delete are one critical section under the shared
+     * [com.singularity.todo.feature.reminders.ReminderMutationCoordinator], for the
+     * same reason the single delete is: a reminder created for a task that is still
+     * active — by the reminder sheet, by a calendar sync — must not land between the
+     * cleanup and the delete and outlive the task.
      */
     private suspend fun handleBulkDelete() {
         val ids = selectedIds().toList()
         if (ids.isEmpty()) return
 
-        val result = deps.taskMutations.bulkDelete(ids)
-        if (result.isFailure) {
-            crashReporter.report(
-                result.exceptionOrNull() ?: IllegalStateException("bulk delete failed"),
-                BULK_DELETE_FAILED,
-            )
+        val outcome = deps.reminderMutationCoordinator.mutate { deletion.bulkDelete(ids) }
+        if (outcome is AgendaDeleteOutcome.Failed) {
+            crashReporter.report(outcome.error, outcome.label)
             emit(
                 AgendaUiEvent.BulkOperationDone(
                     count = 0,
                     operation = "deleted",
-                    error = result.exceptionOrNull()?.message,
+                    error = outcome.message,
                 ),
             )
             return
@@ -826,13 +841,25 @@ class AgendaViewModel(
      *
      * ## Order
      *
-     * Reminders are cancelled **before** the delete, and a cancellation failure
-     * aborts the delete. The invariant that buys is one-directional: a reminder
-     * never outlives its task. `cancelByTask` returns `Unit` and hands back no
-     * `Reminder` spec, so the reverse cannot be compensated for — a delete that
-     * fails after a successful cancellation leaves the task without its reminder.
-     * That is the accepted trade; a lost reminder is recoverable, a zombie reminder
-     * for a deleted task is not.
+     * The reminders go first, and the task goes with them: the alarm is stopped,
+     * the reminder rows are deleted, and only then does the task leave the active
+     * lists. A cancellation failure aborts the delete, and so does a failed deletion
+     * of the rows — the rows are what make a leftover alarm harmless, so a task that
+     * is gone while its rows are still there is a reminder the user can neither see
+     * nor remove.
+     *
+     * The reverse cannot be compensated for: `cancelByTask` hands back no
+     * `Reminder` spec, so a delete that fails after a successful cancellation leaves
+     * the task without its reminder. That is the accepted trade; a lost reminder is
+     * recoverable, a zombie reminder for a deleted task is not.
+     *
+     * The whole sequence is one critical section under
+     * [com.singularity.todo.feature.reminders.ReminderMutationCoordinator]:
+     * the cleanup and the task write happen together, so a calendar sync cannot slip
+     * a reminder for this task in between them, and so the delete cannot interleave
+     * with a sync that is moving this task's reminders right now. The lock is
+     * released before the offer below, so nothing that reports to the UI runs while
+     * it is held.
      */
     private fun handleTaskDelete(taskId: TaskId) {
         // Find the task title from the current state for the snackbar label.
@@ -844,34 +871,9 @@ class AgendaViewModel(
         val request = deleteSequence.incrementAndFetch()
 
         scope.launch {
-            // `runCatchingCancellable` rather than a try/catch: cancellation must still
-            // propagate, and it hands back a Result, which is what the rest of this
-            // function already speaks.
-            val cancelOutcome =
-                runCatchingCancellable {
-                    deps.reminderScheduler.cancelByTask(taskId, deps.currentUser.scopedUserId.value)
-                }.getOrElse {
-                    report(it, CANCEL_REMINDERS_FAILED, "Could not delete — its reminder is still scheduled")
-                    return@launch
-                }
-            if (cancelOutcome is ReminderCancelOutcome.Unconfirmed) {
-                // The alarm could not be confirmed stopped, but the delete still goes ahead:
-                // the reminder row goes with the task, and a stale unit that fires afterwards
-                // finds no row and shows nothing. Blocking the delete here would make the
-                // task undeletable for as long as the systemd user manager is unreachable.
-                deps.logger.w {
-                    "Task $taskId deleted while its reminder alarm could not be confirmed " +
-                        "stopped: ${cancelOutcome.reason}"
-                }
-            }
-
-            val deleted = deps.taskRepo.softDelete(taskId)
-            if (deleted.isFailure) {
-                report(
-                    deleted.exceptionOrNull() ?: IllegalStateException("delete failed"),
-                    SOFT_DELETE_FAILED,
-                    "Delete failed",
-                )
+            val outcome = deps.reminderMutationCoordinator.mutate { deletion.delete(taskId) }
+            if (outcome is AgendaDeleteOutcome.Failed) {
+                report(outcome.error, outcome.label, outcome.message)
                 return@launch
             }
 
@@ -1011,10 +1013,7 @@ class AgendaViewModel(
         private const val AGENDA_LOAD_FAILED = "agenda.load_failed"
         private const val TOGGLE_COMPLETE_FAILED = "agenda.toggle_complete_failed"
         private const val TOGGLE_PINNED_FAILED = "agenda.toggle_pinned_failed"
-        private const val CANCEL_REMINDERS_FAILED = "agenda.cancel_reminders_failed"
-        private const val SOFT_DELETE_FAILED = "agenda.soft_delete_failed"
         private const val RESTORE_FAILED = "agenda.restore_failed"
-        private const val BULK_DELETE_FAILED = "agenda.bulk_delete_failed"
         private const val BULK_MERGE_FAILED = "agenda.bulk_merge_failed"
         private const val BULK_COMPLETE_FAILED = "agenda.bulk_complete_failed"
     }

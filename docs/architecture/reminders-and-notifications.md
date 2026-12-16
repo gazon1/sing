@@ -287,6 +287,10 @@ delete the rows, and only then soft-delete the task.
   reminders of every member are removed before the archive — one critical section for the
   whole batch, under the same reminder lock — and a cleanup that fails keeps the series
   where the user can try again.
+- **The agenda deletes the same way.** The agenda's single delete and its bulk delete
+  remove the reminders of the tasks they delete under the same reminder lock, before the
+  task rows are written: a task that leaves the active lists from the agenda leaves its
+  reminder rows behind it just as surely as one deleted from its own screen.
 - **The undo restores the tasks, not the reminders.** The reminders were removed on
   purpose; a restore that silently re-armed them would deliver notifications for
   occurrences the user has already been reminded about. A restored task is a task without

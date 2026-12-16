@@ -636,6 +636,8 @@ private class JourneyScreens(private val scope: TestScope) {
             logger = Logger,
             draftStore = draftStore,
             reminderScheduler = fakes.scheduler,
+            reminderRepo = fakes.reminderRepo,
+            reminderMutationCoordinator = fakes.reminderMutationCoordinator,
             currentUser = fakes.currentUser,
             taskMutations = FakeTaskMutationsUseCase(fakes.taskRepo),
             completion = TaskReopenUseCase(fakes.taskRepo, fakes.projectsRepo, clock),

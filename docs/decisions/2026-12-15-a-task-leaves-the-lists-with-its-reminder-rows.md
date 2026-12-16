@@ -81,6 +81,12 @@ and a restore that silently re-armed them would deliver notifications for occurr
 user has already been reminded about. A restored task is a task without a reminder until
 the user sets one again — the same contract the single delete and archive already had.
 
+**The agenda deletes the same way.** The agenda screen deletes tasks too — one at a time
+and in bulk — and it used to soft-delete the task rows and nothing else, so the reminders
+of the deleted tasks stayed armed and deliverable. It removes them under the same
+reminder lock, before the task rows are written: the same step, in the same order, with
+the same outcomes.
+
 ## Rationale
 
 **Why the row deletion decides the outcome.** The two halves fail differently. The alarm
@@ -115,9 +121,12 @@ implementations of one destructive lifecycle step are two contracts, and they dr
 - The cleanup and the write that follows it are one critical section, so no reminder can
   be created for a task between the moment its reminders are removed and the moment it
   leaves the active lists.
+- A task deleted from the agenda leaves no reminder rows either, and a failed cleanup
+  there keeps the task.
 
 ## Links
 
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/presentation/viewmodel/slot/TaskLifecycleSlot.kt`
+- `shared/src/commonMain/kotlin/com/singularity/todo/feature/agenda/presentation/viewmodel/AgendaTaskDeletion.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/reminders/ReminderDelivery.kt`
 - `docs/architecture/reminders-and-notifications.md`
