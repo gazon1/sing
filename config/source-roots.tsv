@@ -61,3 +61,9 @@
 :androidApp	debug	androidApp/src/debug	-
 :desktopApp	main	desktopApp/src/main	-
 :mcp-server	main	mcp-server/src/main	-
+# The JVM-only Spring AI Agent spike (#3571). It is a SPIKE: nothing in the
+# application depends on it, so its code belongs to no tree — the same place the
+# desktop application and the MCP server keep theirs. The root is here so that
+# the selector can see a change IN the spike; the spike's own suite is selected
+# by its test source set (scripts/test-impact-map.py).
+:desktop-ai	main	desktop-ai/src/main	-

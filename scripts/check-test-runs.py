@@ -176,6 +176,9 @@ SOURCE_SETS = {
     "core-domain:jvmTest": "core-domain/build/test-results/jvmTest",
     "desktopApp:test": "desktopApp/build/test-results/test",
     "mcp-server:test": "mcp-server/build/test-results/test",
+    # The JVM-only Spring AI Agent spike (#3571). Its suite is a JVM suite of a
+    # JVM module, so its report is where every other JVM module's report is.
+    "desktop-ai:test": "desktop-ai/build/test-results/test",
     # The Android module's JVM unit tests. AGP writes the report of the
     # `testDebugUnitTest` variant — the task CI names is the `:androidApp:test`
     # lifecycle, and the variant task is the one that produces the XML.
@@ -192,6 +195,7 @@ _TASK_PATH_TO_LABEL: dict[str, str] = {
     ":core-domain:jvmTest": "core-domain:jvmTest",
     ":desktopApp:test": "desktopApp:test",
     ":mcp-server:test": "mcp-server:test",
+    ":desktop-ai:test": "desktop-ai:test",
     ":androidApp:test": "androidApp:test",
     ":androidApp:testDebugUnitTest": "androidApp:test",
 }
@@ -306,6 +310,7 @@ EXPECTED_CLASS_SOURCES = {
     "desktopApp:test": ("desktopApp/src/jvmTest/kotlin",),
     "androidApp:test": ("androidApp/src/test/kotlin",),
     "mcp-server:test": ("mcp-server/src/test/kotlin",),
+    "desktop-ai:test": ("desktop-ai/src/test/kotlin",),
 }
 
 #: The path fragments whose classes do NOT belong to a label.

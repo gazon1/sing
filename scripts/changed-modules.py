@@ -736,6 +736,13 @@ TASKS: ModuleChecks = ModuleChecks({
     ],
     'tools:unwritten-properties': [':tools:unwritten-properties:test'],
     'import-cli': [':import-cli:test', ':import-cli:detekt'],
+    # The JVM-only Spring AI Agent spike (#3571). Its own suite, its detekt run
+    # and the gate that proves Spring never reaches the mobile or shared graphs.
+    'desktop-ai': [
+        ':desktop-ai:test',
+        ':desktop-ai:detekt',
+        ':desktop-ai:verifySpringIsolation',
+    ],
 })
 
 #: What a change in a module can break.
@@ -766,6 +773,10 @@ DOWNSTREAM: dict[str, list[str]] = {
     'mvi': ['mvi', 'mvi-consumer', 'shared', 'androidApp', 'desktopApp', 'mcp-server'],
     'mvi-consumer': ['mvi-consumer'],
     'shared': ['shared', 'androidApp', 'desktopApp', 'mcp-server', 'import-cli'],
+    # The spike compiles against `:shared`, so a change in `:shared` reaches it.
+    # The spike reaches nothing: it is a leaf, and nothing in the application
+    # depends on it.
+    'desktop-ai': ['desktop-ai'],
     'desktopApp': ['desktopApp'],
     'androidApp': ['androidApp'],
     'mcp-server': ['mcp-server'],
@@ -789,6 +800,7 @@ DETEKT_CONSUMERS: list[str] = [
     ':mvi-consumer:detekt',
     ':adr-core:detekt',
     ':adr-cli:detekt',
+    ':desktop-ai:detekt',
 ]
 
 #: What the plan does with a module the build includes CONDITIONALLY.
@@ -848,6 +860,7 @@ COMPILE_TASKS: dict[str, list[str]] = {
     'adr-cli': [':adr-cli:compileKotlin', ':adr-cli:compileTestKotlin'],
     'detekt-rules': [':detekt-rules:compileKotlin', ':detekt-rules:compileTestKotlin'],
     'desktopApp': [':desktopApp:compileKotlin', ':desktopApp:compileTestKotlin'],
+    'desktop-ai': [':desktop-ai:compileKotlin', ':desktop-ai:compileTestKotlin'],
     'mcp-server': [':mcp-server:compileKotlin', ':mcp-server:compileTestKotlin'],
     'androidApp': [':androidApp:compileDebugKotlin'],
     'tools:unwritten-properties': [':tools:unwritten-properties:compileKotlin', ':tools:unwritten-properties:compileTestKotlin'],

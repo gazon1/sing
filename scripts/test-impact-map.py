@@ -361,6 +361,7 @@ TEST_SOURCE_DIRS: dict[str, str] = {
     'shared/src/androidHostTest': 'shared',
     'desktopApp/src/jvmTest': 'desktopApp',
     'mcp-server/src/test': 'mcp-server',
+    'desktop-ai/src/test': 'desktop-ai',
     'androidApp/src/test': 'androidApp',
 }
 
@@ -408,6 +409,7 @@ SOURCE_SET_TASKS: dict[str, str] = {
     'shared/src/androidHostTest': ':shared:testAndroidHostTest',
     'desktopApp/src/jvmTest': ':desktopApp:test',
     'mcp-server/src/test': ':mcp-server:test',
+    'desktop-ai/src/test': ':desktop-ai:test',
     # `:androidApp:test` is a LIFECYCLE task in the Android Gradle plugin: it
     # depends on `testDebugUnitTest` and `testReleaseUnitTest` and runs
     # neither. Gradle rejects `--tests` on it — "Unknown command-line option

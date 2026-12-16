@@ -434,6 +434,23 @@ hooks {
         check = "./gw :desktopApp:test --quiet -Pcoverage.enabled=false"
       }
 
+      // The JVM-only Spring AI Agent spike (#3571). Its own suite, and the gate
+      // that proves the boundary the spike must not cross: Spring must never
+      // reach the mobile or the shared dependency graphs. The gate resolves the
+      // graphs and reads them, so a Spring component on the Android classpath
+      // fails the build instead of quietly costing the APK its size.
+      ["desktop-ai:test"] {
+        exclusive = true
+        profiles = List("!fast")
+        check = "./gw :desktop-ai:test --quiet -Pcoverage.enabled=false"
+      }
+
+      ["desktop-ai:verifySpringIsolation"] {
+        exclusive = true
+        profiles = List("!fast")
+        check = "./gw :desktop-ai:verifySpringIsolation --quiet"
+      }
+
       ["adr-cli:test"] {
         exclusive = true
         profiles = List("!fast")
@@ -449,7 +466,7 @@ hooks {
       ["executed test counts"] {
         exclusive = true
         profiles = List("full")
-        check = "python3 scripts/check-test-runs.py --require shared:jvmTest,shared:archTest,desktopApp:test --max-age 21600"
+        check = "python3 scripts/check-test-runs.py --require shared:jvmTest,shared:archTest,desktopApp:test,desktop-ai:test --max-age 21600"
       }
 
       ["gate script tests"] {
@@ -491,7 +508,7 @@ hooks {
       ["detekt"] {
         exclusive = true
         profiles = List("full")
-        check = "./gw :shared:detekt :core-database:detekt :core-domain:detekt :core-base:detekt :desktopApp:detekt :androidApp:detekt :detekt-rules:detekt :import-cli:detekt :mvi:detekt :mvi-consumer:detekt --quiet"
+        check = "./gw :shared:detekt :core-database:detekt :core-domain:detekt :core-base:detekt :desktopApp:detekt :desktop-ai:detekt :androidApp:detekt :detekt-rules:detekt :import-cli:detekt :mvi:detekt :mvi-consumer:detekt --quiet"
       }
 
       ["detekt (changed files only)"] {

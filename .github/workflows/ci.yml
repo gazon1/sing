@@ -902,6 +902,19 @@ jobs:
             eval "$command -Pcoverage.enabled=false"
           done < selection.txt
 
+      # The boundary of the JVM-only Spring AI Agent spike (#3571): Spring must
+      # never reach the mobile or the shared dependency graphs. The task
+      # resolves those graphs and reads them, so the answer is a fact about
+      # the build rather than a promise in a comment — one implementation line
+      # in ":shared" would put Spring Framework and Jackson 3 on the Android
+      # runtime, and nothing in the sources would say so.
+      #
+      # It runs HERE, on every pull request into dev, and not only on the
+      # full-validation paths: a leak is cheapest to find while the change that
+      # made it is still open.
+      - name: Spring stays off the mobile and shared graphs
+        run: ./gradlew :desktop-ai:verifySpringIsolation --quiet
+
   # One Gradle invocation => one JVM start, one configuration phase, and the
   # tests run ONCE. The previous shape ran jvmTest twice (this job and
   # slow-tests), once more inside koverReport, and mcp-server:test twice (here
@@ -1179,6 +1192,7 @@ jobs:
             :mvi-consumer:jvmTest \
             :mvi-consumer:testAndroidHostTest \
             :tools:unwritten-properties:test \
+            :desktop-ai:test \
             -Ptest.population="$TEST_POPULATION" \
             -Pcoverage.enabled=false \
             -Dsingularity.test.steps=true -Dsingularity.test.a11y=fail \
@@ -1186,6 +1200,15 @@ jobs:
             ${{ github.event_name == 'pull_request' && '-Dretry.failOnPassedAfterRetry=false' || '' }} \
             ${{ github.event_name != 'pull_request' && '-Dretry.failOnPassedAfterRetry=true' || '' }} \
             2>&1 | tee build.log
+
+      # The boundary of the JVM-only Spring AI Agent spike (#3571), on the
+      # full-validation paths. The task resolves the mobile and shared
+      # dependency graphs and reads them, so "Spring is JVM-only" is a fact
+      # about the build and not a promise in a comment: one implementation line
+      # in ":shared" would put Spring Framework and Jackson 3 on the Android
+      # runtime, and nothing in the sources would say so.
+      - name: Spring stays off the mobile and shared graphs
+        run: ./gradlew :desktop-ai:verifySpringIsolation --quiet
 
       # The library boundaries.
       #

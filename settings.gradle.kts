@@ -426,6 +426,14 @@ kover {
         ":adr-cli",
         ":tools:unwritten-properties",
         ":import-cli",
+        // The JVM-only Spring AI Agent spike (#3571). A spike is not
+        // application code: its classes are the spike's own, its suite runs
+        // outside the coverage job, and nothing in the application depends on
+        // it — so the day it grows a dependency the other way round the report
+        // would score it 0% while the reader assumes the app is measured. The
+        // exclusion says that out loud instead of leaving it to the accident
+        // that nothing depends on the module yet.
+        ":desktop-ai",
     )
     instrumentation {
         includedClasses.add("com.singularity.todo.*")
@@ -486,6 +494,11 @@ kover {
 include(":androidApp")
 include(":desktopApp")
 include(":shared")
+// The JVM-only Spring AI Agent spike (#3571). A SPIKE: nothing in the application
+// depends on it, so it cannot enable a production feature, and its Spring
+// dependencies never reach `:shared`, `:androidApp` or the mobile runtime — the
+// module proves that with `verifySpringIsolation`.
+include(":desktop-ai")
 // The reusable MVI runtime (#3270). `:shared` depends on it; it depends on nothing of the
 // application's — no Compose, Koin, Room, Navigation or app error types.
 include(":mvi")
