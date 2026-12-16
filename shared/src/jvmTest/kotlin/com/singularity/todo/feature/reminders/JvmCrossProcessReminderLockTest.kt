@@ -337,8 +337,12 @@ class JvmCrossProcessReminderLockTest {
                 holder.firstLine(HOLDER_STARTUP_SECONDS),
                 "the holder must take the lock first",
             )
-            assertFalse(
-                lockIsFree(file),
+            // The question "is the operating system's lock free?" is asked of another
+            // process: this JVM asks it of itself and gets the answer of its own
+            // pending lock attempt, which is a different question.
+            assertEquals(
+                "locked",
+                probeLockState(java, file),
                 "the other process holds the operating system's lock",
             )
 
@@ -361,15 +365,15 @@ class JvmCrossProcessReminderLockTest {
             )
 
             assertTrue(
-                lockIsFree(file),
+                acquired.await(TIMEOUT_SECONDS, TimeUnit.SECONDS),
                 "the operating system's lock is released once the holder is dead",
             )
-
-            assertTrue(
-                acquired.await(TIMEOUT_SECONDS, TimeUnit.SECONDS),
-                "the lock is free once the holder is dead",
-            )
             assertTrue(done.await(TIMEOUT_SECONDS, TimeUnit.SECONDS), "the waiter is done")
+            assertEquals(
+                "free",
+                probeLockState(java, file),
+                "the operating system's lock is free once the holder is dead",
+            )
         } finally {
             scope.cancel()
             holder.kill()
@@ -467,5 +471,67 @@ class JvmCrossProcessReminderLockTest {
                 .redirectOutput(output)
                 .start()
         return Holder(process, output)
+    }
+
+    /**
+     * What another process sees of the operating system's lock on the file.
+     *
+     * "free" or "locked", answered by a second JVM that tries the lock and reports
+     * what the kernel said. The question has to be asked of another process: a JVM
+     * that holds a lock — or is waiting for one — gets
+     * [java.nio.channels.OverlappingFileLockException] instead of the kernel's answer,
+     * and that exception says something about this JVM, not about the file.
+     *
+     * The probe runs from its source file, like the holder: the test classpath is not
+     * something a child process can be pointed at reliably.
+     */
+    private fun probeLockState(
+        java: File,
+        lockFile: File,
+    ): String? {
+        val source = File(tempDir, "ProbeLock.java")
+        source.writeText(
+            """
+            import java.io.File;
+            import java.io.RandomAccessFile;
+            import java.nio.channels.FileChannel;
+            import java.nio.channels.FileLock;
+            import java.nio.channels.OverlappingFileLockException;
+
+            public class ProbeLock {
+                public static void main(String[] args) throws Exception {
+                    RandomAccessFile raf = new RandomAccessFile(new File(args[0]), "rw");
+                    FileChannel channel = raf.getChannel();
+                    FileLock lock;
+                    try {
+                        lock = channel.tryLock();
+                    } catch (OverlappingFileLockException e) {
+                        System.out.println("locked");
+                        System.out.flush();
+                        return;
+                    }
+                    if (lock == null) {
+                        System.out.println("locked");
+                    } else {
+                        lock.release();
+                        System.out.println("free");
+                    }
+                    System.out.flush();
+                }
+            }
+            """.trimIndent(),
+        )
+        val output = File(tempDir, "probe.out")
+        val process =
+            ProcessBuilder(java.path, source.path, lockFile.path)
+                .redirectErrorStream(true)
+                .redirectOutput(output)
+                .start()
+        val finished = process.waitFor(HOLDER_STARTUP_SECONDS, TimeUnit.SECONDS)
+        if (!finished) {
+            process.destroyForcibly()
+            return null
+        }
+        return output.readLines().firstOrNull { it.isNotBlank() }
     }
 }
