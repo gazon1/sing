@@ -1,9 +1,11 @@
 package com.singularity.todo.core.ai
 
 import com.singularity.todo.core.llm.AgentEvent
+import com.singularity.todo.core.llm.ToolCallStatus
 import com.singularity.todo.core.llm.contract.ChatMessage
 import com.singularity.todo.core.llm.contract.ModelStreamFrame
 import com.singularity.todo.core.llm.contract.ToolDefinition
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
@@ -12,6 +14,7 @@ import kotlinx.serialization.Serializable
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -309,5 +312,201 @@ class ToolCallLoopTest {
                 .toList()
 
             assertEquals(listOf(EchoTool.NAME), model.offeredTools[0].map { it.name })
+        }
+
+    /**
+     * A tool that fails on purpose, next to a tool that works.
+     *
+     * Two tools in one round are the case where a failure can spread: a loop that stops
+     * at the first failure never answers the second call, and the model waits forever
+     * for a tool result that never comes.
+     */
+    private class BoomTool : JsonTool<EchoInput>(EchoInput.serializer(), "boom", "Always fails.") {
+        override suspend fun execute(args: EchoInput): String = throw IllegalStateException("no")
+    }
+
+    @Test
+    fun `several tools called in one round all run and all reach the model`() =
+        runTest {
+            val first = EchoTool()
+            val second =
+                object : JsonTool<EchoInput>(EchoInput.serializer(), "second", "The second tool.") {
+                    val calls = mutableListOf<EchoInput>()
+
+                    override suspend fun execute(args: EchoInput): String {
+                        calls += args
+                        return "second:${args.value}"
+                    }
+                }
+            val model =
+                ScriptedModel(
+                    listOf(
+                        listOf(
+                            ModelStreamFrame.ToolCallComplete(
+                                id = "call-1",
+                                name = EchoTool.NAME,
+                                arguments = """{"value":"one"}""",
+                            ),
+                            ModelStreamFrame.ToolCallComplete(
+                                id = "call-2",
+                                name = "second",
+                                arguments = """{"value":"two"}""",
+                            ),
+                        ),
+                        listOf(ModelStreamFrame.TextDelta("Both done.")),
+                    ),
+                )
+
+            ToolCallLoop(tools = listOf(first, second))
+                .run(initialMessages(), model::stream)
+                .toList()
+
+            assertEquals(listOf(EchoInput("one")), first.calls)
+            assertEquals(listOf(EchoInput("two")), second.calls)
+
+            // Each call is answered with its own id, in the order the calls were made.
+            val results = model.conversations[1].filterIsInstance<ChatMessage.ToolResult>()
+            assertEquals(listOf("call-1", "call-2"), results.map { it.callId })
+            assertEquals(listOf("echoed:one", "second:two"), results.map { it.content })
+        }
+
+    @Test
+    fun `a tool that fails does not stop the other tool of the same round`() =
+        runTest {
+            val working = EchoTool()
+            val model =
+                ScriptedModel(
+                    listOf(
+                        listOf(
+                            ModelStreamFrame.ToolCallComplete(id = "call-1", name = "boom", arguments = "{}"),
+                            ModelStreamFrame.ToolCallComplete(
+                                id = "call-2",
+                                name = EchoTool.NAME,
+                                arguments = """{"value":"still here"}""",
+                            ),
+                        ),
+                        listOf(ModelStreamFrame.TextDelta("One of them failed.")),
+                    ),
+                )
+
+            ToolCallLoop(tools = listOf(BoomTool(), working))
+                .run(initialMessages(), model::stream)
+                .toList()
+
+            val results = model.conversations[1].filterIsInstance<ChatMessage.ToolResult>()
+            assertEquals(2, results.size, "both calls are answered: ${results.map { it.callId }}")
+            assertTrue(results[0].isError, "the failed call is an error")
+            assertTrue(!results[1].isError, "the call that worked is not")
+            assertEquals(listOf(EchoInput("still here")), working.calls)
+        }
+
+    @Test
+    fun `a call is announced as running before it is finished and the turn ends last`() =
+        runTest {
+            val tool = EchoTool()
+            val model =
+                ScriptedModel(
+                    listOf(
+                        listOf(
+                            ModelStreamFrame.ToolCallComplete(
+                                id = "call-1",
+                                name = EchoTool.NAME,
+                                arguments = """{"value":"hello"}""",
+                            ),
+                        ),
+                        listOf(ModelStreamFrame.TextDelta("Done.")),
+                    ),
+                )
+
+            val events =
+                ToolCallLoop(tools = listOf(tool))
+                    .run(initialMessages(), model::stream)
+                    .toList()
+
+            val statuses =
+                events.filterIsInstance<AgentEvent.ToolCallUpdated>().map {
+                    it.id to it.status
+                }
+            assertEquals(
+                listOf("call-1" to ToolCallStatus.RUNNING, "call-1" to ToolCallStatus.COMPLETED),
+                statuses,
+                "the call is announced as running before it is reported as finished: $events",
+            )
+            assertTrue(
+                events.last() is AgentEvent.TurnCompleted,
+                "the turn ends last: $events",
+            )
+        }
+
+    @Test
+    fun `the text of the turn arrives in the order the model sent it and once each`() =
+        runTest {
+            val model =
+                ScriptedModel(
+                    listOf(
+                        listOf(
+                            ModelStreamFrame.TextDelta("You "),
+                            ModelStreamFrame.TextDelta("said "),
+                            ModelStreamFrame.TextDelta("hello."),
+                        ),
+                    ),
+                )
+
+            val events =
+                ToolCallLoop(tools = emptyList())
+                    .run(initialMessages(), model::stream)
+                    .toList()
+
+            assertEquals(
+                listOf("You ", "said ", "hello."),
+                events.filterIsInstance<AgentEvent.TextDelta>().map { it.text },
+            )
+            assertEquals(
+                listOf(
+                    AgentEvent.TextDelta("You "),
+                    AgentEvent.TextDelta("said "),
+                    AgentEvent.TextDelta("hello."),
+                    AgentEvent.TurnCompleted,
+                ),
+                events,
+                "no event is lost and none is repeated: $events",
+            )
+        }
+
+    @Test
+    fun `a cancelled tool does not become a failed tool`() =
+        runTest {
+            val cancelling =
+                object : JsonTool<EchoInput>(EchoInput.serializer(), "cancelled", "Cancels.") {
+                    override suspend fun execute(args: EchoInput): String = throw CancellationException("gone")
+                }
+            val model =
+                ScriptedModel(
+                    listOf(
+                        listOf(
+                            ModelStreamFrame.ToolCallComplete(
+                                id = "call-1",
+                                name = "cancelled",
+                                arguments = "{}",
+                            ),
+                        ),
+                    ),
+                )
+
+            // A cancellation is the caller's own doing, not a failure of the tool: it has
+            // to reach the caller as a cancellation, or the caller keeps waiting for a
+            // turn that was called off.
+            val failure =
+                assertFailsWith<CancellationException> {
+                    ToolCallLoop(tools = listOf(cancelling))
+                        .run(initialMessages(), model::stream)
+                        .toList()
+                }
+
+            assertEquals(
+                1,
+                model.conversations.size,
+                "the turn was called off: the model was never asked another round",
+            )
         }
 }
