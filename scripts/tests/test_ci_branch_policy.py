@@ -128,6 +128,7 @@ def evaluate_expression(expression: object, context: dict[str, Any]) -> object:
         "inputs": _wrap(context.get("inputs") or {}),
         "steps": _wrap(context.get("steps") or {}),
         "env": _wrap(context.get("env") or {}),
+        "matrix": _wrap(context.get("matrix") or {}),
         "contains": _contains,
         "_pluck": _pluck,
         "always": lambda: True,
@@ -135,6 +136,9 @@ def evaluate_expression(expression: object, context: dict[str, Any]) -> object:
         "failure": lambda: status == "failure",
         "cancelled": lambda: status == "cancelled",
         "format": lambda template, *args: str(template).format(*args),
+        "true": True,
+        "false": False,
+        "null": None,
     }
     return eval(code, {"__builtins__": {}}, names)  # noqa: S307
 
@@ -150,6 +154,9 @@ def _event_context(
     manual_population: str = "",
     population: str = "",
     path_outputs: dict[str, bool] | None = None,
+    schedule_cron: str = "",
+    cold_cache: bool = False,
+    matrix_variant: str = "free",
 ) -> dict[str, Any]:
     outputs = {
         name: "false"
@@ -158,12 +165,9 @@ def _event_context(
             "gates",
             "android",
             "shared",
-            "desktop",
-            "adr",
             "openspec",
             "maestro",
             "release",
-            "all",
         )
     }
     for name, enabled in (path_outputs or {}).items():
@@ -190,6 +194,7 @@ def _event_context(
             "base_ref": base if event == "pull_request" else "",
             "head_ref": head if event == "pull_request" else "",
             "event": {
+                "schedule": schedule_cron,
                 "label": {"name": label_name},
                 "pull_request": {
                     "base": {"ref": base},
@@ -199,7 +204,8 @@ def _event_context(
             },
         },
         "needs": needs,
-        "inputs": {"population": manual_population},
+        "inputs": {"population": manual_population, "cold_cache": cold_cache},
+        "matrix": {"variant": matrix_variant},
         "_status": "success",
     }
 
@@ -229,6 +235,20 @@ def _step_enabled(job_name: str, step_name: str, context: dict[str, Any]) -> boo
             condition = step.get("if")
             return True if condition is None else bool(evaluate_expression(condition, context))
     raise AssertionError(f"{job_name} has no step named {step_name!r}")
+
+
+def _setup_cache_disabled(job_name: str, context: dict[str, Any]) -> bool:
+    job = (_workflow().get("jobs") or {}).get(job_name) or {}
+    for step in job.get("steps") or []:
+        if not isinstance(step, dict):
+            continue
+        if step.get("uses") != "./.github/actions/setup-jvm-gradle":
+            continue
+        value = (step.get("with") or {}).get("cache-disabled")
+        if value is None:
+            raise AssertionError(f"{job_name}'s setup-jvm-gradle does not pass cache-disabled")
+        return bool(evaluate_expression(value, context))
+    raise AssertionError(f"{job_name} has no setup-jvm-gradle step")
 
 
 def _step_script(step_id: str) -> str:
@@ -340,7 +360,7 @@ class PopulationRoutingTest(unittest.TestCase):
                     labels=[],
                 )
 
-    def test_run_full_tests_label_on_dev_pr_selects_full_from_event_or_list(self):
+    def test_dev_pr_ignores_the_old_run_full_tests_label(self):
         for case in (
             {"label_name": "run-full-tests", "labels": []},
             {"label_name": "", "labels": ["run-full-tests"]},
@@ -348,7 +368,7 @@ class PopulationRoutingTest(unittest.TestCase):
         ):
             with self.subTest(case=case):
                 self.assert_selected(
-                    "full",
+                    "fast",
                     event="pull_request",
                     base="dev",
                     head="feature/example",
@@ -356,7 +376,7 @@ class PopulationRoutingTest(unittest.TestCase):
                 )
 
     def test_unknown_or_missing_labels_are_ignored_on_dev_pr(self):
-        for labels in (["run-device-tests"], [], "null", "not-json"):
+        for labels in (["run-device-tests"], ["run-full-tests"], [], "null", "not-json"):
             with self.subTest(labels=labels):
                 self.assert_selected(
                     "fast",
@@ -496,6 +516,8 @@ class EventToJobContractTest(unittest.TestCase):
             label_name=str(case.get("label_name", "")),
             labels=tuple(case.get("labels") or ()),
             manual_population=str(case.get("manual_population", "")),
+            schedule_cron=str(case.get("schedule_cron", "")),
+            cold_cache=bool(case.get("cold_cache", False)),
             population=selected,
             path_outputs=path_outputs,
         )
@@ -508,52 +530,66 @@ class EventToJobContractTest(unittest.TestCase):
 
     def _assert_ci_core(self, enabled: set[str]) -> None:
         self.assertIn("changes", enabled)
-        self.assertIn("concurrency", enabled)
         self.assertIn("ci-gate", enabled)
 
-    def test_fast_dev_pr_runs_quick_and_the_fast_suite_without_coverage(self):
+    def test_dev_pr_runs_only_the_fast_signal_and_minimal_android_compile(self):
         selected, enabled, context = self._route(
             event="pull_request",
             ref="refs/pull/1/merge",
             base="dev",
             head="feature/example",
-            labels=[],
+            labels=["run-full-tests"],
             path_outputs={"shared": True},
         )
         self.assertEqual("fast", selected)
         self._assert_ci_core(enabled)
         self.assertIn("quick", enabled)
-        self.assertIn("tests", enabled)
-        self.assertIn("detekt", enabled)
         self.assertIn("android", enabled)
-        self.assertNotIn("static", enabled)
+        for job in ("static", "tests", "detekt", "concurrency", "publish-allure"):
+            self.assertNotIn(job, enabled)
+
+        free = {**context, "matrix": {"variant": "free"}}
+        pro = {**context, "matrix": {"variant": "pro"}}
+        self.assertTrue(
+            _step_enabled("android", "Compile the Android target (dev pull request)", free)
+        )
+        self.assertFalse(_step_enabled("android", "Compile / lint / test", free))
+        self.assertFalse(
+            _step_enabled("android", "Compile the Android target (dev pull request)", pro)
+        )
+        self.assertFalse(_step_enabled("android", "Compile / lint / test", pro))
+
+    def test_dev_pr_runs_static_only_when_the_tooling_paths_changed(self):
+        selected, enabled, _context = self._route(
+            event="pull_request",
+            ref="refs/pull/1/merge",
+            base="dev",
+            head="feature/example",
+            path_outputs={"scripts": True, "gates": True},
+        )
+        self.assertEqual("fast", selected)
+        self._assert_ci_core(enabled)
+        self.assertIn("quick", enabled)
+        self.assertIn("static", enabled)
+        self.assertNotIn("android", enabled)
+        self.assertNotIn("tests", enabled)
+        self.assertNotIn("detekt", enabled)
+        self.assertNotIn("concurrency", enabled)
         self.assertNotIn("publish-allure", enabled)
-        self.assertEqual("false", _job_env("tests", "COVERAGE_ENABLED", context))
 
-    def test_full_label_dev_pr_skips_quick_and_enables_coverage(self):
-        for case in (
-            {"label_name": "", "labels": ["run-full-tests"]},
-            {"label_name": "run-full-tests", "labels": []},
-        ):
-            with self.subTest(case=case):
-                selected, enabled, context = self._route(
-                    event="pull_request",
-                    ref="refs/pull/1/merge",
-                    base="dev",
-                    head="feature/example",
-                    path_outputs={"shared": True},
-                    **case,
-                )
-                self.assertEqual("full", selected)
-                self._assert_ci_core(enabled)
-                self.assertNotIn("quick", enabled)
-                self.assertIn("tests", enabled)
-                self.assertIn("detekt", enabled)
-                self.assertIn("android", enabled)
-                self.assertNotIn("publish-allure", enabled)
-                self.assertEqual("true", _job_env("tests", "COVERAGE_ENABLED", context))
+    def test_dev_tooling_only_pr_does_not_enable_a_fast_suite_or_heavy_job(self):
+        _selected, enabled, _context = self._route(
+            event="pull_request",
+            ref="refs/pull/1/merge",
+            base="dev",
+            head="feature/example",
+            path_outputs={"scripts": True},
+        )
+        self.assertIn("static", enabled)
+        for job in ("tests", "detekt", "android", "concurrency", "publish-allure"):
+            self.assertNotIn(job, enabled)
 
-    def test_main_pr_keeps_full_release_validation_regardless_of_label(self):
+    def test_main_pr_runs_full_validation_regardless_of_label(self):
         for head, labels in (
             ("dev", []),
             ("dev", ["run-full-tests"]),
@@ -570,7 +606,7 @@ class EventToJobContractTest(unittest.TestCase):
                 )
                 self.assertEqual("full", selected)
                 self._assert_ci_core(enabled)
-                for job in ("static", "tests", "detekt", "android"):
+                for job in ("static", "tests", "detekt", "android", "concurrency"):
                     self.assertIn(job, enabled)
                 self.assertNotIn("quick", enabled)
                 self.assertNotIn("publish-allure", enabled)
@@ -578,7 +614,7 @@ class EventToJobContractTest(unittest.TestCase):
                 self.assertTrue(_step_enabled("tests", "Slow tests ran", context))
                 self.assertIn("slow", wg.load_populations()["full"])
 
-    def test_push_dev_runs_fast_population_coverage_and_allure_publication(self):
+    def test_push_dev_runs_fast_integration_without_detekt_coverage_or_allure(self):
         selected, enabled, context = self._route(
             event="push",
             ref="refs/heads/dev",
@@ -587,10 +623,12 @@ class EventToJobContractTest(unittest.TestCase):
         )
         self.assertEqual("fast", selected)
         self._assert_ci_core(enabled)
-        for job in ("static", "tests", "detekt", "android", "publish-allure"):
+        for job in ("static", "tests", "android", "concurrency"):
             self.assertIn(job, enabled)
-        self.assertNotIn("quick", enabled)
-        self.assertEqual("true", _job_env("tests", "COVERAGE_ENABLED", context))
+        for job in ("detekt", "quick", "publish-allure"):
+            self.assertNotIn(job, enabled)
+        self.assertEqual("false", _job_env("tests", "COVERAGE_ENABLED", context))
+        self.assertNotIn("slow", wg.population_tags("fast"))
 
     def test_push_main_runs_minimal_exact_sha_post_merge_gate(self):
         selected, enabled, context = self._route(
@@ -601,7 +639,7 @@ class EventToJobContractTest(unittest.TestCase):
         )
         self.assertEqual("fast", selected)
         self._assert_ci_core(enabled)
-        for job in ("static", "tests", "android"):
+        for job in ("static", "tests", "android", "concurrency"):
             self.assertIn(job, enabled)
         for job in ("detekt", "quick", "publish-allure"):
             self.assertNotIn(job, enabled)
@@ -615,23 +653,188 @@ class EventToJobContractTest(unittest.TestCase):
         )
         self.assertEqual("full", selected)
         self._assert_ci_core(enabled)
-        for job in ("static", "tests", "detekt", "android", "publish-allure"):
+        for job in ("static", "tests", "detekt", "android", "concurrency", "publish-allure"):
             self.assertIn(job, enabled)
         self.assertNotIn("quick", enabled)
         self.assertEqual("true", _job_env("tests", "COVERAGE_ENABLED", context))
+        self.assertFalse(_setup_cache_disabled("tests", context))
 
-    def test_manual_dispatch_runs_the_selected_population(self):
+    def test_weekly_schedule_is_a_full_cold_run(self):
+        selected, enabled, context = self._route(
+            event="schedule",
+            ref="refs/heads/main",
+            schedule_cron="0 6 * * 0",
+        )
+        self.assertEqual("full", selected)
+        self._assert_ci_core(enabled)
+        for job in ("static", "tests", "detekt", "android", "concurrency", "publish-allure"):
+            self.assertIn(job, enabled)
+        self.assertNotIn("quick", enabled)
+        for job in ("detekt", "tests", "concurrency", "android"):
+            with self.subTest(job=job):
+                self.assertTrue(_setup_cache_disabled(job, context))
+
+    def test_manual_dispatch_runs_full_and_can_request_a_cold_run(self):
         selected, enabled, context = self._route(
             event="workflow_dispatch",
             ref="refs/heads/dev",
             manual_population="full",
+            cold_cache=True,
         )
         self.assertEqual("full", selected)
         self._assert_ci_core(enabled)
-        for job in ("static", "tests", "detekt", "android", "publish-allure"):
+        for job in ("static", "tests", "detekt", "android", "concurrency", "publish-allure"):
             self.assertIn(job, enabled)
         self.assertNotIn("quick", enabled)
         self.assertEqual("true", _job_env("tests", "COVERAGE_ENABLED", context))
+        for job in ("detekt", "tests", "concurrency", "android"):
+            with self.subTest(job=job):
+                self.assertTrue(_setup_cache_disabled(job, context))
+
+    def test_ordinary_events_keep_the_cache(self):
+        _selected, _enabled, context = self._route(
+            event="pull_request",
+            ref="refs/pull/1/merge",
+            base="main",
+            head="dev",
+            path_outputs={"shared": True},
+        )
+        for job in ("detekt", "tests", "concurrency", "android"):
+            with self.subTest(job=job):
+                self.assertFalse(_setup_cache_disabled(job, context))
+
+    def test_pro_detekt_is_absent_from_short_dev_paths_and_present_on_release_paths(self):
+        cases = (
+            (
+                "dev pull request",
+                dict(
+                    event="pull_request",
+                    ref="refs/pull/1/merge",
+                    base="dev",
+                    head="feature/example",
+                    path_outputs={"shared": True},
+                ),
+                False,
+            ),
+            (
+                "dev push",
+                dict(event="push", ref="refs/heads/dev", push_branch="dev", path_outputs={"shared": True}),
+                False,
+            ),
+            (
+                "main pull request",
+                dict(
+                    event="pull_request",
+                    ref="refs/pull/1/merge",
+                    base="main",
+                    head="dev",
+                    path_outputs={"shared": True},
+                ),
+                True,
+            ),
+            (
+                "main push",
+                dict(event="push", ref="refs/heads/main", push_branch="main", path_outputs={"shared": True}),
+                True,
+            ),
+            (
+                "schedule",
+                dict(event="schedule", ref="refs/heads/main", schedule_cron="0 1 * * *"),
+                True,
+            ),
+            (
+                "manual",
+                dict(event="workflow_dispatch", ref="refs/heads/dev", manual_population="full"),
+                True,
+            ),
+        )
+        for label, route, expected in cases:
+            with self.subTest(path=label):
+                _selected, _enabled, context = self._route(**route)
+                pro = {**context, "matrix": {"variant": "pro"}}
+                self.assertEqual(
+                    expected,
+                    _step_enabled("android", "Gradle (pro detekt)", pro),
+                )
+
+
+class PathFilterAndTriggerContractTest(unittest.TestCase):
+    def test_the_catch_all_filter_and_output_are_gone(self):
+        changes = (_workflow().get("jobs") or {}).get("changes") or {}
+        self.assertNotIn("all", changes.get("outputs") or {})
+
+        filters_text = ""
+        for step in changes.get("steps") or []:
+            if isinstance(step, dict) and step.get("uses") == "dorny/paths-filter@v3":
+                filters_text = str((step.get("with") or {}).get("filters") or "")
+        self.assertTrue(filters_text)
+        parsed = yaml.safe_load(filters_text) or {}
+        self.assertNotIn("all", parsed)
+        self.assertNotIn("- '**'", filters_text)
+
+    def test_no_job_checks_the_removed_all_output(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertNotIn("needs.changes.outputs.all", text)
+        self.assertNotIn("- '**'", text)
+
+    def test_the_run_full_tests_label_is_gone(self):
+        self.assertNotIn("run-full-tests", WORKFLOW.read_text(encoding="utf-8"))
+
+    def test_the_cold_schedule_and_manual_input_exist(self):
+        workflow = _workflow()
+        triggers = workflow.get("on")
+        if not isinstance(triggers, dict):
+            triggers = workflow.get(True) or {}
+
+        crons = [item.get("cron") for item in triggers.get("schedule") or []]
+        self.assertIn("0 1 * * *", crons)
+        self.assertIn("0 6 * * 0", crons)
+
+        cold = ((triggers.get("workflow_dispatch") or {}).get("inputs") or {}).get("cold_cache")
+        self.assertIsNotNone(cold)
+        self.assertEqual("boolean", cold.get("type"))
+        self.assertIs(False, cold.get("default"))
+
+    def test_pull_request_does_not_wait_for_a_label_event(self):
+        workflow = _workflow()
+        triggers = workflow.get("on")
+        if not isinstance(triggers, dict):
+            triggers = workflow.get(True) or {}
+        pull_request = triggers.get("pull_request") or {}
+        self.assertNotIn("labeled", pull_request.get("types") or [])
+
+
+class ColdCacheActionContractTest(unittest.TestCase):
+    ACTION = ROOT / ".github" / "actions" / "setup-jvm-gradle" / "action.yml"
+
+    def _action(self) -> dict:
+        return yaml.safe_load(self.ACTION.read_text(encoding="utf-8")) or {}
+
+    def test_cache_disabled_input_defaults_to_false(self):
+        inputs = self._action().get("inputs") or {}
+        disabled = inputs.get("cache-disabled") or {}
+        self.assertIsNotNone(disabled)
+        self.assertEqual("false", str(disabled.get("default")))
+
+    def test_setup_gradle_receives_the_switch(self):
+        steps = (self._action().get("runs") or {}).get("steps") or []
+        for step in steps:
+            if str(step.get("uses") or "").startswith("gradle/actions/setup-gradle@"):
+                self.assertEqual(
+                    "${{ inputs.cache-disabled }}",
+                    (step.get("with") or {}).get("cache-disabled"),
+                )
+                return
+        self.fail("setup-jvm-gradle has no setup-gradle step")
+
+    def test_robolectric_cache_steps_respect_the_switch(self):
+        steps = (self._action().get("runs") or {}).get("steps") or []
+        by_name = {str(step.get("name")): step for step in steps if step.get("name")}
+        restore = by_name.get("Restore the Robolectric android-all jars") or {}
+        save = by_name.get("Save the Robolectric android-all jars") or {}
+        self.assertIn("inputs.cache-disabled", str(restore.get("if") or ""))
+        self.assertIn("inputs.cache-disabled", str(save.get("if") or ""))
+        self.assertIn("github.ref == 'refs/heads/main'", str(save.get("if") or ""))
 
 
 class SgateBaseRefIsolationTest(unittest.TestCase):

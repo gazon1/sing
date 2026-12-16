@@ -110,6 +110,22 @@ internal class RestoreAttachmentPlan(val files: List<RestoreAttachmentFile>) {
  * A planning that fails gives the copies it took back - in a `finally`, under
  * `NonCancellable`, so that a cancelled planning does not leave copies of the
  * account behind either.
+ *
+ * ## The files of the rows the account keeps
+ *
+ * A restore that keeps the rows the account holds does not write the file of
+ * such a row either: the row stays as it is, its `localPath` stays as it is,
+ * and the bytes on the disk stay as they are. So there is nothing to reserve
+ * for it - and reserving it is worse than nothing: the copy of a file the
+ * restore is not going to write can fail (the disk gave up, the path is not
+ * there to be copied), and a restore that fails over a file it was never
+ * going to touch fails over nothing.
+ *
+ * So the ids of the attachments the account holds are given to the planning,
+ * and the planning leaves them alone. The files that really will be written
+ * are still reserved, and a reservation that fails there is still fatal:
+ * that file is about to be overwritten, and a copy that could not be taken is
+ * a file the restore must not overwrite.
  */
 internal suspend fun planRestoreFiles(
     storage: AttachmentStorage,
@@ -117,6 +133,7 @@ internal suspend fun planRestoreFiles(
     attachmentBytes: Map<String, ByteArray>,
     log: Logger,
     lockPaths: Boolean = true,
+    keptAttachmentIds: Set<String> = emptySet(),
 ): RestoreAttachmentPlan {
     val token = nextId()
     val files = mutableListOf<RestoreAttachmentFile>()
@@ -125,7 +142,7 @@ internal suspend fun planRestoreFiles(
         val writable =
             payload.attachments.filter { att ->
                 val bytes = attachmentBytes["${att.id}.dat"]
-                bytes != null && isIntact(att, bytes)
+                bytes != null && isIntact(att, bytes) && att.id !in keptAttachmentIds
             }
         for (att in writable) {
             val ext = att.mimeType?.substringAfterLast('/') ?: ""

@@ -46,3 +46,33 @@ data class EntityCounts(
     val chatConversations: Int = 0,
     val chatMessages: Int = 0,
 )
+
+/**
+ * Every row of every kind, added up.
+ *
+ * A count per kind is the answer to "how many of *these*", and the screen
+ * that reports a restore wants the other answer too: "how many rows in all".
+ * The sum is here so that the number the person reads is computed the same way
+ * everywhere it is shown.
+ */
+val EntityCounts.totalRows: Int
+    get() =
+        tasks +
+            notes +
+            projects +
+            tags +
+            attachments +
+            attachmentAnnotations +
+            taskTags +
+            taskDependencies +
+            agendaViews +
+            taskReminders +
+            projectReminders +
+            checklistItems +
+            tagGroups +
+            projectTagGroups +
+            savedSearches +
+            timeEntries +
+            profiles +
+            chatConversations +
+            chatMessages

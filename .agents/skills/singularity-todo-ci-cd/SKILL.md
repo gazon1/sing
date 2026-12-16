@@ -48,36 +48,44 @@ tests run with a minimal environment.
 
 ## The job graph — where each verdict is produced
 
-`ci.yml` carries four jobs that produce verdicts, and each one answers a
+`ci.yml` carries the jobs that produce verdicts, and each one answers a
 different question:
 
 | job | what it answers | when it runs |
 |---|---|---|
-| `static` | do the gates pass, and can they still fail? | a change to the gates, or on `dev` / a `main` push |
-| `detekt` | is the code clean? | pull requests, `dev` pushes, schedule, manual dispatch; skipped on `push main` to keep the exact-SHA post-merge gate minimal |
-| `quick` | do the tests THIS change can break pass? | a `dev` pull request running the fast population |
-| `tests` | is the suite green, and (where asked) is the coverage floor met? | wherever app code changed; fast on `dev` PRs, `dev` pushes and `push main` (the minimal exact-SHA post-merge release gate), full on `dev -> main`, the schedule, manual dispatch or a PR labelled `run-full-tests` |
+| `static` | do the gates pass, and can they still fail? | path-filtered to tooling changes on a `dev` PR; unconditional on push, `dev -> main`, schedule and manual dispatch |
+| `detekt` | is the code clean? | `dev -> main`, schedule and manual dispatch only; skipped on `dev` PRs, push `dev` and push `main` |
+| `quick` | do the tests THIS change can break pass? | a `dev` pull request only, running the fast population; this is the only JVM test lane on that path |
+| `tests` | is the suite green, and (where asked) is the coverage floor met? | `dev -> main` (full with slow tests and coverage), push `dev`/`main` (fast without coverage), schedule and manual dispatch |
+| `concurrency` | do the release-critical write classes still prove atomicity? | `dev -> main`, push `dev`/`main`, schedule and manual dispatch; skipped on `dev` PRs |
+| `android` | does the Android target compile? | path-filtered compile-only free leg on a `dev` PR for Android/shared changes; full free/pro matrix on `dev -> main`, push `dev`/`main`, schedule and manual dispatch |
 
-Three facts about them are not obvious from the file:
+Four facts about them are not obvious from the file:
 
 - **Fast pull requests run no coverage measurement; full ones do.** The Kover
   agent is attached by `enableCoverage()` in `settings.gradle.kts`, and the
   fast path passes `-Pcoverage.enabled=false`; the `tests` job's coverage steps
-  are gated on `COVERAGE_ENABLED`, which is on for a `dev -> main` PR, a push
-  to `dev`, the schedule, a manual run, or a PR labelled `run-full-tests`. The
-  agent is a property of the CONFIGURATION, so dropping a coverage task from
-  an invocation does not drop the cost. `push main` runs the fast population
-  without coverage as the release-critical exact-SHA post-merge gate; `CI gate`
-  on that path requires static, tests, concurrency, Android and changes to
-  succeed rather than be skipped.
-- **The gate suite's own tests are conditional.** They run when the gate
-  corpus changed (`scripts/**`, `config/**`, `.github/**`) or on the schedule —
-  the `changes` job computes that and the `meta` job reads the answer. A
-  change to the app cannot make a gate stop working.
+  are gated on `COVERAGE_ENABLED`, which is on only for a `dev -> main` PR, the
+  schedule and manual dispatch. The agent is a property of the CONFIGURATION, so
+  dropping a coverage task from an invocation does not drop the cost. Push
+  `dev` runs the fast population without coverage; `push main` runs the fast
+  population without coverage as the release-critical exact-SHA post-merge
+  gate, and `CI gate` on that path requires static, tests, concurrency, Android
+  and changes to succeed rather than be skipped.
+- **`quick` is the whole JVM test lane on a dev PR.** A dev PR deliberately
+  skips the full JVM suite, detekt, concurrency and Allure; a defect those
+  lanes uniquely catch is caught on `dev -> main`, the schedule, or push. The
+  `all: '**'` catch-all filter and `needs.changes.outputs.all` checks are gone,
+  so the path filters select `static` and the Android compile leg for real.
+- **The gate suite's own tests are conditional.** They run whenever `static`
+  runs — on a change to the tooling corpus (`scripts/**`, `config/**`,
+  `.github/**`, `.githooks/**`) or on the trunk/full paths. A change to the app
+  cannot make a gate stop working.
 
 The fast-signal decision is ADR
 `2026-10-23-ci-fast-signal-and-coverage-off-the-pr-path`; the two-branch
-routing is ADR `2026-12-15-two-branch-integration-and-ci-routing`.
+routing is ADR `2026-12-15-two-branch-integration-and-ci-routing`, refined by
+`2026-12-16-dev-prs-run-the-fast-signal-only`.
 
 ## The gates are measurements, not booleans
 

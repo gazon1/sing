@@ -26,11 +26,34 @@ import kotlinx.serialization.SerializationStrategy
  *
  * @param currentUser Source of the ambient user ID used as the key prefix.
  * @param delegate The underlying [DraftStore] that performs the actual JSON persistence.
+ * @param boundUserId The identity this handle is bound to, or null when the handle follows
+ *   the active identity. See [bindToSession].
  */
-class UserScopedDraftStore(private val currentUser: CurrentUserContext, private val delegate: DraftStore) :
-    DraftStore {
+class UserScopedDraftStore(
+    private val currentUser: CurrentUserContext,
+    private val delegate: DraftStore,
+    private val boundUserId: UserId? = null,
+) : DraftStore {
     private val userIdPrefix: String
-        get() = "${currentUser.scopedUserId.value.value}:"
+        get() = "${(boundUserId ?: currentUser.scopedUserId.value).value}:"
+
+    /**
+     * A handle bound to the identity that is active right now.
+     *
+     * The identity is read once, here, and the handle keeps it for as long as it
+     * lives. An editor that restored a draft from one profile's namespace and then
+     * autosaved into another one's would move a draft across profiles; the handle
+     * is what keeps the session in the namespace it started in (#3615).
+     *
+     * A handle that is already bound stays bound: the session that asked for it
+     * asked for *that* namespace, not the one that happens to be active now.
+     */
+    override fun bindToSession(): DraftStore =
+        UserScopedDraftStore(
+            currentUser = currentUser,
+            delegate = delegate,
+            boundUserId = boundUserId ?: currentUser.scopedUserId.value,
+        )
 
     override suspend fun <T> load(
         key: String,
