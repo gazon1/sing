@@ -144,17 +144,23 @@ class SpikeScopeTest {
         assertTrue(task.started.await(5, SECONDS), "the task has to be running before the scope is closed")
 
         val startedAt = System.nanoTime()
-        val failure = assertFailsWith<SpikeScopeShutdownException> { spikeScope.close() }
-        val waitedMillis = (System.nanoTime() - startedAt) / 1_000_000
+        try {
+            val failure = assertFailsWith<SpikeScopeShutdownException> { spikeScope.close() }
+            val waitedMillis = (System.nanoTime() - startedAt) / 1_000_000
 
-        assertTrue(
-            failure.message.orEmpty().contains("did not stop"),
-            "the failure has to say that the threads did not stop",
-        )
-        assertTrue(waitedMillis >= 4_000, "close has to wait for its bound, waited $waitedMillis ms")
-        assertTrue(waitedMillis < 30_000, "the wait has to be bounded, waited $waitedMillis ms")
-
-        task.release.countDown()
+            assertTrue(
+                failure.message.orEmpty().contains("did not stop"),
+                "the failure has to say that the threads did not stop",
+            )
+            assertTrue(waitedMillis >= 4_000, "close has to wait for its bound, waited $waitedMillis ms")
+            assertTrue(waitedMillis < 30_000, "the wait has to be bounded, waited $waitedMillis ms")
+        } finally {
+            // The task ignores the interrupt, so only the test can let it go. The
+            // release has to happen whatever the assertions say: an assertion that
+            // fails early would otherwise leave a thread of the scope running, and
+            // the leak would outlive the test that found the defect.
+            task.release.countDown()
+        }
     }
 }
 

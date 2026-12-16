@@ -1,10 +1,13 @@
 package com.singularity.todo.desktopai
 
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.ai.agent.InteractionRequiredException
 import org.springframework.ai.agent.test.ScriptedChatModel
+import org.springframework.ai.chat.messages.AssistantMessage
+import org.springframework.ai.chat.messages.ToolResponseMessage
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -29,6 +32,36 @@ class SpikeAgentTest {
 
     private fun agent(model: ScriptedChatModel) =
         SpikeAgent(model, SpringToolBridge(SpikeEnvironment.tools(scope, proposals))).agent
+
+    /**
+     * A model that asks for a read and a write in the same turn.
+     *
+     * The two calls are in one message on purpose: a plan is what the model asks for
+     * in one turn, and a plan that mixes a read and a write is the case that used to
+     * lose the read.
+     */
+    private fun mixedModel(finalAnswer: String): ScriptedChatModel =
+        ScriptedChatModel()
+            .reply(
+                AssistantMessage
+                    .builder()
+                    .toolCalls(
+                        listOf(
+                            AssistantMessage.ToolCall("read-1", "function", "list_adrs", "{}"),
+                            AssistantMessage.ToolCall("write-1", "function", "create_tag", """{"name":"spike"}"""),
+                        ),
+                    ).build(),
+            )
+            .reply(finalAnswer)
+
+    /** The tools that ran, as the model saw them. */
+    private fun toolsThatRan(model: ScriptedChatModel): List<String> =
+        model
+            .lastPrompt()
+            .instructions
+            .filterIsInstance<ToolResponseMessage>()
+            .flatMap { it.responses }
+            .map { it.name() }
 
     @Test
     fun `a read-only question is answered after the tool ran`() {
@@ -96,6 +129,73 @@ class SpikeAgentTest {
 
         assertTrue(answer.contains("declined"), "the answer has to say that nothing was written")
         assertTrue(proposals.saved.isEmpty(), "a declined write must not reach the tool")
+    }
+
+    @Test
+    fun `the human is asked about the write and not about the read`() {
+        val model = mixedModel("Both are done.")
+
+        val failure =
+            assertFailsWith<InteractionRequiredException> {
+                agent(model).result("List the decisions and create a tag named spike")
+            }
+
+        val request = Json.decodeFromString(ApprovalRequest.serializer(), failure.payload.toString())
+
+        assertEquals(
+            listOf("create_tag"),
+            request.calls.map { it.name },
+            "the question may only ask about the write",
+        )
+        assertEquals(
+            listOf("list_adrs", "create_tag"),
+            request.plannedCalls.map { it.name },
+            "the plan has to survive the interruption whole",
+        )
+    }
+
+    @Test
+    fun `an approved write keeps the read-only call of the same plan`() {
+        val model = mixedModel("The decisions are listed and the proposal is ready.")
+        val spike = agent(model)
+
+        val failure =
+            assertFailsWith<InteractionRequiredException> {
+                spike.result("List the decisions and create a tag named spike")
+            }
+        val decision = ApprovalDesk.decide(failure.payload.toString(), approved = true)
+
+        val answer = spike.resumeResult(failure.runId, decision).output()
+
+        assertEquals(
+            listOf("list_adrs", "create_tag"),
+            toolsThatRan(model),
+            "the read of the plan may not be lost at the approval",
+        )
+        assertEquals(1, proposals.saved.size, "the approved write has to reach the tool")
+        assertEquals("The decisions are listed and the proposal is ready.", answer)
+    }
+
+    @Test
+    fun `a declined write does not stop the read-only call of the same plan`() {
+        val model = mixedModel("The decisions are listed.")
+        val spike = agent(model)
+
+        val failure =
+            assertFailsWith<InteractionRequiredException> {
+                spike.result("List the decisions and create a tag named spike")
+            }
+        val decision = ApprovalDesk.decide(failure.payload.toString(), approved = false)
+
+        val answer = spike.resumeResult(failure.runId, decision).output()
+
+        assertEquals(
+            listOf("list_adrs"),
+            toolsThatRan(model),
+            "the read of the plan still has to run when the write is declined",
+        )
+        assertTrue(proposals.saved.isEmpty(), "a declined write must not reach the tool")
+        assertTrue(answer.contains("declined"), "the answer has to say that the write was declined")
     }
 
     @Test

@@ -97,10 +97,17 @@ class SpikeAgent(
     private fun needsApproval(planJson: String): Boolean =
         decodePlan(planJson).calls.any { bridge.needsPermit(it.name) }
 
-    /** The question the human is asked, with the calls it covers. */
+    /**
+     * The question the human is asked, with the plan it covers.
+     *
+     * The question names the writes - that is what the human is asked about. The
+     * payload carries the whole plan as well, so a plan that mixes reads and writes
+     * keeps both across the interruption.
+     */
     private fun approvalPayload(planJson: String): String {
-        val writes = decodePlan(planJson).calls.filter { bridge.needsPermit(it.name) }
-        return ApprovalDesk.request(writes)
+        val plan = decodePlan(planJson)
+        val writes = plan.calls.filter { bridge.needsPermit(it.name) }
+        return ApprovalDesk.request(writes, plan.calls)
     }
 
     /** A plan with nothing to approve is a plan that may run as it is. */
@@ -117,24 +124,39 @@ class SpikeAgent(
         ctx: ModelExecutionContext,
     ): String {
         val decision = json.decodeFromString(ApprovalDecision.serializer(), decisionJson)
-        if (!decision.approved) {
+
+        // The plan and the plan's writes are two lists, and the split is the
+        // application's own rule - the catalogue - not a heuristic about a tool's
+        // name, and not a second registry of permissions.
+        val writes = decision.calls.filter { bridge.needsPermit(it.name) }
+        val reads = decision.calls.filterNot { bridge.needsPermit(it.name) }
+
+        // A declined write does not cancel the reads. The human was asked about the
+        // write, not about the reads, and the reads were always allowed.
+        val executable = if (decision.approved) decision.calls else reads
+
+        if (!decision.approved && executable.isEmpty()) {
             return "The user declined the proposed change; nothing was written."
         }
 
         // The permit names the tools the human approved. It is written here, from the
-        // human's answer, and nowhere else.
-        val permitted = decision.calls.filter { bridge.needsPermit(it.name) }.map { it.name }
-        if (permitted.isNotEmpty()) {
-            ctx.setAttribute(WRITE_PERMIT, permitted.joinToString(","))
+        // human's answer, and nowhere else. A read-only tool is never named in it.
+        if (decision.approved && writes.isNotEmpty()) {
+            ctx.setAttribute(WRITE_PERMIT, writes.joinToString(",") { it.name })
         }
 
         val toolCalls =
-            decision.calls.map { call ->
+            executable.map { call ->
                 AssistantMessage.ToolCall(call.id, "function", call.name, call.arguments)
             }
         val results = ctx.executeToolCalls(toolCalls)
         val reply = ctx.call(results)
-        return reply.text.orEmpty()
+        val answer = reply.text.orEmpty()
+        return if (decision.approved) {
+            answer
+        } else {
+            "The user declined the proposed change; the read-only calls still ran. " + answer
+        }
     }
 
     private fun decodePlan(planJson: String): Plan = json.decodeFromString(Plan.serializer(), planJson)

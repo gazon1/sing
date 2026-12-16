@@ -25,11 +25,28 @@ data class Plan(val text: String = "", val calls: List<PlannedCall> = emptyList(
  * so after the interruption the run continues with the human's answer and nothing
  * else. Carrying the calls in the question is what lets the answer say which calls it
  * approves.
+ *
+ * [plannedCalls] is the plan the question was built from - the read-only calls
+ * included. A plan that mixes reads and writes keeps both: the human is asked about
+ * the writes, and the resumed run still knows about the reads it was going to make.
+ * Without it the reads would be lost at the interruption, and a run that was told to
+ * read *and* to write would silently do less than it was asked.
  */
 @Serializable
-data class ApprovalRequest(val question: String, val calls: List<PlannedCall> = emptyList())
+data class ApprovalRequest(
+    val question: String,
+    val calls: List<PlannedCall> = emptyList(),
+    val plannedCalls: List<PlannedCall> = emptyList(),
+)
 
-/** The human's answer. */
+/**
+ * The human's answer.
+ *
+ * [calls] is the plan the run may execute: the whole plan when the human said yes,
+ * and the part of it that needs no permit when the human said no. Which part of the
+ * plan writes is not decided here - the application decides that, from its own
+ * catalogue.
+ */
 @Serializable
 data class ApprovalDecision(val approved: Boolean, val calls: List<PlannedCall> = emptyList())
 
@@ -37,8 +54,11 @@ data class ApprovalDecision(val approved: Boolean, val calls: List<PlannedCall> 
  * The application side of the approval.
  *
  * It is the only place that turns a question into an answer, and it only ever
- * echoes back the calls the question named — a decision cannot widen the set of
- * writes a run is allowed to make.
+ * echoes back the plan the question was built from — a decision cannot widen the set
+ * of writes a run is allowed to make, because the writes of that plan are the writes
+ * the question named. The desk does not classify tools: it does not know which of the
+ * calls writes, and it must not pretend to. That answer comes from the application's
+ * own catalogue, and only from there.
  */
 object ApprovalDesk {
     private val json =
@@ -48,15 +68,28 @@ object ApprovalDesk {
             prettyPrint = false
         }
 
-    /** The question the app would show, as the payload of the interruption. */
-    fun request(calls: List<PlannedCall>): String {
+    /**
+     * The question the app would show, as the payload of the interruption.
+     *
+     * [writes] are the calls the human is asked about. [plannedCalls] is the whole
+     * plan the question came from, and it defaults to [writes] for the plan that has
+     * nothing else in it.
+     */
+    fun request(
+        writes: List<PlannedCall>,
+        plannedCalls: List<PlannedCall> = writes,
+    ): String {
         val question =
-            calls.joinToString("; ") { call ->
+            writes.joinToString("; ") { call ->
                 call.name + " " + call.arguments
             }
         return json.encodeToString(
             ApprovalRequest.serializer(),
-            ApprovalRequest(question = "Approve: " + question, calls = calls),
+            ApprovalRequest(
+                question = "Approve: " + question,
+                calls = writes,
+                plannedCalls = plannedCalls,
+            ),
         )
     }
 
@@ -68,7 +101,7 @@ object ApprovalDesk {
         val request = json.decodeFromString(ApprovalRequest.serializer(), payload)
         return json.encodeToString(
             ApprovalDecision.serializer(),
-            ApprovalDecision(approved = approved, calls = request.calls),
+            ApprovalDecision(approved = approved, calls = request.plannedCalls),
         )
     }
 }

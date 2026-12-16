@@ -36,7 +36,7 @@ The module is **not referenced by any other module**, so no production feature c
 ### How to run it
 
 ```
-./gw :desktop-ai:test                  # 26 offline tests, no key, no network
+./gw :desktop-ai:test                  # 29 offline tests, no key, no network
 ./gw :desktop-ai:run                   # the demo: a read-only turn and an approved write
 ./gw :desktop-ai:verifySpringIsolation # Spring must not be in the mobile/shared graphs
 ./gw :desktop-ai:springFootprint       # what Spring AI Agent adds to the desktop classpath
@@ -185,6 +185,23 @@ calling thread ends the wait at once, and the interrupt status is restored by ha
 throws. The decision is in
 `docs/decisions/2026-12-16-spike-scope-close-waits-for-its-threads.md`.
 
+### 9. An interruption that carries only the writes loses the reads
+
+The plan is the list of tool calls the model asked for in one turn, and a plan that
+writes is interrupted for a human. The payload of the interruption carried only the
+writes of that plan, because the writes are what the human is asked about — and a
+plan that asked for a read *and* a write reached the human with the read already
+gone. The resumed run executed what was left, so a run that was told to read and to
+write did less than it was asked and reported an answer that covered both.
+
+The fix keeps the plan whole: the payload carries the writes the question names and
+the plan the question was built from. An approved write runs the whole plan; a
+declined write runs the reads and skips the writes, because the human was asked
+about the write and not about the read. Which calls write is still the catalogue's
+answer (`SpringToolBridge.needsPermit()`) — there is no second classifier in the
+spike, and the permit still names only the writes. The decision is in
+`docs/decisions/2026-12-17-the-approval-payload-carries-the-whole-plan.md`.
+
 ## The isolation check
 
 `:desktop-ai:verifySpringIsolation` resolves and reads five graphs — `:shared`'s `androidRuntimeClasspath`,
@@ -245,6 +262,7 @@ These were **not** demonstrated by the spike, and the verdict below does not dep
 ## Files
 
 - module: `desktop-ai/` (sources, tests, `build.gradle.kts` with the two verification tasks)
-- tests: `desktop-ai/src/test/kotlin/com/singularity/todo/desktopai/` — 26 tests, all `@Tag("fast")`
+- tests: `desktop-ai/src/test/kotlin/com/singularity/todo/desktopai/` — 29 tests, all `@Tag("fast")`
 - decisions: `docs/decisions/2026-12-16-advanced-orchestration-stays-app-owned.md`,
-  `docs/decisions/2026-12-16-spike-scope-close-waits-for-its-threads.md`
+  `docs/decisions/2026-12-16-spike-scope-close-waits-for-its-threads.md`,
+  `docs/decisions/2026-12-17-the-approval-payload-carries-the-whole-plan.md`
