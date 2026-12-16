@@ -179,7 +179,7 @@ kotlin {
             api(project(":mvi"))
 
             // ADR rules live in `:adr-core` so that `:adr-cli` can use them without
-            // depending on this module. `api` because the Koog adapters in
+            // depending on this module. `api` because the ADR tools in
             // `feature/ai/tools/AdrTools.kt` hand `AdrStorage.AdrFile` back to callers.
             api(project(":adr-core"))
 
@@ -265,10 +265,6 @@ kotlin {
             implementation(libs.rich.editor.compose)
 
             implementation(libs.openai.client)
-            implementation(libs.koog.agents)
-            implementation(libs.koog.prompt.executor.openai.client)
-            implementation(libs.koog.prompt.llm)
-            implementation(libs.koog.prompt.executor.model)
 
             // Vanniktech Emoji — the catalog, search and text analysis the project
             // icon picker reads (#2919).
@@ -362,9 +358,6 @@ kotlin {
             // WorkManager — background job scheduling for SyncEngine
             implementation(libs.androidx.work.runtime)
 
-            // Koog OkHttp HTTP backend — needed by Android actual of createKoogPromptExecutor
-            implementation(libs.koog.http.client.okhttp)
-
             // NO AppTracer here. The SDK is proprietary (© VK, "Tracer's License
             // Agreement", not OSI-approved) and this module is about to be published
             // under Apache-2.0. It lives in the source-available `pro` catalogue
@@ -420,9 +413,6 @@ kotlin {
 
             // Coil Ktor network
             implementation(libs.coil.network.ktor3)
-
-            // Koog OkHttp HTTP backend — JVM-only
-            implementation(libs.koog.http.client.okhttp)
 
             // Clikt — JVM CLI parsing (tool server / screen inspector / agent mode)
             implementation(libs.clikt)

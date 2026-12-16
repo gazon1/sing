@@ -136,7 +136,7 @@ distributions {
 dependencies {
     // `:adr-core`, NOT `:shared`. That single edge is what this build file exists to
     // enforce: `:shared` brings Compose Material3, `material-icons-extended`, Room,
-    // SQLite, Koin and Koog, so depending on it made `singularity-adr list` ship 127 MB
+    // SQLite, Koin and the model client, so depending on it made `singularity-adr list` ship 127 MB
     // and start in 0.30 s to read markdown files.
     //
     // If a subcommand ever needs something from `:shared`, that is the signal the
