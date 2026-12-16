@@ -1,0 +1,26 @@
+{
+  "title": "Buy milk",
+  "description": "Two litres, the whole-fat one",
+  "priority": "Medium",
+  "dueDate": {
+    "_type": "com.singularity.todo.feature.tasks.domain.state.DueDateOption.Custom",
+    "date": "2026-10-05",
+    "label": "2026-10-05"
+  },
+  "dueTime": null,
+  "startDate": {
+    "_type": "com.singularity.todo.feature.tasks.domain.state.DueDateOption.None"
+  },
+  "startTime": null,
+  "endDate": {
+    "_type": "com.singularity.todo.feature.tasks.domain.state.DueDateOption.None"
+  },
+  "endTime": null,
+  "accentColor": 16711680,
+  "emoji": null,
+  "projectId": "project-1",
+  "tagIds": [
+    "tag-1"
+  ],
+  "isPinned": false
+}
