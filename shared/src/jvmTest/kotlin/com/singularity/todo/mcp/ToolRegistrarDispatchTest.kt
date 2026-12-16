@@ -20,7 +20,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.McpException
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -100,7 +100,7 @@ class ToolRegistrarDispatchTest {
         override val definition: ToolDefinition = ToolDefinition(NAME, description, EMPTY_SCHEMA)
 
         override suspend fun execute(arguments: JsonElement): String =
-            throw IllegalStateException("the database file is at /home/max/.singularity/secret.db")
+            error("the database file is at /home/max/.singularity/secret.db")
 
         companion object {
             const val NAME = "broken_tool"
@@ -200,86 +200,87 @@ class ToolRegistrarDispatchTest {
         } as ClientConnection
 
     @Test
-    fun `arguments that do not fit the tool are the caller's mistake`() {
-        val server = server()
-        ToolRegistrar(server, listOf(StrictTool())).registerAll()
+    fun `arguments that do not fit the tool are the caller's mistake`() =
+        runTest {
+            val server = server()
+            ToolRegistrar(server, listOf(StrictTool())).registerAll()
 
-        val result =
-            runBlocking {
+            val result =
                 call(
                     server,
                     StrictTool.NAME,
                     Json.parseToJsonElement("""{"count":"seven"}""").jsonObject,
                 )
-            }
 
-        assertEquals(true, result.isError, "arguments the tool cannot decode are the caller's mistake")
-        assertTrue(
-            textOf(result).contains("Validation"),
-            "the caller is told what is wrong: " + textOf(result),
-        )
-        assertNull(result.structuredContent, "a failed call has no structured content")
-    }
-
-    @Test
-    fun `a broken tool is the server's problem and its internals never reach the model`() {
-        val server = server()
-        ToolRegistrar(server, listOf(BrokenTool())).registerAll()
-
-        val failure =
-            assertFailsWith<McpException> {
-                runBlocking { call(server, BrokenTool.NAME) }
-            }
-
-        assertEquals(-32603, failure.code, "an internal failure is a JSON-RPC error")
-        assertFalse(
-            failure.message.orEmpty().contains("secret.db"),
-            "the model must not read a path from the server's internals: " + failure.message,
-        )
-    }
-
-    @Test
-    fun `a business error comes back as text the model can correct`() {
-        val server = server()
-        ToolRegistrar(server, listOf(MissingTool())).registerAll()
-
-        val result = runBlocking { call(server, MissingTool.NAME) }
-
-        assertEquals(true, result.isError)
-        assertTrue(textOf(result).contains("NotFound"), "the model is told what is missing: " + textOf(result))
-    }
-
-    @Test
-    fun `a cancelled call is not a failed call`() {
-        val server = server()
-        ToolRegistrar(server, listOf(CancelledTool())).registerAll()
-
-        assertFailsWith<CancellationException> {
-            runBlocking { call(server, CancelledTool.NAME) }
+            assertEquals(true, result.isError, "arguments the tool cannot decode are the caller's mistake")
+            assertTrue(
+                textOf(result).contains("Validation"),
+                "the caller is told what is wrong: " + textOf(result),
+            )
+            assertNull(result.structuredContent, "a failed call has no structured content")
         }
-    }
 
     @Test
-    fun `the json primitives arrive as the primitives they were sent as`() {
-        val server = server()
-        ToolRegistrar(server, listOf(PrimitiveTool())).registerAll()
+    fun `a broken tool is the server's problem and its internals never reach the model`() =
+        runTest {
+            val server = server()
+            ToolRegistrar(server, listOf(BrokenTool())).registerAll()
 
-        val result =
-            runBlocking {
+            val failure =
+                assertFailsWith<McpException> {
+                    call(server, BrokenTool.NAME)
+                }
+
+            assertEquals(-32603, failure.code, "an internal failure is a JSON-RPC error")
+            assertFalse(
+                failure.message.orEmpty().contains("secret.db"),
+                "the model must not read a path from the server's internals: " + failure.message,
+            )
+        }
+
+    @Test
+    fun `a business error comes back as text the model can correct`() =
+        runTest {
+            val server = server()
+            ToolRegistrar(server, listOf(MissingTool())).registerAll()
+
+            val result = call(server, MissingTool.NAME)
+
+            assertEquals(true, result.isError)
+            assertTrue(textOf(result).contains("NotFound"), "the model is told what is missing: " + textOf(result))
+        }
+
+    @Test
+    fun `a cancelled call is not a failed call`() =
+        runTest {
+            val server = server()
+            ToolRegistrar(server, listOf(CancelledTool())).registerAll()
+
+            assertFailsWith<CancellationException> {
+                call(server, CancelledTool.NAME)
+            }
+        }
+
+    @Test
+    fun `the json primitives arrive as the primitives they were sent as`() =
+        runTest {
+            val server = server()
+            ToolRegistrar(server, listOf(PrimitiveTool())).registerAll()
+
+            val result =
                 call(
                     server,
                     PrimitiveTool.NAME,
                     Json.parseToJsonElement("""{"flag":true,"count":7,"ratio":1.5,"label":"text"}""").jsonObject,
                 )
-            }
 
-        val echoed = Json.parseToJsonElement(textOf(result)).jsonObject
-        assertEquals(true, echoed["flag"]?.jsonPrimitive?.booleanOrNull, "a boolean stays a boolean")
-        assertEquals("7", echoed["count"]?.jsonPrimitive?.content, "a number stays a number")
-        assertEquals("1.5", echoed["ratio"]?.jsonPrimitive?.content, "a fractional number keeps its fraction")
-        assertEquals("text", echoed["label"]?.jsonPrimitive?.content, "a string stays a string")
-        assertTrue(echoed["label"]?.jsonPrimitive is JsonPrimitive, "a string is not a number")
-    }
+            val echoed = Json.parseToJsonElement(textOf(result)).jsonObject
+            assertEquals(true, echoed["flag"]?.jsonPrimitive?.booleanOrNull, "a boolean stays a boolean")
+            assertEquals("7", echoed["count"]?.jsonPrimitive?.content, "a number stays a number")
+            assertEquals("1.5", echoed["ratio"]?.jsonPrimitive?.content, "a fractional number keeps its fraction")
+            assertEquals("text", echoed["label"]?.jsonPrimitive?.content, "a string stays a string")
+            assertTrue(echoed["label"]?.jsonPrimitive is JsonPrimitive, "a string is not a number")
+        }
 
     @Test
     fun `a name that is not registered reaches no tool`() {
@@ -293,23 +294,24 @@ class ToolRegistrarDispatchTest {
     }
 
     @Test
-    fun `the session the call came from is recorded with the call`() {
-        val server = server()
-        val log = RecordingLog()
-        val recorder = ToolCallRecorder(log = log, nowEpochMillis = { 1L })
-        ToolRegistrar(
-            server,
-            listOf(PrimitiveTool()),
-            recorder = recorder,
-            sessionContext = { ToolCallContext(sessionId = "profile-7", client = "agent-x") },
-        ).registerAll()
+    fun `the session the call came from is recorded with the call`() =
+        runTest {
+            val server = server()
+            val log = RecordingLog()
+            val recorder = ToolCallRecorder(log = log, nowEpochMillis = { 1L })
+            ToolRegistrar(
+                server,
+                listOf(PrimitiveTool()),
+                recorder = recorder,
+                sessionContext = { ToolCallContext(sessionId = "profile-7", client = "agent-x") },
+            ).registerAll()
 
-        runBlocking { call(server, PrimitiveTool.NAME) }
+            call(server, PrimitiveTool.NAME)
 
-        val event = log.events.single { it.tool == PrimitiveTool.NAME }
-        assertEquals("profile-7", event.sessionId, "the profile the call was made in is part of the record")
-        assertEquals("agent-x", event.client)
-        assertEquals(ToolCallSource.MCP.name, event.source)
-        assertEquals("OK", event.outcome)
-    }
+            val event = log.events.single { it.tool == PrimitiveTool.NAME }
+            assertEquals("profile-7", event.sessionId, "the profile the call was made in is part of the record")
+            assertEquals("agent-x", event.client)
+            assertEquals(ToolCallSource.MCP.name, event.source)
+            assertEquals("OK", event.outcome)
+        }
 }

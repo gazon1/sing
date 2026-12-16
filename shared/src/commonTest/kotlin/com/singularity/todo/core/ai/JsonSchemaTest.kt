@@ -64,10 +64,11 @@ class JsonSchemaTest {
     private fun schemaOf(serializer: KSerializer<*>): JsonObject =
         Json.parseToJsonElement(JsonSchema.of(serializer)).jsonObject
 
-    private fun JsonObject.property(name: String): JsonObject = (this["properties"] as JsonObject)[name]!!.jsonObject
+    private fun JsonObject.property(name: String): JsonObject =
+        ((this["properties"] ?: error("the schema has no properties")) as JsonObject)[name]!!.jsonObject
 
     private fun JsonObject.required(): List<String> =
-        this["required"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList<String>()
+        this["required"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
 
     @Test
     fun `a property without a default is required and one with a default is not`() {

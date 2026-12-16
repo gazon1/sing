@@ -322,7 +322,7 @@ class ToolCallLoopTest {
      * for a tool result that never comes.
      */
     private class BoomTool : JsonTool<EchoInput>(EchoInput.serializer(), "boom", "Always fails.") {
-        override suspend fun execute(args: EchoInput): String = throw IllegalStateException("no")
+        override suspend fun execute(args: EchoInput): String = error("no")
     }
 
     @Test
@@ -496,12 +496,11 @@ class ToolCallLoopTest {
             // A cancellation is the caller's own doing, not a failure of the tool: it has
             // to reach the caller as a cancellation, or the caller keeps waiting for a
             // turn that was called off.
-            val failure =
-                assertFailsWith<CancellationException> {
-                    ToolCallLoop(tools = listOf(cancelling))
-                        .run(initialMessages(), model::stream)
-                        .toList()
-                }
+            assertFailsWith<CancellationException> {
+                ToolCallLoop(tools = listOf(cancelling))
+                    .run(initialMessages(), model::stream)
+                    .toList()
+            }
 
             assertEquals(
                 1,
