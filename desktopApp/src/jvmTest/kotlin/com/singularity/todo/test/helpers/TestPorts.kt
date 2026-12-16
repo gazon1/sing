@@ -32,9 +32,9 @@ import com.singularity.todo.feature.pomodoro.PomodoroState
 import com.singularity.todo.feature.pomodoro.PomodoroTaskListProvider
 import com.singularity.todo.feature.pomodoro.PomodoroTimer
 import com.singularity.todo.feature.reminders.Reminder
+import com.singularity.todo.feature.reminders.ReminderArming
 import com.singularity.todo.feature.reminders.ReminderCancelOutcome
 import com.singularity.todo.feature.reminders.ReminderId
-import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import kotlinx.collections.immutable.ImmutableList
@@ -211,8 +211,16 @@ class InertFileSourceFactory : FileSourceFactory {
         error("FileSourceFactory is not available in desktop flow tests: $path")
 }
 
-/** No-op [ReminderScheduler] for desktop flow tests. */
-class InertReminderScheduler : ReminderScheduler {
+/**
+ * No-op [ReminderArming] for desktop flow tests.
+ *
+ * The port is the narrow one the launch-time re-arm asks: whether an alarm is armed for
+ * this reminder and this moment. The inert scheduler arms nothing, so the answer it
+ * gives is the one a scheduler that did nothing would give — and the request is
+ * recorded, exactly as [schedule] records it, so a test can still see that the re-arm
+ * asked.
+ */
+class InertReminderScheduler : ReminderArming {
     val scheduled = mutableListOf<Reminder>()
 
     /**
@@ -227,6 +235,12 @@ class InertReminderScheduler : ReminderScheduler {
 
     override suspend fun schedule(reminder: Reminder) {
         scheduled += reminder
+    }
+
+    /** The re-arm's question, answered by a scheduler that arms nothing. */
+    override suspend fun ensureArmed(reminder: Reminder): ReminderArming.Outcome {
+        scheduled += reminder
+        return ReminderArming.Outcome.Armed
     }
 
     override suspend fun cancel(
