@@ -149,19 +149,6 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
     private var lsn: Long = 0L
 
     /**
-     * The account's profiles, as the server's `sync_profiles` table holds them.
-     *
-     * The real server keeps a profile table beside the document tables, so the
-     * profiles of an account are the server's to hold and not each device's
-     * alone. The client protocol cannot carry a profile yet — there is no
-     * `DocType.Profile` — so a device learns about a profile from here rather
-     * than from its feed. That channel is a fake-only one, and it stands in for
-     * the protocol channel the client will grow; see the ADR
-     * `2026-12-14-the-profile-record-does-not-travel-yet`.
-     */
-    private val profiles = mutableMapOf<String, MutableMap<String, SharedProfile>>()
-
-    /**
      * The gate a paused pull waits at, or null when no pull is paused.
      *
      * Read and written from the test's thread and the pull's thread alike, so
@@ -173,37 +160,6 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
 
     /** One client transport authenticated as [account]. */
     fun client(account: String): SharedSyncClient = SharedSyncClient(this, account)
-
-    /**
-     * Records a profile of [account] — one row of the server's profile table.
-     *
-     * Registered by id, so the same profile registered twice is one profile:
-     * the table's primary key is the id, and a second registration of the same
-     * id is the same row seen again.
-     *
-     * Under the server's own lock, like the rows and the feed: one device
-     * registers a profile while another device reads the table, and a map read
-     * while it is written is a corrupted table, not a slow one.
-     */
-    suspend fun registerProfile(
-        account: String,
-        profile: SharedProfile,
-    ): Unit =
-        mutex.withLock {
-            profiles.getOrPut(account) { mutableMapOf() }[profile.id] = profile
-        }
-
-    /**
-     * The profiles of [account], as the server holds them.
-     *
-     * A snapshot of the server's own table: the caller receives a list that is
-     * its own, and the table it came from is not reachable through it. The read
-     * happens under the server's lock, so it cannot catch the table mid-write.
-     */
-    suspend fun profiles(account: String): List<SharedProfile> =
-        mutex.withLock {
-            profiles[account]?.values?.toList().orEmpty()
-        }
 
     /**
      * Suspends every pull until it is released.
@@ -228,7 +184,16 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
     ): BatchPushResponse =
         mutex.withLock {
             BatchPushResponse(
-                request.patches.map { patch -> applyPatch(request.profileId, patch, account) },
+                // The scope of a row is the **patch's** scope, not the request's: one
+                // request carries the active profile's rows and the account's — the
+                // profile documents, which belong to the account — and each patch says
+                // which scope its row lives in. The real server reads it the same way
+                // (`sync_batch_apply` takes the profile id from the patch), and a fake
+                // that filed every row under the request's scope would put a profile
+                // document in a profile's namespace.
+                request.patches.map { patch ->
+                    applyPatch(patch.profileId ?: request.profileId, patch, account)
+                },
             )
         }
 
@@ -253,7 +218,9 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
         }
     }
 
-    internal suspend fun testConnection(): Result<Unit> = Result.success(Unit)
+    // Not a `suspend` function: there is nothing to suspend for. The client's own
+    // `testConnection` is the suspending one — it is the port's method.
+    internal fun testConnection(): Result<Unit> = Result.success(Unit)
 
     /**
      * Answers one patch, from the cache when the same patch id was already
@@ -335,11 +302,14 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
         val key = RowKey(account, profileId, patch.entityType, patch.entityId)
         val clock = patch.hlc
         val allowed = SyncContract.serverFieldsFor(patch.entityType)
-        // The tombstone is the server's own field: a merge patch may not write it,
-        // whatever a type's allowlist happens to list. A deletion is expressed as
-        // `isDelete`, and letting an ordinary `set` reach `deletedAt` would make a
-        // resurrection look like a field edit.
-        val outsideTheAllowlist = patch.ops.any { it.field !in allowed || it.field == DELETED_AT }
+        // The allowlist is the whole rule, and the contract derives it: a field the
+        // type's list names is a field the server may write, `deletedAt` among them.
+        // The real server applies the same list and nothing else — a merge patch
+        // that writes `deletedAt` is accepted, and the row's `deleted_at` column is
+        // filled from the merged document. A fake that refused that write would be
+        // the thing standing between a carrier and the truth: the profile's deletion
+        // travels as that very field.
+        val outsideTheAllowlist = patch.ops.any { it.field !in allowed }
         if (clock == null || outsideTheAllowlist) {
             return PatchResult(
                 patchId = patch.patchId,
@@ -632,8 +602,13 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
             val list =
                 when (current) {
                     null -> emptyList()
+
                     is JsonArray -> current.toList()
-                    else -> return false
+
+                    // Every other element is a scalar or an object, and neither is a
+                    // list: `append` extends the list already there and never turns a
+                    // scalar into one.
+                    is JsonPrimitive, is JsonObject -> return false
                 }
             doc[op.field] = JsonArray(list + value)
             return true
@@ -721,14 +696,6 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
         const val LEGACY_NODE = "legacy"
     }
 }
-
-/**
- * A profile of an account, as the server's profile table holds it.
- *
- * The server's own record, not the device's: the name travels with the
- * profile, so a device that learns of the profile learns of its name too.
- */
-data class SharedProfile(val id: String, val name: String, val emoji: String, val colorIdx: Int)
 
 /**
  * A pause a pull waits at, and the release that ends it.

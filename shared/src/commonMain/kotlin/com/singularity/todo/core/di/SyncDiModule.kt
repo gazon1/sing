@@ -38,6 +38,7 @@ import com.singularity.todo.core.sync.SyncScopeProvider
 import com.singularity.todo.core.sync.SyncStateRepository
 import com.singularity.todo.feature.notes.domain.port.NotesRepository
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.sync.presentation.SyncViewModel
 import com.singularity.todo.feature.tags.TagsRepository
@@ -363,6 +364,7 @@ private fun Scope.syncDocumentWriter(): SyncDocumentWriter =
         tagRepo = get<TagsRepository>(),
         tagGroupRepo = get<TagGroupRepository>(),
         timeTrackingRepo = get<TimeTrackingRepository>(),
+        profileRepo = get<ProfileRepository>(),
         currentUser = get<ProfileAwareCurrentUser>(),
     )
 

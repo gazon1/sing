@@ -35,6 +35,7 @@ fun proposalModule(): Module =
                 items = get(),
                 clock = get(),
                 currentUser = get(),
+                unitOfWork = get(),
                 log = get(),
                 crashReporter = get(),
             )

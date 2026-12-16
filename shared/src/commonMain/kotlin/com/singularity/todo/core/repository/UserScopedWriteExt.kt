@@ -51,10 +51,35 @@ suspend fun CurrentUserContext.assertCanWrite(
     // An anonymous stamp is re-stamped with the current identity, so the scope
     // that has to be alive is the current one.
     val target = if (entityUserId == UserId.anonymous) currentUid else entityUserId
-    if (!isScopeAlive(target)) {
+    assertScopeAlive(target)
+}
+
+/**
+ * The stale-scope half of the guard, for the writes that name their own scope.
+ *
+ * ## Why it is separate
+ *
+ * [assertCanWrite] refuses a write that names somebody else's scope. That rule
+ * does not apply to the writes that pass a user id *down* to a scoped DAO query:
+ * passing a user id to `WHERE user_id = :userId` is not a cross-user write, and
+ * the seven such methods are listed in
+ * [com.singularity.todo.feature.agenda.data.CrossUserWriteRegistry]. What does
+ * apply to them is the other half: the scope they write into may be gone.
+ *
+ * A row written into a scope that is gone is stranded: no reader holds that
+ * scope any more, and no sync cycle will ever push it. So the check is the same
+ * one, and it is the same kind of fact — the profile row, read inside the
+ * caller's own transaction, so a delete that commits between the read and the
+ * write cannot leave the row behind.
+ *
+ * @param scopedUserId the scope the write lands in.
+ * @throws ProfileScopeGoneException when the scope is gone.
+ */
+suspend fun CurrentUserContext.assertScopeAlive(scopedUserId: UserId) {
+    if (!isScopeAlive(scopedUserId)) {
         throw ProfileScopeGoneException(
-            "The profile of $entityId is gone: the write would land in a namespace " +
-                "nobody reads any more (scope $target)",
+            "The profile of the write is gone: the write would land in a namespace " +
+                "nobody reads any more (scope $scopedUserId)",
         )
     }
 }

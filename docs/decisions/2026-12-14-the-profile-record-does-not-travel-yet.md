@@ -1,12 +1,18 @@
 ---
 title: "The profile record does not travel yet"
 date: 2026-12-14
-status: accepted
 tags: [sync, profiles, testing, desktop-compose]
 issue: "#2685"
+superseded-by: 2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope
+status: superseded
 ---
 
 # The profile record does not travel yet
+
+> **Superseded (2026-12-16):** the protocol grew `DocType.Profile`, so the
+> profile travels in the feed after all — and the fake-only channel this ADR
+> describes is gone. See
+> [2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope](./2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope.md).
 
 ## Context
 

@@ -1,6 +1,7 @@
 package com.singularity.todo.core.sync
 
 import com.singularity.todo.feature.notes.Note
+import com.singularity.todo.feature.profile.ProfileDocument
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.tags.Tag
 import com.singularity.todo.feature.tags.domain.model.TagGroup
@@ -110,6 +111,7 @@ object SyncContract {
             DocType.Tag to serializer<Tag>().descriptor,
             DocType.TagGroup to serializer<TagGroup>().descriptor,
             DocType.TimeEntry to serializer<TimeEntry>().descriptor,
+            DocType.Profile to serializer<ProfileDocument>().descriptor,
         )
 
     /**

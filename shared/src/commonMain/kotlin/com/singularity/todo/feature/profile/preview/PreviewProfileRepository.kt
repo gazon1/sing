@@ -3,6 +3,7 @@
 package com.singularity.todo.feature.profile.preview
 
 import com.singularity.todo.feature.profile.Profile
+import com.singularity.todo.feature.profile.ProfileDocument
 import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
@@ -50,6 +51,9 @@ internal object PreviewProfileRepository : ProfileRepository {
 
     override suspend fun findByName(name: String): Profile? =
         allProfiles.find { it.name.equals(name, ignoreCase = true) }
+
+    /** A preview holds no server, so a document that arrives from one changes nothing. */
+    override suspend fun applyRemote(document: ProfileDocument): Result<Unit> = Result.success(Unit)
 
     override suspend fun ensureDefaults(extraProfiles: List<Triple<String, String, Int>>) {
         // no-op for previews

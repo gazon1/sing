@@ -225,6 +225,8 @@ class ProfileStaleWriterGuardTest {
                             currentUserProvider = { holder[0] },
                             syncOutboxDaoProvider = { database.syncOutboxDao() },
                             unitOfWorkProvider = { RoomUnitOfWork(database) },
+                            // The queue the deleted profile's tombstone is written to.
+                            syncRepositoryProvider = { FakeSyncRepository() },
                         ),
                 )
             identity = currentUser(repository, scope)

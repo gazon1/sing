@@ -49,6 +49,25 @@ data class DeltaPatch(
     /** Hybrid logical clock the server orders this patch by. */
     val hlc: Hlc? = null,
     val timestampMs: Long? = null,
+    /**
+     * The scope the row this patch is about lives in.
+     *
+     * The server reads the scope from the **patch**, not from the request: the
+     * request's profile id says which of the account's profiles the cycle belongs
+     * to, and a patch that is about a row of another scope carries that row's
+     * scope itself. That is what lets an account-scoped row — a profile document,
+     * which belongs to the account and not to one of its profiles — travel in the
+     * same request as the profile-scoped rows beside it.
+     *
+     * Null means "the request's scope": the patch does not say, and the request
+     * decides. Every patch the client builds says, so null is what a patch that
+     * was queued before this field existed carries.
+     *
+     * An empty string is the **account scope** — the scope whose profile id is
+     * empty — and it is not the same as null. See ADR
+     * `2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope`.
+     */
+    val profileId: String? = null,
 )
 
 /**

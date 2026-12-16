@@ -5,8 +5,10 @@ package com.singularity.todo.mcp.introspection
 import com.singularity.todo.core.di.coreLoggingModule
 import com.singularity.todo.core.di.domainModule
 import com.singularity.todo.core.di.jvmPlatformModule
+import com.singularity.todo.feature.profile.Profile
 import com.singularity.todo.feature.profile.ProfileBootstrapper
 import com.singularity.todo.feature.profile.ProfileId
+import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskPriority
@@ -36,6 +38,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Instant
 
 @Suppress("LongMethod", "NoRunBlocking") // JVM harness drives the real app state synchronously
 @Epic("Agent")
@@ -635,13 +638,35 @@ class ScreenInspectorRuntimeTest {
             koinApplication {
                 modules(
                     listOf(jvmPlatformModule(File(tempHome, "app")), coreLoggingModule()) +
-                        domainModule(ProfileId.fromString("ai-agent")),
+                        domainModule(ProfileId.fromString(AGENT_PROFILE_ID)),
                 )
             }
         try {
             val koin = app.koin
             kotlinx.coroutines.runBlocking {
                 koin.get<ProfileBootstrapper>().run()
+                // The profile this process works as has to exist as a row.
+                //
+                // The write guard answers "is this scope alive?" by reading the
+                // profile row, and a scope whose profile row is missing is a scope
+                // nobody reads any more — so the guard refuses the write, and it is
+                // right to. The production host seeds the profile it works as
+                // (`BootstrapTheProfiles` seeds "AI Agent"), so the fixture has to
+                // seed the row too: without it, this harness writes into a scope
+                // that does not exist and the refusal is the correct answer.
+                koin
+                    .get<ProfileRepository>()
+                    .create(
+                        Profile(
+                            id = ProfileId.fromString(AGENT_PROFILE_ID),
+                            name = "AI Agent",
+                            emoji = "🤖",
+                            colorIdx = 1,
+                            isDefault = false,
+                            createdAt = Instant.fromEpochMilliseconds(0),
+                            updatedAt = Instant.fromEpochMilliseconds(0),
+                        ),
+                    ).getOrThrow()
                 val runtime = ScreenInspectorRuntime(koin)
                 try {
                     block(runtime, koin)
@@ -654,6 +679,11 @@ class ScreenInspectorRuntimeTest {
             if (prevHome != null) System.setProperty("user.home", prevHome) else System.clearProperty("user.home")
             if (prevName != null) System.setProperty("user.name", prevName)
         }
+    }
+
+    /** The profile this process works as. Its row is seeded in [withRuntime]. */
+    private companion object {
+        const val AGENT_PROFILE_ID = "ai-agent"
     }
 
     private fun awaitLoaded(

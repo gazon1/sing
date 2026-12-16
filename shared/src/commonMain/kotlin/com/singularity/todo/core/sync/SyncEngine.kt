@@ -456,6 +456,29 @@ internal class SyncEngine(
         }
 
     /**
+     * Enqueues an entity change for sync, under an explicit scope.
+     *
+     * The same contract as [enqueue], with the scope named rather than read: the
+     * entity may not belong to the profile the device is working in. A profile
+     * document belongs to the account, and it is queued in the account scope.
+     *
+     * @see REQ-OS-028
+     */
+    suspend fun enqueue(
+        entity: SyncableEntity,
+        scope: SyncScope,
+    ): Result<Unit> =
+        runCatchingResult { outboxService.enqueue(entity, scope).getOrThrow() }.also { result ->
+            val error = result.exceptionOrNull() ?: return@also
+            val appError = error as? AppError ?: error.toAppError()
+            log.e(appError.original()) {
+                "enqueue failed for ${entity.docType.key} ${entity.syncId} under $scope: " +
+                    "the change is saved locally and will never be pushed"
+            }
+            crashReporter.report(appError.original(), "sync.enqueue_failed")
+        }
+
+    /**
      * Enqueues many entities for sync in one batch.
      *
      * The same contract as [enqueue] — one patch per entity, each replacing that

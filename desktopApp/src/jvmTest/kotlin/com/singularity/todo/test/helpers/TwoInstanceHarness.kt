@@ -18,7 +18,6 @@ import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.feature.profile.scopedUserIdFor
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.test.fakes.FakeAuthRepository
-import com.singularity.todo.test.fakes.SharedProfile
 import com.singularity.todo.test.fakes.SharedSyncClient
 import com.singularity.todo.test.fakes.SharedSyncServer
 import kotlinx.coroutines.Dispatchers
@@ -173,9 +172,9 @@ class TwoInstanceHarness private constructor(
          * instance holds afterwards is decided by the test and not by a timer.
          */
         suspend fun pull(): SyncOutcome {
-            val outcome = koin.get<SyncRepository>().syncOnce()
-            applyAccountProfiles()
-            return outcome
+            // A profile is a document now, so it arrives in the feed like every other
+            // document: there is no separate channel to apply it through.
+            return koin.get<SyncRepository>().syncOnce()
         }
 
         /** How many changes are waiting to be pushed. */
@@ -206,9 +205,9 @@ class TwoInstanceHarness private constructor(
         /**
          * Creates a profile and makes it the active one.
          *
-         * The account's server learns the profile too: the profiles of an
-         * account are the server's to hold, and a device that never hears of a
-         * profile cannot switch to it.
+         * The account's server learns the profile too: the profile is a document, and
+         * the repository queues it in the account scope — so the other instance of the
+         * account learns about it through the feed, like every other document.
          */
         suspend fun createProfile(name: String): Profile {
             val repository = profiles
@@ -225,15 +224,6 @@ class TwoInstanceHarness private constructor(
             repository.create(profile).getOrThrow()
             repository.switchTo(profile.id).getOrThrow()
             awaitProfileSettled(profile.id)
-            server.registerProfile(
-                account,
-                SharedProfile(
-                    id = profile.id.value,
-                    name = profile.name,
-                    emoji = profile.emoji,
-                    colorIdx = profile.colorIdx,
-                ),
-            )
             return profile
         }
 
@@ -297,43 +287,6 @@ class TwoInstanceHarness private constructor(
                 }
             }
             user.scopedUserId.first { it == expected }
-        }
-
-        /**
-         * Applies the account's profiles as the server holds them.
-         *
-         * A profile the instance does not have yet is created; one it already
-         * has is left alone, so a second pull does not make a second copy of
-         * the same profile.
-         *
-         * The client protocol cannot carry a profile yet — there is no
-         * `DocType.Profile` — so this channel is the fake's, standing in for the
-         * one the protocol will grow.
-         */
-        private suspend fun applyAccountProfiles() {
-            val known =
-                profiles
-                    .observeAll()
-                    .first()
-                    .map { it.id.value }
-                    .toSet()
-            server
-                .profiles(account)
-                .filter { it.id !in known }
-                .forEach { remote ->
-                    profiles
-                        .create(
-                            Profile(
-                                id = ProfileId.fromString(remote.id),
-                                name = remote.name,
-                                emoji = remote.emoji,
-                                colorIdx = remote.colorIdx,
-                                isDefault = false,
-                                createdAt = Instant.fromEpochMilliseconds(0),
-                                updatedAt = Instant.fromEpochMilliseconds(0),
-                            ),
-                        ).getOrThrow()
-                }
         }
 
         internal suspend fun awaitIdentitySettled() {

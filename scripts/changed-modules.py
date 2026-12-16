@@ -736,6 +736,10 @@ TASKS: ModuleChecks = ModuleChecks({
     ],
     'tools:unwritten-properties': [':tools:unwritten-properties:test'],
     'import-cli': [':import-cli:test', ':import-cli:detekt'],
+    # The fixtures have no suite of their own: the modules that use them run the
+    # tests. The detekt run is there because the module holds Kotlin, and a module
+    # whose findings nobody reads is a module whose defects accumulate in silence.
+    'shared-test-fixtures': [':shared-test-fixtures:detekt'],
 })
 
 #: What a change in a module can break.
@@ -765,7 +769,11 @@ DOWNSTREAM: dict[str, list[str]] = {
     'core-database': ['core-database', 'shared', 'androidApp', 'desktopApp', 'mcp-server'],
     'mvi': ['mvi', 'mvi-consumer', 'shared', 'androidApp', 'desktopApp', 'mcp-server'],
     'mvi-consumer': ['mvi-consumer'],
-    'shared': ['shared', 'androidApp', 'desktopApp', 'mcp-server', 'import-cli'],
+    'shared': ['shared', 'shared-test-fixtures', 'androidApp', 'desktopApp', 'mcp-server', 'import-cli'],
+    # The fixtures are doubles of the application's own types, so a change in the
+    # application can break them - and a change in them breaks the tests of the two
+    # modules that use them.
+    'shared-test-fixtures': ['shared-test-fixtures', 'shared', 'desktopApp'],
     'desktopApp': ['desktopApp'],
     'androidApp': ['androidApp'],
     'mcp-server': ['mcp-server'],
@@ -789,6 +797,7 @@ DETEKT_CONSUMERS: list[str] = [
     ':mvi-consumer:detekt',
     ':adr-core:detekt',
     ':adr-cli:detekt',
+    ':shared-test-fixtures:detekt',
 ]
 
 #: What the plan does with a module the build includes CONDITIONALLY.
@@ -852,6 +861,7 @@ COMPILE_TASKS: dict[str, list[str]] = {
     'androidApp': [':androidApp:compileDebugKotlin'],
     'tools:unwritten-properties': [':tools:unwritten-properties:compileKotlin', ':tools:unwritten-properties:compileTestKotlin'],
     'import-cli': [':import-cli:compileKotlin', ':import-cli:compileTestKotlin'],
+    'shared-test-fixtures': [':shared-test-fixtures:compileKotlin'],
     'pro': [],
     # The fixtures of the source roots collector are in the build only behind
     # -PsourceRootsFixtures=true, so the tasks above do not exist in the free

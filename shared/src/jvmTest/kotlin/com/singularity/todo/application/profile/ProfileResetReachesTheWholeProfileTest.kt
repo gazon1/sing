@@ -72,7 +72,6 @@ import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
 import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
-import com.singularity.todo.test.fakes.FakeUnitOfWork
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -2326,7 +2325,7 @@ class ProfileResetReachesTheWholeProfileTest {
                         clock = clock,
                         currentUser = currentUser,
                         syncRepository = syncRepository,
-                        unitOfWork = FakeUnitOfWork(),
+                        unitOfWork = RoomUnitOfWork(db),
                     ),
                 reminderDao = db.reminderDao(),
                 projectReminderDao = db.projectReminderDao(),
@@ -2347,6 +2346,12 @@ class ProfileResetReachesTheWholeProfileTest {
                 // The real one, so that the reset's own transaction is a real
                 // transaction: a fake would run the block without a transaction and
                 // the rollback this test asks about could not happen.
+                //
+                // The repositories below are bound to the real one for the same
+                // reason: this file claims that a rollback leaves the rows and the
+                // files in step, and a pass-through unit of work is not a
+                // transaction — the block it runs is not undone by a rollback of
+                // the transaction around it.
                 unitOfWork = RoomUnitOfWork(db),
             ),
         draftStore = draftStore,
@@ -2395,7 +2400,7 @@ class ProfileResetReachesTheWholeProfileTest {
             currentUser = currentUser,
             syncRepository = syncRepository,
             dependencyValidator = DependencyValidatorImpl(db.taskDao(), currentUser),
-            unitOfWork = FakeUnitOfWork(),
+            unitOfWork = RoomUnitOfWork(db),
         )
 
     private fun tagsRepo(syncRepository: SyncRepository = FakeSyncRepository()) =
@@ -2404,7 +2409,7 @@ class ProfileResetReachesTheWholeProfileTest {
             clock = clock,
             currentUser = currentUser,
             syncRepository = syncRepository,
-            unitOfWork = FakeUnitOfWork(),
+            unitOfWork = RoomUnitOfWork(db),
         )
 
     private fun notesRepo(syncRepository: SyncRepository = FakeSyncRepository()) =
@@ -2414,7 +2419,7 @@ class ProfileResetReachesTheWholeProfileTest {
             clock = clock,
             currentUser = currentUser,
             syncRepository = syncRepository,
-            unitOfWork = FakeUnitOfWork(),
+            unitOfWork = RoomUnitOfWork(db),
         )
 
     private fun projectsRepo(syncRepository: SyncRepository = FakeSyncRepository()) =
@@ -2424,7 +2429,7 @@ class ProfileResetReachesTheWholeProfileTest {
             clock = clock,
             currentUser = currentUser,
             syncRepository = syncRepository,
-            unitOfWork = FakeUnitOfWork(),
+            unitOfWork = RoomUnitOfWork(db),
         )
 }
 

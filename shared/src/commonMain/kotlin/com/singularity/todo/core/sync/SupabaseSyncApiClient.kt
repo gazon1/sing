@@ -147,11 +147,19 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) : SyncApiClient {
      * Hand-built rather than serialised from [DeltaPatch], because two things on
      * the wire are not the shape the domain model has them in.
      *
-     * The profile is stamped per request, not per patch: it names which of the
-     * account's profiles this cycle belongs to. It is *not* an authorisation
-     * input — the server derives the owner from the session, and no value here can
-     * widen that — which is why it does not trip `SyncTransportIdentityTest`, a
-     * rule about owner identity only.
+     * The profile is stamped per patch, and the request's own profile id is the
+     * fallback: the patch says which scope the row it is about lives in, and the
+     * request says which of the account's profiles this cycle belongs to. The two
+     * are the same for every row of the active profile, and they differ for the
+     * rows that belong to the account rather than to a profile — a profile
+     * document, which every device of the account has to learn about. The server
+     * reads the scope from the patch, so a patch that says nothing takes the
+     * request's scope, which is what a patch queued before the field existed
+     * means.
+     *
+     * The profile is *not* an authorisation input — the server derives the owner
+     * from the session, and no value here can widen that — which is why it does
+     * not trip `SyncTransportIdentityTest`, a rule about owner identity only.
      *
      * A missing clock is refused rather than sent. Omitting the key is not
      * neutral: the server reads an absent `hlc` as an older client sending a full
@@ -174,7 +182,7 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) : SyncApiClient {
                         put("patchId", JsonPrimitive(patch.patchId))
                         put("entityId", JsonPrimitive(patch.entityId))
                         put("entityType", JsonPrimitive(patch.entityType.key))
-                        put("profileId", JsonPrimitive(profileId))
+                        put("profileId", JsonPrimitive(patch.profileId ?: profileId))
                         put("protocolVersion", JsonPrimitive(patch.protocolVersion))
                         put("isDelete", JsonPrimitive(patch.isDelete))
                         put("ops", patch.buildOps())

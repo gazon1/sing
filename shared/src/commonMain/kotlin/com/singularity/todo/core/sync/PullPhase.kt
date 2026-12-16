@@ -131,6 +131,14 @@ internal class PullPhase(
         val dao = shadowDao ?: return
         val data = event.data as? kotlinx.serialization.json.JsonObject ?: return
         if (event.eventType == SyncEventType.DELETED) return
+        // A document of an account-scoped type — a profile — belongs to the account,
+        // not to the profile this device happens to be working in. Its shadow is
+        // written in the account scope, because that is the scope the local diff is
+        // taken against: a shadow written under the working profile would be a
+        // shadow of a row that was never queued there, and the next local edit would
+        // be diffed against nothing.
+        val shadowScope =
+            if (event.entityType.isAccountScoped) scope.accountScope() else scope
         val json =
             com.singularity.todo.core.serialization.StableJson.encodeToString(
                 kotlinx.serialization.json.JsonObject
@@ -139,8 +147,8 @@ internal class PullPhase(
             )
         val updated =
             dao.updateConfirmed(
-                ownerId = scope.ownerId,
-                profileId = scope.profileId,
+                ownerId = shadowScope.ownerId,
+                profileId = shadowScope.profileId,
                 entityType = event.entityType.key,
                 entityId = event.entityId,
                 json = json,
@@ -148,8 +156,8 @@ internal class PullPhase(
         if (updated == 0) {
             dao.upsert(
                 SyncShadowEntity(
-                    ownerId = scope.ownerId,
-                    profileId = scope.profileId,
+                    ownerId = shadowScope.ownerId,
+                    profileId = shadowScope.profileId,
                     entityType = event.entityType.key,
                     entityId = event.entityId,
                     confirmedJson = json,

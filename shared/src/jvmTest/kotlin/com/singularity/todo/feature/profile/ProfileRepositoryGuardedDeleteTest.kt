@@ -6,8 +6,10 @@ import com.singularity.todo.core.database.ProfileEntity
 import com.singularity.todo.core.database.RoomUnitOfWork
 import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.sync.FakeSyncRepository
 import com.singularity.todo.core.sync.SyncOutboxDao
 import com.singularity.todo.core.sync.SyncOutboxEntity
+import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.core.wipe.ContentResetResult
 import com.singularity.todo.core.wipe.ContentResetter
 import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
@@ -348,6 +350,9 @@ class ProfileRepositoryGuardedDeleteTest {
         },
         syncOutboxDaoProvider: () -> SyncOutboxDao? = { database.syncOutboxDao() },
         unitOfWorkProvider: () -> UnitOfWork? = { RoomUnitOfWork(database) },
+        // The queue the deleted profile's tombstone is written to: a profile that is
+        // deleted locally and never announced is a profile the other devices keep.
+        syncRepositoryProvider: () -> SyncRepository? = { FakeSyncRepository(this) },
         contentResetterProvider: () -> ContentResetter? = { null },
     ): ProfileRepositoryImpl =
         ProfileRepositoryImpl(
@@ -361,6 +366,7 @@ class ProfileRepositoryGuardedDeleteTest {
                     currentUserProvider = currentUserProvider,
                     syncOutboxDaoProvider = syncOutboxDaoProvider,
                     unitOfWorkProvider = unitOfWorkProvider,
+                    syncRepositoryProvider = syncRepositoryProvider,
                 ),
         )
 
