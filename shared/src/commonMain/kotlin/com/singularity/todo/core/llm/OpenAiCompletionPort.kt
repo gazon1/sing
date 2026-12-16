@@ -19,6 +19,7 @@ import com.singularity.todo.core.llm.contract.ModelId
 import com.singularity.todo.core.llm.contract.ModelStreamFrame
 import com.singularity.todo.core.llm.contract.ToolCall
 import com.singularity.todo.core.llm.contract.ToolDefinition
+import io.ktor.client.engine.HttpClientEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -49,7 +50,18 @@ import com.aallam.openai.api.model.ModelId as OpenAiModelId
  * and a retried request is a second billable request; a caller that wants another
  * answer asks for one.
  */
-class OpenAiCompletionPort(private val config: suspend () -> OpenAiConfig) : CompletionPort {
+class OpenAiCompletionPort(
+    private val config: suspend () -> OpenAiConfig,
+    /**
+     * The HTTP engine the client speaks over.
+     *
+     * `null` means the engine the client picks for the platform. It is a parameter so
+     * that the transport can be spoken to by a test without a network: the engine is the
+     * only way out of the process, and a test that has to reach the internet to check a
+     * header is a test that never runs.
+     */
+    private val engine: HttpClientEngine? = null,
+) : CompletionPort {
     private val json = Json { ignoreUnknownKeys = true }
     private val mutex = Mutex()
     private val clients = LinkedHashMap<ClientKey, OpenAI>()
@@ -90,7 +102,7 @@ class OpenAiCompletionPort(private val config: suspend () -> OpenAiConfig) : Com
                             ?.let { emit(ModelStreamFrame.TextDelta(it)) }
                         delta?.toolCalls?.forEach { part ->
                             val call = calls.getOrPut(part.index) { StreamedCall(part.index) }
-                            part.id?.let { call.id = it.toString() }
+                            part.id?.let { call.id = it.id }
                             part.function?.nameOrNull?.let { call.name += it }
                             part.function?.argumentsOrNull?.let { call.arguments += it }
                         }
@@ -144,6 +156,7 @@ class OpenAiCompletionPort(private val config: suspend () -> OpenAiConfig) : Com
                 token = cfg.apiKey.value,
                 host = OpenAIHost(baseUrl = cfg.baseUrl.withTrailingSlash()),
                 retry = RetryStrategy(maxRetries = 0),
+                engine = engine,
             ),
         )
 
@@ -194,7 +207,7 @@ class OpenAiCompletionPort(private val config: suspend () -> OpenAiConfig) : Com
     private fun OpenAiToolCall.toToolCall(): ToolCall? {
         val functionCall = this as? OpenAiToolCall.Function ?: return null
         return ToolCall(
-            id = functionCall.id.toString(),
+            id = functionCall.id.id,
             name = functionCall.function.name,
             arguments = functionCall.function.arguments.toJsonElement(),
         )
