@@ -1,10 +1,14 @@
 # 3571 — Evaluate Spring AI Agent for optional JVM-only advanced workflows
 
 Status: spike recorded 2026-12-16 (branch `3571`).
-Outcome: **no-go for adoption now.** The spike runs, measures and answers every question the issue asked, but it
-demonstrates no advantage over the orchestration this application already owns — and it adds a second write-safety
-surface instead of removing one. Advanced orchestration stays app-owned; the module stays a spike, and no production
-feature is enabled by it.
+Outcome: **no-go for the tool loop; the advanced-orchestration question is deferred.** The spike runs, measures and
+answers every question the issue asked, but it demonstrates no advantage over the orchestration this application
+already owns **for the simple tool loop it ran** — and it adds a second write-safety surface instead of removing one.
+That verdict settles the tool loop only. The scenarios the advanced-orchestration question is about — branching over
+several outcomes, several specialised agents, nested workflows — were not exercised, so that question stays open
+instead of closed. The application's own rules stay app-owned whatever the engine turns out to be; the module stays a
+spike, and no production feature is enabled by it. The decision is in
+`docs/decisions/2026-12-16-advanced-orchestration-stays-app-owned.md`.
 
 ## Question
 
@@ -216,6 +220,9 @@ only by a comment in a build script.
 
 These were **not** demonstrated by the spike, and the verdict below does not depend on them:
 
+- **Advanced orchestration scenarios.** The spike ran a single tool loop with one branch. Branching over several
+  outcomes, several specialised agents and nested workflows were not exercised — so the verdict below says nothing about
+  them, and the question they belong to stays open rather than closed.
 - **Durable cross-process resume.** The spike used the in-memory checkpoint store. Adapting `CheckpointStore` to Room
   was not attempted; the application's own proposal pipeline already persists the thing that must survive a pause
   (the proposal), and a framework checkpoint would have been a **second** store with the same job.
@@ -227,7 +234,7 @@ These were **not** demonstrated by the spike, and the verdict below does not dep
   back against.
 - **Compose Desktop distribution impact**: measured only as classpath bytes, not as an installer or a packaged app.
 
-## Verdict: no-go for adoption now
+## Verdict: no-go for the tool loop; advanced orchestration deferred
 
 **No compelling advantage was demonstrated**, which is the outcome the issue names as "close as not planned".
 
@@ -242,22 +249,29 @@ These were **not** demonstrated by the spike, and the verdict below does not dep
    the stable line that ships alongside it, and the whole thing is planned to be merged into Spring AI 3.0 in May 2027.
    Code written against it now is code written against an API whose home is being dissolved — for a benefit that has
    not been shown.
-4. **It forks the AI surface.** Spring is JVM-only by construction. The app's AI features are KMP; adopting Spring for
-   "advanced desktop workflows" means two AI stacks, two tool-adaptation layers and two sets of bugs.
+4. **Two AI stacks are a cost, not a verdict.** Spring is JVM-only by construction, while the app's AI features are KMP,
+   so Spring for "advanced desktop workflows" means two AI stacks, two tool-adaptation layers and two sets of bugs. That
+   cost is worth paying if the framework pays for itself in a workflow the app's own orchestration cannot carry
+   cheaply — and Kotlin Multiplatform does not require one orchestration implementation on all platforms, so ADK on
+   Android and Spring AI on the desktop is a permissible direction rather than a contradiction.
 5. **The cost is real but not decisive.** 17 MiB added to a 226 MiB desktop classpath, 9 MiB of it Spring's own. This
-   alone would not decide it — the API risk and the duplicated write-safety surface do.
+   alone would not decide it — and the size of the application or of the packaged distribution is not a criterion of the
+   deferred question either.
 
 ## Follow-up plan
 
-1. **Keep advanced orchestration app-owned.** No Spring dependency enters the application; `:desktop-ai` stays a spike
-   module that nothing depends on.
+1. **Keep the application's rules app-owned, and the tool loop app-owned too.** No Spring dependency enters the
+   application; `:desktop-ai` stays a spike module that nothing depends on. The question of a framework as the desktop
+   advanced-orchestration engine is deferred, not answered — see the decision.
 2. **If a workflow needs a durable interrupt, model it as a proposal.** The app's proposal pipeline already persists
    the pending decision, survives a restart and renders a human's answer — a framework checkpoint would duplicate it.
 3. **Re-run this spike against Spring AI 3.0 (planned May 2027)**, with the same module and the same script, and
    re-answer the questions above. The interesting question then is whether the confirmation channel became reachable
    from the stable API: that is the one finding that would change the write-safety argument.
-4. **Reconsider only for a JVM-only workflow that genuinely needs a graph** (subagents, subgraphs) — not for the tool
-   loop, which the app already owns.
+4. **Reconsider only for a JVM-only workflow that genuinely needs a graph** (branching, several specialised agents,
+   nested workflows) — not for the tool loop, which the app already owns. The question to answer there is whether
+   Spring AI Agent gives a substantial simplification over app-owned orchestration, with the application's catalogue,
+   write permit, approval workflow, persistence and interaction protocol still owned by the application.
 
 ## Files
 
