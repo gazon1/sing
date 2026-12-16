@@ -12,6 +12,7 @@ which is the only question that can bite tomorrow.
 
 import importlib.util
 import pathlib
+import sys
 import tempfile
 import unittest
 
@@ -22,6 +23,9 @@ def _load():
     path = _ROOT / "scripts" / "check-supabase-schema-integrity.py"
     spec = importlib.util.spec_from_file_location("check_supabase_schema_integrity", path)
     module = importlib.util.module_from_spec(spec)
+    # The module has to be in `sys.modules` before it runs: a dataclass looks its own
+    # module up there while it is being created.
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -43,6 +47,13 @@ create table if not exists sync_tasks (
 create policy sync_tasks_owner_policy on sync_tasks
     using (owner_id = auth.uid());
 """
+
+
+def migration(*statements: str, names: tuple[str, ...] = ("f",)) -> str:
+    """A migration file with a fingerprint line for every function it defines."""
+    header = "\n".join(f"--   0123456789abcdef0123456789abcdef  {name}(any)" for name in names)
+    body = "\n".join(statements)
+    return f"\n-- Fingerprint\n--\n{header}\n--\n{body}\n"
 
 
 class FingerprintAgreementTest(unittest.TestCase):
@@ -78,6 +89,18 @@ class FingerprintAgreementTest(unittest.TestCase):
         )
         errors = gate.check(twice, "m.sql")
         self.assertTrue(any("more than once" in e for e in errors), errors)
+
+    def test_an_overload_is_not_a_duplicate(self):
+        # Postgres keeps two functions of one name apart by their argument types, so two
+        # definitions of one *name* are not a file that claims to be one capture. Only two
+        # definitions of one *signature* are.
+        overloaded = migration(
+            "create or replace function public.f(p_value text) returns text "
+            "language sql as $$ select p_value $$;",
+            "create or replace function public.f(p_value integer) returns integer "
+            "language sql as $$ select p_value $$;",
+        )
+        self.assertEqual([], gate.check(overloaded, "m.sql"))
 
     def test_a_duplicate_index_is_reported(self):
         # Postgres index names are global and the second creation silently replaces the
@@ -148,7 +171,7 @@ grant execute on function public.sync_events_since(bigint, integer, text) to aut
         # The migrations are a sequence, so a grant may name a function another file
         # creates. The corpus is what the directory holds; a grant resolved against it is
         # fine, and a gate that reported it would train everyone to ignore the gate.
-        corpus = {"sync_ghost": {("text",)}}
+        corpus = {gate.Signature("public", "sync_ghost", ("pg_catalog.text",))}
         granted = "\ngrant execute on function public.sync_ghost(text) to authenticated;\n"
         errors = gate.check(ONE_FUNCTION + granted, "m.sql", corpus)
         self.assertEqual([], errors)
@@ -178,6 +201,396 @@ grant execute on function public.sync_paged(bigint, text) to authenticated;
         )
         errors = gate.check(commented, "m.sql")
         self.assertFalse(any("sync_ghost" in e for e in errors), errors)
+
+    def test_a_revocation_is_checked_like_a_grant(self):
+        # A revocation resolves by signature exactly like a grant: it names a function
+        # that has to exist for the statement to run.
+        revoked = ONE_FUNCTION + (
+            "\nrevoke all on function public.sync_ghost(text) from public, anon;\n"
+        )
+        errors = gate.check(revoked, "m.sql")
+        self.assertTrue(any("sync_ghost" in e for e in errors), errors)
+
+    def test_a_grant_that_names_no_signature_covers_every_overload(self):
+        # `grant execute on function public.f` names the function, not a signature, and
+        # Postgres resolves it to every overload of that name.
+        granted = migration(
+            "create or replace function public.f(p_value text) returns text "
+            "language sql as $$ select p_value $$;",
+            "grant execute on function public.f to authenticated;",
+        )
+        self.assertEqual([], gate.check(granted, "m.sql"))
+
+    def test_a_grant_that_names_no_signature_and_no_function_is_reported(self):
+        granted = migration(
+            "create or replace function public.f(p_value text) returns text "
+            "language sql as $$ select p_value $$;",
+            "grant execute on function public.sync_ghost to authenticated;",
+        )
+        errors = gate.check(granted, "m.sql")
+        self.assertTrue(any("sync_ghost" in e for e in errors), errors)
+
+
+class SqlLexicalIsolationTest(unittest.TestCase):
+    """A string, a comment and a dollar-quoted body are not SQL commands.
+
+    The reader has to know the difference, because a migration is allowed to talk about
+    SQL inside a function body — a function that documents the statement it replaces, a
+    test fixture, a log line. A reader that cannot tell a command from a quotation
+    reports a file that is fine, or passes a file that is not.
+    """
+
+    def test_a_body_that_mentions_a_declaration_is_not_a_declaration(self):
+        text = migration(
+            "create or replace function public.f() returns text language sql as $$\n"
+            "create function public.sync_ghost(text)\n"
+            "$$;",
+            names=("f",),
+        )
+        self.assertEqual([], gate.check(text, "m.sql"))
+
+    def test_a_body_that_mentions_a_grant_is_not_a_grant(self):
+        text = migration(
+            "create or replace function public.f() returns text language sql as $$\n"
+            "grant execute on function public.sync_ghost(text) to authenticated;\n"
+            "$$;",
+            names=("f",),
+        )
+        self.assertEqual([], gate.check(text, "m.sql"))
+
+    def test_a_string_that_mentions_a_grant_is_not_a_grant(self):
+        text = migration(
+            "create or replace function public.f() returns text language sql as $$\n"
+            "    select 'grant execute on function public.sync_ghost(text) to authenticated;';\n"
+            "$$;",
+            names=("f",),
+        )
+        self.assertEqual([], gate.check(text, "m.sql"))
+
+    def test_a_doubled_quote_does_not_turn_the_rest_of_the_file_into_a_string(self):
+        # `''` is an escaped quote inside a string, not the end of one. A reader that
+        # toggles on every quote loses track of where the string ends and reads the rest
+        # of the file as string content — including a commented-out grant, which then
+        # looks like a real statement.
+        text = migration(
+            "create or replace function public.f() returns text language sql as $$\n"
+            "    select 'it''s a value -- not a comment';\n"
+            "$$;",
+            "-- grant execute on function public.sync_ghost(text) to authenticated;",
+            names=("f",),
+        )
+        self.assertEqual([], gate.check(text, "m.sql"))
+
+    def test_a_block_comment_inside_a_string_does_not_hide_the_rest_of_the_file(self):
+        # The reader that treats `/*` inside a string as a comment swallows everything
+        # after it, and a grant that follows the string goes unread — a file with a grant
+        # on a function nobody creates passes.
+        text = migration(
+            "create or replace function public.f() returns text language sql as $$\n"
+            "    select 'it''s a value /* not a comment */';\n"
+            "$$;",
+            "grant execute on function public.sync_ghost(text) to authenticated;",
+            names=("f",),
+        )
+        errors = gate.check(text, "m.sql")
+        self.assertTrue(any("sync_ghost" in e for e in errors), errors)
+
+    def test_a_nested_block_comment_is_one_comment(self):
+        # PostgreSQL counts the nesting of block comments, so the grant inside this one
+        # is commented out.
+        text = migration(
+            "/* outer /* inner */ grant execute on function public.sync_ghost(text) "
+            "to authenticated; */",
+            "create or replace function public.f() returns text language sql as $$ "
+            "select 'x' $$;",
+            names=("f",),
+        )
+        self.assertEqual([], gate.check(text, "m.sql"))
+
+    def test_a_dollar_quoted_body_ends_where_it_ends(self):
+        # The body is closed, and what follows it is a statement again.
+        text = migration(
+            "create or replace function public.f() returns text language sql as $$\n"
+            "    select 'x'\n"
+            "$$;",
+            "grant execute on function public.sync_ghost(text) to authenticated;",
+            names=("f",),
+        )
+        errors = gate.check(text, "m.sql")
+        self.assertTrue(any("sync_ghost" in e for e in errors), errors)
+
+    def test_a_tagged_dollar_quote_is_a_body(self):
+        text = migration(
+            "create or replace function public.f() returns text language sql as $body$\n"
+            "create function public.sync_ghost(text)\n"
+            "$body$;",
+            names=("f",),
+        )
+        self.assertEqual([], gate.check(text, "m.sql"))
+
+
+class ArgumentIdentityTest(unittest.TestCase):
+    """Postgres identifies a function by its input argument types.
+
+    Everything else — the parameter's name, its mode, its default, a type modifier — is
+    not part of the identity. A reader that guesses the shape of an argument from the
+    words it can see reports grants that resolve.
+    """
+
+    def _granted(self, definition: str, grant: str) -> str:
+        return migration(definition, grant)
+
+    def test_a_multi_word_type_is_one_type(self):
+        granted = self._granted(
+            "create or replace function public.f(p_at timestamp with time zone) "
+            "returns timestamptz language sql as $$ select now() $$;",
+            "grant execute on function public.f(timestamp with time zone) to authenticated;",
+        )
+        self.assertEqual([], gate.check(granted, "m.sql"))
+
+    def test_an_unnamed_multi_word_type_is_one_type(self):
+        # The type is the whole argument: there is no name in front of it to tell one
+        # word of the type from another. A reader that guesses where the name ends
+        # reads the type as `with time zone` and reports a grant that resolves.
+        granted = self._granted(
+            "create or replace function public.f(timestamp with time zone) returns timestamptz "
+            "language sql as $$ select now() $$;",
+            "grant execute on function public.f(timestamp with time zone) to authenticated;",
+        )
+        self.assertEqual([], gate.check(granted, "m.sql"))
+
+    def test_an_unnamed_double_precision_is_one_type(self):
+        granted = self._granted(
+            "create or replace function public.f(double precision) returns double precision "
+            "language sql as $$ select 1 $$;",
+            "grant execute on function public.f(double precision) to authenticated;",
+        )
+        self.assertEqual([], gate.check(granted, "m.sql"))
+
+    def test_double_precision_is_one_type(self):
+        granted = self._granted(
+            "create or replace function public.f(p_value double precision) returns double "
+            "precision language sql as $$ select 1 $$;",
+            "grant execute on function public.f(double precision) to authenticated;",
+        )
+        self.assertEqual([], gate.check(granted, "m.sql"))
+
+    def test_an_unnamed_argument_is_a_type(self):
+        granted = self._granted(
+            "create or replace function public.f(text, integer) returns text "
+            "language sql as $$ select 'x' $$;",
+            "grant execute on function public.f(text, integer) to authenticated;",
+        )
+        self.assertEqual([], gate.check(granted, "m.sql"))
+
+    def test_a_named_argument_does_not_change_the_identity(self):
+        granted = self._granted(
+            "create or replace function public.f(p_value text) returns text "
+            "language sql as $$ select p_value $$;",
+            "grant execute on function public.f(text) to authenticated;",
+        )
+        self.assertEqual([], gate.check(granted, "m.sql"))
+
+    def test_an_out_argument_is_not_part_of_the_identity(self):
+        granted = self._granted(
+            "create or replace function public.f(in p_value text, out p_count integer) "
+            "returns integer language sql as $$ select 1 $$;",
+            "grant execute on function public.f(text) to authenticated;",
+        )
+        self.assertEqual([], gate.check(granted, "m.sql"))
+
+    def test_an_out_argument_is_not_part_of_the_identity_either_way(self):
+        # The grant that names the output parameter as an input does not resolve.
+        granted = self._granted(
+            "create or replace function public.f(in p_value text, out p_count integer) "
+            "returns integer language sql as $$ select 1 $$;",
+            "grant execute on function public.f(text, integer) to authenticated;",
+        )
+        errors = gate.check(granted, "m.sql")
+        self.assertTrue(errors, errors)
+
+    def test_an_inout_argument_is_an_input(self):
+        granted = self._granted(
+            "create or replace function public.f(inout p_value text) returns text "
+            "language sql as $$ select p_value $$;",
+            "grant execute on function public.f(text) to authenticated;",
+        )
+        self.assertEqual([], gate.check(granted, "m.sql"))
+
+    def test_a_variadic_argument_is_an_input(self):
+        granted = self._granted(
+            "create or replace function public.f(variadic p_values text[]) returns text "
+            "language sql as $$ select 'x' $$;",
+            "grant execute on function public.f(text[]) to authenticated;",
+        )
+        self.assertEqual([], gate.check(granted, "m.sql"))
+
+    def test_a_default_does_not_change_the_identity(self):
+        granted = self._granted(
+            "create or replace function public.f(p_value text default 'x') returns text "
+            "language sql as $$ select p_value $$;",
+            "grant execute on function public.f(text) to authenticated;",
+        )
+        self.assertEqual([], gate.check(granted, "m.sql"))
+
+    def test_a_default_with_a_comma_does_not_split_the_arguments(self):
+        granted = self._granted(
+            "create or replace function public.f(p_value integer default array[1,2]) "
+            "returns integer language sql as $$ select p_value $$;",
+            "grant execute on function public.f(integer) to authenticated;",
+        )
+        self.assertEqual([], gate.check(granted, "m.sql"))
+
+    def test_a_default_with_a_nested_expression_does_not_split_the_arguments(self):
+        granted = self._granted(
+            "create or replace function public.f(p_value integer default coalesce(1,2)) "
+            "returns integer language sql as $$ select p_value $$;",
+            "grant execute on function public.f(integer) to authenticated;",
+        )
+        self.assertEqual([], gate.check(granted, "m.sql"))
+
+    def test_an_array_argument_is_one_type(self):
+        granted = self._granted(
+            "create or replace function public.f(p_values text[]) returns text "
+            "language sql as $$ select 'x' $$;",
+            "grant execute on function public.f(text[]) to authenticated;",
+        )
+        self.assertEqual([], gate.check(granted, "m.sql"))
+
+    def test_a_schema_qualified_type_is_not_a_public_type(self):
+        granted = self._granted(
+            "create or replace function public.f(p_value other.mytype) returns text "
+            "language sql as $$ select 'x' $$;",
+            "grant execute on function public.f(public.mytype) to authenticated;",
+        )
+        errors = gate.check(granted, "m.sql")
+        self.assertTrue(errors, errors)
+
+    def test_a_type_modifier_is_not_part_of_the_identity(self):
+        # Postgres stores the modifier beside the type, not inside the identity: the two
+        # spellings name one function.
+        granted = self._granted(
+            "create or replace function public.f(p_value numeric(10,2)) returns numeric "
+            "language sql as $$ select p_value $$;",
+            "grant execute on function public.f(numeric) to authenticated;",
+        )
+        self.assertEqual([], gate.check(granted, "m.sql"))
+
+    def test_a_type_alias_names_the_same_type(self):
+        granted = self._granted(
+            "create or replace function public.f(p_value int8) returns bigint "
+            "language sql as $$ select p_value $$;",
+            "grant execute on function public.f(bigint) to authenticated;",
+        )
+        self.assertEqual([], gate.check(granted, "m.sql"))
+
+    def test_a_function_with_no_arguments_has_an_empty_signature(self):
+        granted = self._granted(
+            "create or replace function public.f() returns integer language sql as $$ select 1 $$;",
+            "grant execute on function public.f() to authenticated;",
+        )
+        self.assertEqual([], gate.check(granted, "m.sql"))
+
+
+class CorpusMatchingTest(unittest.TestCase):
+    """The corpus is every migration, not this file's share of it."""
+
+    def test_a_same_named_function_in_this_file_does_not_hide_another_file(self):
+        # The migrations are a sequence. This file defines one `sync_events_since` and
+        # grants another one, which an earlier file creates. The file's own definition is
+        # not the only candidate: a reader that stops at the first match of the name
+        # reports a grant that resolves.
+        text = migration(
+            "create or replace function public.sync_events_since(p_profile text) returns jsonb "
+            "language sql as $$ select '[]'::jsonb $$;",
+            "grant execute on function public.sync_events_since(bigint, integer, text) "
+            "to authenticated;",
+            names=("sync_events_since",),
+        )
+        corpus = {gate.Signature("public", "sync_events_since", (
+            "pg_catalog.int8",
+            "pg_catalog.int4",
+            "pg_catalog.text",
+        ))}
+        self.assertEqual([], gate.check(text, "m.sql", corpus))
+
+    def test_a_function_in_another_schema_is_not_the_same_function(self):
+        # `other.sync_x` and `public.sync_x` are two functions. A reader that matches by
+        # name alone lets a grant on a function nobody creates pass.
+        text = migration(
+            "create or replace function other.sync_x(p_value text) returns text "
+            "language sql as $$ select p_value $$;",
+            "grant execute on function public.sync_x(text) to authenticated;",
+            names=("sync_x",),
+        )
+        errors = gate.check(text, "m.sql")
+        self.assertTrue(any("sync_x" in e for e in errors), errors)
+
+    def test_a_grant_on_a_function_of_another_schema_resolves_there(self):
+        text = migration(
+            "create or replace function other.sync_x(p_value text) returns text "
+            "language sql as $$ select p_value $$;",
+            "grant execute on function other.sync_x(text) to authenticated;",
+            names=("sync_x",),
+        )
+        self.assertEqual([], gate.check(text, "m.sql"))
+
+    def test_an_overload_in_another_file_resolves(self):
+        text = migration(
+            "create or replace function public.f(p_value text) returns text "
+            "language sql as $$ select p_value $$;",
+            "grant execute on function public.f(integer) to authenticated;",
+        )
+        corpus = {gate.Signature("public", "f", ("pg_catalog.int4",))}
+        self.assertEqual([], gate.check(text, "m.sql", corpus))
+
+    def test_a_grant_on_a_signature_nobody_creates_is_reported(self):
+        text = migration(
+            "create or replace function public.f(p_value text) returns text "
+            "language sql as $$ select p_value $$;",
+            "grant execute on function public.f(integer) to authenticated;",
+        )
+        errors = gate.check(text, "m.sql")
+        self.assertTrue(any("public.f(integer)" in e for e in errors), errors)
+
+
+class LoudFailureTest(unittest.TestCase):
+    """A gate that cannot read what it reads about has no evidence.
+
+    The failure this guards: a reader that skips what it does not understand reports
+    success. Every one of these cases has to end in a non-zero exit code.
+    """
+
+    def test_a_file_that_cannot_be_parsed_is_reported(self):
+        broken = "create or replace function public.f( returns integer language sql as $$ x $$;\n"
+        errors = gate.check(broken, "m.sql")
+        self.assertTrue(errors, errors)
+
+    def test_a_directory_with_a_file_that_cannot_be_parsed_is_a_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "broken.sql"
+            path.write_text(
+                "create or replace function public.f( returns integer language sql as $$ x $$;\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(gate.VALIDATION_FAILURE, gate.main_for([directory]))
+
+    def test_a_file_that_cannot_be_read_is_not_a_clean_corpus(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "binary.sql"
+            path.write_bytes(b"\xff\xfe not utf-8 \x00\x01")
+            self.assertEqual(gate.IO_ERROR, gate.main_for([directory]))
+
+    def test_a_grant_on_a_function_with_a_broken_body_is_not_skipped(self):
+        # The body is not the subject of the rule, but a file the parser cannot read is
+        # a file whose grants cannot be checked.
+        broken = (
+            "create or replace function public.f() returns integer language sql as $$ "
+            "select from $$;\n"
+            "grant execute on function public.sync_ghost(text) to authenticated;\n"
+        )
+        errors = gate.check(broken, "m.sql")
+        self.assertTrue(errors, errors)
 
 
 class EmptySubjectTest(unittest.TestCase):

@@ -26,10 +26,44 @@ server on a project that has just been created.
 The gate that reads the migrations checked the fingerprints, the policies and the
 declarations, and said nothing about the grants.
 
+The repair carried an assumption that had to be measured rather than believed: *the
+statement never applied in any database, so there is no live state to reconcile*. The
+grant indeed never applied — a grant on a signature that does not exist cannot. But "the
+grant did not apply" is not "no database is in a different state", and the two are not
+the same statement.
+
+Measured on a real Postgres (`supabase/postgres:15.8.1`), in three states:
+
+- **A fresh database, the whole chain under `ON_ERROR_STOP`.** The file applies, the
+  seed lands (86 rows from this file, 90 after the later migrations), and the effective
+  EXECUTE on `public.sync_events_since(bigint, integer, text)` is true for
+  `authenticated` and for `service_role`.
+- **A database that applied the file as it was.** The file aborts at the grant, and the
+  seed never lands: 0 rows. The effective EXECUTE is nevertheless true for both roles —
+  Postgres grants EXECUTE on a new function to `PUBLIC` by default, so the statement that
+  failed was trying to write an explicit ACL over a privilege that was already there.
+  Replaying the repaired file on top of that database applies cleanly and lands the
+  seed.
+- **A database that applied the file before the third argument existed.** It holds the
+  two-argument overload and 86 seed rows. Replaying the repaired file adds the
+  three-argument overload beside it; both roles hold EXECUTE on both.
+
+So the failure cost the seed and not the privilege. No database needs a forward
+migration for the grant, and the seed is repaired by applying the repaired file — which
+is what the local-stack recipe does, because it applies every migration in a loop.
+
+The second thing the first version of the gate got wrong was the reading itself. It
+matched SQL with regular expressions and a hand-rolled scanner that toggled a flag on
+every quote: a function body that quotes a declaration, a string that contains a grant
+and a nested comment all produced a finding about a file that is fine, and a grant was
+resolved against the current file's own functions before the rest of the corpus, so a
+function of the same name with a different signature hid a grant that resolved.
+
 ## Idea
 
 Repair the statement in the file that carries it, and make the gate that reads the
-migrations read the grants as well.
+migrations read the grants as well — with the PostgreSQL grammar, and against the whole
+migration history.
 
 ## Decision
 
@@ -42,6 +76,27 @@ broken statement in the file that a from-scratch deploy replays.
 a signature the migrations create. A signature nobody creates is a statement that fails
 at replay, and the gate now says so before a deploy does.
 
+**The gate reads PostgreSQL with the PostgreSQL parser.** The function rules read parsed
+statements (`pglast`), not a hand-written lexer: a function's identity is its schema,
+its name and its *input* argument types, and the grammar is what knows which parameters
+are inputs, which type names are aliases, where a string ends and where a dollar-quoted
+body begins. This is the substrate ADR `2026-12-12-python-infra-uses-standard-parsers-and-uv.md`
+chose for this repository: PostgreSQL syntax belongs to a PostgreSQL parser. A gate that
+cannot read a construct says so and fails — it never reports success where it has no
+evidence.
+
+**The corpus is the whole migration history.** A grant is resolved against every
+signature every migration creates, not against the current file's share of them: the
+migrations are a sequence, and a grant may name a function an earlier file creates. A
+function of the same name with a different signature in the current file does not hide
+that, and a function of the same name in another schema is not it.
+
+**An `OUT` argument is not part of a function's identity.** Postgres identifies a function
+by its input arguments; a default value, a parameter's name, a type modifier and an
+output parameter are not part of it. Two definitions of one *name* with different
+signatures are overloads, and Postgres keeps them apart; two definitions of one
+*signature* are the duplicate the capture forbids.
+
 ## Rationale
 
 **Repairing in place is honest; superseding would be theatre.** The file is the only
@@ -53,12 +108,24 @@ the broken statement is still reached. Fixing the sentence fixes the description
 The usual answer for a change to a live database is a new migration, and it would be the
 right answer if the broken grant had ever applied. It had not: it fails wherever it is
 replayed. So no database's state changes because of the repair — the repair changes the
-file everything else is read against.
+file everything else is read against. The measurement above is what turns that argument
+into evidence: the privileges are the same in all three states, so there is nothing for a
+forward migration to reconcile. What the broken file did cost was the seed, and the seed
+is in the file that the repair makes executable.
 
 **The gate is where the class of defect belongs.** The signature a grant names is a
 property of the file, readable without a database, and the failure is silent in exactly
 the way that makes a gate worth having: it is one line in a log, and it takes the rest of
 the file with it only when the deploy happens to stop on the first error.
+
+**The grammar, not a lexer.** The rules that decide whether a grant resolves are rules
+about PostgreSQL: which parameters are inputs, that `int8` and `bigint` are one type,
+that `numeric(10,2)` and `numeric` name one function, that a dollar-quoted body is a string. A hand-written reader has to re-decide all of that, and every place it guesses differently from the server is a place the gate reports a file that is fine or passes a file that is not. The parser is already a dependency of the scripts project, so this costs no new dependency and no second grammar.
+
+**The corpus, not the file.** The migrations are a sequence and the gate reads the
+directory. Resolving a grant against the file that carries it answers a question nobody
+asked: the statement that fails at replay is the one whose subject does not exist in the
+database, and the database is what all the migrations together create.
 
 ## Consequences
 
@@ -70,12 +137,20 @@ the file with it only when the deploy happens to stop on the first error.
   EXECUTE on new functions to `anon` and `authenticated` — so the failing statement
   never stood between the client and the feed. The repair is about the file, not about a
   live outage.
+- A database that applied the file *with* `ON_ERROR_STOP` holds no seed rows. Applying
+  the repaired file lands them; a project whose migrations are applied once has to apply
+  them again. That is the state the repair leaves behind, and it is stated here rather
+  than assumed away.
 - `2026-10-24-backup_storage_bucket.sql` still fails on the `supabase/postgres:15.8.1`
   image, which has no `public` column on `storage.buckets`. That is a version
   difference in the image rather than a defect in the file, and it is left alone.
+- The table, policy and index rules still read the text. A migration may create a table
+  inside a PL/pgSQL block — `2026-12-14-profile_lifecycle_sync.sql` does — and the
+  grammar does not expose what such a block creates at run time.
 
 ## Links
 
 - `infra/supabase/migrations/2026-10-07-sync_schema.sql`
 - `scripts/check-supabase-schema-integrity.py`
+- `docs/decisions/2026-12-12-python-infra-uses-standard-parsers-and-uv.md`
 - `docs/architecture/local-stack.md`
