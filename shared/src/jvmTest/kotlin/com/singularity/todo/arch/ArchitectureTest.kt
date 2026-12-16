@@ -397,17 +397,6 @@ class ArchitectureTest {
         /** Packages whose DAOs are legitimately written by the class that owns them. */
         private val CORE_DAO_OWNER_PACKAGES =
             listOf("$PKG.core.database", "$PKG.core.sync", "$PKG.core.llm")
-
-        /** Packages allowed to import Koog (AGENTS.md ban #7; genui sanctioned). */
-
-        private val KOOG_ALLOWED_PACKAGES =
-            listOf(
-                "$PKG.feature.ai",
-                "$PKG.feature.genui",
-                "$PKG.core.di",
-                "$PKG.core.llm",
-                "$PKG.core.ai.koog",
-            )
     }
 
     @Test
@@ -530,8 +519,8 @@ class ArchitectureTest {
         // the port/implementation separation. UseCases must depend only on the
         // repository interface (which lives in commonMain) and on core ports.
         //
-        // Allowlist: AI use cases legitimately call Koog tool implementations, which
-        // are not RepositoryImpl by name — they are checked by the koog-import rule.
+        // Allowlist: AI use cases legitimately call the AI tool implementations, which
+        // are not RepositoryImpl by name — they are checked by the tool-surface rules.
         val offenders =
             scope.files
                 .filter { file ->
@@ -658,15 +647,16 @@ class ArchitectureTest {
     }
 
     @Test
-    fun `koog imports are confined to ai-related packages`() {
-        val offenders =
-            scope.files
-                .filter { file -> file.importFqns().any { it.startsWith("ai.koog") } }
-                .filter { file ->
-                    val pkg = file.packageName()
-                    KOOG_ALLOWED_PACKAGES.none { allowed -> pkg == allowed || pkg.startsWith("$allowed.") }
-                }
-        assertNoOffenders(offenders, "ai.koog imports are allowed only in $KOOG_ALLOWED_PACKAGES") { it.path }
+    fun `no file imports koog`() {
+        // Koog was removed (#3569). What was an allowlist — "Koog may only be imported in
+        // these packages" — is now an empty list: the framework is gone, and the app owns
+        // its LLM contracts (`core/llm/contract`) and its tools (`core/ai/AppTool`).
+        //
+        // The repository-wide gate lives in `KoogRemovalGateTest`, which reads every
+        // Kotlin source root and every Gradle file; this rule is the commonMain half of
+        // it, kept inside the Konsist scope so a change to commonMain re-runs it.
+        val offenders = scope.files.filter { file -> file.importFqns().any { it.startsWith("ai.koog") } }
+        assertNoOffenders(offenders, "no file may import ai.koog: the framework was removed in #3569") { it.path }
     }
 
     @Test
