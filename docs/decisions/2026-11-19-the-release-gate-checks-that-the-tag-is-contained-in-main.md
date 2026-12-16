@@ -59,6 +59,6 @@ git merge-base --is-ancestor "$GITHUB_SHA" origin/main
 
 ## Links
 
-- `.github/workflows/release.yml` — the `meta` job, "Tag must be on main and
-  have a green CI run".
+- `.github/workflows/release.yml` — the `meta` job, "Tag must be the release
+  main points at and have a green CI run".
 - Issue #3007 — release the first active version for RuStore.

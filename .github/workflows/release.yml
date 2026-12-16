@@ -38,8 +38,6 @@ jobs:
       prerelease: ${{ steps.v.outputs.prerelease }}
       package_version: ${{ steps.v.outputs.package_version }}
       linux_package_version: ${{ steps.v.outputs.linux_package_version }}
-      windows_cert: ${{ steps.cert.outputs.present }}
-      rpm_signing: ${{ steps.rpm.outputs.present }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -49,69 +47,26 @@ jobs:
         env:
           RAW: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
         run: |
-          # All of this version logic lives in scripts/release_version.py, with tests.
-          # It used to be bash here, where nothing could check it: six defects had to
-          # be found by running the pipeline before it completed once. The shell now
-          # runs the decision; it does not make it.
-          #
-          # `out=$(cmd)` and then `eval`, never `eval "$(cmd)"`: in the latter form the
-          # exit status of `cmd` is the status of `eval`, which succeeds on empty input.
-          # A rejected version would then leave `version` empty and the release would
-          # proceed. Assigning first is what preserves the failure.
-          out=$(python3 scripts/release_version.py parse "$RAW") || exit 1
-          eval "$out"
-          {
-            echo "version=$version"
-            echo "version_code=$version_code"
-            echo "prerelease=$prerelease"
-            echo "package_version=$package_version"
-            echo "linux_package_version=$linux_package_version"
-          } >> "$GITHUB_OUTPUT"
+          # The version of a release is its TAG. semantic-release decides which
+          # tag that is; this script only reads it and spells it the way each
+          # package format wants. It writes the answers to $GITHUB_OUTPUT
+          # itself, so nothing is `eval`ed here: a tag that is not a release
+          # version is rejected by the script before a build ever sees it.
+          scripts/release/release-versions.sh "$RAW" "$GITHUB_SHA"
 
-      - id: cert
-        name: Look for the Windows signing certificate
-        env:
-          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
-          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
-        run: |
-          # Whether this repository can SIGN a Windows installer is a property of
-          # the repository, not of the tag: the answer is the same for every
-          # release, so it is decided once here and read by the job that needs
-          # it.
-          #
-          # The `secrets` context is not available in a job-level `if`, so the
-          # check cannot live where the decision is used — it has to be
-          # computed in a step and handed over as an output.
-          if [ -n "${WINDOWS_CERT_BASE64:-}" ] && [ -n "${WINDOWS_CERT_PASSWORD:-}" ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No WINDOWS_CERT_BASE64/WINDOWS_CERT_PASSWORD — the Windows MSI is skipped and the release ships without one"
-          fi
-
-      - id: rpm
-        name: Require the RPM repository signing key
-        env:
-          RPM_GPG_PRIVATE_KEY_BASE64: ${{ secrets.RPM_GPG_PRIVATE_KEY_BASE64 }}
-          RPM_GPG_KEY_ID: ${{ secrets.RPM_GPG_KEY_ID }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            for var in RPM_GPG_PRIVATE_KEY_BASE64 RPM_GPG_KEY_ID; do
-              [ -n "${!var}" ] || { echo "::error::secret $var is not set"; exit 1; }
-            done
-          fi
-          if [ -n "${RPM_GPG_PRIVATE_KEY_BASE64:-}" ] && [ -n "${RPM_GPG_KEY_ID:-}" ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No RPM_GPG_PRIVATE_KEY_BASE64/RPM_GPG_KEY_ID — this dry run does not sign an RPM"
-          fi
-
-      - name: Tag must be on main and have a green CI run
+      # This job reads NO secret. Whether a signing certificate is configured is
+      # a property of the environment, and the environments are where the
+      # secrets live: the job that holds a secret is the job that looks at it
+      # (the Windows job) or the job that signs with it (the publish job). A
+      # job that only computes the version of a release has no business
+      # holding a signing key.
+      - name: Tag must be the release main points at and have a green CI run
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+
           # "The tag is on main" means the tagged commit is CONTAINED IN main.
           #
           # The direction matters and was wrong here: `git merge-base
@@ -121,37 +76,81 @@ jobs:
           # already-merged commit, exactly the commits this gate exists to
           # accept, and it also made the gate fail the moment anyone merged
           # anything into main while the release was running.
+          git fetch --prune --force origin +refs/heads/main:refs/remotes/origin/main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
             || { echo "::error::$GITHUB_SHA is not on main"; exit 1; }
-          n=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --limit 1 \
-                --json databaseId --jq 'length')
-          [ "$n" = 1 ] || { echo "::error::no successful ci.yml run for $GITHUB_SHA"; exit 1; }
 
-          # A published release is immutable. A draft is a staging artifact and can
-          # be replaced after a partial publish, so a retry recreates it instead of
-          # requiring a human to delete it first.
+          # And the tag has to be the release main points at. Membership alone
+          # is a weaker statement: it also holds for a tag that a later release
+          # has superseded. The version authority refuses to tag a commit that
+          # is no longer main's tip, and the publisher refuses to publish a tag
+          # that is no longer main's release — the same rule, applied to the
+          # object each workflow owns (the commit, and the tag).
+          #
+          # This is deliberately not "the tagged commit is main's tip": main
+          # advances after the tag is pushed, and failing the build of a tag
+          # that was correct when it was created would strand its draft
+          # forever. What must not happen is publishing a release that a newer
+          # release has already superseded.
+          scripts/release/release-versions.sh \
+            --check-latest-release "$GITHUB_REF_NAME" origin/main \
+            || { echo "::error::$GITHUB_REF_NAME is not the release main points at"; exit 1; }
+
+          # The CI run of this exact commit, on main, that succeeded.
+          n=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --limit 1 \
+                --branch main \
+                --json databaseId --jq 'length')
+          [ "$n" = 1 ] || { echo "::error::no successful ci.yml run for $GITHUB_SHA on main"; exit 1; }
+
+          # A published release is immutable. The DRAFT, on the other hand, belongs
+          # to semantic-release: it carries the generated release notes, and this
+          # workflow attaches its artifacts to that draft and publishes it. It is
+          # never deleted and never recreated here.
           is_draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq '.isDraft' 2>/dev/null || true)
           if [ -n "$is_draft" ] && [ "$is_draft" != "true" ]; then
             echo "::error::a published release already exists for $GITHUB_REF_NAME"
             exit 1
           fi
           if [ "$is_draft" = "true" ]; then
-            echo "::notice::the existing draft release for $GITHUB_REF_NAME will be replaced"
+            echo "::notice::the semantic-release draft for $GITHUB_REF_NAME will be completed"
           fi
 
       - name: A new release cannot reuse or lower an Android versionCode
         if: github.event_name == 'push'
         env:
-          VERSION: ${{ steps.v.outputs.version }}
+          VERSION_CODE: ${{ steps.v.outputs.version_code }}
         run: |
           git fetch --prune --tags --force origin +refs/heads/main:refs/remotes/origin/main
-          python3 scripts/release_version.py verify-history \
-            --tag "$VERSION" --exclude-tag "$GITHUB_REF_NAME" --ref origin/main
+          # The counter is derived from the commit history, so it is monotonic by
+          # construction — and this proves it against the tags that are already
+          # on main: every earlier release must own a LOWER code, or two releases
+          # would claim the same one and a user could not install the newer.
+          #
+          # The codes of the releases published before this rule are all below
+          # the offset the script adds (the published ones are 2001, 2002, 2003
+          # and 2008), so they cannot collide with a code derived here either.
+          #
+          # The tag of THIS release is one of those tags: semantic-release has
+          # already pushed it, so it is already in main's history and the check
+          # would compare the new code with itself. It is therefore excluded —
+          # by name, and only it: every other tag, a prerelease of another
+          # series included, stays in the set.
+          scripts/release/release-versions.sh \
+            --check-version-code "$VERSION_CODE" origin/main \
+            --exclude-tag "$GITHUB_REF_NAME"
 
   android:
     needs: meta
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # The signing key lives in the `android-signing` environment, and the job
+    # that uses it is the only one that gets it. This job builds and verifies an
+    # APK; it does not release, tag or publish anything, and it cannot reach the
+    # key that signs the DNF repository — nor the Windows certificate, which
+    # lives in its own environment.
+    environment: android-signing
+    permissions:
+      contents: read
     env:
       VERSION: ${{ needs.meta.outputs.version }}
       VERSION_CODE: ${{ needs.meta.outputs.version_code }}
@@ -222,6 +221,13 @@ jobs:
       - name: Stage and verify the embedded version
         env:
           VERSION: ${{ needs.meta.outputs.version }}
+          # The fingerprint of the signing certificate is not a secret — it is
+          # a fingerprint — but it belongs to the signing environment: the
+          # environment variable of the `android-signing` environment, read
+          # through the `vars` context. It arrives as an environment variable
+          # rather than as an interpolation into this script, so the value is
+          # passed to the process instead of being pasted into its source.
+          EXPECTED_CERT_SHA256: ${{ vars.ANDROID_CERT_FINGERPRINT }}
         run: |
           # Shopt nullglob + an explicit preference order, rather than `ls … | head -n1`:
           # parsing `ls` breaks on any filename with a space or a dash, and `head`
@@ -252,8 +258,24 @@ jobs:
           fi
           aapt2="${aapt2_candidates[${#aapt2_candidates[@]} - 1]}"
           "$aapt2" dump badging "$apk" > apk-badging.txt
-          python3 scripts/release_version.py verify-apk \
-            --badging apk-badging.txt --tag "$VERSION" --package com.singularity.todo
+
+          # The identity line aapt2 prints — the package name, the version code
+          # and the version name — read with the tool that produced it. The
+          # three of them decide whether Android treats this file as an update
+          # of the app the user already has, so each one is checked against the
+          # version this release was given.
+          read -r apk_package apk_code apk_name <<<"$(sed -n \
+            "s/^package: name='\([^']*\)' versionCode='\([0-9]*\)' versionName='\([^']*\)'.*/\1 \2 \3/p" \
+            apk-badging.txt)"
+          [ -n "$apk_package" ] \
+            || { echo "::error::aapt2 printed no package line for $apk"; exit 1; }
+          [ "$apk_package" = "com.singularity.todo" ] \
+            || { echo "::error::APK package is $apk_package, expected com.singularity.todo"; exit 1; }
+          [ "$apk_name" = "$VERSION" ] \
+            || { echo "::error::APK versionName is $apk_name, expected $VERSION"; exit 1; }
+          [ "$apk_code" = "$VERSION_CODE" ] \
+            || { echo "::error::APK versionCode is $apk_code, expected $VERSION_CODE"; exit 1; }
+          echo "APK identity: $apk_package versionCode=$apk_code versionName=$apk_name"
 
           # The instrumented-test host is declared in src/debug so that
           # createAndroidComposeRule can launch it in the app-under-test process.
@@ -266,8 +288,9 @@ jobs:
             exit 1
           fi
 
-          # Verify signing: the certificate SHA-256 fingerprint must match the repo
-          # variable (never trust an APK you did not build to have the right key).
+          # Verify signing: the certificate SHA-256 fingerprint must match the
+          # fingerprint of the `android-signing` environment (never trust an APK
+          # you did not build to have the right key).
           #
           # apksigner, not `keytool -printcert -jarfile`: that reads the certificate from
           # META-INF/*.RSA, which only a v1 (JAR) signature writes. minSdk is 26, so AGP
@@ -287,7 +310,7 @@ jobs:
             | head -n1 \
             | tr -d ': \n' \
             | tr '[:upper:]' '[:lower:]')
-          expected_sha256=${{ vars.ANDROID_CERT_FINGERPRINT }}
+          expected_sha256="$EXPECTED_CERT_SHA256"
           [[ -n "$cert_sha256" ]] \
             || { echo "::error::Could not read a signing certificate from $apk"; exit 1; }
           [[ "$cert_sha256" == "$expected_sha256" ]] \
@@ -307,6 +330,10 @@ jobs:
     needs: meta
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    # A build job: it packages and installs a package in a throwaway container,
+    # and it has no credential that could publish anything.
+    permissions:
+      contents: read
     defaults:
       run:
         shell: bash
@@ -324,10 +351,11 @@ jobs:
 
       - name: Package
         run: |
-          # The versions were derived once, in `meta`, by scripts/release_version.py.
-          # `packageVersion` stays the MSI-safe numeric base; Deb and Rpm get the
-          # `~`-prerelease form through their own Linux properties. RPM orders
-          # `0.2.2rc.1` above `0.2.2`, which blocked RC-to-final upgrades. See
+          # The versions were derived once, in `meta`, by
+          # scripts/release/release-versions.sh. `packageVersion` stays the
+          # MSI-safe numeric base; Deb and Rpm get the `~`-prerelease form
+          # through their own Linux properties. RPM orders `0.2.2rc.1` above
+          # `0.2.2`, which blocked RC-to-final upgrades. See
           # docs/decisions/2026-12-07-fedora-prerelease-version-order.md.
           echo "linux package version: $LINUX_PKG_VERSION (tag version: $VERSION)"
           case "$FMT" in
@@ -344,6 +372,7 @@ jobs:
       - name: Stage and verify the packaged version
         env:
           VERSION: ${{ needs.meta.outputs.version }}
+          LINUX_PKG_VERSION: ${{ needs.meta.outputs.linux_package_version }}
           LABEL: ${{ matrix.label }}
           FMT: ${{ matrix.fmt }}
         run: |
@@ -359,8 +388,10 @@ jobs:
                 exit 1
               fi
               f="${matches[0]}"
-              embedded=$(dpkg-deb -f "$f" Version | python3 -c \
-                'import sys; sys.path.insert(0, "scripts"); import release_version as rv; print(rv.deb_embedded(sys.stdin.read().strip()))')
+              # Debian's own header, read with dpkg-deb. A trailing `-<digits>`
+              # is the packaging revision, not the version, and is stripped so
+              # the comparison is about the version and nothing else.
+              embedded=$(dpkg-deb -f "$f" Version | sed 's/-[0-9].*$//')
               ;;
             rpm)
               shopt -s nullglob
@@ -372,17 +403,25 @@ jobs:
               f="${matches[0]}"
               ver=$(rpm -qp --queryformat '%{VERSION}' "$f")
               rel=$(rpm -qp --queryformat '%{RELEASE}' "$f")
-              embedded=$(python3 -c \
-                'import sys; sys.path.insert(0, "scripts"); import release_version as rv; print(rv.rpm_embedded(sys.argv[1], sys.argv[2]))' \
-                "$ver" "$rel")
+              # `RELEASE` is jpackage's packaging revision, not part of the
+              # version: an rpm built from `0.2.1` reports `0.2.1-1`. A
+              # revision that is not the default still counts, so a package
+              # whose revision was tampered with cannot pass as the version.
+              if [ -n "$rel" ] && [ "$rel" != "1" ]; then
+                embedded="$ver-$rel"
+              else
+                embedded="$ver"
+              fi
               ;;
           esac
-          # The expected string is derived from the tag by the same module that derived
-          # it for packaging, so the two cannot drift apart by construction — they
-          # already disagreed once, when one side was computed in bash and the other in
-          # a different shell step.
-          python3 scripts/release_version.py verify \
-            --format "$FMT" --embedded "$embedded" --tag "$VERSION"
+          # The package must declare the version it was given. The expected
+          # string and the string the packaging task received come from the same
+          # place — scripts/release/release-versions.sh — so the two cannot drift
+          # apart, and what is left to prove is that the package format kept the
+          # version it was handed.
+          [ "$embedded" = "$LINUX_PKG_VERSION" ] \
+            || { echo "::error::$FMT declares version $embedded, expected $LINUX_PKG_VERSION"; exit 1; }
+          echo "$FMT declares version $embedded"
 
           mkdir -p dist
           cp "$f" "dist/$APP_NAME-$VERSION-$LABEL.$FMT"
@@ -449,31 +488,59 @@ jobs:
   # ─── D3: Windows MSI — built on windows-2025, signed with Authenticode ──────────
   desktop-windows:
     needs: meta
-    # Skipped when this repository has no Windows signing certificate.
-    #
-    # The certificate is a repository secret, and this repository does not have
-    # one: there is no `WINDOWS_CERT_BASE64` / `WINDOWS_CERT_PASSWORD` in the
-    # secret list. Without this guard the job ran, failed its
+    # This repository has no Windows signing certificate: there is no
+    # `WINDOWS_CERT_BASE64` / `WINDOWS_CERT_PASSWORD` in the
+    # `windows-signing` environment. Without a guard the job ran, failed its
     # "Validate signing secrets" step, and — because `publish` needed it — took
     # the whole release with it. A tag push produced no release at all, which
     # is why `v0.2.1` shipped without an MSI and why no release could be cut
     # since.
     #
+    # The guard is a step, not a job condition: the certificate is an
+    # environment secret, and the `secrets` context is not available in a
+    # job-level `if`. So the job looks at the certificate itself and says
+    # whether there is one, and the publish job reads that answer as an output.
+    #
     # The dispatch path is unchanged: a dry run still builds the MSI, so the
     # packaging stays exercised even when the release cannot sign it.
-    if: github.event_name != 'push' || needs.meta.outputs.windows_cert == 'true'
     runs-on: windows-2025
     timeout-minutes: 45
+    # The Authenticode certificate lives in the `windows-signing` environment,
+    # and only this job names it: the Android keystore is in another one, and
+    # this job cannot reach it.
+    environment: windows-signing
+    permissions:
+      contents: read
+    outputs:
+      # Whether this repository can SIGN a Windows installer. The publish job
+      # reads it: an MSI is required of the release only when there is a
+      # certificate to sign it with.
+      msi: ${{ steps.cert.outputs.present }}
     env:
       VERSION: ${{ needs.meta.outputs.version }}
       VERSION_CODE: ${{ needs.meta.outputs.version_code }}
       PKG_VERSION: ${{ needs.meta.outputs.package_version }}
     steps:
+      - name: Look for the Windows signing certificate
+        id: cert
+        shell: bash
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if [ -n "${WINDOWS_CERT_BASE64:-}" ] && [ -n "${WINDOWS_CERT_PASSWORD:-}" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No WINDOWS_CERT_BASE64/WINDOWS_CERT_PASSWORD — the Windows MSI is skipped and the release ships without one"
+          fi
+
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/setup-jvm-gradle
 
       - name: Build MSI
+        if: steps.cert.outputs.present == 'true' || github.event_name != 'push'
         run: |
           .\gradlew.bat :desktopApp:packageMsi `
             -PpackageVersion="$env:PKG_VERSION" `
@@ -481,6 +548,7 @@ jobs:
             -PdesktopAppVersionCode="$env:VERSION_CODE"
 
       - name: Locate MSI
+        if: steps.cert.outputs.present == 'true' || github.event_name != 'push'
         shell: bash
         id: locate
         run: |
@@ -494,7 +562,7 @@ jobs:
           echo "msi=$msi" >> "$GITHUB_OUTPUT"
 
       - name: Validate signing secrets
-        if: github.event_name == 'push'
+        if: steps.cert.outputs.present == 'true' && github.event_name == 'push'
         shell: bash
         env:
           WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
@@ -509,7 +577,7 @@ jobs:
           fi
 
       - name: Sign MSI (Authenticode)
-        if: github.event_name == 'push'
+        if: steps.cert.outputs.present == 'true' && github.event_name == 'push'
         env:
           WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
@@ -529,12 +597,13 @@ jobs:
           fi
 
       - name: Stage signed MSI
+        if: steps.cert.outputs.present == 'true' || github.event_name != 'push'
         run: |
           mkdir -p dist
           cp "${{ steps.locate.outputs.msi }}" "dist/singularity-$env:VERSION-windows-x64.msi"
 
       - name: Install and smoke the packaged launcher
-        if: github.event_name == 'push'
+        if: steps.cert.outputs.present == 'true' && github.event_name == 'push'
         run: |
           # Smoke runs directly on the runner (a transient VM, not persistent).
           # PowerShell is available on windows-2025 without any setup.
@@ -543,6 +612,7 @@ jobs:
             -ExpectVersion "$env:VERSION"
 
       - uses: actions/upload-artifact@v7
+        if: steps.cert.outputs.present == 'true' || github.event_name != 'push'
         with:
           name: release-desktop-windows-x64-msi
           path: dist/*.msi
@@ -550,23 +620,27 @@ jobs:
 
   publish:
     needs: [meta, android, desktop, desktop-windows]
-    # `always()`, because `desktop-windows` can be SKIPPED — this repository has
-    # no Windows signing certificate — and a skipped dependency skips the whole
-    # job that needs it. The explicit result checks are what actually decide:
-    # Android and Linux are always required, and the MSI is required only when
-    # its signing certificate is configured.
+    # `always()`, because a job that was skipped — a dependency that did not
+    # run — skips the whole job that needs it, and the explicit result checks
+    # are what actually decide: Android and Linux are always required, and the
+    # MSI is required only when its signing certificate is configured.
     #
     # The `desktop` job is a matrix; `needs.desktop.result` is `success` only
-    # when every matrix leg succeeded. The Windows job is optional only when no
-    # signing certificate is configured; when it is, a Windows failure blocks release.
+    # when every matrix leg succeeded. The Windows job says whether there is a
+    # certificate to sign the MSI with; when there is, a Windows failure blocks
+    # the release.
+    #
+    # The RPM signing key is not checked here: it is an environment secret, and
+    # this job is the only one that can see it. The check is the first step of
+    # this job, so a missing key fails the release before anything is
+    # published.
     if: >-
       always()
       && github.event_name == 'push'
       && needs.meta.result == 'success'
       && needs.android.result == 'success'
       && needs.desktop.result == 'success'
-      && needs.meta.outputs.rpm_signing == 'true'
-      && (needs.meta.outputs.windows_cert != 'true' || needs.desktop-windows.result == 'success')
+      && (needs.desktop-windows.outputs.msi != 'true' || needs.desktop-windows.result == 'success')
     runs-on: ubuntu-24.04
     # Three full gh-pages publishes (staging, cleanup, production) each clone
     # and rewrite the report history, then the Fedora smoke runs twice. A
@@ -578,9 +652,29 @@ jobs:
       group: pages-publish
       cancel-in-progress: false
       queue: max
+    # The only job in this workflow that may write: it attaches artifacts to
+    # the draft release, publishes it, and pushes the DNF repository tree. The
+    # RPM signing key lives in the `production` environment, and this job is
+    # the only one that names that environment — so a dry run, which never
+    # reaches this job, cannot reach the key either.
+    environment: production
     permissions:
       contents: write
     steps:
+      # Fail closed, and fail first: the RPM repository is signed with this key,
+      # and a release without it would publish an unsigned repository. The key
+      # lives in the `production` environment, so this job — the only job that
+      # names it — is the only one that can check for it.
+      - name: Require the RPM repository signing key
+        env:
+          RPM_GPG_PRIVATE_KEY_BASE64: ${{ secrets.RPM_GPG_PRIVATE_KEY_BASE64 }}
+          RPM_GPG_KEY_ID: ${{ secrets.RPM_GPG_KEY_ID }}
+        run: |
+          set -euo pipefail
+          for var in RPM_GPG_PRIVATE_KEY_BASE64 RPM_GPG_KEY_ID; do
+            [ -n "${!var:-}" ] || { echo "::error::secret $var is not set in the production environment"; exit 1; }
+          done
+
       - uses: actions/checkout@v7
         with:
           fetch-depth: 1
@@ -642,9 +736,15 @@ jobs:
             echo "::error::no artifacts to describe — the release would ship a manifest naming nothing"
             exit 1
           fi
-          args=()
-          for a in "${artifacts[@]}"; do args+=(--file "${a##*/}"); done
-          python3 scripts/release_version.py manifest --tag "$VERSION" "${args[@]}" > dist/MANIFEST.txt
+          names=()
+          for a in "${artifacts[@]}"; do names+=("${a##*/}"); done
+          sorted=$(printf '%s\n' "${names[@]}" | sort | tr '\n' ' ')
+          {
+            echo "version=$VERSION"
+            echo "version_code=$VERSION_CODE"
+            echo "prerelease=$PRERELEASE"
+            echo "files=${sorted% }"
+          } > dist/MANIFEST.txt
           cat dist/MANIFEST.txt
 
       - name: Checksums
@@ -746,28 +846,57 @@ jobs:
             exit 1
           fi
 
-      # Stage the release before publishing either external channel. A stale draft is
-      # deleted and recreated from the current tag, then the complete asset set is
-      # downloaded back and checksum-verified.
-      - name: Create or replace the draft release
+      # Attach the artifacts to the draft that semantic-release created, then
+      # verify the complete asset set and checksums. The draft carries the
+      # generated release notes, so it is never deleted and never recreated.
+      - name: Attach the artifacts to the semantic-release draft
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PRERELEASE: ${{ needs.meta.outputs.prerelease }}
         run: |
+          set -euo pipefail
           git fetch --tags --force origin
           actual=$(git rev-parse "$GITHUB_REF_NAME^{}")
           [ "$actual" = "$GITHUB_SHA" ] \
             || { echo "::error::tag $GITHUB_REF_NAME moved from $GITHUB_SHA to $actual"; exit 1; }
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            is_draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq '.isDraft')
-            [ "$is_draft" = "true" ] \
-              || { echo "::error::the release for $GITHUB_REF_NAME is already published"; exit 1; }
-            gh release delete "$GITHUB_REF_NAME" --yes
-          fi
-          flags=(--draft --generate-notes --verify-tag)
-          [ "$PRERELEASE" = true ] && flags+=(--prerelease)
-          gh release create "$GITHUB_REF_NAME" "${flags[@]}" dist/*
+
+          # This is the check that the draft points at THIS commit. A GitHub
+          # release is attached to its tag, so the tag's commit IS the
+          # release's commit — and the draft's own `targetCommitish` is the
+          # branch name semantic-release passed (`main`), which says nothing
+          # about which commit was released. The tag does.
+
+          # The draft belongs to semantic-release: it carries the generated
+          # release notes. This workflow attaches artifacts to THAT draft and
+          # publishes it later. It never creates a release, never deletes one
+          # and never rewrites the notes.
+          #
+          # The tag is pushed before the draft is created, so the tag-triggered
+          # run can arrive first. The wait is bounded: a draft that does not
+          # appear is a failure, not something to work around by creating a
+          # second release.
+          deadline=$((SECONDS + 600))
+          while :; do
+            draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft,tagName \
+              --jq '[.isDraft, .tagName] | join(" ")' 2>/dev/null || true)
+            if [ -n "$draft" ]; then
+              is_draft=${draft%% *}
+              [ "$is_draft" = "true" ] \
+                || { echo "::error::the release for $GITHUB_REF_NAME is published, not a draft"; exit 1; }
+              echo "the semantic-release draft for $GITHUB_REF_NAME is ready"
+              break
+            fi
+            [ "$SECONDS" -lt "$deadline" ] \
+              || { echo "::error::no semantic-release draft appeared for $GITHUB_REF_NAME"; exit 1; }
+            echo "waiting for the semantic-release draft of $GITHUB_REF_NAME"
+            sleep 15
+          done
+
+          # `--clobber` replaces an asset of the same name with the file that
+          # was just built and verified. A retry of the same tag replaces its
+          # own artifact; it can never put a different version's artifact under
+          # an existing tag, because the tag's commit is checked above.
+          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
 
       - name: Verify the draft release assets
         env:

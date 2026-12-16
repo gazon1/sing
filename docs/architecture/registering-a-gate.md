@@ -114,6 +114,8 @@ gh api repos/gazon1/sing/branches/main/protection \
 | ktlint | the formatting of the Kotlin sources | CI → `detekt` → "ktlint (formatting)" | `CI gate` |
 | detekt | the semantics of the modules the change reaches | CI → `detekt` → "Gradle (detekt)" | `CI gate` |
 | the gate suite's own tests | the tooling's tests | CI → `Static gates` → "the tooling's own tests" | `CI gate` |
+| the release policy | the configured release policy, and the workflows that apply it, are not the ones semantic-release applies | CI → `Static gates` → "the release policy is the one semantic-release applies" | `CI gate` |
+| the pull request title | the squash-merge subject is not a Conventional Commit | PR title → `Conventional Commit title` | `Conventional Commit title` |
 | the application tests | the JVM, Android and E2E lanes | CI → `JVM tests`, `Android (free|pro)`, `e2e.yml` | `CI gate` for the JVM and Android lanes; the E2E workflow is classified separately |
 | easement | the architecture boundaries | easement → `check` | `easement` |
 | markdown formatting (rumdl) | the formatting of the Markdown | no CI owner — the commit hook runs it as an advisory step | advisory |
@@ -129,6 +131,18 @@ Two things are worth naming about the table:
   repository's Markdown policy has called it opt-in since it was introduced
   (ADR `docs/decisions/2026-12-15-the-commit-runs-only-cheap-staged-checks.md`),
   and the CI verdict of a commit is a report, run by hand.
+- **The title check is a separate workflow for a reason.** `ci.yml` runs its
+  static lane on path filters and on `opened`, `synchronize`, `reopened` and
+  `labeled` — not on `edited`, so a pull request whose *title* is fixed
+  without a push would never be judged by it. The `PR title` workflow listens
+  to `edited`, holds no secret and asks for no write permission, so it also
+  runs for pull requests from forks. It becomes a required context on `dev` and
+  `main`:
+
+  ```bash
+  gh api repos/gazon1/sing/branches/main/protection \
+    -X PUT -F required_status_checks='{"contexts":["CI gate","easement","Conventional Commit title"]}'
+  ```
 
 ## The rule was proved, not assumed
 

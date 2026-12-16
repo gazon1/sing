@@ -3,6 +3,16 @@
 Required: this change crosses Android packaging, desktop packaging, GitHub Pages,
 CI secrets and user documentation. It also has a rollback and credential-failure risk.
 
+> **Superseded in part by #3636/#3637 (2026-12-16).** semantic-release now owns
+> the version, the tag and the release notes, and the Android version code is
+> derived from the commit count instead of a counter file. The paragraphs below
+> that name `scripts/release_version.py` or
+> `config/release/version-code.txt` describe this change as it was made. The
+> decisions that replaced them are
+> `docs/decisions/2026-12-16-semantic-release-owns-the-version-tag-and-notes.md`
+> and
+> `docs/decisions/2026-12-16-the-android-version-code-comes-from-the-commit-count.md`.
+
 The architecture rationale is in
 `docs/decisions/2026-12-06-supported-update-channels.md`; this document records
 only the implementation shape.
@@ -11,15 +21,16 @@ only the implementation shape.
 
 The release job already checks the APK signature against
 `ANDROID_CERT_FINGERPRINT`. The missing identity checks are read from
-`aapt2 dump badging` by `scripts/release_version.py`:
+`aapt2 dump badging` by the release workflow itself:
 
 - package name is `com.singularity.todo`;
 - version name is the tag without `v`;
-- version code is the explicit counter from `config/release/version-code.txt`.
+- version code is the code the release was given.
 
-The meta job compares that counter with every earlier tag merged into origin/main. Prereleases and
-stable releases each consume a distinct counter; the counter must stay within Android's
-positive `2_100_000_000` limit.
+The meta job compares that code with every earlier tag merged into origin/main. Prereleases and
+stable releases each consume a distinct code; the code must stay within Android's
+positive `2_100_000_000` limit. Since #3637 the code is derived from the commit
+count rather than read from a counter file.
 
 The RPM repository tree is prepared and verified locally. A draft release is then
 created or replaced with its complete asset set. The repository is deployed under a
@@ -43,7 +54,7 @@ sees it.
 Linux package versions carry RPM's `~` prerelease marker (`0.2.2~rc.1`), so RPM and
 Debian order an RC below its final release. The shared `packageVersion` stays the
 numeric MSI base; `linux.debPackageVersion` and `linux.rpmPackageVersion` carry the
-tilde form. `scripts/release_version.py` owns both strings.
+tilde form. `scripts/release/release-versions.sh` owns both strings.
 
 Promotion is a byte copy, not a second build: the exact RPM and signed metadata that
 passed the staging smoke are copied into `gh-pages/rpm`, and only the unsigned `.repo`

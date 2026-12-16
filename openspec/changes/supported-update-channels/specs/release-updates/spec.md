@@ -1,5 +1,13 @@
 # release-updates
 
+> **The version code part of REQ-RU-002 is superseded by #3637 (2026-12-16).**
+> The version code is no longer consumed from an explicit counter file; it is
+> derived from the commit count by
+> `scripts/release/release-versions.sh`. The scenarios below describe the
+> requirement as it was written for this change. The decision that replaced
+> them is
+> `docs/decisions/2026-12-16-the-android-version-code-comes-from-the-commit-count.md`.
+
 ## ADDED Requirements
 
 ### Requirement: REQ-RU-001 A stable Android release is visible to the default updater path

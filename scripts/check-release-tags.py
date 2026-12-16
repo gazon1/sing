@@ -67,13 +67,30 @@ IO_ERROR = 2
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import release_version as rv  # noqa: E402
-
 #: Files the release process writes itself; they are described by the release rather
 #: than being artifacts, and `SHA256SUMS.txt` cannot hash itself.
 BOOKKEEPING = {"SHA256SUMS.txt", "MANIFEST.txt"}
 
 _CHECKSUM_LINE = re.compile(r"^([0-9a-f]{64})\s+\*?\./?(.+)$")
+
+#: The shape of a tag this pipeline builds: `v1.2.3` or `v1.2.3-rc.1`.
+#:
+#: This is a SHAPE check, not a version parser: nothing here calculates a
+#: version. The version of a release is its tag, decided by semantic-release,
+#: and this gate only asks whether the tag looks like one this pipeline could
+#: have built — a release named `nightly` or `latest` was not built by it, and
+#: every comparison below would fail for the wrong reason.
+_RELEASE_TAG = re.compile(r"^v?\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.]*)?$")
+
+
+def _version_of(tag: str) -> str:
+    """The version a tag names: the tag without its leading `v`."""
+    return tag[1:] if tag.startswith("v") else tag
+
+
+def _is_prerelease(version: str) -> bool:
+    """Whether a version carries a prerelease suffix."""
+    return "-" in version
 
 
 def _findings_for_release(release: dict) -> list[str]:
@@ -89,19 +106,18 @@ def _findings_for_release(release: dict) -> list[str]:
     # The tag must be a version the pipeline could have produced at all. A release for
     # `nightly` or `latest` was not built by this pipeline, and would fail every
     # version comparison below for the wrong reason.
-    try:
-        version = rv.parse(tag)
-    except rv.ReleaseVersionError as exc:
-        findings.append(f"{tag}: not a release version this pipeline builds ({exc})")
+    if not _RELEASE_TAG.match(tag):
+        findings.append(f"{tag}: not a release version this pipeline builds")
         return findings
+    version = _version_of(tag)
 
     # A prerelease tag must be marked prerelease, and a plain one must not be. The flag
     # is what makes `gh upgrade` and the releases page behave, and it is set from a
     # different line of the same workflow than the version.
-    if bool(release.get("prerelease")) != version.prerelease:
+    if bool(release.get("prerelease")) != _is_prerelease(version):
         findings.append(
             f"{tag}: prerelease flag is {release.get('prerelease')!r} but the tag says "
-            f"prerelease={version.prerelease}"
+            f"prerelease={_is_prerelease(version)}"
         )
 
     artifacts = [a for a in assets if a not in BOOKKEEPING]
@@ -137,9 +153,9 @@ def _findings_for_release(release: dict) -> list[str]:
         fields = dict(
             line.split("=", 1) for line in manifest.splitlines() if "=" in line and not line.startswith("#")
         )
-        if fields.get("version") != version.version:
+        if fields.get("version") != version:
             findings.append(
-                f"{tag}: MANIFEST.txt says version={fields.get('version')!r}, tag says {version.version!r}"
+                f"{tag}: MANIFEST.txt says version={fields.get('version')!r}, tag says {version!r}"
             )
         named = fields.get("files", "").split()
         if sorted(named) != sorted(artifacts):
@@ -162,12 +178,9 @@ def describe_dist(dist: Path, tag: str, prerelease: bool | None) -> dict:
         return path.read_text(encoding="utf-8") if path.is_file() else ""
 
     if prerelease is None:
-        try:
-            prerelease = rv.parse(tag).prerelease
-        except rv.ReleaseVersionError:
-            # A tag this pipeline could not build is reported by the rules
-            # themselves; the flag is only needed to reach them.
-            prerelease = False
+        # A tag this pipeline could not build is reported by the rules
+        # themselves; the flag is only needed to reach them.
+        prerelease = _is_prerelease(_version_of(tag)) if _RELEASE_TAG.match(tag) else False
 
     return {
         "tag": tag,

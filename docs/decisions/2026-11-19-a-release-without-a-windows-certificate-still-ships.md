@@ -7,6 +7,13 @@ tags: ["release", "ci", "packaging"]
 
 # A release without a Windows signing certificate ships without the MSI, instead of not shipping at all
 
+> **Partly superseded on 2026-12-16 (#3578).** The optional-MSI rule below
+> stands. Where the certificate is read changed: it is an environment secret
+> now, so the `desktop-windows` job checks its own certificate and publishes
+> the answer as a job output, instead of the `meta` job reading a repository
+> secret to compute `windows_cert`. See
+> `docs/decisions/2026-12-16-the-release-pipeline-is-scoped-by-environments.md`.
+
 ## Context
 
 `release.yml` builds four things: the Android APK, the Linux `.deb` and `.rpm`,

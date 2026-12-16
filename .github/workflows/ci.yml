@@ -73,6 +73,12 @@ jobs:
       # release workflow owns the release being published; this filter keeps the
       # snapshot itself honest.
       release: ${{ steps.filter.outputs.release }}
+      # The release POLICY corpus: the toolchain, the configuration the
+      # policy is read from, and the test that runs semantic-release against
+      # fixture repositories. The policy does not change with the application,
+      # so a pull request that touches neither does not pay for the Node
+      # setup and the toolchain install.
+      release_policy: ${{ steps.filter.outputs.release_policy }}
       # The OpenSpec corpus. The validator reads the specs, the changes and
       # the config, and the Node setup that runs it is only worth paying for
       # when one of them changes.
@@ -122,6 +128,17 @@ jobs:
               - 'core-database/**'
             release:
               - 'config/docs/releases-snapshot.json'
+            release_policy:
+              - 'package.json'
+              - 'package-lock.json'
+              - '.releaserc.json'
+              - 'mise.toml'
+              - '.github/workflows/release.yml'
+              - '.github/workflows/semantic-release.yml'
+              - '.github/workflows/pr-title.yml'
+              - 'scripts/tests/test_release_policy.py'
+              - 'scripts/tests/test_semantic_release_workflow.py'
+              - 'scripts/tests/test_pr_title_workflow.py'
             openspec:
               - 'openspec/**'
               - '.specify/**'
@@ -564,6 +581,29 @@ jobs:
           SPECKIT_VERSION: ${{ vars.SPECKIT_VERSION || vars.OPENSPEC_VERSION || '1.14.0' }}
         run: >
           npx --yes "@fission-ai/openspec@${SPECKIT_VERSION}" validate --all --json --strict
+
+      # The release policy — the rules that turn a commit history into a
+      # version, and the two workflows that apply them. The test runs the
+      # real semantic-release against fixture repositories, so it needs the
+      # locked toolchain: `npm ci` installs exactly the versions
+      # package-lock.json names. The same toolchain lints the pull request
+      # title, so the grammar the title check uses is the grammar the release
+      # reads.
+      #
+      # The Node version comes from mise.toml, the file every other tool
+      # version of this repository is written down in, and the path is read
+      # from mise rather than spelled here — so the version lives in one place
+      # and the step cannot disagree with the release workflows.
+      - name: the release policy is the one semantic-release applies
+        if: needs.changes.outputs.release_policy == 'true'
+        run: |
+          set -euo pipefail
+          node_bin="$(mise where node)/bin"
+          PATH="$node_bin:$PATH" npm ci --ignore-scripts --no-audit --no-fund
+          PATH="$node_bin:$PATH" python3 -m unittest \
+            scripts.tests.test_release_policy \
+            scripts.tests.test_semantic_release_workflow \
+            scripts.tests.test_pr_title_workflow
 
       # No second checkout here. The one at the top of this job is already at
       # `github.sha`, and a second sparse checkout broke the job in two ways:

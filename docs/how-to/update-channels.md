@@ -53,10 +53,15 @@ code inside the APK, and refuses a counter that is not higher than every earlier
 tag. Android updates in place, so the app data directory is preserved; do not uninstall
 the old build.
 
-Every APK, including every prerelease, consumes an explicit counter from
-`config/release/version-code.txt`. Before tagging, set it to a positive integer
-greater than every code used by an earlier tag merged into origin/main. RC1, RC2 and the final release
-must each have a different, higher code. Do not derive a code from SemVer.
+Every APK, including every prerelease, gets a version code derived from the
+commit it was built from: `10_000_000 + git rev-list --count <sha>`. There is no
+counter file to advance. The derivation is monotonic by construction — a later
+release commit counts strictly more commits than an earlier one — and every code
+the repository published before the rule (2001, 2002, 2003, 2008) is below the
+offset, so RC1, RC2 and the final release each get a different, higher code and
+the first release under the new rule still installs over the last one under the
+old one. The release job checks the derived code against every earlier tag
+merged into `origin/main` and stops if one of them owns an equal or higher code.
 
 ## Fedora Desktop: signed DNF repository
 
@@ -144,7 +149,8 @@ is a hard failure and the GitHub Release stays a draft.
 
 ## Release operator checklist
 
-Provision these repository secrets before the next tagged release:
+Provision these secrets in the `production` environment before the next tagged
+release:
 
 - `RPM_GPG_PRIVATE_KEY_BASE64`: a base64-encoded dedicated GPG private key.
 - `RPM_GPG_KEY_ID`: the key id or fingerprint used for `rpmsign` and
@@ -154,15 +160,23 @@ The key should be dedicated to release signing and must not be used for personal
 or code signing. The secret is the protection around the private key; keep the key
 unlocked for the non-interactive release job.
 
+The Android keystore lives in the `android-signing` environment, the Windows
+certificate in `windows-signing`, and the RPM key and the DNF repository
+credentials in `production`. A release job that cannot see the secret it needs
+fails closed with an explicit message. See `docs/how-to/release.md` for the
+whole matrix.
+
 The publication sequence is:
 
-1. set `config/release/version-code.txt` to the next unused counter;
+1. let semantic-release decide the version and push the `v*` tag from a green
+   `main`;
 2. build and verify the APK, DEB and RPM;
 3. sign the exact RPM that will be attached to the release;
 4. write `RPM-SCRIPTS.txt`, `MANIFEST.txt` and
    `SHA256SUMS.txt` from the signed files;
 5. prepare and verify the signed repository tree locally;
-6. create or replace the draft release and verify its asset set and checksums;
+6. attach the assets to the semantic-release draft and verify its asset set and
+   checksums;
 7. deploy the tree under `rpm-staging/<run_id>/` on `gh-pages`;
 8. run the HTTPS clean-install and upgrade smoke in Fedora 45 against staging;
 9. copy the tested RPM and metadata into production `rpm/`, rewrite only the
@@ -172,16 +186,19 @@ The publication sequence is:
 
 If step 8 fails, production `rpm/` is unchanged and the draft remains a draft.
 
-If a published release exists for the tag, or the counter is not higher than every
-earlier merged tag, the workflow stops before publishing. An existing draft is replaced
-from the current tag by the next run, then its full asset set and checksums are checked.
+If a published release exists for the tag, or the derived version code is not
+higher than every earlier merged tag, the workflow stops before publishing. The
+draft belongs to semantic-release and carries its generated notes: it is never
+deleted and never recreated. A retry re-uploads the same asset names with
+`--clobber`, and the full asset set and checksums are checked again.
 
 ## Post-merge release rehearsal
 
 Before treating the update channel as generally available, perform controlled
 rehearsals on dedicated prerelease tags under the parent epic #3400. This is an
 operational gate, not a special production failure mode in the workflow. Use a unique
-versionCode for each run; never reuse the counter of a rejected rehearsal.
+commit for each run; the version code is derived from it, so a rejected rehearsal
+never consumes a code that a later one needs.
 
 Success path:
 

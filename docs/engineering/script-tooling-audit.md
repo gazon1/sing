@@ -14,6 +14,15 @@
 > name them describe the `af40cdc` snapshot, not the current tree. CI judges
 > the merge result, and `main` requires it.
 >
+> **#3637 delta.** `scripts/release_version.py` is gone. semantic-release
+> owns the version, the tag and the release notes, so the SemVer parser and
+> the prerelease classifier in that module had no remaining job. The Android
+> version code is no longer a counter in `config/release/version-code.txt`
+> either; it is derived from the commit count by
+> `scripts/release/release-versions.sh`, which replaces the module in the
+> release table below. The row that still names `scripts/release_version.py`
+> describes the `af40cdc` snapshot, not the current tree.
+>
 > **#3262 delta at `7ecbfb9a047`.** The current tree has 664 tracked files under
 > `scripts/` and 200 files matching `scripts/tests/test_*.py`; the snapshot
 > below still says 657 and 205. The package manifest is now the one under
@@ -275,13 +284,14 @@ one of:
 | `scripts/ci/setup-local-tools.py` | Install the gate suite's Python package and link the external tools. | — | scripts ×8; skills ×5; other ×1; docs ×5 | yes | KEEP |
 | `scripts/ci/validate-maestro-selectors.py` | Validates Maestro flow id: selectors against the TestTags.kt catalogue. | — | ci.yml, e2e.yml; hk.pkl; scripts ×2; other ×3; docs ×14 | yes | KEEP |
 
-### release (8)
+### release (9)
 
 | Entry point | Purpose | I/O | Callers | Test | Disposition |
 |---|---|---|---|---|---|
 | `scripts/release/install-and-smoke-msi.ps1` | install-and-smoke-msi.ps1 — install an MSI-built Singularity and run it. | — | release.yml | no | KEEP |
 | `scripts/release/install-and-smoke.py` | install-and-smoke.py — install a packaged Singularity build and run it. | — | release.yml; docs ×1 | yes | KEEP |
 | `scripts/release/rpm_repository.py` | rpm_repository.py - turn the release RPM into a signed DNF repository. | --dist, --key-id, --gnupg-home, --site, --base-url, --package-base-url, --allow-external-packages | release.yml; docs ×3 | yes | KEEP |
+| `scripts/release/release-versions.sh` | The version facts of a release, derived from its tag: the SemVer string, the Android version code, the MSI-safe base and the Debian/RPM `~` form. | --version-code | release.yml; docs ×2 | yes | KEEP |
 | `scripts/release/smoke-rpm-repository.sh` | Run the Fedora HTTPS clean-install/upgrade smoke against one repository URL. | — | release.yml; docs ×1 | yes | KEEP |
 | `scripts/release/verify-production-rollback.sh` | Prove production is back at the repository tree saved before promotion. | — | release.yml | yes | KEEP |
 | `scripts/release/verify-rpm-prerelease-order.py` | Prove RPM orders prerelease versions below their final release. | — | docs ×2 | no | KEEP |
@@ -328,7 +338,7 @@ one of:
 | `scripts/prune-merged-branches.py` | prune-merged-branches.py — remove local branches whose pull request was merged. | --yes, --dry-run, --json, --repo, --owner | docs ×6; imported by 1 | yes | KEEP |
 | `scripts/push.sh` | a push that keeps git's exit code and its connection | — | docs ×2 | yes | KEEP |
 | `scripts/ram-bench.py` | ram-bench.py — JVM/Linux RAM measurement for the Singularity Todo desktop app. | — | mod.just; skills ×1; docs ×1; imported by 1 | yes | KEEP |
-| `scripts/release_version.py` | release_version — the version logic of `.github/workflows/release.yml`. | --version-code, --json, --format, --embedded, --tag, --file, --badging, --package, --previous, --exclude-tag, --ref | release.yml; docs ×5; imported by 2 | yes | KEEP |
+| `scripts/release_version.py` | release_version — the version logic of `.github/workflows/release.yml`. | --version-code, --json, --format, --embedded, --tag, --file, --badging, --package, --previous, --exclude-tag, --ref | release.yml; docs ×5; imported by 2 | yes | REMOVED (#3637) |
 | `scripts/resolve_stale_adr_status.py` | resolve_stale_adr_status.py — verify the one-shot stale-status migration of 2026-10-05. | — | other ×4 | no | INVESTIGATE |
 | `scripts/rumdl-advisory-files.py` | Advisory rumdl check over an explicit newline-delimited file list (pre-push). | --files-from, --advisory | scripts ×1 | yes | KEEP |
 | `scripts/run-evals.py` | Workflow Evals Runner | --task, --verbose, --json | mod.just; skills ×1; docs ×2 | no | KEEP |
