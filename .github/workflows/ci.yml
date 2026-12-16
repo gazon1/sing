@@ -11,9 +11,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [dev, main]
   pull_request:
-    branches: [main]
+    branches: [dev, main]
     # `labeled` is here so the `run-full-tests` label can start a full run on
     # its own, without a new push. Without it in `types`, a pull_request event
     # fires only on opened/synchronize/reopened — the label would be recorded
