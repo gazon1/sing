@@ -1,5 +1,6 @@
 package com.singularity.todo
 
+import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.wipe.ContentResetter
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
@@ -53,6 +54,12 @@ class ContentResetterGraphTest {
                     "that never runs",
             )
         } finally {
+            // The production graph opens a real SQLite file under the temporary
+            // directory. The connection outlives the graph unless it is closed,
+            // and a live connection writes into the directory after JUnit has
+            // tried to delete it — the deletion then fails, and the test fails
+            // with a message about a directory it never asked about.
+            app.koin.getOrNull<AppDatabase>()?.close()
             app.close()
         }
     }

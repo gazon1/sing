@@ -13,16 +13,26 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 
 /**
+ * The material the fallback key is derived from — pinned, so the store is the
+ * test's own and no other test can change the key under it.
+ */
+private const val KEY_MATERIAL = "jvm-secure-storage-recovery-test"
+
+/**
  * JVM [JvmSecureStorage] fallback-file recovery.
  *
  * The fallback file (`secure.bin`) uses AES-GCM with a key derived from `user.home`.
  * If the file is corrupted, the whole store is unreadable and the policy is to erase
  * and retry once — the same as [SecureStoreRecovery] for Android's EncryptedSharedPreferences.
  *
- * Tests subclass [JvmSecureStorage] and override [fallbackFile] directly, bypassing
- * the `user.home` derivation. The key derivation still uses `user.home`, but that only
- * affects the encryption key, not the file location, so the test controls both the
- * location and the key derivation through the same override.
+ * Tests subclass [JvmSecureStorage] and override [fallbackFile] and [keyMaterial]
+ * directly, so the test controls both the location of the store and the key it is
+ * encrypted with. The key material has to be pinned: it is derived from the
+ * process-global `user.home` by default, the test suite runs classes concurrently in
+ * one JVM, and another test that redirects `user.home` while this store is in use
+ * would change the key between a write and the read that follows it — the read could
+ * not decrypt what the write encrypted, and the store would report corruption where
+ * there is none.
  */
 @Tag("fast")
 class JvmSecureStorageRecoveryTest {
@@ -35,14 +45,16 @@ class JvmSecureStorageRecoveryTest {
     /**
      * A [JvmSecureStorage] that uses [tempDir]/secure.bin as its fallback file,
      * bypassing `~/.config/singularity/` and the `user.home` derivation.
-     * The encryption key still comes from `user.home`, so the key is the same as
-     * in production — the test only controls the file location.
+     * The encryption key comes from pinned material, so the store is the test's own:
+     * nothing outside this test can change the key under it.
      */
     private fun makeStorage(): JvmSecureStorage =
         object : JvmSecureStorage() {
             override val fallbackFile: Path = this@JvmSecureStorageRecoveryTest.secureBin
 
             override fun secretToolAvailable() = false
+
+            override fun keyMaterial(): String = KEY_MATERIAL
         }
 
     @Test

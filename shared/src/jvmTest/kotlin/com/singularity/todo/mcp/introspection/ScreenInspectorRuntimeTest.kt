@@ -5,8 +5,10 @@ package com.singularity.todo.mcp.introspection
 import com.singularity.todo.core.di.coreLoggingModule
 import com.singularity.todo.core.di.domainModule
 import com.singularity.todo.core.di.jvmPlatformModule
+import com.singularity.todo.feature.profile.Profile
 import com.singularity.todo.feature.profile.ProfileBootstrapper
 import com.singularity.todo.feature.profile.ProfileId
+import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskPriority
@@ -642,6 +644,26 @@ class ScreenInspectorRuntimeTest {
             val koin = app.koin
             kotlinx.coroutines.runBlocking {
                 koin.get<ProfileBootstrapper>().run()
+                // The graph serves the `ai-agent` profile, so every write the harness
+                // makes is scoped to it — and a write into a profile that is not there
+                // is refused: the write would land in a namespace nobody reads any
+                // more. The row has to exist before the first write, and a host
+                // process told which profile to serve has the same precondition
+                // (it refuses to start without one).
+                val profileCreatedAt = Clock.System.now()
+                koin
+                    .get<ProfileRepository>()
+                    .create(
+                        Profile(
+                            id = ProfileId.fromString("ai-agent"),
+                            name = "AI Agent",
+                            emoji = "🤖",
+                            colorIdx = 1,
+                            isDefault = false,
+                            createdAt = profileCreatedAt,
+                            updatedAt = profileCreatedAt,
+                        ),
+                    ).getOrThrow()
                 val runtime = ScreenInspectorRuntime(koin)
                 try {
                     block(runtime, koin)
