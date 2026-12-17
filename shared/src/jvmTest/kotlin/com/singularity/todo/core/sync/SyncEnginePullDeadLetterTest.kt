@@ -653,7 +653,7 @@ private class FailingTrimShelf(private val delegate: SyncDeadLetterDao) : SyncDe
     ): Boolean {
         delegate.insertInbound(row)
         delegate.delete(row.patchId)
-        throw IllegalStateException("the shelf cannot be trimmed")
+        error("the shelf cannot be trimmed")
     }
 }
 
@@ -676,7 +676,7 @@ private class RecoverableShelf(private val delegate: SyncDeadLetterDao) : SyncDe
         row: SyncDeadLetterEntity,
         keep: Int,
     ): Boolean {
-        if (broken) throw IllegalStateException("the disk is full")
+        if (broken) error("the disk is full")
         return delegate.shelveInboundAndTrim(row, keep)
     }
 }
