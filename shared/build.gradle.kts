@@ -291,6 +291,13 @@ abstract class IsolatedProcessTask : DefaultTask() {
             }
         }
         captureDescendants()
+        // Residual limitation: polling cannot guarantee capture of a descendant
+        // whose parent exits between two polls. A strict guarantee would require
+        // OS-level process groups or keeping the parent alive until its children
+        // exit, neither of which is available through the JDK 21 Process API
+        // without changing the command being run. Cleanup stays best-effort for
+        // that race and reports a bounded reader-timeout failure instead of
+        // hanging.
         val watcherThread =
             Thread {
                 while (process.isAlive) {
@@ -307,6 +314,16 @@ abstract class IsolatedProcessTask : DefaultTask() {
         watcherThread.isDaemon = true
         watcherThread.start()
 
+        // Stop the watcher and take one last snapshot. Called from every exit
+        // path so the watcher never keeps walking the tree after cleanup has
+        // begun; the snapshot is best-effort and may miss a descendant whose
+        // parent exited between two polls (see the residual limitation below).
+        fun stopWatcher() {
+            watcherThread.interrupt()
+            runCatching { watcherThread.join(1000) }
+            captureDescendants()
+        }
+
         // The process and every process it starts belong to this task.
         try {
             // Wait in a way that can be cancelled: Thread.interrupt is not
@@ -321,9 +338,7 @@ abstract class IsolatedProcessTask : DefaultTask() {
                 }
                 process.waitFor(100, java.util.concurrent.TimeUnit.MILLISECONDS)
             }
-            watcherThread.interrupt()
-            runCatching { watcherThread.join(1000) }
-            captureDescendants()
+            stopWatcher()
             // The main process exiting is NOT enough: a child that inherited its
             // stdout/stderr keeps the pipe open and the reader blocked. End the
             // whole tree first, then wait for the reader with a bound.
@@ -353,9 +368,7 @@ abstract class IsolatedProcessTask : DefaultTask() {
             }
             return text
         } catch (e: InterruptedException) {
-            watcherThread.interrupt()
-            runCatching { watcherThread.join(1000) }
-            captureDescendants()
+            stopWatcher()
             terminateProcessTree(process, knownDescendants)
             readerThread.interrupt()
             runCatching { process.inputStream.close() }
@@ -363,9 +376,7 @@ abstract class IsolatedProcessTask : DefaultTask() {
             Thread.currentThread().interrupt()
             throw e
         } catch (e: java.io.IOException) {
-            watcherThread.interrupt()
-            runCatching { watcherThread.join(1000) }
-            captureDescendants()
+            stopWatcher()
             terminateProcessTree(process, knownDescendants)
             readerThread.interrupt()
             runCatching { process.inputStream.close() }
@@ -375,9 +386,7 @@ abstract class IsolatedProcessTask : DefaultTask() {
             }
             throw e
         } finally {
-            watcherThread.interrupt()
-            runCatching { watcherThread.join(1000) }
-            captureDescendants()
+            stopWatcher()
             terminateProcessTree(process, knownDescendants)
             readerThread.interrupt()
             runCatching { process.inputStream.close() }
