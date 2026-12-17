@@ -162,6 +162,189 @@ val appConfigAllowlistText = providers.fileContents(appConfigAllowlist).asText
 val appConfigJava: String = File(System.getProperty("java.home"), "bin/java").absolutePath
 
 /**
+ * The interpreter that runs the policy, as an ABSOLUTE path.
+ *
+ * The policy runs with an environment that holds the approved variables and
+ * nothing else — no PATH to look a program up in. The interpreter is
+ * therefore resolved BEFORE the environment is emptied, the same way the JVM
+ * that runs the Pkl tools is. A name that cannot be resolved is left as it
+ * is: the failure is then the one the operating system reports, and it names
+ * the program that is missing.
+ */
+fun absoluteExecutable(name: String): String {
+    val searchPath = System.getenv("PATH") ?: return name
+    return searchPath
+        .split(File.pathSeparator)
+        .asSequence()
+        .filter { it.isNotEmpty() }
+        .map { File(it, name) }
+        .firstOrNull { it.isFile && it.canExecute() }
+        ?.absolutePath
+        ?: name
+}
+
+// The interpreter that runs the policy script.
+val appConfigPython: String = absoluteExecutable("python3")
+
+/**
+ * A task that runs a process with an environment it BUILDS.
+ *
+ * A Gradle `Exec` extends the environment of the daemon: the process it
+ * starts inherits every variable the daemon has, and the daemon inherits them
+ * from the client that started it. The variables the policy approves would
+ * then be ADDED to that environment, and the policy would have to trust that
+ * the variables it finds there are the ones the build approved.
+ *
+ * The process is therefore started with the environment it is given, and the
+ * environment is the values of the task and nothing else: no PATH, no HOME,
+ * and no variable of the shell that started the build. The interpreter and the
+ * JVM are absolute paths, so neither of them needs a PATH to be found.
+ *
+ * The output of the process is captured, not streamed: the policy prints its
+ * diagnostics only when it fails, and the failure message carries them. The
+ * values of the approved variables are redacted by the policy itself, so a
+ * build log never carries one.
+ */
+abstract class IsolatedProcessTask : DefaultTask() {
+    /** The interpreter that runs the process: an absolute path. */
+    @get:Internal
+    abstract val interpreter: Property<String>
+
+    /** The directory the process runs in. */
+    @get:Internal
+    abstract val workingDirectory: DirectoryProperty
+
+    /** The arguments of the process, as the providers that hold them. */
+    @get:Internal
+    abstract val argumentProviders: ListProperty<CommandLineArgumentProvider>
+
+    /**
+     * The process runs with the command of the task and the given values.
+     */
+    protected fun runIsolated(
+        what: String,
+        values: Map<String, String>,
+    ): String {
+        val command = listOf(interpreter.get()) + argumentProviders.get().flatMap { it.asArguments() }
+        return runIsolated(what, command, values)
+    }
+
+    /**
+     * The process runs with the given command and the given values.
+     */
+    protected fun runIsolated(
+        what: String,
+        command: List<String>,
+        values: Map<String, String>,
+    ): String {
+        val builder = ProcessBuilder(command)
+        builder.environment().clear()
+        values.forEach { (name, value) -> builder.environment()[name] = value }
+        builder.directory(workingDirectory.get().asFile)
+        builder.redirectErrorStream(true)
+        val process = builder.start()
+        // The process and every process it starts belong to this task: nothing
+        // that runIsolated starts may outlive the call, on success, on failure,
+        // or on interruption.
+        try {
+            val output =
+                try {
+                    process.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                } catch (e: InterruptedException) {
+                    terminateProcessTree(process)
+                    Thread.currentThread().interrupt()
+                    throw e
+                } catch (e: java.io.IOException) {
+                    terminateProcessTree(process)
+                    if (Thread.currentThread().isInterrupted) {
+                        Thread.currentThread().interrupt()
+                    }
+                    throw e
+                }
+            val code =
+                try {
+                    process.waitFor()
+                } catch (e: InterruptedException) {
+                    terminateProcessTree(process)
+                    Thread.currentThread().interrupt()
+                    throw e
+                }
+            if (code != 0) {
+                throw GradleException(what + " failed (exit code " + code + ")\n" + output.trim())
+            }
+            return output
+        } finally {
+            // On the success path the process has already exited, so this is a
+            // no-op; on any failure path it makes sure nothing is left behind.
+            // Cleanup errors must never replace the original failure.
+            if (process.isAlive) {
+                terminateProcessTree(process)
+            }
+        }
+    }
+
+    /**
+     * Ends the process that [runIsolated] started and every process it started,
+     * gracefully first and then forcibly, within a bounded wait.
+     *
+     * The python interpreter may have spawned its own JVM (the Pkl evaluator or
+     * the code generator); ProcessHandle.descendants() is what reaches it. The
+     * descendants are asked to leave before their parent, deepest first, so a
+     * parent cannot respawn a child in the gap between the signal and its death.
+     */
+    private fun terminateProcessTree(process: Process) {
+        val handle = process.toHandle()
+        val descendants =
+            try {
+                handle.descendants().toList()
+            } catch (e: Exception) {
+                emptyList()
+            }
+        // Deepest first: sort by distance to the root.
+        val ordered =
+            descendants
+                .map { descendant -> descendant to depthOf(descendant, handle) }
+                .sortedByDescending { (_, depth) -> depth }
+                .map { (descendant, _) -> descendant }
+        val all = ordered + handle
+
+        // Ask politely.
+        all.forEach { candidate -> runCatching { candidate.destroy() } }
+
+        // Bounded grace period.
+        runCatching { process.waitFor(5L, java.util.concurrent.TimeUnit.SECONDS) }
+
+        // Whatever survived is not leaving politely.
+        if (process.isAlive) {
+            all.forEach { candidate -> runCatching { candidate.destroyForcibly() } }
+            runCatching { process.waitFor(2L, java.util.concurrent.TimeUnit.SECONDS) }
+        }
+
+        // Make sure the descendants are gone too, within a bounded wait.
+        ordered.forEach { descendant ->
+            runCatching {
+                if (descendant.isAlive) {
+                    descendant.destroyForcibly()
+                }
+            }
+        }
+    }
+
+    private fun depthOf(
+        handle: ProcessHandle,
+        root: ProcessHandle,
+    ): Int {
+        var depth = 0
+        var current: ProcessHandle? = handle.parent().orElse(null)
+        while (current != null && current != root && depth < 64) {
+            depth++
+            current = current.parent().orElse(null)
+        }
+        return depth
+    }
+}
+
+/**
  * The Pkl tasks of the application configuration, as CACHEABLE tasks.
  *
  * `Exec` is not cacheable by default: Gradle does not know that running the
