@@ -42,6 +42,22 @@ def _set_decision(matrix: str, body: str) -> str:
     return head + "## Contract decision" + body + after
 
 
+def _pinned_agp() -> str:
+    """The AGP version the build pins right now.
+
+    The tests read the pinned versions from the build instead of repeating
+    them: a hardcoded copy is a second source of truth that goes stale the
+    moment dependabot moves the catalog, and then every test fails for a
+    reason that has nothing to do with the gate.
+    """
+    return mod._catalog_version(mod._read(mod.CATALOG), "agp")
+
+
+def _pinned_gradle() -> str:
+    """The Gradle wrapper version the build pins right now."""
+    return mod._wrapper_gradle(mod._read(mod.WRAPPER))
+
+
 IN_RANGE_DECISION = """
 The pinned combination is inside the published Kotlin Multiplatform range:
 judged against the published row `2.4.0-2.4.10 | 7.6.3-9.5.0 | 8.5.2-9.1.0`, Kotlin 2.4.10
@@ -55,18 +71,26 @@ def _scenario(agp: str, gradle: str, out_of_range: bool = False) -> tuple[str, s
     The matrix is edited to agree with the build, so the only thing left for
     the gate to catch is a constraint the Kotlin row does not express.
     """
-    catalog = mod._read(mod.CATALOG).replace('agp = "9.5.1"', f'agp = "{agp}"')
+    pinned_agp = _pinned_agp()
+    pinned_gradle = _pinned_gradle()
+    catalog = mod._read(mod.CATALOG).replace(f'agp = "{pinned_agp}"', f'agp = "{agp}"')
     wrapper = mod._read(mod.WRAPPER).replace(
-        "gradle-9.9.1-bin.zip", f"gradle-{gradle}-bin.zip"
+        f"gradle-{pinned_gradle}-bin.zip", f"gradle-{gradle}-bin.zip"
     )
     matrix = (
         mod._read(mod.MATRIX)
-        .replace("| Android Gradle Plugin | 9.5.1 |", f"| Android Gradle Plugin | {agp} |")
         .replace(
-            "| Android KMP library plugin | 9.5.1 |",
+            f"| Android Gradle Plugin | {pinned_agp} |",
+            f"| Android Gradle Plugin | {agp} |",
+        )
+        .replace(
+            f"| Android KMP library plugin | {pinned_agp} |",
             f"| Android KMP library plugin | {agp} |",
         )
-        .replace("| Gradle wrapper | 9.9.1 |", f"| Gradle wrapper | {gradle} |")
+        .replace(
+            f"| Gradle wrapper | {pinned_gradle} |",
+            f"| Gradle wrapper | {gradle} |",
+        )
     )
     if out_of_range:
         decision = (
@@ -109,14 +133,20 @@ class BuildToolchainMatrixTest(unittest.TestCase):
         )
 
     def test_a_moved_agp_version_is_detected(self) -> None:
-        catalog = mod._read(mod.CATALOG).replace('agp = "9.5.1"', 'agp = "9.5.2"')
+        moved = "9.5.99"
+        catalog = mod._read(mod.CATALOG).replace(
+            f'agp = "{_pinned_agp()}"', f'agp = "{moved}"'
+        )
         problems = _check_with(catalog=catalog)
-        self.assertTrue(any("Android Gradle Plugin" in p and "9.5.2" in p for p in problems), problems)
+        self.assertTrue(any("Android Gradle Plugin" in p and moved in p for p in problems), problems)
 
     def test_a_moved_gradle_wrapper_is_detected(self) -> None:
-        wrapper = mod._read(mod.WRAPPER).replace("gradle-9.9.1-bin.zip", "gradle-9.9.2-bin.zip")
+        moved = "9.9.99"
+        wrapper = mod._read(mod.WRAPPER).replace(
+            f"gradle-{_pinned_gradle()}-bin.zip", f"gradle-{moved}-bin.zip"
+        )
         problems = _check_with(wrapper=wrapper)
-        self.assertTrue(any("Gradle wrapper" in p and "9.9.2" in p for p in problems), problems)
+        self.assertTrue(any("Gradle wrapper" in p and moved in p for p in problems), problems)
 
     def test_a_matrix_that_drops_the_exception_wording_fails(self) -> None:
         matrix = mod._read(mod.MATRIX).replace(
@@ -135,7 +165,8 @@ class BuildToolchainMatrixTest(unittest.TestCase):
 
     def test_a_pinned_row_that_is_missing_fails(self) -> None:
         matrix = mod._read(mod.MATRIX).replace(
-            "| Gradle wrapper | 9.9.1 | `gradle/wrapper/gradle-wrapper.properties` |", ""
+            f"| Gradle wrapper | {_pinned_gradle()} | `gradle/wrapper/gradle-wrapper.properties` |",
+            "",
         )
         problems = _check_with(matrix=matrix)
         self.assertTrue(any("no row for the Gradle wrapper" in p for p in problems), problems)
@@ -157,34 +188,48 @@ class BuildToolchainMatrixTest(unittest.TestCase):
     # gate must not declare a combination out of range when the guide lists it.
 
     def test_an_in_range_combination_passes_without_exception_wording(self) -> None:
-        catalog = mod._read(mod.CATALOG).replace('agp = "9.5.1"', 'agp = "9.1.0"')
-        wrapper = mod._read(mod.WRAPPER).replace("gradle-9.9.1-bin.zip", "gradle-9.5.0-bin.zip")
+        pinned_agp = _pinned_agp()
+        pinned_gradle = _pinned_gradle()
+        catalog = mod._read(mod.CATALOG).replace(f'agp = "{pinned_agp}"', 'agp = "9.1.0"')
+        wrapper = mod._read(mod.WRAPPER).replace(
+            f"gradle-{pinned_gradle}-bin.zip", "gradle-9.5.0-bin.zip"
+        )
         matrix = (
             mod._read(mod.MATRIX)
-            .replace("| Android Gradle Plugin | 9.5.1 |", "| Android Gradle Plugin | 9.1.0 |")
             .replace(
-                "| Android KMP library plugin | 9.5.1 |",
+                f"| Android Gradle Plugin | {pinned_agp} |",
+                "| Android Gradle Plugin | 9.1.0 |",
+            )
+            .replace(
+                f"| Android KMP library plugin | {pinned_agp} |",
                 "| Android KMP library plugin | 9.1.0 |",
             )
             .replace(
-                "| Gradle wrapper | 9.9.1 |", "| Gradle wrapper | 9.5.0 |"
+                f"| Gradle wrapper | {pinned_gradle} |", "| Gradle wrapper | 9.5.0 |"
             )
         )
         matrix = _set_decision(matrix, IN_RANGE_DECISION)
         self.assertEqual([], _check_with(catalog=catalog, wrapper=wrapper, matrix=matrix))
 
     def test_an_in_range_decision_must_not_claim_the_exception(self) -> None:
-        catalog = mod._read(mod.CATALOG).replace('agp = "9.5.1"', 'agp = "9.1.0"')
-        wrapper = mod._read(mod.WRAPPER).replace("gradle-9.9.1-bin.zip", "gradle-9.5.0-bin.zip")
+        pinned_agp = _pinned_agp()
+        pinned_gradle = _pinned_gradle()
+        catalog = mod._read(mod.CATALOG).replace(f'agp = "{pinned_agp}"', 'agp = "9.1.0"')
+        wrapper = mod._read(mod.WRAPPER).replace(
+            f"gradle-{pinned_gradle}-bin.zip", "gradle-9.5.0-bin.zip"
+        )
         matrix = (
             mod._read(mod.MATRIX)
-            .replace("| Android Gradle Plugin | 9.5.1 |", "| Android Gradle Plugin | 9.1.0 |")
             .replace(
-                "| Android KMP library plugin | 9.5.1 |",
+                f"| Android Gradle Plugin | {pinned_agp} |",
+                "| Android Gradle Plugin | 9.1.0 |",
+            )
+            .replace(
+                f"| Android KMP library plugin | {pinned_agp} |",
                 "| Android KMP library plugin | 9.1.0 |",
             )
             .replace(
-                "| Gradle wrapper | 9.9.1 |", "| Gradle wrapper | 9.5.0 |"
+                f"| Gradle wrapper | {pinned_gradle} |", "| Gradle wrapper | 9.5.0 |"
             )
         )
         # The decision still claims the combination is outside the range even
@@ -193,17 +238,29 @@ class BuildToolchainMatrixTest(unittest.TestCase):
         problems = _check_with(catalog=catalog, wrapper=wrapper, matrix=matrix)
         self.assertTrue(any("must not claim" in p for p in problems), problems)
     def test_a_kotlin_line_the_guide_does_not_publish_needs_the_exception(self) -> None:
-        # Kotlin 2.5.0 has no published row: unknown is not in range.
-        catalog = mod._read(mod.CATALOG).replace('kotlin = "2.4.10"', 'kotlin = "2.5.0"')
+        # Kotlin 2.6.0 has no published row: unknown is not in range.
+        catalog = mod._read(mod.CATALOG).replace('kotlin = "2.4.10"', 'kotlin = "2.6.0"')
         matrix = (
             mod._read(mod.MATRIX)
-            .replace("| Kotlin Gradle Plugin | 2.4.10 |", "| Kotlin Gradle Plugin | 2.5.0 |")
+            .replace("| Kotlin Gradle Plugin | 2.4.10 |", "| Kotlin Gradle Plugin | 2.6.0 |")
             .replace("not a claim of upstream support", "upstream support is fully guaranteed")
         )
         problems = _check_with(catalog=catalog, matrix=matrix)
         self.assertTrue(
-            any("no published range covers Kotlin 2.5.0" in p for p in problems),
+            any("no published range covers Kotlin 2.6.0" in p for p in problems),
             problems,
+        )
+
+    def test_the_next_published_kotlin_line_is_in_the_table(self) -> None:
+        # The guide publishes 2.5.0, so a future bump lands on a published
+        # line: the gate must find its row instead of calling it unknown.
+        catalog = mod._read(mod.CATALOG).replace('kotlin = "2.4.10"', 'kotlin = "2.5.0"')
+        matrix = mod._read(mod.MATRIX).replace(
+            "| Kotlin Gradle Plugin | 2.4.10 |", "| Kotlin Gradle Plugin | 2.5.0 |"
+        )
+        problems = _check_with(catalog=catalog, matrix=matrix)
+        self.assertFalse(
+            any("no published range covers Kotlin 2.5.0" in p for p in problems), problems
         )
 
     def test_a_stale_decision_is_detected(self) -> None:
@@ -236,11 +293,13 @@ class BuildToolchainMatrixTest(unittest.TestCase):
     def test_a_stale_agp_decision_is_detected(self) -> None:
         # AGP 9.5.0 is a substring of the quoted Gradle maximum 9.5.0 in the
         # decision; a plain substring search calls the stale decision fresh.
-        catalog = mod._read(mod.CATALOG).replace('agp = "9.5.1"', 'agp = "9.5.0"')
+        pinned_agp = _pinned_agp()
+        catalog = mod._read(mod.CATALOG).replace(f'agp = "{pinned_agp}"', 'agp = "9.5.0"')
         matrix = mod._read(mod.MATRIX).replace(
-            "| Android Gradle Plugin | 9.5.1 |", "| Android Gradle Plugin | 9.5.0 |"
+            f"| Android Gradle Plugin | {pinned_agp} |",
+            "| Android Gradle Plugin | 9.5.0 |",
         ).replace(
-            "| Android KMP library plugin | 9.5.1 |",
+            f"| Android KMP library plugin | {pinned_agp} |",
             "| Android KMP library plugin | 9.5.0 |",
         )
         problems = _check_with(catalog=catalog, matrix=matrix)
@@ -299,15 +358,16 @@ class BuildToolchainMatrixTest(unittest.TestCase):
         )
 
     def test_the_pinned_agp_row_exists_and_the_wrapper_satisfies_it(self) -> None:
-        # The pinned AGP 9.5.1 needs Gradle 9.6.0; the pinned wrapper 9.9.1
-        # satisfies it, so the repository passes.
+        # The pinned AGP needs Gradle 9.6.0; the pinned wrapper satisfies it,
+        # so the repository passes.
         rows, unreadable = mod._agp_min_gradle_rows(mod._read(mod.MATRIX))
         self.assertEqual([], unreadable)
-        row = mod._covering_agp_row("9.5.1", rows)
+        pinned_agp = _pinned_agp()
+        row = mod._covering_agp_row(pinned_agp, rows)
         self.assertIsNotNone(row)
         agp_line, minimum = row  # type: ignore[misc]
-        self.assertEqual("9.5", agp_line)
-        self.assertGreaterEqual(mod._version_tuple("9.9.1"), mod._version_tuple(minimum))
+        self.assertEqual(".".join(pinned_agp.split(".")[:2]), agp_line)
+        self.assertGreaterEqual(mod._version_tuple(_pinned_gradle()), mod._version_tuple(minimum))
 
     def test_an_agp_without_a_minimum_gradle_row_fails(self) -> None:
         # AGP 9.7.0 has no row in the table: missing evidence is a failure,

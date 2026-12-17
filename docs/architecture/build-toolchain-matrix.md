@@ -13,18 +13,21 @@ The versions below are read from the build, not copied by hand:
 | Component | Version | Source |
 |---|---:|---|
 | Kotlin Gradle Plugin | 2.4.10 | `gradle/libs.versions.toml` (`kotlin`) |
-| Android Gradle Plugin | 9.5.1 | `gradle/libs.versions.toml` (`agp`) |
-| Android KMP library plugin | 9.5.1 | `gradle/libs.versions.toml` (`androidMultiplatformLibrary`, version ref `agp`, id `com.android.kotlin.multiplatform.library`) |
-| Gradle wrapper | 9.9.1 | `gradle/wrapper/gradle-wrapper.properties` |
+| Android Gradle Plugin | 9.5.3 | `gradle/libs.versions.toml` (`agp`) |
+| Android KMP library plugin | 9.5.3 | `gradle/libs.versions.toml` (`androidMultiplatformLibrary`, version ref `agp`, id `com.android.kotlin.multiplatform.library`) |
+| Gradle wrapper | 9.9.4 | `gradle/wrapper/gradle-wrapper.properties` |
 
 ## Official compatibility evidence
 
-Evidence checked on 2026-11-30:
+Evidence checked on 2026-11-30, re-checked on 2026-12-17 after the AGP 9.5.3 /
+Gradle 9.9.4 bump: the Kotlin guide rows, the AGP 9.5 compatibility table and
+the 9.5.3 section of the AGP 9.5.0 release notes page were read again on that
+date.
 
 | Source | What it says | Link |
 |---|---|---|
 | Kotlin Multiplatform compatibility guide | The guide publishes one row per Kotlin line. The rows this repository judges against are listed under "Published compatibility ranges" below, and that table is the one the gate reads. | https://kotlinlang.org/docs/multiplatform/multiplatform-compatibility-guide.html |
-| AGP 9.5.0 release notes | AGP 9.5 default/minimum Gradle 9.6.0; JDK 17; SDK Build Tools 36.0.0. Android publishes no separate 9.5.1 notes page — the 9.5.0 page carries the 9.5.1 fixes — so this is the release-notes source for the pinned AGP 9.5.1. | https://developer.android.com/build/releases/agp-9-5-0-release-notes |
+| AGP 9.5.0 release notes | AGP 9.5 default/minimum Gradle 9.6.0; JDK 17; SDK Build Tools 36.0.0. Android publishes no separate notes page for a 9.5.x patch release — the 9.5.0 page carries the 9.5.x fixes — so this is the release-notes source for the pinned AGP 9.5.3. | https://developer.android.com/build/releases/agp-9-5-0-release-notes |
 | AGP/Gradle compatibility page | "Which version of Gradle is required for each version of the Android Gradle plugin" — the source of the 8.x rows of the "AGP minimum Gradle versions" table below. | https://developer.android.com/build/releases/gradle-plugin |
 | AGP release notes compatibility tables | Each AGP release notes page carries a "Compatibility" table with the minimum Gradle version that release requires — the source of the 9.x rows of the table below. | https://developer.android.com/build/releases/agp-9-1-0-release-notes |
 | KGP Gradle configuration docs | Kotlin Gradle plugin is applied through Gradle plugin DSL; project uses Kotlin/JVM/Multiplatform with AGP via version catalog. | https://kotlinlang.org/docs/gradle-configure-project.html |
@@ -32,8 +35,8 @@ Evidence checked on 2026-11-30:
 ## Published compatibility ranges
 
 The guide publishes one row per Kotlin line. The rows below are the ones this
-repository judges against — the line it pins, and the line published after it
-(the one a future bump would land on) — as checked on 2026-11-30. The pinned
+repository judges against — the line it pins, and the lines published after it
+(the ones a future bump would land on) — as checked on 2026-12-17. The pinned
 Kotlin version is judged against the row that covers it, so a Kotlin line the
 guide publishes is not mistaken for a line it does not. A Kotlin line that is
 not in this table has no published range here, and the gate then asks for an
@@ -41,6 +44,7 @@ evidence-backed exception rather than assuming one.
 
 | Kotlin line | Gradle | AGP |
 |---|---|---|
+| 2.5.0 | 8.14-9.8.1 | 8.8.2-9.4.1 |
 | 2.4.0-2.4.10 | 7.6.3-9.5.0 | 8.5.2-9.1.0 |
 | 2.4.20-2.4.21 | 7.6.3-9.7.0 | 8.5.2-9.3.1 |
 
@@ -86,7 +90,7 @@ https://developer.android.com/build/releases/agp-9-5-0-release-notes,
 https://developer.android.com/build/releases/agp-9-6-0-release-notes), checked on
 2026-11-30.
 
-The gate reads the row that covers the pinned AGP (9.5 covers 9.5.1) and
+The gate reads the row that covers the pinned AGP (9.5 covers 9.5.3) and
 requires the pinned Gradle wrapper to be at least that minimum. An AGP version
 no row covers is a failure, not a pass: the table is the evidence the gate
 checks against, so a missing row is missing evidence.
@@ -95,16 +99,16 @@ checks against, so a missing row is missing evidence.
 
 The pinned combination is **outside the published Kotlin Multiplatform compatibility range**
 for Kotlin 2.4.10: judged against the published row `2.4.0-2.4.10 | 7.6.3-9.5.0 | 8.5.2-9.1.0`
-above, Gradle 9.9.1 is above the listed 9.5.0 maximum, and AGP 9.5.1 is above the
-listed 9.1.0 maximum. AGP 9.5.x itself requires Gradle 9.6.0+, so the Gradle 9.9.1
-wrapper is compatible with AGP 9.5.1 but not listed as supported by the Kotlin
+above, Gradle 9.9.4 is above the listed 9.5.0 maximum, and AGP 9.5.3 is above the
+listed 9.1.0 maximum. AGP 9.5.x itself requires Gradle 9.6.0+, so the Gradle 9.9.4
+wrapper is compatible with AGP 9.5.3 but not listed as supported by the Kotlin
 2.4.10 KMP compatibility row.
 
 That AGP requirement is checked on its own, independently of the Kotlin row: the
 gate reads the "AGP minimum Gradle versions" table above and requires the pinned
 wrapper to satisfy the pinned AGP's minimum, whether the combination is inside or
-outside the published Kotlin range. The pinned AGP 9.5.1 requires Gradle 9.6.0 or
-newer, and the pinned wrapper 9.9.1 satisfies it.
+outside the published Kotlin range. The pinned AGP 9.5.3 requires Gradle 9.6.0 or
+newer, and the pinned wrapper 9.9.4 satisfies it.
 
 **Decision (evidence-backed exception, not upstream support claim):** retain the
 current pinned versions for now. The repository already uses this combination on
@@ -123,15 +127,18 @@ the decision's obligation.
 
 ## Verification evidence
 
-Local verification recorded for this decision (2026-11-30, this worktree, on the
-pinned Kotlin 2.4.10 / AGP 9.5.1 / Gradle 9.9.1 combination, from a clean tree):
+Local verification recorded for this decision (2026-12-17, this worktree, on the
+pinned Kotlin 2.4.10 / AGP 9.5.3 / Gradle 9.9.4 combination, from a clean tree):
 
 | Command | Result | Cost |
 |---|---|---|
-| `./gw clean` | BUILD SUCCESSFUL | 6 s |
-| `./gw :androidApp:assembleDebug` | BUILD SUCCESSFUL | 5 m 22 s |
-| `./gw :mvi:jvmTest :mvi:checkKotlinAbi` | BUILD SUCCESSFUL | 12 s |
-| `./gw :mvi-consumer:jvmTest` | BUILD SUCCESSFUL | 4 s |
+| `./gw clean` | BUILD SUCCESSFUL | 9 s |
+| `./gw :androidApp:assembleDebug` | BUILD SUCCESSFUL | 11 m 40 s |
+| `./gw :mvi:jvmTest :mvi:checkKotlinAbi` | BUILD SUCCESSFUL | 29 s |
+| `./gw :mvi-consumer:jvmTest` | BUILD SUCCESSFUL | 10 s |
+
+The Android build ran on a machine shared with other worktrees, so its cost is
+an upper bound rather than the floor this repository would see alone.
 
 No upstream compatibility warning was raised by any of these: the only
 deprecation output is application-level (deprecated `MasterKey`,
@@ -146,8 +153,8 @@ The ABI check's own cost, measured on the same tree:
 
 | Invocation | Cost |
 |---|---|
-| `./gw :mvi:checkKotlinAbi` (warm, up-to-date) | 3 s |
-| `./gw :mvi:internalDumpKotlinAbi --rerun-tasks` (cold dump) | 19 s |
+| `./gw :mvi:checkKotlinAbi` (warm, up-to-date) | 10 s |
+| `./gw :mvi:internalDumpKotlinAbi --rerun-tasks` (cold dump) | 7 s |
 
 The check is configuration-cache compatible, so it costs its own task time and
 nothing more; it rides in the existing MVI boundary lane rather than adding a
