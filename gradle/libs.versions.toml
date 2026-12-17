@@ -130,7 +130,7 @@ koog = "1.3.0"
 acp = "0.34.0"
 
 # Coil
-coil = "3.6.3"
+coil = "3.7.0"
 
 # Ksoup — an HTML5 parser for KMP. The link preview reads a page's own metadata out
 # of its head, and hand-rolled tag scanning is exactly the kind of parsing a parser
