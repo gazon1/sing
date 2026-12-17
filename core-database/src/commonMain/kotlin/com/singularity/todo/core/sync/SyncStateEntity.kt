@@ -131,6 +131,9 @@ interface SyncStateDao {
      * under a profile that no longer exists — and a cursor that says "this account
      * has read up to here" for a profile nobody holds any more is a statement about a
      * history that is gone.
+     *
+     * The guard asks whether the row is there, not whose it is: see
+     * [DEFAULT_PROFILE_ID] for why the owner column cannot answer that question.
      */
     @Query("SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)")
     suspend fun profileRowExists(profileId: String): Boolean

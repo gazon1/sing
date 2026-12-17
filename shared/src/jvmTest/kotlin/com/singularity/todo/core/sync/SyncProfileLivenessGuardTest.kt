@@ -241,6 +241,60 @@ class SyncProfileLivenessGuardTest {
             assertNotNull(dao.get(OWNER, "alive", "task", "e-1"))
         }
 
+    /**
+     * The profile's owner does not decide whether it is alive.
+     *
+     * The guard asks one question: is the profile's row still there? It does not
+     * ask whose the row is, and it must not — the owner column of a profile is
+     * nullable, and it is null for an ordinary profile: a profile created before
+     * an account signed in, and a profile created while one was signed in, both
+     * carry no owner until a claim gives them one. A guard that asked for the
+     * owner would refuse the pull of every account whose profiles were never
+     * claimed, and it would refuse it in the one way nobody can see: the pull
+     * would simply stop.
+     *
+     * The ownership question is answered elsewhere. The rows the pull writes are
+     * keyed by the scope's own owner, so a scope that names another account's
+     * profile writes into its own namespace and reads nobody else's rows; and
+     * the profile's id is the primary key of the table, so one id is one profile
+     * row and there is nothing for the check to confuse.
+     */
+    @Test
+    fun `a profile is alive whoever its row says it belongs to`() =
+        runTest {
+            db.profileDao().upsert(profile("unowned", userId = null))
+            db.profileDao().upsert(profile("other", userId = "another-account"))
+            val shelf = db.syncDeadLetterDao()
+
+            assertTrue(
+                shelf.shelveInboundAndTrim(inboundRow(profileId = "unowned"), keep = 200),
+                "a profile that belongs to nobody is alive",
+            )
+            assertTrue(
+                shelf.shelveInboundAndTrim(inboundRow(profileId = "other"), keep = 200),
+                "a profile that belongs to another account is alive as well",
+            )
+            assertTrue(
+                db.syncStateDao().setLastLsnForLiveProfile(
+                    ownerId = OWNER,
+                    profileId = "unowned",
+                    lsn = 7L,
+                    adopted = stateRow(profileId = "unowned"),
+                ),
+                "and the cursor moves for a profile that belongs to nobody",
+            )
+            assertTrue(
+                db.syncShadowDao().confirmPulledEntity(
+                    ownerId = OWNER,
+                    profileId = "other",
+                    entityType = "task",
+                    entityId = "e-1",
+                    json = "{}",
+                ),
+                "and the shadow is written for a profile that belongs to another account",
+            )
+        }
+
     // ─── the helpers ────────────────────────────────────────────────────────
 
     // ─── the order of the delete and the writes ─────────────────────────────
@@ -347,17 +401,19 @@ class SyncProfileLivenessGuardTest {
         }
 
     /** A profile row: the truth about a profile's life. */
-    private fun profile(id: String) =
-        ProfileEntity(
-            id = id,
-            name = id,
-            emoji = "🙂",
-            colorIdx = 0,
-            isDefault = false,
-            createdAt = 0L,
-            updatedAt = 0L,
-            userId = OWNER,
-        )
+    private fun profile(
+        id: String,
+        userId: String? = OWNER,
+    ) = ProfileEntity(
+        id = id,
+        name = id,
+        emoji = "🙂",
+        colorIdx = 0,
+        isDefault = false,
+        createdAt = 0L,
+        updatedAt = 0L,
+        userId = userId,
+    )
 
     /** An inbound row of the shelf. */
     private fun inboundRow(profileId: String) =

@@ -82,6 +82,9 @@ interface SyncShadowDao {
      * row about a profile nobody holds any more — and a shadow is what the next push
      * diffs against, so an orphan shadow is a patch built against a base that is not
      * there.
+     *
+     * The guard asks whether the row is there, not whose it is: see
+     * [DEFAULT_PROFILE_ID] for why the owner column cannot answer that question.
      */
     @Query("SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)")
     suspend fun profileRowExists(profileId: String): Boolean

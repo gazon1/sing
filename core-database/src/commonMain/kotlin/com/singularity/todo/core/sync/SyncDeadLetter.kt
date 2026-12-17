@@ -338,6 +338,9 @@ interface SyncDeadLetterDao {
      * row, and nothing else does. A write that lands after the delete would put a row
      * under a profile that no longer exists — a row nobody reads, and a row that says
      * a change is on record when the change was erased with its profile.
+     *
+     * The guard asks whether the row is there, not whose it is: see
+     * [DEFAULT_PROFILE_ID] for why the owner column cannot answer that question.
      */
     @Query("SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)")
     suspend fun profileRowExists(profileId: String): Boolean

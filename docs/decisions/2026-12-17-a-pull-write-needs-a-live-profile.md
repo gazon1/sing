@@ -79,6 +79,18 @@ The stale-writer guard stays as it is. It is the guard for the repository's
 writes, and this is the guard for the sync layer's writes: two layers, two
 facts to check, one rule - the profile's row.
 
+The rule asks whether the row is there, not whose it is. The profile's owner
+column cannot answer that question: `profiles.user_id` is nullable, and it is
+null for an ordinary profile - a profile created before an account signed in,
+and a profile created while one was signed in, both carry no owner until a
+claim gives them one - so a guard that required the owner to match would
+refuse the pull of every account whose profiles were never claimed, and it
+would refuse it silently: the pull would simply stop. The profile's id is the
+primary key of the table, so one id is one profile row, and the rows the pull
+writes are keyed by the scope's own owner, so a scope that names another
+account's profile writes into its own namespace and reads nobody else's
+rows. See `ProfileLiveness`.
+
 ## Rationale
 
 A lock would have closed the window too, and would have cost more than it
@@ -119,6 +131,18 @@ into a profile that is gone.
   by the delete that follows, and a delete that commits first leaves the
   pull with nothing to write into.
 
+  The first half of that sentence is about the *content*: the delete empties
+  the profile and removes its row, and the pull's rows of that profile go with
+  the profile's content. The sync engine's own rows - the cursor, the shadow,
+  the queue and the shelf - are a different thing: the reset's inventory says
+  a reset must not touch them (`docs/architecture/wipe-inventory.md`), and the
+  queue has to stay for a second reason, because the tombstones the wipe
+  enqueues are how the server learns that the rows are gone. So those rows
+  survive the delete, keyed by a profile that is gone, and what makes them
+  inert is the guard: no write for a profile that is not there, in either
+  order. `ProfileDeleteSyncStateTest` reads that behaviour off the real
+  database, through the production delete.
+
 ## Links
 
 - `core-database/src/commonMain/kotlin/com/singularity/todo/core/sync/SyncDeadLetter.kt` -
@@ -133,6 +157,9 @@ into a profile that is gone.
   the guard against the real database.
 - `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncProfileLivenessGuardContractTest.kt` -
   the same guard as the fakes answer it.
+- `shared/src/jvmTest/kotlin/com/singularity/todo/feature/profile/ProfileDeleteSyncStateTest.kt` -
+  the other order of the race: the pull commits first, and the delete comes
+  after it.
 - `docs/decisions/2026-12-17-the-pull-cursor-moves-only-over-a-shelved-event.md` -
   the shelf write and the cursor it decides.
 - #3713 - the erase/pull coordination question this decision leaves open.
