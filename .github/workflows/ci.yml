@@ -408,8 +408,6 @@ jobs:
       # that found it and the steps after it do not run. The order below is the
       # order the checks were registered in, not an order of cost: they run one
       # after another, and the job's budget is their sum.
-      - name: version catalog has no literals
-        run: python3 scripts/build-version-catalog-gate.py --quiet .
       - name: the edge functions' own tests
         run: deno test infra/supabase/functions/google-oauth-exchange/
       - name: build-output readers precede the invocations that rewrite them
@@ -2050,14 +2048,6 @@ jobs:
       # The Android target compiles in this lane, so the platform the build
       # declares has to be present before the first Gradle invocation.
       - uses: ./.github/actions/setup-android-sdk
-
-      # The versions live in ONE place. A catalogue bump moves the entry and
-      # leaves the literal behind — `settings.gradle.kts` cannot read the
-      # catalogue, so its plugin version IS a literal — and the two then
-      # disagree about what is built. The gate says so in one line, before the
-      # compiler has anything to say.
-      - name: The versions live in one place
-        run: python3 scripts/build-version-catalog-gate.py --quiet .
 
       # The compile. The LIST is read from the module graph the build
       # declares, so a module that joins the build is compiled here without

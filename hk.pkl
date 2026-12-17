@@ -60,11 +60,6 @@ hooks {
         check = "ruff check scripts"
       }
 
-      ["gate: version catalog has no literals"] {
-        exclusive = true
-        check = "python3 scripts/build-version-catalog-gate.py --quiet ."
-      }
-
       ["gate: the edge functions' own tests"] {
         exclusive = true
         check = "deno test infra/supabase/functions/google-oauth-exchange/"

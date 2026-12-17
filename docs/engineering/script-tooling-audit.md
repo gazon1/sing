@@ -20,7 +20,8 @@
 > with the documentation page they policed,
 > `docs/architecture/build-toolchain-matrix.md`. Nothing replaced them: the
 > pinned toolchain is checked by the build, and the pins live in
-> `gradle/libs.versions.toml` and the Gradle wrapper. The tree now holds 654
+> `gradle.properties`, `gradle/libs.versions.toml` and the Gradle wrapper.
+> The tree now holds 654
 > tracked files under `scripts/` and 197 files matching
 > `scripts/tests/test_*.py`. The row below that still names the deleted script
 > describes the `af40cdc` snapshot, not the current tree. The deletion's own
@@ -34,6 +35,17 @@
 > `.github/workflows/ci.yml`; it is what makes a version bump compile before
 > it merges (ADR
 > `docs/decisions/2026-12-17-a-version-bump-is-compiled-before-it-merges.md`).
+>
+> **Later the same day, the catalog gate went too.** With Kover's version moved
+> to the one place that applies it (`gradle.properties`, through
+> `pluginManagement.plugins`; ADR
+> `docs/decisions/2026-12-17-one-version-one-place.md`), the gate had no
+> duplicated pair left to compare: every version it could compare was in the
+> catalogue by definition, and the catalogue's own versions are read by the
+> build through `libs.*`. So `scripts/build-version-catalog-gate.py` and
+> `scripts/tests/test_build_version_catalog_gate.py` are deleted, and with them
+> the step in `ci.yml` and the gate in `hk.pkl`. The row below that still names
+> the deleted script describes the `af40cdc` snapshot, not the current tree.
 >
 > **#3262 delta at `7ecbfb9a047`.** The current tree has 664 tracked files under
 > `scripts/` and 200 files matching `scripts/tests/test_*.py`; the snapshot
@@ -320,7 +332,7 @@ one of:
 
 | Entry point | Purpose | I/O | Callers | Test | Disposition |
 |---|---|---|---|---|---|
-| `scripts/build-version-catalog-gate.py` | Build version catalog gate. | — | ci.yml; hk.pkl; scripts ×1; other ×1; docs ×9 | yes | KEEP |
+| `scripts/build-version-catalog-gate.py` | Build version catalog gate. | — | ci.yml; hk.pkl; scripts ×1; other ×1; docs ×9 | yes | DELETE (2026-12-17 — every version it compared was in the catalogue by definition; the catalogue is read by the build through `libs.*`) |
 | `scripts/changed-modules.py` | changed-modules.py — which checks a change makes worth running. | --base, --explain, --detekt-tasks | ci.yml; mod.just; scripts ×6; skills ×2; other ×4; docs ×23; imported by 4 | yes | KEEP |
 | `scripts/ci-verdict.py` | ci-verdict.py — the CI verdict of a commit, a branch or a pull request. | --workflow, --repo, --runs, --json | scripts ×2; docs ×8; imported by 1 | yes | KEEP |
 | `scripts/compare-test-selection.py` | compare-test-selection.py — what the change to the selector changed. | --base, --paths | docs ×2 | yes | KEEP |

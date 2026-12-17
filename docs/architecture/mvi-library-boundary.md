@@ -359,9 +359,10 @@ and the compose stability configuration never listed it.
 | `kotlin-junit5` + `junit-jupiter` | **test only** | Repository test stack, matching `:core-domain`. |
 
 The catalog has **no** `androidx-lifecycle-viewmodel` alias today — only the `-compose` and
-`-navigation3` variants — so #3270 adds it as one line in `gradle/libs.versions.toml`, consistent
-with `scripts/build-version-catalog-gate.py`. The artifact resolves for both targets from the
-version already pinned (`2.11.0`).
+`-navigation3` variants — so #3270 adds it as one line in `gradle/libs.versions.toml`, the
+catalogue the build reads through `libs.*` (ADR
+`docs/decisions/2026-12-17-one-version-one-place.md`). The artifact resolves for both targets
+from the version already pinned (`2.11.0`).
 
 ### How the dependency boundary is enforced
 
