@@ -3,6 +3,7 @@
 package com.singularity.todo.feature.ai.acp
 
 import com.agentclientprotocol.model.ContentBlock
+import com.agentclientprotocol.model.MessageId
 import com.agentclientprotocol.model.PermissionOption
 import com.agentclientprotocol.model.PermissionOptionId
 import com.agentclientprotocol.model.PermissionOptionKind
@@ -10,6 +11,7 @@ import com.agentclientprotocol.model.PlanEntry
 import com.agentclientprotocol.model.PlanEntryPriority
 import com.agentclientprotocol.model.PlanEntryStatus
 import com.agentclientprotocol.model.RequestPermissionOutcome
+import com.agentclientprotocol.model.SessionId
 import com.agentclientprotocol.model.SessionUpdate
 import com.agentclientprotocol.model.ToolCallId
 import com.agentclientprotocol.model.ToolKind
@@ -123,6 +125,15 @@ class AcpSdkBoundaryTest {
                 "the user's own message" to SessionUpdate.UserMessageChunk(content = ContentBlock.Text("hello")),
                 "the agent's thoughts" to SessionUpdate.AgentThoughtChunk(content = ContentBlock.Text("thinking")),
                 "available commands" to SessionUpdate.AvailableCommandsUpdate(emptyList()),
+                "a message between two sessions" to
+                    SessionUpdate.SessionMessage(messageId = MessageId("msg-1")),
+                "a chunk of a message between two sessions" to
+                    SessionUpdate.SessionMessageChunk(
+                        messageId = MessageId("msg-1"),
+                        content = ContentBlock.Text("hello"),
+                    ),
+                "the state of a subagent session" to
+                    SessionUpdate.SubagentUpdate(sessionId = SessionId("sub-1")),
                 "an unknown update" to
                     SessionUpdate.UnknownSessionUpdate(
                         sessionUpdateType = "something_new",
