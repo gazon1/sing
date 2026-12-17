@@ -312,11 +312,18 @@ internal class PullPhase(
             }
         }
 
-        // Persist the server LSN so the next pull resumes from this point.
+        // Persist the server LSN so the next pull resumes from this point. On a
+        // stalled pull this is the position *before* the event that could not be
+        // handled: the events before it are done and need not be read again, and
+        // the event itself is delivered again.
         stateRepository.setLastLsn(scope, maxLsn)
-        stateRepository.recordSuccessfulSync(scope, clock.now().toEpochMilliseconds())
 
         if (stalled != null) {
+            // A stalled pull is not a successful one, and the timestamp would say it
+            // was: the device stopped before the event, and the account is not up to
+            // date. The cursor still moves to the position before the event — that
+            // is what makes the redelivery happen — but the success mark does not.
+
             val error =
                 AppError.Persistence(
                     "Sync stopped: $stalled. The events after it will keep arriving, " +
@@ -327,6 +334,8 @@ internal class PullPhase(
             phases.setStatus(SyncEngineStatus.Failure(error))
             return PageResult.Stalled(error, received, applied, dropped)
         }
+
+        stateRepository.recordSuccessfulSync(scope, clock.now().toEpochMilliseconds())
 
         val summary = PullSummary(received, applied, dropped)
         phases.recordPullResult(Result.success(summary))
@@ -446,12 +455,11 @@ internal class PullPhase(
      * caller so the cursor can stay before the event and the event can be
      * delivered again once the database can hold it.
      *
-     * The trim that follows the write is part of the write, not a tidy-up after
-     * it: a trim that failed means the shelf is not in a state this caller can
-     * vouch for, so the event is not reported as shelved either. The row the trim
-     * is told to protect is the row just written — the trim is what keeps the cap,
-     * and without the protection it could drop the very row the cursor is about to
-     * move past.
+     * The write and the trim that follows it are one operation on the shelf's side
+     * (see `SyncDeadLetterDao.shelveInboundAndTrim`): a trim that failed means the
+     * shelf is not in a state this caller can vouch for, and a write whose row is
+     * not on the shelf when it ends means the event is not on record at all. Either
+     * way the event is not reported as shelved, and the cursor stays before it.
      *
      * Cancellation is not a failure to report: [runCatchingCancellable] re-throws
      * it, so a cancelled pull stops where the caller asked it to stop.
@@ -486,34 +494,24 @@ internal class PullPhase(
                 attempts = 1,
                 lastError = reason,
             )
-        val written =
+        // One operation: the row is written, the shelf is checked, and the shelf is
+        // trimmed around it, in one transaction on the shelf's own side. Written as
+        // separate statements, the account could be erased in between and the pull
+        // would report a shelved event that is no longer on record.
+        val shelved =
             runCatchingCancellable {
-                val inserted = dao.insertInbound(row)
-                if (inserted < 0) {
-                    // The row is already there: this is another delivery of the same
-                    // event. The row keeps its first sighting's timestamps, and the
-                    // delivery count goes up by one.
-                    dao.bumpInboundDelivery(row.patchId, scope.ownerId)
-                }
-            }
-        written.exceptionOrNull()?.let { return ShelfOutcome.Failed(it) }
-
-        // The trim is part of the write, not a tidy-up after it: it is what keeps the
-        // shelf at its cap, and a trim that failed leaves the shelf in a state this
-        // caller cannot vouch for. The row just written is named as the one the trim
-        // must not drop — without that, a row written at the cap can be deleted by
-        // the trim that followed it, and the caller would report a shelved event
-        // that is no longer on record.
-        val trimmed =
-            runCatchingCancellable {
-                dao.trimInboundForOwner(
-                    ownerId = scope.ownerId,
+                dao.shelveInboundAndTrim(
+                    row = row,
                     keep = MAX_SHELVED_INBOUND_ROWS,
-                    protectedPatchId = row.patchId,
                 )
-            }
-        trimmed.exceptionOrNull()?.let { return ShelfOutcome.Failed(it) }
-
+            }.getOrElse { return ShelfOutcome.Failed(it) }
+        if (!shelved) {
+            // The write did not leave the row on the shelf: the event is not on
+            // record, and the cursor must not move past it.
+            return ShelfOutcome.Failed(
+                IllegalStateException("the event is not on the shelf after it was written"),
+            )
+        }
         return ShelfOutcome.Shelved
     }
 

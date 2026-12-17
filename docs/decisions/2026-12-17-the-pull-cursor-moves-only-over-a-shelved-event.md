@@ -70,6 +70,34 @@ and the rest are the newest of what is left, with the key as the tie-break so
 the choice is deterministic. A trim that failed is a failure of the write:
 the event is not reported as shelved, and the cursor stays before it.
 
+The write and the trim are one operation on the shelf's side. Written as
+separate statements, the shelf could change in between: an erase of the
+account - a switch of user - can take the row between the write and the
+trim, and a trim of a row that is no longer there is not an error: it
+deletes nothing and reports success. The pull would then report the event
+as shelved and move the cursor past it, while the row is gone. The same
+hole was open on the redelivery path, where the delivery count was bumped
+and a bump that reached no row said nothing about the row.
+
+So the shelf writes the row, counts one more delivery when the row was
+already there, checks that the row is really on the shelf and belongs to
+this account, and trims around it - one transaction, and it says whether
+the event is on record. An event that is not on record is not reported as
+shelved, and the pull stalls at it the same way it stalls at a write that
+failed.
+
+The limit is the caller's to get right, and the shelf says so rather than
+assuming it: a limit below one would make the sub-query empty, and the
+delete would then take every inbound row of the account - the protected one
+included. So a limit below one is refused outright, and a refused limit
+deletes nothing.
+
+A pull that stopped is not a successful one. The cursor still moves to the
+position before the event - that is what makes the redelivery happen - but
+the account's last successful sync is not stamped: the device stopped
+before the event, and a timestamp that says otherwise is a claim the
+settings screen repeats.
+
 ## Rationale
 
 The alternatives were worse. Letting the exception out of the page handling
@@ -98,15 +126,23 @@ the database recovers.
 - The shelf's trim names the row it must not drop. Every implementation of the
   statement - the SQL and the two fakes - keeps the protected row, so a fake
   cannot disagree with the database about which rows survive.
+- The write, the check and the trim are one transaction on the shelf's side,
+  so an account erased in the middle of them cannot take the row without the
+  pull hearing about it.
+- A trim's limit below one is refused, and a refused limit deletes nothing.
+- A pull that stalled does not stamp a successful sync; its cursor still
+  moves to the position before the event that stopped it.
 
 ## Links
 
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/PullPhase.kt` -
   the outcome the shelf write reports and the cursor it decides.
 - `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncEnginePullDeadLetterTest.kt` -
-  the stall, the redelivery and the recovery.
+  the stall, the redelivery, the recovery, and the row that is gone when the
+  shelf is done with it.
 - `core-database/src/commonMain/kotlin/com/singularity/todo/core/sync/SyncDeadLetter.kt` -
-  the trim, and the row it protects.
+  the write, the check and the trim as one operation, and the row it
+  protects.
 - `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncDeadLetterDaoStatementsTest.kt` -
   the trim against the real database: tied timestamps, another account, an
   outbound patch.

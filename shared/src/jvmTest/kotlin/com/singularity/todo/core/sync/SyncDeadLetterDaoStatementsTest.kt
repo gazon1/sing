@@ -9,6 +9,7 @@ import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -292,6 +293,116 @@ class SyncDeadLetterDaoStatementsTest {
             )
             assertTrue("patch-1" in keys, "an outbound patch is never trimmed away")
             assertTrue("patch-2" in keys, "nor is the other one")
+        }
+
+    /**
+     * A cap of one keeps one row, and a cap below one is refused.
+     *
+     * The cap is a policy about how many rows the account keeps, and zero is not a
+     * policy: the statement behind it would take every inbound row of the account,
+     * the protected one included. So the operation refuses the argument outright
+     * rather than assuming the caller got it right — and a refusal that deleted
+     * rows would be worse than the bug it prevents.
+     */
+    @Test
+    fun `a cap of one keeps one row and a cap below one is refused`() =
+        runTest {
+            dao.insertInbound(inboundRow("event-1", OWNER, failedAt = 100L))
+            dao.insertInbound(inboundRow("event-2", OWNER, failedAt = 200L))
+            val protected = inboundKey(OWNER, "event-1")
+
+            val dropped =
+                dao.trimInboundForOwner(
+                    ownerId = OWNER,
+                    keep = 1,
+                    protectedPatchId = protected,
+                )
+
+            assertEquals(1, dropped, "the row over the cap was dropped")
+            assertEquals(
+                listOf(protected),
+                dao.getAll().map { it.patchId },
+                "and the protected row is the one that stays",
+            )
+
+            assertFailsWith<IllegalArgumentException> {
+                dao.trimInboundForOwner(
+                    ownerId = OWNER,
+                    keep = 0,
+                    protectedPatchId = protected,
+                )
+            }
+            assertFailsWith<IllegalArgumentException> {
+                dao.trimInboundForOwner(
+                    ownerId = OWNER,
+                    keep = -1,
+                    protectedPatchId = protected,
+                )
+            }
+            assertEquals(
+                listOf(protected),
+                dao.getAll().map { it.patchId },
+                "a refused trim deletes nothing",
+            )
+        }
+
+    /**
+     * The write of an unreadable event and the trim that follows it are one operation.
+     *
+     * The pull writes the row of an event it could not read and then trims the shelf
+     * it wrote to. Written as two statements, the shelf could change in between — an
+     * erase of the account can take the row — and the trim of a row that is no longer
+     * there is not an error: it deletes nothing and reports success. The pull would
+     * then report the event as shelved and move the cursor past it, while the row is
+     * gone.
+     *
+     * So the operation says whether the event is on record, and it says so by looking
+     * at the shelf when it is done.
+     */
+    @Test
+    fun `the write of an unreadable event leaves it on the shelf`() =
+        runTest {
+            val row = inboundRow("event-1", OWNER, failedAt = 100L)
+
+            assertTrue(
+                dao.shelveInboundAndTrim(row = row, keep = 10),
+                "the event is on the shelf when the operation ends",
+            )
+            val shelved =
+                assertNotNull(
+                    dao.getAll().firstOrNull { it.patchId == row.patchId },
+                    "and the row is there",
+                )
+            assertEquals(1, shelved.attempts, "the first sighting is one delivery")
+
+            // The same event, delivered again with different bytes.
+            assertTrue(
+                dao.shelveInboundAndTrim(
+                    row = row.copy(payload = """{"broken":"again"}""", failedAt = 999L),
+                    keep = 10,
+                ),
+                "the redelivery is on the shelf too",
+            )
+            val rows = dao.getAll().filter { it.patchId == row.patchId }
+            assertEquals(1, rows.size, "one logical event is one row")
+            assertEquals(2, rows.single().attempts, "and the delivery count went up by one")
+            assertEquals(row.payload, rows.single().payload, "the first sighting's payload stands")
+            assertEquals(row.failedAt, rows.single().failedAt, "and so do its timestamps")
+        }
+
+    /**
+     * The write refuses a cap below one, and a refusal leaves the shelf alone.
+     */
+    @Test
+    fun `the write refuses a cap below one`() =
+        runTest {
+            assertFailsWith<IllegalArgumentException> {
+                dao.shelveInboundAndTrim(
+                    row = inboundRow("event-1", OWNER, failedAt = 100L),
+                    keep = 0,
+                )
+            }
+            assertTrue(dao.getAll().isEmpty(), "a refused write leaves nothing on the shelf")
         }
 
     // ─── the outbound-only delete ────────────────────────────────────────────

@@ -2337,7 +2337,7 @@ private class FakeSyncDeadLetterDao(private val store: MutableStateFlow<Map<Stri
      * rows tie, and a tie among them is not ordered by SQLite — so the protected
      * row sorts first and `patch_id` breaks the rest of the ties.
      */
-    override suspend fun trimInboundForOwner(
+    override suspend fun trimInboundForOwnerRows(
         ownerId: String,
         keep: Int,
         protectedPatchId: String,
@@ -2363,6 +2363,12 @@ private class FakeSyncDeadLetterDao(private val store: MutableStateFlow<Map<Stri
         store.update { current -> current.filterKeys { it !in doomedIds } }
         return doomed.size
     }
+
+    /** `SELECT COUNT(*) ... WHERE patch_id = :id AND owner_id = :ownerId`. */
+    override suspend fun countShelvedRow(
+        id: String,
+        ownerId: String,
+    ): Int = store.value.values.count { it.patchId == id && it.ownerId == ownerId }
 
     /** The outbound-only delete refuses an inbound key. */
     override suspend fun deleteOutbound(id: String): Int {

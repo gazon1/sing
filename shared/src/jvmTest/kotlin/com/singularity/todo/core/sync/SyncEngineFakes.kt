@@ -398,8 +398,20 @@ class FakeSyncDeadLetterDao : SyncDeadLetterDao {
     override suspend fun insertInbound(entity: SyncDeadLetterEntity): Long {
         if (store.value.any { it.patchId == entity.patchId }) return -1L
         store.value = store.value + entity
+        onInboundWritten?.invoke(entity)
         return 1L
     }
+
+    /**
+     * What happens to a row right after it is written.
+     *
+     * The account erase can land between the write and the shelf's own check — the
+     * erase takes the account's rows, and a row taken in that window is a row the pull
+     * would report as shelved while it is gone. So a test needs a way to take the row
+     * away at that exact moment. `null` — the default — means the shelf keeps what it
+     * wrote.
+     */
+    var onInboundWritten: (suspend (SyncDeadLetterEntity) -> Unit)? = null
 
     /**
      * `UPDATE ... SET attempts = attempts + 1 WHERE patch_id = :id AND owner_id =
@@ -433,7 +445,7 @@ class FakeSyncDeadLetterDao : SyncDeadLetterDao {
      * rows tie, and a tie among them is not ordered by SQLite — so the protected
      * row sorts first and `patch_id` breaks the rest of the ties.
      */
-    override suspend fun trimInboundForOwner(
+    override suspend fun trimInboundForOwnerRows(
         ownerId: String,
         keep: Int,
         protectedPatchId: String,
@@ -458,6 +470,12 @@ class FakeSyncDeadLetterDao : SyncDeadLetterDao {
         store.value = store.value.filterNot { it in doomed }
         return doomed.size
     }
+
+    /** `SELECT COUNT(*) ... WHERE patch_id = :id AND owner_id = :ownerId`. */
+    override suspend fun countShelvedRow(
+        id: String,
+        ownerId: String,
+    ): Int = store.value.count { it.patchId == id && it.ownerId == ownerId }
 
     /** The outbound-only delete refuses an inbound key. */
     override suspend fun deleteOutbound(id: String): Int {

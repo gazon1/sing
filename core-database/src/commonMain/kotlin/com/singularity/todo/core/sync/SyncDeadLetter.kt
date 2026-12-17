@@ -7,6 +7,7 @@ import androidx.room3.Insert
 import androidx.room3.OnConflictStrategy
 import androidx.room3.PrimaryKey
 import androidx.room3.Query
+import androidx.room3.Transaction
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -276,10 +277,31 @@ interface SyncDeadLetterDao {
      * left, with `patch_id` as the tie-break so the choice is deterministic and
      * two devices trimming the same shelf keep the same rows.
      *
-     * [keep] must be at least one: a limit of zero would drop the protected row
-     * along with everything else.
+     * [keep] must be at least one, and the operation says so rather than
+     * assuming it: a limit of zero would make the sub-query empty, and the delete
+     * would then take every inbound row of the account - the protected one included.
      *
      * @return how many rows were dropped.
+     */
+    @Transaction
+    suspend fun trimInboundForOwner(
+        ownerId: String,
+        keep: Int,
+        protectedPatchId: String,
+    ): Int {
+        require(keep >= 1) {
+            "the inbound shelf keeps at least one row, so keep must be at least one, not $keep"
+        }
+        return trimInboundForOwnerRows(ownerId, keep, protectedPatchId)
+    }
+
+    /**
+     * The statement behind [trimInboundForOwner].
+     *
+     * The check that `keep` is at least one lives in the operation above, not here:
+     * a limit of zero would make the sub-query empty and the delete would then take
+     * every inbound row of the account - the protected one included. The statement
+     * itself is the database's business; the contract of the limit is the caller's.
      */
     @Query(
         "DELETE FROM sync_dead_letter " +
@@ -290,11 +312,80 @@ interface SyncDeadLetterDao {
             "ORDER BY CASE WHEN patch_id = :protectedPatchId THEN 0 ELSE 1 END, " +
             "failed_at DESC, patch_id DESC LIMIT :keep)",
     )
-    suspend fun trimInboundForOwner(
+    suspend fun trimInboundForOwnerRows(
         ownerId: String,
         keep: Int,
         protectedPatchId: String,
     ): Int
+
+    /**
+     * Counts the rows filed under [id] that belong to [ownerId].
+     *
+     * The check that a shelved event is really on the shelf, and really is this
+     * account's row: an id alone would find another account's row too.
+     */
+    @Query("SELECT COUNT(*) FROM sync_dead_letter WHERE patch_id = :id AND owner_id = :ownerId")
+    suspend fun countShelvedRow(
+        id: String,
+        ownerId: String,
+    ): Int
+
+    /**
+     * Shelves an inbound event and trims the shelf around it, in one transaction.
+     *
+     * ## Why this is one operation and not three
+     *
+     * The pull writes the row of an event it could not read, and then trims the
+     * shelf it just wrote to. Written as separate statements, the shelf could
+     * change in between: an erase of the account (a switch of user) can delete
+     * the row between the write and the trim, and the trim of a row that is no
+     * longer there is not an error - it deletes nothing and reports success. The
+     * pull would then report the event as shelved and move the cursor past it,
+     * while the row is gone. The same hole is open on the redelivery path: the
+     * insert is ignored because the row is already there, the delivery count is
+     * bumped, and a bump that reaches nothing says nothing about the row.
+     *
+     * So the whole sequence is one transaction, and the last thing it does is
+     * look at the shelf: if the row is not there, the event is not on record, and
+     * the caller is told so instead of being told that the event was shelved.
+     *
+     * The steps:
+     *
+     * 1. write the row, ignoring the write when the row is already there;
+     * 2. on a redelivery, count one more delivery - and check that the count
+     *    reached a row, because a bump that reaches nothing means the row is
+     *    not this account's;
+     * 3. check that the row is on the shelf;
+     * 4. trim the rows over the cap, keeping this one.
+     *
+     * @param row the row to shelve - its key says which event it is;
+     * @param keep how many inbound rows the account may keep, this one included;
+     * @return whether the event is on the shelf when the transaction ends.
+     */
+    @Transaction
+    suspend fun shelveInboundAndTrim(
+        row: SyncDeadLetterEntity,
+        keep: Int,
+    ): Boolean {
+        require(keep >= 1) {
+            "the inbound shelf keeps at least one row, so keep must be at least one, not $keep"
+        }
+        val inserted = insertInbound(row)
+        if (inserted < 0) {
+            // The row is already there: this is another delivery of the same event.
+            // The row keeps its first sighting's timestamps, and the delivery count
+            // goes up by one. A bump that reaches no row means the row is not this
+            // account's - the event is not on this shelf, and the caller must hear
+            // about that rather than hear that the event was shelved.
+            if (bumpInboundDelivery(row.patchId, row.ownerId) == 0) return false
+        }
+        // The write succeeded, but the shelf is shared with everything else that
+        // touches it. The row has to be there when this transaction ends, or the
+        // event is not on record and the cursor must not move past it.
+        if (countShelvedRow(row.patchId, row.ownerId) == 0) return false
+        trimInboundForOwnerRows(row.ownerId, keep, row.patchId)
+        return true
+    }
 
     /**
      * Removes a dead-lettered patch so it can be put back on the outbox.

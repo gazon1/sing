@@ -15,6 +15,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -97,6 +98,10 @@ class SyncEnginePullDeadLetterTest {
             assertTrue(row.payload.contains("not a document"), "the payload as it arrived is the evidence")
             assertNotNull(row.lastError, "and the reason it could not be read is kept with it")
             assertEquals(1, row.attempts, "the first sighting is one delivery")
+            assertNotNull(
+                state.get(syncScope).lastSuccessfulSyncAt,
+                "a pull that got through the event stamps a successful sync",
+            )
         }
 
     /**
@@ -296,6 +301,10 @@ class SyncEnginePullDeadLetterTest {
                 "the cursor must not move past an event that was neither applied nor recorded",
             )
             assertTrue(backing.rows.isEmpty(), "and nothing claims the payload was saved")
+            assertNull(
+                state.get(syncScope).lastSuccessfulSyncAt,
+                "and a pull that stopped is not a successful one",
+            )
             val error = assertIs<AppError.Persistence>(pull.exceptionOrNull())
             assertEquals("sync.pull_stalled", error.code)
             assertTrue(
@@ -472,6 +481,64 @@ class SyncEnginePullDeadLetterTest {
                 state.lastLsn(syncScope),
                 "the cursor must not move past an event the shelf could not take",
             )
+            assertNull(
+                state.get(syncScope).lastSuccessfulSyncAt,
+                "a pull that stopped is not a successful one, and must not say it is",
+            )
+            val error = assertIs<AppError.Persistence>(pull.exceptionOrNull())
+            assertEquals("sync.pull_stalled", error.code)
+        }
+
+    /**
+     * A row that is gone when the shelf has finished is not a shelved event.
+     *
+     * The shelf is shared with the rest of the app, and the account erase is one of
+     * the things that touch it: it can take the row between the write and the shelf's
+     * own check. The pull would then report the event as shelved and move the cursor
+     * past it — while the row is gone, and the event is lost with nothing to say so.
+     *
+     * So the shelf checks that the row is really there when it is done, and says so
+     * when it is not: the event is not on record, the pull stops before it, and the
+     * event is delivered again on the next pull.
+     */
+    @Test
+    fun `a row that is gone when the shelf is done is not a shelved event`() =
+        runTest {
+            val api = FakeSyncApiClient(pullEvents = listOf(corruptEvent(10, "broken")))
+            val auth = FakeSyncAuthRepository(signedIn())
+            val state = FakeSyncStateRepository()
+            val syncScope = pullTestScopeFor(auth)
+            val shelf =
+                FakeSyncDeadLetterDao().apply {
+                    // The account is erased right after the write: the row is not there
+                    // when the shelf looks for it.
+                    onInboundWritten = { row -> delete(row.patchId) }
+                }
+            val engine =
+                pullTestEngine(
+                    clock = clock,
+                    log = log,
+                    api = api,
+                    scope = this,
+                    stateRepository = state,
+                    auth = auth,
+                    deadLetterDao = shelf,
+                )
+            engine.registerApplyingHandler(DocType.Task, PullEventHandler(writer = fakeSyncDocumentWriter())) { }
+
+            val outcome = engine.syncOnce()
+            val pull = (outcome as SyncOutcome.Completed).pull
+
+            assertEquals(
+                0L,
+                state.lastLsn(syncScope),
+                "the cursor must not move past an event that is not on the shelf",
+            )
+            assertNull(
+                state.get(syncScope).lastSuccessfulSyncAt,
+                "and a pull that stopped is not a successful one",
+            )
+            assertTrue(shelf.rows.isEmpty(), "and the shelf really holds no row for the event")
             val error = assertIs<AppError.Persistence>(pull.exceptionOrNull())
             assertEquals("sync.pull_stalled", error.code)
         }
@@ -559,7 +626,10 @@ class SyncEnginePullDeadLetterTest {
  */
 private class FailingShelf(private val delegate: SyncDeadLetterDao, private val failure: Throwable) :
     SyncDeadLetterDao by delegate {
-    override suspend fun insertInbound(entity: SyncDeadLetterEntity): Long = throw failure
+    override suspend fun shelveInboundAndTrim(
+        row: SyncDeadLetterEntity,
+        keep: Int,
+    ): Boolean = throw failure
 }
 
 /**
@@ -569,11 +639,22 @@ private class FailingShelf(private val delegate: SyncDeadLetterDao, private val 
  * row is written, and the shelf that holds it cannot be put back in order afterwards.
  */
 private class FailingTrimShelf(private val delegate: SyncDeadLetterDao) : SyncDeadLetterDao by delegate {
-    override suspend fun trimInboundForOwner(
-        ownerId: String,
+    /**
+     * The write happens, and then the trim fails — and the whole operation is one
+     * transaction, so the row is not there when it ends.
+     *
+     * The row is written and taken away again here rather than left behind, because
+     * that is what the transaction does: the shelf is not in a state this caller can
+     * vouch for, so nothing of the write survives.
+     */
+    override suspend fun shelveInboundAndTrim(
+        row: SyncDeadLetterEntity,
         keep: Int,
-        protectedPatchId: String,
-    ): Int = throw IllegalStateException("the shelf cannot be trimmed")
+    ): Boolean {
+        delegate.insertInbound(row)
+        delegate.delete(row.patchId)
+        throw IllegalStateException("the shelf cannot be trimmed")
+    }
 }
 
 /**
@@ -591,8 +672,11 @@ private class RecoverableShelf(private val delegate: SyncDeadLetterDao) : SyncDe
         broken = false
     }
 
-    override suspend fun insertInbound(entity: SyncDeadLetterEntity): Long {
+    override suspend fun shelveInboundAndTrim(
+        row: SyncDeadLetterEntity,
+        keep: Int,
+    ): Boolean {
         if (broken) throw IllegalStateException("the disk is full")
-        return delegate.insertInbound(entity)
+        return delegate.shelveInboundAndTrim(row, keep)
     }
 }

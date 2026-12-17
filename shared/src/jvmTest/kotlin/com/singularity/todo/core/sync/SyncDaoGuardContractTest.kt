@@ -17,6 +17,7 @@ import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -305,6 +306,102 @@ abstract class SyncDaoGuardContractTest {
                 2,
                 keys.count { it.startsWith(SyncDeadLetterEntity.INBOUND_PREFIX) },
                 "and the cap still holds",
+            )
+        }
+
+    /**
+     * The shelf's trim refuses a limit below one.
+     *
+     * The cap is a policy about how many rows the account keeps, and a cap of zero
+     * is not a policy — it is the statement that would take every inbound row of the
+     * account, the protected one included. The operation says so rather than assuming
+     * it: an invalid argument is an error, and an error that deletes nothing is the
+     * only kind that is safe.
+     */
+    @Test
+    fun `the shelf's trim refuses a limit below one`() =
+        runTest {
+            deadLetterDao.insertInbound(inboundShelfRow(OWNER_A, "event-a"))
+            deadLetterDao.insertInbound(inboundShelfRow(OWNER_A, "event-b"))
+            val protected = inboundKey(OWNER_A, "event-a")
+
+            assertFailsWith<IllegalArgumentException> {
+                deadLetterDao.trimInboundForOwner(
+                    ownerId = OWNER_A,
+                    keep = 0,
+                    protectedPatchId = protected,
+                )
+            }
+            assertFailsWith<IllegalArgumentException> {
+                deadLetterDao.trimInboundForOwner(
+                    ownerId = OWNER_A,
+                    keep = -1,
+                    protectedPatchId = protected,
+                )
+            }
+
+            assertEquals(
+                2,
+                deadLetterDao.getAll().size,
+                "a refused trim deletes nothing",
+            )
+        }
+
+    /**
+     * The shelf's write of an unreadable event leaves it on the shelf.
+     *
+     * The write and the trim that follows it are one operation, and the operation
+     * says whether the event is on record: the pull may only move its cursor past an
+     * event the shelf can vouch for. A redelivery of the same event is the same row
+     * with one more delivery counted — not a second row, and not a row that replaces
+     * the first sighting's payload and timestamps.
+     */
+    @Test
+    fun `the shelf's write of an unreadable event leaves it on the shelf`() =
+        runTest {
+            val row = inboundShelfRow(OWNER_A, "event-a")
+
+            assertTrue(
+                deadLetterDao.shelveInboundAndTrim(row = row, keep = 10),
+                "the event is on the shelf when the operation ends",
+            )
+            val shelved =
+                assertNotNull(
+                    deadLetterDao.getAll().firstOrNull { it.patchId == row.patchId },
+                    "and the row is there",
+                )
+            assertEquals(1, shelved.attempts, "the first sighting is one delivery")
+
+            // The same event, delivered again with different bytes.
+            assertTrue(
+                deadLetterDao.shelveInboundAndTrim(
+                    row = row.copy(payload = """{"broken":"again"}""", failedAt = 99L),
+                    keep = 10,
+                ),
+                "the redelivery is on the shelf too",
+            )
+            val rows = deadLetterDao.getAll().filter { it.patchId == row.patchId }
+            assertEquals(1, rows.size, "one logical event is one row")
+            assertEquals(2, rows.single().attempts, "and the delivery count went up by one")
+            assertEquals(row.payload, rows.single().payload, "the first sighting's payload stands")
+            assertEquals(row.failedAt, rows.single().failedAt, "and so do its timestamps")
+        }
+
+    /**
+     * The shelf's write refuses a limit below one, like the trim does.
+     */
+    @Test
+    fun `the shelf's write refuses a limit below one`() =
+        runTest {
+            assertFailsWith<IllegalArgumentException> {
+                deadLetterDao.shelveInboundAndTrim(
+                    row = inboundShelfRow(OWNER_A, "event-a"),
+                    keep = 0,
+                )
+            }
+            assertTrue(
+                deadLetterDao.getAll().isEmpty(),
+                "a refused write leaves nothing on the shelf",
             )
         }
 
