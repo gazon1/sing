@@ -5,6 +5,8 @@ package com.singularity.todo.feature.settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.test.helpers.assertTagSelected
 import com.singularity.todo.test.helpers.assertTextDisplayed
 import com.singularity.todo.test.helpers.clickSettingsTab
 import com.singularity.todo.test.helpers.runIsolatedComposeTest
@@ -76,7 +78,11 @@ class SettingsPreviewWithoutKoinTest {
             // a screen. A substitution that stopped being applied would resolve
             // a ViewModel here, and there is no graph to resolve it from.
             clickSettingsTab(SettingsTab.Backup.name)
-            assertTextDisplayed("Appearance")
+            // The switch is proved by the rail's own selection, not by a word on
+            // the screen: the rail scrolls to the picked section, so a heading
+            // from the group at the top of the rail is off the screen by then —
+            // and whether it is there at all depends on how tall the window is.
+            assertTagSelected(TestTags.settingsTab(SettingsTab.Backup.name))
 
             // And back to the first section: the screen is still a settings
             // screen after the switches.
