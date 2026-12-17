@@ -25,6 +25,7 @@ import com.singularity.todo.test.fakes.FakeSettingsRepository
 import com.singularity.todo.test.fakes.FakeTaskMutationsUseCase
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.TEST_TZ
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -32,6 +33,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -238,6 +240,7 @@ class AgendaTaskDeletionTest {
     fun `a failed task write is reported as the write's failure`() =
         runTest {
             taskRepo.seed(task("t1"))
+            reminderRepo.seed(reminder("r1", "t1"))
             taskRepo.softDeleteOverride = Result.failure(IllegalStateException("conflict"))
             val deletion = AgendaTaskDeletion(deps())
 
@@ -245,6 +248,102 @@ class AgendaTaskDeletionTest {
 
             val failed = assertIs<AgendaDeleteOutcome.Failed>(outcome, "the delete failed: $outcome")
             assertEquals("agenda.soft_delete_failed", failed.label, "the failure is grouped by its cause")
+            assertEquals("conflict", failed.error.message, "the failure is the write's own failure")
+            assertTrue(
+                reminderRepo.reminders.value.isEmpty(),
+                "the cleanup went through before the write that failed",
+            )
+            assertTrue(
+                taskRepo.exists(TaskId("t1")),
+                "the task stays: the reminders are gone, the task is not",
+            )
+        }
+
+    /**
+     * A bulk write that failed is reported as the write's own failure.
+     *
+     * The cleanup goes first — the rows are gone — and the write that follows fails:
+     * the tasks stay where the user can see them, without the reminders they had.
+     */
+    @Test
+    fun `a failed bulk write is reported as the write's failure`() =
+        runTest {
+            taskRepo.seed(task("t1"), task("t2"))
+            reminderRepo.seed(reminder("r1", "t1"), reminder("r2", "t2"))
+            taskRepo.softDeleteOverride = Result.failure(IllegalStateException("conflict"))
+            val deletion = AgendaTaskDeletion(deps())
+
+            val outcome = deletion.bulkDelete(listOf(TaskId("t1"), TaskId("t2")))
+
+            val failed = assertIs<AgendaDeleteOutcome.Failed>(outcome, "the delete failed: $outcome")
+            assertEquals("agenda.bulk_delete_failed", failed.label, "the failure is grouped by its cause")
+            assertEquals("conflict", failed.error.message, "the failure is the write's own failure")
+            assertTrue(reminderRepo.reminders.value.isEmpty(), "the cleanup went through before the write that failed")
+            assertTrue(taskRepo.exists(TaskId("t1")), "the tasks stay: the reminders are gone, the tasks are not")
+        }
+
+    /**
+     * A cleanup that failed keeps every task of the batch: the write is not attempted
+     * at all, not even for the tasks whose reminders were cleaned.
+     */
+    @Test
+    fun `a failed cleanup does not write any task of the batch`() =
+        runTest {
+            taskRepo.seed(task("t1"), task("t2"))
+            reminderRepo.seed(reminder("r1", "t1"), reminder("r2", "t2"))
+            reminderRepo.deleteByTaskOverride = Result.failure(IllegalStateException("disk full"))
+            val written = mutableListOf<TaskId>()
+            taskRepo.onSoftDelete { written += it }
+            val deletion = AgendaTaskDeletion(deps())
+
+            val outcome = deletion.bulkDelete(listOf(TaskId("t1"), TaskId("t2")))
+
+            val failed = assertIs<AgendaDeleteOutcome.Failed>(outcome, "the delete failed: $outcome")
+            assertEquals("agenda.reminder_cleanup_failed", failed.label, "the failure is grouped by its cause")
+            assertTrue(written.isEmpty(), "no task row is written when the cleanup failed: $written")
+            assertTrue(taskRepo.exists(TaskId("t1")), "the first task survives")
+            assertTrue(taskRepo.exists(TaskId("t2")), "the second task survives")
+        }
+
+    /**
+     * A cancellation is not a failed delete: it propagates.
+     *
+     * The caller is gone, so there is nobody to tell that the delete failed — and a
+     * cancellation that was turned into an ordinary failure would be reported to the
+     * user as if the delete had been tried and refused.
+     */
+    @Test
+    fun `a cancellation propagates instead of becoming a failed delete`() =
+        runTest {
+            taskRepo.seed(task("t1"))
+            reminderRepo.seed(reminder("r1", "t1"))
+            val deletion =
+                AgendaTaskDeletion(
+                    deps(
+                        scheduler =
+                            object : ReminderScheduler {
+                                override val isSupported: Boolean = true
+
+                                override suspend fun schedule(reminder: Reminder) = Unit
+
+                                override suspend fun cancel(
+                                    id: ReminderId,
+                                    userId: UserId,
+                                ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
+
+                                override suspend fun cancelByTask(
+                                    taskId: TaskId,
+                                    userId: UserId,
+                                ): ReminderCancelOutcome = throw CancellationException("the caller is gone")
+                            },
+                    ),
+                )
+
+            assertFailsWith<CancellationException> {
+                deletion.delete(TaskId("t1"))
+            }
+
+            assertTrue(taskRepo.exists(TaskId("t1")), "the task is untouched")
         }
 
     /**
