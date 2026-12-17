@@ -3,13 +3,13 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.util.Properties
 
 plugins {
-    alias(libs.plugins.androidApplication)
+    id("com.android.application")
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.detekt)
     // NOTE: `alias(libs.plugins.tracer)` used to be here. The vendor plugin and SDK
     // are in :pro (FSL-1.1-ALv2) — see pro/build.gradle.kts. Applying it here would
     // put proprietary code in an Apache-2.0 module. ADR 2026-10-05-provenance-audit §3.
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     `maven-publish`
 }
 

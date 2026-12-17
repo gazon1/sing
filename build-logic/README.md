@@ -147,14 +147,14 @@ Replace plugins block:
 ```kotlin
 // BEFORE
 plugins {
-    alias(libs.plugins.androidApplication) apply false
+    id("com.android.application") apply false
     // ... 8 more
 }
 
 // AFTER
 plugins {
     id("common-deps-convention") apply false
-    alias(libs.plugins.androidApplication) apply false
+    id("com.android.application") apply false
     // ... remaining non-convention plugins
 }
 ```
@@ -169,11 +169,11 @@ Remove `allprojects { configurations.all { resolutionStrategy { ... } } }` block
 // BEFORE
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
-    alias(libs.plugins.androidMultiplatformLibrary)
+    id("com.android.kotlin.multiplatform.library")
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.kotlinxSerialization)
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     alias(libs.plugins.detekt)
 }
 
@@ -181,7 +181,7 @@ plugins {
 plugins {
     id("kotlin-multiplatform-library-convention")
     alias(libs.plugins.composeMultiplatform) // the convention applies the compose COMPILER, not this
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     alias(libs.plugins.detekt) // custom rules need the local plugin
 }
 ```
@@ -191,10 +191,10 @@ plugins {
 ```kotlin
 // BEFORE
 plugins {
-    alias(libs.plugins.androidApplication)
+    id("com.android.application")
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.detekt)
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     `maven-publish`
 }
 
@@ -202,7 +202,7 @@ plugins {
 plugins {
     id("android-application-convention")
     alias(libs.plugins.composeCompiler) // the convention does not apply it
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     `maven-publish`
 }
 ```
@@ -216,7 +216,7 @@ plugins {
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.detekt)
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     `maven-publish`
 }
 
@@ -225,7 +225,7 @@ plugins {
     id("jvm-application-convention")
     alias(libs.plugins.composeMultiplatform) // the convention does not apply it
     alias(libs.plugins.composeCompiler)
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     `maven-publish`
 }
 ```
@@ -238,7 +238,7 @@ plugins {
     alias(libs.plugins.kotlinJvm)
     alias(libs.plugins.kotlinxSerialization)
     alias(libs.plugins.detekt)
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     application
 }
 
@@ -246,7 +246,7 @@ plugins {
 plugins {
     id("jvm-application-convention")
     alias(libs.plugins.kotlinxSerialization)
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
 }
 application
 ```

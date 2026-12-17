@@ -1,5 +1,5 @@
 # detekt configuration for Singularity Todo KMP project
-# Version: detekt 2.0.0-alpha.6
+# Version: detekt 2.0.0-alpha.8
 # Scope: shared (commonMain + androidMain + jvmMain + tests) + desktopApp
 #
 # Design: ktlint CLI owns formatting and layout; detekt owns semantics —
@@ -19,14 +19,6 @@ config:
   warningsAsErrors: true
   checkExhaustiveness: false
   excludes: []
-
-processors:
-  active: true
-  exclude:
-    - 'KtFileCountProcessor'
-    - 'ClassCountProcessor'
-    - 'FunctionCountProcessor'
-    - 'PropertyCountProcessor'
 
 console-reports:
   active: true
@@ -144,6 +136,10 @@ empty-blocks:
 # ---------------------------------------------------------------------------
 exceptions:
   active: true
+  ErrorUsageWithThrowable:
+    active: false          # switched on by alpha.8; the repository catches Throwable deliberately in a few places
+  ObjectExtendsThrowable:
+    active: false          # switched on by alpha.8
   # A caught exception that is neither logged nor rethrown is the silent-failure
   # shape: the code recovers, continues, and leaves no trace of the error. The
   # repo has already been bitten by one of these — DraftMviViewModel.save()
@@ -269,22 +265,14 @@ performance:
   active: true
   SpreadOperator:
     active: true
-  ArrayPrimitive:
-    active: true
-  ForEachOnRange:
-    active: true
-    excludes:
-      - '**/test/**'
-      - '**/commonTest/**'
-      - '**/jvmTest/**'
-      - '**/androidHostTest/**'
-      - '**/androidTest/**'
 
 # ---------------------------------------------------------------------------
 # potential-bugs
 # ---------------------------------------------------------------------------
 potential-bugs:
   active: true
+  MissingSuperCall:
+    active: false          # switched on by alpha.8; the repository has no such call to make
   UnsafeCallOnNullableType:
     active: true
     excludes:
@@ -307,6 +295,35 @@ potential-bugs:
 # ---------------------------------------------------------------------------
 # style
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# standard-library
+# ---------------------------------------------------------------------------
+# detekt 2.0.0-alpha.8 moved the "the standard library already has this"
+# rules into a ruleset of their own. The rules this repository had DECIDED on
+# are re-declared here, under their new home; the two that alpha.8 switched on
+# (they were off in alpha.6) are switched back off — an upgrade of the linter
+# does not change the lint verdict of the repository.
+standard-library:
+  active: true
+  ArrayPrimitive:
+    active: true
+  ForEachOnRange:
+    active: true
+    excludes:
+      - '**/test/**'
+      - '**/commonTest/**'
+      - '**/jvmTest/**'
+      - '**/androidHostTest/**'
+      - '**/androidTest/**'
+  UseAnyOrNoneInsteadOfFind:
+    active: true
+  UseIsNullOrEmpty:
+    active: true
+  CharArrayToStringCall:
+    active: false         # was off in alpha.6; alpha.8 switched it on by default
+  UseEmptyCounterpart:
+    active: false         # was off in alpha.6; alpha.8 switched it on by default
+
 style:
   active: true
   MaxLineLength:
@@ -316,6 +333,12 @@ style:
     excludeImports: []     # kept: the rule is off, but the day it returns, no import is exempt
   UnusedImport:
     active: false          # ktlint owns unused imports: standard:no-unused-imports (enabled in .editorconfig)
+  ExplicitCollectionElementAccessMethod:
+    active: false          # switched on by alpha.8; `list[0]` over `list.first()` is a call-site rewrite
+  RedundantConstructorKeyword:
+    active: false          # switched on by alpha.8; ktlint owns the redundant `constructor` keyword
+  UnnecessaryBracesAroundTrailingLambda:
+    active: false          # switched on by alpha.8; layout, and ktlint owns layout
   TrailingWhitespace:
     active: false          # ktlint owns trailing whitespace: standard:no-trailing-spaces
   ReturnCount:
@@ -324,6 +347,14 @@ style:
   EqualsOnSignatureLine:
     active: true
   DestructuringDeclarationWithTooManyEntries:
+    active: false
+  StringShouldBeRawString:
+    # detekt 2.0.0-alpha.8 flipped this rule on by default. It is a pure
+    # formatting preference: 281 sites of the repository write strings with
+    # escapes, and turning them into raw strings is a diff of its own,
+    # not a toolchain upgrade. Off until somebody asks for it —
+    # then it is a deliberate change over the whole repository, not a
+    # default that arrived with a dependency bump.
     active: false
   MagicNumber:
     active: false          # too noisy with Compose color/size/alpha defaults; revisit per-module
@@ -338,10 +369,6 @@ style:
       - { value: 'STOPSHIP:', reason: 'Forbidden STOPSHIP todo marker in comment, please address the problem before shipping the code.' }
       - { value: 'TODO:', reason: 'Forbidden TODO todo marker in comment, please do the changes.' }
     allowedPatterns: ''
-  UseAnyOrNoneInsteadOfFind:
-    active: true
-  UseIsNullOrEmpty:
-    active: true
   # ── Declared 2026-10-04 (see above and check-rule-intent.py) ───────────────
   UnusedParameter:
     active: true            # 30 findings — per-site triage, not a blanket decision

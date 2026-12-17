@@ -1202,6 +1202,14 @@ def main(argv: list[str]) -> int:
                             'and the list the local verdict judges: it is read from the '
                             'build, so it cannot be a list somebody wrote out by hand.'
                         ))
+    parser.add_argument('--compile-tasks', action='store_true',
+                        help=(
+                            'Print the compile tasks of every module the build declares, '
+                            'one per line, and nothing else. This is the list the CI lane '
+                            'that judges a version bump compiles: it is read from the '
+                            'module graph, so a module that joins the build is compiled '
+                            'without anybody writing its task down.'
+                        ))
     args = parser.parse_args(argv)
 
     errors = consistency_errors()
@@ -1222,6 +1230,20 @@ def main(argv: list[str]) -> int:
         # of a diff, and a CI runner with no usable base still has modules.
         for module in TASKS.detekt_modules():
             print(f':{module}:detekt')
+        return 0
+
+    if args.compile_tasks:
+        # The compile tasks of EVERY module the build declares, and nothing
+        # else on stdout: the caller puts them into a Gradle invocation, and a
+        # message mixed into that list would be a task the build does not
+        # have. It is asked for before the base is checked: the list is a
+        # property of the build, not of a diff.
+        #
+        # A module with an empty entry is a module this build does not
+        # compile (`:pro` is behind a flag), and it contributes no task.
+        for module in sorted(COMPILE_TASKS):
+            for task in COMPILE_TASKS[module]:
+                print(task)
         return 0
 
     if not base_usable(args.base):
