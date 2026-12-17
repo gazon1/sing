@@ -46,6 +46,10 @@ import kotlinx.serialization.json.buildJsonObject
  * with a reader that does not allow structured map keys, so a key that is not a
  * primitive or an enum is refused when the schema is built, not when the tool is
  * called.
+ *
+ * Every bound the schema names is the one the serializer itself enforces, so a schema
+ * and the decoder that reads the arguments cannot disagree about what a call may
+ * carry.
  */
 object JsonSchema {
     /** The schema of [serializer]'s type, as the JSON text a model request carries. */
