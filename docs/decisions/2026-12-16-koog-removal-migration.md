@@ -127,4 +127,4 @@ Koog's `Tool` in the same position, not beside it.
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/llm/OpenAiCompletionPort.kt`
 - `shared/src/jvmMain/kotlin/com/singularity/todo/mcp/ToolRegistrar.kt`
 - `shared/src/jvmTest/kotlin/com/singularity/todo/arch/KoogRemovalGateTest.kt`
-- `docs/migration/koog-inventory.md`
+- `docs/plans/2026-12-16-koog-removal-inventory-3564-3569.md`
