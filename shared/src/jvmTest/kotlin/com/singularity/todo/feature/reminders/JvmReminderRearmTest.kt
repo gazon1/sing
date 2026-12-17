@@ -1,7 +1,10 @@
 package com.singularity.todo.feature.reminders
 
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.process.Subprocess
 import com.singularity.todo.feature.tasks.domain.model.TaskId
+import com.singularity.todo.test.fakes.FakeClock
+import com.singularity.todo.test.fakes.FakeNotifier
 import com.singularity.todo.test.fakes.FakeReminderRepository
 import com.singularity.todo.test.fakes.TestUsers
 import kotlinx.coroutines.CancellationException
@@ -10,6 +13,7 @@ import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -470,6 +474,121 @@ class JvmReminderRearmTest {
             assertEquals(0, report.armed)
             assertEquals(1, report.skippedMissing)
             assertTrue(report.failed.isEmpty(), "a deleted reminder is not a failed arm")
+        }
+
+    /**
+     * A host where one reminder's delivery is running and nothing else is there.
+     *
+     * The timer of the running reminder is inactive — it has fired — and its service is
+     * active: the delivery is in flight. Every other unit is gone, which is the ordinary
+     * state of a reminder whose timer died with the user manager.
+     */
+    private class DeliveryAwareHost(private val deliveringReminderId: String) {
+        val calls = mutableListOf<List<String>>()
+
+        fun exitFor(argv: List<String>): Int =
+            when {
+                argv.getOrNull(2) == "is-active" -> {
+                    val unit = argv.getOrNull(3).orEmpty()
+                    if (unit.endsWith("-$deliveringReminderId.timer")) {
+                        INACTIVE
+                    } else if (unit.endsWith("-$deliveringReminderId.service")) {
+                        ACTIVE
+                    } else {
+                        NO_SUCH_UNIT
+                    }
+                }
+
+                argv.getOrNull(2) == "stop" -> {
+                    0
+                }
+
+                argv.getOrNull(0) == "systemd-run" -> {
+                    0
+                }
+
+                else -> {
+                    0
+                }
+            }
+
+        /** Whether the unit of the given reminder was stopped. */
+        fun stoppedUnitOf(reminderId: String): Boolean =
+            calls.any {
+                it.getOrNull(2) == "stop" &&
+                    (
+                        it.getOrNull(3)?.endsWith("-$reminderId.timer") == true ||
+                            it.getOrNull(3)?.endsWith("-$reminderId.service") == true
+                    )
+            }
+
+        companion object {
+            /** `systemctl is-active` exit code: the unit is loaded but not running. */
+            const val INACTIVE = 3
+
+            /** `systemctl is-active` exit code: the manager answered and the unit is running. */
+            const val ACTIVE = 0
+
+            /** `systemctl is-active` exit code: there is no such unit. */
+            const val NO_SUCH_UNIT = 4
+        }
+    }
+
+    /**
+     * The re-arm and the running delivery, end to end.
+     *
+     * The re-arm pass runs on every launch, over reminders that are usually already armed.
+     * A reminder whose delivery is *in flight* — the timer has fired, the service is still
+     * delivering — must not be touched: the re-arm used to read the inactive timer as "no
+     * unit here", stopped the unit, and killed the delivery that was about to show the
+     * notification. The reminder stayed in the database and nothing arrived.
+     *
+     * So the pass leaves that reminder alone, reports it as failed — the state it found is
+     * not a success and not a success-looking skip — and carries on with the rest of the
+     * batch.
+     */
+    @Test
+    fun `a reminder whose delivery is running is reported and the batch continues`() =
+        runTest {
+            val rows = listOf(reminder(index = 0), reminder(index = 1), reminder(index = 2))
+            val repository = seeded(rows)
+            val host = DeliveryAwareHost(deliveringReminderId = "r1")
+            val scheduler =
+                JvmReminderScheduler(
+                    clock = FakeClock(),
+                    reminderRepo = repository,
+                    notifier = FakeNotifier(supported = true),
+                    sessionBusAddress = "unix:path=/run/user/1000/bus",
+                    launcherPath = "/opt/singularity-todo/bin/singularity-todo",
+                    runCommand = { argv ->
+                        host.calls += argv
+                        host.exitFor(argv)
+                    },
+                    runCommandCapturing = { argv ->
+                        host.calls += argv
+                        Subprocess.CapturedCommand(0, "")
+                    },
+                    userSystemdAvailable = { true },
+                )
+            val seen = mutableListOf<String>()
+
+            val report =
+                JvmReminderRearm.run(
+                    scheduler = scheduler,
+                    reminders = rows,
+                    nowEpochMs = now,
+                    coordinator = ReminderMutationCoordinator(),
+                    repository = repository,
+                    onFailure = { r, _ -> seen += r.id.value },
+                )
+
+            assertEquals(listOf("r1"), seen, "the running delivery must be reported, not swallowed")
+            assertEquals(listOf(ReminderId("r1")), report.failed)
+            assertEquals(2, report.armed, "the rest of the batch must still be armed")
+            assertFalse(
+                host.stoppedUnitOf("r1"),
+                "a running delivery must not be stopped: ${host.calls}",
+            )
         }
 
     private fun seeded(rows: List<Reminder>): FakeReminderRepository =

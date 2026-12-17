@@ -41,7 +41,9 @@ interface ReminderArming : ReminderScheduler {
      * - an alarm for another moment (or another reminder) is replaced;
      * - no alarm at all is created;
      * - an alarm whose state could **not** be established is neither kept nor replaced —
-     *   the platform does not know, and unknown is not absent.
+     *   the platform does not know, and unknown is not absent;
+     * - an alarm whose **delivery is already in flight** is left alone — the delivery of a
+     *   reminder that is running right now must not be killed to make room for a re-arm.
      *
      * Throws when the reminder could not be armed. A caller that returns normally
      * believes the reminder has an alarm; a failed attempt is not an armed reminder.

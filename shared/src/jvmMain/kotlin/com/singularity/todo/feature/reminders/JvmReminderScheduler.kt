@@ -181,6 +181,11 @@ class JvmReminderScheduler(
      * but active, inactive or no-such-unit, the state of the unit is unknown — and this
      * throws without stopping or creating anything. An unknown state must not turn into a
      * destructive guess.
+     *
+     * And an inactive timer is not an absent **delivery**: the service of the same unit
+     * may be running the delivery right now (see [classifyReplaceableUnit]). A re-arm that
+     * stopped it would kill a notification on its way out, so a running service is left
+     * alone and the arm fails with a report of the state it found.
      */
     override suspend fun ensureArmed(reminder: Reminder): ReminderArming.Outcome {
         if (!armable) throw RemindersUnsupportedException("arm a reminder")
@@ -207,6 +212,22 @@ class JvmReminderScheduler(
                     "The state of unit '$unit' could not be established (${existing.reason}). " +
                         "The reminder was NOT re-armed: an unknown state is not an absent " +
                         "unit, and no unit was stopped or created.",
+                )
+            }
+
+            is ExistingUnit.DeliveryRunning -> {
+                // The timer is gone but the service is still running: a delivery of this
+                // reminder is in flight — it may be waiting for the cross-process lock,
+                // or it may be showing the notification right now. Stopping it would kill
+                // a delivery in progress, and the reminder would be left in the database
+                // with no alarm and no notification. The re-arm gives up on this reminder
+                // and leaves the running delivery alone; it does not wait for the service
+                // to finish, because the delivery may be waiting for the very lock this
+                // call holds.
+                error(
+                    "The delivery of unit '$unit' is still running (${existing.reason}). " +
+                        "The reminder was NOT re-armed: a running delivery must not be " +
+                        "stopped, and no unit was stopped or created.",
                 )
             }
 
@@ -253,9 +274,9 @@ class JvmReminderScheduler(
     /**
      * What the alarm store says about the unit of one reminder.
      *
-     * The four cases are the four things that can be true, and they are not the same
+     * The five cases are the five things that can be true, and they are not the same
      * thing: only [ArmedForThisMoment] may be left alone, only [NotArmed] and [Stale] may
-     * be replaced, and [Unknown] may be neither.
+     * be replaced, and [Unknown] and [DeliveryRunning] may be neither.
      */
     private sealed interface ExistingUnit {
         /** The unit is armed for exactly this reminder and this moment. */
@@ -267,6 +288,18 @@ class JvmReminderScheduler(
         /** A unit exists, but it is armed for another moment or for another reminder. */
         data class Stale(val reason: String) : ExistingUnit
 
+        /**
+         * The timer is not armed, but the service of the same unit is running: a delivery
+         * of this reminder is in flight.
+         *
+         * This is the case a timer-only probe cannot see. A `systemd --user` timer that
+         * has fired goes inactive while its service keeps running — the service is the
+         * delivery, and the delivery outlives the timer by as long as it takes to show a
+         * notification and take the cross-process lock. Reading that as "nothing is
+         * armed" made the re-arm stop the unit, and the stop killed the delivery.
+         */
+        data class DeliveryRunning(val reason: String) : ExistingUnit
+
         /** The platform did not answer, so nothing may be assumed about the unit. */
         data class Unknown(val reason: String) : ExistingUnit
     }
@@ -277,6 +310,25 @@ class JvmReminderScheduler(
      * The probe answers first whether a timer is armed at all; only then is the unit's
      * command line read, to learn *which* moment it is armed for. Reading the command
      * line of a unit that is not armed would answer for a unit that is gone.
+     *
+     * ## Why the service is asked about before anything is stopped
+     *
+     * An inactive timer does not mean that nothing is running. `systemd` activates a
+     * transient timer, the timer triggers its service, the timer goes inactive — and the
+     * service, which *is* the delivery (`fire-reminder`), keeps running while it shows
+     * the notification. Reading "the timer is inactive" as "there is no unit here" made
+     * the re-arm stop the unit, and the stop killed a delivery that was in flight: the
+     * reminder stayed in the database and no notification arrived.
+     *
+     * So every state in which the unit would be replaced is asked about its service
+     * first:
+     *
+     * - the service is running: the unit is left alone and the arm fails
+     *   ([DeliveryRunning]) — a running delivery is never stopped by a re-arm;
+     * - the service is confirmed not running (inactive or no such unit): the unit may be
+     *   replaced ([NotArmed] / [Stale]);
+     * - the service's state could not be established: nothing is stopped and nothing is
+     *   created ([Unknown]) — an unreadable state is not an absent unit.
      */
     private suspend fun inspectArmedUnit(
         unit: String,
@@ -302,20 +354,66 @@ class JvmReminderScheduler(
                 } else if (shown.stdout.contains(armMarker(reminder))) {
                     ExistingUnit.ArmedForThisMoment
                 } else {
-                    ExistingUnit.Stale("'$unit' is armed for another moment or another reminder")
+                    classifyReplaceableUnit(
+                        unit,
+                        staleReason = "'$unit' is armed for another moment or another reminder",
+                    )
                 }
             }
 
-            // The manager answered: the unit is not running, or it is not there. Both are
-            // confirmed facts about a unit that cannot deliver anything.
+            // The manager answered: the timer is not running, or it is not there. Both are
+            // confirmed facts about the *timer* — but the service of the same unit may
+            // still be running, so the service is asked about before the unit is called
+            // absent.
             IS_ACTIVE_INACTIVE_EXIT, IS_ACTIVE_NO_SUCH_UNIT_EXIT -> {
-                ExistingUnit.NotArmed
+                classifyReplaceableUnit(unit, staleReason = null)
             }
 
             // The manager did not answer (exit 1), or the probe itself failed (-1). The
             // state of the unit is unknown, and unknown is not absent.
             else -> {
                 ExistingUnit.Unknown("systemctl is-active exited $timerExit for '$unit.timer'")
+            }
+        }
+    }
+
+    /**
+     * Classifies a unit whose timer is not armed for this reminder, by asking about its
+     * service first.
+     *
+     * The timer and the service are two halves of one delivery: the timer fires, the
+     * service delivers. Only the service tells us whether a delivery of this reminder is
+     * in flight, and an in-flight delivery is never stopped by a re-arm.
+     *
+     * [staleReason] is non-null when a unit exists but is armed for the wrong moment (or
+     * for another reminder) — such a unit is replaced; null when there is no timer at all,
+     * which is the plain [ExistingUnit.NotArmed].
+     */
+    private suspend fun classifyReplaceableUnit(
+        unit: String,
+        staleReason: String?,
+    ): ExistingUnit {
+        val serviceExit = runCommand(listOf(SYSTEMCTL, "--user", "is-active", "$unit.service"))
+        return when {
+            // The delivery of this reminder is running. It may be showing the
+            // notification, or it may be waiting for the cross-process lock this call
+            // holds — either way it must not be stopped, and it must not be waited for
+            // while the lock is held.
+            serviceExit == 0 -> {
+                ExistingUnit.DeliveryRunning(
+                    "systemctl is-active reported '$unit.service' as running",
+                )
+            }
+
+            // The manager answered: the service is not running, or it is not there.
+            confirmedStopped(serviceExit) -> {
+                if (staleReason != null) ExistingUnit.Stale(staleReason) else ExistingUnit.NotArmed
+            }
+
+            // The manager did not answer, or the query itself failed: the state of the
+            // service is unknown, and unknown is not absent.
+            else -> {
+                ExistingUnit.Unknown("systemctl is-active exited $serviceExit for '$unit.service'")
             }
         }
     }

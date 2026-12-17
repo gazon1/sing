@@ -49,11 +49,22 @@ class JvmReminderSchedulerEnsureArmedTest {
     /**
      * A host that answers with whatever the scenario needs.
      *
-     * Every command is scripted: the probe that says whether a timer is armed, the
-     * `show` that reads the unit's command line, the stops, and the creation.
+     * Every command is scripted: the probe that says whether a timer is armed, the probe
+     * that says whether the **service** of the same unit is running, the `show` that reads
+     * the unit's command line, the stops, and the creation.
+     *
+     * The timer and the service are answered separately, because they are two halves of
+     * one delivery and they are in different states at the very moment that matters: the
+     * timer has gone inactive and the service is still delivering.
      */
     private class ScriptedHost(
         private val timerIsActiveExit: Int = 0,
+        /**
+         * The state of the service of the same unit.
+         *
+         * The default is "loaded but not running": a service that is not delivering.
+         */
+        private val serviceIsActiveExit: Int = IS_ACTIVE_INACTIVE,
         private val shownExecStart: String? = null,
         private val showExit: Int = 0,
         private val stopExit: Int = 0,
@@ -63,11 +74,29 @@ class JvmReminderSchedulerEnsureArmedTest {
 
         fun exitFor(argv: List<String>): Int =
             when {
-                argv.getOrNull(2) == "is-active" -> timerIsActiveExit
-                argv.getOrNull(2) == "stop" -> stopExit
-                argv.getOrNull(2) == "show" -> showExit
-                argv.getOrNull(0) == "systemd-run" -> runExit
-                else -> 0
+                argv.getOrNull(2) == "is-active" -> {
+                    if (argv.getOrNull(3)?.endsWith(".service") == true) {
+                        serviceIsActiveExit
+                    } else {
+                        timerIsActiveExit
+                    }
+                }
+
+                argv.getOrNull(2) == "stop" -> {
+                    stopExit
+                }
+
+                argv.getOrNull(2) == "show" -> {
+                    showExit
+                }
+
+                argv.getOrNull(0) == "systemd-run" -> {
+                    runExit
+                }
+
+                else -> {
+                    0
+                }
             }
 
         fun capturedFor(argv: List<String>): Subprocess.CapturedCommand =
@@ -82,6 +111,17 @@ class JvmReminderSchedulerEnsureArmedTest {
 
         /** Whether any unit was stopped. */
         val stopped: Boolean get() = calls.any { it.getOrNull(2) == "stop" }
+
+        companion object {
+            /** `systemctl is-active` exit code: the unit is loaded but not running. */
+            const val IS_ACTIVE_INACTIVE = 3
+
+            /** `systemctl is-active` exit code: there is no such unit. */
+            const val IS_ACTIVE_NO_SUCH_UNIT = 4
+
+            /** `systemctl is-active` exit code: the manager did not answer. */
+            const val IS_ACTIVE_UNREACHABLE = 1
+        }
     }
 
     private fun scheduler(host: ScriptedHost) =
@@ -281,6 +321,155 @@ class JvmReminderSchedulerEnsureArmedTest {
         runTest {
             val r = reminder()
             val host = ScriptedHost(shownExecStart = execStartFor(r))
+
+            scheduler(host).schedule(r)
+
+            assertTrue(host.stopped, "the old unit must be stopped: ${host.calls}")
+            assertTrue(host.armed, "the new unit must be created: ${host.calls}")
+        }
+
+    /**
+     * A delivery that is running is never stopped by a re-arm.
+     *
+     * ## The defect this pins
+     *
+     * A `systemd --user` transient timer that has fired goes **inactive** while its service
+     * — the delivery — keeps running: the delivery shows the notification and takes the
+     * cross-process lock, and the timer is already gone while it does that.
+     *
+     * The re-arm read the timer alone. "The timer is inactive" became "there is no unit
+     * here", the unit was stopped, and the stop killed the running delivery: the reminder
+     * stayed in the database and no notification arrived. The cross-process lock did not
+     * save it either — the delivery may not have taken the lock yet when the re-arm took
+     * it first.
+     *
+     * So the service is asked about before anything is stopped, and a running service is
+     * left alone: nothing is stopped, nothing is created, and the re-arm reports the state
+     * it found instead of claiming a success.
+     */
+    @Test
+    fun `a delivery that is still running is not stopped`() =
+        runTest {
+            val r = reminder()
+            // The timer has gone inactive; the service of the same unit is delivering.
+            val host =
+                ScriptedHost(
+                    timerIsActiveExit = ScriptedHost.IS_ACTIVE_INACTIVE,
+                    serviceIsActiveExit = 0,
+                )
+
+            val failure = assertFailsWith<IllegalStateException> { scheduler(host).ensureArmed(r) }
+
+            assertTrue(
+                "still running" in failure.message.orEmpty(),
+                "the failure must report the state it found: ${failure.message}",
+            )
+            assertFalse(
+                host.stopped,
+                "a running delivery must not be stopped: ${host.calls}",
+            )
+            assertFalse(
+                host.armed,
+                "nothing may be created while a delivery is running: ${host.calls}",
+            )
+        }
+
+    /**
+     * A timer that is gone and a delivery that is gone leave nothing to protect.
+     *
+     * This is the ordinary case of the re-arm: the user manager restarted and took the
+     * transient unit with it, so neither the timer nor the service is there any more and
+     * the reminder has to be armed again.
+     */
+    @Test
+    fun `a reminder whose timer and delivery are both gone is armed`() =
+        runTest {
+            val r = reminder()
+            val host =
+                ScriptedHost(
+                    timerIsActiveExit = ScriptedHost.IS_ACTIVE_NO_SUCH_UNIT,
+                    serviceIsActiveExit = ScriptedHost.IS_ACTIVE_NO_SUCH_UNIT,
+                )
+
+            val outcome = scheduler(host).ensureArmed(r)
+
+            assertEquals(ReminderArming.Outcome.Armed, outcome)
+            assertTrue(host.armed, "the timer must be created: ${host.calls}")
+            val run = host.calls.first { it.getOrNull(0) == "systemd-run" }
+            assertTrue(
+                run.contains("--on-calendar=@${r.fireAt / 1000}"),
+                "the timer must be armed for the moment of the row: $run",
+            )
+        }
+
+    /**
+     * An unreadable service state is not an absent service.
+     *
+     * The manager did not answer, so nothing is known about the delivery. Reading that as
+     * "the service is not running" would let the re-arm stop the unit — the very thing
+     * that kills a delivery — so nothing is stopped and nothing is created.
+     */
+    @Test
+    fun `an unreadable service state stops nothing`() =
+        runTest {
+            val r = reminder()
+            val host =
+                ScriptedHost(
+                    timerIsActiveExit = ScriptedHost.IS_ACTIVE_INACTIVE,
+                    serviceIsActiveExit = ScriptedHost.IS_ACTIVE_UNREACHABLE,
+                )
+
+            val failure = assertFailsWith<IllegalStateException> { scheduler(host).ensureArmed(r) }
+
+            assertTrue(
+                "unknown state is not an absent unit" in failure.message.orEmpty(),
+                "the failure must say why nothing was touched: ${failure.message}",
+            )
+            assertFalse(host.stopped, "an unknown state must not stop anything: ${host.calls}")
+            assertFalse(host.armed, "an unknown state must not create anything: ${host.calls}")
+        }
+
+    /**
+     * A stale timer is not replaced while its service is delivering.
+     *
+     * The timer is armed for another moment, so it looks replaceable — but the service of
+     * the same unit is running, and that is a delivery in flight. The re-arm stops nothing
+     * and creates nothing.
+     */
+    @Test
+    fun `a stale timer is not replaced while its service is delivering`() =
+        runTest {
+            val r = reminder()
+            val host =
+                ScriptedHost(
+                    timerIsActiveExit = 0,
+                    serviceIsActiveExit = 0,
+                    shownExecStart = execStartFor(r, armedFireAt = r.fireAt - 60_000L),
+                )
+
+            assertFailsWith<IllegalStateException> { scheduler(host).ensureArmed(r) }
+
+            assertFalse(host.stopped, "a running delivery must not be stopped: ${host.calls}")
+            assertFalse(host.armed, "nothing may be created while a delivery is running: ${host.calls}")
+        }
+
+    /**
+     * The ordinary arming still replaces a unit whose service is running.
+     *
+     * The conservative policy belongs to the **re-arm** only. An edit is an explicit
+     * "this reminder is now at this moment": the old unit has to give way to the new one,
+     * and the new check must not stand in the way of that replacement.
+     */
+    @Test
+    fun `the ordinary arming still replaces a unit whose service is running`() =
+        runTest {
+            val r = reminder()
+            val host =
+                ScriptedHost(
+                    timerIsActiveExit = 0,
+                    serviceIsActiveExit = 0,
+                    shownExecStart = execStartFor(r),
+                )
 
             scheduler(host).schedule(r)
 
