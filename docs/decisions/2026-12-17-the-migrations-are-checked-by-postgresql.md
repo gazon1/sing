@@ -231,6 +231,18 @@ JUnit's `@TempDir` does not fit the work directories: these tests are
 injects a `@TempDir` field after `@BeforeAll` has run. The tests that own their
 whole lifecycle DO use `@TempDir`.
 
+**The fixture stops its container whatever the directories did.** The fixture owns
+two things: the temporary directories it made, and the container it started. The
+container is the one that matters — a container that outlives the fixture keeps
+its port, its memory and its image layer, and the next run of the suite has to
+live with it. So it is stopped even when the removal of a directory failed: a
+removal of a temporary directory that fails is a problem with a temporary
+directory, and it is not a reason to leave a database running.
+
+Every directory is attempted, the first failure is the one that is reported and
+the others are attached to it, and a failure of the cleanup never replaces the
+failure of the test it follows.
+
 ## Rationale
 
 **A model of PostgreSQL is a second PostgreSQL, and it is always behind.** The

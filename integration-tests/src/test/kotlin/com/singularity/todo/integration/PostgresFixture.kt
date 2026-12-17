@@ -39,10 +39,36 @@ import java.time.Duration
  * have one.
  */
 class PostgresFixture(private val addPublicBucketColumn: Boolean = false) : AutoCloseable {
-    private val container = SupabasePostgres()
+    private var containerOrNull: PostgresContainer? = null
+
+    /**
+     * The container the fixture owns.
+     *
+     * A test that is about the CLEANUP of the fixture replaces it with a
+     * fake. The cleanup of a temporary directory has to be able to fail, and
+     * a test cannot make a removal fail on demand — and it cannot ask a
+     * Docker daemon to fail on demand either.
+     *
+     * The container is made when it is first asked for, so that a test that
+     * never touches the database never talks to Docker.
+     */
+    internal var container: PostgresContainer
+        get() = containerOrNull ?: SupabasePostgres().also { containerOrNull = it }
+        set(value) {
+            containerOrNull = value
+        }
 
     /** Whether the container was started, and therefore has to be stopped. */
-    private var started = false
+    internal var started = false
+
+    /**
+     * How a directory the fixture owns is removed.
+     *
+     * The seam for the same reason as the container: a test has to be able
+     * to make the removal FAIL, to see that the container is stopped anyway
+     * and that the failure is reported rather than swallowed.
+     */
+    internal var removeDirectory: (Path) -> Unit = { deleteRecursively(it) }
 
     /** The roots this fixture created, and therefore has to remove. */
     private val ownedRoots = mutableListOf<Path>()
@@ -114,24 +140,19 @@ class PostgresFixture(private val addPublicBucketColumn: Boolean = false) : Auto
      * succeeded, failed, or the assertion after it failed. A directory that
      * outlives the work it was made for is a directory nobody looks after.
      */
-    fun <T> withWorkDirectory(block: (Path) -> T): T {
-        val root = newWorkDirectory()
-        return try {
+    fun <T> withWorkDirectory(block: (Path) -> T): T =
+        withOwnedDirectory { root ->
             Migrations.writeWorkDirectory(root)
             block(root)
-        } finally {
-            remove(root)
         }
-    }
 
     /**
      * A fresh work directory in which the sync file is the file as it was
      * before the repair — the repository's file with the grant naming the
      * two-argument signature.
      */
-    fun <T> withWorkDirectoryWithPreviousSyncFile(block: (Path) -> T): T {
-        val root = newWorkDirectory()
-        return try {
+    fun <T> withWorkDirectoryWithPreviousSyncFile(block: (Path) -> T): T =
+        withOwnedDirectory { root ->
             val sync = Migrations.fileNamed(Migrations.SYNC_SCHEMA)
             Migrations.writeWorkDirectoryWith(
                 root,
@@ -139,9 +160,34 @@ class PostgresFixture(private val addPublicBucketColumn: Boolean = false) : Auto
                 mapOf(sync to Migrations.previousSyncSchemaContent()),
             )
             block(root)
-        } finally {
-            remove(root)
         }
+
+    /**
+     * A fresh work directory, the work in it, and the removal of it —
+     * whatever the work did.
+     *
+     * The removal happens whether the work succeeded or failed, and a failure
+     * of the removal does not replace the failure of the work: it is attached
+     * to it, so the test's own failure is the one that is reported.
+     */
+    private fun <T> withOwnedDirectory(work: (Path) -> T): T {
+        val root = newWorkDirectory()
+        var cleanupFailure: Throwable? = null
+        val outcome: Result<T> =
+            try {
+                Result.success(work(root))
+            } catch (thrown: Throwable) {
+                Result.failure(thrown)
+            } finally {
+                cleanupFailure = runCatching { remove(root) }.exceptionOrNull()
+            }
+        val failure = outcome.exceptionOrNull()
+        if (failure != null) {
+            cleanupFailure?.let { failure.addSuppressed(it) }
+            throw failure
+        }
+        cleanupFailure?.let { throw it }
+        return outcome.getOrThrow()
     }
 
     /**
@@ -160,14 +206,49 @@ class PostgresFixture(private val addPublicBucketColumn: Boolean = false) : Auto
     }
 
     override fun close() {
+        val failures = mutableListOf<Throwable>()
+
         // The work directories are removed when the work is done; this is the
         // backstop for the ones a run that died left behind.
-        workDirectories.toList().forEach { remove(it) }
-        ownedRoots.toList().forEach { deleteRecursively(it) }
+        //
+        // Every directory is attempted, and a failure to remove one of them
+        // does not stop the removal of the others: the directory that cannot
+        // be removed is one directory, and the rest are still there.
+        workDirectories.toList().forEach { directory ->
+            // The directory is taken off the list BEFORE it is removed. A
+            // directory that is removed twice is a directory that a run that
+            // does not own it can remove.
+            workDirectories.remove(directory)
+            collect(failures) { removeDirectory(directory) }
+        }
+        ownedRoots.toList().forEach { root ->
+            ownedRoots.remove(root)
+            collect(failures) { removeDirectory(root) }
+        }
+
+        // The container is stopped even when the removal of a directory
+        // failed. A container that outlives the fixture outlives the test —
+        // it keeps its port, its memory and its image layer — and a
+        // temporary directory that cannot be removed has no say in that.
         // A container that was never started has nothing to stop.
         if (started) {
-            container.stop()
+            collect(failures) { container.stop() }
         }
+
+        // The first failure is the one that is reported, and the others are
+        // attached to it: nothing is lost, and nothing is masked.
+        failures.firstOrNull()?.let { first ->
+            failures.drop(1).forEach { first.addSuppressed(it) }
+            throw first
+        }
+    }
+
+    /** Runs a step of the cleanup and keeps its failure, if it has one. */
+    private fun collect(
+        failures: MutableList<Throwable>,
+        step: () -> Unit,
+    ) {
+        runCatching(step).exceptionOrNull()?.let { failures.add(it) }
     }
 
     /** The directory the work directories live in. */
@@ -175,8 +256,15 @@ class PostgresFixture(private val addPublicBucketColumn: Boolean = false) : Auto
         Files.createTempDirectory("supabase-migrations").also { ownedRoots.add(it) }
     }
 
-    /** A fresh work directory, owned by this fixture. */
-    private fun newWorkDirectory(): Path {
+    /**
+     * A fresh work directory, owned by this fixture.
+     *
+     * It is visible to the tests of this module because a test about the
+     * cleanup of the fixture needs a directory the fixture still owns — a
+     * directory that is still on the fixture's list when the fixture is
+     * closed.
+     */
+    internal fun newWorkDirectory(): Path {
         val directory = Files.createTempDirectory(root, "migrations-")
         workDirectories.add(directory)
         return directory
@@ -185,7 +273,7 @@ class PostgresFixture(private val addPublicBucketColumn: Boolean = false) : Auto
     /** Removes a work directory and everything in it. */
     private fun remove(directory: Path) {
         workDirectories.remove(directory)
-        deleteRecursively(directory)
+        removeDirectory(directory)
     }
 
     /**
@@ -197,20 +285,32 @@ class PostgresFixture(private val addPublicBucketColumn: Boolean = false) : Auto
      * would take a migration out of the repository because a test made a
      * temporary directory.
      *
-     * The children go before their parents, and a failure to delete is not
-     * raised: the directory is a temporary artefact, and an error about
-     * deleting it would replace the error the test is actually about.
+     * The children go before their parents, and every child is attempted: a
+     * failure to delete one of them does not stop the deletion of the rest.
+     * A failure of the deletion is reported — the directory is a temporary
+     * artefact, but a directory that could not be removed is a directory
+     * that is still there, and the caller has to learn about it.
      */
-    private fun deleteRecursively(directory: Path) {
-        try {
-            val entries = mutableListOf<Path>()
-            Files.walk(directory).use { walk -> walk.forEach { entry -> entries.add(entry) } }
-            entries
-                .sortedByDescending { it.nameCount }
-                .forEach { entry -> runCatching { Files.deleteIfExists(entry) } }
-        } catch (ignored: Exception) {
-            // The directory is gone already, or it cannot be walked. Either
-            // way, the failure that matters is the test's own.
+    internal fun deleteRecursively(directory: Path) {
+        if (!Files.isDirectory(directory)) {
+            // There is nothing to walk: the directory is gone already, or it
+            // was never a directory. There is nothing to remove, and there
+            // is nothing to report.
+            return
+        }
+        val entries = mutableListOf<Path>()
+        Files.walk(directory).use { walk -> walk.forEach { entry -> entries.add(entry) } }
+        val failures = mutableListOf<Throwable>()
+        entries
+            .sortedByDescending { it.nameCount }
+            .forEach { entry ->
+                runCatching { Files.deleteIfExists(entry) }
+                    .exceptionOrNull()
+                    ?.let { failures.add(it) }
+            }
+        failures.firstOrNull()?.let { first ->
+            failures.drop(1).forEach { first.addSuppressed(it) }
+            throw first
         }
     }
 
@@ -230,13 +330,13 @@ class PostgresFixture(private val addPublicBucketColumn: Boolean = false) : Auto
                 }
             } catch (failure: Exception) {
                 lastFailure = failure
-                if (!container.isRunning) {
+                if (!container.isAlive()) {
                     // The container died — the image's own init failed, and
                     // its log says why. Without the log the failure reads as
                     // "connection refused", which names no cause at all.
                     error(
                         "the PostgreSQL container stopped before it answered:\n" +
-                            container.diagnostics +
+                            container.diagnostics() +
                             "\n" +
                             failure.stackTraceToString(),
                     )

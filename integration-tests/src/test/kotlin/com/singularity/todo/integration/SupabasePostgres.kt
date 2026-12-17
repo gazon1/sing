@@ -20,7 +20,9 @@ import java.time.Duration
  * The image is pinned by tag, and the tag is the whole pin: there is no
  * `latest` here, and there is none in the infrastructure either.
  */
-class SupabasePostgres : GenericContainer<SupabasePostgres>(DockerImageName.parse(IMAGE)) {
+class SupabasePostgres :
+    GenericContainer<SupabasePostgres>(DockerImageName.parse(IMAGE)),
+    PostgresContainer {
     init {
         withExposedPorts(PORT)
         withEnv("POSTGRES_USER", CONTAINER_USER)
@@ -35,22 +37,40 @@ class SupabasePostgres : GenericContainer<SupabasePostgres>(DockerImageName.pars
     }
 
     /** The JDBC URL of the running container. */
-    fun jdbcUrl(): String = "jdbc:postgresql://$host:${getMappedPort(PORT)}/$DATABASE?sslmode=disable"
+    override fun jdbcUrl(): String = "jdbc:postgresql://$host:${getMappedPort(PORT)}/$DATABASE?sslmode=disable"
 
     /** Everything the container printed — the diagnosis when it fails. */
-    val diagnostics: String
-        get() =
-            try {
-                logs
-            } catch (failure: Exception) {
-                "the container's log could not be read: $failure"
-            }
+    override fun diagnostics(): String =
+        try {
+            logs
+        } catch (failure: Exception) {
+            "the container's log could not be read: $failure"
+        }
 
     /** The URL the Supabase CLI takes. It speaks PostgreSQL, not JDBC. */
-    fun cliUrl(): String = "postgresql://$USER:$PASSWORD@$host:${getMappedPort(PORT)}/$DATABASE?sslmode=disable"
+    override fun cliUrl(): String =
+        "postgresql://$USER:$PASSWORD@$host:${getMappedPort(PORT)}/$DATABASE?sslmode=disable"
 
     /** The JDBC URL of the running container, as its superuser. */
-    fun jdbcUrlAsSuperuser(): String = jdbcUrl()
+    override fun jdbcUrlAsSuperuser(): String = jdbcUrl()
+
+    override fun start() {
+        super.start()
+    }
+
+    override fun stop() {
+        super.stop()
+    }
+
+    /**
+     * Whether the container is still running.
+     *
+     * The name is not the one Testcontainers uses, because the JVM sees
+     * `isRunning()` as a method and this class has to implement an
+     * interface — a property and a method of the same name would be two
+     * different things to the compiler.
+     */
+    override fun isAlive(): Boolean = isRunning()
 
     companion object {
         /** The image the project's infrastructure pins. */
