@@ -85,19 +85,22 @@ class ProfileDocumentSync(private val profileDao: ProfileDao, private val unitOf
      * rows belong to a namespace that no longer exists. Nor does it enqueue a
      * tombstone — the server already holds one, and announcing it again would be
      * a loop rather than a fact.
+     *
+     * The row and the content are one transaction: without a [UnitOfWork] the
+     * deletion fails before touching either. Removing the row without wiping the
+     * content would strand that content under a namespace nobody can reach, and
+     * the successful result would let pull advance past the tombstone so it is
+     * never delivered again.
      */
     private suspend fun applyDeletion(
         id: ProfileId,
         onProfileGone: suspend (ProfileId, (suspend () -> Unit) -> Unit) -> Unit,
     ) {
-        val unitOfWork = unitOfWorkProvider()
-        if (unitOfWork == null) {
-            // No transaction to run the wipe in: the row goes, and the content stays
-            // until the next wipe. A process without a unit of work cannot do the
-            // whole of it, and doing half of it silently is worse than doing it late.
-            profileDao.deleteById(id.value)
-            return
-        }
+        val unitOfWork =
+            unitOfWorkProvider()
+                ?: error(
+                    "No unit of work is available to apply the deletion of profile ${id.value} safely",
+                )
         unitOfWork.writeWithAfterCommit { registerAfterCommit ->
             // The content goes first, so that the rows do not orphan under the
             // profile's scoped id; the row goes with them.
