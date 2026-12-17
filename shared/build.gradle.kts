@@ -8,8 +8,11 @@ import org.gradle.process.CommandLineArgumentProvider
 import org.gradle.process.ExecOperations
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.File
+import java.io.IOException
 import java.util.Properties
 import javax.inject.Inject
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.time.Duration as JavaDuration
 
 plugins {
@@ -279,7 +282,7 @@ abstract class IsolatedProcessTask : DefaultTask() {
         readerThread.start()
 
         val knownDescendants =
-            java.util.concurrent.ConcurrentHashMap
+            ConcurrentHashMap
                 .newKeySet<ProcessHandle>()
 
         fun captureDescendants() {
@@ -336,7 +339,7 @@ abstract class IsolatedProcessTask : DefaultTask() {
                     Thread.currentThread().interrupt()
                     throw InterruptedException()
                 }
-                process.waitFor(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+                process.waitFor(100, TimeUnit.MILLISECONDS)
             }
             stopWatcher()
             // The main process exiting is NOT enough: a child that inherited its
@@ -375,7 +378,7 @@ abstract class IsolatedProcessTask : DefaultTask() {
             runCatching { readerThread.join(1000) }
             Thread.currentThread().interrupt()
             throw e
-        } catch (e: java.io.IOException) {
+        } catch (e: IOException) {
             stopWatcher()
             terminateProcessTree(process, knownDescendants)
             readerThread.interrupt()
@@ -426,12 +429,12 @@ abstract class IsolatedProcessTask : DefaultTask() {
         all.forEach { candidate -> runCatching { candidate.destroy() } }
 
         // Bounded grace period.
-        runCatching { process.waitFor(5L, java.util.concurrent.TimeUnit.SECONDS) }
+        runCatching { process.waitFor(5L, TimeUnit.SECONDS) }
 
         // Whatever survived is not leaving politely.
         if (process.isAlive) {
             all.forEach { candidate -> runCatching { candidate.destroyForcibly() } }
-            runCatching { process.waitFor(2L, java.util.concurrent.TimeUnit.SECONDS) }
+            runCatching { process.waitFor(2L, TimeUnit.SECONDS) }
         }
 
         // Make sure the descendants are gone too, within a bounded wait.
@@ -440,7 +443,7 @@ abstract class IsolatedProcessTask : DefaultTask() {
                 if (descendant.isAlive) {
                     descendant.destroyForcibly()
                 }
-                runCatching { descendant.onExit().get(2, java.util.concurrent.TimeUnit.SECONDS) }
+                runCatching { descendant.onExit().get(2, TimeUnit.SECONDS) }
             }
         }
     }
