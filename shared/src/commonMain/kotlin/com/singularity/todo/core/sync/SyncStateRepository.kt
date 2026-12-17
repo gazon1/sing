@@ -233,8 +233,9 @@ internal class RoomSyncStateRepository(
      * The scope's row, created when it has none.
      *
      * A scope whose profile is gone gets no row: the row would be an orphan under a
-     * profile nobody holds any more, and the account switch erases every row of an
-     * owner — a pull that is still running must not put one back.
+     * profile nobody holds any more. The profile's row is the truth about the
+     * profile's life — the delete removes it, and nothing else does — so a pull
+     * that is still running when the profile is deleted must not put one back.
      */
     private suspend fun ensureRow(scope: SyncScope): SyncStateEntity? {
         val existing = dao.get(scope.ownerId, scope.profileId)

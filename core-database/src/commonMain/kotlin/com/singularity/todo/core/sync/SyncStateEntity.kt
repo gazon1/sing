@@ -141,8 +141,9 @@ interface SyncStateDao {
      *
      * The liveness check and the insert are one transaction, for the same reason
      * [setLastLsnForLiveProfile] gives: a row created after the profile delete is an
-     * orphan under a profile nobody holds any more, and the account switch erases
-     * every row of an owner.
+     * orphan under a profile nobody holds any more. The profile's row is the truth
+     * about the profile's life — the delete removes it, and nothing else does — so
+     * that row is what the check asks about, inside this transaction.
      *
      * @return the scope's row, or null when the profile is gone.
      */
@@ -175,8 +176,8 @@ interface SyncStateDao {
      *
      * @param adopted the row to create when the scope has no state yet. Null when the
      *   caller has no row to adopt — and then a scope whose row is missing is not
-     *   created: a row that was erased (an account switch takes every row of an
-     *   owner) must not be resurrected by a pull that is still running.
+     *   created: a row that was erased must not be resurrected by a pull that is
+     *   still running, and the profile's row is gone by then.
      * @return whether the cursor was moved.
      */
     @Transaction

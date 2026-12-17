@@ -13,7 +13,7 @@ issue: '#3713'
 The profile delete and the pull are two writers to one database, and nothing
 ordered them. The user deletes a profile on one screen while a sync cycle is
 halfway through a page of events, and the delete takes the profile's rows
-with it: its content, its dead-letter shelf, its sync state.
+with it: its content, its dead-letter shelf and its shadow.
 
 The pull then went on writing:
 
@@ -107,7 +107,9 @@ into a profile that is gone.
   profile that is gone, and each of them refuses inside its own
   transaction.
 - No orphan sync-state is created for a deleted profile: the state row is
-  not written for a scope whose profile has no row.
+  not written for a scope whose profile has no row. A row that was written
+  before the delete stays as bookkeeping - the delete does not take sync
+  state with it today - but the pull does not put one back.
 - The default profile is always alive, so the first pull of a fresh account
   is not refused.
 - The fakes answer the same questions as the database - a fake that

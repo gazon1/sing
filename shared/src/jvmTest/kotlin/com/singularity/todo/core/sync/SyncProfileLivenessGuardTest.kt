@@ -243,6 +243,109 @@ class SyncProfileLivenessGuardTest {
 
     // ─── the helpers ────────────────────────────────────────────────────────
 
+    // ─── the order of the delete and the writes ─────────────────────────────
+
+    /**
+     * The profile's row is deleted, and then the pull's writes are refused.
+     *
+     * This is the order that matters: the delete commits first, and the pull that
+     * is still running writes afterwards. The write must find the profile gone and
+     * refuse — every one of them, the shelf, the shadow, the cursor and the
+     * successful-sync mark — because a row written now would outlive the profile it
+     * describes, and a cursor written now would say the events before it are done
+     * for a history that has just been erased.
+     *
+     * The delete here is the statement the production profile delete issues: the
+     * profile's row is gone, and that is the truth about the profile's life.
+     */
+    @Test
+    fun `the pull's writes are refused after the profile's row is deleted`() =
+        runTest {
+            db.profileDao().upsert(profile("alive"))
+
+            // The pull writes while the profile is still there: all of it lands.
+            assertTrue(db.syncDeadLetterDao().shelveInboundAndTrim(inboundRow(profileId = "alive"), keep = 200))
+            assertTrue(
+                db.syncShadowDao().confirmPulledEntity(
+                    ownerId = OWNER,
+                    profileId = "alive",
+                    entityType = "task",
+                    entityId = "e-1",
+                    json = "{}",
+                ),
+            )
+            assertTrue(
+                db.syncStateDao().setLastLsnForLiveProfile(
+                    ownerId = OWNER,
+                    profileId = "alive",
+                    lsn = 42L,
+                    adopted = stateRow(profileId = "alive"),
+                ),
+            )
+
+            // The delete commits: the profile's row is gone.
+            db.profileDao().deleteById("alive")
+
+            // Every write the pull could still make is refused.
+            assertFalse(
+                db.syncDeadLetterDao().shelveInboundAndTrim(inboundRow(profileId = "alive"), keep = 200),
+                "the shelf takes nothing for a profile whose row is gone",
+            )
+            assertFalse(
+                db.syncShadowDao().confirmPulledEntity(
+                    ownerId = OWNER,
+                    profileId = "alive",
+                    entityType = "task",
+                    entityId = "e-2",
+                    json = "{}",
+                ),
+                "the shadow is not written for a profile whose row is gone",
+            )
+            assertFalse(
+                db.syncStateDao().setLastLsnForLiveProfile(
+                    ownerId = OWNER,
+                    profileId = "alive",
+                    lsn = 99L,
+                    adopted = stateRow(profileId = "alive"),
+                ),
+                "the cursor does not move for a profile whose row is gone",
+            )
+            assertFalse(
+                db.syncStateDao().recordSuccessfulSyncForLiveProfile(
+                    ownerId = OWNER,
+                    profileId = "alive",
+                    at = 1_000L,
+                    adopted = stateRow(profileId = "alive"),
+                ),
+                "the successful-sync mark is not stamped for a profile whose row is gone",
+            )
+            assertNull(
+                db.syncStateDao().ensureRowForLiveProfile(OWNER, "alive", stateRow(profileId = "alive")),
+                "and no row of state is created for a profile whose row is gone",
+            )
+
+            // Nothing of the refused writes is left behind: the cursor still says
+            // where it said before, and the second shadow was not created.
+            assertEquals(
+                42L,
+                assertNotNull(db.syncStateDao().get(OWNER, "alive")).lastLsn,
+                "the cursor is where it was",
+            )
+            assertNull(
+                db.syncStateDao().get(OWNER, "alive")?.lastSuccessfulSyncAt,
+                "and the successful-sync mark was not stamped",
+            )
+            assertNull(
+                db.syncShadowDao().get(OWNER, "alive", "task", "e-2"),
+                "and the refused shadow was not created",
+            )
+            assertEquals(
+                1,
+                db.syncDeadLetterDao().getAll().size,
+                "and the refused event was not shelved",
+            )
+        }
+
     /** A profile row: the truth about a profile's life. */
     private fun profile(id: String) =
         ProfileEntity(
