@@ -205,7 +205,7 @@ open class JvmSecureStorage(
         val factory = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
         val spec =
             javax.crypto.spec.PBEKeySpec(
-                System.getProperty("user.home")!!.toCharArray(),
+                keyMaterial().toCharArray(),
                 "singularity-v1".toByteArray(),
                 100_000,
                 256,
@@ -213,6 +213,19 @@ open class JvmSecureStorage(
         val key = factory.generateSecret(spec)
         return javax.crypto.spec.SecretKeySpec(key.encoded, "AES")
     }
+
+    /**
+     * The material the fallback key is derived from.
+     *
+     * The default is the process-global `user.home` — the same material in
+     * production. It is a seam for one reason: `user.home` is global, and the
+     * test suite runs classes concurrently in one JVM, so a test that redirects
+     * it changes the key under a store that is in use. A write and the read
+     * that follows it would then derive two different keys, the read could not
+     * decrypt what the write encrypted, and the store would report corruption
+     * where there is none. A test that owns its store owns its key material.
+     */
+    protected open fun keyMaterial(): String = System.getProperty("user.home")!!
 
     private fun regenerateKey(): SecretKeySpec {
         val bytes = ByteArray(32)
