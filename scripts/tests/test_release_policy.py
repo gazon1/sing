@@ -449,6 +449,7 @@ class HistoricalBaselineTest(unittest.TestCase):
             _git_output(ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
         )
         clone = pathlib.Path(cls._tmp.name) / "clone"
+        remote = pathlib.Path(cls._tmp.name) / "origin.git"
         subprocess.run(
             ["git", "clone", "--quiet", "--shared", "--no-checkout", str(source), str(clone)],
             check=True,
@@ -462,13 +463,55 @@ class HistoricalBaselineTest(unittest.TestCase):
             check=True,
             capture_output=True,
         )
-        # A URL the notes generator can build a compare link from: a plain path
-        # is not a URL, and the generator refuses it.
+        # The remote the tool talks to is a repository of its own.
+        #
+        # The clone's own `origin` is the checkout this test runs in, and its
+        # branches are the checkout's branches: a pull request checkout has
+        # no local branches at all, only the remote-tracking refs of the
+        # branches it fetched. A local `checkout -B main` does not make the
+        # remote advertise `refs/heads/main` — the branch of the clone and the
+        # branch of the remote are different refs — so the tool would count
+        # its history from a branch the remote does not have, and the answer
+        # would depend on the machine the test ran on.
+        #
+        # The bare repository below is built for this test: `main` is pushed
+        # into it at the commit under analysis, with the tags the history
+        # carries, so the remote really has the branch, its HEAD names it, and
+        # the ancestry behind it is the real one.
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
         subprocess.run(
-            ["git", "-C", str(clone), "remote", "set-url", "origin", f"file://{source}"],
+            ["git", "-C", str(remote), "symbolic-ref", "HEAD", "refs/heads/main"],
+            check=True,
+        )
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(clone),
+                "push",
+                "--quiet",
+                str(remote),
+                f"{cls.main_sha}:refs/heads/main",
+                "--tags",
+            ],
             check=True,
             capture_output=True,
         )
+        # A URL the notes generator can build a compare link from: a plain path
+        # is not a URL, and the generator refuses it.
+        subprocess.run(
+            ["git", "-C", str(clone), "remote", "set-url", "origin", f"file://{remote}"],
+            check=True,
+            capture_output=True,
+        )
+        # The remote-tracking ref is what the tool compares the local branch
+        # against, and the push above did not move it.
+        subprocess.run(
+            ["git", "-C", str(clone), "fetch", "--quiet", "origin"],
+            check=True,
+            capture_output=True,
+        )
+        cls._assert_the_remote_advertises_main(clone)
         (clone / "node_modules").symlink_to(ROOT / "node_modules")
         config = _config()
         config["plugins"] = [
@@ -484,7 +527,7 @@ class HistoricalBaselineTest(unittest.TestCase):
                     "private": True,
                     "type": "module",
                     "version": "0.0.0",
-                    "repository": {"type": "git", "url": f"file://{source}"},
+                    "repository": {"type": "git", "url": f"file://{remote}"},
                 },
                 indent=2,
             )
@@ -500,6 +543,36 @@ class HistoricalBaselineTest(unittest.TestCase):
             text=True,
         )
         return completed.returncode, completed.stdout + completed.stderr
+
+    @classmethod
+    def _assert_the_remote_advertises_main(cls, clone: pathlib.Path) -> None:
+        """The remote the tool reads must really have `main` at the commit under analysis.
+
+        The check is on the remote's own advertisement, not on the clone's
+        local branch: a local `main` and a remote `refs/heads/main` are two
+        different refs, and only the second one is what the tool asks the
+        remote for. The tags are checked for the same reason — the version
+        the tool counts from is a tag of the remote, and a remote without the
+        historical tags would count from nothing.
+        """
+        heads = _git_output(clone, "ls-remote", "--heads", "origin", "main").split()
+        if heads != [cls.main_sha, "refs/heads/main"]:
+            raise AssertionError(
+                "the fixture's origin does not advertise main at the commit under "
+                f"analysis: expected {cls.main_sha} refs/heads/main, got {heads}"
+            )
+        advertised = {
+            line.split("\t")[1]
+            for line in _git_output(clone, "ls-remote", "--tags", "origin").splitlines()
+            if "\t" in line
+        }
+        missing = [
+            tag for tag in HISTORICAL_TAGS if f"refs/tags/{tag}" not in advertised
+        ]
+        if missing:
+            raise AssertionError(
+                f"the fixture's origin does not carry the historical tags: {missing}"
+            )
 
     @staticmethod
     def _base_version(log: str) -> str | None:
