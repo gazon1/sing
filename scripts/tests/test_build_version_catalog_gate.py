@@ -1,7 +1,7 @@
 """Tests for build-version-catalog-gate.py — the versions' single source of truth.
 
-Two checks are asserted here, and both of them exist because of a recorded
-incident rather than because they look tidy:
+The checks asserted here exist because of a recorded incident rather than
+because they look tidy:
 
 1. **gradle.properties must not repeat a catalog version.** The versions used
    to live in the catalog *and* in gradle.properties. A dependabot bump moves
@@ -9,11 +9,16 @@ incident rather than because they look tidy:
    mismatch is what red-lined main. The catalog owns the versions now, so the
    property is a duplicate, not a second source.
 
-2. **The catalog's Kotlin version must be one its detekt was compiled with.**
-   detekt refuses to run against any other Kotlin ("detekt was compiled with
-   Kotlin X but is currently running with Y"), so a Kotlin bump the table does
-   not cover has to be rejected while the message is still actionable — at gate
-   time, not deep inside the detekt task.
+2. **The catalog must be readable.** A check that compares against an empty
+   catalog passes vacuously, and a vacuous pass is worse than a red build: it
+   says the versions agree when nobody compared them.
+
+What the gate does NOT do is judge whether a set of versions works together.
+That question is answered by running the build with them — the `Toolchain
+build` lane in CI compiles every module and runs the analyser, which refuses
+to run against a Kotlin it was not compiled with. A table in the gate would be
+a second source of truth about the toolchain, and it would be wrong the moment
+a plugin was rebuilt.
 
 The tree is temporary: the gate takes the workspace as an argument, so it is
 pointed at a tempdir and nothing is written into the repository.
@@ -139,48 +144,18 @@ class MainEntryPoint(CatalogTree):
         code, _ = self.run_main()
         self.assertEqual(code, 1)
 
-    def test_a_kotlin_bump_detekt_cannot_take_fails_the_gate(self):
+    def test_a_kotlin_bump_is_not_judged_here(self):
+        """The gate does not judge whether two versions work together.
+
+        The combination is judged by RUNNING the build with it: the
+        `Toolchain build` lane in CI compiles every module and runs the
+        analyser, and the analyser refuses to run against a Kotlin it was not
+        compiled with. A table here would be a second source of truth about
+        the toolchain — and it would be wrong the moment a plugin was rebuilt.
+        """
         self.write_catalog(CATALOG.replace('kotlin = "2.4.10"', 'kotlin = "2.4.21"'))
         code, _ = self.run_main()
-        self.assertEqual(code, 1)
-
-
-class DetektKotlinCompatibility(CatalogTree):
-    """The catalog's Kotlin version must be one its detekt was compiled with."""
-
-    def violations(self):
-        return gate._detekt_kotlin_compatibility(self.root)
-
-    def test_matching_versions_have_no_violation(self):
-        self.assertEqual(self.violations(), [])
-
-    def test_a_kotlin_bump_detekt_cannot_take_is_rejected(self):
-        self.write_catalog(CATALOG.replace('kotlin = "2.4.10"', 'kotlin = "2.4.21"'))
-        violations = self.violations()
-        self.assertEqual(len(violations), 1)
-        message = violations[0][1]
-        self.assertIn("2.4.21", message)
-        self.assertIn("2.4.10", message)
-        self.assertIn("detekt", message)
-
-    def test_a_detekt_version_the_table_does_not_know_is_rejected(self):
-        self.write_catalog(CATALOG.replace('detekt = "2.0.0-alpha.6"', 'detekt = "2.0.0-alpha.7"'))
-        violations = self.violations()
-        self.assertEqual(len(violations), 1)
-        self.assertIn("DETEKT_KOTLIN_COMPATIBILITY", violations[0][1])
-
-    def test_a_missing_kotlin_version_is_a_violation(self):
-        """One version without the other is a check that never ran."""
-        self.write_catalog(CATALOG.replace('kotlin = "2.4.10"\n', ""))
-        violations = self.violations()
-        self.assertEqual(len(violations), 1)
-        self.assertIn("kotlin", violations[0][1])
-
-    def test_a_missing_detekt_version_is_a_violation(self):
-        self.write_catalog(CATALOG.replace('detekt = "2.0.0-alpha.6"\n', ""))
-        violations = self.violations()
-        self.assertEqual(len(violations), 1)
-        self.assertIn("detekt", violations[0][1])
+        self.assertEqual(code, 0)
 
 
 class CatalogEntryForms(CatalogTree):
@@ -201,12 +176,10 @@ class CatalogEntryForms(CatalogTree):
         self.write_catalog(CATALOG.replace('kotlin = "2.4.10"', 'kotlin = { strictly = "2.4.10" }'))
         self.assertEqual(self.versions()["kotlin"], "2.4.10")
 
-    def test_the_table_form_is_compared_like_the_plain_form(self):
-        """A table form that disagrees with detekt is still a disagreement."""
+    def test_the_table_form_is_read_as_a_version(self):
+        """A table form carries the version just as a plain form does."""
         self.write_catalog(CATALOG.replace('kotlin = "2.4.10"', 'kotlin = { strictly = "2.4.21" }'))
-        violations = gate._detekt_kotlin_compatibility(self.root)
-        self.assertEqual(len(violations), 1)
-        self.assertIn("2.4.21", violations[0][1])
+        self.assertEqual(self.versions()["kotlin"], "2.4.21")
 
     def test_a_require_constraint_is_read(self):
         self.write_catalog(CATALOG.replace('kotlin = "2.4.10"', 'kotlin = { require = "2.4.10" }'))
@@ -268,13 +241,17 @@ class CatalogTomlForms(CatalogTree):
     def test_a_comment_behind_the_header_does_not_hide_a_disagreement(self):
         """The false failure this cost: a catalog that looked empty."""
         self.write_catalog(
-            CATALOG.replace("[versions]\n", "[versions] # the versions\n").replace(
-                'kotlin = "2.4.10"', 'kotlin = "2.4.21"'
-            )
+            CATALOG.replace("[versions]\n", "[versions] # the versions\n")
+            .replace('kotlin = "2.4.10"', 'kover = "0.9.1"')
+        )
+        (self.root / "settings.gradle.kts").write_text(
+            'id("org.jetbrains.kotlinx.kover.aggregation") version "0.9.0"\n',
+            encoding="utf-8",
         )
         code, out, _ = self.run_main()
         self.assertEqual(code, 1)
-        self.assertIn("2.4.21", out)
+        self.assertIn("0.9.1", out)
+        self.assertIn("0.9.0", out)
         self.assertNotIn("no catalog versions", out)
 
     def test_a_catalog_that_is_not_valid_toml_is_a_failure_with_a_message(self):

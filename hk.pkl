@@ -80,11 +80,6 @@ hooks {
         check = "python3 scripts/check-memory-budget.py"
       }
 
-      ["gate: the build toolchain matrix is declared"] {
-        exclusive = true
-        check = "python3 scripts/check-build-toolchain-matrix.py"
-      }
-
       ["gate: gradle invocations keep one test population"] {
         exclusive = true
         check = "python3 scripts/check-gradle-test-population.py"

@@ -28,10 +28,27 @@ catalog — the two remaining places where version literals can silently drift.
 
 2026-11-10: gradle.properties no longer holds any version — the catalog owns them
 and the build reads them through VersionCatalogsExtension. The check became a
-duplication check (the property must not exist), and a detekt↔Kotlin compatibility
-table was added: detekt refuses to run against any Kotlin it was not compiled
-with, so a bump the table does not cover is rejected here with a legible message
-instead of failing deep inside the detekt task.
+duplication check (the property must not exist).
+
+What this gate does NOT do
+--------------------------
+It does not judge whether a SET of versions works together. There used to be a
+table here that said which Kotlin a given detekt build was compiled with, and the
+table was a second source of truth about the toolchain: it had to be updated by
+hand to stay true, and it was wrong the moment a plugin was rebuilt.
+
+The question "do these versions work together?" is answered by RUNNING the
+build with them: the `Toolchain build` lane in CI compiles every module and runs
+the analyser against the new versions, and the analyser refuses to run against a
+Kotlin it was not compiled with. That refusal is the check — the tools' own
+verdict, not a table's opinion about it.
+
+What IS checked here is what no compilation can see: a version declared in two
+places. A hardcoded `group:artifact:version` literal compiles, and the library
+it names is the version somebody wrote down months ago — the build is green and
+the dependency is stale. A catalogue bump moves the entry and leaves the literal
+behind, and the two then disagree about what is built. That is a question about
+the SOURCES of the versions, and the sources are what this gate reads.
 
 Pattern: mirror scripts/find-unwired-surfaces.py — --quiet for CI, positive
 control that the scan covered ≥MIN_SCAN files (vacuous green is worse than red).
@@ -89,17 +106,6 @@ GRADLE_PROPS_CATALOG_KEYS = {
     "version.kotlin": "kotlin",
     "version.kotlinSerialization": "kotlin-serialization",
     "version.kotlinxCollectionsImmutable": "kotlinxCollectionsImmutable",
-}
-# The Kotlin version each detekt build was compiled with. detekt refuses to run
-# against any other one ("detekt was compiled with Kotlin X but is currently
-# running with Y"), so a Kotlin bump that this table does not cover cannot be
-# merged as it stands.
-#
-# A detekt version that is missing here fails the gate on purpose: bumping detekt
-# is a decision that has to name the Kotlin it was built with, not a silent
-# consequence of a version range.
-DETEKT_KOTLIN_COMPATIBILITY = {
-    "2.0.0-alpha.6": "2.4.10",
 }
 GRADLE_PROPS_VERSION_RE = re.compile(
     r"^(?P<key>[^#\s][^\s=]*)\s*=\s*[\"\']?(?P<value>[\w.\-]+)[\"\']?"
@@ -258,37 +264,19 @@ def _gradle_properties_duplication(workspace: Path):
     return out
 
 
-def _detekt_kotlin_compatibility(workspace: Path):
-    """The catalog's Kotlin version must be one the catalog's detekt was built with."""
+def _catalog_readable(workspace: Path):
+    """The catalog must be there and must declare versions — a gate that compares nothing passes vacuously.
+
+    Every check in this gate reads the catalog, and a catalog the gate cannot
+    read is a catalog with nothing to compare against. That is a failure of the
+    GATE, not a clean tree: the checks would report no violations, and the
+    report would say the versions agree when nobody compared them.
+    """
     catalog = workspace / "gradle" / "libs.versions.toml"
-    versions = _catalog_versions(workspace)
-    if not versions:
-        return [(catalog, "no catalog versions to compare against")]
-
-    detekt = versions.get("detekt")
-    kotlin = versions.get("kotlin")
-    # One version without the other is not a comparison — it is a check that
-    # passes because it never ran. A renamed key used to leave the gate green
-    # while detekt and Kotlin were free to disagree.
-    missing = [name for name, value in (("detekt", detekt), ("kotlin", kotlin)) if value is None]
-    if missing:
-        return [(catalog, f"the catalog has no {' and no '.join(missing)} version — "
-                         "the detekt/Kotlin compatibility check would pass vacuously")]
-
-    expected = DETEKT_KOTLIN_COMPATIBILITY.get(detekt)
-    if expected is None:
-        return [(
-            catalog,
-            f"detekt {detekt} is not in DETEKT_KOTLIN_COMPATIBILITY — find the Kotlin "
-            "version it was compiled with and add the entry",
-        )]
-    if expected != kotlin:
-        return [(
-            catalog,
-            f"kotlin = \"{kotlin}\", but detekt {detekt} was compiled with Kotlin "
-            f"{expected} and refuses any other version — bump detekt to a build "
-            f"compiled with {kotlin} first, or keep Kotlin at {expected}",
-        )]
+    if not catalog.is_file():
+        return [(catalog, "no catalog versions to compare against — the catalog is missing")]
+    if not _catalog_versions(workspace):
+        return [(catalog, "no catalog versions to compare against — the catalog declares none")]
     return []
 
 
@@ -331,13 +319,13 @@ def main() -> int:
     violations.extend(_settings_plugin_drift(workspace))
     violations.extend(_root_plugins_drift(workspace))
     violations.extend(_gradle_properties_duplication(workspace))
-    violations.extend(_detekt_kotlin_compatibility(workspace))
+    violations.extend(_catalog_readable(workspace))
 
     if not violations:
         if not quiet:
             print(
                 f"OK: scanned {len(gradle_files)} files, 0 hardcoded version literals, "
-                "no duplicated version properties, detekt and Kotlin agree."
+                "no duplicated version properties, the catalog is readable."
             )
         return 0
 
@@ -351,7 +339,7 @@ def main() -> int:
     print(
         "\nFix: add the library to gradle/libs.versions.toml and reference it via "
         "libs.*, delete the version property from gradle.properties, and — if the "
-        "message is about detekt and Kotlin — make the two versions agree."
+        "message is about the catalog itself — make sure it declares the versions."
     )
     return 1
 

@@ -371,8 +371,9 @@ or `jvmMain` never appears in `commonMain`'s sources at all. So the graph itself
 set the module declares** — `commonMain`, `androidMain`, `jvmMain` — and fails when any resolved
 coordinate, transitively, is outside an explicit allow-list:
 
-The JVM public ABI is also checked by KGP ABI validation: `:mvi:checkKotlinAbi`
-compares `mvi/api/jvm/mvi.api` and catches JVM member/signature changes. This is
+The public ABI is also checked by KGP ABI validation: `:mvi:checkKotlinAbi`
+compares `mvi/api/jvm/mvi.api` and `mvi/api/android/mvi.api` and catches
+member/signature changes. This is
 stronger than the source scan for JVM member visibility, but it is not a
 replacement for the cross-source-set top-level source scan, fixture import
 checks, or dependency-graph checks. The comparison is recorded in
@@ -391,7 +392,7 @@ androidx.collection:collection
 `MviBoundaryTest` covers the other half — what the sources *import* — and neither check subsumes
 the other: the task sees a declared dependency nothing uses yet, the test sees an import that
 arrives without a declaration (a leak through an `api` dependency). `:mvi:checkKotlinAbi` adds
-JVM member-level ABI coverage via `mvi/api/jvm/mvi.api`. These checks are wired into the loop
+member-level ABI coverage via `mvi/api/jvm/mvi.api` and `mvi/api/android/mvi.api`. These checks are wired into the loop
 (`hk.pkl`, `scripts/changed-modules.py`, CI MVI library boundaries step).
 
 Exact coordinates only. An earlier version allowed the prefix

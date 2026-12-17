@@ -41,7 +41,7 @@ The tech debt refactor is organized into **3 epics × 10 PRs**. All work happens
 
 - ~700 cosmetic violations resolved
 - `baseline-shared.xml` rebuilt (580 violations remaining, deferred decisions)
-- **⚠️ Note:** `--auto-correct` is now broken (detekt 2.0.0-alpha.6); see ADR 2026-10-09.
+- **⚠️ Note:** `--auto-correct` is now broken (detekt 2.0.0-alpha.8); see ADR 2026-10-09.
   Future formatting passes must be manual.
 
 ### PR 1.4 — Quality gates

@@ -14,6 +14,27 @@
 > name them describe the `af40cdc` snapshot, not the current tree. CI judges
 > the merge result, and `main` requires it.
 >
+> **2026-12-17 delta.** The toolchain matrix gate is gone:
+> `scripts/check-build-toolchain-matrix.py` and
+> `scripts/tests/test_check_build_toolchain_matrix.py` are deleted, together
+> with the documentation page they policed,
+> `docs/architecture/build-toolchain-matrix.md`. Nothing replaced them: the
+> pinned toolchain is checked by the build, and the pins live in
+> `gradle/libs.versions.toml` and the Gradle wrapper. The tree now holds 654
+> tracked files under `scripts/` and 197 files matching
+> `scripts/tests/test_*.py`. The row below that still names the deleted script
+> describes the `af40cdc` snapshot, not the current tree. The deletion's own
+> ADR is the record.
+>
+> The same delta removed the `DETEKT_KOTLIN_COMPATIBILITY` table from
+> `scripts/build-version-catalog-gate.py` — a hand-written copy of a fact the
+> analyser itself knows — and added `--compile-tasks` to
+> `scripts/changed-modules.py`, which prints the compile task of every module
+> the build declares. The CI lane that reads it is `Toolchain build` in
+> `.github/workflows/ci.yml`; it is what makes a version bump compile before
+> it merges (ADR
+> `docs/decisions/2026-12-17-a-version-bump-is-compiled-before-it-merges.md`).
+>
 > **#3262 delta at `7ecbfb9a047`.** The current tree has 664 tracked files under
 > `scripts/` and 200 files matching `scripts/tests/test_*.py`; the snapshot
 > below still says 657 and 205. The package manifest is now the one under

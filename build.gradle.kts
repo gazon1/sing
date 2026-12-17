@@ -479,7 +479,7 @@ private fun KotlinCompilation<*>.sourceRoots(): List<File> =
  */
 private object DetektTaskNaming {
     /** The detekt version whose task names this adapter mirrors. */
-    const val MIRRORED_DETEKT_VERSION = "2.0.0-alpha.6"
+    const val MIRRORED_DETEKT_VERSION = "2.0.0-alpha.8"
 
     /** The name of the analysis task of [compilation] of [target]. */
     fun analysisTask(
@@ -1085,13 +1085,24 @@ subprojects {
             // that analyses WITH a classpath, the task's own light baseline for
             // the task that does not.
             //
-            // The discriminator is the CLASSPATH — the property that says the
-            // analysis runs with type resolution — and it is read when the task
-            // runs, not while the build is configured: resolving the classpath
+            // The discriminator is the ANALYSIS CLASSPATH — the property that
+            // says the analysis runs with type resolution — and it is read when
+            // the task runs, not while the build is configured: resolving it
             // resolves the compile classpath, and Gradle refuses that in the
             // middle of a configuration ("ConcurrentModificationException"). So
             // the decision is made by a provider, at the moment the task's own
             // inputs are read.
+            //
+            // WHICH PROPERTY CARRIES IT
+            // -------------------------
+            // detekt 2.0.0-alpha.8 renamed the analysis classpath of the
+            // ANALYSIS task: the plugin fills `libraries` (the jars and class
+            // directories the analysis resolves symbols against) and leaves
+            // `classpath` empty. The create-baseline sibling still carries its
+            // classpath in `classpath`. So the two kinds of task are read from
+            // two different properties, and reading both from one of them says
+            // "no task analyses with type resolution" — which is the answer the
+            // plugin stopped giving in alpha.8.
             //
             // The wiring and the build have to agree about what a task is. A
             // task the model says analyses a compilation and that carries no
@@ -1113,7 +1124,7 @@ subprojects {
                                 .asFile
                     task.baseline.set(
                         module.layout.file(
-                            task.classpath.elements.map(
+                            task.libraries.elements.map(
                                 DetektBaselineRouter(
                                     modulePath = modulePath,
                                     taskName = task.name,

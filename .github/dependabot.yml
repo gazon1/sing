@@ -6,14 +6,48 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
+    # The toolchain moves as ONE pull request.
+    #
+    # Kotlin, KSP, AGP, the Compose compiler, detekt and the Gradle wrapper
+    # are not independent: they are checked against each other, and the only
+    # answer that matters is whether the COMBINATION works. Dependabot's
+    # default is one pull request per dependency, and a pull request per
+    # dependency answers a different question — "does this one bump work
+    # alone" — which is not the question anybody asks about a toolchain.
+    #
+    # The group is what makes the check meaningful: one pull request, one
+    # combination, one verdict. The verdict is CI's — the `Toolchain build`
+    # lane compiles every module and runs the analyser against the new
+    # versions — and not a table of what somebody believed about the versions.
+    groups:
+      build-toolchain:
+        patterns:
+          # The Kotlin plugins. The dot matters: `org.jetbrains.kotlin.*`
+          # matches the plugin ids and NOT `org.jetbrains.kotlinx:*`, whose
+          # libraries move on their own schedule.
+          - "org.jetbrains.kotlin"
+          - "org.jetbrains.kotlin.*"
+          - "com.google.devtools.ksp*"
+          - "com.android.*"
+          - "org.jetbrains.compose"
+          - "dev.detekt*"
+          - "org.jetbrains.kotlinx.kover"
+          - "io.insert-koin.compiler.plugin"
+          # The Gradle wrapper itself.
+          - "gradle"
     ignore:
-      # detekt 2.0.0-alpha.6 is compiled with Kotlin 2.4.10. When the Kotlin plugin
+      # detekt 2.0.0-alpha.8 is compiled with Kotlin 2.5.0. When the Kotlin plugin
       # moves ahead of it, every detekt task fails: "detekt was compiled with Kotlin
-      # 2.4.10 but is currently running with <newer>". No newer detekt exists yet.
+      # 2.5.0 but is currently running with <newer>". No newer detekt exists yet.
       # Drop this ignore when detekt ships a build compiled with a newer Kotlin.
-      - dependency-name: "org.jetbrains.kotlin*"
+      # The `Toolchain build` lane would catch the combination as well — this
+      # only keeps the broken one out of the proposal list.
+      - dependency-name: "org.jetbrains.kotlin"
         versions:
-          - ">= 2.4.11"
+          - ">= 2.5.1"
+      - dependency-name: "org.jetbrains.kotlin.*"
+        versions:
+          - ">= 2.5.1"
   - package-ecosystem: "github-actions"
     directory: "/"
     target-branch: "dev"

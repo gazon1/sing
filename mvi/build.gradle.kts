@@ -50,8 +50,9 @@ kotlin {
         }
     }
 
-    // The JVM ABI dump is the member-level contract KGP can check. The dump lives
-    // under `mvi/api/jvm/` and is compared by `checkKotlinAbi`; update it with
+    // The ABI dumps are the member-level contract KGP can check. The dumps live
+    // under `mvi/api/jvm/` and `mvi/api/android/` and are compared by
+    // `checkKotlinAbi`; update them with
     // `updateKotlinAbi` when an intentional public API change is made. It covers
     // JVM-target public members — stronger than the source scan for member
     // visibility — but it does not see androidMain-only declarations, it does not

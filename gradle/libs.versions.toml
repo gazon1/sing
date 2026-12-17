@@ -1,8 +1,8 @@
 [versions]
 # Kotlin / Build
-agp = "9.5.3"
-kotlin = "2.4.10"
-ksp = "2.3.14"
+agp = "9.4.1"
+kotlin = "2.5.0"
+ksp = "2.3.16"
 kotlin-serialization = "1.13.0"
 
 # Android SDK — "android" prefix avoided: library keys like androidx-android-* would shadow
@@ -42,7 +42,7 @@ ktor = "3.6.2"
 # DI / Koin
 koin = "4.2.2"
 koin-annotations = "4.2.2"
-koin-compiler-plugin = "1.2.4"
+koin-compiler-plugin = "1.3.0-Beta1"
 
 # Persistence / DataStore
 datastore = "1.3.0"
@@ -169,7 +169,7 @@ allure = "2.35.6"
 allure-commandline = "2.46.2"
 
 # Lint / Quality tools
-detekt = "2.0.0-alpha.6"
+detekt = "2.0.0-alpha.8"
 kover = "0.9.11"
 
 # MCP server
