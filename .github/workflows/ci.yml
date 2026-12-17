@@ -1179,6 +1179,7 @@ jobs:
             :mvi-consumer:jvmTest \
             :mvi-consumer:testAndroidHostTest \
             :tools:unwritten-properties:test \
+            :integration-tests:test \
             -Ptest.population="$TEST_POPULATION" \
             -Pcoverage.enabled=false \
             -Dsingularity.test.steps=true -Dsingularity.test.a11y=fail \

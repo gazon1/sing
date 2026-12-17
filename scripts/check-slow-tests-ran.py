@@ -84,6 +84,11 @@ SOURCES = (
     ('detekt-rules/src/test/kotlin', 'detekt-rules/build/test-results/test'),
     ('adr-cli/src/test/kotlin', 'adr-cli/build/test-results/test'),
     ('adr-core/src/jvmTest/kotlin', 'adr-core/build/test-results/jvmTest'),
+    # The migration suite: it applies the repository's migrations to a real
+    # PostgreSQL in a container, which is what makes it slow — and it runs in
+    # every population, because a migration check that the pull-request lane
+    # skips is a check that does not run.
+    ('integration-tests/src/test/kotlin', 'integration-tests/build/test-results/test'),
 )
 
 #: The fewest slow classes the check must look at. It is a backstop, not the

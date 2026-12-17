@@ -625,7 +625,9 @@ class TestSourceRootsCoverProduction(unittest.TestCase):
         # `:detekt-rules` is deliberately not covered: it is a Gradle plugin whose
         # rules are instantiated through `RuleSetProvider`, which a call-site scan
         # cannot see, so listing it would produce findings that are all noise.
-        excluded = {"detekt-rules", "build-logic"}
+        # `:integration-tests` is deliberately not covered: it holds tests only, so
+        # it has no production surface a call-site scan could judge.
+        excluded = {"detekt-rules", "build-logic", "integration-tests"}
         missing = sorted(
             name for name in listed
             if name.lstrip(":").replace(":", "/") not in covered

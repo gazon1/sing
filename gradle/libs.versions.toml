@@ -160,6 +160,14 @@ robolectric = "4.18.1"
 kotest-assertions = "5.9.1"
 konsist = "0.18.1"
 
+# Testcontainers — the PostgreSQL container the migrations are applied to
+# (:integration-tests only). Pinned to the last 1.x line: the 2.x line
+# reorganised the module APIs this suite uses.
+testcontainers = "1.21.4"
+# The PostgreSQL JDBC driver — the connection that reads the result of the
+# migrations (:integration-tests only).
+postgresql-jdbc = "42.7.15"
+
 # Allure test reporting
 allure = "2.35.6"
 # The Allure CLI that renders the HTML report. A separate artifact from the
@@ -348,6 +356,11 @@ turbine = { module = "app.cash.turbine:turbine", version.ref = "turbine" }
 
 # Architecture tests (Konsist — source-level structural assertions, runs in :shared:jvmTest)
 konsist = { module = "com.lemonappdev:konsist", version.ref = "konsist" }
+# Testcontainers and the PostgreSQL JDBC driver — the integration suite that
+# applies the repository's migrations to a real PostgreSQL. Both are used by
+# :integration-tests and by nothing else.
+testcontainers = { module = "org.testcontainers:testcontainers", version.ref = "testcontainers" }
+postgresql-jdbc = { module = "org.postgresql:postgresql", version.ref = "postgresql-jdbc" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 androidx-test-core = { module = "androidx.test:core", version.ref = "androidx-testExt" }
 # Kotest assertions — multiplatform, works alongside kotlin.test.

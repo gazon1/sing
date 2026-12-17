@@ -1,0 +1,182 @@
+---
+title: "The migrations are checked by PostgreSQL, not by a model of PostgreSQL"
+date: 2026-12-17
+status: accepted
+tags: [sync, database, migrations, gates, ci]
+issue: "#3623"
+---
+
+# The migrations are checked by PostgreSQL, not by a model of PostgreSQL
+
+## Context
+
+The repository's migrations are PostgreSQL programs, and the questions about them
+are PostgreSQL's questions:
+
+- does the whole chain apply, in order, to a database that holds nothing;
+- does `public.sync_events_since(bigint, integer, text)` EXIST after the file that
+  creates it has been applied;
+- do `authenticated` and `service_role` hold EXECUTE on it;
+- is `sync_field_allowlist` seeded;
+- is the `backups` bucket private, and are its four policies attached to the roles
+  and the commands the app needs.
+
+Until 2026-12-17 those questions were answered by a script of this repository's own:
+`scripts/check-supabase-schema-integrity.py` parsed the migrations with `pglast`,
+modelled which functions existed at which point of the replay, resolved every grant
+against that model, and reported a grant that named no signature.
+
+The model was good, and it was still a model. Every answer it gave was an answer the
+script had derived, and the places where its derivation differed from the server's
+were the places where it was wrong:
+
+- it resolved a grant against the functions the migrations create, and a function the
+  server would refuse to create — a body that fails at run time, a `create table`
+  inside a PL/pgSQL block — was invisible to it;
+- it knew nothing about the privileges the server grants by default, nothing about
+  the policies a bucket needs, nothing about a bucket that was public before the
+  migration ran;
+- every rule it added was a rule somebody had to think of, and the defect it was
+  written for was found by a rule somebody had to think of.
+
+The failure it was written for is real: `2026-10-07-sync_schema.sql` granted EXECUTE
+on `sync_events_since(bigint, integer)` — a signature the file does not create — and
+the statement failed on every database it was replayed on, taking the allowlist seed
+with it under `ON_ERROR_STOP` (ADR
+`2026-12-16-a-migration-file-is-repaired-where-it-lies.md`).
+
+## Idea
+
+PostgreSQL should check PostgreSQL. The tool that applies the migrations is the
+Supabase CLI, and the database it applies them to is the Supabase PostgreSQL image
+this repository already runs against. So the check is an integration test: the real
+files, applied by the real tool, to the real image, and the catalog read afterwards.
+
+## Decision
+
+**The gate is an integration suite, and the model is deleted.**
+`scripts/check-supabase-schema-integrity.py` and its tests are gone, and so is the CI
+step and the `hk` step that ran them. There is no SQL parser for the migrations, no
+model of function signatures, and no second migration runner: the questions are
+asked of the database that resulted from applying the files.
+
+**The suite is a module of its own: `:integration-tests`.** It is a Kotlin/JVM module
+with one source set (`src/test/kotlin`), it needs Docker and the Supabase CLI, and it
+holds no application code — so it is neither in the application's coverage nor in its
+lint population. It runs in EVERY population, and it applies no tag filter: a
+migration check that the pull-request lane skips is a check that does not run. The
+classes carry the `slow` tag, which is what they cost.
+
+**The environment is the image the project pins.** `supabase/postgres:15.8.1.085` —
+the database of the local stack (`infra/supabase/local-stack`) — started by
+Testcontainers. A plain `postgres:` image has no `auth` schema, no `storage` schema
+and no `auth.uid()`, and the migrations would fail on the first foreign key: the
+check would be about a database nobody deploys to. The tag is the whole pin; there
+is no `latest` here or in the infrastructure.
+
+The container is started the way the image starts itself: the image initialises
+itself as `supabase_admin` and refuses to boot otherwise, so that is the role the
+container is started with. The suite waits for the image's own initialisation to
+finish before it applies anything — the image creates its roles, its schemas and
+its extensions in a temporary database and only then starts for real, and a suite
+that asks a half-built image for a table reads the failure as a broken migration.
+
+**The migrations are applied by the Supabase CLI, at a pinned version.** The CLI is
+the tool that applies them everywhere else, so the suite uses it rather than writing
+its own applier: `supabase db reset` for the clean install, `supabase migration up`
+for the upgrade, `supabase migration repair --status reverted` to make a repaired
+file pending again. The CLI is downloaded by a Gradle task at a pinned version
+(`2.122.1`, the last 2.x release — `supabase db reset --db-url`, the flag that points
+the CLI at a database that is not the local stack, was REMOVED in v3) and its archive
+is checked against a pinned SHA-256. A tool that applies a migration file to a
+database is not a tool to take from a moving tag.
+
+**The files are presented to the CLI under the names the CLI accepts.** The CLI
+applies the files of `<workdir>/supabase/migrations` whose names are
+`<timestamp>_<name>.sql` with a fourteen-digit timestamp, and it SKIPS the others.
+This repository names its migrations `<date>-<name>.sql`, because the date is what
+a reader, an ADR and a deployment log use, and because renaming them would rewrite
+the history those documents quote. So the suite builds a work directory holding one
+SYMLINK per migration file, named the way the CLI names migrations, pointing at the
+repository's own file. The bytes the CLI applies are the bytes in the repository;
+the link is the only thing the suite adds, and it adds no SQL of its own. The version
+the CLI records is derived from the date and the order of the files, so it is stable
+across runs.
+
+**Both Storage configurations are exercised.** The pinned image has no
+`storage.buckets.public` column, and the bucket migration has a branch for an image
+that has one. The suite runs the chain on the image as it is, and runs it again on
+the same image with the column added — as the image's superuser, because the role
+that owns `storage.buckets` (`supabase_storage_admin`) is created without a password
+and nobody can connect as it, while a superuser may change a table it does not own.
+The column is a simulation of the newer schema and not the newer schema: it adds the
+column and nothing else, and the migration's branch reads its existence and writes
+it, so both are exercised against a real column of the real type.
+
+**The suite asks the catalog, not the text.** Every assertion reads the database:
+the identity arguments of the function, `has_function_privilege` for the roles, the
+row count of the allowlist, `pg_policies` for the policies and their commands and
+roles, `storage.buckets` for the bucket. No assertion reads the SQL of a migration
+and hopes it says what the server did.
+
+## Rationale
+
+**A model of PostgreSQL is a second PostgreSQL, and it is always behind.** The
+script modelled creations, drops, moves between schemas, grants and revokes. The
+server models all of that and much more: default privileges, row level security,
+the policies a bucket needs, the columns an image has. Every rule the script did not
+implement was a defect it could not see, and the rule it did implement was a rule
+somebody had to think of — which is how the grant with the wrong signature survived
+in the first place: the gate that read the migrations said nothing about the grants.
+
+**The integration suite is not more fragile; it is the same fragility with an
+authority behind it.** The suite fails when the migrations fail, when the image
+lacks a column the migration names, when the CLI cannot apply a file — and it says
+which statement failed, because the CLI's output says so. The model failed when the
+model was wrong, and it said so in the model's own words.
+
+**The image is the one the project runs against.** The migrations exist because the
+app talks to a Supabase project. A plain PostgreSQL would fail on `auth.uid()` and
+on `storage.buckets`, and a suite that fails there is a suite about a different
+database.
+
+**The CLI is used, not imitated.** A suite that applied the files with its own JDBC
+loop would be a second migration runner: it would have its own transaction
+semantics, its own idea of what a file is, and its own opinion about a file that
+fails halfway. The CLI is the tool the project applies migrations with, and using it
+means the suite measures the thing the project does.
+
+**The files are not renamed.** The name of a migration is part of the history a
+reader reads: ADRs, deployment logs and this repository's own documents quote the
+file names. Renaming them to satisfy a tool would rewrite that history to make a
+tool happy, and a symlink in a temporary work directory costs nothing.
+
+## Consequences
+
+- The gate needs Docker, in CI and locally. The CI job that runs the suite pulls
+  the pinned image (about 2.9 GB) and downloads the pinned CLI (about 50 MB); both
+  are cached by the runner and by the Gradle build directory respectively.
+- The suite is slower than a script that reads files: five containers, and a
+  migration chain per container. It runs in the same CI job as the JVM suite, and
+  its report is part of the evidence index like every other suite's.
+- `pglast` stays a dependency of the scripts project: `check-sync-allowlist-regenerated.py`
+  reads the seed with the PostgreSQL grammar. What is gone is the SECOND grammar —
+  the one that modelled the server's catalog.
+- The check no longer answers questions about a database nobody has: it answers them
+  about a real PostgreSQL, with the real migrations, applied by the real tool.
+- The limits are honest and named. The suite does not run the Supabase stack — no
+  Storage API, no Auth server, no edge functions — so it proves what the MIGRATIONS
+  do to a database, and not what the platform does around them. It does not exercise
+  a Supabase project over the network: the bucket's policies are checked in the
+  catalog, and the API that serves them is the platform's, not this repository's.
+- The `public` column of the newer Storage schema is simulated on the pinned image,
+  because the pinned image predates it. A project on a newer image runs the same
+  file, and the branch that runs there is the branch this suite executes.
+
+## Links
+
+- `integration-tests/`
+- `infra/supabase/migrations/2026-10-07-sync_schema.sql`
+- `infra/supabase/migrations/2026-10-24-backup_storage_bucket.sql`
+- `docs/decisions/2026-12-16-a-migration-file-is-repaired-where-it-lies.md`
+- `docs/architecture/local-stack.md`

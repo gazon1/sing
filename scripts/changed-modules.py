@@ -736,6 +736,10 @@ TASKS: ModuleChecks = ModuleChecks({
     ],
     'tools:unwritten-properties': [':tools:unwritten-properties:test'],
     'import-cli': [':import-cli:test', ':import-cli:detekt'],
+    # The migration suite: it applies the repository's own migrations to a
+    # real PostgreSQL, so its test task is the verdict on the SQL — and the
+    # detekt run is the same rules every other module gets.
+    'integration-tests': [':integration-tests:test', ':integration-tests:detekt'],
 })
 
 #: What a change in a module can break.
@@ -852,6 +856,7 @@ COMPILE_TASKS: dict[str, list[str]] = {
     'androidApp': [':androidApp:compileDebugKotlin'],
     'tools:unwritten-properties': [':tools:unwritten-properties:compileKotlin', ':tools:unwritten-properties:compileTestKotlin'],
     'import-cli': [':import-cli:compileKotlin', ':import-cli:compileTestKotlin'],
+    'integration-tests': [':integration-tests:compileTestKotlin'],
     'pro': [],
     # The fixtures of the source roots collector are in the build only behind
     # -PsourceRootsFixtures=true, so the tasks above do not exist in the free

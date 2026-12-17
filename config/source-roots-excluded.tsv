@@ -34,6 +34,7 @@
 :import-cli	not mapped by decision	a command line tool, not application code
 :detekt-rules	not mapped by decision	a detekt plugin, not application code
 :tools:unwritten-properties	not mapped by decision	a KSP processor, not application code
+:integration-tests	no production code	the suite that applies the migrations to a real PostgreSQL - it holds no production code
 :tools	no production code	the container of the KSP processor
 :pro	not mapped by decision	the source-available catalogue, included by the build only behind -PwithPro=true
 :scripts:source-roots-fixtures:android	not mapped by decision	a fixture of the source roots collector, included by the build only behind -PsourceRootsFixtures=true - it holds no code of the application
