@@ -189,9 +189,17 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
             }
         val legacy =
             when (val raw = body["legacyObservation"]) {
-                null, is kotlinx.serialization.json.JsonNull -> null
-                is JsonObject -> raw.toLegacyObservation()
-                else -> throw malformed("the device registry has a 'legacyObservation' that is not an object")
+                null, is kotlinx.serialization.json.JsonNull -> {
+                    null
+                }
+
+                is JsonObject -> {
+                    raw.toLegacyObservation()
+                }
+
+                is JsonArray, is JsonPrimitive -> {
+                    throw malformed("the device registry has a 'legacyObservation' that is not an object")
+                }
             }
         return DeviceRegistrySnapshot(devices = devices, legacyObservation = legacy)
     }
