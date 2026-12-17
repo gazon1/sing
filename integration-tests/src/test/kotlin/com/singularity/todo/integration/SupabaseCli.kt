@@ -161,26 +161,64 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
         pump.start()
         watcher.start()
 
+        // Whether the CLI and everything it started are already gone.
+        //
+        // Every way out of this method has to leave nothing running: the
+        // call owns the processes it starts, and a call that returns while
+        // its CLI keeps running leaves a process on the machine that the
+        // rest of the suite has to live with. So the cleanup is not the
+        // timeout's business alone — it happens on every exit, and the flag
+        // is what keeps it from happening twice.
+        var treeGone = false
         try {
             val finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)
             if (!finished) {
-                kill(process, descendants)
+                val cleanupFailure = terminate(process, descendants)
+                treeGone = true
                 val note = finishReading(pump)
-                error(
-                    "the Supabase CLI did not finish within ${describe(timeout)} " +
-                        "(${timeout.toMillis()} ms):\n" +
-                        "${command.joinToString(" ")}\n${collected.text}\n$note",
-                )
+                val failure =
+                    IllegalStateException(
+                        "the Supabase CLI did not finish within ${describe(timeout)} " +
+                            "(${timeout.toMillis()} ms):\n" +
+                            "${command.joinToString(" ")}\n${collected.text}\n$note",
+                    )
+                cleanupFailure?.let { failure.addSuppressed(it) }
+                throw failure
             }
             // The CLI is gone. Whatever it started and left behind is an
             // orphan, and an orphan that holds the output pipe keeps the
             // reader waiting for an EOF that is never going to come.
-            kill(process, descendants)
+            terminate(process, descendants)
+            treeGone = true
             val note = finishReading(pump)
             val exitCode = process.exitValue()
             return CliResult(exitCode, collected.text, command.joinToString(" "), note)
+        } catch (interrupted: InterruptedException) {
+            // The caller was interrupted: the Gradle worker is going away,
+            // the CI job was cancelled, the thread that ran the test was
+            // asked to stop. The CLI does not care — it keeps applying
+            // migrations to a database nobody is waiting for any more — so
+            // the tree is killed here, before the interruption is handed
+            // on.
+            //
+            // The interruption itself is the signal, and it is handed on as
+            // it was received: the exception is rethrown, not wrapped and
+            // not swallowed, and the interrupt status of the thread is left
+            // as the platform left it — cleared, because the exception says
+            // what happened.
+            terminate(process, descendants)?.let { failure ->
+                interrupted.addSuppressed(failure)
+            }
+            treeGone = true
+            throw interrupted
         } finally {
             watcher.interrupt()
+            if (!treeGone) {
+                // A failure that is not an interruption — a failure to read
+                // the output, a failure of the JVM itself — still leaves the
+                // CLI running unless it is killed here.
+                terminate(process, descendants)
+            }
         }
     }
 
@@ -265,7 +303,10 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
      * caller is told that the output was cut short.
      */
     private fun finishReading(pump: Thread): String {
-        pump.join(READ_GRACE_MILLIS)
+        // The wait is bounded and it survives an interruption: the thread
+        // that is interrupted has already been told, and a wait that threw
+        // would replace that with a failure of the cleanup.
+        runCatching { pump.join(READ_GRACE_MILLIS) }
         if (!pump.isAlive) return ""
         return "the CLI's output reader did not finish within $READ_GRACE_MILLIS ms — " +
             "something the CLI started is still holding its output open, and the " +
@@ -285,6 +326,7 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
         process: Process,
         descendants: MutableSet<ProcessHandle>,
     ) {
+        var interrupted = false
         runCatching { process.descendants().forEach { descendants.add(it) } }
         // A snapshot: the watcher is still adding to the set, and iterating a
         // set that is being written to is a ConcurrentModificationException
@@ -292,12 +334,53 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
         val known = synchronized(descendants) { descendants.toList() }
         known.filter { it.isAlive }.forEach { runCatching { it.destroyForcibly() } }
         runCatching { process.destroyForcibly() }
-        process.waitFor(KILL_GRACE_SECONDS, TimeUnit.SECONDS)
+        try {
+            process.waitFor(KILL_GRACE_SECONDS, TimeUnit.SECONDS)
+        } catch (stopped: InterruptedException) {
+            // The kill was requested while the thread was interrupted. The
+            // request is already sent — the process is on its way to die —
+            // and the interruption is remembered and handed back.
+            interrupted = true
+        }
         // The children get the same grace period: a child that is still alive
         // after it is a child the test cannot account for.
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(KILL_GRACE_SECONDS)
         while (System.nanoTime() < deadline && known.any { it.isAlive }) {
-            Thread.sleep(50)
+            try {
+                Thread.sleep(50)
+            } catch (stopped: InterruptedException) {
+                interrupted = true
+                break
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt()
+        }
+    }
+
+    /**
+     * Ends the CLI and everything it started, in a bounded time, and without
+     * letting an interruption stop it.
+     *
+     * The cleanup runs on a thread that may be interrupted: the Gradle
+     * worker is going away, the CI job was cancelled. A cleanup that gives
+     * up at the first interruption leaves the CLI running — which is exactly
+     * the state the interruption was meant to end. So the interrupt status is
+     * cleared for the duration of the cleanup and restored afterwards, the
+     * cleanup itself is bounded, and a failure of the cleanup is never
+     * allowed to replace the failure that caused it.
+     */
+    private fun terminate(
+        process: Process,
+        descendants: MutableSet<ProcessHandle>,
+    ): Throwable? {
+        val interrupted = Thread.interrupted()
+        try {
+            return runCatching { kill(process, descendants) }.exceptionOrNull()
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt()
+            }
         }
     }
 

@@ -200,6 +200,27 @@ killed. The supervision knows a child only while the child is still a descendant
 the process it watches, and the test that leaves a child behind keeps the CLI alive
 long enough for that window to exist — the same window a real CLI gives.
 
+**The call owns the processes it starts, on every way out.** The deadline is
+one way out of the call; an interruption is another — the Gradle worker is
+cancelled, the CI job is cancelled, the thread that ran the test is asked to
+stop — and a call that answered an interruption by giving up left the CLI
+applying migrations to a database nobody was waiting for any more, with its
+children still running.
+
+So every exit from the call ends the tree: the timeout, the interruption, and
+any other failure. The cleanup is not the deadline's business alone. It is
+bounded, it survives the interruption that caused it — the interrupt status is
+cleared for the duration of the cleanup and restored afterwards — and a failure
+of the cleanup is attached to the failure that caused it rather than replacing
+it. The interruption itself is handed on as it was received: the
+`InterruptedException` is rethrown, not wrapped and not swallowed, and the
+interrupt status of the thread is left as the platform left it — cleared,
+because the exception says what happened.
+
+The regression test runs a fake CLI that starts a child of its own, interrupts
+the thread that called it, and asserts that the call returns, that the CLI is
+gone, that the child is gone, and that the interruption was not lost.
+
 **The temporary directories belong to the fixture.** The work directory of a run is
 made by the fixture, held by it, and removed by it when the work is done — including
 when the work FAILED, which is the case that leaves the most behind. The removal
