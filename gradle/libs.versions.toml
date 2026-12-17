@@ -127,7 +127,7 @@ koog = "1.4.0"
 #
 # Only the v1 packages are used (`com.agentclientprotocol.model`, not `model.v2`):
 # v2 is draft, and every v2 type this feature would want is @UnstableApi.
-acp = "0.34.0"
+acp = "0.36.0"
 
 # Coil
 coil = "3.6.3"
