@@ -29,8 +29,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import com.aallam.openai.api.chat.Tool as OpenAiTool
 import com.aallam.openai.api.chat.ToolCall as OpenAiToolCall
 import com.aallam.openai.api.chat.ToolId as OpenAiToolId
@@ -334,12 +332,9 @@ class OpenAiCompletionPort private constructor(
         return ToolCall(
             id = functionCall.id.id,
             name = functionCall.function.name,
-            arguments = functionCall.function.arguments.toJsonElement(),
+            arguments = parseToolArguments(functionCall.function.arguments) { json.parseToJsonElement(it) },
         )
     }
-
-    private fun String.toJsonElement(): JsonElement =
-        runCatching { json.parseToJsonElement(this) }.getOrDefault(JsonNull)
 
     /** One tool call, assembled from the fragments the stream delivered. */
     private class StreamedCall(val index: Int) {
