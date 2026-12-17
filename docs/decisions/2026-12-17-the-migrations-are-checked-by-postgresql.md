@@ -164,6 +164,19 @@ the death is bounded too, and the failure says what the CLI had printed until th
 The output is kept up to a ceiling, and the fact that it was cut is part of the
 report — a silent truncation reads as a CLI that printed less than it did.
 
+The deadline is a kill, not a change of mind. When it passes, the CLI is destroyed
+forcibly together with the descendants the supervision knows about, the wait for
+their death is bounded, and the failure names the deadline that actually fired and
+prints what the CLI had printed until then. A timeout that only stopped the waiting
+would leave the CLI running on the machine for the rest of the run — and the test
+would report a failure about a process it never stopped.
+
+The ceiling on the output is two megabytes, and it is the same on the path that
+reports a failure: a failure is not a reason to keep more, because a failing run
+is exactly the run that must not exhaust the heap of the test JVM. The cut is
+marked — the text says that it was cut, how much was cut and what the ceiling
+was — so that a truncated output is never read as the whole output.
+
 The reader is not closed from another thread. A `BufferedReader` synchronises its
 read and its close on one lock, so closing it while a read is blocked on an open
 pipe waits on that lock — and the wait is not bounded by anything. The reader is
@@ -177,6 +190,15 @@ sampled while it runs — a reaped process has no descendants left to ask — an
 child that is still alive is killed together with the process. The regression test
 runs a fake CLI that leaves a child behind and asserts that the call ends and that
 the child is gone.
+
+The cleanup reaches the descendants it knows and it does so in bounded time —
+thirty seconds for the death of what it killed. It does not reach everything: a
+process that left the tracked tree before the cleanup began — a helper that was
+re-parented to init, a process that detached itself — is no longer a descendant of
+the CLI, and the JVM cannot name it. Such a process is NOT guaranteed to be
+killed. The supervision knows a child only while the child is still a descendant of
+the process it watches, and the test that leaves a child behind keeps the CLI alive
+long enough for that window to exist — the same window a real CLI gives.
 
 **The temporary directories belong to the fixture.** The work directory of a run is
 made by the fixture, held by it, and removed by it when the work is done — including
