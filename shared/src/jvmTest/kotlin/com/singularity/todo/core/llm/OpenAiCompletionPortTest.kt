@@ -25,6 +25,7 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
@@ -34,6 +35,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -41,10 +44,13 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Tag
 import java.net.SocketTimeoutException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -660,6 +666,95 @@ class OpenAiCompletionPortTest {
             port.complete(messages, model, emptyList())
         }
 
+    // ─── The lease of a cancelled request ─────────────────────────────────────
+    //
+    // Giving the lease back is bookkeeping, not work: it must happen even when the
+    // caller is already gone. A lease that stays borrowed keeps a client that has
+    // fallen out of the cache alive for the rest of the session.
+
+    @Test
+    fun aCancelledRequestGivesItsClientBackEvenWhileTheLockIsHeld() =
+        runTest {
+            // The requests run on their own threads: one of them parks inside the
+            // factory, and the transport's lock is held for as long as it parks.
+            Executors.newFixedThreadPool(4).asCoroutineDispatcher().use { dispatcher ->
+                val factoryEntered = CompletableDeferred<Unit>()
+                val factoryMayLeave = CountDownLatch(1)
+                val requestStarted = CompletableDeferred<Unit>()
+                val requestCancelled = CompletableDeferred<Unit>()
+                val made = mutableListOf<WatchedClient>()
+
+                val factory: (OpenAIConfig) -> ChatClient = { cfg ->
+                    if (cfg.token == "key-2") {
+                        // A client is made while the transport holds its lock. This one
+                        // parks there, so the lock is busy while the cancelled request
+                        // tries to give its lease back.
+                        factoryEntered.complete(Unit)
+                        factoryMayLeave.await()
+                    }
+                    WatchedClient(
+                        answer = {
+                            if (cfg.token == "key-1") {
+                                requestStarted.complete(Unit)
+                                try {
+                                    awaitCancellation()
+                                } finally {
+                                    requestCancelled.complete(Unit)
+                                }
+                            } else {
+                                emptyCompletion()
+                            }
+                        },
+                        chunks = { emptyFlow() },
+                    ).also { made += it }
+                }
+
+                val profiles = Profiles(configFor("key-1"))
+                val port = OpenAiCompletionPort(config = { profiles.current }, clientFactory = factory)
+
+                val first = launch(dispatcher) { port.complete(messages, model, emptyList()) }
+                requestStarted.await()
+
+                profiles.switchTo("key-2")
+                val second = launch(dispatcher) { port.complete(messages, model, emptyList()) }
+                factoryEntered.await()
+
+                first.cancel()
+                requestCancelled.await()
+
+                // The cancelled request cannot be finished while the lock is held: its
+                // lease is given back under the lock, and the cancellation must not take
+                // that wait with it.
+                val finishedWhileTheLockWasHeld =
+                    withContext(dispatcher) {
+                        withTimeoutOrNull(LOCK_WAIT_MILLIS) { first.join() } != null
+                    }
+
+                factoryMayLeave.countDown()
+                second.join()
+                first.join()
+
+                assertFalse(
+                    finishedWhileTheLockWasHeld,
+                    "the cancelled request gave its lease back while the lock was held: " +
+                        "the cancellation took the wait for the lock with it",
+                )
+
+                // And the client of the cancelled request is closed once it falls out of
+                // the cache — which is only possible if the lease was given back.
+                repeat(4) { index ->
+                    profiles.switchTo("key-${index + 3}")
+                    port.complete(messages, model, emptyList())
+                }
+
+                assertEquals(
+                    1,
+                    made.first().closes,
+                    "the client of the cancelled request kept its lease and was never closed",
+                )
+            }
+        }
+
     // ─── The limits of the transport's own clients ─────────────────────────────
     //
     // The transport owns its clients, so the limits of the network are its own
@@ -749,4 +844,9 @@ class OpenAiCompletionPortTest {
                 "the client of a timed-out request kept its lease and was never closed",
             )
         }
+
+    private companion object {
+        /** How long the test waits to see whether a cancelled request can be finished. */
+        const val LOCK_WAIT_MILLIS = 500L
+    }
 }

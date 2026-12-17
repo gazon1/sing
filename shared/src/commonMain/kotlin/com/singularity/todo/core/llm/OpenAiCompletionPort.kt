@@ -22,10 +22,12 @@ import com.singularity.todo.core.llm.contract.ToolCall
 import com.singularity.todo.core.llm.contract.ToolDefinition
 import io.ktor.client.engine.HttpClientEngine
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -238,11 +240,13 @@ class OpenAiCompletionPort private constructor(
             // back is never closed. Only the bookkeeping is made uncancellable — the
             // request itself stays cancellable.
             val toClose =
-                mutex.withLock {
-                    if (released) return@withLock null
-                    released = true
-                    entry.leases--
-                    entry.closeIfUnused()
+                withContext(NonCancellable) {
+                    mutex.withLock {
+                        if (released) return@withLock null
+                        released = true
+                        entry.leases--
+                        entry.closeIfUnused()
+                    }
                 }
             toClose?.let { closeQuietly(it) }
         }
