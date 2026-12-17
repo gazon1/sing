@@ -329,6 +329,32 @@ class OpenAiCompletionPortTest {
             )
         }
 
+    @Test
+    fun aCancelledRequestEndsAsACancellationAndNotAsAFailure() =
+        runTest {
+            // The transport has limits on the network now, and a limit that expires
+            // is a failure of the request. A cancellation is not that: the caller
+            // called the request off, and it has to hear that it was called off.
+            val port = port { awaitCancellation() }
+            var seen: Throwable? = null
+
+            val job =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        port.complete(messages, model, emptyList())
+                    } catch (cancellation: CancellationException) {
+                        seen = cancellation
+                        throw cancellation
+                    }
+                }
+            job.cancelAndJoin()
+
+            assertTrue(
+                seen is CancellationException,
+                "the cancellation reached the caller as a cancellation, not as a failure: $seen",
+            )
+        }
+
     // ─── The lifecycle of a client ────────────────────────────────────────────
     //
     // The transport keeps a few clients and closes the rest. Closing is a lease and
