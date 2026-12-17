@@ -436,4 +436,52 @@ class TaskReminderCleanupTest {
             assertFalse(wrote, "the task row is not written")
             assertEquals(2, repository.reminders.value.size, "the rows are still there: the batch was abandoned")
         }
+
+    /**
+     * A cancellation that arrives inside the repository's answer is still a cancellation.
+     *
+     * The repository answers with a `Result` of its own, so a cancellation can reach the
+     * cleanup without ever being thrown at it. The outer catch cannot see that: an
+     * ordinary cleanup failure would let the batch carry on with a coroutine that nobody
+     * is waiting for any more. The cancellation therefore ends the batch where it
+     * happens, exactly like the thrown one.
+     */
+    @Test
+    fun `a cancellation returned by the repository propagates and ends the batch`() =
+        runTest {
+            val first = TaskId("task-1")
+            val second = TaskId("task-2")
+            val repository =
+                FakeReminderRepository().apply {
+                    seed(reminder("r1", first), reminder("r2", second))
+                    deleteByTaskOverride = Result.failure(CancellationException("the caller is gone"))
+                }
+            val cancelledTasks = mutableListOf<TaskId>()
+            val scheduler =
+                object : FakeReminderScheduler() {
+                    override suspend fun cancelByTask(
+                        taskId: TaskId,
+                        userId: UserId,
+                    ): ReminderCancelOutcome {
+                        cancelledTasks += taskId
+                        return super.cancelByTask(taskId, userId)
+                    }
+                }
+            val cleanup = testReminderCleanup(scheduler, repository)
+            var wrote = false
+
+            assertFailsWith<CancellationException> {
+                cleanup.withRemindersRemoved(listOf(first, second), userId) {
+                    wrote = true
+                }
+            }
+
+            assertFalse(wrote, "the task row is not written")
+            assertEquals(2, repository.reminders.value.size, "the rows are still there: the batch was abandoned")
+            assertEquals(
+                listOf(first),
+                cancelledTasks,
+                "the task after the cancelled one is not processed: $cancelledTasks",
+            )
+        }
 }

@@ -5,6 +5,7 @@ import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
 import com.singularity.todo.feature.tasks.domain.model.TaskId
+import kotlinx.coroutines.CancellationException
 
 /**
  * Removes a task's reminders together with the task itself.
@@ -216,12 +217,26 @@ class TaskReminderCleanup(
      * The repository answers with a `Result` of its own: the outer one says the call
      * itself failed, the inner one says the deletion failed. Both are the same answer for
      * the caller — the rows are still there.
+     *
+     * A cancellation that arrives **inside** the repository's answer is still a
+     * cancellation. The outer catch only sees what the call throws; a repository that
+     * hands back `Result.failure(CancellationException)` has said that the coroutine is
+     * gone, and treating that as an ordinary cleanup failure would let the batch carry
+     * on with a coroutine that nobody is waiting for any more. So the inner failure is
+     * unwrapped and a cancellation in it is rethrown.
      */
     private suspend fun deleteRows(taskId: TaskId): Result<Unit> {
         val call = runCatchingCancellable { reminderRepo.deleteByTask(taskId) }
         val thrown = call.exceptionOrNull()
         if (thrown != null) return Result.failure(thrown)
-        return call.getOrNull() ?: Result.failure(IllegalStateException("the reminder rows could not be deleted"))
+        val answer =
+            call.getOrNull()
+                ?: return Result.failure(
+                    IllegalStateException("the reminder rows could not be deleted"),
+                )
+        val inner = answer.exceptionOrNull()
+        if (inner is CancellationException) throw inner
+        return answer
     }
 }
 
