@@ -90,6 +90,19 @@ val supabaseCliUrl =
 val supabaseCliDir = layout.buildDirectory.dir("supabase-cli")
 val supabaseCliBinary = supabaseCliDir.map { it.file("supabase") }
 
+// The record of WHAT was downloaded. The binary alone does not say which
+// version it is: a binary left over from another version looks exactly like
+// the one this build asks for, and the task's own "already downloaded" check
+// would accept it. The stamp names the three values that decide the artifact,
+// so a change of any of them is a change of the stamp, and a change of the
+// stamp is a change of the task's result.
+val supabaseCliStamp = supabaseCliDir.map { it.file("supabase.stamp") }
+
+// The stamp of the artifact this build asks for: the three values, one per
+// line. A plain value, so the closures below capture data and not the
+// script — the configuration cache can serialise a string and not a script.
+val supabaseCliStampContent = "$supabaseCliVersion\n$supabaseCliUrl\n$supabaseCliSha256\n"
+
 val downloadSupabaseCli =
     tasks.register("downloadSupabaseCli") {
         group = "build setup"
@@ -97,20 +110,44 @@ val downloadSupabaseCli =
 
         val archive = layout.buildDirectory.file("supabase-cli/$supabaseCliArchive")
         val binary = supabaseCliBinary
+        val stamp = supabaseCliStamp
         val url = supabaseCliUrl
         val expectedSha256 = supabaseCliSha256
         val version = supabaseCliVersion
+        // A local copy: a closure that reads a value of the script captures
+        // the script, and the configuration cache cannot serialise a script.
+        val expectedStamp = supabaseCliStampContent
+
+        // The three values that decide WHAT is downloaded are INPUTS of the
+        // task. Without them the task's up-to-date check cannot see a change
+        // of version, of address or of checksum: the binary is an output, and
+        // an output that is already on the disk makes the task up to date
+        // whatever the build now asks for. A build that raised the checksum
+        // would keep using the binary the old checksum accepted, and the gate
+        // would run a tool nobody pinned.
+        inputs.property("supabase.cli.version", version)
+        inputs.property("supabase.cli.url", url)
+        inputs.property("supabase.cli.sha256", expectedSha256)
 
         outputs.file(binary)
+        outputs.file(stamp)
         // The download is the slow part, and a build that ran it once should
         // not pay for it again.
         outputs.cacheIf { true }
 
         doLast {
             val target = binary.get().asFile
+            val stampFile = stamp.get().asFile
             if (target.isFile && target.canExecute()) {
-                logger.lifecycle("supabase CLI $version is already at ${target.absolutePath}")
-                return@doLast
+                // The binary alone does not say which version it is. The
+                // stamp does, and a stamp that does not match the values this
+                // build declares means the binary is not the one this build
+                // asked for — so it is downloaded again.
+                val recorded = if (stampFile.isFile) stampFile.readText() else ""
+                if (recorded == expectedStamp) {
+                    logger.lifecycle("supabase CLI $version is already at ${target.absolutePath}")
+                    return@doLast
+                }
             }
 
             val archiveFile = archive.get().asFile
@@ -154,7 +191,42 @@ val downloadSupabaseCli =
                 )
             }
             target.setExecutable(true)
+            stampFile.writeText(expectedStamp)
             logger.lifecycle("supabase CLI $version is at ${target.absolutePath}")
+        }
+    }
+
+// The declaration itself, checked against the task object and not against
+// the text of this file: a gate that reads the file reads what somebody wrote,
+// and a gate that reads the task reads what Gradle will act on.
+val verifySupabaseCliDownload =
+    tasks.register("verifySupabaseCliDownload") {
+        group = "verification"
+        description = "Checks that the Supabase CLI download task declares what it downloads."
+
+        // Read at configuration time: the task object is not available to a
+        // `doLast` under the configuration cache, and the values it carries
+        // are data, so the check itself stays cache-safe.
+        val declared = downloadSupabaseCli.get().inputs.properties
+        val version = supabaseCliVersion
+        val url = supabaseCliUrl
+        val expectedSha256 = supabaseCliSha256
+
+        doLast {
+            val expected =
+                mapOf(
+                    "supabase.cli.version" to version,
+                    "supabase.cli.url" to url,
+                    "supabase.cli.sha256" to expectedSha256,
+                )
+            expected.forEach { (key, value) ->
+                check(declared[key] == value) {
+                    "the Supabase CLI download task does not declare '$key' as an input — a " +
+                        "change of the version, of the address or of the checksum would leave " +
+                        "the task up to date, and the build would keep using the binary the " +
+                        "old values named."
+                }
+            }
         }
     }
 
@@ -175,6 +247,10 @@ tasks.withType<Test>().configureEach {
     // UP-TO-DATE after a migration changed, and the verdict would be a stale
     // one — a green gate describing a file it never re-read.
     dependsOn(downloadSupabaseCli)
+    // The declaration of the download is part of what the suite proves: a
+    // build that keeps using a binary the current checksum does not accept
+    // runs a tool nobody pinned, and the suite would report on that tool.
+    dependsOn(verifySupabaseCliDownload)
     inputs.file(supabaseCliBinary).withPropertyName("supabase.cli").withPathSensitivity(PathSensitivity.RELATIVE)
     inputs
         .dir(rootProject.file("infra/supabase/migrations"))
@@ -182,6 +258,12 @@ tasks.withType<Test>().configureEach {
         .withPathSensitivity(PathSensitivity.RELATIVE)
 
     systemProperty("supabase.cli.path", supabaseCliBinary.get().asFile.absolutePath)
+    systemProperty("supabase.cli.stamp", supabaseCliStamp.get().asFile.absolutePath)
+    // The three values the artifact is pinned to, so the suite can check the
+    // artifact against them instead of against a copy of them.
+    systemProperty("supabase.cli.version", supabaseCliVersion)
+    systemProperty("supabase.cli.url", supabaseCliUrl)
+    systemProperty("supabase.cli.sha256", supabaseCliSha256)
     systemProperty(
         "supabase.migrations.dir",
         rootProject.file("infra/supabase/migrations").absolutePath,
