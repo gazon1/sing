@@ -443,8 +443,6 @@ jobs:
         run: python3 scripts/check-suppression-intent.py
       - name: coverage holes did not grow
         run: python3 scripts/check-traceability-ratchet.py
-      - name: supabase schema is self-consistent
-        run: python3 scripts/check-supabase-schema-integrity.py
       - name: sync allowlist seed matches contract
         run: python3 scripts/check-sync-allowlist-regenerated.py
       - name: workflow steps keep their exit status

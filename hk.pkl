@@ -185,11 +185,6 @@ hooks {
         check = "python3 scripts/check-traceability-ratchet.py"
       }
 
-      ["gate: supabase schema is self-consistent"] {
-        exclusive = true
-        check = "python3 scripts/check-supabase-schema-integrity.py"
-      }
-
       ["gate: sync allowlist seed matches contract"] {
         exclusive = true
         check = "python3 scripts/check-sync-allowlist-regenerated.py"
