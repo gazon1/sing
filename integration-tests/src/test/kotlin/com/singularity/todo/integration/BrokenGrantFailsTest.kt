@@ -44,10 +44,9 @@ class BrokenGrantFailsTest {
     @Test
     fun `the grant as it was fails, and the repaired file applies`() {
         val failure =
-            fixture.cli.migrationUpAllowingFailure(
-                fixture.cliUrl,
-                fixture.workDirectoryWithPreviousSyncFile(),
-            )
+            fixture.withWorkDirectoryWithPreviousSyncFile { root ->
+                fixture.cli.migrationUpAllowingFailure(fixture.cliUrl, root)
+            }
 
         assertNotEquals(
             0,
@@ -71,7 +70,7 @@ class BrokenGrantFailsTest {
             "the failed file left its tables behind — the failure was not the file's own rollback",
         )
 
-        fixture.cli.migrationUp(fixture.cliUrl, fixture.workDirectory())
+        fixture.withWorkDirectory { root -> fixture.cli.migrationUp(fixture.cliUrl, root) }
 
         assertEquals(
             90L,

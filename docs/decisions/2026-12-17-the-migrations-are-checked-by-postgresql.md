@@ -130,6 +130,25 @@ row count of the allowlist, `pg_policies` for the policies and their commands an
 roles, `storage.buckets` for the bucket. No assertion reads the SQL of a migration
 and hopes it says what the server did.
 
+**The CLI is supervised, and it is given a deadline.** The CLI is a program that
+runs outside the test JVM, and a program that runs outside the test JVM hangs in
+ways a test cannot see. So the output is read on a thread of its own, the wait for
+the process does not depend on that thread, and the process is given ten minutes:
+when the deadline passes, the CLI and everything it started are killed, the wait for
+the death is bounded too, and the failure says what the CLI had printed until then.
+The output is kept up to a ceiling, and the fact that it was cut is part of the
+report — a silent truncation reads as a CLI that printed less than it did.
+
+**The temporary directories belong to the fixture.** The work directory of a run is
+made by the fixture, held by it, and removed by it when the work is done — including
+when the work FAILED, which is the case that leaves the most behind. The removal
+walks the directory without following symbolic links, so the link the CLI reads a
+migration through is removed as a link and the repository's own file is not touched.
+JUnit's `@TempDir` does not fit the work directories: these tests are
+`@TestInstance(PER_CLASS)` and the chain is installed in `@BeforeAll`, and JUnit
+injects a `@TempDir` field after `@BeforeAll` has run. The tests that own their
+whole lifecycle DO use `@TempDir`.
+
 ## Rationale
 
 **A model of PostgreSQL is a second PostgreSQL, and it is always behind.** The

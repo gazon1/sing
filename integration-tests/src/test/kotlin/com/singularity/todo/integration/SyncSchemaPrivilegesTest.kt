@@ -31,7 +31,7 @@ class SyncSchemaPrivilegesTest {
     @BeforeAll
     fun installTheChain() {
         fixture.start()
-        fixture.cli.reset(fixture.cliUrl, fixture.workDirectory())
+        fixture.withWorkDirectory { root -> fixture.cli.reset(fixture.cliUrl, root) }
     }
 
     @AfterAll

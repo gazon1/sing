@@ -1,8 +1,8 @@
 package com.singularity.todo.integration
 
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
-import kotlin.io.path.createTempDirectory
 
 /**
  * The environment a migration is applied to: a PostgreSQL container, a
@@ -15,9 +15,40 @@ import kotlin.io.path.createTempDirectory
  * The fixture is closed by the test that owns it, and closing it stops the
  * container: a failed test leaves nothing running, which is the difference
  * between a suite that can be re-run and one that cannot.
+ *
+ * ## The temporary directories
+ *
+ * The CLI reads the migrations from a work directory the fixture builds. The
+ * fixture OWNS those directories: it creates them, it removes them when the
+ * work is done, and it removes the ones a failed run left behind when it is
+ * closed. `deleteOnExit` does none of that — it deletes a file when the JVM
+ * exits, it does not remove a directory that holds anything, and it runs at
+ * the end of the JVM rather than at the end of the work, so every run of the
+ * suite left its work directories behind.
+ *
+ * The work directories live under a root the fixture makes, and the fixture
+ * owns that root too: it is removed with the same recursive walk when the
+ * fixture is closed.
+ *
+ * JUnit's `@TempDir` does not fit here, and the reason is the lifecycle of
+ * these tests: they are `@TestInstance(PER_CLASS)` and the chain is
+ * installed in `@BeforeAll`, and JUnit injects a `@TempDir` field AFTER
+ * `@BeforeAll` has run. A directory that does not exist yet cannot hold the
+ * work of a `@BeforeAll` method. The tests that need a temporary directory
+ * of their own DO use `@TempDir` — a test that owns its whole lifecycle can
+ * have one.
  */
 class PostgresFixture(private val addPublicBucketColumn: Boolean = false) : AutoCloseable {
     private val container = SupabasePostgres()
+
+    /** Whether the container was started, and therefore has to be stopped. */
+    private var started = false
+
+    /** The roots this fixture created, and therefore has to remove. */
+    private val ownedRoots = mutableListOf<Path>()
+
+    /** The work directories that are still there. */
+    private val workDirectories = mutableListOf<Path>()
 
     lateinit var database: Database
         private set
@@ -28,6 +59,7 @@ class PostgresFixture(private val addPublicBucketColumn: Boolean = false) : Auto
     /** Starts the container and waits until the database answers. */
     fun start() {
         container.start()
+        started = true
         database = Database(container.jdbcUrl())
         cli =
             SupabaseCli(
@@ -74,12 +106,22 @@ class PostgresFixture(private val addPublicBucketColumn: Boolean = false) : Auto
     val cliUrl: String
         get() = container.cliUrl()
 
-    /** A fresh work directory for the CLI, holding every migration. */
-    fun workDirectory(): Path {
-        val root = createTempDirectory("supabase-migrations")
-        root.toFile().deleteOnExit()
-        Migrations.writeWorkDirectory(root)
-        return root
+    /**
+     * A fresh work directory for the CLI, holding every migration — and the
+     * removal of it when the work is done.
+     *
+     * The removal is in a `finally`, so it happens whether the CLI call
+     * succeeded, failed, or the assertion after it failed. A directory that
+     * outlives the work it was made for is a directory nobody looks after.
+     */
+    fun <T> withWorkDirectory(block: (Path) -> T): T {
+        val root = newWorkDirectory()
+        return try {
+            Migrations.writeWorkDirectory(root)
+            block(root)
+        } finally {
+            remove(root)
+        }
     }
 
     /**
@@ -87,16 +129,19 @@ class PostgresFixture(private val addPublicBucketColumn: Boolean = false) : Auto
      * before the repair — the repository's file with the grant naming the
      * two-argument signature.
      */
-    fun workDirectoryWithPreviousSyncFile(): Path {
-        val root = createTempDirectory("supabase-migrations")
-        root.toFile().deleteOnExit()
-        val sync = Migrations.fileNamed(Migrations.SYNC_SCHEMA)
-        Migrations.writeWorkDirectoryWith(
-            root,
-            Migrations.files,
-            mapOf(sync to Migrations.previousSyncSchemaContent()),
-        )
-        return root
+    fun <T> withWorkDirectoryWithPreviousSyncFile(block: (Path) -> T): T {
+        val root = newWorkDirectory()
+        return try {
+            val sync = Migrations.fileNamed(Migrations.SYNC_SCHEMA)
+            Migrations.writeWorkDirectoryWith(
+                root,
+                Migrations.files,
+                mapOf(sync to Migrations.previousSyncSchemaContent()),
+            )
+            block(root)
+        } finally {
+            remove(root)
+        }
     }
 
     /**
@@ -110,12 +155,63 @@ class PostgresFixture(private val addPublicBucketColumn: Boolean = false) : Auto
      */
     fun reapply(fileName: String) {
         val version = Migrations.versionOf(Migrations.fileNamed(fileName))
-        cli.repairReverted(cliUrl, workDirectory(), version)
-        cli.migrationUp(cliUrl, workDirectory())
+        withWorkDirectory { root -> cli.repairReverted(cliUrl, root, version) }
+        withWorkDirectory { root -> cli.migrationUp(cliUrl, root) }
     }
 
     override fun close() {
-        container.stop()
+        // The work directories are removed when the work is done; this is the
+        // backstop for the ones a run that died left behind.
+        workDirectories.toList().forEach { remove(it) }
+        ownedRoots.toList().forEach { deleteRecursively(it) }
+        // A container that was never started has nothing to stop.
+        if (started) {
+            container.stop()
+        }
+    }
+
+    /** The directory the work directories live in. */
+    private val root: Path by lazy {
+        Files.createTempDirectory("supabase-migrations").also { ownedRoots.add(it) }
+    }
+
+    /** A fresh work directory, owned by this fixture. */
+    private fun newWorkDirectory(): Path {
+        val directory = Files.createTempDirectory(root, "migrations-")
+        workDirectories.add(directory)
+        return directory
+    }
+
+    /** Removes a work directory and everything in it. */
+    private fun remove(directory: Path) {
+        workDirectories.remove(directory)
+        deleteRecursively(directory)
+    }
+
+    /**
+     * Removes a directory and everything in it.
+     *
+     * The walk does NOT follow symbolic links, so the link the CLI reads a
+     * migration through is removed as a link: the repository's own file,
+     * which the link points at, is not touched. Deleting the target instead
+     * would take a migration out of the repository because a test made a
+     * temporary directory.
+     *
+     * The children go before their parents, and a failure to delete is not
+     * raised: the directory is a temporary artefact, and an error about
+     * deleting it would replace the error the test is actually about.
+     */
+    private fun deleteRecursively(directory: Path) {
+        try {
+            val entries = mutableListOf<Path>()
+            Files.walk(directory).use { walk -> walk.forEach { entry -> entries.add(entry) } }
+            entries
+                .sortedByDescending { it.nameCount }
+                .forEach { entry -> runCatching { Files.deleteIfExists(entry) } }
+        } catch (ignored: Exception) {
+            // The directory is gone already, or it cannot be walked. Either
+            // way, the failure that matters is the test's own.
+        }
     }
 
     private fun awaitDatabase() {
