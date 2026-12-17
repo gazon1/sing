@@ -38,7 +38,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
-import kotlin.time.Instant
 
 @Suppress("LongMethod", "NoRunBlocking") // JVM harness drives the real app state synchronously
 @Epic("Agent")
@@ -645,15 +644,14 @@ class ScreenInspectorRuntimeTest {
             val koin = app.koin
             kotlinx.coroutines.runBlocking {
                 koin.get<ProfileBootstrapper>().run()
-                // The profile this process works as has to exist as a row.
-                //
-                // The write guard answers "is this scope alive?" by reading the
-                // profile row, and a scope whose profile row is missing is a scope
-                // nobody reads any more — so the guard refuses the write, and it is
-                // right to. The production host seeds the profile it works as
-                // (`BootstrapTheProfiles` seeds "AI Agent"), so the fixture has to
-                // seed the row too: without it, this harness writes into a scope
-                // that does not exist and the refusal is the correct answer.
+                // The graph serves the `ai-agent` profile, so every write the harness
+                // makes is scoped to it — and a write into a profile that is not there
+                // is refused: the write would land in a namespace nobody reads any
+                // more. The row has to exist before the first write, and a host
+                // process told which profile to serve has the same precondition
+                // (the production host seeds the profile it works as; `BootstrapTheProfiles`
+                // seeds "AI Agent"), so the fixture seeds it too.
+                val profileCreatedAt = Clock.System.now()
                 koin
                     .get<ProfileRepository>()
                     .create(
@@ -663,8 +661,8 @@ class ScreenInspectorRuntimeTest {
                             emoji = "🤖",
                             colorIdx = 1,
                             isDefault = false,
-                            createdAt = Instant.fromEpochMilliseconds(0),
-                            updatedAt = Instant.fromEpochMilliseconds(0),
+                            createdAt = profileCreatedAt,
+                            updatedAt = profileCreatedAt,
                         ),
                     ).getOrThrow()
                 val runtime = ScreenInspectorRuntime(koin)

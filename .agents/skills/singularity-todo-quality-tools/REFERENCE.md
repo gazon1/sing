@@ -254,7 +254,7 @@ This is a known detekt 2.x + Gradle 9.x CC incompatibility. Use `--no-configurat
 
 ### "detekt was compiled with Kotlin X but is currently running with Y"
 
-You are running the wrong detekt version. Stable 1.23.x supports Kotlin 2.0.x. For Kotlin 2.4.x use **detekt 2.0.0-alpha.6** (compiled against Kotlin 2.4.10).
+You are running the wrong detekt version. Stable 1.23.x supports Kotlin 2.0.x. For Kotlin 2.5.x use **detekt 2.0.0-alpha.8** (compiled against Kotlin 2.5.0).
 
 ### "Plugin not found" for detekt in submodule
 

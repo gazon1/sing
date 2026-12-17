@@ -13,6 +13,7 @@ import androidx.test.uiautomator.UiObject2
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.debug.DebugSeedActivity
 import com.singularity.todo.feature.profile.Profile
+import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.testing.InstrumentedTestBase
 import kotlinx.coroutines.flow.first
@@ -221,7 +222,16 @@ class UpcomingFeedScrollTest : InstrumentedTestBase() {
         if (profile == null) return null
         return runCatching {
             withRepository { repository ->
-                repository.delete(profile.id).getOrThrow()
+                // The rows the fixture wrote are unsent changes, and the
+                // guarded delete refuses a profile that still holds them. The
+                // test owns its fixture and knows what it left behind, so it
+                // says the number the queue holds and the delete checks it
+                // against the queue in the same transaction.
+                val unsent = repository.unsentChangeCount(profile.id)
+                val outcome = repository.deleteWithUnsentChanges(profile.id, unsent).getOrThrow()
+                check(outcome !is ProfileDeleteOutcome.UnsentChangesChanged) {
+                    "the profile's queue moved while the fixture was removing it"
+                }
             }
         }.exceptionOrNull()
     }

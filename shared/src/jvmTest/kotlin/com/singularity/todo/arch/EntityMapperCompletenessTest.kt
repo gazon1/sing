@@ -735,6 +735,14 @@ private val UNMAPPED_ENTITIES =
             "the file system is the thing it talks about — so there is no mapper to " +
             "be incomplete. Every write is a whole-row @Insert(REPLACE) that sets " +
             "both columns, so no column can be left unchecked and reset.",
+        "ProfileCleanupObligationEntity" to
+            "the journal of the work a profile wipe owes, not a domain entity: a row " +
+            "names the kind of the work and the profile it is about, and the resume " +
+            "run reads the rows and pays them. What it talks about is the file " +
+            "system and the draft store, so there is no domain model behind it and " +
+            "no mapper to be incomplete. Every write is a whole-row " +
+            "@Insert(REPLACE) that sets all five columns, so no column can be left " +
+            "unchecked and reset.",
     )
 
 /**

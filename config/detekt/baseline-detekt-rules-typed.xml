@@ -2,7 +2,6 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>HasPlatformType:NoRunCatchingInSuspend.kt:NoRunCatchingInSuspend.Companion$val SUSPEND_KEYWORD = KtTokens.SUSPEND_KEYWORD</ID>
     <ID>MapGetWithNotNullAssertionOperator:RuleFiresSmokeTest.kt:MviViewModelRuleFiresTest$MviViewModelRulesProvider().instance().rules[name]!!</ID>
     <ID>UnnecessarySafeCall:AppErrorCodeRule.kt:AppErrorCodePolicy$qualified.receiverExpression?.text</ID>
     <ID>UnnecessarySafeCall:NoFalseImmutableRule.kt:NoFalseImmutableRule$valOrVarKeyword?.text</ID>
