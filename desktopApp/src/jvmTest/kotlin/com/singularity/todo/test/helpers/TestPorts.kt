@@ -212,46 +212,81 @@ class InertFileSourceFactory : FileSourceFactory {
 }
 
 /**
- * No-op [ReminderArming] for desktop flow tests.
+ * A [ReminderArming] that models an alarm store, for desktop flow tests.
  *
- * The port is the narrow one the launch-time re-arm asks: whether an alarm is armed for
- * this reminder and this moment. The inert scheduler arms nothing, so the answer it
- * gives is the one a scheduler that did nothing would give — and the request is
- * recorded, exactly as [schedule] records it, so a test can still see that the re-arm
- * asked.
+ * The fake used to answer [ReminderArming.Outcome.Armed] to every request while arming
+ * nothing at all — a scheduler that claims a timer exists when no timer exists. A test
+ * could then confirm a successful re-arm without anything having been armed: the answer
+ * was the fake's own return value, not a fact about the world.
+ *
+ * So this fake keeps the alarms it arms, and answers from them:
+ *
+ * - the first arming of a moment creates the alarm and reports [ReminderArming.Outcome.Armed];
+ * - arming the same moment again finds the alarm and reports
+ *   [ReminderArming.Outcome.AlreadyArmed] — nothing is created a second time;
+ * - arming another moment replaces the alarm and reports
+ *   [ReminderArming.Outcome.Armed];
+ * - cancelling removes the alarm, and cancelling an alarm that is not there is a
+ *   successful no-op.
+ *
+ * The state is observable — [armed] is the fake's own answer to "what is armed right
+ * now" — so a test can assert on the alarms and not only on the returned outcome.
+ *
+ * "Inert" is about the platform: the fake starts no timer and asks no user manager. The
+ * alarms it holds are its own, and they behave like alarms.
  */
 class InertReminderScheduler : ReminderArming {
+    /** An alarm this fake holds. */
+    data class ArmedAlarm(val fireAt: Long, val taskId: TaskId)
+
+    private val alarms = mutableMapOf<ReminderId, ArmedAlarm>()
+
+    /** The alarms this fake holds, by reminder id. */
+    val armed: Map<ReminderId, ArmedAlarm> get() = alarms.toMap()
+
+    /** Every arming request this fake was asked for, in order. */
     val scheduled = mutableListOf<Reminder>()
 
     /**
-     * False, matching the real [com.singularity.todo.feature.reminders.JvmReminderScheduler].
+     * True: the fake arms alarms, and a scheduler that arms alarms is supported.
      *
-     * A fake that claimed support the platform does not have would let a test pass
-     * against behaviour desktop cannot produce. The desktop app currently arms no
-     * reminders at all — the `at`-based backend was deleted; see
-     * `docs/decisions/2026-10-06-notification-port-deleted-because-it-cancelled-other-peoples-jobs.md`.
+     * The desktop arms one systemd user timer per reminder; see
+     * [com.singularity.todo.feature.reminders.JvmReminderScheduler]. A fake that reported
+     * `false` while arming alarms would make the contract two things at once.
      */
-    override val isSupported: Boolean = false
+    override val isSupported: Boolean = true
 
     override suspend fun schedule(reminder: Reminder) {
+        alarms[reminder.id] = ArmedAlarm(fireAt = reminder.fireAt, taskId = reminder.taskId)
         scheduled += reminder
     }
 
-    /** The re-arm's question, answered by a scheduler that arms nothing. */
+    /** The re-arm's question, answered from the alarms this fake holds. */
     override suspend fun ensureArmed(reminder: Reminder): ReminderArming.Outcome {
         scheduled += reminder
+        val existing = alarms[reminder.id]
+        if (existing != null && existing.fireAt == reminder.fireAt) {
+            return ReminderArming.Outcome.AlreadyArmed
+        }
+        alarms[reminder.id] = ArmedAlarm(fireAt = reminder.fireAt, taskId = reminder.taskId)
         return ReminderArming.Outcome.Armed
     }
 
     override suspend fun cancel(
         id: ReminderId,
         userId: UserId,
-    ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
+    ): ReminderCancelOutcome {
+        alarms.remove(id)
+        return ReminderCancelOutcome.Cancelled
+    }
 
     override suspend fun cancelByTask(
         taskId: TaskId,
         userId: UserId,
-    ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
+    ): ReminderCancelOutcome {
+        alarms.entries.removeAll { it.value.taskId == taskId }
+        return ReminderCancelOutcome.Cancelled
+    }
 }
 
 /** Empty focus-task list; the flow suite seeds tasks through the database instead. */
