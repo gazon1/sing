@@ -572,11 +572,21 @@ def evaluate(
             raise PolicyError(f'{output}: the evaluated configuration cannot be read — {error}') from error
         computed_secrets = find_secret_values_in_data(evaluated)
         if computed_secrets:
+            cleanup_issues: list[str] = []
             try:
                 output.unlink(missing_ok=True)
-            except OSError:
-                pass
-            raise PolicyError('\n'.join(computed_secrets))
+            except OSError as error:
+                cleanup_issues.append(
+                    f'{output}: the evaluated configuration containing a secret could not be '
+                    f'removed — {error}'
+                )
+            if output.exists():
+                cleanup_issues.append(
+                    f'{output}: the evaluated configuration containing a secret is still present '
+                    'after cleanup'
+                )
+            message = '\n'.join(computed_secrets + cleanup_issues)
+            raise PolicyError(message)
     if code == 0 and output_dir is not None:
         verify_generated_output(modules, output_dir)
     return code
