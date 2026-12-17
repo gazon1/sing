@@ -20,8 +20,13 @@
 -- takes the policies below with it.
 --
 -- The bucket is private either way. On an image without the column every
--- bucket is private. On an image with it, the column is set to false here,
--- so the bucket does not become public by accident.
+-- bucket is private. On an image with it, the column is set to false here —
+-- both when the row is created and when it already exists. The second case is
+-- the one that repairs: a project whose `backups` bucket was created public
+-- has a public bucket that serves every account's archives to anyone who
+-- guesses a path, and a migration that leaves it public has not repaired
+-- anything. `on conflict (id) do update` is what makes the file safe to apply
+-- twice AND what makes it turn an existing public bucket private.
 do $$
 begin
     if exists (
@@ -33,7 +38,7 @@ begin
     ) then
         insert into storage.buckets (id, name, public)
         values ('backups', 'backups', false)
-        on conflict (id) do nothing;
+        on conflict (id) do update set public = false;
     else
         insert into storage.buckets (id, name)
         values ('backups', 'backups')
