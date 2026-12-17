@@ -56,6 +56,26 @@ internal class OutboxService(
             ).asAppError()
 
     /**
+     * Queues [entity] under an explicit [scope], without reading the active one.
+     *
+     * The scope is named because the entity may not belong to the profile the
+     * device is working in. A **profile document** belongs to the account — the
+     * profile list is one list per account, and every device of the account has to
+     * learn about it — so it is queued in the account scope, whose profile id is
+     * empty. The push takes that scope's rows beside the active profile's, and the
+     * patch says which scope its row lives in.
+     *
+     * See ADR `2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope`.
+     */
+    suspend fun enqueue(
+        entity: SyncableEntity,
+        scope: SyncScope,
+    ): Result<Unit> =
+        insertCoalesced(entity, scope)
+            .map { }
+            .asAppError()
+
+    /**
      * The scope the write is attributed to, or `null` when the device has no active
      * scope — a signed-out device has nothing to push for, so this is not an error.
      */

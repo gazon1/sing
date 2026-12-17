@@ -10,6 +10,8 @@ import com.singularity.todo.core.sync.DeviceIdProvider
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.uuid.Uuid
 
 /**
@@ -87,18 +89,29 @@ class DataStoreSessionStore(private val dataStore: DataStore<Preferences>, priva
 
     // Lazily initialized on first getOrInitDeviceId() call — not blocking at construction.
     private var _deviceId: String? = null
+    private var _stableDeviceId: String? = null
+    private val deviceIdMutex = Mutex()
+
+    override suspend fun getOrInitStableDeviceId(): String =
+        _stableDeviceId?.let { return it }
+            ?: deviceIdMutex.withLock {
+                _stableDeviceId?.let { return@withLock it }
+                val prefs =
+                    dataStore.data
+                        .catchDataStoreIoError()
+                        .first()
+                val stored = prefs[DEVICE_ID]
+                val id =
+                    stored ?: idGenerator.next().also { newId ->
+                        dataStore.edit { it[DEVICE_ID] = newId }
+                    }
+                _stableDeviceId = id
+                id
+            }
 
     override suspend fun getOrInitDeviceId(): String {
         _deviceId?.let { return it }
-        val prefs =
-            dataStore.data
-                .catchDataStoreIoError()
-                .first()
-        val stored = prefs[DEVICE_ID]
-        val id =
-            stored ?: idGenerator.next().also { newId ->
-                dataStore.edit { it[DEVICE_ID] = newId }
-            }
+        val id = getOrInitStableDeviceId()
         val nodeId = "$id:$processNonce"
         _deviceId = nodeId
         return nodeId

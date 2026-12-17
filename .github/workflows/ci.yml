@@ -104,6 +104,10 @@ jobs:
               - 'config/**'
               - '.github/**'
               - '.githooks/**'
+              # The static lane runs the Supabase schema integrity gate; a
+              # migration or SQL fixture change has to select the lane that
+              # checks the migration corpus, even when no script changed.
+              - 'infra/supabase/**'
             android:
               - 'androidApp/**'
               - 'shared/src/android*/**'
@@ -119,6 +123,11 @@ jobs:
               - 'shared/src/androidMain/**'
               - 'shared/src/jvmAndroidMain/**'
               - 'shared/src/jvmMain/**'
+              # The fixture module is consumed by the shared tests: a change in
+              # it is a change in what the tests compile against, so it has to
+              # select the shared lane — the lane that compiles the module,
+              # checks it with detekt and runs the tests that consume it.
+              - 'shared-test-fixtures/**'
               - 'core-domain/**'
               - 'core-database/**'
             # The build itself: the version catalogue, the wrapper, the build

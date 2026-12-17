@@ -67,6 +67,7 @@ BackupCodec|seam|AndroidBackupCodec|JvmBackupCodec|real|injected|-|
 SecureStoragePort|seam|AndroidSecureStorage|JvmSecureStorage|real|injected|-|
 FileSystem|seam|AndroidFileSystem|JvmFileSystem|real|injected|-|
 HostEnvironmentPort|seam|AndroidHostEnvironment|JvmHostEnvironment|real|injected|-|
+DeviceMetadata|seam|AndroidDeviceMetadata|JvmDeviceMetadata|real|injected|-|Display metadata for the device registry: Android reads the user-visible device name setting or Build.MODEL, desktop reads the host name or a neutral label. Neither reads a hardware identifier, MAC, IMEI or serial.
 FileRevealer|seam|AndroidFileRevealer|JvmFileRevealer|real|injected|-|
 FileSourceFactory|seam|AndroidFileSourceFactory|JvmFileSourceFactory|real|injected|-|
 SharePort|seam|AndroidSharePort|JvmSharePort|real|injected|-|

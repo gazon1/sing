@@ -8,6 +8,8 @@ import com.singularity.todo.core.coroutines.loggingBackgroundFailureHandler
 import com.singularity.todo.core.platform.monoClockMillis
 import com.singularity.todo.core.sync.DataStoreHlcStore
 import com.singularity.todo.core.sync.DataStoreSyncPrefs
+import com.singularity.todo.core.sync.DeviceRegistrationService
+import com.singularity.todo.core.sync.DeviceRegistryRepository
 import com.singularity.todo.core.sync.HlcFactory
 import com.singularity.todo.core.sync.HlcStore
 import com.singularity.todo.core.sync.OutboxService
@@ -25,6 +27,8 @@ import com.singularity.todo.core.sync.SyncApiClient
 import com.singularity.todo.core.sync.SyncAuthBridge
 import com.singularity.todo.core.sync.SyncBootstrapper
 import com.singularity.todo.core.sync.SyncCoordinator
+import com.singularity.todo.core.sync.SyncDeviceApi
+import com.singularity.todo.core.sync.SyncDeviceRepository
 import com.singularity.todo.core.sync.SyncDocumentWriter
 import com.singularity.todo.core.sync.SyncEngine
 import com.singularity.todo.core.sync.SyncEngineState
@@ -36,8 +40,10 @@ import com.singularity.todo.core.sync.SyncRpc
 import com.singularity.todo.core.sync.SyncRunner
 import com.singularity.todo.core.sync.SyncScopeProvider
 import com.singularity.todo.core.sync.SyncStateRepository
+import com.singularity.todo.core.version.appVersion
 import com.singularity.todo.feature.notes.domain.port.NotesRepository
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.sync.presentation.SyncViewModel
 import com.singularity.todo.feature.tags.TagsRepository
@@ -91,7 +97,14 @@ fun syncModule(): org.koin.core.module.Module =
         // so the parsing — where a 64-bit log position is read, and where a malformed
         // response has to become an AppError — is testable without a network.
         single<SyncRpc> { PostgrestSyncRpc(get()) }
-        single<SyncApiClient> { SupabaseSyncApiClient(get<SyncRpc>()) }
+        single { SupabaseSyncApiClient(get()) }
+        single<SyncApiClient> { get<SupabaseSyncApiClient>() }
+        single<SyncDeviceApi> { get<SupabaseSyncApiClient>() }
+
+        // Device registration and heartbeat: one implementation of the payload, used by
+        // the sync cycle and matched against the server's registry contract.
+        single { deviceRegistrationService() }
+        single<DeviceRegistryRepository> { SyncDeviceRepository(get()) }
 
         // SyncPrefs: DataStore-backed (not in-memory).
         single<SyncPrefs> { DataStoreSyncPrefs(get(), get(), clock = get()) }
@@ -252,6 +265,7 @@ fun syncModule(): org.koin.core.module.Module =
                 repository = get(),
                 stateRepository = get(),
                 scopeProvider = get(),
+                deviceRegistry = get(),
                 crashReporter = get(),
             )
         }
@@ -301,6 +315,7 @@ private fun Scope.syncEngine(): SyncEngine {
             writerProvider = { get<SyncDocumentWriter>() },
             retryPolicy = get(),
             scope = get(),
+            deviceIdProvider = get(),
         )
     // getHandlers lambda uses get<SyncEngine>() — Koin resolves engine as a singleton,
     // so this returns the same instance. The lambda is not invoked during construction.
@@ -335,6 +350,7 @@ private fun Scope.syncEngine(): SyncEngine {
         scope = get(),
         crashReporter = get(),
         hlcFactory = get(),
+        deviceRegistration = get(),
         state = state,
         pushPhase = pushPhase,
         pullPhase = pullPhase,
@@ -342,6 +358,15 @@ private fun Scope.syncEngine(): SyncEngine {
         syncAuthBridge = get(),
     )
 }
+
+private fun Scope.deviceRegistrationService(): DeviceRegistrationService =
+    DeviceRegistrationService(
+        deviceIdProvider = get(),
+        metadata = get(),
+        api = get(),
+        appVersionName = appVersion().name,
+        clock = get(),
+    )
 
 private fun Scope.syncRunner(): SyncRunner =
     SyncRunner(
@@ -363,6 +388,7 @@ private fun Scope.syncDocumentWriter(): SyncDocumentWriter =
         tagRepo = get<TagsRepository>(),
         tagGroupRepo = get<TagGroupRepository>(),
         timeTrackingRepo = get<TimeTrackingRepository>(),
+        profileRepo = get<ProfileRepository>(),
         currentUser = get<ProfileAwareCurrentUser>(),
     )
 

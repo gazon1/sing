@@ -562,6 +562,11 @@ kotlin {
         jvmTest.dependencies {
             implementation(libs.androidx.sqlite.bundled)
             implementation(libs.androidx.room3.testing)
+            // The shared sync server (#2686): a double that speaks the production
+            // sync contract, and that the shipped artefacts must not carry. It lives
+            // in `:shared-test-fixtures` because the Kotlin Multiplatform plugin does
+            // not publish a consumable test-fixtures variant out of this module.
+            implementation(project(":shared-test-fixtures"))
             // Architecture boundary tests (ArchitectureTest) — structural assertions
             // over commonMain sources, enforced as part of the regular test run.
             implementation(libs.konsist)
