@@ -167,7 +167,8 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
                 kill(process, descendants)
                 val note = finishReading(pump)
                 error(
-                    "the Supabase CLI did not finish within ${describe(timeout)}:\n" +
+                    "the Supabase CLI did not finish within ${describe(timeout)} " +
+                        "(${timeout.toMillis()} ms):\n" +
                         "${command.joinToString(" ")}\n${collected.text}\n$note",
                 )
             }
@@ -359,7 +360,10 @@ private class BoundedOutput(private val limit: Int = LIMIT) {
                 buildString {
                     append(buffer)
                     if (dropped > 0) {
-                        append("\n… $dropped more characters were printed and are not shown …\n")
+                        append(
+                            "\n… output truncated: $dropped more characters were printed and " +
+                                "are not shown (the limit is $limit characters) …\n",
+                        )
                     }
                 }
             }

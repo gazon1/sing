@@ -5,24 +5,25 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.Duration
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
  * The timeout, and the fact that it is a timeout.
  *
- * The CLI is given ten minutes, and the ten minutes have to mean something: a
- * CLI that hangs must be killed, and the failure must say so. The old shape
- * of the call read the output to the end BEFORE it waited for the process,
- * and the read waits for the stream — so a CLI that hung while holding its
- * output open never reached the wait, the ten minutes were never enforced,
- * and the test hung where it was supposed to fail. A timeout that cannot
- * fire is not a timeout.
+ * The CLI is given a deadline, and the deadline has to mean something: a CLI
+ * that hangs must be KILLED — the CLI itself and everything it started — and
+ * the failure must say what the deadline was and what the CLI had printed.
+ * A timeout that only stops the waiting is not a timeout: the process is
+ * still running, and the machine is still doing the work the test was
+ * supposed to have stopped.
  *
- * The CLI here is a script that prints and then sleeps: it holds its output
- * open, exactly as a hung CLI does, and it starts a child of its own, so the
- * kill has to reach the child too.
+ * The CLI here is a script that prints, starts a child of its own and then
+ * sleeps: it holds its output open, exactly as a hung CLI does, and it leaves
+ * a child that a kill has to reach too.
  */
 @Tag("slow")
 class SupabaseCliTimeoutTest {
@@ -31,11 +32,16 @@ class SupabaseCliTimeoutTest {
 
     @Test
     fun `a CLI that hangs is killed, and the timeout is reported`() {
+        val cliPidFile = tempDir.resolve("cli.pid")
+        val childPidFile = tempDir.resolve("child.pid")
         val script = tempDir.resolve("hanging-cli.sh")
         script.writeText(
             """
             #!/bin/sh
             echo 'the CLI says hello'
+            sleep 300 &
+            echo ${'$'}! > '$childPidFile'
+            echo ${'$'}${'$'} > '$cliPidFile'
             sleep 300
             """.trimIndent() + "\n",
         )
@@ -59,6 +65,10 @@ class SupabaseCliTimeoutTest {
             "the timeout was not reported:\n$message",
         )
         assertTrue(
+            message.contains("5 seconds (5000 ms)"),
+            "the failure does not name the timeout that actually fired:\n$message",
+        )
+        assertTrue(
             message.contains("the CLI says hello"),
             "what the CLI printed before it hung was lost:\n$message",
         )
@@ -66,5 +76,22 @@ class SupabaseCliTimeoutTest {
             elapsed < Duration.ofMinutes(2),
             "the timeout did not fire — the call took $elapsed, and the CLI sleeps for five minutes",
         )
+
+        assertFalse(
+            isAlive(cliPidFile.readText().trim().toLong()),
+            "the CLI is still running — the timeout stopped the waiting, not the process",
+        )
+        assertFalse(
+            isAlive(childPidFile.readText().trim().toLong()),
+            "the child the CLI started is still running — the timeout killed the CLI " +
+                "but not everything the CLI had started",
+        )
     }
+
+    /** Whether the process with this number is still running. */
+    private fun isAlive(pid: Long): Boolean =
+        ProcessHandle
+            .of(pid)
+            .map { it.isAlive }
+            .orElse(false)
 }
