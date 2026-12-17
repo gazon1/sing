@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,13 +43,22 @@ fun ViewModeDropdown(
     var expanded by remember { mutableStateOf(false) }
     val palette: CalendarPalette = LocalCalendarPalette.current
 
-    Box(modifier = modifier) {
+    Box(
+        modifier =
+            modifier
+                // The selected mode's tag sits here, on the dropdown itself, and
+                // not on the label inside it: the trigger is a clickable, and a
+                // clickable merges its descendants — a tag below it survives in
+                // the tree but not in the *merged* one, which is the tree a flow
+                // drives. Here it stays addressable.
+                .testTag(TestTags.calendarViewModeSelected(selected.name)),
+    ) {
         Row(
             modifier =
                 Modifier
                     .testTag(TestTags.CALENDAR_VIEW_MODE_TRIGGER)
                     .background(palette.surface, RoundedCornerShape(8.dp))
-                    .clickable { expanded = true }
+                    .clickable(role = Role.Button) { expanded = true }
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -62,10 +72,6 @@ fun ViewModeDropdown(
                 // viewport — so a longer mode name would wrap here without it.
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                // The label is the app's own wording; the tag says which mode is
-                // selected, so a flow can assert the mode without asserting the
-                // word the app chose for it.
-                modifier = Modifier.testTag(TestTags.calendarViewModeSelected(selected.name)),
             )
             Spacer(modifier = Modifier.width(4.dp))
             Icon(

@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -225,4 +226,4 @@ private fun JsonElement?.text(): String? = (this as? JsonPrimitive)?.contentOrNu
 private fun Modifier.tapWhen(
     enabled: Boolean,
     onClick: () -> Unit,
-): Modifier = if (enabled) this.clickable(onClick = onClick) else this
+): Modifier = if (enabled) this.clickable(onClick = onClick, role = Role.Button) else this
