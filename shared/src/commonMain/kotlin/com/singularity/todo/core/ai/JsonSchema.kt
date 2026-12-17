@@ -20,7 +20,8 @@ import kotlinx.serialization.json.buildJsonObject
  *
  * A tool's arguments are a data class, and this renders what a data class can hold:
  *
- * - `String`/`Char` → string, `Boolean` → boolean, `Int`/`Long`/`Short`/`Byte` → integer,
+ * - `String` → string, `Char` → a string of exactly one character, `Boolean` → boolean,
+ *   `Byte`/`Short`/`Int`/`Long` → an integer within the range of the type,
  *   `Float`/`Double` → number;
  * - an enum → a string with its values listed;
  * - a list or a set → an array with the schema of its items;
@@ -87,42 +88,106 @@ object JsonSchema {
 
     private fun baseSchema(descriptor: SerialDescriptor): JsonElement =
         when (descriptor.kind) {
-            PrimitiveKind.STRING -> typed("string")
+            PrimitiveKind.STRING -> {
+                typed("string")
+            }
 
-            PrimitiveKind.CHAR -> typed("string")
+            PrimitiveKind.CHAR -> {
+                typed(
+                    "string",
+                    "minLength" to JsonPrimitive(1),
+                    "maxLength" to JsonPrimitive(1),
+                )
+            }
 
-            PrimitiveKind.BOOLEAN -> typed("boolean")
+            PrimitiveKind.BOOLEAN -> {
+                typed("boolean")
+            }
 
-            PrimitiveKind.BYTE,
-            PrimitiveKind.SHORT,
-            PrimitiveKind.INT,
-            PrimitiveKind.LONG,
-            -> typed("integer")
+            PrimitiveKind.BYTE -> {
+                typed(
+                    "integer",
+                    "minimum" to JsonPrimitive(Byte.MIN_VALUE.toLong()),
+                    "maximum" to JsonPrimitive(Byte.MAX_VALUE.toLong()),
+                )
+            }
+
+            PrimitiveKind.SHORT -> {
+                typed(
+                    "integer",
+                    "minimum" to JsonPrimitive(Short.MIN_VALUE.toLong()),
+                    "maximum" to JsonPrimitive(Short.MAX_VALUE.toLong()),
+                )
+            }
+
+            PrimitiveKind.INT -> {
+                typed(
+                    "integer",
+                    "minimum" to JsonPrimitive(Int.MIN_VALUE.toLong()),
+                    "maximum" to JsonPrimitive(Int.MAX_VALUE.toLong()),
+                )
+            }
+
+            PrimitiveKind.LONG -> {
+                typed(
+                    "integer",
+                    "minimum" to JsonPrimitive(Long.MIN_VALUE),
+                    "maximum" to JsonPrimitive(Long.MAX_VALUE),
+                )
+            }
 
             PrimitiveKind.FLOAT,
             PrimitiveKind.DOUBLE,
-            -> typed("number")
+            -> {
+                typed("number")
+            }
 
-            SerialKind.ENUM -> enumSchema(descriptor)
+            SerialKind.ENUM -> {
+                enumSchema(descriptor)
+            }
 
             StructureKind.LIST,
-            -> arraySchema(descriptor)
+            -> {
+                arraySchema(descriptor)
+            }
 
-            StructureKind.MAP -> mapSchema(descriptor)
+            StructureKind.MAP -> {
+                mapSchema(descriptor)
+            }
 
             StructureKind.CLASS,
             StructureKind.OBJECT,
-            -> objectSchema(descriptor)
+            -> {
+                objectSchema(descriptor)
+            }
 
             // A polymorphic or contextual type has no honest schema: the model would be
             // told it may send anything, and the tool would fail on what it was promised.
             PolymorphicKind.OPEN,
             PolymorphicKind.SEALED,
             SerialKind.CONTEXTUAL,
-            -> unsupported(descriptor)
+            -> {
+                unsupported(descriptor)
+            }
         }
 
-    private fun typed(type: String): JsonObject = buildJsonObject { put("type", JsonPrimitive(type)) }
+    /**
+     * A typed schema, with the constraints that the type carries.
+     *
+     * The constraints are the ones the serializer itself enforces: a value outside them
+     * is refused when the arguments are decoded, so a schema that did not name them
+     * would promise the model a call the tool cannot accept. A numeric bound is written
+     * as a long, so the range of [Long] keeps its last digit instead of being rounded
+     * through a double.
+     */
+    private fun typed(
+        type: String,
+        vararg constraints: Pair<String, JsonElement>,
+    ): JsonObject =
+        buildJsonObject {
+            put("type", JsonPrimitive(type))
+            constraints.forEach { (name, value) -> put(name, value) }
+        }
 
     private fun enumSchema(descriptor: SerialDescriptor): JsonObject =
         buildJsonObject {

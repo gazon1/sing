@@ -3,16 +3,19 @@ package com.singularity.todo.core.ai
 import kotlinx.serialization.Contextual
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.serializer
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -85,6 +88,24 @@ class JsonSchemaTest {
     @Serializable
     data class NestedMap(val values: Map<String, Map<String, Int>> = emptyMap())
 
+    @Serializable
+    data class ByteArgs(val value: Byte)
+
+    @Serializable
+    data class ShortArgs(val value: Short)
+
+    @Serializable
+    data class IntArgs(val value: Int)
+
+    @Serializable
+    data class LongArgs(val value: Long)
+
+    @Serializable
+    data class CharArgs(val value: Char)
+
+    @Serializable
+    data class NullableByteArgs(val value: Byte? = null)
+
     private fun schemaOf(serializer: KSerializer<*>): JsonObject =
         Json.parseToJsonElement(JsonSchema.of(serializer)).jsonObject
 
@@ -93,6 +114,9 @@ class JsonSchemaTest {
 
     private fun JsonObject.required(): List<String> =
         this["required"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
+
+    private inline fun <reified T> decode(raw: String): T =
+        ToolJson.decodeFromJsonElement(serializer(), Json.parseToJsonElement(raw))
 
     @Test
     fun `a property without a default is required and one with a default is not`() {
@@ -282,5 +306,101 @@ class JsonSchemaTest {
             JsonPrimitive("integer"),
             inner["additionalProperties"]!!.jsonObject["type"],
         )
+    }
+
+    @Test
+    fun `a byte is an integer within the range of a byte`() {
+        val property = schemaOf(ByteArgs.serializer()).property("value")
+
+        assertEquals(JsonPrimitive("integer"), property["type"])
+        assertEquals("-128", property["minimum"]!!.jsonPrimitive.content)
+        assertEquals("127", property["maximum"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a short is an integer within the range of a short`() {
+        val property = schemaOf(ShortArgs.serializer()).property("value")
+
+        assertEquals(JsonPrimitive("integer"), property["type"])
+        assertEquals("-32768", property["minimum"]!!.jsonPrimitive.content)
+        assertEquals("32767", property["maximum"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `an int is an integer within the range of an int`() {
+        val property = schemaOf(IntArgs.serializer()).property("value")
+
+        assertEquals(JsonPrimitive("integer"), property["type"])
+        assertEquals("-2147483648", property["minimum"]!!.jsonPrimitive.content)
+        assertEquals("2147483647", property["maximum"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a long is an integer within the range of a long`() {
+        val property = schemaOf(LongArgs.serializer()).property("value")
+
+        assertEquals(JsonPrimitive("integer"), property["type"])
+        assertEquals(
+            "-9223372036854775808",
+            property["minimum"]!!.jsonPrimitive.content,
+            "the bound of a long keeps every digit",
+        )
+        assertEquals("9223372036854775807", property["maximum"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a char is a string of exactly one character`() {
+        val property = schemaOf(CharArgs.serializer()).property("value")
+
+        assertEquals(JsonPrimitive("string"), property["type"])
+        assertEquals("1", property["minLength"]!!.jsonPrimitive.content)
+        assertEquals("1", property["maxLength"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `the values at the edges of a range are read and the ones beyond are refused`() {
+        assertEquals((-128).toByte(), decode<Byte>("-128"))
+        assertEquals(127.toByte(), decode<Byte>("127"))
+        assertFailsWith<SerializationException> { decode<Byte>("-129") }
+        assertFailsWith<SerializationException> { decode<Byte>("128") }
+
+        assertEquals((-32768).toShort(), decode<Short>("-32768"))
+        assertEquals(32767.toShort(), decode<Short>("32767"))
+        assertFailsWith<SerializationException> { decode<Short>("-32769") }
+        assertFailsWith<SerializationException> { decode<Short>("32768") }
+
+        assertEquals(-2147483648, decode<Int>("-2147483648"))
+        assertEquals(2147483647, decode<Int>("2147483647"))
+        assertFailsWith<SerializationException> { decode<Int>("-2147483649") }
+        assertFailsWith<SerializationException> { decode<Int>("2147483648") }
+
+        assertEquals(Long.MIN_VALUE, decode<Long>("-9223372036854775808"))
+        assertEquals(Long.MAX_VALUE, decode<Long>("9223372036854775807"))
+        assertFailsWith<SerializationException> { decode<Long>("-9223372036854775809") }
+        assertFailsWith<SerializationException> { decode<Long>("9223372036854775808") }
+    }
+
+    @Test
+    fun `a char of one character is read and a longer one is refused`() {
+        assertEquals('c', decode<Char>("\"c\""))
+        assertFailsWith<SerializationException> { decode<Char>("\"ab\"") }
+        assertFailsWith<NoSuchElementException> { decode<Char>("\"\"") }
+    }
+
+    @Test
+    fun `a nullable number keeps null and its bounds`() {
+        val variants =
+            schemaOf(
+                NullableByteArgs.serializer(),
+            ).property("value")["anyOf"]!!.jsonArray.map { it.jsonObject }
+        val number = variants.first { it["type"] == JsonPrimitive("integer") }
+
+        assertEquals(JsonPrimitive("null"), variants.first { it["type"] == JsonPrimitive("null") }["type"])
+        assertEquals("-128", number["minimum"]!!.jsonPrimitive.content)
+        assertEquals("127", number["maximum"]!!.jsonPrimitive.content)
+
+        assertNull(decode<Byte?>("null"))
+        assertEquals(127.toByte(), decode<Byte?>("127"))
+        assertFailsWith<SerializationException> { decode<Byte?>("128") }
     }
 }
