@@ -292,7 +292,22 @@ abstract class IsolatedProcessTask : DefaultTask() {
                 }
                 process.waitFor(100, java.util.concurrent.TimeUnit.MILLISECONDS)
             }
-            runCatching { readerThread.join() }
+            // The main process exiting is NOT enough: a child that inherited its
+            // stdout/stderr keeps the pipe open and the reader blocked. End the
+            // whole tree first, then wait for the reader with a bound.
+            terminateProcessTree(process)
+            val readerFinished =
+                runCatching {
+                    readerThread.join(5000)
+                    true
+                }.getOrDefault(false) && !readerThread.isAlive
+            if (!readerFinished) {
+                readerThread.interrupt()
+                runCatching { readerThread.join(1000) }
+                throw GradleException(
+                    what + " failed: the output reader did not finish after the process tree ended",
+                )
+            }
             val code = process.exitValue()
             val text = output.toString()
             if (code != 0) {
@@ -365,6 +380,7 @@ abstract class IsolatedProcessTask : DefaultTask() {
                 if (descendant.isAlive) {
                     descendant.destroyForcibly()
                 }
+                runCatching { descendant.onExit().get(2, java.util.concurrent.TimeUnit.SECONDS) }
             }
         }
     }
