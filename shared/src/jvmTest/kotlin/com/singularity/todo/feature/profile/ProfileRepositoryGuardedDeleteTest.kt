@@ -432,6 +432,11 @@ class ProfileRepositoryGuardedDeleteTest {
             events.add("wipe")
             return ContentResetResult(emptyList())
         }
+
+        override suspend fun resetContentFor(
+            user: UserId,
+            afterCommit: ((suspend () -> Unit) -> Unit)?,
+        ): ContentResetResult = resetContent(afterCommit)
     }
 
     private companion object {

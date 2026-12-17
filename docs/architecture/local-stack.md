@@ -83,11 +83,28 @@ done
 | `2026-10-07-sync_schema.sql` | схема синхронизации, функции RPC |
 | `2026-10-24-backup_storage_bucket.sql` | бакет `backups` и его политики RLS |
 | `2026-10-24-google_calendar_grants.sql` | таблица грантов Google Calendar |
+| `2026-12-14-profile_lifecycle_sync.sql` | account-wide profile lifecycle, tombstones и RPC |
 
 `infra/supabase/sync_field_allowlist_seed.sql` — описание, а не миграция: он
 перечисляет имена полей, которые сервер принимает в патче, и лежит вне
 `infra/supabase/migrations/` именно потому, что это описание, а не изменение
 живой таблицы. Живую таблицу наполняет `2026-10-07-sync_schema.sql`.
+
+## SQL-интеграция lifecycle
+
+`infra/supabase/tests/profile-lifecycle-server-integration-test.sql` — реальный набор против живой базы:
+создание, обновление, повторное удаление, изоляция аккаунтов, права, атомарность
+удаления и гонка «push против delete» через две сессии `dblink`. Файл мутирует таблицы
+синхронизации, поэтому запускать его нужно на одноразовой локальной базе, и под
+суперпользователем (см. шапку файла):
+
+```bash
+docker exec -e PGPASSWORD=postgres -i supabase-db \
+  psql -U supabase_admin -h 127.0.0.1 -d postgres -v ON_ERROR_STOP=1 \
+  < infra/supabase/tests/profile-lifecycle-server-integration-test.sql
+```
+
+Успешный прогон заканчивается строкой `profile lifecycle server integration: PASS`.
 
 ## Как проверить, что применилось
 

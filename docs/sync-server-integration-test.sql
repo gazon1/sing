@@ -281,7 +281,7 @@ begin
         (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
           where n.nspname = 'public' and p.proname like 'sync\_%'
             and has_function_privilege('anon', p.oid, 'EXECUTE')),
-        0);
+        0::bigint);
 
     -- The half that was missing. The ADR says "Direct table access is revoked. The
     -- clients call four functions and nothing else", and the test plan's RL-05

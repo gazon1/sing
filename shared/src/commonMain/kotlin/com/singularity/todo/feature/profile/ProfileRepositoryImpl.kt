@@ -7,6 +7,7 @@ import com.singularity.todo.core.database.ProfileDao
 import com.singularity.todo.core.database.ProfileEntity
 import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.error.runCatchingCancellable
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.sync.SyncOutboxDao
 import com.singularity.todo.core.wipe.ContentResetter
 import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
@@ -46,12 +47,20 @@ import kotlin.time.Instant
  *   The check and the delete are one step only because they share a transaction:
  *   a count that is read in one moment and a delete that happens in another is a
  *   window, and a change that lands in the window is a change nobody warned about.
+ * @property currentAccountIdProvider the account that owns the profiles, or null when
+ *   nobody is signed in. The owner is what the lifecycle feed is keyed by, so a
+ *   profile change that happens before the sign-in is not queued for an account that
+ *   does not exist yet.
+ * @property lifecycleJournalProvider the account-level journal of profile lifecycle
+ *   changes. Null when the process has none — the local change then stays local.
  */
 data class ProfileRepositoryCollaborators(
     val contentResetterProvider: () -> ContentResetter? = { null },
     val currentUserProvider: () -> ProfileAwareCurrentUser? = { null },
     val syncOutboxDaoProvider: () -> SyncOutboxDao? = { null },
     val unitOfWorkProvider: () -> UnitOfWork? = { null },
+    val currentAccountIdProvider: () -> String? = { null },
+    val lifecycleJournalProvider: () -> ProfileLifecycleJournal? = { null },
 )
 
 /**
@@ -102,6 +111,9 @@ class ProfileRepositoryImpl(
     // Collect DataStore into a StateFlow for activeProfileId
     private val _activeProfileId = MutableStateFlow(fixedProfileId ?: ProfileId.default)
 
+    /** The account the profiles belong to, and what that account says about them. */
+    private val account = ProfileAccountScope(collaborators)
+
     init {
         // The stored active profile is read only when there is one to read.
         val state = activeProfileState
@@ -123,13 +135,21 @@ class ProfileRepositoryImpl(
 
     override suspend fun create(item: Profile): Result<Profile> =
         runCatchingCancellable {
-            val entity = item.toEntity()
-            profileDao.upsert(entity)
+            // The server refuses a blank name, so a profile that carries one would
+            // queue an operation that can never be delivered.
+            Profile.validateName(item.name)
+            val ownerId = account.accountId()
+            account.inTransaction {
+                account.rejectTombstoned(ownerId, item.id)
+                profileDao.upsert(item.toEntity().copy(userId = ownerId))
+                account.journalUpsert(ownerId, item)
+            }
             item
         }
 
     override suspend fun update(item: Profile): Result<Profile> =
         runCatchingCancellable {
+            Profile.validateName(item.name)
             val existing =
                 profileDao.getById(item.id.value)
                     ?: throw IllegalArgumentException("Profile not found: ${item.id.value}")
@@ -140,7 +160,12 @@ class ProfileRepositoryImpl(
                     colorIdx = item.colorIdx,
                     updatedAt = instantToEpochMillis(clock.now()),
                 )
-            profileDao.upsert(updated)
+            val ownerId = existing.userId ?: account.accountId()
+            account.inTransaction {
+                account.rejectTombstoned(ownerId, item.id)
+                profileDao.upsert(updated)
+                account.journalUpsert(ownerId, updated.toDomain())
+            }
             updated.toDomain()
         }
 
@@ -194,8 +219,8 @@ class ProfileRepositoryImpl(
      *
      * A transaction also serializes the delete against the writes that queue
      * changes: they are writes to the same database, so a change that is committed
-     * before the delete is counted by it, and a change committed after it belongs
-     * to a profile that is already gone rather than to one that was deleted on a
+     * before the delete is counted by it, and a change committed after it belongs to
+     * a profile that is already gone rather than to one that was deleted on a
      * stale count.
      */
     override suspend fun deleteWithUnsentChanges(
@@ -217,11 +242,7 @@ class ProfileRepositoryImpl(
                         "No sync queue is available to count the unsent changes of ${profileId.value}",
                     )
             val owner =
-                collaborators
-                    .currentUserProvider()
-                    ?.userId
-                    ?.value
-                    ?.value
+                account.ownerId()
                     ?: error(
                         "No current user is available to count the unsent changes of ${profileId.value}",
                     )
@@ -265,7 +286,7 @@ class ProfileRepositoryImpl(
                                 // the database has already forgotten, so the switch cannot be
                                 // the thing that a later failure takes away.
                                 registerAfterCommit { switchToTheDefaultProfileAfterCommit(profileId) }
-                                wipeProfile(profileId, registerAfterCommit)
+                                wipeProfile(profileId, owner, registerAfterCommit)
                                 ProfileDeleteOutcome.Deleted
                             }
                         }
@@ -306,9 +327,10 @@ class ProfileRepositoryImpl(
      * The delete itself: the profile's content first, then the profile's row.
      *
      * The content goes first so that the rows do not orphan under the profile's
-     * scoped userId. The resetter is active-profile scoped, so the current user is
-     * pointed at the profile being deleted for the duration — and put back where it
-     * was, whatever happens.
+     * scoped userId. The reset is asked for by the scoped id of the profile being
+     * deleted, not through the ambient active profile: the profile being deleted is
+     * not necessarily the one this process works as, and a switch in the middle of
+     * the delete would move the ground under it.
      *
      * The [registerAfterCommit] of the transaction this delete runs in is handed to
      * the resetter: the files of the deleted attachments are deleted when this
@@ -317,19 +339,17 @@ class ProfileRepositoryImpl(
      */
     private suspend fun wipeProfile(
         id: ProfileId,
+        owner: String,
         registerAfterCommit: (suspend () -> Unit) -> Unit,
     ) {
-        val currentUser = collaborators.currentUserProvider()
-        val previousProfileId = currentUser?.profileId?.value
-        try {
-            currentUser?.switchToProfileNow(id)
-            collaborators.contentResetterProvider()?.resetContent(registerAfterCommit)
-        } finally {
-            if (previousProfileId != null && previousProfileId != id) {
-                currentUser?.switchToProfileNow(previousProfileId)
-            }
-        }
+        collaborators
+            .contentResetterProvider()
+            ?.resetContentFor(scopedUserIdFor(id, UserId(owner)), registerAfterCommit)
         profileDao.deleteById(id.value)
+        // The lifecycle journal is written in the same transaction as the delete: a
+        // deletion that is rolled back must not leave the account believing the
+        // profile is gone, and a deletion that is committed must never be lost.
+        collaborators.lifecycleJournalProvider()?.recordDelete(owner, id)
     }
 
     /**
@@ -379,11 +399,7 @@ class ProfileRepositoryImpl(
                     "No sync queue is available to count the unsent changes of ${profileId.value}",
                 )
         val owner =
-            collaborators
-                .currentUserProvider()
-                ?.userId
-                ?.value
-                ?.value
+            account.ownerId()
                 ?: error(
                     "No current user is available to count the unsent changes of ${profileId.value}",
                 )
@@ -416,23 +432,54 @@ class ProfileRepositoryImpl(
         }
     }
 
+    /**
+     * Applies the active-profile half of a remote deletion.
+     *
+     * The tombstone names the profile that is gone; this moves the process off it
+     * and onto the fallback the caller picked, and leaves the process alone when it
+     * was working as another profile — a deletion on another device is not a reason
+     * to move a device that is working as something else.
+     */
+    override suspend fun activateAfterRemoteDeletion(
+        deletedId: ProfileId,
+        fallbackId: ProfileId,
+    ): Result<Unit> =
+        runCatchingCancellable {
+            if (_activeProfileId.value == deletedId) {
+                _activeProfileId.value = fallbackId
+                activeProfileState?.write(fallbackId)
+            }
+        }
+
     override suspend fun findByName(name: String): Profile? = profileDao.findByName(name)?.toDomain()
 
     override suspend fun ensureDefaults(extraProfiles: List<Triple<String, String, Int>>) {
-        // Idempotent: if a default profile already exists, leave it.
+        val ownerId = account.accountId()
+        // Idempotent: if a default profile already exists, leave it. A tombstoned
+        // default id is never recreated; the fallback gets a fresh id instead.
         if (profileDao.getDefault() == null) {
-            val now = instantToEpochMillis(clock.now())
-            profileDao.upsert(
-                ProfileEntity(
-                    id = ProfileId.default.value,
+            val defaultId =
+                if (ownerId != null &&
+                    collaborators.lifecycleJournalProvider()?.isTombstoned(ownerId, ProfileId.default) == true
+                ) {
+                    ProfileId.generate()
+                } else {
+                    ProfileId.default
+                }
+            val profile =
+                Profile(
+                    id = defaultId,
                     name = "Personal",
                     emoji = "🏠",
                     colorIdx = 0,
                     isDefault = true,
-                    createdAt = now,
-                    updatedAt = now,
-                ),
-            )
+                    createdAt = clock.now(),
+                    updatedAt = clock.now(),
+                )
+            account.inTransaction {
+                profileDao.upsert(profile.toEntity().copy(userId = ownerId))
+                account.journalUpsert(ownerId, profile)
+            }
         }
         // Avoid duplicates for extra profiles — match names that already exist.
         val wantedNames = extraProfiles.map { it.first }.toSet()
@@ -440,18 +487,20 @@ class ProfileRepositoryImpl(
         val existingNames = profileDao.allNames().filter { it in wantedNames }.toSet()
         for ((name, emoji, colorIdx) in extraProfiles) {
             if (name in existingNames) continue
-            val now = instantToEpochMillis(clock.now())
-            profileDao.upsert(
-                ProfileEntity(
-                    id = ProfileId.generate().value,
+            val profile =
+                Profile(
+                    id = ProfileId.generate(),
                     name = name,
                     emoji = emoji,
                     colorIdx = colorIdx,
                     isDefault = false,
-                    createdAt = now,
-                    updatedAt = now,
-                ),
-            )
+                    createdAt = clock.now(),
+                    updatedAt = clock.now(),
+                )
+            account.inTransaction {
+                profileDao.upsert(profile.toEntity().copy(userId = ownerId))
+                account.journalUpsert(ownerId, profile)
+            }
         }
     }
 }

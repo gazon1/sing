@@ -36,6 +36,9 @@ import com.singularity.todo.core.draft.UserScopedDraftStore
 import com.singularity.todo.core.files.JvmFileSystem
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.sync.FakeSyncRepository
+import com.singularity.todo.core.sync.ProfileLifecycleOutboxEntity
+import com.singularity.todo.core.sync.ProfileLifecycleStateEntity
+import com.singularity.todo.core.sync.ProfileTombstoneEntity
 import com.singularity.todo.core.sync.RemoteConfigEntity
 import com.singularity.todo.core.sync.SyncDeadLetterEntity
 import com.singularity.todo.core.sync.SyncOutboxEntity
@@ -1783,6 +1786,9 @@ class ProfileResetReachesTheWholeProfileTest {
             "sync_shadow" to { db.syncShadowDao().get(ownerId, profileId, "task", "task-${alice.value}") != null },
             "sync_outbox" to { db.syncOutboxDao().countForOwner(ownerId) > 0 },
             "sync_dead_letter" to { db.syncDeadLetterDao().countForOwner(ownerId) > 0 },
+            "profile_lifecycle_outbox" to { db.profileLifecycleOutboxDao().countForOwner(ownerId) > 0 },
+            "profile_lifecycle_state" to { db.profileLifecycleStateDao().get(ownerId) != null },
+            "profile_tombstone" to { db.profileTombstoneDao().countForOwner(ownerId) > 0 },
             "calendar_sync_state" to {
                 db.calendarSyncStateDao().get(alice.value, "google", "primary") != null
             },
@@ -2224,11 +2230,34 @@ class ProfileResetReachesTheWholeProfileTest {
                 attempts = 1,
             ),
         )
+        seedProfileLifecycleTables(uid)
         db.calendarSyncStateDao().upsert(
             CalendarSyncStateEntity(
                 userId = uid,
                 provider = "google",
                 calendarId = "primary",
+            ),
+        )
+    }
+
+    private suspend fun seedProfileLifecycleTables(uid: String) {
+        db.profileLifecycleOutboxDao().insert(
+            ProfileLifecycleOutboxEntity(
+                operationId = "lifecycle-$uid",
+                ownerId = ownerId,
+                profileId = profileId,
+                operation = "upsert",
+                payload = "{}",
+                createdAt = 0L,
+            ),
+        )
+        db.profileLifecycleStateDao().insertIfAbsent(ProfileLifecycleStateEntity(ownerId = ownerId))
+        db.profileTombstoneDao().upsert(
+            ProfileTombstoneEntity(
+                ownerId = ownerId,
+                profileId = "deleted-$uid",
+                deletedAt = 0L,
+                lifecycleLsn = 1L,
             ),
         )
     }

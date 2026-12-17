@@ -255,6 +255,15 @@ internal val tablesWithoutABackupRow: Map<String, String> =
         "profile_cleanup_obligation" to
             "the journal of the work a profile wipe owes — a cleanup job's own scratch, " +
             "not the account's data",
+        "profile_lifecycle_outbox" to
+            "the queue of profile changes waiting to be sent — the device's own unsent " +
+            "intent, not the account's content",
+        "profile_lifecycle_state" to
+            "the cursor of the account-wide profile feed — the device's own progress, " +
+            "not the account's content",
+        "profile_tombstone" to
+            "the local record of the profiles that are gone for good — a restored tombstone " +
+            "would bring back a deleted profile, so they arrive from the server's feed",
         "sync_outbox" to
             "the queue of changes waiting to be sent to the server — the sync machinery, not the data itself",
         "sync_dead_letter" to

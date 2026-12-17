@@ -309,6 +309,19 @@ internal class PushPhase(
                     failed++
                 }
 
+                result.error == SyncProtocol.PROFILE_DELETED -> {
+                    val entity = pending.firstOrNull { row -> row.patchId == result.patchId }
+                    if (entity != null) {
+                        deadLetter(
+                            entity = entity,
+                            reason = SyncProtocol.PROFILE_DELETED,
+                            activeScope = activeScope,
+                            attempts = maxOf(entity.attempts + 1, retryPolicy.maxAttempts),
+                        )
+                    }
+                    failed++
+                }
+
                 else -> {
                     outboxDao.delete(result.patchId)
                     settleShadow(patch, applied = false, scope = activeScope)
@@ -443,35 +456,7 @@ internal class PushPhase(
         val reason = result.error ?: "Unknown error"
 
         if (retryPolicy.isExhausted(attempts)) {
-            // The patch is set aside, not destroyed. Its in-flight shadow marker is
-            // released so the confirmed state stays at what the server really has.
-            StableJson.decodeFromString<DeltaPatch>(entity.payload).let { patch ->
-                shadowDao.release(
-                    ownerId = activeScope.ownerId,
-                    profileId = activeScope.profileId,
-                    entityType = patch.entityType.key,
-                    entityId = patch.entityId,
-                    patchId = patch.patchId,
-                )
-            }
-            deadLetterDao.insert(
-                SyncDeadLetterEntity(
-                    patchId = entity.patchId,
-                    // Carried from the row being shelved, not re-read from scope:
-                    // the patch is set aside because of what happened to it, so it
-                    // stays that patch's. A profile that moved in between must not
-                    // file it under the wrong account.
-                    ownerId = entity.ownerId,
-                    entityId = entity.entityId,
-                    entityType = entity.entityType,
-                    payload = entity.payload,
-                    createdAt = entity.createdAt,
-                    failedAt = now(),
-                    attempts = attempts,
-                    lastError = reason,
-                ),
-            )
-            outboxDao.delete(entity.patchId)
+            deadLetter(entity, reason, activeScope, attempts)
             log.e {
                 "Patch ${entity.patchId} failed $attempts times; moved to the dead letter " +
                     "store [error=$reason]"
@@ -487,6 +472,38 @@ internal class PushPhase(
             claimToken = claimToken,
         )
         log.w { "Patch ${entity.patchId} failed (attempt $attempts); retrying in ${delay}ms" }
+    }
+
+    /** Sets a patch aside without destroying it; used both for exhausted retries and a permanent refusal. */
+    private suspend fun deadLetter(
+        entity: SyncOutboxEntity,
+        reason: String,
+        activeScope: SyncScope,
+        attempts: Int,
+    ) {
+        StableJson.decodeFromString<DeltaPatch>(entity.payload).let { patch ->
+            shadowDao.release(
+                ownerId = activeScope.ownerId,
+                profileId = activeScope.profileId,
+                entityType = patch.entityType.key,
+                entityId = patch.entityId,
+                patchId = patch.patchId,
+            )
+        }
+        deadLetterDao.insert(
+            SyncDeadLetterEntity(
+                patchId = entity.patchId,
+                ownerId = entity.ownerId,
+                entityId = entity.entityId,
+                entityType = entity.entityType,
+                payload = entity.payload,
+                createdAt = entity.createdAt,
+                failedAt = now(),
+                attempts = attempts,
+                lastError = reason,
+            ),
+        )
+        outboxDao.delete(entity.patchId)
     }
 
     /**

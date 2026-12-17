@@ -149,6 +149,14 @@ private fun testDataLayerModule(): Module =
         single { get<AppDatabase>().syncStateDao() }
         single { get<AppDatabase>().syncShadowDao() }
         single { get<AppDatabase>().syncDeadLetterDao() }
+        // The account-wide profile lifecycle tables. The production platform modules
+        // bind all three, and the sync engine resolves them through the lifecycle
+        // sync — so a graph without them throws `NoDefinitionFoundException` inside
+        // composition, which Compose retries every frame. The parity test is what
+        // says so.
+        single { get<AppDatabase>().profileLifecycleOutboxDao() }
+        single { get<AppDatabase>().profileLifecycleStateDao() }
+        single { get<AppDatabase>().profileTombstoneDao() }
         single { get<AppDatabase>().remoteConfigDao() }
         single { get<AppDatabase>().remoteConfigCacheDao() }
         single { get<AppDatabase>().attachmentDao() }

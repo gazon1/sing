@@ -64,6 +64,15 @@ interface ProfileRepository : GenericUserScopedRepository<Profile, ProfileId> {
     suspend fun switchTo(id: ProfileId): Result<Unit>
 
     /**
+     * Applies the active-profile half of a remote deletion after the local transaction
+     * has created or selected [fallbackId].
+     */
+    suspend fun activateAfterRemoteDeletion(
+        deletedId: ProfileId,
+        fallbackId: ProfileId,
+    ): Result<Unit> = Result.success(Unit)
+
+    /**
      * Case-insensitive lookup by name.
      * Returns `null` if no profile with that name exists.
      */

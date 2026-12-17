@@ -202,6 +202,17 @@ fun interface EntityApply {
 }
 
 /**
+ * Account-wide work that must run before a profile-scoped document cycle.
+ *
+ * The concrete lifecycle implementation lives with the profile feature; core only names
+ * the ordering point. Returning a failure stops the document cycle before a stale
+ * profile's patches can be pushed.
+ */
+fun interface AccountLifecycleSync {
+    suspend fun syncOnce(): Result<Unit>
+}
+
+/**
  * Sync engine — orchestrates push and pull operations.
  *
  * Polling is the caller's responsibility (see [SyncRunner]). This class only
@@ -278,6 +289,7 @@ internal class SyncEngine(
      */
     private val writerProvider: () -> SyncDocumentWriter,
     private val scheduler: SyncWorkScheduler,
+    private val accountLifecycleSync: AccountLifecycleSync? = null,
     private val retryPolicy: PatchRetryPolicy = PatchRetryPolicy(),
     /**
      * Wall-clock time, injected.
@@ -497,6 +509,14 @@ internal class SyncEngine(
      * Runs one push + pull cycle.
      */
     internal suspend fun syncOnce(): SyncOutcome {
+        val lifecycleFailure = accountLifecycleSync?.syncOnce()?.exceptionOrNull()
+        if (lifecycleFailure != null) {
+            return SyncOutcome.CouldNotStart(lifecycleFailure.toAppError())
+        }
+        return syncProfileCycle()
+    }
+
+    private suspend fun syncProfileCycle(): SyncOutcome {
         val active =
             state.phases
                 .localStorage("sync.scope.read", "read the active sync scope") {

@@ -97,6 +97,7 @@ class SyncProtocolTest {
                 "too_large",
                 "field_not_writable",
                 "row_unavailable",
+                "profile_deleted",
             )
         val transientOrUnknown =
             listOf(
@@ -144,6 +145,7 @@ class SyncProtocolTest {
                 "too_large",
                 "field_not_writable",
                 "row_unavailable",
+                "profile_deleted",
             )
 
         assertEquals(

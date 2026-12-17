@@ -8,6 +8,7 @@ import com.singularity.todo.core.database.RoomUnitOfWork
 import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.database.contract.createSqlDriver
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.sync.ProfileLifecycleApi
 import com.singularity.todo.core.sync.SyncApiClient
 import com.singularity.todo.core.sync.SyncOutcome
 import com.singularity.todo.core.sync.SyncRepository
@@ -91,6 +92,8 @@ class TwoInstanceHarness private constructor(
     var instanceB: InstanceHandle,
     /** The server both instances talk to. */
     val server: SharedSyncServer,
+    /** The account-wide profile lifecycle server both instances talk to. */
+    private val lifecycleServer: SharedProfileLifecycleServer,
     private val instances: MutableList<Instance>,
     private val tempDir: File,
 ) : Closeable {
@@ -119,7 +122,16 @@ class TwoInstanceHarness private constructor(
         val client = old.handle.client
         old.close()
         instances.remove(old)
-        val rebuilt = buildInstance(old.handle.name, old.handle.account, client, connection, tempDir, server)
+        val rebuilt =
+            buildInstance(
+                old.handle.name,
+                old.handle.account,
+                client,
+                connection,
+                tempDir,
+                server,
+                lifecycleServer,
+            )
         instances += rebuilt
         if (instance === instanceA) instanceA = rebuilt.handle else instanceB = rebuilt.handle
         rebuilt.handle.ensureDefaultProfile()
@@ -137,6 +149,9 @@ class TwoInstanceHarness private constructor(
      *   can prove the graph uses the file at [databasePath] and not a fake.
      * @property connection the seam over that client: the test switches the
      *   instance offline and back through it.
+     * @property lifecycleApi the account-wide profile lifecycle transport this instance
+     *   talks to. It is the SAME transport on both instances — that is what makes a
+     *   profile deletion on one visible on the other.
      * @property account the account this instance is authenticated as.
      */
     class InstanceHandle internal constructor(
@@ -147,6 +162,8 @@ class TwoInstanceHarness private constructor(
         val connection: SwitchableSyncApiClient,
         /** The transport under the switch — the account it answers to. */
         val client: SharedSyncClient,
+        /** The account-wide profile lifecycle transport this instance talks to. */
+        val lifecycleApi: ProfileLifecycleApi,
         /** The account this instance is authenticated as. */
         var account: String,
         private val server: SharedSyncServer,
@@ -386,18 +403,38 @@ class TwoInstanceHarness private constructor(
         ): TwoInstanceHarness {
             val tempDir = Files.createTempDirectory("singularity-two-instance-").toFile()
             val server = SharedSyncServer()
+            val lifecycleServer = SharedProfileLifecycleServer()
             val built = mutableListOf<Instance>()
             var completed = false
             return try {
                 val clientA = server.client(account)
                 val clientB = server.client(accountB)
-                built += buildInstance("A", account, clientA, SwitchableSyncApiClient(clientA), tempDir, server)
-                built += buildInstance("B", accountB, clientB, SwitchableSyncApiClient(clientB), tempDir, server)
+                built +=
+                    buildInstance(
+                        "A",
+                        account,
+                        clientA,
+                        SwitchableSyncApiClient(clientA),
+                        tempDir,
+                        server,
+                        lifecycleServer,
+                    )
+                built +=
+                    buildInstance(
+                        "B",
+                        accountB,
+                        clientB,
+                        SwitchableSyncApiClient(clientB),
+                        tempDir,
+                        server,
+                        lifecycleServer,
+                    )
                 val harness =
                     TwoInstanceHarness(
                         instanceA = built[0].handle,
                         instanceB = built[1].handle,
                         server = server,
+                        lifecycleServer = lifecycleServer,
                         instances = built,
                         tempDir = tempDir,
                     )
@@ -425,6 +462,7 @@ class TwoInstanceHarness private constructor(
             connection: SwitchableSyncApiClient,
             tempDir: File,
             server: SharedSyncServer,
+            lifecycleServer: SharedProfileLifecycleServer,
         ): Instance {
             val databaseFile = File(tempDir, "instance-$name.db")
             val database = AppDatabaseFactory.build(createSqlDriver(), databaseFile.absolutePath)
@@ -438,6 +476,10 @@ class TwoInstanceHarness private constructor(
                         // say whether that transaction holds.
                         single<UnitOfWork> { RoomUnitOfWork(database) }
                         single<SyncApiClient> { connection }
+                        // The account-wide profile lifecycle transport. Both instances get
+                        // the SAME server, so a profile deleted on one is delivered to the
+                        // other; a per-instance transport would prove nothing.
+                        single<ProfileLifecycleApi> { lifecycleServer }
                         // Deterministic local auth: carriers call signIn/syncOnce and must
                         // never reach Supabase or the network. testPlatformModule() also
                         // binds FakeAuthRepository(), but binding it here makes the harness
@@ -454,6 +496,7 @@ class TwoInstanceHarness private constructor(
                             database = database,
                             connection = connection,
                             client = client,
+                            lifecycleApi = lifecycleServer,
                             account = account,
                             server = server,
                         ),

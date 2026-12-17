@@ -145,6 +145,15 @@ open class FakeSyncOutboxDao : SyncOutboxDao {
         return doomed.size
     }
 
+    override suspend fun deleteForScope(
+        ownerId: String,
+        profileId: String,
+    ): Int {
+        val doomed = rows.count { it.ownerId == ownerId && it.profileId == profileId }
+        rows.removeAll { it.ownerId == ownerId && it.profileId == profileId }
+        return doomed
+    }
+
     override suspend fun countForOwner(ownerId: String): Int = rows.count { it.ownerId == ownerId }
 
     override suspend fun countForScope(
