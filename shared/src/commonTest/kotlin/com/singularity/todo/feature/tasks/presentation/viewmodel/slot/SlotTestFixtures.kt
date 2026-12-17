@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.tasks.presentation.viewmodel.slot
 
+import co.touchlab.kermit.Logger
 import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.ids.UserId
@@ -219,7 +220,16 @@ internal class SlotFakes(
     reminderRepository: (
         ProfileAwareCurrentUser,
     ) -> FakeReminderRepository = { FakeReminderRepository(currentUser = it) },
+    /**
+     * The logger the shared reminder cleanup writes its diagnostics to.
+     *
+     * The cleanup is where the rule about an unconfirmed cancellation lives, and one of
+     * the facts it records is that the platform and the database disagree. A test that
+     * wants to see that fact needs the logger it is written to.
+     */
+    reminderCleanupLogger: Logger? = null,
 ) {
+    private val cleanupLogger: Logger = reminderCleanupLogger ?: Logger.withTag("TaskReminderCleanup")
     val scheduler = RecordingReminderScheduler(isSupported = remindersSupported)
     val notifier = FakeNotifier(supported = notificationsSupported)
 
@@ -302,6 +312,7 @@ internal class SlotFakes(
                     scheduler = scheduler,
                     reminderRepo = reminderRepo,
                     coordinator = reminderMutationCoordinator,
+                    logger = cleanupLogger,
                 ),
             timeZoneProvider = TEST_TZ,
             notifier = notifier,

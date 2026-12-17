@@ -76,25 +76,70 @@ class TaskReminderCleanup(
     ): Result<T> =
         runCatchingCancellable {
             coordinator.mutate {
-                var failure: Result<Unit> = Result.success(Unit)
-                taskIds.forEach { taskId ->
-                    val cancelled = scheduler.cancelByTask(taskId, userId)
-                    if (cancelled is ReminderCancelOutcome.Unconfirmed) {
-                        // The alarm may still be armed, but the row goes anyway: a stale
-                        // unit that fires afterwards finds no row and shows nothing. The
-                        // fact is worth a log line, because it is the one case where the
-                        // platform and the database disagree.
-                        logger.w {
-                            "Task $taskId is being removed while its reminder alarm could not " +
-                                "be confirmed stopped: ${cancelled.reason}"
-                        }
-                    }
-                    val deleted = reminderRepo.deleteByTask(taskId)
-                    if (deleted.isFailure) failure = deleted
-                }
-                val cleanupError = failure.exceptionOrNull()
-                if (cleanupError != null) throw cleanupError
+                cleanupRows(taskIds, userId)
                 write()
             }
         }
+
+    /**
+     * Removes the reminders of every task [resolveTaskIds] returns and then runs
+     * [write], under one lock.
+     *
+     * The list of tasks is read **inside** the lock, because the caller usually cannot
+     * know it beforehand: the members of a series are whatever the repository lists now,
+     * and a list read before the lock is a list that may already be stale when the lock is
+     * finally taken. Resolving the list inside the lock is what closes the window in which
+     * a reminder for a still-active member could be written between the cleanup and the
+     * write that follows it.
+     *
+     * [write] reports its own failure by throwing, exactly as in the other overloads:
+     * the cleanup and the write are one operation and the caller gets one answer.
+     */
+    suspend fun <T> withRemindersRemoved(
+        userId: UserId,
+        resolveTaskIds: suspend () -> List<TaskId>,
+        write: suspend () -> T,
+    ): Result<T> =
+        runCatchingCancellable {
+            coordinator.mutate {
+                cleanupRows(resolveTaskIds(), userId)
+                write()
+            }
+        }
+
+    /**
+     * Stops the alarms and deletes the rows of every task in [taskIds].
+     *
+     * Both halves, and the order matters: the alarm is stopped first, so no alarm can
+     * fire while the rows are still there. The rows are deleted anyway, because a row is
+     * what makes a stale alarm harmless — a unit that fires afterwards finds no row and
+     * shows nothing.
+     *
+     * Every task is attempted even when one of them fails: the cleanup that can be done
+     * is done, and the failure that is reported keeps the write from running — the task
+     * stays where the user can try again.
+     */
+    private suspend fun cleanupRows(
+        taskIds: List<TaskId>,
+        userId: UserId,
+    ) {
+        var failure: Result<Unit> = Result.success(Unit)
+        taskIds.forEach { taskId ->
+            val cancelled = scheduler.cancelByTask(taskId, userId)
+            if (cancelled is ReminderCancelOutcome.Unconfirmed) {
+                // The alarm may still be armed, but the row goes anyway: a stale
+                // unit that fires afterwards finds no row and shows nothing. The
+                // fact is worth a log line, because it is the one case where the
+                // platform and the database disagree.
+                logger.w {
+                    "Task $taskId is being removed while its reminder alarm could not " +
+                        "be confirmed stopped: ${cancelled.reason}"
+                }
+            }
+            val deleted = reminderRepo.deleteByTask(taskId)
+            if (deleted.isFailure) failure = deleted
+        }
+        val cleanupError = failure.exceptionOrNull()
+        if (cleanupError != null) throw cleanupError
+    }
 }

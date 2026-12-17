@@ -152,4 +152,56 @@ class TaskReminderCleanupTest {
             assertTrue(result.isFailure, "the write failed: $result")
             assertEquals(0, repository.reminders.value.size, "the rows are still cleaned up")
         }
+
+    /**
+     * The list of tasks is read inside the lock, and the tasks it names are the ones that
+     * are cleaned.
+     *
+     * A caller that cannot know the list beforehand — the members of a series are whatever
+     * the repository lists now — reads it under the same lock that holds the cleanup and
+     * the write together. A list read before the lock is a list that may already be stale
+     * when the lock is finally taken.
+     */
+    @Test
+    fun `the tasks are resolved inside the lock and cleaned`() =
+        runTest {
+            val first = TaskId("task-1")
+            val second = TaskId("task-2")
+            val repository =
+                FakeReminderRepository().apply {
+                    seed(reminder("r1", first), reminder("r2", second))
+                }
+            val cleanup = testReminderCleanup(reminderRepo = repository)
+            var wrote = false
+
+            val result =
+                cleanup.withRemindersRemoved(userId, resolveTaskIds = { listOf(first, second) }) {
+                    wrote = true
+                }
+
+            assertTrue(result.isSuccess, "the cleanup succeeded: $result")
+            assertTrue(wrote, "the write runs")
+            assertEquals(0, repository.reminders.value.size, "the rows of the resolved tasks are gone")
+        }
+
+    /** A list that could not be read is a failure of the whole operation. */
+    @Test
+    fun `a failed resolution keeps the task`() =
+        runTest {
+            val repository = FakeReminderRepository().apply { seed(reminder("r1")) }
+            val cleanup = testReminderCleanup(reminderRepo = repository)
+            var wrote = false
+
+            val result =
+                cleanup.withRemindersRemoved(
+                    userId,
+                    resolveTaskIds = { throw IllegalStateException("the store is down") },
+                ) {
+                    wrote = true
+                }
+
+            assertTrue(result.isFailure, "the resolution failed: $result")
+            assertFalse(wrote, "the task row is not written when the tasks are unknown")
+            assertEquals(1, repository.reminders.value.size, "the rows are still there")
+        }
 }

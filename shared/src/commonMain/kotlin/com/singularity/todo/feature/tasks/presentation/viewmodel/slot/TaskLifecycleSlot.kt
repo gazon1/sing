@@ -29,6 +29,14 @@ import kotlinx.coroutines.launch
  * the same step once more: `archiveSeries` archives task rows and knows nothing about
  * reminders, so the reminders of every member are removed before the series goes.
  *
+ * The **rule** that decides what may fail on that way out — an unconfirmed cancellation
+ * does not keep the rows, a failed row deletion does not write the task row — lives in
+ * [com.singularity.todo.feature.reminders.TaskReminderCleanup], the collaborator every
+ * other delete path uses. This slot has no second copy of it: two implementations of one
+ * destructive step are two contracts, and they drift. The cleanup and the write that
+ * follows it are one critical section, so this slot does not take the reminder lock
+ * itself either — the cleanup takes it once and holds it across both halves.
+ *
  * The undo puts the tasks back and **not** the reminders: the reminders were removed on
  * purpose, and re-arming them silently would be a promise nobody asked for. A restored
  * task is a task without a reminder until the user sets one again.
@@ -72,14 +80,8 @@ class TaskLifecycleSlot(
             // is released before the callbacks below, so nothing that reports to the UI
             // runs while it is held.
             val result =
-                scheduling.reminderMutationCoordinator.mutate {
-                    val removed = removeRemindersUnderLock(listOf(task))
-                    val cleanupError = removed.exceptionOrNull()
-                    if (cleanupError != null) {
-                        Result.failure(cleanupError)
-                    } else {
-                        core.taskRepo.softDelete(task.id)
-                    }
+                scheduling.reminderCleanup.withRemindersRemoved(task.id, core.taskRepo.currentUserId()) {
+                    core.taskRepo.softDelete(task.id).getOrThrow()
                 }
             result
                 .onSuccess { onUndoDelete(task) }
@@ -98,14 +100,8 @@ class TaskLifecycleSlot(
             val task = taskFlow.value ?: return@launch
             _state.update { it.copy(recentlyDeleted = task) }
             val result =
-                scheduling.reminderMutationCoordinator.mutate {
-                    val removed = removeRemindersUnderLock(listOf(task))
-                    val cleanupError = removed.exceptionOrNull()
-                    if (cleanupError != null) {
-                        Result.failure(cleanupError)
-                    } else {
-                        core.taskRepo.softDelete(task.id)
-                    }
+                scheduling.reminderCleanup.withRemindersRemoved(task.id, core.taskRepo.currentUserId()) {
+                    core.taskRepo.softDelete(task.id).getOrThrow()
                 }
             result
                 .onSuccess { onUndoArchive(task) }
@@ -169,15 +165,11 @@ class TaskLifecycleSlot(
             // that is still active — by the reminder sheet, by a calendar sync — would
             // otherwise land between the cleanup and the archive and outlive the series.
             val result =
-                scheduling.reminderMutationCoordinator.mutate {
-                    val members = core.taskRepo.seriesMembers(seriesId)
-                    val removed = removeRemindersUnderLock(members)
-                    val cleanupError = removed.exceptionOrNull()
-                    if (cleanupError != null) {
-                        Result.failure(cleanupError)
-                    } else {
-                        core.taskRepo.archiveSeries(seriesId)
-                    }
+                scheduling.reminderCleanup.withRemindersRemoved(
+                    userId = core.taskRepo.currentUserId(),
+                    resolveTaskIds = { core.taskRepo.seriesMembers(seriesId).map { it.id } },
+                ) {
+                    core.taskRepo.archiveSeries(seriesId).getOrThrow()
                 }
             result
                 .onSuccess { ids ->
@@ -228,70 +220,4 @@ class TaskLifecycleSlot(
                     onNavigateBack()
                 }.onFailure { onError("Restore failed") }
         }
-
-    /**
-     * Removes the task's reminders: the alarms first, then the rows.
-     *
-     * Both halves, and the order matters. The alarm is stopped first, so no alarm can
-     * fire while the rows are still there. The rows are deleted anyway, because a row is
-     * what makes a stale alarm harmless — a unit that fires afterwards finds no row and
-     * shows nothing — and a reminder the user asked to remove must not stay armed and able
-     * to deliver again.
-     *
-     * An **unconfirmed** cancellation is not a reason to keep the rows: the platform did
-     * not confirm that the unit is stopped, but the row is gone either way, so the alarm
-     * that may still be armed has nothing to deliver. Failing the deletion here instead
-     * would leave the user unable to remove a task while the platform's scheduler is
-     * unreachable — which is the worse outcome, because it makes the cleanup
-     * impossible rather than noisy.
-     *
-     * A **failed row deletion** is the opposite: the rows are what make the leftover alarm
-     * harmless, so a failure there is reported and the task is left alone. A task that is
-     * gone while its reminder row is still there is a reminder the user cannot see and
-     * cannot remove, and an armed alarm that can still deliver it.
-     *
-     * The whole thing is one critical section under the shared reminder lock, so a
-     * calendar sync that is moving this task's reminders right now cannot re-arm an alarm
-     * for a task that is being deleted: the two would interleave, and the alarm the sync
-     * armed would outlive the task.
-     *
-     * The critical section does not end with the cleanup: it ends with the task leaving
-     * the active lists. A cleanup that released the lock before the soft delete would
-     * leave a window in which another owner — the reminder sheet on the same screen, a
-     * calendar sync — could write a reminder for a task that is on its way out, and that
-     * reminder would outlive the task. The lock is therefore taken by the caller and held
-     * across the cleanup *and* the write; see [removeRemindersUnderLock].
-     *
-     * Deleting and archiving are the same path, and they are the same path on purpose:
-     * both are the task leaving the active lists, and an alarm that outlives either of
-     * them fires for a task the user can no longer see there. Two implementations of one
-     * destructive lifecycle step are two contracts, and they drift.
-     *
-     * The helper takes the reminders of several tasks in one go, under one
-     * [ReminderMutationCoordinator] block and not one per task: the lock is not
-     * reentrant, so a nested `mutate` would wait for itself forever. The batch is also the
-     * right unit of work — a series is archived in one transaction, and its reminders are
-     * cleaned in one step with it.
-     *
-     * **The caller holds the lock.** The helper does not take it: the coordinator is not
-     * reentrant, so a `mutate` inside a `mutate` would wait for itself forever. The
-     * caller takes the lock once and keeps it across the cleanup *and* the write that
-     * follows it — that is the whole point of the arrangement, and it is why the helper
-     * cannot take the lock itself.
-     *
-     * Every member is attempted even when one of them fails: the cleanup that can be done
-     * is done, and the first failure is what is reported. The series is not archived in
-     * that case — see [deleteSeries].
-     */
-    private suspend fun removeRemindersUnderLock(tasks: List<Task>): Result<Unit> {
-        if (tasks.isEmpty()) return Result.success(Unit)
-        val userId = core.taskRepo.currentUserId()
-        var failure: Result<Unit> = Result.success(Unit)
-        tasks.forEach { task ->
-            scheduling.reminderScheduler.cancelByTask(task.id, userId)
-            val deleted = scheduling.reminderRepo.deleteByTask(task.id)
-            if (deleted.isFailure) failure = deleted
-        }
-        return failure
-    }
 }

@@ -2,6 +2,10 @@
 
 package com.singularity.todo.feature.tasks.presentation.viewmodel.slot
 
+import co.touchlab.kermit.LogWriter
+import co.touchlab.kermit.Logger
+import co.touchlab.kermit.Severity
+import co.touchlab.kermit.loggerConfigInit
 import com.singularity.todo.core.reminders.ReminderOffset
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.reminders.Reminder
@@ -296,6 +300,63 @@ class TaskLifecycleSlotReminderCleanupTest {
                 "the removed reminders do not come back with the task",
             )
         }
+
+    /**
+     * The lifecycle path answers to the shared cleanup policy, and so it diagnoses what
+     * the policy says is worth diagnosing.
+     *
+     * An unconfirmed cancellation is the one case where the platform and the database
+     * disagree: the alarm may still be armed, and the row is gone anyway. The rule —
+     * remove the rows anyway — lives in the shared cleanup, and so does the log line that
+     * records the disagreement. A second copy of the rule in this slot would either keep
+     * the rows or lose the diagnosis; the test pins the diagnosis.
+     */
+    @Test
+    fun `an unconfirmed cancellation in the lifecycle path is diagnosed`() =
+        runTest {
+            val writer = CapturingLogWriter()
+            val fakes =
+                SlotFakes(
+                    reminderCleanupLogger = Logger(loggerConfigInit(writer), "TaskReminderCleanup"),
+                )
+            fakes.taskRepo.seed(task("t1"))
+            fakes.reminderRepo.seed(reminder())
+            fakes.scheduler.cancelOutcome = ReminderCancelOutcome.Unconfirmed("no user manager")
+            val slot = slot(fakes, TaskSource(task("t1")), backgroundScope)
+            runCurrent()
+
+            slot.onIntent(TaskDetailIntent.Domain.Delete)
+            runCurrent()
+
+            val warning =
+                writer.entries
+                    .firstOrNull { it.severity == Severity.Warn }
+            assertNotNull(warning, "the unconfirmed cancellation is recorded: ${writer.entries}")
+            assertTrue(
+                warning.message.contains("t1"),
+                "the warning names the task: ${warning.message}",
+            )
+            assertTrue(
+                warning.message.contains("no user manager"),
+                "the warning carries the platform's own words: ${warning.message}",
+            )
+        }
+}
+
+/** Captures what the cleanup logs, so the diagnosis can be asserted. */
+private class CapturingLogWriter : LogWriter() {
+    data class Entry(val severity: Severity, val message: String, val tag: String)
+
+    val entries: MutableList<Entry> = mutableListOf()
+
+    override fun log(
+        severity: Severity,
+        message: String,
+        tag: String,
+        throwable: Throwable?,
+    ) {
+        entries += Entry(severity, message, tag)
+    }
 }
 
 /**

@@ -66,15 +66,19 @@ alarms, delete the rows, soft-delete the task.
 once and held across the cleanup *and* the write that follows it. A cleanup that released
 the lock before the write would leave a window in which another owner — the reminder
 sheet, the calendar sync — could write a reminder for a task that is on its way out, and
-that reminder would outlive the task. The lock is not reentrant, so the helper that
-removes the reminders does not take it: the caller takes it once and keeps it.
+that reminder would outlive the task. The lock is not reentrant, so it is taken exactly
+once: by the shared cleanup collaborator (`TaskReminderCleanup`), which holds it across
+the cleanup *and* the write. Every destructive path goes through that collaborator, so
+there is one implementation of the rule — and one place that diagnoses the one case
+worth diagnosing, the platform that could not confirm a cancellation.
 
 **A series is the same step, once more.** The members are read from the repository, and
 their reminders are removed under the same reminder lock — one critical section for the
 whole batch, because the lock is not reentrant and the series is archived in one
-transaction. The archive happens only if that cleanup succeeded: a series that went away
-while its reminders stayed behind is a set of reminders the user can neither see nor
-remove.
+transaction. The members are read *inside* the lock, because a list read before the lock
+is a list that may already be stale when the lock is finally taken. The archive happens
+only if that cleanup succeeded: a series that went away while its reminders stayed behind
+is a set of reminders the user can neither see nor remove.
 
 **The undo restores the tasks, not the reminders.** The reminders were removed on purpose,
 and a restore that silently re-armed them would deliver notifications for occurrences the
@@ -121,6 +125,7 @@ implementations of one destructive lifecycle step are two contracts, and they dr
 - The cleanup and the write that follows it are one critical section, so no reminder can
   be created for a task between the moment its reminders are removed and the moment it
   leaves the active lists.
+- There is one implementation of the cleanup rule, and every destructive path uses it.
 - A task deleted from the agenda leaves no reminder rows either, and a failed cleanup
   there keeps the task.
 
