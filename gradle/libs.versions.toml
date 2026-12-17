@@ -156,7 +156,7 @@ junit-jupiter-params = "5.12.2"
 # platform 1.12.2, and the launcher must match the engine it drives.
 junit-platform = "1.12.2"
 junit-vintage-engine = "5.12.2"
-robolectric = "4.18"
+robolectric = "4.18.1"
 kotest-assertions = "5.9.1"
 konsist = "0.18.1"
 
