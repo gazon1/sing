@@ -296,6 +296,10 @@ actual fun aiToolsModule(): Module =
         // The transport resolves its configuration per call: the API key belongs to the
         // active profile, the URL and the model to the settings, and both change while
         // the app runs.
+        //
+        // No HTTP engine is injected: the client makes the engine of the platform and
+        // closes it together with the client. An injected engine would belong to
+        // whoever injected it, and nothing here would close it.
         single<CompletionPort> {
             OpenAiCompletionPort(
                 config = {

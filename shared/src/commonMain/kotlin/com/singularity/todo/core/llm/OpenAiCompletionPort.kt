@@ -9,6 +9,7 @@ import com.aallam.openai.api.chat.toolMessage
 import com.aallam.openai.api.chat.userMessage
 import com.aallam.openai.api.core.Parameters
 import com.aallam.openai.api.exception.OpenAIException
+import com.aallam.openai.api.http.Timeout
 import com.aallam.openai.client.OpenAI
 import com.aallam.openai.client.OpenAIConfig
 import com.aallam.openai.client.OpenAIHost
@@ -67,10 +68,17 @@ class OpenAiCompletionPort private constructor(
      * that the transport can be spoken to by a test without a network: the engine is the
      * only way out of the process, and a test that has to reach the internet to check a
      * header is a test that never runs.
+     *
+     * An engine that is passed in belongs to whoever passed it in. The transport closes
+     * the clients it makes, and a client closes what the client owns — which, for an
+     * engine it did not create, is nothing. The injector keeps the responsibility for
+     * the engine it handed over.
      */
     private val engine: HttpClientEngine?,
     /** The client the transport talks over; the seam the lifecycle is watched through. */
     private val clientFactory: (OpenAIConfig) -> ChatClient,
+    /** The limits of the network for the clients this transport owns. */
+    private val timeout: Timeout = OpenAiTimeouts.completion,
 ) : CompletionPort {
     /**
      * The transport over the HTTP stack of the platform.
@@ -89,6 +97,18 @@ class OpenAiCompletionPort private constructor(
         config: suspend () -> OpenAiConfig,
         clientFactory: (OpenAIConfig) -> ChatClient,
     ) : this(config, null, clientFactory)
+
+    /**
+     * The transport over a given engine and given limits.
+     *
+     * The engine belongs to the caller, as everywhere else. The limits are given so
+     * that a test can wait a second for a silence instead of a minute.
+     */
+    internal constructor(
+        config: suspend () -> OpenAiConfig,
+        engine: HttpClientEngine?,
+        timeout: Timeout,
+    ) : this(config, engine, { settings -> OpenAiChatClient(OpenAI(settings)) }, timeout)
 
     private val json = Json { ignoreUnknownKeys = true }
     private val mutex = Mutex()
@@ -217,7 +237,7 @@ class OpenAiCompletionPort private constructor(
             host = OpenAIHost(baseUrl = cfg.baseUrl.withTrailingSlash()),
             retry = RetryStrategy(maxRetries = 0),
             engine = engine,
-            timeout = OpenAiTimeouts.completion,
+            timeout = timeout,
         )
 
     /**

@@ -41,6 +41,11 @@ internal object OpenAiTimeouts {
      *   silence between the fragments of a streamed answer, not on the answer itself;
      * - request: none, on purpose. A total deadline would be a deadline on the
      *   generation, and a generation is not instant.
+     *
+     * The socket limit is a limit on the *silence*, not on the whole operation: a
+     * generation that keeps sending for five minutes is a generation that is working.
+     * How long the whole AI operation may take is a product decision that has not been
+     * made yet, and it belongs above this transport, not inside it.
      */
     val completion: Timeout =
         Timeout(
