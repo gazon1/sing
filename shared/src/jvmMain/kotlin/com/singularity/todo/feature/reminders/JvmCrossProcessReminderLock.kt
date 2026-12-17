@@ -141,13 +141,23 @@ class JvmCrossProcessReminderLock(
             val acquirer =
                 Thread(
                     acquire@{
+                        // A waiter whose coroutine was cancelled before this thread got
+                        // going must not park on the kernel's lock: the interrupt that
+                        // ends such a wait is delivered to a thread that is already
+                        // running, and an interrupt aimed at a thread that has not
+                        // started yet is lost. The cancellation is therefore checked
+                        // here as well as by the interrupt below.
+                        if (!continuation.isActive) return@acquire
                         acquireOnThisThread(continuation)
                     },
                     "reminder-lock-acquire",
                 )
             acquirer.isDaemon = true
             continuation.invokeOnCancellation { acquirer.interrupt() }
-            acquirer.start()
+            // The same window, one step earlier: a coroutine that was cancelled while
+            // the lock was being set up must not start a thread that waits for a lock
+            // nobody is waiting for any more.
+            if (continuation.isActive) acquirer.start()
         }
 
     /**
