@@ -2,6 +2,8 @@ package com.singularity.todo.mcp.schema
 
 import com.singularity.todo.core.llm.contract.ToolDefinition
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -22,12 +24,29 @@ import kotlinx.serialization.json.JsonPrimitive
  *   "JSON Schema declares an unsupported dialect"
  */
 object AppToolSchema {
-    /** The parsed argument schema of [definition], or an empty object if it cannot be read. */
-    fun parameters(definition: ToolDefinition): JsonObject =
-        runCatching {
-            kotlinx.serialization.json.Json
-                .parseToJsonElement(definition.parametersJsonSchema) as? JsonObject
-        }.getOrNull() ?: JsonObject(emptyMap())
+    /**
+     * The parsed argument schema of [definition].
+     *
+     * A schema that cannot be read is a broken internal contract, not a tool without
+     * arguments: the schema is derived from the very serializer that decodes the
+     * arguments, so a schema that does not parse means the tool and its schema have
+     * come apart. Turning that into an empty schema would register the tool as one
+     * that takes nothing, and the model would call it with arguments it does not
+     * accept — so the reading fails loudly instead, and the tool is not registered.
+     */
+    fun parameters(definition: ToolDefinition): JsonObject {
+        val parsed =
+            try {
+                Json.parseToJsonElement(definition.parametersJsonSchema)
+            } catch (failure: SerializationException) {
+                throw IllegalStateException(
+                    "The schema of the tool \"${definition.name}\" is not valid JSON.",
+                    failure,
+                )
+            }
+        return parsed as? JsonObject
+            ?: error("The schema of the tool \"${definition.name}\" is not a JSON object.")
+    }
 
     /** The names of the arguments the tool requires. */
     fun requiredParameters(definition: ToolDefinition): List<String> =

@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonElement
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -49,6 +50,20 @@ class ToolRegistrarTest {
         companion object {
             const val NAME = "disabled_tool"
             const val DESCRIPTION = "A tool that is switched off."
+        }
+    }
+
+    /** A tool whose schema and arguments have come apart. */
+    private class BrokenSchemaTool : AppTool {
+        override val name: String = NAME
+        override val description: String = DESCRIPTION
+        override val definition: ToolDefinition = ToolDefinition(NAME, DESCRIPTION, "{ this is not json")
+
+        override suspend fun execute(arguments: JsonElement): String = "{}"
+
+        companion object {
+            const val NAME = "broken_tool"
+            const val DESCRIPTION = "A tool whose schema cannot be read."
         }
     }
 
@@ -148,6 +163,25 @@ class ToolRegistrarTest {
             emptyList(),
             registrar.snapshot.unmatchedFlags,
             "a flag that named a real tool matched it, whether or not it disabled it",
+        )
+    }
+
+    @Test
+    fun `a tool whose schema cannot be read is not registered`() {
+        val server = server()
+
+        // The schema is derived from the serializer that decodes the arguments, so a
+        // schema that does not parse is a broken internal contract. Registering the
+        // tool as one that takes no arguments would be a lie the model would believe.
+        val failure = assertFailsWith<IllegalStateException> { ToolRegistrar(server, listOf(BrokenSchemaTool())) }
+
+        assertTrue(
+            failure.message.orEmpty().contains(BrokenSchemaTool.NAME),
+            "the failure names the tool it is about: ${failure.message}",
+        )
+        assertFalse(
+            BrokenSchemaTool.NAME in server.tools,
+            "a tool whose schema cannot be read must not be registered",
         )
     }
 }

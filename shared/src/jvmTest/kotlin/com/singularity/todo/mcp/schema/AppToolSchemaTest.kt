@@ -1,6 +1,7 @@
 package com.singularity.todo.mcp.schema
 
 import com.singularity.todo.core.ai.AppTool
+import com.singularity.todo.core.llm.contract.ToolDefinition
 import com.singularity.todo.core.platform.TimeZoneProvider
 import com.singularity.todo.feature.ai.tools.CreateTaskTool
 import com.singularity.todo.feature.ai.tools.GetTaskTool
@@ -30,6 +31,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -145,6 +147,32 @@ class AppToolSchemaTest {
     }
 
     // ─── Helpers ───────────────────────────────────────────────────────────────
+
+    // ─── A schema that cannot be read ─────────────────────────────────────────
+    //
+    // The schema is derived from the very serializer that decodes the arguments, so a
+    // schema that does not parse means the tool and its schema have come apart. An
+    // empty schema would hide that: the tool would be registered as one that takes no
+    // arguments, and the model would call it with arguments it does not accept.
+
+    @Test
+    fun a_schema_that_is_not_json_is_not_an_empty_schema() {
+        val definition = ToolDefinition("broken_tool", "A tool with a broken schema.", "{ this is not json")
+
+        val failure = assertFailsWith<IllegalStateException> { AppToolSchema.parameters(definition) }
+
+        assertTrue(
+            failure.message.orEmpty().contains("broken_tool"),
+            "the failure names the tool it is about: ${failure.message}",
+        )
+    }
+
+    @Test
+    fun a_schema_that_is_not_an_object_is_not_an_empty_schema() {
+        val definition = ToolDefinition("listy_tool", "A tool with a list for a schema.", "[1, 2, 3]")
+
+        assertFailsWith<IllegalStateException> { AppToolSchema.parameters(definition) }
+    }
 
     private fun listTasksTool() =
         ListTasksTool(
