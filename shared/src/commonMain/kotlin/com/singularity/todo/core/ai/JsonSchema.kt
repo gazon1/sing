@@ -24,7 +24,8 @@ import kotlinx.serialization.json.buildJsonObject
  *   `Float`/`Double` → number;
  * - an enum → a string with its values listed;
  * - a list or a set → an array with the schema of its items;
- * - a map → an object with the schema of its values as `additionalProperties`;
+ * - a map → an object with the schema of its values as `additionalProperties`, as long as
+ *   the key is one a JSON object can hold (see below);
  * - a nested data class → an object with its own properties and required list;
  * - a nullable value → `anyOf` with `null`, so a client may send either.
  *
@@ -39,6 +40,11 @@ import kotlinx.serialization.json.buildJsonObject
  * fail on what it was promised. Such a construct raises
  * [IllegalArgumentException] when the schema is built, naming the type that cannot
  * be rendered.
+ *
+ * The same holds for a map whose key a JSON object cannot hold: the arguments are read
+ * with a reader that does not allow structured map keys, so a key that is not a
+ * primitive or an enum is refused when the schema is built, not when the tool is
+ * called.
  */
 object JsonSchema {
     /** The schema of [serializer]'s type, as the JSON text a model request carries. */
@@ -137,11 +143,32 @@ object JsonSchema {
             put("items", schemaOf(descriptor.getElementDescriptor(0)))
         }
 
-    private fun mapSchema(descriptor: SerialDescriptor): JsonObject =
-        buildJsonObject {
+    /**
+     * The schema of a map: a JSON object whose values have the schema of the map's values.
+     *
+     * The key is checked first, because the object shape promises the model that the
+     * arguments arrive as a JSON object, and the reader that decodes them can only read
+     * such an object when the key is one a JSON object key can be: a primitive or an enum,
+     * and not nullable. A structured key would need a reader configured with
+     * `allowStructuredMapKeys`, and a nullable key would be written as a bare `null`,
+     * which is not JSON at all.
+     */
+    private fun mapSchema(descriptor: SerialDescriptor): JsonObject {
+        val key = descriptor.getElementDescriptor(0)
+        require(isJsonObjectKey(key)) {
+            "The key of a map in a tool's arguments must be a non-nullable primitive or an enum, " +
+                "but it is ${key.serialName} (${key.kind}). The arguments are read as a JSON " +
+                "object, and only such a key can be one."
+        }
+        return buildJsonObject {
             put("type", JsonPrimitive("object"))
             put("additionalProperties", schemaOf(descriptor.getElementDescriptor(1)))
         }
+    }
+
+    private fun isJsonObjectKey(descriptor: SerialDescriptor): Boolean =
+        !descriptor.isNullable &&
+            (descriptor.kind is PrimitiveKind || descriptor.kind == SerialKind.ENUM)
 
     private fun objectSchema(descriptor: SerialDescriptor): JsonObject {
         val properties = mutableMapOf<String, JsonElement>()

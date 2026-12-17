@@ -61,6 +61,30 @@ class JsonSchemaTest {
     @Serializable
     data class Simple(val value: String = "")
 
+    @Serializable
+    data class StringKeyed(val values: Map<String, String> = emptyMap())
+
+    @Serializable
+    data class IntKeyed(val values: Map<Int, String> = emptyMap())
+
+    @Serializable
+    data class EnumKeyed(val values: Map<Colour, String> = emptyMap())
+
+    @Serializable
+    data class StructuredKey(val part: String)
+
+    @Serializable
+    data class StructuredKeyed(val values: Map<StructuredKey, String> = emptyMap())
+
+    @Serializable
+    data class NullableKeyed(val values: Map<String?, String> = emptyMap())
+
+    @Serializable
+    data class NullableValued(val values: Map<String, String?> = emptyMap())
+
+    @Serializable
+    data class NestedMap(val values: Map<String, Map<String, Int>> = emptyMap())
+
     private fun schemaOf(serializer: KSerializer<*>): JsonObject =
         Json.parseToJsonElement(JsonSchema.of(serializer)).jsonObject
 
@@ -178,5 +202,85 @@ class JsonSchemaTest {
         assertEquals(schemaOf(Arguments.serializer()), schema)
         assertEquals("args", tool.definition.name)
         assertEquals("Takes arguments.", tool.definition.description)
+    }
+
+    @Test
+    fun `a map with a string key is an object whose values are described`() {
+        val property = schemaOf(StringKeyed.serializer()).property("values")
+
+        assertEquals(JsonPrimitive("object"), property["type"])
+        assertEquals(
+            JsonPrimitive("string"),
+            property["additionalProperties"]!!.jsonObject["type"],
+        )
+    }
+
+    @Test
+    fun `a map with an integer key is an object the reader can decode`() {
+        val property = schemaOf(IntKeyed.serializer()).property("values")
+
+        assertEquals(JsonPrimitive("object"), property["type"])
+        assertEquals(
+            JsonPrimitive("string"),
+            property["additionalProperties"]!!.jsonObject["type"],
+        )
+        val decoded =
+            ToolJson.decodeFromString(IntKeyed.serializer(), """{"values":{"7":"seven"}}""")
+        assertEquals(mapOf(7 to "seven"), decoded.values)
+    }
+
+    @Test
+    fun `a map with an enum key is an object the reader can decode`() {
+        val property = schemaOf(EnumKeyed.serializer()).property("values")
+
+        assertEquals(JsonPrimitive("object"), property["type"])
+        val decoded =
+            ToolJson.decodeFromString(EnumKeyed.serializer(), """{"values":{"RED":"warm"}}""")
+        assertEquals(mapOf(Colour.RED to "warm"), decoded.values)
+    }
+
+    @Test
+    fun `a map with a structured key is refused instead of rendered`() {
+        val failure =
+            assertFailsWith<IllegalArgumentException> { JsonSchema.of(StructuredKeyed.serializer()) }
+
+        assertTrue(
+            failure.message!!.contains("StructuredKey"),
+            "the failure names the key type that cannot be a JSON object key: ${failure.message}",
+        )
+    }
+
+    @Test
+    fun `a map with a nullable key is refused instead of rendered`() {
+        val failure =
+            assertFailsWith<IllegalArgumentException> { JsonSchema.of(NullableKeyed.serializer()) }
+
+        assertTrue(
+            failure.message!!.contains("non-nullable"),
+            "the failure says the key must not be nullable: ${failure.message}",
+        )
+    }
+
+    @Test
+    fun `a map with nullable values says a value may be null`() {
+        val property = schemaOf(NullableValued.serializer()).property("values")
+
+        val variants = property["additionalProperties"]!!.jsonObject["anyOf"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(
+            listOf(JsonPrimitive("null"), JsonPrimitive("string")),
+            variants.map { it["type"] },
+        )
+    }
+
+    @Test
+    fun `a nested map is described as an object of objects`() {
+        val property = schemaOf(NestedMap.serializer()).property("values")
+
+        val inner = property["additionalProperties"]!!.jsonObject
+        assertEquals(JsonPrimitive("object"), inner["type"])
+        assertEquals(
+            JsonPrimitive("integer"),
+            inner["additionalProperties"]!!.jsonObject["type"],
+        )
     }
 }
