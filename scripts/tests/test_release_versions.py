@@ -47,6 +47,10 @@ def run_script(*args: str, cwd: pathlib.Path | None = None, env: dict | None = N
     """Run the script and return the completed process."""
     environment = dict(os.environ)
     environment.pop("GITHUB_OUTPUT", None)
+    # The script is the subject of this test, not the environment it runs in:
+    # GITHUB_SHA is the workflow's commit in CI, and a script that read it
+    # would name a commit this fixture repository does not have.
+    environment.pop("GITHUB_SHA", None)
     if env:
         environment.update(env)
     return subprocess.run(

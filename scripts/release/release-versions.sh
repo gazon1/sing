@@ -244,7 +244,11 @@ case "${1:-}" in
     ;;
   *)
     tag="$1"
-    sha="${2:-${GITHUB_SHA:-HEAD}}"
+    # HEAD of the repository this script runs in. The workflow always passes
+    # the sha explicitly, and an ambient GITHUB_SHA named a commit that the
+    # repository at hand did not have: the same script answered one number on
+    # a laptop and failed in CI, where GITHUB_SHA is the workflow's commit.
+    sha="${2:-HEAD}"
     version="${tag#v}"
 
     # The shape the pipeline builds. A tag that is not a strict SemVer 2.0.0
