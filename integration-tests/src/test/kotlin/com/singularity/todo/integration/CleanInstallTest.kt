@@ -45,14 +45,17 @@ class CleanInstallTest {
                     "select version from supabase_migrations.schema_migrations order by version",
                 ).map { it.first() }
 
+        // The WHOLE list, in order — not the number of rows and not the
+        // first migration. A count is a comparison with the files the suite
+        // kept, so a suite that dropped a migration agrees with itself; and
+        // the first migration says nothing about the last one. The list of
+        // versions the CLI was given is the list the history table has to
+        // hold, file by file.
         assertEquals(
-            Migrations.files.size,
-            applied.size,
-            "the history table holds $applied — the chain did not apply every file",
-        )
-        assertTrue(
-            applied.contains(Migrations.versionOf(Migrations.files.first())),
-            "the first migration is not in the history table: $applied",
+            Migrations.versions,
+            applied,
+            "the history table holds $applied — the chain did not apply the migrations " +
+                "of the repository, in the order they are applied in",
         )
     }
 

@@ -129,6 +129,20 @@ the link is the only thing the suite adds, and it adds no SQL of its own. The ve
 the CLI records is derived from the date and the order of the files, so it is stable
 across runs.
 
+**Every SQL file of the migrations directory is a migration.** The suite lists
+the SQL files of the directory and REFUSES a file whose name is not
+`<date>-<name>.sql` — the refusal names the file. The name has to fit the
+pattern AND the date has to be a date, so `2026-13-07-thing.sql` is refused
+too.
+
+The filter this replaced dropped such a file silently, and the suite compared
+the history table with the files it had kept: a comparison that agrees with
+itself and says nothing about the file it dropped. A migration that is not
+applied is a migration nobody checked, and the clean install would have said
+that the chain applied while the chain was short one file. The version the
+CLI records is the date and the place of the file in the order of its day, and
+the suite checks that no two migrations are recorded under one version.
+
 **Both Storage configurations are exercised.** The pinned image has no
 `storage.buckets.public` column, and the bucket migration has a branch for an image
 that has one. The suite runs the chain on the image as it is, and runs it again on

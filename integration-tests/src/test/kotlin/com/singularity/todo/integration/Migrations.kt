@@ -2,6 +2,8 @@ package com.singularity.todo.integration
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.DateTimeException
+import java.time.LocalDate
 import kotlin.io.path.createDirectories
 import kotlin.io.path.name
 import kotlin.io.path.readText
@@ -45,11 +47,20 @@ import kotlin.io.path.writeText
  * named this way from the start.
  */
 object Migrations {
-    /** A dated migration file name: `2026-10-07-sync_schema.sql`. */
-    private val MIGRATION_NAME = Regex("""^([0-9]{4}-[0-9]{2}-[0-9]{2})-(.+).sql$""")
+    /**
+     * A dated migration file name: `2026-10-07-sync_schema.sql`.
+     *
+     * The pattern is strict on purpose: the suffix is an escaped `\.sql` and
+     * not a dot that matches anything, and the date is four digits, two
+     * digits, two digits. A file that does not fit is refused by name — a
+     * migration the suite cannot recognise is a migration the suite does not
+     * apply, and a suite that does not apply a migration cannot claim that
+     * the migrations of the repository work.
+     */
+    private val MIGRATION_NAME = Regex("""^([0-9]{4})-([0-9]{2})-([0-9]{2})-(.+)\.sql$""")
 
     /** The repository's own migration files. */
-    val directory: Path =
+    val directory: Path by lazy {
         Path.of(
             System.getProperty("supabase.migrations.dir")
                 ?: error(
@@ -57,30 +68,130 @@ object Migrations {
                         "integration-tests/build.gradle.kts",
                 ),
         )
+    }
 
     /** The files that are migrations, in the order they are applied. */
-    val files: List<Path> =
-        directory
-            .toFile()
-            .listFiles { file -> file.isFile && MIGRATION_NAME.matches(file.name) }
-            ?.map { it.toPath() }
-            ?.sortedBy { it.name }
-            ?: error("the migrations directory holds no files: $directory")
+    val files: List<Path> by lazy { migrationFilesOf(directory) }
 
-    init {
-        // An empty list is not an answer: it means the directory holds no file
-        // whose name this module recognises, and a suite that applies nothing
-        // and asserts nothing is a green gate with no evidence behind it.
-        require(files.isNotEmpty()) {
-            "the migrations directory holds no file named like a migration: $directory"
+    /** The version the CLI records for every migration, in the same order. */
+    val versions: List<String> by lazy { versionsOf(files) }
+
+    /**
+     * The migrations of a directory, in the order they are applied.
+     *
+     * EVERY SQL file of the directory has to be a migration: a file that is
+     * not one is refused by name, and the refusal is the point. A suite that
+     * quietly drops a file it does not recognise applies a chain that is not
+     * the chain of the repository — and it compares the result with the
+     * files it kept, so the comparison agrees with itself and says nothing
+     * about the file it dropped.
+     *
+     * The order is the order the CLI applies the files in: by date, and by
+     * name within one date.
+     */
+    internal fun migrationFilesOf(directory: Path): List<Path> {
+        val sqlFiles =
+            Files.newDirectoryStream(directory).use { stream ->
+                stream
+                    .filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".sql") }
+                    .map { it.toAbsolutePath() }
+                    .sortedBy { it.fileName.toString() }
+                    .toList()
+            }
+        if (sqlFiles.isEmpty()) {
+            // An empty list is not an answer: it means the directory holds no
+            // file at all, and a suite that applies nothing and asserts
+            // nothing is a green gate with no evidence behind it.
+            error("the migrations directory holds no SQL file: $directory")
         }
+        // Every file is checked before any of them is used, so that the
+        // refusal names the file that caused it.
+        sqlFiles.forEach { file -> dateDigitsOf(file) }
+        val ordered = sqlFiles.sortedWith(compareBy({ dateDigitsOf(it) }, { it.fileName.toString() }))
+        checkNoVersionCollisions(versionsOf(ordered))
+        return ordered
+    }
+
+    /**
+     * The version the CLI records for every file, in the order of the files.
+     *
+     * The version is the date and the place of the file in the order of its
+     * day: `20261007` and `000000` for the first file of that date,
+     * `000001` for the second. It is stable across runs, and it is the
+     * version the CLI would have recorded had the files been named this way
+     * from the start.
+     */
+    internal fun versionsOf(files: List<Path>): List<String> =
+        files.mapIndexed { index, file ->
+            val date = dateDigitsOf(file)
+            val sameDay = files.take(index).count { dateDigitsOf(it) == date }
+            date + sameDay.toString().padStart(VERSION_INDEX_DIGITS, '0')
+        }
+
+    /**
+     * The check that no two migrations are recorded under the same version.
+     *
+     * The history table holds a version once, and the CLI applies a file
+     * under the version its name carries — so two files with one version are
+     * one file as far as the CLI is concerned, and the second one is applied
+     * under a version that is already in the history.
+     *
+     * The numbering cannot produce such a pair — the index within a day
+     * makes every version of a day its own — and the check is here to say so
+     * if that ever changes, rather than to leave it to the CLI to fail on.
+     */
+    internal fun checkNoVersionCollisions(versions: List<String>) {
+        val collisions = versions.groupBy { it }.filterValues { it.size > 1 }.keys
+        if (collisions.isNotEmpty()) {
+            error(
+                "two migrations would be recorded under the same CLI version: " +
+                    collisions.sorted().joinToString(", ") +
+                    " — the history table holds a version once",
+            )
+        }
+    }
+
+    /**
+     * The digits of the date of a migration file.
+     *
+     * The name has to fit the pattern AND the date has to be a date: a file
+     * called `2026-13-07-thing.sql` is not a migration of this repository,
+     * and the version it would produce is a version nobody applied.
+     */
+    private fun dateDigitsOf(file: Path): String {
+        val name = file.fileName.toString()
+        val match =
+            MIGRATION_NAME.matchEntire(name)
+                ?: error(
+                    "the migrations directory holds a file that is not named like a " +
+                        "migration: $name (in ${file.parent}) — every SQL file there has " +
+                        "to be a migration the suite applies",
+                )
+        val year = match.groupValues[1].toInt()
+        val month = match.groupValues[2].toInt()
+        val day = match.groupValues[3].toInt()
+        try {
+            LocalDate.of(year, month, day)
+        } catch (invalid: DateTimeException) {
+            throw IllegalStateException(
+                "the migration file $name carries a date that is not a date: $year-$month-$day",
+                invalid,
+            )
+        }
+        // The groups are the digits already: four of a year, two of a month,
+        // two of a day.
+        return match.groupValues[1] + match.groupValues[2] + match.groupValues[3]
     }
 
     /**
      * The version the CLI records for a migration file — the digits in its
      * work-directory name.
      */
-    fun versionOf(file: Path): String = cliName(file).substringBefore('_')
+    fun versionOf(file: Path): String {
+        val index = files.indexOf(file)
+        require(index >= 0) { "the migration file is not one of the repository's: ${file.fileName}" }
+        return versions[index]
+    }
 
     /**
      * Builds a work directory the CLI can read.
@@ -134,12 +245,12 @@ object Migrations {
 
     /** The name the CLI gives a migration file. */
     fun cliName(file: Path): String {
-        val match = MIGRATION_NAME.matchEntire(file.name) ?: error("not a migration file: ${file.name}")
-        val date = match.groupValues[1].replace("-", "")
-        val order = files.indexOf(file)
-        require(order >= 0) { "the migration file is not one of the repository's: ${file.name}" }
-        val sameDay = files.take(order).count { it.name.startsWith(match.groupValues[1]) }
-        return "${date}${sameDay.toString().padStart(6, '0')}_${match.groupValues[2]}.sql"
+        val index = files.indexOf(file)
+        require(index >= 0) { "the migration file is not one of the repository's: ${file.fileName}" }
+        val name =
+            MIGRATION_NAME.matchEntire(file.fileName.toString())?.groupValues?.get(4)
+                ?: error("not a migration file: ${file.fileName}")
+        return "${versions[index]}_$name.sql"
     }
 
     /** The migration file the repository calls [name]. */
@@ -172,4 +283,7 @@ object Migrations {
 
     /** The file that carries the backup bucket and its policies. */
     const val BUCKET = "2026-10-24-backup_storage_bucket.sql"
+
+    /** How many digits the place of a file within its day takes. */
+    private const val VERSION_INDEX_DIGITS = 6
 }
