@@ -81,6 +81,11 @@ jobs:
       # timings. The smoke-suite bookkeeping reads exactly these, so a pull
       # request that touches none of them does not pay for it.
       maestro: ${{ steps.filter.outputs.maestro }}
+      # Whether the MIGRATIONS changed. The suite that applies them runs
+      # against a real PostgreSQL, and a change to a migration file is the
+      # change that can break it — so the pull-request lane that does not run
+      # the JVM suite still runs this one.
+      migrations: ${{ steps.filter.outputs.migrations }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v3
@@ -133,6 +138,11 @@ jobs:
               - 'scripts/src/emulator/**'
               - 'scripts/src/scanners/**'
               - 'scripts/src/sgate/**'
+            migrations:
+              - 'infra/supabase/migrations/**'
+              # The suite itself: a change to it is a change to the check that
+              # the migrations are correct.
+              - 'integration-tests/**'
 
       # The population is decided HERE, in the one job that has nothing else to
       # do, and every job that runs tests reads the answer from this output.
@@ -807,7 +817,11 @@ jobs:
   quick:
     name: Affected tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # The lane also runs the migration suite against a real PostgreSQL, and that
+    # suite pulls a 2.9 GB image and starts containers. The timeout covers the
+    # pull, not only the tests: a timeout that fires while the image is still
+    # downloading reports a failure that says nothing about the tests.
+    timeout-minutes: 40
     needs: [changes]
     # The fast signal runs on dev PRs only. A dev -> main PR runs the full
     # suite, so repeating a subset of it as `quick` would buy no new evidence.
@@ -899,6 +913,26 @@ jobs:
             echo "running: $command -Pcoverage.enabled=false"
             eval "$command -Pcoverage.enabled=false"
           done < selection.txt
+
+      # The migrations, applied to a real PostgreSQL.
+      #
+      # The impact map picks test classes by the source they cover, and the
+      # suite that applies the migration files to a real PostgreSQL covers no
+      # Kotlin source at all — so the map names nothing, and a change to a
+      # migration file would reach CI without ever being applied to a server.
+      # That is exactly the change this suite exists for, so it runs here, on
+      # the lane that carries the fast signal, and only when the migrations or
+      # the suite itself moved.
+      #
+      # `-Pcoverage.enabled=false`: the fast lane is the signal, and the Kover
+      # agent is the difference between a signal and a wait.
+      - name: The migrations, applied to a real PostgreSQL
+        if: needs.changes.outputs.migrations == 'true'
+        run: |
+          set -o pipefail
+          ./gradlew :integration-tests:test \
+            -Pcoverage.enabled=false \
+            2>&1 | tee integration.log
 
   # One Gradle invocation => one JVM start, one configuration phase, and the
   # tests run ONCE. The previous shape ran jvmTest twice (this job and

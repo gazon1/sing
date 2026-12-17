@@ -67,6 +67,16 @@ lint population. It runs in EVERY population, and it applies no tag filter: a
 migration check that the pull-request lane skips is a check that does not run. The
 classes carry the `slow` tag, which is what they cost.
 
+**It runs in two lanes, because one lane does not see it.** The `JVM tests` job
+runs the suite together with the other JVM suites, and it runs it in every
+population. But a pull request into `dev` does not run that job at all: the fast
+lane (`Affected tests`) runs only the test classes the impact map names, and the
+map selects by Kotlin source — a suite that applies SQL files names none. So the
+fast lane runs the suite itself, in a step of its own, when the migrations or the
+suite changed (a path filter on `infra/supabase/migrations/**` and
+`integration-tests/**`). A change to a migration reaches CI and is applied to a
+server.
+
 **The environment is the image the project pins.** `supabase/postgres:15.8.1.085` —
 the database of the local stack (`infra/supabase/local-stack`) — started by
 Testcontainers. A plain `postgres:` image has no `auth` schema, no `storage` schema
@@ -158,7 +168,8 @@ tool happy, and a symlink in a temporary work directory costs nothing.
   are cached by the runner and by the Gradle build directory respectively.
 - The suite is slower than a script that reads files: five containers, and a
   migration chain per container. It runs in the same CI job as the JVM suite, and
-  its report is part of the evidence index like every other suite's.
+  its report is part of the evidence index like every other suite's; the fast lane
+  runs it in a step of its own, where the image is pulled again.
 - `pglast` stays a dependency of the scripts project: `check-sync-allowlist-regenerated.py`
   reads the seed with the PostgreSQL grammar. What is gone is the SECOND grammar —
   the one that modelled the server's catalog.

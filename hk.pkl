@@ -435,6 +435,17 @@ hooks {
         check = "./gw :adr-cli:test :adr-core:jvmTest --quiet -Pcoverage.enabled=false"
       }
 
+      // The migrations, applied to a real PostgreSQL. It needs Docker, it
+      // pulls a 2.9 GB image and it starts five containers — so it belongs to
+      // the full loop and not to the fast one. The impact map cannot select
+      // it (it selects by Kotlin source, and this suite applies SQL files),
+      // which is why the step is named here and not derived.
+      ["integration-tests:test"] {
+        exclusive = true
+        profiles = List("full")
+        check = "./gw :integration-tests:test --quiet -Pcoverage.enabled=false"
+      }
+
       ["androidApp:assembleDebug"] {
         exclusive = true
         profiles = List("!fast")
