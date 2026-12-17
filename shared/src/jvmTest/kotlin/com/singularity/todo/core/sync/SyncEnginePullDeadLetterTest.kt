@@ -3,6 +3,7 @@
 package com.singularity.todo.core.sync
 
 import co.touchlab.kermit.Logger
+import com.singularity.todo.core.error.AppError
 import com.singularity.todo.test.helpers.MutableClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -254,17 +256,18 @@ class SyncEnginePullDeadLetterTest {
         }
 
     /**
-     * A shelf that cannot be written does not end the account's sync.
+     * A shelf that cannot be written stops the pull before the event.
      *
-     * The event is lost either way — it could not be read, and it could not be kept —
-     * and a storage error must not wedge the cursor over one unreadable row: the same
-     * reasoning that keeps a failed delete from being reported as applied. So the pull
-     * carries on, the cursor advances, and the event is counted as dropped. What must
-     * not happen is the opposite: nothing may claim the payload was saved when it was
+     * The row is the only trace of the change this device dropped. A write that failed
+     * leaves no trace, and a cursor that moved past the event would hide the loss from
+     * every pull that follows: the change would be gone, and nothing would say so.
+     *
+     * So the pull stops at that event and says why: the cursor stays before it, the
+     * cycle reports the stall, and nothing claims the payload was saved when it was
      * not.
      */
     @Test
-    fun `a shelf that cannot be written does not stop the pull`() =
+    fun `a shelf that cannot be written stops the pull before the event`() =
         runTest {
             val api = FakeSyncApiClient(pullEvents = listOf(corruptEvent(10, "broken")))
             val auth = FakeSyncAuthRepository(signedIn())
@@ -287,14 +290,64 @@ class SyncEnginePullDeadLetterTest {
             val outcome = engine.syncOnce()
             val pull = (outcome as SyncOutcome.Completed).pull
 
-            assertTrue(pull.isSuccess, "one unreadable event must not fail the cycle: $pull")
-            assertEquals(1, pull.getOrThrow().dropped, "and it is still counted as dropped")
             assertEquals(
-                10L,
+                0L,
                 state.lastLsn(syncScope),
-                "the cursor advances: the same bytes will arrive again, and blocking here ends the sync",
+                "the cursor must not move past an event that was neither applied nor recorded",
             )
             assertTrue(backing.rows.isEmpty(), "and nothing claims the payload was saved")
+            val error = assertIs<AppError.Persistence>(pull.exceptionOrNull())
+            assertEquals("sync.pull_stalled", error.code)
+            assertTrue(
+                error.message.orEmpty().contains("10"),
+                "the message has to name the position the device is stuck at: ${error.message}",
+            )
+        }
+
+    /**
+     * The event comes back, and the shelf takes it once it can.
+     *
+     * The stall is only half of the contract: the other half is that the pull recovers.
+     * The cursor stayed before the event, so the next pull asks from there, receives the
+     * same event again, and shelves it now that the database can hold it — and then the
+     * cursor moves past it. Without this the stall would be a permanent loss that only
+     * looked like a pause.
+     */
+    @Test
+    fun `the event is delivered again and shelved once the shelf recovers`() =
+        runTest {
+            val api = FakeSyncApiClient(pullEvents = listOf(corruptEvent(10, "broken")))
+            val auth = FakeSyncAuthRepository(signedIn())
+            val state = FakeSyncStateRepository()
+            val syncScope = pullTestScopeFor(auth)
+            val backing = FakeSyncDeadLetterDao()
+            val shelf = RecoverableShelf(backing)
+            val engine =
+                pullTestEngine(
+                    clock = clock,
+                    log = log,
+                    api = api,
+                    scope = this,
+                    stateRepository = state,
+                    auth = auth,
+                    deadLetterDao = shelf,
+                )
+            engine.registerApplyingHandler(DocType.Task, PullEventHandler(writer = fakeSyncDocumentWriter())) { }
+
+            engine.syncOnce()
+            assertEquals(0L, state.lastLsn(syncScope), "the cursor stayed before the event")
+            assertTrue(backing.rows.isEmpty(), "and nothing was shelved")
+
+            // The database comes back.
+            shelf.recover()
+
+            val pull = (engine.syncOnce() as SyncOutcome.Completed).pull.getOrThrow()
+
+            assertEquals(1, pull.dropped, "the event was delivered again and dropped again")
+            assertEquals(10L, state.lastLsn(syncScope), "and now the cursor moves past it")
+            val row = assertNotNull(backing.rows.singleOrNull(), "the event is on the shelf")
+            assertTrue(row.patchId.startsWith(SyncDeadLetterEntity.INBOUND_PREFIX))
+            assertEquals(1, row.attempts, "and this is its first delivery that was kept")
         }
 
     /**
@@ -374,4 +427,25 @@ class SyncEnginePullDeadLetterTest {
 private class FailingShelf(private val delegate: SyncDeadLetterDao, private val failure: Throwable) :
     SyncDeadLetterDao by delegate {
     override suspend fun insertInbound(entity: SyncDeadLetterEntity): Long = throw failure
+}
+
+/**
+ * A shelf whose write of an inbound row fails — until the database comes back.
+ *
+ * The failure is injected at the write, not at the whole DAO, because the write is
+ * what the pull does: everything else about the shelf works, so the test says what
+ * happens when *this* call fails and not what happens when the shelf is absent.
+ */
+private class RecoverableShelf(private val delegate: SyncDeadLetterDao) : SyncDeadLetterDao by delegate {
+    private var broken = true
+
+    /** The database is writable again. */
+    fun recover() {
+        broken = false
+    }
+
+    override suspend fun insertInbound(entity: SyncDeadLetterEntity): Long {
+        if (broken) throw IllegalStateException("the disk is full")
+        return delegate.insertInbound(entity)
+    }
 }

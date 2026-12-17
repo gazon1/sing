@@ -48,10 +48,14 @@ internal class PullPhase(
      * The shelf of things that gave up.
      *
      * Used by the pull path for one case only: an event whose payload arrived
-     * and could not be read. The cursor advances past it — the server sends the
-     * same bytes on every delivery — and the event is recorded here, so a remote
-     * change this device dropped is a row somebody can find rather than a log
-     * line nobody reads.
+     * and could not be read. The event is recorded here, so a remote change this
+     * device dropped is a row somebody can find rather than a log line nobody
+     * reads — and the cursor advances past it only once the row is written.
+     *
+     * The order matters: a row that was not written is a change that was lost,
+     * and a cursor that moved past it would hide the loss from every later pull.
+     * So a failed write stalls the pull at that event, and the event is delivered
+     * again once the database can hold it.
      *
      * Nullable so callers that do not need the shelf (tests) can omit it, the
      * same way the shadow is optional here.
@@ -94,11 +98,16 @@ internal class PullPhase(
          * The payload was there and could not be read: it is not a document, or it
          * does not decode into one.
          *
-         * The cursor advances, for the same reason as [AppliedButUnusable] — the
-         * server sends the same bytes on every delivery — and the event is recorded
-         * in the dead-letter store. The recording is the difference: a corrupt
-         * payload is a remote change this device dropped, and a dropped remote
-         * change is a divergence between the server's state and this device's.
+         * The event is recorded in the dead-letter store. The recording is the
+         * difference: a corrupt payload is a remote change this device dropped,
+         * and a dropped remote change is a divergence between the server's state
+         * and this device's.
+         *
+         * The cursor advances once the row is written — the server sends the same
+         * bytes on every delivery, so waiting cannot make the bytes readable — but
+         * it does not advance when the row could not be written: an event that was
+         * neither applied nor recorded is a change nobody can find again, and the
+         * next pull must deliver it once more.
          */
         data class Corrupt(val reason: String) : PullStep
 
@@ -343,6 +352,10 @@ internal class PullPhase(
         var stalled: String? = null
 
         for (event in page) {
+            // One exit for the loop. A step that stops the page says so here,
+            // and the loop leaves once — two breaks in one loop are two places
+            // to forget one of them.
+            var stop = false
             when (val step = applyEvent(event, scope)) {
                 PullStep.Done -> {
                     applied++
@@ -365,11 +378,36 @@ internal class PullPhase(
 
                 is PullStep.Corrupt -> {
                     dropped++
-                    maxLsn = maxOf(maxLsn, event.serverLsn)
-                    recordCorruptEvent(event, scope, step.reason)
-                    log.w {
-                        "Skipping an undecodable event at lsn=${event.serverLsn}: ${step.reason}; " +
-                            "cursor advances, the change is not applied, the event is shelved"
+                    when (val shelved = recordCorruptEvent(event, scope, step.reason)) {
+                        is ShelfOutcome.Shelved -> {
+                            maxLsn = maxOf(maxLsn, event.serverLsn)
+                            log.w {
+                                "Skipping an undecodable event at lsn=${event.serverLsn}: ${step.reason}; " +
+                                    "cursor advances, the change is not applied, the event is shelved"
+                            }
+                        }
+
+                        is ShelfOutcome.NotUsed -> {
+                            maxLsn = maxOf(maxLsn, event.serverLsn)
+                            log.w {
+                                "Skipping an undecodable event at lsn=${event.serverLsn}: ${step.reason}; " +
+                                    "cursor advances, the change is not applied, this caller keeps no shelf"
+                            }
+                        }
+
+                        is ShelfOutcome.Failed -> {
+                            // The event is neither applied nor recorded. Moving the cursor
+                            // past it would drop the change for good and hide the loss, so
+                            // the pull stops here: the event is delivered again on the next
+                            // cycle, and is shelved once the database can hold it.
+                            stalled =
+                                "an undecodable event at lsn=${event.serverLsn} could not be shelved"
+                            log.e(shelved.error) {
+                                "The undecodable event at lsn=${event.serverLsn} could not be shelved: " +
+                                    "cursor stays at $maxLsn, the event will be delivered again"
+                            }
+                            stop = true
+                        }
                     }
                 }
 
@@ -380,9 +418,10 @@ internal class PullPhase(
                         "Dropping event at lsn=${event.serverLsn} for unknown type " +
                             "${event.entityType.key}; cursor stays at $maxLsn"
                     }
-                    break
+                    stop = true
                 }
             }
+            if (stop) break
         }
         return PageOutcome(applied, dropped, maxLsn, stalled)
     }
@@ -398,17 +437,23 @@ internal class PullPhase(
      * same row: the second sighting is ignored rather than replacing the first,
      * and it only counts one more delivery.
      *
-     * A failure to write the row does not fail the pull. The event is lost either
-     * way, and a storage error must not wedge the account's sync over one
-     * unreadable row — the same reasoning that keeps a failed delete from being
-     * reported as applied.
+     * ## What a failed write means
+     *
+     * The row is the only trace of the change this device dropped. A write that
+     * failed leaves no trace, so the caller must not treat the event as handled:
+     * the outcome says whether the row was written, and a failure is handed to the
+     * caller so the cursor can stay before the event and the event can be
+     * delivered again once the database can hold it.
+     *
+     * Cancellation is not a failure to report: [runCatchingCancellable] re-throws
+     * it, so a cancelled pull stops where the caller asked it to stop.
      */
     private suspend fun recordCorruptEvent(
         event: SyncEvent,
         scope: SyncScope,
         reason: String,
-    ) {
-        val dao = deadLetterDao ?: return
+    ): ShelfOutcome {
+        val dao = deadLetterDao ?: return ShelfOutcome.NotUsed
         val now = clock.now().toEpochMilliseconds()
         val payload =
             event.data?.let { StableJson.encodeToString(JsonElement.serializer(), it) }.orEmpty()
@@ -433,7 +478,7 @@ internal class PullPhase(
                 attempts = 1,
                 lastError = reason,
             )
-        runCatchingCancellable {
+        return runCatchingCancellable {
             val inserted = dao.insertInbound(row)
             if (inserted < 0) {
                 // The row is already there: this is another delivery of the same
@@ -442,9 +487,31 @@ internal class PullPhase(
                 dao.bumpInboundDelivery(row.patchId, scope.ownerId)
             }
             dao.trimInboundForOwner(scope.ownerId, MAX_SHELVED_INBOUND_ROWS)
-        }.onFailure { e ->
-            log.w(e) { "the undecodable event was not shelved: lsn=${event.serverLsn}" }
-        }
+        }.fold(
+            onSuccess = { ShelfOutcome.Shelved },
+            onFailure = { ShelfOutcome.Failed(it) },
+        )
+    }
+
+    /**
+     * What became of an event that could not be read.
+     *
+     * Three answers, because there are three situations and they mean different
+     * things to the cursor:
+     *
+     * - [Shelved] — the row is written, so the change is on record and the cursor
+     *   may move past the event.
+     * - [NotUsed] — this caller keeps no shelf at all (the DAO is not wired), so
+     *   there is nothing to write and nothing to lose; the cursor moves past.
+     * - [Failed] — the row could not be written, so the change is not on record
+     *   anywhere; the cursor must stay before the event.
+     */
+    private sealed interface ShelfOutcome {
+        data object Shelved : ShelfOutcome
+
+        data object NotUsed : ShelfOutcome
+
+        data class Failed(val error: Throwable) : ShelfOutcome
     }
 
     /** What one page of the feed cost, and whether it stopped early. */

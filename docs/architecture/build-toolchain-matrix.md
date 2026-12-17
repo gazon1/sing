@@ -13,9 +13,9 @@ The versions below are read from the build, not copied by hand:
 | Component | Version | Source |
 |---|---:|---|
 | Kotlin Gradle Plugin | 2.4.10 | `gradle/libs.versions.toml` (`kotlin`) |
-| Android Gradle Plugin | 9.5.1 | `gradle/libs.versions.toml` (`agp`) |
-| Android KMP library plugin | 9.5.1 | `gradle/libs.versions.toml` (`androidMultiplatformLibrary`, version ref `agp`, id `com.android.kotlin.multiplatform.library`) |
-| Gradle wrapper | 9.9.1 | `gradle/wrapper/gradle-wrapper.properties` |
+| Android Gradle Plugin | 9.5.3 | `gradle/libs.versions.toml` (`agp`) |
+| Android KMP library plugin | 9.5.3 | `gradle/libs.versions.toml` (`androidMultiplatformLibrary`, version ref `agp`, id `com.android.kotlin.multiplatform.library`) |
+| Gradle wrapper | 9.9.4 | `gradle/wrapper/gradle-wrapper.properties` |
 
 ## Official compatibility evidence
 
@@ -24,7 +24,7 @@ Evidence checked on 2026-11-30:
 | Source | What it says | Link |
 |---|---|---|
 | Kotlin Multiplatform compatibility guide | The guide publishes one row per Kotlin line. The rows this repository judges against are listed under "Published compatibility ranges" below, and that table is the one the gate reads. | https://kotlinlang.org/docs/multiplatform/multiplatform-compatibility-guide.html |
-| AGP 9.5.0 release notes | AGP 9.5 default/minimum Gradle 9.6.0; JDK 17; SDK Build Tools 36.0.0. Android publishes no separate 9.5.1 notes page — the 9.5.0 page carries the 9.5.1 fixes — so this is the release-notes source for the pinned AGP 9.5.1. | https://developer.android.com/build/releases/agp-9-5-0-release-notes |
+| AGP 9.5.0 release notes | AGP 9.5 default/minimum Gradle 9.6.0; JDK 17; SDK Build Tools 36.0.0. Android publishes no separate notes page for a patch of the 9.5 line — the 9.5.0 page carries the 9.5.x fixes — so this is the release-notes source for the pinned AGP 9.5.3. | https://developer.android.com/build/releases/agp-9-5-0-release-notes |
 | AGP/Gradle compatibility page | "Which version of Gradle is required for each version of the Android Gradle plugin" — the source of the 8.x rows of the "AGP minimum Gradle versions" table below. | https://developer.android.com/build/releases/gradle-plugin |
 | AGP release notes compatibility tables | Each AGP release notes page carries a "Compatibility" table with the minimum Gradle version that release requires — the source of the 9.x rows of the table below. | https://developer.android.com/build/releases/agp-9-1-0-release-notes |
 | KGP Gradle configuration docs | Kotlin Gradle plugin is applied through Gradle plugin DSL; project uses Kotlin/JVM/Multiplatform with AGP via version catalog. | https://kotlinlang.org/docs/gradle-configure-project.html |
@@ -86,7 +86,7 @@ https://developer.android.com/build/releases/agp-9-5-0-release-notes,
 https://developer.android.com/build/releases/agp-9-6-0-release-notes), checked on
 2026-11-30.
 
-The gate reads the row that covers the pinned AGP (9.5 covers 9.5.1) and
+The gate reads the row that covers the pinned AGP (9.5 covers 9.5.3) and
 requires the pinned Gradle wrapper to be at least that minimum. An AGP version
 no row covers is a failure, not a pass: the table is the evidence the gate
 checks against, so a missing row is missing evidence.
@@ -95,16 +95,16 @@ checks against, so a missing row is missing evidence.
 
 The pinned combination is **outside the published Kotlin Multiplatform compatibility range**
 for Kotlin 2.4.10: judged against the published row `2.4.0-2.4.10 | 7.6.3-9.5.0 | 8.5.2-9.1.0`
-above, Gradle 9.9.1 is above the listed 9.5.0 maximum, and AGP 9.5.1 is above the
-listed 9.1.0 maximum. AGP 9.5.x itself requires Gradle 9.6.0+, so the Gradle 9.9.1
-wrapper is compatible with AGP 9.5.1 but not listed as supported by the Kotlin
+above, Gradle 9.9.4 is above the listed 9.5.0 maximum, and AGP 9.5.3 is above the
+listed 9.1.0 maximum. AGP 9.5.x itself requires Gradle 9.6.0+, so the Gradle 9.9.4
+wrapper is compatible with AGP 9.5.3 but not listed as supported by the Kotlin
 2.4.10 KMP compatibility row.
 
 That AGP requirement is checked on its own, independently of the Kotlin row: the
 gate reads the "AGP minimum Gradle versions" table above and requires the pinned
 wrapper to satisfy the pinned AGP's minimum, whether the combination is inside or
-outside the published Kotlin range. The pinned AGP 9.5.1 requires Gradle 9.6.0 or
-newer, and the pinned wrapper 9.9.1 satisfies it.
+outside the published Kotlin range. The pinned AGP 9.5.3 requires Gradle 9.6.0 or
+newer, and the pinned wrapper 9.9.4 satisfies it.
 
 **Decision (evidence-backed exception, not upstream support claim):** retain the
 current pinned versions for now. The repository already uses this combination on
