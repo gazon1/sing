@@ -382,7 +382,7 @@ class ReminderMoverTest {
         override suspend fun schedule(reminder: Reminder) {
             arms += reminder
             if (arms.size <= refusedArmings) {
-                throw IllegalStateException("the alarm could not be armed")
+                error("the alarm could not be armed")
             }
             armed[key(reminder.id, reminder.userId)] = reminder
         }
@@ -394,7 +394,7 @@ class ReminderMoverTest {
             cancelCalls++
             cancelFailure?.let { throw it }
             if (cancelFailureFromCall != null && cancelCalls >= cancelFailureFromCall) {
-                throw IllegalStateException("the manager did not answer")
+                error("the manager did not answer")
             }
             if (cancelOutcome is ReminderCancelOutcome.Cancelled) {
                 armed.remove(key(id, userId))

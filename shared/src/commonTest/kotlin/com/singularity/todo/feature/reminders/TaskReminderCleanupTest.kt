@@ -232,7 +232,7 @@ class TaskReminderCleanupTest {
                         taskId: TaskId,
                         userId: UserId,
                     ): ReminderCancelOutcome {
-                        if (taskId == first) throw IllegalStateException("the manager stopped answering")
+                        if (taskId == first) error("the manager stopped answering")
                         return super.cancelByTask(taskId, userId)
                     }
                 }
@@ -317,7 +317,7 @@ class TaskReminderCleanupTest {
             val repository =
                 object : FakeReminderRepository() {
                     override suspend fun deleteByTask(taskId: TaskId): Result<Unit> {
-                        if (taskId == first) throw IllegalStateException("the store is down")
+                        if (taskId == first) error("the store is down")
                         return super.deleteByTask(taskId)
                     }
                 }
@@ -370,8 +370,8 @@ class TaskReminderCleanupTest {
                         taskId: TaskId,
                         userId: UserId,
                     ): ReminderCancelOutcome {
-                        if (taskId == first) throw IllegalStateException("the manager stopped answering")
-                        if (taskId == second) throw IllegalStateException("the second manager stopped answering")
+                        if (taskId == first) error("the manager stopped answering")
+                        if (taskId == second) error("the second manager stopped answering")
                         return super.cancelByTask(taskId, userId)
                     }
                 }
