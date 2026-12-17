@@ -312,10 +312,19 @@ jobs:
     # checks below read the configuration as well as the scripts, and the
     # tooling's own tests read the same files — so a change to the configuration
     # has to reach this lane, and the `scripts` filter does not cover it.
+    #
+    # The release-policy corpus is its own basis: the release rules, the Node
+    # toolchain they run on and the workflows that apply them are not part of
+    # `scripts/**` or `config/**`, and the check that guards them lives in
+    # THIS job. A pull request that changes only the release toolchain
+    # (`package.json`, `package-lock.json`, `.releaserc.json`, `mise.toml`)
+    # would otherwise skip this job — and with it the release-policy check,
+    # silently, because the gate allows that skip on a dev pull request.
     if: >
       (
         needs.changes.outputs.scripts == 'true'
         || needs.changes.outputs.gates == 'true'
+        || needs.changes.outputs.release_policy == 'true'
         || (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'))
         || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main')
         || github.event_name == 'schedule'

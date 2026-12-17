@@ -40,7 +40,7 @@ trunk-путей, `concurrency` пропускается на `dev` PR, а `publ
 
 | событие | population | что запускается |
 |---|---|---|
-| PR в `dev` | `fast` | `quick`; path-filtered `static` только для `scripts`/`gates`; path-filtered компиляция Android (free leg) только для изменений Android/shared; `changes`/`ci-gate`; `tests`, `detekt`, `concurrency`, coverage и Allure пропущены |
+| PR в `dev` | `fast` | `quick`; path-filtered `static` для `scripts`/`gates` и отдельно для `release_policy` (корпус release-тулчейна: `package.json`, `package-lock.json`, `.releaserc.json`, `mise.toml` — он не входит в `scripts`/`gates`, а проверка release policy живёт внутри `static`); path-filtered компиляция Android (free leg) только для изменений Android/shared; `changes`/`ci-gate`; `tests`, `detekt`, `concurrency`, coverage и Allure пропущены |
 | PR `dev -> main` (и любой PR в `main`) | `full` | `static`, `tests` с slow-тестами и coverage floors, `detekt`, полный `android`, `concurrency`, `changes`, `ci-gate`; `quick` и `publish-allure` пропущены |
 | push в `dev` | `fast` | `static`, fast `tests` без coverage/slow, `android`, `concurrency`, `changes`, `ci-gate`; `detekt`, `quick` и `publish-allure` пропущены |
 | push в `main` | `fast` | минимальный exact-SHA post-merge gate: `static`, fast `tests` без coverage/slow, `android`, `concurrency`, `changes`; `CI gate` требует success всех пяти, `detekt`/`quick`/`publish-allure` пропущены |

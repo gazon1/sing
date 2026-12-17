@@ -206,6 +206,16 @@ controlled `gh` answer, so the rules above are proved by the workflow that
 applies them and not by a copy of them. A rule that is edited away fails the
 build instead of quietly changing what a release is.
 
+The corpus that selects this check is the release toolchain itself:
+`package.json`, `package-lock.json`, `.releaserc.json`, `mise.toml`, the two
+release workflows and the policy tests. It is not part of the `scripts` or the
+`gates` corpus, and the check lives inside the `static` job — so the corpus
+selects the `static` lane on its own. A pull request that changes only the
+release toolchain therefore runs the release-policy check instead of skipping
+it, which matters because a pull request to `dev` is allowed to skip the
+`static` lane in general: the rule that guards the release cannot be the rule
+that a skip allowance takes away.
+
 ## The bootstrap: the tag the first automatic release counts from
 
 The `v*` tags of this repository were created by hand, one per release attempt.

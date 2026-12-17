@@ -57,13 +57,21 @@ the release pipeline reaches the verdict through it rather than around it.**
    lanes apply, so a gate that could not read it could not judge the others.
    For a push to `main`, the release-critical post-merge gate, `static`,
    `tests`, `concurrency` and `android` may not be skipped.
-3. The publication of the Allure report is advisory. It runs and its failure
+3. The release-policy corpus selects the `static` lane on its own. The
+   check that guards the release rules lives inside `static`, and the corpus
+   that selects it (`package.json`, `package-lock.json`, `.releaserc.json`,
+   `mise.toml`, the release workflows, the policy tests) is not part of
+   `scripts/**` or `config/**`. A pull request that changes only the release
+   toolchain would otherwise skip `static` — and with it the release-policy
+   check — silently, because a pull request to `dev` is allowed to skip the
+   `static` lane.
+4. The publication of the Allure report is advisory. It runs and its failure
    is visible, but it is not a job the gate waits for.
-4. `semantic-release.yml` is a **reusable workflow**. Its production runs
+5. `semantic-release.yml` is a **reusable workflow**. Its production runs
    are started by a job of `ci.yml` that `needs: [ci-gate]`, exists only on
    a push to `main`, and calls it with `publish: true`. The reusable workflow
    contains no CI polling: it never asks GitHub whether CI passed.
-5. The publisher verifies the same gate independently, through the Checks
+6. The publisher verifies the same gate independently, through the Checks
    API: the check runs of the exact commit, filtered to the latest attempt,
    must contain exactly one check named `CI gate`, made by GitHub Actions, for
    that SHA, concluded `success`. A missing check, an ambiguous check, an
