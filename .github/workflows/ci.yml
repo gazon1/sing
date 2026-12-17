@@ -102,6 +102,11 @@ jobs:
               - 'config/**'
               - '.github/**'
               - '.githooks/**'
+              # The migration corpus is an input of the gates that read it:
+              # the allowlist gate reads the seed out of it, and the conflict
+              # gate reads the declarations out of it. A change to a
+              # migration file has to reach the lane that runs them.
+              - 'infra/supabase/migrations/**'
             android:
               - 'androidApp/**'
               - 'shared/src/android*/**'
@@ -143,6 +148,17 @@ jobs:
               # The suite itself: a change to it is a change to the check that
               # the migrations are correct.
               - 'integration-tests/**'
+              # The suite is a Gradle module: the version catalog, the wrapper
+              # and the settings decide which JVM it runs on and which
+              # dependencies it has. A change to any of them can change what
+              # the suite does, so it has to reach the lane that runs it.
+              - 'gradle/libs.versions.toml'
+              - 'gradle/wrapper/**'
+              - 'settings.gradle.kts'
+              # The workflow itself: the step that applies the migrations
+              # lives here, and a workflow that stopped running it would
+              # otherwise report a green lane that checked nothing.
+              - '.github/workflows/ci.yml'
 
       # The population is decided HERE, in the one job that has nothing else to
       # do, and every job that runs tests reads the answer from this output.
@@ -455,6 +471,18 @@ jobs:
         run: python3 scripts/check-traceability-ratchet.py
       - name: sync allowlist seed matches contract
         run: python3 scripts/check-sync-allowlist-regenerated.py
+      # The declarations PostgreSQL accepts twice: an index name created
+      # again, a function signature declared again inside one file. The
+      # integration suite applies the migrations to a real server, and a
+      # server says nothing about either of these.
+      - name: the migrations declare every name once
+        run: python3 scripts/check-supabase-migration-conflicts.py
+      # The lane that applies the migrations has to stay selected by the
+      # inputs it reads: a filter that loses one of them runs the lane on
+      # the wrong trees, and a workflow that stops running it reports a green
+      # lane that checked nothing.
+      - name: the migration lane is wired to its inputs
+        run: python3 scripts/check-migration-suite-wiring.py
       - name: workflow steps keep their exit status
         run: python3 scripts/check-workflow-exit-status.py
       # Release bookkeeping, not a source invariant. The check reads the
