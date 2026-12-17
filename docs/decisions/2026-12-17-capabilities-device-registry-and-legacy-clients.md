@@ -91,8 +91,9 @@ doing an owner-derived UPSERT. `owner_id` is always `auth.uid()`. Concurrent
 registrations of one device resolve onto one row. `sync_list_devices()` returns
 the account's rows with server-computed `active`, `needsUpdate` and
 `missingCapabilities`. `sync_delete_device(device_id)` deletes only the caller's
-row; it never deletes documents, tasks or sync history and is not session
-revocation.
+registry row; it never deletes documents, tasks, sync history or local app data,
+and it is neither a sign-out nor an authorization-session revocation. Session
+revocation remains a separate mechanism that this registry does not implement.
 
 The new client registers and refreshes its heartbeat inside `syncOnce()`,
 throttled to once per `DEVICE_HEARTBEAT_INTERVAL_MINUTES` (5 minutes) for an
@@ -116,7 +117,10 @@ capabilities the warning clears.
 An old client has no device id; `sync_legacy_clients` holds one account-level
 `last_seen_at` observation instead. It is returned separately as
 `legacyObservation`, shown with its own message, never rendered as a named
-device, and expires when it leaves the freshness window.
+device, and expires when it leaves the freshness window. Registration or a
+capabilities handshake from any other installation never clears this
+observation; only another legacy call can refresh it, and only the freshness
+window can expire it.
 
 ### Settings UI
 
@@ -159,11 +163,12 @@ inventing a device id or name for clients that never sent one.
   it receives profile events produced from then on. Events that happened while
   it was on the old build were deliberately filtered to it and are not replayed
   by the filtered feed.
-- A registry delete is bookkeeping, not a guarantee that the device is signed
-  out: existing sessions and local data are untouched.
+- A registry delete is bookkeeping only: documents, sync history, local data,
+  sign-in state and authorization sessions are untouched, and session
+  revocation is not implemented here.
 - The legacy observation cannot be linked to the updated installation, so it
-  disappears by expiry rather than on that device's first new handshake; a
-  registered device with legacy capabilities clears on the handshake.
+  disappears by expiry rather than on any other installation's handshake; a
+  registered device with legacy capabilities clears on its own handshake.
 
 ## Links
 

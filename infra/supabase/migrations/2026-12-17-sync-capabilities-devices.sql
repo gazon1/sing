@@ -244,7 +244,9 @@ $fn$;
 
 -- Upsert on the unique key (owner_id, device_id). owner_id is derived from the
 -- session, never supplied by the caller, and concurrent registrations of one
--- device collapse onto one row instead of duplicating.
+-- device collapse onto one row instead of duplicating. It never touches
+-- sync_legacy_clients: another installation's handshake cannot erase the
+-- account-level legacy observation.
 create or replace function public.sync_register_device(
     p_device_id text,
     p_device_name text,
@@ -387,8 +389,9 @@ begin
 end;
 $fn$;
 
--- Removes only the caller's own device entry. Documents, tasks and sync history
--- are untouched: this is registry bookkeeping, not account revocation.
+-- Removes only the caller's own device entry. Documents, tasks, sync history,
+-- local app data, sign-in state and authorization sessions are untouched: this
+-- is registry bookkeeping, not sign-out and not session revocation.
 create or replace function public.sync_delete_device(p_device_id text)
 returns jsonb
 language plpgsql

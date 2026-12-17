@@ -215,7 +215,11 @@ class SyncViewModelDevicesTest {
                 FakeDeviceRegistry().apply {
                     snapshot =
                         DeviceRegistrySnapshot(
-                            devices = listOf(device("phone", setOf("task"), needsUpdate = true, active = true)),
+                            devices =
+                                listOf(
+                                    device("phone", setOf("task"), needsUpdate = true, active = true),
+                                    device("tablet", setOf("task", "profile"), needsUpdate = false, active = true),
+                                ),
                         )
                 }
             val (vm, vmScope) = createVm(registry = registry, scope = this)
@@ -230,17 +234,23 @@ class SyncViewModelDevicesTest {
             registry.deleteFailure = AppError.Network("server refused")
             vm.onIntent(SyncIntent.ConfirmDeviceDeletion)
             advanceUntilIdle()
-            assertEquals(1, vm.stateFlow.value.devices.devices.size)
+            assertEquals(
+                listOf("phone", "tablet"),
+                vm.stateFlow.value.devices.devices
+                    .map { it.deviceId },
+            )
             assertNotNull(vm.stateFlow.value.devices.errorMessage)
             assertNull(vm.stateFlow.value.devices.pendingDeletion)
+            assertTrue(registry.deleted.isEmpty(), "a failed delete must not remove the local row")
 
             registry.deleteFailure = null
             vm.onIntent(SyncIntent.RequestDeviceDeletion("phone"))
             vm.onIntent(SyncIntent.ConfirmDeviceDeletion)
             advanceUntilIdle()
-            assertTrue(
+            assertEquals(
+                listOf("tablet"),
                 vm.stateFlow.value.devices.devices
-                    .isEmpty(),
+                    .map { it.deviceId },
             )
             assertEquals(listOf("phone"), registry.deleted)
             vmScope.job?.cancel()

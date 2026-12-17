@@ -479,6 +479,19 @@ begin
     v_r := sync_register_device('device-1', 'Phone Pro', 'android', '2.0', 1, v_current_caps);
     v_r := sync_list_devices();
     perform pg_temp.sq_check(v_scenario, 'repeated registration does not duplicate', jsonb_array_length(v_r -> 'devices'), 2);
+    perform pg_temp.sq_check(v_scenario, 'legacy observation after another handshake', jsonb_typeof(v_r -> 'legacyObservation'), 'object');
+
+    -- A separate current installation's handshake is another registry row and
+    -- still does not erase or turn into a device row the aggregate legacy fact.
+    v_r := sync_register_device('device-3', 'New install', 'desktop', '3.0', 1, v_current_caps);
+    v_r := sync_list_devices();
+    perform pg_temp.sq_check(v_scenario, 'third installation is a device', jsonb_array_length(v_r -> 'devices'), 3);
+    perform pg_temp.sq_check(v_scenario, 'legacy observation survives handshake', jsonb_typeof(v_r -> 'legacyObservation'), 'object');
+    v_r := sync_delete_device('device-3');
+    perform pg_temp.sq_check(v_scenario, 'temporary installation deleted', (v_r ->> 'deleted')::boolean, true);
+    v_r := sync_list_devices();
+    perform pg_temp.sq_check(v_scenario, 'legacy observation survives delete', jsonb_typeof(v_r -> 'legacyObservation'), 'object');
+    perform pg_temp.sq_check(v_scenario, 'devices restored', jsonb_array_length(v_r -> 'devices'), 2);
 
     -- SQ-21: another account cannot read or delete this account's devices.
     v_scenario := 'SQ-21 account isolation';

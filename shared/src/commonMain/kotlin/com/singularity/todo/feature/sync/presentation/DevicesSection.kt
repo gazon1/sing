@@ -27,6 +27,7 @@ import singularity_todo.shared.generated.resources.Res
 import singularity_todo.shared.generated.resources.devices_delete
 import singularity_todo.shared.generated.resources.devices_delete_body
 import singularity_todo.shared.generated.resources.devices_delete_confirm
+import singularity_todo.shared.generated.resources.devices_delete_scope_hint
 import singularity_todo.shared.generated.resources.devices_delete_title
 import singularity_todo.shared.generated.resources.devices_empty
 import singularity_todo.shared.generated.resources.devices_last_seen
@@ -76,6 +77,14 @@ fun DevicesSection(
         }
 
         DevicesErrorBlock(state, onIntent)
+
+        if (state.devices.isNotEmpty()) {
+            Text(
+                text = stringResource(Res.string.devices_delete_scope_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         if (state.shouldWarn) {
             Text(

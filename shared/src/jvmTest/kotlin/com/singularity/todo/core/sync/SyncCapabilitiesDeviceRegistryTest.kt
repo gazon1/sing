@@ -160,24 +160,42 @@ class SyncCapabilitiesDeviceRegistryTest {
             val server = SharedSyncServer(clock)
             val oldClient = server.client(ACCOUNT)
             val currentClient = server.client(ACCOUNT)
-            currentClient.registerDevice(registration("device-b", currentKeys()))
 
             // The old RPC shape is what an already-released client calls.
             oldClient.getEventsSince(0)
 
-            val withObservation = currentClient.listDevices()
-            assertNotNull(withObservation.legacyObservation)
-            assertTrue(withObservation.shouldWarn)
-            assertEquals(
-                1,
-                withObservation.devices.size,
+            val beforeRegistration = currentClient.listDevices()
+            assertNotNull(beforeRegistration.legacyObservation)
+            assertTrue(beforeRegistration.shouldWarn)
+            assertTrue(
+                beforeRegistration.devices.isEmpty(),
                 "an unknown old client is not invented as a registered device",
             )
+
+            // Another installation's registration and capabilities handshake must
+            // not erase the account-level legacy observation.
+            currentClient.registerDevice(registration("device-b", currentKeys()))
+            val afterFirstHandshake = currentClient.listDevices()
+            assertEquals(1, afterFirstHandshake.devices.size)
+            assertNotNull(
+                afterFirstHandshake.legacyObservation,
+                "a new installation's handshake does not clear the aggregate legacy fact",
+            )
+            assertTrue(afterFirstHandshake.shouldWarn)
+
+            server.client(ACCOUNT).registerDevice(registration("device-c", currentKeys()))
+            val afterSecondInstallation = currentClient.listDevices()
+            assertEquals(2, afterSecondInstallation.devices.size)
+            assertNotNull(afterSecondInstallation.legacyObservation)
+
+            currentClient.registerDevice(registration("device-b", currentKeys(), version = "2.0"))
+            assertNotNull(currentClient.listDevices().legacyObservation)
 
             clock.advance((SyncContract.DEVICE_ACTIVE_WINDOW_DAYS + 1).days)
             val expired = currentClient.listDevices()
             assertNull(expired.legacyObservation, "an expired legacy observation no longer warns")
             assertFalse(expired.shouldWarn)
+            assertEquals(2, expired.devices.size)
         }
 
     @Test
@@ -248,6 +266,38 @@ class SyncCapabilitiesDeviceRegistryTest {
                     .devices
                     .map { it.deviceId }
                     .sorted(),
+            )
+        }
+
+    @Test
+    fun `deleting a device removes only the registry row, not synced events`() =
+        runTest {
+            val server = SharedSyncServer()
+            val client = server.client(ACCOUNT)
+            client.registerDevice(registration("device-a", currentKeys()))
+            client.batchPush(
+                pushRequest(
+                    client,
+                    listOf(taskPatch("p-survive", "task-survive", Hlc.of(1_000, 0, "device-a"))),
+                    profile = "default",
+                    index = 9,
+                ),
+            )
+            assertTrue(
+                client
+                    .getEventsSincePage(0, 100, SyncContract.CURRENT_CAPABILITIES)
+                    .events
+                    .any { it.entityId == "task-survive" },
+            )
+
+            assertTrue(client.deleteDevice("device-a"))
+            assertTrue(client.listDevices().devices.isEmpty())
+            assertTrue(
+                client
+                    .getEventsSincePage(0, 100, SyncContract.CURRENT_CAPABILITIES)
+                    .events
+                    .any { it.entityId == "task-survive" },
+                "removing a registry entry must not remove sync history or documents",
             )
         }
 

@@ -276,7 +276,10 @@ protocol version:
   protocol version, capabilities and `last_seen_at`; `sync_list_devices` returns
   server-computed `active`/`needsUpdate`/`missingCapabilities` plus the separate
   aggregate `legacyObservation`; `sync_delete_device` removes only the caller's
-  device entry and never touches documents or sync history.
+  device entry and never touches documents, sync history, local data, sign-in
+  state or authorization sessions (session revocation is a separate mechanism).
+  Another installation's registration or capabilities handshake never clears the
+  account-level legacy observation; it expires only by the freshness window.
 - The installation UUID comes from `DeviceIdProvider.getOrInitStableDeviceId()`
   (the persisted `sync_device_id` in `DataStoreSessionStore`); the HLC node id
   still adds a per-process suffix. `DeviceRegistrationService` runs inside
