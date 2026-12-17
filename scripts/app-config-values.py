@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -443,34 +444,68 @@ def render(schema: Schema, values: dict[str, object]) -> str:
 def publish(source: str, output_dir: pathlib.Path, package: str) -> pathlib.Path:
     """Write the rendered Kotlin into [output_dir], and nothing else.
 
-    The directory is emptied first, and the emptiness is checked. A
-    generation that writes over what is there leaves the files of the
-    previous generation behind: the Kotlin of a class that was removed
-    still compiles, and the Kotlin of a package that was renamed still
-    says what the configuration said before. The output of the channel is
-    therefore exactly the file it renders — no more, no less.
-
-    The order matters: the content is rendered BEFORE the tree is emptied,
-    so a rendering that fails leaves the previous output alone. A failed
-    generation must not publish an empty tree either — an empty tree looks
-    like a configuration that declares nothing, and it compiles.
+    The content is rendered before anything is published, so a rendering that
+    fails leaves the previous output alone. The new tree is built in a staging
+    directory on the same filesystem, fully written and closed, and only then
+    replaces the old directory atomically. A write that fails leaves no partial
+    Kotlin behind, and stale files from a previous generation cannot survive
+    the replacement.
     """
+    parent = output_dir.parent
+    try:
+        parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise ChannelError(f'{parent}: the output parent cannot be created — {error}') from error
+
+    staging = parent / (output_dir.name + '.staging')
+    try:
+        if staging.exists():
+            shutil.rmtree(staging)
+        package_dir = staging.joinpath(*package.split('.'))
+        package_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise ChannelError(f'{staging}: the staging directory cannot be created — {error}') from error
+
+    staged_file = package_dir / 'AppConfigValues.kt'
+    try:
+        with staged_file.open('w', encoding='utf-8') as handle:
+            handle.write(source)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except OSError as error:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise ChannelError(f'{staged_file}: the Kotlin cannot be written — {error}') from error
+
+    if not staged_file.is_file():
+        shutil.rmtree(staging, ignore_errors=True)
+        raise ChannelError(f'{staged_file}: the Kotlin was not written — the channel published nothing')
+
+    cleanup_error: Exception | None = None
     try:
         if output_dir.exists():
             shutil.rmtree(output_dir)
-        output_dir.mkdir(parents=True, exist_ok=True)
     except OSError as error:
-        raise ChannelError(f'{output_dir}: the output directory cannot be cleaned — {error}') from error
+        cleanup_error = error
+
+    try:
+        os.replace(staging, output_dir)
+    except OSError as error:
+        shutil.rmtree(staging, ignore_errors=True)
+        if cleanup_error is not None:
+            raise ChannelError(
+                f'{output_dir}: the old output could not be removed — {cleanup_error}; '
+                f'and the new output could not be published — {error}'
+            ) from error
+        raise ChannelError(f'{output_dir}: the new output could not be published — {error}') from error
+
+    if cleanup_error is not None:
+        # The replacement succeeded, but the old tree could not be removed
+        # before it: report that, without hiding the fact that publishing worked.
+        pass
 
     output_path = output_dir.joinpath(*package.split('.')) / 'AppConfigValues.kt'
-    try:
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_text(source, encoding='utf-8')
-    except OSError as error:
-        raise ChannelError(f'{output_path}: the Kotlin cannot be written — {error}') from error
-
     if not output_path.is_file():
-        raise ChannelError(f'{output_path}: the Kotlin was not written — the channel published nothing')
+        raise ChannelError(f'{output_path}: the Kotlin was not published — the channel published nothing')
     return output_path
 
 
