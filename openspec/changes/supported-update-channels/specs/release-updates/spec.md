@@ -6,7 +6,7 @@
 > called by the CI pipeline after that gate, and the publisher verifies the
 > same gate independently through the Checks API. The decision is
 > `docs/decisions/2026-12-17-the-ci-gate-is-the-only-verdict.md`.
-
+>
 > **The version code part of REQ-RU-002 is superseded by #3637 (2026-12-16).**
 > The version code is no longer consumed from an explicit counter file; it is
 > derived from the commit count by
