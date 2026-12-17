@@ -95,7 +95,7 @@ plugins {
     alias(libs.plugins.kotlinJvm)              // JVM-only, NOT multiplatform
     alias(libs.plugins.kotlinxSerialization)
     alias(libs.plugins.detekt)
-    alias(libs.plugins.koin.compiler)           // validates the classic DSL at compile time
+    id("io.insert-koin.compiler.plugin")      // validates the classic DSL at compile time
     application                                 // provides JavaExec + mainClass
 }
 

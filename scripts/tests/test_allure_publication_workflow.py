@@ -85,8 +85,12 @@ GATE_RESULT_ENV = (
     "CHANGES",
     "QUICK",
     "DETEKT",
+    "TOOLCHAIN",
     "ALLURE",
 )
+#: The outputs of the path filter that the gate reads. They are not job
+#: results: a missing one is an empty answer, not a missing verdict.
+GATE_OUTPUT_ENV = ("BUILD",)
 GATE_DEFAULT_RESULTS = {
     "STATIC": "skipped",
     "TESTS": "skipped",
@@ -95,7 +99,12 @@ GATE_DEFAULT_RESULTS = {
     "CHANGES": "success",
     "QUICK": "success",
     "DETEKT": "skipped",
+    "TOOLCHAIN": "skipped",
     "ALLURE": "skipped",
+}
+GATE_DEFAULT_OUTPUTS = {
+    # The BUILD filter did not match: the toolchain lane is not selected.
+    "BUILD": "false",
 }
 
 
@@ -108,12 +117,14 @@ def _run_gate_script(
         key: value
         for key, value in os.environ.items()
         if key not in GATE_RESULT_ENV
+        and key not in GATE_OUTPUT_ENV
         and key not in ("GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_BASE_REF")
     }
     environment["GITHUB_EVENT_NAME"] = "pull_request"
     environment["GITHUB_REF"] = "refs/pull/1/merge"
     environment["GITHUB_BASE_REF"] = "dev"
     environment.update(GATE_DEFAULT_RESULTS)
+    environment.update(GATE_DEFAULT_OUTPUTS)
     environment.update({key: str(value) for key, value in overrides.items()})
     for name in omit:
         environment.pop(name, None)
@@ -443,11 +454,27 @@ class GateScriptTest(unittest.TestCase):
         self.assertIn("FAILED: failure", result.stdout)
 
     def test_fast_dev_pr_allows_heavy_and_path_filtered_jobs_to_skip(self):
-        for job in ("STATIC", "TESTS", "ANDROID", "DETEKT", "CONCURRENCY"):
+        for job in ("STATIC", "TESTS", "ANDROID", "DETEKT", "CONCURRENCY", "TOOLCHAIN"):
             with self.subTest(job=job):
                 self._assert_passes(self._run_gate(**{job: "skipped"}))
                 self._assert_fails(self._run_gate(**{job: "failure"}))
                 self._assert_fails(self._run_gate(**{job: "cancelled"}))
+
+    def test_a_build_pull_request_must_have_compiled(self):
+        # A version bump is the one change the affected-test selector cannot
+        # see: no source file changed, so the ordinary lanes compile nothing
+        # and the gate would be green on a toolchain that does not build.
+        for result in ("skipped", "failure", "cancelled"):
+            with self.subTest(result=result):
+                outcome = self._run_gate(BUILD="true", TOOLCHAIN=result)
+                self._assert_fails(outcome)
+                self.assertIn("toolchain pull request", outcome.stdout)
+
+    def test_a_compiled_build_pull_request_passes_the_gate(self):
+        self._assert_passes(self._run_gate(BUILD="true", TOOLCHAIN="success"))
+
+    def test_a_pull_request_that_changes_nothing_but_the_build_may_skip_it(self):
+        self._assert_passes(self._run_gate(BUILD="false", TOOLCHAIN="skipped"))
 
     def test_fast_dev_pr_requires_quick_signal(self):
         self._assert_fails(self._run_gate(QUICK="skipped"))

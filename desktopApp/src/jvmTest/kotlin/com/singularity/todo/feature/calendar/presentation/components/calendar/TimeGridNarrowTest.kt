@@ -31,6 +31,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.plus
 import org.junit.jupiter.api.Tag
+import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -416,6 +417,44 @@ class TimeGridNarrowTest {
                 "the compact header wrapped: it is $height tall at 43 dp per day",
             )
             assertTextDisplayed("Mon")
+        }
+
+    @Test
+    fun `the Russian bundle names the weekday of a narrow column`() =
+        runIsolatedComposeTest(width = 360, height = 800, locale = Locale.of("ru")) {
+            setContent {
+                ProvideCalendarPalette {
+                    MaterialTheme {
+                        TimeGridView(
+                            dates = week,
+                            tasksByDate = tasksFor(),
+                            now = mondayAtTen,
+                            onDayClick = {},
+                        )
+                    }
+                }
+            }
+
+            assertTextDisplayed("Пн")
+        }
+
+    @Test
+    fun `the Russian bundle names the collapsed overflow`() =
+        runIsolatedComposeTest(width = 600, height = 800, locale = Locale.of("ru")) {
+            setContent {
+                ProvideCalendarPalette {
+                    MaterialTheme {
+                        TimeGridView(
+                            dates = week,
+                            tasksByDate = tasksFor(),
+                            now = mondayAtTen,
+                            onDayClick = {},
+                        )
+                    }
+                }
+            }
+
+            assertEquals(7, countNodesWithText("+2 ещё"), "five tasks, three chips: one overflow label per day")
         }
 
     @Test

@@ -7,7 +7,7 @@ plugins {
     // deferred-backlog.md, which nothing could verify. Kover turns it into a number CI
     // can defend. See ADR 2026-10-05-positive-tests-for-every-detekt-rule.
     //
-    // `id(...)` and NOT `alias(libs.plugins.kover)`. settings.gradle.kts applies
+    // `id(...)` and NOT an alias with a version. settings.gradle.kts applies
     // `org.jetbrains.kotlinx.kover.aggregation` (main, 7bba7678), which puts the Kover
     // plugin on the classpath with no resolvable version. Asking for it again with the
     // version attached fails configuration outright — "the plugin is already on the
@@ -23,7 +23,17 @@ plugins {
 }
 
 kotlin {
-    jvmToolchain(17)
+    // 21, not 17 (ADR 2026-12-17-the-build-needs-one-jdk-not-a-portal-plugin).
+    // This module used to ask for 17, and that ask is what made the build
+    // depend on the foojay resolver: Gradle could provision 21 from the
+    // daemon JVM criteria URL, but 17 only from a download repository that
+    // the portal-only resolver used to register.
+    //
+    // Nothing loads this module on 17. The Gradle daemon runs on Zulu 21
+    // (gradle/gradle-daemon-jvm.properties pins the daemon JVM), and detekt
+    // runs inside that daemon, so the plugin JAR is loaded by a 21 JVM — the
+    // 17 target bought nothing and cost the portal.
+    jvmToolchain(21)
 }
 
 dependencies {

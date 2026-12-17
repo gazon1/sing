@@ -73,8 +73,15 @@ private class DeltaLines {
                 if (insert.containsKey("divider")) blocks += Block.Divider
             }
 
-            else -> {
-                Unit
+            // The subject is a sealed hierarchy (JsonElement) and may be null,
+            // so the cases are enumerated: detekt's ElseCaseInsteadOfExhaustiveWhen
+            // wants the branches spelled out instead of an `else` catch-all.
+            is JsonArray -> {
+                // An array insert carries no text for this importer.
+            }
+
+            null -> {
+                // A missing insert carries no text either.
             }
         }
     }

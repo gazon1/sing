@@ -66,6 +66,13 @@ Central.
   Gradle falls through the list to the portal for them. (Verified: the
   mirror answers `404` for the foojay marker and `200` for every artifact
   that is actually on Central.)
+
+  > **Update (2026-12-17):** the foojay resolver is no longer applied — the
+  > portal is no longer anyone's only source, and an unreachable portal can
+  > no longer stop a build. See
+  > `docs/decisions/2026-12-17-the-build-needs-one-jdk-not-a-portal-plugin.md`.
+  > The paragraph above describes what was true on 2026-11-19; the portal
+  > stays in the list as the last fallback, but nothing needs it.
 - **A gate that fetches an artifact itself uses the same order.**
   `scripts/check-quality-thresholds.py` downloads the pinned `detekt-core`
   jar over HTTP, so Gradle's repository order does not apply to it: it reads
