@@ -55,8 +55,8 @@ Exit code is 1 when anything is wrong, so it can fail a build.
 from __future__ import annotations
 
 import argparse
-import json
 import collections
+import json
 import dataclasses
 import os
 import pathlib
