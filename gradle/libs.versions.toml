@@ -32,7 +32,7 @@ datetime = "0.8.0"
 postgrestKt = "3.9.0"
 room = "3.0.3"
 sqlite = "2.7.0"
-sqliteJdbc = "3.47.0.0"
+sqliteJdbc = "3.55.0.0"
 
 # Networking / Ktor
 ktor = "3.6.2"
@@ -124,7 +124,7 @@ play-app-update = "2.1.0"
 #
 # Only the v1 packages are used (`com.agentclientprotocol.model`, not `model.v2`):
 # v2 is draft, and every v2 type this feature would want is @UnstableApi.
-acp = "0.34.0"
+acp = "0.36.0"
 
 # Coil
 coil = "3.6.3"
