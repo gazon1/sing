@@ -78,6 +78,15 @@ suite changed (a path filter on `infra/supabase/migrations/**` and
 server. The step prints the number of tests it ran and the number that failed,
 so the log says what was applied and not only that the step was green.
 
+The filter names the inputs the lane reads and not only the migrations: the suite
+is a Gradle module, so the version catalog, the wrapper and the settings decide
+which JVM it runs on and which dependencies it has, and the step itself lives in
+the workflow. A filter that lost one of them would run the lane on the wrong trees,
+and a workflow that stopped running it would report a green lane that checked
+nothing — so `scripts/check-migration-suite-wiring.py` holds the filter to that list
+of inputs, holds the step to the guard that selects it, and holds the workflow to
+running the suite at all.
+
 **The environment is the image the project pins.** `supabase/postgres:15.8.1.085` —
 the database of the local stack (`infra/supabase/local-stack`) — started by
 Testcontainers. A plain `postgres:` image has no `auth` schema, no `storage` schema
@@ -101,6 +110,12 @@ file pending again. The CLI is downloaded by a Gradle task at a pinned version
 the CLI at a database that is not the local stack, was REMOVED in v3) and its archive
 is checked against a pinned SHA-256. A tool that applies a migration file to a
 database is not a tool to take from a moving tag.
+
+The download declares what it downloads: the version, the address and the checksum
+are inputs of the Gradle task, and the artifact carries a stamp of the three. The
+task's own "already downloaded" check accepted a binary left on the disk by another
+version — it looks exactly like the one the build asks for — and a raised checksum
+changed nothing for the task, so the build kept running a tool nobody pinned.
 
 **The files are presented to the CLI under the names the CLI accepts.** The CLI
 applies the files of `<workdir>/supabase/migrations` whose names are
@@ -130,6 +145,16 @@ row count of the allowlist, `pg_policies` for the policies and their commands an
 roles, `storage.buckets` for the bucket. No assertion reads the SQL of a migration
 and hopes it says what the server did.
 
+**Two declarations are still read from the files, because a server says nothing
+about them.** `create index if not exists` on a name that exists is a silent no-op,
+and `create or replace function` replaces a definition without an error. Neither
+is an application failure, so neither is anything the integration suite can see.
+`scripts/check-supabase-migration-conflicts.py` reads the corpus for exactly these
+two invariants — an index name declared twice in the corpus, a function signature
+declared twice inside one file — with `pglast`, the PostgreSQL parser this tooling
+already uses. It is not a second model of PostgreSQL: it models nothing, it reads
+the declarations PostgreSQL's own grammar resolved.
+
 **The CLI is supervised, and it is given a deadline.** The CLI is a program that
 runs outside the test JVM, and a program that runs outside the test JVM hangs in
 ways a test cannot see. So the output is read on a thread of its own, the wait for
@@ -138,6 +163,20 @@ when the deadline passes, the CLI and everything it started are killed, the wait
 the death is bounded too, and the failure says what the CLI had printed until then.
 The output is kept up to a ceiling, and the fact that it was cut is part of the
 report — a silent truncation reads as a CLI that printed less than it did.
+
+The reader is not closed from another thread. A `BufferedReader` synchronises its
+read and its close on one lock, so closing it while a read is blocked on an open
+pipe waits on that lock — and the wait is not bounded by anything. The reader is
+closed by the thread that reads it, the wait for that thread is bounded, and what
+it had collected is kept for the report.
+
+The children are watched. A child of the CLI that inherits its stdout keeps the
+pipe open after the CLI itself is gone, so the read does not end and the deadline
+alone would not end the wait for the reader. The descendants of the process are
+sampled while it runs — a reaped process has no descendants left to ask — and a
+child that is still alive is killed together with the process. The regression test
+runs a fake CLI that leaves a child behind and asserts that the call ends and that
+the child is gone.
 
 **The temporary directories belong to the fixture.** The work directory of a run is
 made by the fixture, held by it, and removed by it when the work is done — including
@@ -191,8 +230,13 @@ tool happy, and a symlink in a temporary work directory costs nothing.
   its report is part of the evidence index like every other suite's; the fast lane
   runs it in a step of its own, where the image is pulled again.
 - `pglast` stays a dependency of the scripts project: `check-sync-allowlist-regenerated.py`
-  reads the seed with the PostgreSQL grammar. What is gone is the SECOND grammar —
-  the one that modelled the server's catalog.
+  reads the seed with the PostgreSQL grammar, and
+  `check-supabase-migration-conflicts.py` reads the declarations with it. What is
+  gone is the SECOND grammar — the one that modelled the server's catalog.
+- Two gates read the files instead of the database, and both are narrow: the one
+  that reports the declarations PostgreSQL accepts twice, and the one that holds the
+  CI lane to the inputs it reads. They run in the static lane, which the migration
+  corpus selects — the corpus is an input of the gates that read it.
 - The check no longer answers questions about a database nobody has: it answers them
   about a real PostgreSQL, with the real migrations, applied by the real tool.
 - The limits are honest and named. The suite does not run the Supabase stack — no
