@@ -198,9 +198,24 @@ class SemanticReleaseWorkflowTest(unittest.TestCase):
         self.assertIn('[ "$tip" = "$SHA" ]', step["run"])
         # The re-check has to come AFTER the tip check and BEFORE the release
         # is created: that is the only order in which it shortens the window.
+        # It shortens it; it does not close it — see FreshnessGuardTest and
+        # "The window that is left" in docs/how-to/release.md.
         names = [step.get("name") for step in _steps(self.job)]
         self.assertLess(names.index("The commit must be the tip of main"), names.index(FRESHNESS_STEP))
         self.assertLess(names.index(FRESHNESS_STEP), names.index("Create the release"))
+
+    def test_the_token_is_minted_before_the_checks_and_not_after_them(self) -> None:
+        # The credential is not the guarantee; the checks are. Minting the
+        # token first makes the last check the last thing that happens before
+        # the release starts, which is the smallest window this workflow can
+        # offer. A run that fails a check throws the token away with the job.
+        names = [step.get("name") for step in _steps(self.job)]
+        token = next(
+            index for index, step in enumerate(_steps(self.job))
+            if str(step.get("uses", "")).startswith("actions/create-github-app-token")
+        )
+        self.assertLess(token, names.index("The commit must be the tip of main"))
+        self.assertLess(token, names.index(FRESHNESS_STEP))
 
     def test_a_publication_may_only_come_from_a_push_to_main(self) -> None:
         step = _step_named(self.job, "Only a push to main may publish")
@@ -275,6 +290,119 @@ class SemanticReleaseWorkflowTest(unittest.TestCase):
         ]
         self.assertEqual(len(publishing), 1, "more than one step publishes a release")
         self.assertEqual(publishing[0].get("if"), "inputs.publish == true")
+
+
+class FreshnessGuardTest(unittest.TestCase):
+    """The two freshness checks, run for real against a repository with a
+    moving `main`.
+
+    The checks are shell, and this repository runs them: they are executed
+    here, in a repository with a bare `origin`, so the answer is the answer
+    the workflow gets — not a reading of the text of the step.
+
+    What these checks are, and what they are not, is written down in the
+    workflow and in `docs/how-to/release.md`: they prove that the commit was
+    main's tip when they ran, and they cannot prove that it was still main's
+    tip when semantic-release pushed the tag a few seconds later. The window
+    between the two is real, and no test here closes it — the tests below say
+    what the checks do, so that the residual limitation is written down as a
+    fact about the code and not as a hope.
+    """
+
+    maxDiff = None
+
+    def setUp(self) -> None:
+        workflow = _load(SEMANTIC_WORKFLOW)
+        job = workflow["jobs"][JOB]
+        self.tip_check = _step_named(job, "The commit must be the tip of main")["run"]
+        self.freshness_check = _step_named(job, FRESHNESS_STEP)["run"]
+
+        tmp = tempfile.TemporaryDirectory(prefix="freshness-guard-")
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        self.origin = root / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(self.origin)], check=True)
+        subprocess.run(
+            ["git", "-C", str(self.origin), "symbolic-ref", "HEAD", "refs/heads/main"],
+            check=True,
+        )
+        self.repo = root / "repo"
+        self.repo.mkdir()
+        self._git("init", "-q", "-b", "main")
+        self._git("config", "user.email", "freshness@example.invalid")
+        self._git("config", "user.name", "Freshness")
+        self._git("remote", "add", "origin", f"file://{self.origin}")
+        (self.repo / "file.txt").write_text("one\n", encoding="utf-8")
+        self._git("add", "-A")
+        self._git("commit", "-q", "-m", "chore: the first commit")
+        self._git("push", "-q", "-u", "origin", "main")
+        self.tip = self._head()
+
+    def _git(self, *args: str) -> None:
+        subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True)
+
+    def _head(self) -> str:
+        completed = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.repo, check=True, capture_output=True, text=True
+        )
+        return completed.stdout.strip()
+
+    def _guard(self, script: str, sha: str) -> subprocess.CompletedProcess:
+        environment = dict(os.environ)
+        environment["SHA"] = sha
+        return subprocess.run(
+            ["bash", "-e", "-c", script],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            env=environment,
+            check=False,
+        )
+
+    def _advance_main(self) -> str:
+        """Move main on, the way a merge into main moves it."""
+        (self.repo / "file.txt").write_text("two\n", encoding="utf-8")
+        self._git("commit", "-q", "-am", "fix: something landed on main")
+        self._git("push", "-q", "origin", "main")
+        return self._head()
+
+    def test_the_tip_check_accepts_the_tip_of_main(self) -> None:
+        completed = self._guard(self.tip_check, self.tip)
+        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+
+    def test_the_tip_check_refuses_a_commit_that_main_has_moved_past(self) -> None:
+        self._advance_main()
+        completed = self._guard(self.tip_check, self.tip)
+        self.assertNotEqual(0, completed.returncode)
+        self.assertIn("stale version", completed.stdout + completed.stderr)
+
+    def test_the_tip_check_refuses_a_commit_that_main_has_not_reached(self) -> None:
+        # A commit that was never pushed: main cannot have reached it.
+        (self.repo / "file.txt").write_text("three\n", encoding="utf-8")
+        self._git("commit", "-q", "-am", "feat: a commit that main does not have")
+        stranger = self._head()
+        completed = self._guard(self.tip_check, stranger)
+        self.assertNotEqual(0, completed.returncode)
+        self.assertIn("not contained in main", completed.stdout + completed.stderr)
+
+    def test_the_freshness_check_accepts_the_tip_of_main(self) -> None:
+        completed = self._guard(self.freshness_check, self.tip)
+        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+
+    def test_the_freshness_check_refuses_a_commit_that_main_has_moved_past(self) -> None:
+        self._advance_main()
+        completed = self._guard(self.freshness_check, self.tip)
+        self.assertNotEqual(0, completed.returncode)
+        self.assertIn("main moved to", completed.stdout + completed.stderr)
+
+    def test_the_freshness_check_reads_the_remote_and_not_the_local_branch(self) -> None:
+        # The local branch is at the tip, and the remote is not: the check has
+        # to see the remote, because main is the remote branch.
+        self._advance_main()
+        self._git("reset", "-q", "--hard", self.tip)
+        completed = self._guard(self.freshness_check, self.tip)
+        self.assertNotEqual(0, completed.returncode)
+        self.assertIn("main moved to", completed.stdout + completed.stderr)
 
 
 class CiWorkflowTest(unittest.TestCase):

@@ -93,6 +93,29 @@ jobs:
           [ "$REF" = "refs/heads/main" ] \
             || { echo "::error::a release may only be published from main, not from $REF"; exit 1; }
 
+      # The token that pushes the tag and creates the draft release. It comes
+      # from a GitHub App with the narrowest permissions that still work:
+      # contents (write) for the tag, and the releases it owns. It carries no
+      # signing key and no repository credential.
+      #
+      # The token is minted BEFORE the two checks below, not after them.
+      # Those checks are the last thing that happens before the release
+      # starts, and every step between the last check and the tag push is a
+      # step in which main can move on. A run that fails a check throws the
+      # token away with the job.
+      #
+      # A missing App fails this step, and the step failing means no tag and no
+      # release: the pipeline fails closed. There is no fallback to
+      # `GITHUB_TOKEN`: a tag pushed with `GITHUB_TOKEN` does not trigger the
+      # release workflow, so the fallback would publish a version whose
+      # artifacts nobody ever builds.
+      - id: app-token
+        if: inputs.publish == true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
       # The commit has to be main's tip, and it has to be the commit CI
       # verified — which is the commit this workflow was called for.
       #
@@ -113,6 +136,41 @@ jobs:
       # without a tag and without a release. The next push to main runs this
       # workflow again, and that run computes the version from the commits
       # since the last tag — the stale commit included.
+      #
+      # WHAT THESE TWO CHECKS PROMISE, AND WHAT THEY DO NOT
+      #
+      # They promise: the commit is contained in main, and the commit was
+      # main's tip at the moment the check ran.
+      #
+      # They do NOT promise: that the commit was still main's tip when the tag
+      # was pushed. The two checks and the tag push are sequential steps, not
+      # one atomic act, and this repository has no mechanism that makes them
+      # one:
+      #
+      # * semantic-release creates the tag at the commit that is checked out
+      #   (the SHA of this run) and pushes it with `git push --tags` — an
+      #   unconditional update of a ref;
+      # * GitHub offers no "create this tag only while main still points at
+      #   this commit". The REST API can create a tag from a branch name, but
+      #   that tags main's CURRENT tip — a different commit from the one CI
+      #   verified, which is a worse race, not a closed one;
+      # * `git push --force-with-lease` is a compare-and-swap on the ref being
+      #   written (the tag), not on the branch being read. It cannot say
+      #   "push this tag only while main is still here".
+      #
+      # So the window between the last check and the push is real. It is a few
+      # seconds wide — the analysis of the commits and the generation of the
+      # notes happen inside it — and it is narrowed as far as this workflow
+      # can narrow it: the last check is the step right before the release.
+      # Closing it completely would need the merge policy of this repository
+      # to change (main must not advance while a release is in flight), which
+      # is an operator's decision and not something a workflow may decide for
+      # itself. The limitation is recorded in `docs/how-to/release.md`.
+      #
+      # What survives the window is the part that matters most: the tag points
+      # at the commit that is checked out, which is the commit CI verified,
+      # and the publisher refuses to publish a tag whose commit does not have
+      # a green CI gate of its own.
       - name: The commit must be the tip of main
         if: inputs.publish == true
         env:
@@ -129,7 +187,8 @@ jobs:
       # The commit was main's tip when the gate above ran; main may have moved
       # on since, while CI was running. The check is repeated here, right
       # before the tag is pushed, so that the window between the last check and
-      # the tag is as small as it can be.
+      # the tag is as small as this workflow can make it. It is not zero: see
+      # the note above about what these checks do and do not promise.
       #
       # A mismatch ends the run: no tag, no release. The next push to main
       # computes the version from the commits since the last tag, and this
@@ -145,23 +204,9 @@ jobs:
           [ "$tip" = "$SHA" ] \
             || { echo "::error::main moved to $tip while the release was waiting — no tag, no release"; exit 1; }
 
-      # The token that pushes the tag and creates the draft release. It comes
-      # from a GitHub App with the narrowest permissions that still work:
-      # contents (write) for the tag, and the releases it owns. It carries no
-      # signing key and no repository credential.
-      #
-      # A missing App fails this step, and the step failing means no tag and no
-      # release: the pipeline fails closed. There is no fallback to
-      # `GITHUB_TOKEN`: a tag pushed with `GITHUB_TOKEN` does not trigger the
-      # release workflow, so the fallback would publish a version whose
-      # artifacts nobody ever builds.
-      - id: app-token
-        if: inputs.publish == true
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ vars.RELEASE_APP_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-
+      # The release itself. semantic-release decides the version, creates the
+      # tag at the commit that is checked out — the commit CI verified — pushes
+      # it, and creates the draft that carries the notes.
       - name: Create the release
         if: inputs.publish == true
         env:

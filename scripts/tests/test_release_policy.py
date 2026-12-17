@@ -20,6 +20,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -56,6 +57,67 @@ CI_IDENTITY = (
 )
 
 
+# The tags this repository has published. They were created by hand, one per
+# release attempt, and they are history: they are not deleted, not moved and
+# not rewritten. The list is here so that a test can tell "the tag is gone"
+# from "the tag was never there" — and so that the first automatic release is
+# counted from the real history instead of from a fixture that merely looks
+# like one.
+HISTORICAL_TAGS = (
+    "v0.1.0",
+    "v0.2.0",
+    "v0.2.1",
+    "v0.2.1-rc.1",
+    "v0.2.2",
+    "v0.2.3-rc.1",
+    "v0.2.3-rc.2",
+    "v0.2.3-rc.3",
+    "v0.2.3-rc.4",
+    "v0.2.3-rc.5",
+    "v0.2.3-rc.6",
+    "v0.2.3-rc.7",
+)
+
+
+def _semver_compare(left: str, right: str) -> int:
+    """Compare two SemVer versions the way SemVer 2.0.0 says.
+
+    A test helper, not a second SemVer parser in the pipeline: the pipeline
+    keeps its version rules in semantic-release and in
+    `scripts/release/release-versions.sh`, and this only has to say which of
+    two versions is the greater one.
+    """
+
+    def parse(version: str) -> tuple[tuple[int, ...], list[str]]:
+        core, _, prerelease = version.partition("-")
+        numbers = tuple(int(part) for part in core.split("."))
+        identifiers = prerelease.split(".") if prerelease else []
+        return numbers, identifiers
+
+    left_numbers, left_ids = parse(left)
+    right_numbers, right_ids = parse(right)
+    if left_numbers != right_numbers:
+        return -1 if left_numbers < right_numbers else 1
+    if not left_ids and not right_ids:
+        return 0
+    if not left_ids:
+        return 1  # a release is greater than any prerelease of the same core
+    if not right_ids:
+        return -1
+    for left_id, right_id in zip(left_ids, right_ids):
+        if left_id == right_id:
+            continue
+        left_numeric, right_numeric = left_id.isdigit(), right_id.isdigit()
+        if left_numeric and right_numeric:
+            return -1 if int(left_id) < int(right_id) else 1
+        if left_numeric != right_numeric:
+            return -1 if left_numeric else 1
+        return -1 if left_id < right_id else 1
+    if len(left_ids) == len(right_ids):
+        return 0
+    return -1 if len(left_ids) < len(right_ids) else 1
+
+
 def _config() -> dict:
     return json.loads(CONFIG.read_text())
 
@@ -72,6 +134,29 @@ def _git(repo: pathlib.Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 
 
+def _git_output(repo: pathlib.Path, *args: str) -> str:
+    """What git says, in text."""
+    completed = subprocess.run(
+        ["git", *args], cwd=repo, check=True, capture_output=True, text=True
+    )
+    return completed.stdout
+
+
+def _git_succeeds(repo: pathlib.Path, *args: str) -> bool:
+    """Did git answer without an error?"""
+    completed = subprocess.run(
+        ["git", *args], cwd=repo, capture_output=True, text=True
+    )
+    return completed.returncode == 0
+
+
+def _version_key(version: str) -> tuple:
+    """A sort key for a version: the core first, a stable above a candidate."""
+    core, _, prerelease = version.partition("-")
+    numbers = tuple(int(part) for part in core.split("."))
+    return (numbers, prerelease == "", prerelease)
+
+
 class ReleasePolicyTest(unittest.TestCase):
     """The rules, proved by running semantic-release."""
 
@@ -85,7 +170,14 @@ class ReleasePolicyTest(unittest.TestCase):
     # -- the fixture -------------------------------------------------------
 
     def _fixture(self, commits: list[str], tags: list[str] | None = None) -> pathlib.Path:
-        """A repository with `commits` after the given tags, on `main`."""
+        """A repository with `commits` after the given tags, on `main`.
+
+        The default tag is a convenience of the fixture: it gives the tool a
+        previous release to count from, so that a rule about the NEXT version
+        can be observed. It is not a statement about this repository's history
+        — the real tags, and what they mean for the first automatic release,
+        are read from the real history in `HistoricalBaselineTest`.
+        """
         tags = ["v0.1.0"] if tags is None else tags
         origin = self.tmp / "origin.git"
         repo = self.tmp / "repo"
@@ -263,6 +355,258 @@ class ReleasePolicyTest(unittest.TestCase):
         self.assertEqual(code, 0, log)
         self.assertIsNone(self._version(log))
         self.assertIn("only publish from main", log)
+
+
+class HistoricalBaselineTest(unittest.TestCase):
+    """The real tag history — the baseline the first automatic release counts from.
+
+    The `v*` tags of this repository were created by hand, one per release
+    attempt. The first automatic release will be counted from them, so their
+    facts are facts the release depends on: they exist, they are inside
+    `main`'s history, and the version semantic-release counts on from them is
+    above every version that was published before.
+
+    This test reads the repository's own git history. It does not read
+    `config/docs/releases-snapshot.json`: that file is a note about the
+    releases that carry assets, not the history of the tags, and a note cannot
+    stand in for the tags the release will be counted from. The snapshot lists
+    three of them; the history carries twelve.
+
+    When the checkout does not carry the history — no `main`, or a history that
+    is truncated — the class skips and says why. A skip is never reported as a
+    pass.
+    """
+
+    maxDiff = None
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory(prefix="release-baseline-")
+        cls.addClassCleanup(cls._tmp.cleanup)
+        cls.main_ref = None
+        for candidate in ("refs/remotes/origin/main", "refs/heads/main"):
+            if _git_succeeds(ROOT, "rev-parse", "--verify", "--quiet", candidate):
+                cls.main_ref = candidate
+                break
+        if cls.main_ref is None:
+            raise unittest.SkipTest("this checkout carries no reference to main")
+        cls.main_sha = _git_output(ROOT, "rev-parse", cls.main_ref).strip()
+        if not cls._history_of_main_is_complete():
+            raise unittest.SkipTest("the history of main is truncated in this checkout")
+        cls.merged_tags = _git_output(
+            ROOT, "tag", "--merged", cls.main_ref, "--list", "v[0-9]*"
+        ).split()
+        cls._analysis_cache: tuple[int, str] | None = None
+
+    # -- the helpers -------------------------------------------------------
+
+    @classmethod
+    def _history_of_main_is_complete(cls) -> bool:
+        """Is main's history whole, or does it stop at a shallow boundary?
+
+        A checkout that was cloned with a depth cuts the history at a commit,
+        and the file that names the cut is `shallow` in the git directory. The
+        history of `main` is whole when none of those cut points is on main's
+        way — the cut may sit on some other branch.
+        """
+        common = pathlib.Path(
+            _git_output(ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+        )
+        boundary = common / "shallow"
+        if not boundary.exists():
+            return True
+        for line in boundary.read_text().split():
+            if cls._is_ancestor(line, cls.main_sha):
+                return False
+        return True
+
+    @staticmethod
+    def _is_ancestor(commit: str, descendant: str) -> bool:
+        completed = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", commit, descendant],
+            cwd=ROOT,
+            capture_output=True,
+        )
+        return completed.returncode == 0
+
+    @classmethod
+    def _analysis(cls) -> tuple[int, str]:
+        """Run the real semantic-release over the real history of main.
+
+        The run is a dry run against a throwaway clone of this repository: the
+        clone is checked out at main's tip, the release configuration is the
+        repository's own (without the GitHub plugin, which publishes), and the
+        tool is the one package-lock.json installs. The answer is therefore the
+        answer the pipeline would get.
+        """
+        if cls._analysis_cache is None:
+            cls._analysis_cache = cls._run_analysis()
+        return cls._analysis_cache
+
+    @classmethod
+    def _run_analysis(cls) -> tuple[int, str]:
+        source = pathlib.Path(
+            _git_output(ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+        )
+        clone = pathlib.Path(cls._tmp.name) / "clone"
+        subprocess.run(
+            ["git", "clone", "--quiet", "--shared", "--no-checkout", str(source), str(clone)],
+            check=True,
+            capture_output=True,
+        )
+        # The branch the release publishes from is `main`, and the history under
+        # analysis is main's history — not the branch this test happens to run
+        # on.
+        subprocess.run(
+            ["git", "-C", str(clone), "checkout", "--quiet", "-B", "main", cls.main_sha],
+            check=True,
+            capture_output=True,
+        )
+        # A URL the notes generator can build a compare link from: a plain path
+        # is not a URL, and the generator refuses it.
+        subprocess.run(
+            ["git", "-C", str(clone), "remote", "set-url", "origin", f"file://{source}"],
+            check=True,
+            capture_output=True,
+        )
+        (clone / "node_modules").symlink_to(ROOT / "node_modules")
+        config = _config()
+        config["plugins"] = [
+            plugin
+            for plugin in config["plugins"]
+            if not (isinstance(plugin, list) and plugin[0] == "@semantic-release/github")
+        ]
+        (clone / ".releaserc.json").write_text(json.dumps(config, indent=2))
+        (clone / "package.json").write_text(
+            json.dumps(
+                {
+                    "name": "release-baseline-fixture",
+                    "private": True,
+                    "type": "module",
+                    "version": "0.0.0",
+                    "repository": {"type": "git", "url": f"file://{source}"},
+                },
+                indent=2,
+            )
+        )
+        environment = {
+            key: value for key, value in os.environ.items() if key not in CI_IDENTITY
+        }
+        completed = subprocess.run(
+            [str(SEMANTIC_RELEASE), "--dry-run", "--no-ci"],
+            cwd=clone,
+            env=environment,
+            capture_output=True,
+            text=True,
+        )
+        return completed.returncode, completed.stdout + completed.stderr
+
+    @staticmethod
+    def _base_version(log: str) -> str | None:
+        """The version semantic-release counted the commits on from."""
+        match = re.search(
+            r"Found git tag (\S+) associated with version (\S+) on branch (\S+)", log
+        )
+        return match.group(2) if match else None
+
+    @staticmethod
+    def _next_version(log: str) -> str | None:
+        match = re.search(
+            r"next release version is ([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?)", log
+        )
+        return match.group(1) if match else None
+
+    # -- the history -------------------------------------------------------
+
+    def test_every_historical_tag_is_still_there(self) -> None:
+        # A tag that was deleted is a version the pipeline can no longer count
+        # from, and a version nobody can ask about any more.
+        missing = [
+            tag
+            for tag in HISTORICAL_TAGS
+            if not _git_succeeds(ROOT, "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}")
+        ]
+        self.assertEqual([], missing, f"the published tags are gone: {missing}")
+
+    def test_every_historical_tag_points_into_main(self) -> None:
+        # A tag that was moved out of main's history is a tag the release
+        # would no longer count from, and a version that main does not carry.
+        outside = [
+            tag
+            for tag in HISTORICAL_TAGS
+            if not self._is_ancestor(f"{tag}^{{commit}}", self.main_sha)
+        ]
+        self.assertEqual(
+            [], outside, f"the published tags no longer point into main: {outside}"
+        )
+
+    def test_the_snapshot_cannot_invent_history(self) -> None:
+        # The snapshot is a note about the releases that carry assets. Every tag
+        # it names has to be a tag of the repository — and the repository has
+        # more tags than the snapshot knows, so the two cannot be swapped.
+        snapshot = json.loads(
+            (ROOT / "config/docs/releases-snapshot.json").read_text(encoding="utf-8")
+        )
+        named = [release["tag"] for release in snapshot["releases"]]
+        for tag in named:
+            self.assertTrue(
+                _git_succeeds(ROOT, "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}"),
+                f"the snapshot names {tag}, which is not a tag of this repository",
+            )
+        self.assertLess(
+            len(named),
+            len(self.merged_tags),
+            "the snapshot and the history are the same set of tags: the snapshot is "
+            "not a substitute for the history, and the baseline has to come from git",
+        )
+
+    # -- the baseline ------------------------------------------------------
+
+    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(shutil.which("node"), "node is not on the PATH")
+    def test_the_previous_release_is_the_highest_stable_tag(self) -> None:
+        # The base semantic-release counts from is the tag it finds on the
+        # branch — and the rule that decides it is: only a stable tag counts,
+        # a release candidate does not.
+        code, log = self._analysis()
+        self.assertEqual(0, code, log)
+        self.assertNotIn("There is no previous release", log)
+        base = self._base_version(log)
+        self.assertIsNotNone(base, log)
+        self.assertNotIn("-", base, f"the previous release is a candidate: {base}")
+        stable = [tag[1:] for tag in self.merged_tags if "-" not in tag]
+        highest = max(stable, key=_version_key)
+        self.assertEqual(
+            highest, base, f"the previous release is {base}, the highest stable tag is {highest}"
+        )
+
+    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(shutil.which("node"), "node is not on the PATH")
+    def test_the_first_automatic_version_is_above_every_published_version(self) -> None:
+        # The version the next release would take has to be above every version
+        # that was published — otherwise the pipeline would publish a version
+        # that already exists.
+        code, log = self._analysis()
+        self.assertEqual(0, code, log)
+        version = self._next_version(log)
+        self.assertIsNotNone(version, log)
+        for tag in self.merged_tags:
+            published = tag[1:]
+            if "-" in published:
+                # A candidate is not a stable release: the release that follows
+                # the candidate series is the stable of the same core, and that
+                # one is allowed to be the version that comes next.
+                self.assertGreaterEqual(
+                    _semver_compare(version, published),
+                    0,
+                    f"the next version {version} is below the published candidate {published}",
+                )
+            else:
+                self.assertGreater(
+                    _semver_compare(version, published),
+                    0,
+                    f"the next version {version} is not above the published {published}",
+                )
 
 
 class ReleaseConfigurationTest(unittest.TestCase):
