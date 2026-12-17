@@ -27,11 +27,24 @@ updates:
           # libraries move on their own schedule.
           - "org.jetbrains.kotlin"
           - "org.jetbrains.kotlin.*"
-          - "com.google.devtools.ksp*"
-          - "com.android.*"
           - "org.jetbrains.compose"
           - "dev.detekt*"
-          - "org.jetbrains.kotlinx.kover"
+          # AGP, KSP, the Koin compiler plugin and Kover are NOT here: their
+          # versions live in `gradle.properties` and are declared in
+          # `pluginManagement.plugins` (ADR
+          # docs/decisions/2026-12-17-one-version-one-place.md), and the Gradle
+          # ecosystem of Dependabot parses nothing out of `gradle.properties` —
+          # it fetches the file and reads nothing from it. Those four are the
+          # build's own versions; bumping one is a change of that file, done by
+          # hand and verified by the `Toolchain build` lane, which compiles
+          # every module against the combination.
+          #
+          # The ids are listed anyway: a version that comes back into the
+          # catalog is a version Dependabot can propose, and it belongs in the
+          # same pull request as the rest of the toolchain.
+          - "com.android.*"
+          - "com.google.devtools.ksp*"
+          - "org.jetbrains.kotlinx.kover*"
           - "io.insert-koin.compiler.plugin"
           # The Gradle wrapper itself.
           - "gradle"

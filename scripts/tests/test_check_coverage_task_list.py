@@ -68,7 +68,7 @@ ADR_CLI = TEST_TASK
 
 #: The Android application module: no JVM `Test` task anywhere in its build
 #: script, and a suite on disk all the same.
-ANDROID_APP = "plugins {\n    alias(libs.plugins.androidApplication)\n}\n"
+ANDROID_APP = 'plugins {\n    id("com.android.application")\n}\n'
 ANDROID_APP_TEST = "package com.singularity.todo\n\nclass DeviceTest\n"
 
 

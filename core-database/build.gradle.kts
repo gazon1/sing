@@ -2,8 +2,8 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
-    alias(libs.plugins.androidMultiplatformLibrary)
-    alias(libs.plugins.ksp)
+    id("com.android.kotlin.multiplatform.library")
+    id("com.google.devtools.ksp")
     alias(libs.plugins.room3)
     alias(libs.plugins.detekt)
 }

@@ -6,7 +6,7 @@ plugins {
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.detekt)
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     `maven-publish`
 }
 

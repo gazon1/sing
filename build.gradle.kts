@@ -27,19 +27,20 @@ import java.nio.file.Path
 plugins {
     // this is necessary to avoid the plugins to be loaded multiple times
     // in each subproject's classloader
-    alias(libs.plugins.androidApplication) apply false
-    alias(libs.plugins.androidMultiplatformLibrary) apply false
+    id("com.android.application") apply false
+    id("com.android.kotlin.multiplatform.library") apply false
     alias(libs.plugins.composeMultiplatform) apply false
     alias(libs.plugins.composeCompiler) apply false
     alias(libs.plugins.kotlinJvm) apply false
     alias(libs.plugins.kotlinMultiplatform) apply false
-    alias(libs.plugins.ksp) apply false
+    id("com.google.devtools.ksp") apply false
     alias(libs.plugins.detekt) apply false
-    // koinCompiler — uses the catalog alias (koin-compiler-plugin is a plain version key)
-    alias(libs.plugins.koin.compiler) apply false
+    // koinCompiler — the version is the DEFAULT of this id (settings.gradle.kts reads it
+    // from gradle.properties), so the id alone is enough here.
+    id("io.insert-koin.compiler.plugin") apply false
     // Kover is NOT listed here: it arrives on the classpath from the settings-level
     // `org.jetbrains.kotlinx.kover.aggregation` plugin (settings.gradle.kts) and is
-    // applied to every project from there. Its version is kept in libs.versions.toml.
+    // applied to every project from there. Its version is kept in gradle.properties.
     // The project-level `kover { reports { total { ... } } }` API (needed for verify rules)
     // is available here because `kover.aggregation` auto-applies `org.jetbrains.kotlinx.kover`
     // to every project INCLUDING the root via beforeProject — so the plugin is already
