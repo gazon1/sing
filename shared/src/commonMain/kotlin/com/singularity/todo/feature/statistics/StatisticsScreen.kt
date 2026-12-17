@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -681,7 +682,7 @@ private fun HealthBucketCards(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clickable { onBucketClick(bucket) },
+                    .clickable(role = Role.Button) { onBucketClick(bucket) },
             testTag = bucket.testTag(),
         )
     }
@@ -800,7 +801,7 @@ private fun AttentionNudgeRows(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clickable { onClick(nudge) }
+                    .clickable(role = Role.Button) { onClick(nudge) }
                     .testTag(TestTags.attentionNudge(nudge.key)),
             verticalAlignment = Alignment.CenterVertically,
         ) {

@@ -79,4 +79,18 @@ interface DraftStore {
     ) {
         clearPrefix(prefix)
     }
+
+    /**
+     * A handle to this store, bound to the namespace the calling session owns.
+     *
+     * An editing session owns the drafts it restores: it read them from one
+     * namespace, and every write it makes belongs to that same namespace —
+     * including a write that is still in flight when the active identity
+     * changes. A handle is what carries that ownership: it is bound once, when
+     * the session starts, and it does not follow the active identity afterwards.
+     *
+     * A store that is not user-scoped has no namespace to bind, so the default
+     * is the store itself.
+     */
+    fun bindToSession(): DraftStore = this
 }

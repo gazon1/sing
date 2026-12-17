@@ -28,9 +28,10 @@ pluginManagement {
         // Central stays in the list as the fallback for whatever the mirror
         // does not carry.
         //
-        // The plugin portal stays last: markers that exist only there (the
-        // foojay resolver) are absent from the mirror, and Gradle falls
-        // through to the portal for them.
+        // The plugin portal stays last, as the fallback for whatever the
+        // mirror does not carry. Nothing in this build NEEDS it: the plugins
+        // that used to make the portal mandatory (the foojay toolchain
+        // resolver) are gone — see the ADR below.
         maven {
             name = "MavenCentralGoogleMirror"
             url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
@@ -77,7 +78,34 @@ dependencyResolutionManagement {
 }
 
 plugins {
-    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
+    // The foojay toolchain resolver is NOT applied here, and that is a
+    // deliberate change (ADR 2026-12-17-the-build-needs-one-jdk-not-a-portal-plugin).
+    //
+    // It was the only plugin in this build whose artifact exists nowhere but
+    // the Gradle Plugin Portal: `org.gradle.toolchains:foojay-resolver` answers
+    // 404 on Maven Central and on Google's Central mirror, and the marker
+    // answers 404 on the mirror too. A plugin in the `plugins {}` block is
+    // resolved during SETTINGS EVALUATION, so when the portal is unreachable
+    // the whole build dies before a single task runs:
+    //
+    //   Plugin [id: 'org.gradle.toolchains.foojay-resolver-convention',
+    //   version: '1.0.0'] was not found in any of the following sources
+    //
+    // That is what happened to every job of this repository on 2026-12-16,
+    // on `dev` as well as on this branch: the runners could not reach
+    // plugins.gradle.org, and the failure looked like a broken build script.
+    // It was neither: `dev` failed with the identical error.
+    //
+    // Gradle 9 does not need the resolver for this build. The daemon JVM
+    // criteria in gradle/gradle-daemon-jvm.properties pin the daemon to Zulu 21
+    // and give Gradle a download URL for it, and Gradle's own
+    // toolchain provisioning service installs that same JDK for a
+    // `jvmToolchain(21)` request — verified with a cold GRADLE_USER_HOME: the
+    // JDK was provisioned and the build compiled without any plugin
+    // (ADR 2026-12-17-the-build-needs-one-jdk-not-a-portal-plugin).
+    //
+    // Every module in this build therefore asks for 21, and no build step
+    // needs a JDK that only the portal could have provisioned.
     // Settings-level Kover. The version must match `kover` in gradle/libs.versions.toml;
     // `scripts/build-version-catalog-gate.py` fails the build if the two drift.
     // The `.aggregation` id is the settings-level variant: the plain id resolves to the

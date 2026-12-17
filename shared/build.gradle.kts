@@ -1,3 +1,5 @@
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.PathSensitivity
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.File
@@ -31,6 +33,98 @@ koinCompiler {
     strictSafetyForceOff = true
 }
 
+// ── The Pkl configuration codegen (#3665) ──────────────────────────────────
+//
+// Pkl ships an official Gradle plugin (`org.pkl-lang`) that evaluates the
+// configuration modules and runs the official Kotlin code generator over them.
+// The plugin registers the generated Kotlin into a JVM `SourceSet` and fails
+// at CONFIGURATION time when there is none — and in this build there is none:
+// `:shared` is a Kotlin Multiplatform module, the Kotlin Multiplatform plugin
+// refuses the `java` plugin outright ("'java' Plugin Incompatible with
+// 'org.jetbrains.kotlin.multiplatform' Plugin"), and the source roots
+// inventory refuses a plain Java module as well.
+//
+// So the official PLUGIN does not fit this build, but the official CODE
+// GENERATOR does: `org.pkl.codegen.kotlin.Main` turns a Pkl module into plain
+// Kotlin, and plain Kotlin is what `commonMain` compiles — for the Android
+// target and for the JVM Desktop one, out of ONE generated directory.
+//
+// What is left is an adapter of a few lines: a build-time configuration that
+// holds the Pkl tools, a task that runs the official generator over the
+// configuration modules, and the registration of the generated directory as a
+// source directory of `commonMain`. Nothing of Pkl reaches an application
+// artifact — the tools sit on the classpath of the TASK, not of a compilation.
+val pklCodegen by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
+// The configuration modules of the application, and the directory the
+// generated Kotlin lands in. Both are under `build/` — nothing generated is
+// ever committed, and a clean checkout builds the configuration from the Pkl
+// modules alone.
+val appConfigModules = rootProject.layout.projectDirectory.dir("config/app-config")
+val appConfigOutput = layout.buildDirectory.dir("generated/pkl/appConfig")
+
+/**
+ * The official Pkl Kotlin code generator, as a CACHEABLE task.
+ *
+ * `JavaExec` is not cacheable by default: Gradle does not know that running the
+ * generator twice from the same inputs produces the same output. Here it does
+ * — the generator is a pure function of the Pkl modules and of the tool jar —
+ * so the task says so, and a build cache entry can restore the generated
+ * Kotlin instead of running the generator again. The classpath of the task is
+ * the tool jar, and `JavaExec` declares it as a classpath input: the cache key
+ * moves with the version of the generator.
+ */
+@CacheableTask
+abstract class PklKotlinCodegen : JavaExec() {
+    /** The configuration modules the generator reads. */
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val pklModules: DirectoryProperty
+}
+
+val generateAppConfig =
+    tasks.register<PklKotlinCodegen>("generateAppConfig") {
+        group = "build"
+        description = "Generates the application configuration Kotlin from the Pkl modules."
+        classpath = pklCodegen
+        mainClass = "org.pkl.codegen.kotlin.Main"
+        pklModules.set(appConfigModules)
+        // The generator runs from the ROOT of the checkout, with RELATIVE
+        // paths: a checkout that lives somewhere else runs the same command
+        // and writes the same output. The task never reads the process CWD.
+        //
+        // `--no-project` keeps the evaluation free of a `PklProject` file
+        // that happens to sit above the checkout: the modules below are the
+        // whole input, and the task declares them as such.
+        workingDir = rootProject.projectDir
+        val rootPath = rootProject.projectDir.toPath()
+        args =
+            listOf(
+                "--no-project",
+                "--output-dir",
+                rootPath.relativize(appConfigOutput.get().asFile.toPath()).toString(),
+                rootPath.relativize(appConfigModules.asFile.toPath().resolve("AppConfig.pkl")).toString(),
+            )
+        jvmArgs("--enable-native-access=ALL-UNNAMED")
+        // The output is the generated directory. Nothing else is read.
+        outputs.dir(appConfigOutput)
+        doLast {
+            // The Kotlin code generator writes a Java-mapper properties file
+            // next to the Kotlin, and its content carries the time of the run
+            // — two clean builds would differ, and a reproducible output is
+            // the point of a generated source. Nothing here uses the Java
+            // mapper, so the file is removed and the generated Kotlin is the
+            // whole artifact.
+            val resources = outputs.files.singleFile.resolve("resources")
+            if (resources.isDirectory) {
+                resources.deleteRecursively()
+            }
+        }
+    }
+
 /** kotlinx-coroutines-debug agent for jvmTest only. */
 val coroutinesDebugAgent =
     configurations.create("coroutinesDebugAgent") {
@@ -47,6 +141,9 @@ composeCompiler {
 }
 
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask<*>>().configureEach {
+    // The generated configuration is a source directory of the common source
+    // set, so every compilation that compiles `commonMain` needs it to exist.
+    dependsOn(generateAppConfig)
     inputs
         .file(composeStabilityConfiguration)
         .withPropertyName("composeStabilityConfiguration")
@@ -143,6 +240,16 @@ kotlin {
     }
 
     sourceSets {
+        // The Pkl-generated configuration (#3665).
+        //
+        // Registered on the COMMON source set on purpose: the generated Kotlin
+        // is plain Kotlin, and both targets — Android and JVM Desktop — must
+        // compile the same configuration. A platform-specific registration
+        // would compile it once per platform and let the two drift.
+        commonMain {
+            kotlin.srcDir(appConfigOutput.map { it.dir("kotlin") })
+        }
+
         // Production code that only the JVM and Android targets can compile, and that
         // both of them need. There is exactly one inhabitant today: the screen-inspector
         // runtime (`mcp/introspection`), which the desktop tool-server host drives and
@@ -1465,6 +1572,12 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
 dependencies {
     coroutinesDebugAgent(libs.kotlinx.coroutines.debug)
     androidRuntimeClasspath(libs.compose.ui.tooling)
+
+    // The Pkl tools — the fat jar with the Pkl evaluator AND the official
+    // Kotlin code generator. They are on the classpath of the CODE GENERATION
+    // TASK only: no compilation, no runtime and no application artifact ever
+    // sees them.
+    add("pklCodegen", libs.pkl.tools)
 
     // androidHostTest — the Android/Robolectric-capable source set. It holds the
     // Android-only tests — the ones whose code lives in `androidMain`, which the JVM
