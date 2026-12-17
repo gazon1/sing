@@ -23,7 +23,17 @@ plugins {
 }
 
 kotlin {
-    jvmToolchain(17)
+    // 21, not 17 (ADR 2026-12-17-the-build-needs-one-jdk-not-a-portal-plugin).
+    // This module used to ask for 17, and that ask is what made the build
+    // depend on the foojay resolver: Gradle could provision 21 from the
+    // daemon JVM criteria URL, but 17 only from a download repository that
+    // the portal-only resolver used to register.
+    //
+    // Nothing loads this module on 17. The Gradle daemon runs on Zulu 21
+    // (gradle/gradle-daemon-jvm.properties pins the daemon JVM), and detekt
+    // runs inside that daemon, so the plugin JAR is loaded by a 21 JVM — the
+    // 17 target bought nothing and cost the portal.
+    jvmToolchain(21)
 }
 
 dependencies {

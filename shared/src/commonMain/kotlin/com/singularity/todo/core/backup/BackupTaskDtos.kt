@@ -185,18 +185,6 @@ fun TaskDto.toEntity(userId: String): TaskEntity =
         sync = SyncColumns(), // a restore is a fresh import: sync state is not carried by a backup
     )
 
-/**
- * The task with a parent link that names a task this restore will not write
- * cleared.
- *
- * A parent can be gone by the time the archive is read: the row was deleted, or
- * the export never included it. The task comes back as a top-level task rather
- * than as the child of a task nothing will ever write — the restore keeps the
- * hierarchy it can prove, and a dangling id would hide the task from every list
- * that asks for top-level tasks.
- */
-fun TaskDto.withResolvedParent(knownTaskIds: Set<String>): TaskDto =
-    if (parentTaskId != null && parentTaskId !in knownTaskIds) copy(parentTaskId = null) else this
 // ─── TaskTagDto ───────────────────────────────────────────────────────────────
 
 @Serializable

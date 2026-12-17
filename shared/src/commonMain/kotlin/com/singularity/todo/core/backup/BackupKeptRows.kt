@@ -47,7 +47,18 @@ internal class BackupExistingRows(
  * cannot take a row out, because the row it would take out is one of the
  * rows it was asked to leave alone.
  *
- * Keep in sync with BackupEntityKind.entries / existingRowKeys / BackupKeptRows.counts.
+ * The key of a row is read out of the shared table ([rowKeyOf]), so the
+ * filter and the importer agree on what "the same row" means: the id of the
+ * row, or the pair of ids a join row joins.
+ *
+ * ## Every kind travels this way
+ *
+ * The kinds are not listed here. The rows of a kind come from [rowsOf], the
+ * filtered rows go back through [withRows], and the two are exhaustive `when`s
+ * over the kinds — so a kind added later is filtered like every kind here,
+ * and a kind added without a row in the tables does not compile. A filter that
+ * listed the kinds by hand would leave a new kind out of it, and the row of
+ * that kind would be written over the account's row instead of kept.
  */
 internal fun withoutExistingRows(
     payload: BackupPayload,
@@ -58,91 +69,125 @@ internal fun withoutExistingRows(
     // against the tasks this payload left out, and the task filter is what
     // says which tasks those are.
     val tasks = keepTaskRows(payload.tasks, existing, kept)
-    return payload.copy(
-        tasks = tasks,
-        notes = keepNewRows(payload.notes, BackupEntityKind.NOTES, existing, kept) { it.id },
-        projects = keepNewRows(payload.projects, BackupEntityKind.PROJECTS, existing, kept) { it.id },
-        tags = keepNewRows(payload.tags, BackupEntityKind.TAGS, existing, kept) { it.id },
-        attachments = keepNewRows(payload.attachments, BackupEntityKind.ATTACHMENTS, existing, kept) { it.id },
-        attachmentAnnotations =
-            keepNewRows(
-                payload.attachmentAnnotations,
-                BackupEntityKind.ATTACHMENT_ANNOTATIONS,
-                existing,
-                kept,
-            ) { it.id },
-        taskTags =
+    // The removals go with it: a restore that keeps what is there cannot take
+    // a row out, because the row it would take out is one of the rows it was
+    // asked to leave alone.
+    var narrowed = payload.copy(tasks = tasks, removals = emptyMap())
+    for (kind in BackupEntityKind.entries) {
+        if (kind == BackupEntityKind.TASKS) continue
+        narrowed = narrowed.withRows(kind, rowsThatTravel(narrowed, kind, existing, kept))
+    }
+    return narrowed
+}
+
+/**
+ * The rows of [kind] that travel, as rows of any type.
+ *
+ * The kinds with a rule of their own are named here; the plain kinds are named
+ * together at the end: a plain row travels when the account does not have it,
+ * and it is counted as kept when the account does. A kind added later has no
+ * place in this `when` until somebody gives it a rule — which is the point:
+ * a kind nobody looked at must not travel by accident.
+ *
+ * The rows themselves come from [rowsOf] and go back through [withRows]: the
+ * two tables are exhaustive over the kinds, so a kind that has no row in them
+ * does not compile.
+ */
+private fun rowsThatTravel(
+    payload: BackupPayload,
+    kind: BackupEntityKind,
+    existing: BackupExistingRows,
+    kept: BackupKeptRows,
+): List<Any> =
+    when (kind) {
+        BackupEntityKind.TASKS -> {
+            payload.tasks
+        }
+
+        BackupEntityKind.CHAT_CONVERSATIONS -> {
+            keepChatRows(payload.chatConversations, kind, existing, kept)
+        }
+
+        BackupEntityKind.CHAT_MESSAGES -> {
+            keepChatMessages(payload.chatMessages, existing, kept)
+        }
+
+        BackupEntityKind.TASK_TAGS -> {
             keepNewRows(
                 payload.taskTags,
-                BackupEntityKind.TASK_TAGS,
+                kind,
                 existing,
                 kept,
-                key = { it.taskId.link(it.tagId) },
                 // A row that hangs off a task this restore left out hangs off
                 // nothing: the link tables carry no foreign key, so a link
                 // written for a row that is not there is a link to nothing. The
                 // link travels with the task it belongs to.
                 skip = { it.taskId in kept.excludedTasks() },
-            ),
-        taskDependencies =
+            )
+        }
+
+        BackupEntityKind.TASK_DEPENDENCIES -> {
             keepNewRows(
                 payload.taskDependencies,
-                BackupEntityKind.TASK_DEPENDENCIES,
+                kind,
                 existing,
                 kept,
-                key = { it.taskId.link(it.dependsOnTaskId) },
                 // Both ends of the edge are checked: an edge that names a task
                 // the restore left out names a task that is not there.
                 skip = { it.taskId in kept.excludedTasks() || it.dependsOnTaskId in kept.excludedTasks() },
-            ),
-        agendaViews = keepNewRows(payload.agendaViews, BackupEntityKind.AGENDA_VIEWS, existing, kept) { it.id },
-        taskReminders =
+            )
+        }
+
+        BackupEntityKind.TASK_REMINDERS -> {
             keepNewRows(
                 payload.taskReminders,
-                BackupEntityKind.TASK_REMINDERS,
+                kind,
                 existing,
                 kept,
-                key = { it.id },
                 // A reminder of a task this restore left out is a reminder of
                 // nothing: it names a task that is not there.
                 skip = { it.taskId in kept.excludedTasks() },
-            ),
-        projectReminders =
-            keepNewRows(payload.projectReminders, BackupEntityKind.PROJECT_REMINDERS, existing, kept) { it.id },
-        checklistItems =
+            )
+        }
+
+        BackupEntityKind.CHECKLIST_ITEMS -> {
             keepNewRows(
                 payload.checklistItems,
-                BackupEntityKind.CHECKLIST_ITEMS,
+                kind,
                 existing,
                 kept,
-                key = { it.id },
                 // The item of a task this restore left out is the item of
                 // nothing: the checklist table carries no foreign key.
                 skip = { it.taskId in kept.excludedTasks() },
-            ),
-        tagGroups = keepNewRows(payload.tagGroups, BackupEntityKind.TAG_GROUPS, existing, kept) { it.id },
-        projectTagGroups =
-            keepNewRows(payload.projectTagGroups, BackupEntityKind.PROJECT_TAG_GROUPS, existing, kept) {
-                it.projectId.link(it.tagGroupId)
-            },
-        savedSearches = keepNewRows(payload.savedSearches, BackupEntityKind.SAVED_SEARCHES, existing, kept) { it.id },
-        timeEntries =
+            )
+        }
+
+        BackupEntityKind.TIME_ENTRIES -> {
             keepNewRows(
                 payload.timeEntries,
-                BackupEntityKind.TIME_ENTRIES,
+                kind,
                 existing,
                 kept,
-                key = { it.id },
                 // The same as a reminder: the entry hangs off a task.
                 skip = { it.taskId in kept.excludedTasks() },
-            ),
-        profiles = keepNewRows(payload.profiles, BackupEntityKind.PROFILES, existing, kept) { it.id },
-        chatConversations =
-            keepChatRows(payload.chatConversations, BackupEntityKind.CHAT_CONVERSATIONS, existing, kept) { it.id },
-        chatMessages = keepChatMessages(payload.chatMessages, existing, kept),
-        removals = emptyMap(),
-    )
-}
+            )
+        }
+
+        BackupEntityKind.PROJECT_TAG_GROUPS,
+        BackupEntityKind.ATTACHMENT_ANNOTATIONS,
+        BackupEntityKind.ATTACHMENTS,
+        BackupEntityKind.AGENDA_VIEWS,
+        BackupEntityKind.SAVED_SEARCHES,
+        BackupEntityKind.PROJECT_REMINDERS,
+        BackupEntityKind.TAGS,
+        BackupEntityKind.TAG_GROUPS,
+        BackupEntityKind.NOTES,
+        BackupEntityKind.PROJECTS,
+        BackupEntityKind.PROFILES,
+        -> {
+            keepNewRows(payload.rowsOf(kind), kind, existing, kept)
+        }
+    }
 
 /**
  * The chat rows of this payload that travel.
@@ -156,13 +201,12 @@ internal fun withoutExistingRows(
  * The rows the account held before the restore are a different matter: those
  * stay, and they are counted as kept.
  */
-private fun <T> keepChatRows(
+private fun <T : Any> keepChatRows(
     rows: List<T>,
     kind: BackupEntityKind,
     existing: BackupExistingRows,
     kept: BackupKeptRows,
-    key: (T) -> String,
-): List<T> = keepNewRows(rows, kind, existing, kept, repeatable = true, key = key)
+): List<T> = keepNewRows(rows, kind, existing, kept)
 
 /**
  * The chat messages of this payload that travel.
@@ -325,45 +369,30 @@ internal fun survivingTaskIds(
  * the base and for every change behind it.
  *
  * A row that stands alone is kept on its own, the way every other kind is.
+ *
+ * ## The order of the chain
+ *
+ * A task the account does not have may travel more than once: the base
+ * carries it, and the change behind it carries the newer version of it. The
+ * writer of a task row is an upsert, so the second write is the update the
+ * change carries — the task ends up in the version the change says, which is
+ * the order the chain is applied in. The row the account *has* is a different
+ * matter: it is left alone, and the change's version of it does not travel.
  */
 internal fun keepTaskRows(
     tasks: List<TaskDto>,
     existing: BackupExistingRows,
     kept: BackupKeptRows,
-): List<TaskDto> {
-    if (tasks.isEmpty()) return tasks
-    val present = existing.ids[BackupEntityKind.TASKS].orEmpty()
-    return tasks.filterNot { row ->
-        val rowKey = row.id
-        when {
-            // The account held it at restore start: leave it alone and count it once.
-            rowKey in present -> {
-                kept.add(BackupEntityKind.TASKS, rowKey)
-                true
-            }
-
-            // An earlier payload in this same restore wrote it (e.g. the base): do
-            // not re-insert — plain @Insert link rows would collide on their PK.
-            kept.wasWritten(BackupEntityKind.TASKS, rowKey) -> {
-                true
-            }
-
-            // The chain leaves it out: the series it belongs to is held, so this
-            // member travels neither way. It is not counted as kept — the
-            // account never held it — and the rows that hang off it travel with
-            // it. The plan covers the whole chain, so a member the change behind
-            // it leaves out is left out here too.
-            rowKey in kept.excludedTasks() -> {
-                true
-            }
-
-            else -> {
-                kept.markWritten(BackupEntityKind.TASKS, rowKey)
-                false
-            }
-        }
-    }
-}
+): List<TaskDto> =
+    keepNewRows(
+        rows = tasks,
+        kind = BackupEntityKind.TASKS,
+        existing = existing,
+        kept = kept,
+        // The chain leaves a member of a held series out: it travels neither
+        // way, and the rows that hang off it travel with it.
+        skip = { it.id in kept.excludedTasks() },
+    )
 
 /**
  * The rows of [rows] the account does not have, with each kept row recorded once.
@@ -373,30 +402,22 @@ internal fun keepTaskRows(
  * rows — the link tables carry no foreign key, so a link written for a task
  * that is not there is a link to nothing.
  */
-internal fun <T> keepNewRows(
+internal fun <T : Any> keepNewRows(
     rows: List<T>,
     kind: BackupEntityKind,
     existing: BackupExistingRows,
     kept: BackupKeptRows,
-    /**
-     * Whether a row an earlier payload of this restore wrote may travel again.
-     *
-     * A row that travels twice is written twice, and what the second write
-     * means—no second row, or the second row replacing the first—is the
-     * writer's business. The kinds whose writer writes a plain insert cannot
-     * have it: the second write would collide with the first on the primary
-     * key, and the row would be dropped. The kinds whose writer puts the
-     * archive's row where the account's row stands can have it, and for them
-     * the second write is an update — which is what a change of a chain means.
-     */
-    repeatable: Boolean = false,
     skip: (T) -> Boolean = { false },
-    key: (T) -> String,
 ): List<T> {
     if (rows.isEmpty()) return rows
     val present = existing.ids[kind].orEmpty()
+    val replaces = writerReplacesRow(kind)
     return rows.filterNot { row ->
-        val rowKey = key(row)
+        // The key of a row is the one rule of the kind: the id of the row,
+        // or the pair of ids a join row joins. It is read from the shared
+        // table, so the filter and the importer agree on what "the same row"
+        // means without either of them repeating the rule.
+        val rowKey = rowKeyOf(kind, row)
         when {
             // The account held it at restore start: leave it alone and count it once.
             rowKey in present -> {
@@ -404,11 +425,14 @@ internal fun <T> keepNewRows(
                 true
             }
 
-            // An earlier payload in this same restore wrote it (e.g. the base): do
-            // not re-insert — plain @Insert link rows would collide on their PK.
-            // A kind whose writer replaces the row it finds may travel again:
-            // the second write is the update the change carries.
-            kept.wasWritten(kind, rowKey) && !repeatable -> {
+            // An earlier payload in this same restore wrote it (e.g. the base).
+            // The row may travel again when the writer of this kind puts the
+            // archive's row where the row it finds stands: the second write is
+            // the update the change carries, which is the order the chain is
+            // applied in. A kind whose writer does not replace the row it finds
+            // keeps the protection — a plain insert would collide on the
+            // primary key, and the row would be dropped.
+            kept.wasWritten(kind, rowKey) && !replaces -> {
                 true
             }
 
@@ -443,8 +467,11 @@ internal class BackupKeptRows {
     // behind it.
     private val excludedTasks = mutableSetOf<String>()
 
-    // Compile canary: if a BackupEntityKind is added, update this exhaustive when,
-    // existingRowKeys(), withoutExistingRows(), counts(), and the DAO/export reads.
+    // Compile canary: the kept counts name every kind, and a kind added
+    // afterwards has no branch here. The importer reads the kinds exhaustively
+    // too (existingRowKeys), and the payload's rows and keys come out of the
+    // shared tables (rowsOf, rowKeyOf) — so a new kind is a compile error in
+    // three places, not a silent overwrite of the account's row.
     @Suppress("unused")
     private fun allKindsHandled(kind: BackupEntityKind): Unit =
         when (kind) {
@@ -506,40 +533,70 @@ internal class BackupKeptRows {
 
     fun counts(): EntityCounts {
         val c = BackupEntityKind.entries.associateWith { size(it) }
-        // Exhaustive: a new BackupEntityKind must be mapped here or this won't compile-cleanly by intent?
-        // Build explicitly so every kind is named.
-        return EntityCounts(
-            tasks = c.value(BackupEntityKind.TASKS),
-            notes = c.value(BackupEntityKind.NOTES),
-            projects = c.value(BackupEntityKind.PROJECTS),
-            tags = c.value(BackupEntityKind.TAGS),
-            attachments = c.value(BackupEntityKind.ATTACHMENTS),
-            attachmentAnnotations = c.value(BackupEntityKind.ATTACHMENT_ANNOTATIONS),
-            taskTags = c.value(BackupEntityKind.TASK_TAGS),
-            taskDependencies = c.value(BackupEntityKind.TASK_DEPENDENCIES),
-            agendaViews = c.value(BackupEntityKind.AGENDA_VIEWS),
-            taskReminders = c.value(BackupEntityKind.TASK_REMINDERS),
-            projectReminders = c.value(BackupEntityKind.PROJECT_REMINDERS),
-            checklistItems = c.value(BackupEntityKind.CHECKLIST_ITEMS),
-            tagGroups = c.value(BackupEntityKind.TAG_GROUPS),
-            projectTagGroups = c.value(BackupEntityKind.PROJECT_TAG_GROUPS),
-            savedSearches = c.value(BackupEntityKind.SAVED_SEARCHES),
-            timeEntries = c.value(BackupEntityKind.TIME_ENTRIES),
-            profiles = c.value(BackupEntityKind.PROFILES),
-            chatConversations = c.value(BackupEntityKind.CHAT_CONVERSATIONS),
-            chatMessages = c.value(BackupEntityKind.CHAT_MESSAGES),
-        ).also { assertAllKindsCounted(c) }
-    }
-
-    private fun assertAllKindsCounted(c: Map<BackupEntityKind, Int>) {
+        val counts =
+            EntityCounts(
+                tasks = c.value(BackupEntityKind.TASKS),
+                notes = c.value(BackupEntityKind.NOTES),
+                projects = c.value(BackupEntityKind.PROJECTS),
+                tags = c.value(BackupEntityKind.TAGS),
+                attachments = c.value(BackupEntityKind.ATTACHMENTS),
+                attachmentAnnotations = c.value(BackupEntityKind.ATTACHMENT_ANNOTATIONS),
+                taskTags = c.value(BackupEntityKind.TASK_TAGS),
+                taskDependencies = c.value(BackupEntityKind.TASK_DEPENDENCIES),
+                agendaViews = c.value(BackupEntityKind.AGENDA_VIEWS),
+                taskReminders = c.value(BackupEntityKind.TASK_REMINDERS),
+                projectReminders = c.value(BackupEntityKind.PROJECT_REMINDERS),
+                checklistItems = c.value(BackupEntityKind.CHECKLIST_ITEMS),
+                tagGroups = c.value(BackupEntityKind.TAG_GROUPS),
+                projectTagGroups = c.value(BackupEntityKind.PROJECT_TAG_GROUPS),
+                savedSearches = c.value(BackupEntityKind.SAVED_SEARCHES),
+                timeEntries = c.value(BackupEntityKind.TIME_ENTRIES),
+                profiles = c.value(BackupEntityKind.PROFILES),
+                chatConversations = c.value(BackupEntityKind.CHAT_CONVERSATIONS),
+                chatMessages = c.value(BackupEntityKind.CHAT_MESSAGES),
+            )
+        // Every kind is counted, and every kind is named: the count of a kind
+        // that the counts do not carry would be lost, and the exhaustive `when`
+        // below is what turns a kind without a field into a compile error.
         for (kind in BackupEntityKind.entries) {
-            require(
-                kind in c,
-            ) { "BackupEntityKind.$kind missing from kept counts" }
+            require(counts.countOf(kind) == c.getValue(kind)) {
+                "BackupEntityKind.$kind is not counted by EntityCounts"
+            }
         }
+        return counts
     }
 
     private fun Map<BackupEntityKind, Int>.value(kind: BackupEntityKind): Int = getValue(kind)
+
+    /**
+     * The count of [kind] in these counts.
+     *
+     * The `when` is exhaustive over the kinds: a kind added to the enum and
+     * not given a field of its own here does not compile — so the count of a
+     * new kind cannot be lost by a counts type that does not carry it.
+     */
+    private fun EntityCounts.countOf(kind: BackupEntityKind): Int =
+        when (kind) {
+            BackupEntityKind.TASKS -> tasks
+            BackupEntityKind.NOTES -> notes
+            BackupEntityKind.PROJECTS -> projects
+            BackupEntityKind.TAGS -> tags
+            BackupEntityKind.TAG_GROUPS -> tagGroups
+            BackupEntityKind.PROJECT_TAG_GROUPS -> projectTagGroups
+            BackupEntityKind.ATTACHMENTS -> attachments
+            BackupEntityKind.ATTACHMENT_ANNOTATIONS -> attachmentAnnotations
+            BackupEntityKind.TASK_TAGS -> taskTags
+            BackupEntityKind.TASK_DEPENDENCIES -> taskDependencies
+            BackupEntityKind.AGENDA_VIEWS -> agendaViews
+            BackupEntityKind.TASK_REMINDERS -> taskReminders
+            BackupEntityKind.PROJECT_REMINDERS -> projectReminders
+            BackupEntityKind.CHECKLIST_ITEMS -> checklistItems
+            BackupEntityKind.SAVED_SEARCHES -> savedSearches
+            BackupEntityKind.TIME_ENTRIES -> timeEntries
+            BackupEntityKind.PROFILES -> profiles
+            BackupEntityKind.CHAT_CONVERSATIONS -> chatConversations
+            BackupEntityKind.CHAT_MESSAGES -> chatMessages
+        }
 
     private fun size(kind: BackupEntityKind): Int = keys[kind]?.size ?: 0
 }

@@ -244,6 +244,100 @@ class BackupViewModelTest {
             assertEquals("/path/to/backup.zip", repo.lastImportOptions?.sourcePath)
         }
 
+    /**
+     * The mode the person chose reaches the importer.
+     *
+     * The choice is asked for in the dialog and answered in the intent, and
+     * the answer is what the importer is told: a restore that keeps the rows
+     * the account has is a different restore, not a different wording of the
+     * same one.
+     */
+    @Test
+    fun `a restore in keep-existing mode tells the repository to keep the rows the account holds`() =
+        runTest {
+            val repo = FakeBackupRepository()
+            repo.importResult = Result.success(RestoreResult(testManifest, testEntityCounts, 0, emptyList()))
+            val vm = createVm(repo, fakeAuth(), backgroundScope)
+            advanceUntilIdle()
+            testScheduler.runCurrent()
+
+            vm.onIntent(BackupIntent.Restore("/path/to/backup.zip", keepExistingRows = true))
+            advanceUntilIdle()
+            testScheduler.runCurrent()
+
+            assertTrue(
+                repo.lastImportOptions?.keepExistingRows == true,
+                "the mode the person chose must reach the importer, not stop at the screen",
+            )
+        }
+
+    /**
+     * The ordinary restore is the archive's win, and it says so.
+     *
+     * The default is the mode nobody chose: the archive replaces the account's
+     * rows. A restore that quietly kept them instead would be a restore that
+     * does something nobody asked for.
+     */
+    @Test
+    fun `a restore without a mode lets the archive win`() =
+        runTest {
+            val repo = FakeBackupRepository()
+            repo.importResult = Result.success(RestoreResult(testManifest, testEntityCounts, 0, emptyList()))
+            val vm = createVm(repo, fakeAuth(), backgroundScope)
+            advanceUntilIdle()
+            testScheduler.runCurrent()
+
+            vm.onIntent(BackupIntent.Restore("/path/to/backup.zip"))
+            advanceUntilIdle()
+            testScheduler.runCurrent()
+
+            assertFalse(
+                repo.lastImportOptions?.keepExistingRows == true,
+                "the default restore is the archive's win",
+            )
+        }
+
+    /**
+     * What the restore did is in the state, so the screen can say it.
+     *
+     * A restore that says only "done" leaves two outcomes looking the same:
+     * an archive that brought nothing new because the account already held all
+     * of it, and a restore that did not happen. The report is what tells them
+     * apart, so it has to survive the restore.
+     */
+    @Test
+    fun `the restore report says what the archive carried and what was kept`() =
+        runTest {
+            val repo = FakeBackupRepository()
+            repo.importResult =
+                Result.success(
+                    RestoreResult(
+                        manifest = testManifest,
+                        entityCounts = testEntityCounts,
+                        restoredAttachmentCount = 0,
+                        missingAttachmentIds = emptyList(),
+                        keptEntityCounts = EntityCounts(tasks = 2, notes = 1),
+                    ),
+                )
+            val vm = createVm(repo, fakeAuth(), backgroundScope)
+            advanceUntilIdle()
+            testScheduler.runCurrent()
+
+            vm.onIntent(BackupIntent.Restore("/path/to/backup.zip", keepExistingRows = true))
+            advanceUntilIdle()
+            testScheduler.runCurrent()
+
+            val report = vm.stateFlow.value.lastRestore
+            assertNotNull(report, "the restore left no report of what it did")
+            assertEquals(
+                testEntityCounts.tasks + testEntityCounts.notes + testEntityCounts.projects,
+                report.carriedRows,
+                "the report must say what the archive carried",
+            )
+            assertEquals(3, report.keptRows, "the report must say what the account kept")
+            assertEquals(RestoreMode.KEEP_EXISTING, report.mode)
+        }
+
     // ─── delete ───────────────────────────────────────────────────────────────
 
     @Test

@@ -116,6 +116,7 @@
     <string name="date_yesterday">Вчера</string>
     <string name="calendar_previous_month">Предыдущий месяц</string>
     <string name="calendar_next_month">Следующий месяц</string>
+    <string name="calendar_more_tasks">+%1$d ещё</string>
     <string name="reset_deadline">Сбросить срок</string>
     <string name="reset_reminder">Сбросить напоминание</string>
     <string name="scheduling_title">Планирование</string>
@@ -408,7 +409,15 @@
     <string name="backup_save_to_file">Сохранить в файл</string>
     <string name="backup_delete">Удалить</string>
     <string name="backup_restore_dialog_title">Восстановить копию</string>
-    <string name="backup_restore_dialog_text">Восстановление перезапишет текущие данные. Продолжить?</string>
+    <string name="backup_restore_mode_replace">Заменить мои данные архивом</string>
+    <string name="backup_restore_mode_replace_text">Побеждает архив: каждая его строка перезаписывает вашу, а строки, которых в архиве нет, удаляются.</string>
+    <string name="backup_restore_mode_keep">Оставить моё, добавить только недостающее</string>
+    <string name="backup_restore_mode_keep_text">Ваши строки остаются как есть, включая файлы вложений. Добавляются только те строки, которых у вас нет, и ничего не удаляется. Единица — строка: задача, которая у вас уже есть, сохраняет вашу версию и всё же может получить теги и пункты списка из архива.</string>
+    <string name="backup_restore_report_title">Последнее восстановление</string>
+    <string name="backup_restore_report_carried">Архив содержал %1$d строк</string>
+    <string name="backup_restore_report_kept">%1$d строк уже были вашими и остались нетронутыми</string>
+    <string name="backup_restore_report_attachments">Восстановлено вложений: %1$d</string>
+    <string name="backup_restore_report_missing_attachments">В архиве не хватало вложений: %1$d</string>
     <string name="backup_delete_dialog_title">Удалить копию</string>
     <string name="backup_delete_dialog_text">Эта копия будет удалена безвозвратно. Отменить это действие нельзя.</string>
     <string name="backup_password">Пароль</string>

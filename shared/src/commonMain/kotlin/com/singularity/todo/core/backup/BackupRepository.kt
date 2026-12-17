@@ -114,6 +114,7 @@ interface BackupRepository {
     suspend fun restoreFromCloud(
         remoteRef: String,
         password: CharArray,
+        keepExistingRows: Boolean = false,
     ): Result<RestoreResult>
 
     /**
@@ -384,6 +385,7 @@ class BackupRepositoryImpl(
     override suspend fun restoreFromCloud(
         remoteRef: String,
         password: CharArray,
+        keepExistingRows: Boolean,
     ): Result<RestoreResult> =
         try {
             runCatchingCancellable {
@@ -408,6 +410,7 @@ class BackupRepositoryImpl(
                                 ownerId = currentUser.userId.value,
                                 ownerUserId = currentUser.userId.value,
                                 entries = downloaded.entries,
+                                keepExistingRows = keepExistingRows,
                             ),
                         ).getOrThrow()
                 } catch (error: Exception) {

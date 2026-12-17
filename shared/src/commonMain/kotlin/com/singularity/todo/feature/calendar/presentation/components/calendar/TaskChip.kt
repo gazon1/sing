@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -33,6 +34,9 @@ import com.singularity.todo.core.ui.components.SeriesMarker
 import com.singularity.todo.core.ui.touchTarget
 import com.singularity.todo.feature.calendar.domain.model.CalendarTaskStatus
 import com.singularity.todo.feature.calendar.presentation.theme.LocalCalendarPalette
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.calendar_more_tasks
 
 /**
  * One task row, used in the all-day strip, month grid cells, and hour grid cells.
@@ -59,7 +63,7 @@ fun TaskChip(
                     .touchTarget()
                     .size(8.dp)
                     .background(background, CircleShape)
-                    .clickable { onClick() }
+                    .clickable(role = Role.Button) { onClick() }
                     .semantics { contentDescription = task.title }
                     .testTag(TestTags.CALENDAR_ALL_DAY_MARKER),
         )
@@ -79,7 +83,7 @@ fun TaskChip(
             modifier
                 .fillMaxWidth()
                 .background(background, RoundedCornerShape(4.dp))
-                .clickable { onClick() }
+                .clickable(role = Role.Button) { onClick() }
                 .padding(horizontal = 6.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -169,10 +173,13 @@ fun MoreTasksLabel(
     compact: Boolean = false,
 ) {
     val palette = LocalCalendarPalette.current
+    // The word after the count is the app's language's word; the count alone
+    // is what fits a narrow week column.
+    val moreText = stringResource(Res.string.calendar_more_tasks, count)
     Text(
         // "+N more" cannot fit a ~43 dp week column; the count alone can. The
         // full sentence lives in the month grid, where the cell is wider.
-        text = if (compact) "+$count" else "+$count more",
+        text = if (compact) "+$count" else moreText,
         color = palette.textMuted,
         fontSize = 12.sp,
         maxLines = 1,
@@ -180,7 +187,7 @@ fun MoreTasksLabel(
         overflow = TextOverflow.Ellipsis,
         modifier =
             modifier
-                .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+                .then(if (onClick != null) Modifier.clickable(role = Role.Button) { onClick() } else Modifier)
                 .padding(horizontal = 6.dp, vertical = 2.dp),
     )
 }

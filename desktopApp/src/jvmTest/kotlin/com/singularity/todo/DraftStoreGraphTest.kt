@@ -240,7 +240,7 @@ class DraftStoreGraphTest {
 
     private companion object {
         /** The editor's own draft key — the one the create editor reads and writes. */
-        const val EDITOR_KEY = TaskDraftKeys.TASK_CREATE
+        val EDITOR_KEY = TaskDraftKeys.TASK_CREATE
 
         /** A setting of the app's own, standing in for the preferences beside the drafts. */
         val UNRELATED_SETTING = stringPreferencesKey("staleness_threshold_days")

@@ -37,7 +37,6 @@ object CalendarTaskMapper {
             date = task.dueDate ?: today,
             isAllDay = task.dueTime == null,
             startTime = task.dueTime,
-            endTime = null,
             status = status,
             isRecurring = isRecurring,
             isLink = task.kind == TaskKind.Note,

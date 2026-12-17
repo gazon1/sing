@@ -94,7 +94,7 @@ which status context has to be green before a pull request can merge.
 
 | Context | Workflow | Job | What it means |
 |---|---|---|---|
-| `CI gate` | CI (`.github/workflows/ci.yml`) | `ci-gate` | The aggregate: the static gates, the test lanes, detekt, the Android lanes, the agent review and the affected-test lane all finished, and none of them failed. |
+| `CI gate` | CI (`.github/workflows/ci.yml`) | `ci-gate` | The event-specific aggregate: a dev PR requires the affected-test signal and accepts path-filtered static/Android compile skips; dev -> main and scheduled/manual runs require the full static, test, detekt, Android and concurrency leaves; a push requires the minimal fast exact-SHA gate. |
 | `easement` | easement (`.github/workflows/easement.yml`) | `check` | The architecture boundaries hold on the merge result. |
 
 The rule lives on the branch, not in a file:

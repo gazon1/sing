@@ -130,11 +130,11 @@ class BackupDtoTest {
 
         assertEquals(
             "parent",
-            child.withResolvedParent(setOf("parent", "child")).parentTaskId,
+            child.withResolvedReferences(BackupWriteTargets(tasks = setOf("parent", "child"))).parentTaskId,
             "a parent the restore writes keeps the link",
         )
         assertNull(
-            child.withResolvedParent(setOf("child")).parentTaskId,
+            child.withResolvedReferences(BackupWriteTargets(tasks = setOf("child"))).parentTaskId,
             "a parent outside the restore would leave the task as the child of a row nothing writes",
         )
     }

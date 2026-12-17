@@ -18,8 +18,15 @@ sealed interface BackupIntent : MviIntent {
     /** Export to a user-chosen destination (SAF URI or absolute path). */
     data class CreateBackupTo(val destPath: String) : BackupIntent
 
-    /** Restore from an archive on disk. */
-    data class Restore(val sourcePath: String) : BackupIntent
+    /**
+     * Restore from an archive on disk.
+     *
+     * [keepExistingRows] is the choice the person made about the rows the
+     * account already holds: false, the default, lets the archive win; true
+     * leaves the account's rows alone and adds only the rows it is missing.
+     * The mode the screen offers says which one was chosen.
+     */
+    data class Restore(val sourcePath: String, val keepExistingRows: Boolean = false) : BackupIntent
 
     /** Delete a stored backup. */
     data class Delete(val id: BackupId) : BackupIntent
@@ -66,7 +73,8 @@ sealed interface BackupIntent : MviIntent {
      *
      * A plain class and not a `data class`, for the reason [Push] gives.
      */
-    class RestoreFromCloud(val remoteRef: String, val password: CharArray) : BackupIntent
+    class RestoreFromCloud(val remoteRef: String, val password: CharArray, val keepExistingRows: Boolean = false) :
+        BackupIntent
 
     /**
      * Hand a stored backup to the platform, so the user can keep it outside the app.

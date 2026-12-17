@@ -276,6 +276,131 @@ class CalendarViewModelTest {
             assertEquals(LocalDate(2026, Month.AUGUST, 1), vm.calendarState.value.anchor)
         }
 
+    // ─── the supported years are the end of the road ────────────────────────
+    //
+    // The calendar supports the years 1900 … 2200, and its month pager holds a page
+    // for every month of them. A month step past the end of that domain leaves the
+    // state on a month the pager has no page for: the data and the header move on,
+    // and the grid stays where it was.
+
+    @Test
+    fun `GoNext in MONTH at the last supported month stays there`() =
+        runTest {
+            val lastMonth = LocalDate(2200, Month.DECEMBER, 1)
+            val vm = createVm(scope = backgroundScope, initialDate = lastMonth, initialMode = CalendarViewMode.MONTH)
+
+            vm.onIntent(CalendarIntent.GoNext)
+
+            assertEquals(lastMonth, vm.calendarState.value.anchor)
+        }
+
+    @Test
+    fun `GoPrevious in MONTH at the first supported month stays there`() =
+        runTest {
+            val firstMonth = LocalDate(1900, Month.JANUARY, 1)
+            val vm = createVm(scope = backgroundScope, initialDate = firstMonth, initialMode = CalendarViewMode.MONTH)
+
+            vm.onIntent(CalendarIntent.GoPrevious)
+
+            assertEquals(firstMonth, vm.calendarState.value.anchor)
+        }
+
+    @Test
+    fun `GoNext in MONTH from the month before the last one reaches the last one`() =
+        runTest {
+            val vm =
+                createVm(
+                    scope = backgroundScope,
+                    initialDate = LocalDate(2200, Month.NOVEMBER, 1),
+                    initialMode = CalendarViewMode.MONTH,
+                )
+
+            vm.onIntent(CalendarIntent.GoNext)
+
+            assertEquals(LocalDate(2200, Month.DECEMBER, 1), vm.calendarState.value.anchor)
+        }
+
+    @Test
+    fun `GoPrevious in MONTH from the month after the first one reaches the first one`() =
+        runTest {
+            val vm =
+                createVm(
+                    scope = backgroundScope,
+                    initialDate = LocalDate(1900, Month.FEBRUARY, 1),
+                    initialMode = CalendarViewMode.MONTH,
+                )
+
+            vm.onIntent(CalendarIntent.GoPrevious)
+
+            assertEquals(LocalDate(1900, Month.JANUARY, 1), vm.calendarState.value.anchor)
+        }
+
+    @Test
+    fun `GoNext and GoPrevious in MONTH move exactly one month`() =
+        runTest {
+            val vm = createVm(scope = backgroundScope, initialDate = anchor, initialMode = CalendarViewMode.MONTH)
+
+            vm.onIntent(CalendarIntent.GoNext)
+            assertEquals(LocalDate(2026, Month.OCTOBER, 1), vm.calendarState.value.anchor)
+
+            vm.onIntent(CalendarIntent.GoPrevious)
+            assertEquals(LocalDate(2026, Month.SEPTEMBER, 1), vm.calendarState.value.anchor)
+        }
+
+    @Test
+    fun `the day and week views step past the supported years unchanged`() =
+        runTest {
+            val lastDay = LocalDate(2200, Month.DECEMBER, 31)
+            val dayVm = createVm(scope = backgroundScope, initialDate = lastDay, initialMode = CalendarViewMode.DAY)
+            dayVm.onIntent(CalendarIntent.GoNext)
+            assertEquals(LocalDate(2201, Month.JANUARY, 1), dayVm.calendarState.value.anchor)
+
+            val weekVm = createVm(scope = backgroundScope, initialDate = lastDay, initialMode = CalendarViewMode.WEEK)
+            weekVm.onIntent(CalendarIntent.GoNext)
+            assertEquals(LocalDate(2201, Month.JANUARY, 7), weekVm.calendarState.value.anchor)
+
+            val fourDaysVm =
+                createVm(scope = backgroundScope, initialDate = lastDay, initialMode = CalendarViewMode.FOUR_DAYS)
+            fourDaysVm.onIntent(CalendarIntent.GoNext)
+            assertEquals(LocalDate(2201, Month.JANUARY, 4), fourDaysVm.calendarState.value.anchor)
+        }
+
+    @Test
+    fun `the month view opens on the nearest supported month`() =
+        runTest {
+            val vm =
+                createVm(
+                    scope = backgroundScope,
+                    initialDate = LocalDate(2201, Month.JANUARY, 15),
+                    initialMode = CalendarViewMode.MONTH,
+                )
+
+            assertEquals(LocalDate(2200, Month.DECEMBER, 1), vm.calendarState.value.anchor)
+        }
+
+    @Test
+    fun `entering the month view from an anchor outside the supported years normalizes the month`() =
+        runTest {
+            val vm =
+                createVm(
+                    scope = backgroundScope,
+                    initialDate = LocalDate(2201, Month.JANUARY, 15),
+                    initialMode = CalendarViewMode.DAY,
+                )
+            runCurrent()
+
+            vm.onIntent(CalendarIntent.ViewModeChanged(CalendarViewMode.MONTH))
+            runCurrent()
+
+            assertEquals(CalendarViewMode.MONTH, vm.calendarState.value.viewMode)
+            assertEquals(LocalDate(2200, Month.DECEMBER, 1), vm.calendarState.value.anchor)
+
+            // The state names the same month the calendar shows: the header, the
+            // grid and the pager are one month, not three.
+            val loaded = assertIs<CalendarUiState.Loaded>(vm.stateFlow.value)
+            assertEquals("December 2200", loaded.headerLabel)
+        }
+
     @Test
     fun `GoNext moves anchor forward one day in DAY mode`() =
         runTest {

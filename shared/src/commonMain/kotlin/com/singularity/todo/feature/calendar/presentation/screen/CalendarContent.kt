@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -26,13 +25,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.StatefulContent
-import com.singularity.todo.feature.calendar.domain.logic.YearMonth
 import com.singularity.todo.feature.calendar.domain.logic.headerLabel
+import com.singularity.todo.feature.calendar.domain.logic.supportedMonthOf
 import com.singularity.todo.feature.calendar.domain.logic.toLocalDate
-import com.singularity.todo.feature.calendar.domain.logic.yearMonthForPage
 import com.singularity.todo.feature.calendar.domain.model.CalendarViewMode
 import com.singularity.todo.feature.calendar.domain.state.CalendarIntent
 import com.singularity.todo.feature.calendar.domain.state.CalendarUiState
@@ -41,7 +40,9 @@ import com.singularity.todo.feature.calendar.presentation.components.calendar.Ca
 import com.singularity.todo.feature.calendar.presentation.components.calendar.MINI_PANEL_WIDTH
 import com.singularity.todo.feature.calendar.presentation.components.calendar.MiniCalendarPanel
 import com.singularity.todo.feature.calendar.presentation.components.calendar.MonthGridView
+import com.singularity.todo.feature.calendar.presentation.components.calendar.MonthPager
 import com.singularity.todo.feature.calendar.presentation.components.calendar.TimeGridView
+import com.singularity.todo.feature.calendar.presentation.components.calendar.rememberMonthPager
 import kotlinx.datetime.LocalDate
 
 /**
@@ -70,7 +71,10 @@ private val SIDE_PANEL_MIN_WIDTH = 768.dp
  * could set. The ViewModel computes it from an injected `Clock` and `TimeZoneProvider`,
  * so the state is already the right place to read it from.
  * @param pagerState Optional [PagerState] — hoist to control from outside (e.g.
- *   tests, custom navigation). When null, a default state is created internally.
+ *   tests, custom navigation). When null, a default state is created internally. The
+ *   calendar keeps the pager on the anchor's month either way: the window beside the
+ *   pager says which month each of its pages holds, and the anchor is the month the
+ *   pager is brought to.
  */
 @Composable
 fun CalendarContent(
@@ -100,18 +104,24 @@ fun CalendarContent(
             // Top bar derives its header label live from the current pager page —
             // this avoids a VM round-trip per swipe frame and ensures the label
             // updates instantly as the user drags, not just on settle.
-            val liveMonth: YearMonth? =
-                pagerState?.let { ps ->
-                    val anchorYm =
-                        remember(loadedState.anchor) {
-                            YearMonth(loadedState.anchor.year, loadedState.anchor.month)
-                        }
-                    yearMonthForPage(anchorYm, ps.currentPage)
+            // The pager belongs here rather than inside the grid: the top bar's
+            // label follows the page the user drags through, and that needs the
+            // pager's current page. The window beside it says which month that
+            // page holds — and it is the pager's own, so the page index means the
+            // same month before and after the anchor changes.
+            //
+            // The pager's page is the *month view's* page: the month grid is the
+            // only thing that holds the pager, so in the other views the pager is
+            // not on screen and does not follow the anchor. Its page would then
+            // name a month the calendar left behind — so outside the month view
+            // the label comes from the state, which names the period the calendar
+            // is actually on.
+            val anchorYm =
+                remember(loadedState.anchor) {
+                    supportedMonthOf(loadedState.anchor)
                 }
-            val liveHeaderLabel =
-                liveMonth?.toLocalDate()?.let { anchorDate ->
-                    headerLabel(anchorDate, loadedState.viewMode)
-                }
+            val monthPager = rememberMonthPager(anchorYm, pagerState)
+            val liveHeaderLabel = monthViewHeaderLabel(loadedState, monthPager)
 
             BoxWithConstraints(modifier = contentModifier.fillMaxSize()) {
                 // The panel stands beside the calendar only where there is room
@@ -127,7 +137,7 @@ fun CalendarContent(
                     CalendarMainColumn(
                         loadedState = loadedState,
                         onIntent = onIntent,
-                        pagerState = pagerState,
+                        monthPager = monthPager,
                         headerLabelOverride = liveHeaderLabel,
                         onBack = onBack,
                         modifier =
@@ -174,6 +184,24 @@ fun CalendarContent(
 }
 
 /**
+ * The bar's label for the month view, and `null` for every other view.
+ *
+ * The month view's label follows the page the user drags through: the pager is the
+ * month view's own, and the label must not wait for the page to settle. The other
+ * views have no pager on screen — it is not on screen, and it does not follow the
+ * anchor — so their label is the state's own, which names the period the calendar
+ * is on.
+ */
+private fun monthViewHeaderLabel(
+    loadedState: CalendarUiState.Loaded,
+    monthPager: MonthPager,
+): String? {
+    if (loadedState.viewMode != CalendarViewMode.MONTH) return null
+    val month = monthPager.window.monthForPage(monthPager.state.currentPage) ?: return null
+    return headerLabel(month.toLocalDate(), CalendarViewMode.MONTH)
+}
+
+/**
  * The calendar's column: the bar, the grid, and the bar that appears while
  * the days are being picked.
  *
@@ -185,7 +213,7 @@ fun CalendarContent(
 private fun CalendarMainColumn(
     loadedState: CalendarUiState.Loaded,
     onIntent: (CalendarIntent) -> Unit,
-    pagerState: PagerState?,
+    monthPager: MonthPager,
     headerLabelOverride: String?,
     onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
@@ -207,7 +235,7 @@ private fun CalendarMainColumn(
             CalendarGrid(
                 loadedState = loadedState,
                 onIntent = onIntent,
-                pagerState = pagerState,
+                monthPager = monthPager,
             )
             gridOverlay()
         }
@@ -247,7 +275,7 @@ private fun BoxScope.MiniCalendarOverlay(
                         .fillMaxSize()
                         .testTag(TestTags.CALENDAR_MINI_SCRIM)
                         .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.4f))
-                        .clickable { onIntent(CalendarIntent.DismissMiniCalendar) },
+                        .clickable(role = Role.Button) { onIntent(CalendarIntent.DismissMiniCalendar) },
             )
             Box(
                 modifier =
@@ -283,7 +311,7 @@ private fun BoxScope.MiniCalendarOverlay(
 private fun CalendarGrid(
     loadedState: CalendarUiState.Loaded,
     onIntent: (CalendarIntent) -> Unit,
-    pagerState: PagerState?,
+    monthPager: MonthPager,
 ) {
     when (loadedState.viewMode) {
         CalendarViewMode.MONTH -> {
@@ -299,7 +327,7 @@ private fun CalendarGrid(
                 selectedDates = loadedState.selectedDates,
                 onDayLongPress = { date -> onIntent(CalendarIntent.EnterDateSelectionMode(date)) },
                 modifier = Modifier.fillMaxSize(),
-                pagerState = pagerState ?: rememberPagerState(initialPage = 120) { 240 },
+                pager = monthPager,
             )
         }
 

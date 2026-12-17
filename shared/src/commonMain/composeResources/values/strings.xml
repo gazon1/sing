@@ -132,6 +132,9 @@
          description, not the icon. -->
     <string name="calendar_previous_month">Previous month</string>
     <string name="calendar_next_month">Next month</string>
+    <!-- The label that stands in for the events a narrow calendar cell had to
+         hide. It opens the day, so it says how many it is standing in for. -->
+    <string name="calendar_more_tasks">+%1$d more</string>
     <!-- The planning surface of the task detail: the due date, its time, the
          deadline and the reminder are four independent facts, and each of them
          says its own name and its own value. -->
@@ -424,7 +427,15 @@
     <string name="backup_save_to_file">Save to file</string>
     <string name="backup_delete">Delete</string>
     <string name="backup_restore_dialog_title">Restore backup</string>
-    <string name="backup_restore_dialog_text">Restore will overwrite current data. Are you sure?</string>
+    <string name="backup_restore_mode_replace">Replace my data with the archive</string>
+    <string name="backup_restore_mode_replace_text">The archive wins: every row it carries is written over yours, and the rows it says are gone are removed.</string>
+    <string name="backup_restore_mode_keep">Keep what I have, add only what is missing</string>
+    <string name="backup_restore_mode_keep_text">Your rows stay as they are, attachment files included. Only the rows you are missing are added, and nothing is removed. The unit is the row: a task you already have keeps your version and can still gain the tags and checklist items the archive carries.</string>
+    <string name="backup_restore_report_title">Last restore</string>
+    <string name="backup_restore_report_carried">The archive carried %1$d rows</string>
+    <string name="backup_restore_report_kept">%1$d rows were already yours and were left alone</string>
+    <string name="backup_restore_report_attachments">%1$d attachments restored</string>
+    <string name="backup_restore_report_missing_attachments">%1$d attachments were missing from the archive</string>
     <string name="backup_delete_dialog_title">Delete backup</string>
     <string name="backup_delete_dialog_text">This backup will be permanently deleted. This action cannot be undone.</string>
     <string name="backup_password">Password</string>
