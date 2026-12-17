@@ -48,7 +48,7 @@ datastore = "1.3.0"
 androidx-work = "2.12.0"
 
 # Logging / Kermit
-kermit = "2.2.0"
+kermit = "2.2.1"
 
 # AppTracer (ru.ok.tracer) — crash / ANR / non-fatal reporting, Android only.
 # BOM-aligned: modules below carry no version of their own.
