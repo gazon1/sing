@@ -1,14 +1,12 @@
 package com.singularity.todo.core.llm
 
 import com.aallam.openai.api.exception.OpenAIException
-import com.aallam.openai.api.http.Timeout
 import com.aallam.openai.client.OpenAI
 import com.aallam.openai.client.OpenAIConfig
 import com.aallam.openai.client.OpenAIHost
 import com.aallam.openai.client.RetryStrategy
 import com.singularity.todo.core.error.runCatchingCancellable
 import kotlinx.coroutines.CancellationException
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * The models an endpoint offers.
@@ -71,16 +69,8 @@ class OpenAiModelCatalog internal constructor(private val clientFactory: (OpenAI
                 token = apiKey,
                 host = OpenAIHost(baseUrl = baseUrl.withTrailingSlash()),
                 retry = RetryStrategy(maxRetries = 0),
-                timeout = Timeout(request = REQUEST_TIMEOUT, connect = CONNECT_TIMEOUT),
+                timeout = OpenAiTimeouts.catalog,
             )
-
-        private companion object {
-            /** How long the whole request may take. */
-            val REQUEST_TIMEOUT = 15.seconds
-
-            /** How long the connection to the endpoint may take. */
-            val CONNECT_TIMEOUT = 10.seconds
-        }
     }
 
 /** The base URL a path is appended to must end with a slash. */

@@ -217,6 +217,7 @@ class OpenAiCompletionPort private constructor(
             host = OpenAIHost(baseUrl = cfg.baseUrl.withTrailingSlash()),
             retry = RetryStrategy(maxRetries = 0),
             engine = engine,
+            timeout = OpenAiTimeouts.completion,
         )
 
     /**
@@ -232,6 +233,10 @@ class OpenAiCompletionPort private constructor(
         val client: ChatClient get() = entry.client
 
         suspend fun release() {
+            // The lease must be given back even when the caller is already gone: the
+            // client stays borrowed otherwise, and an evicted client that nobody gives
+            // back is never closed. Only the bookkeeping is made uncancellable — the
+            // request itself stays cancellable.
             val toClose =
                 mutex.withLock {
                     if (released) return@withLock null

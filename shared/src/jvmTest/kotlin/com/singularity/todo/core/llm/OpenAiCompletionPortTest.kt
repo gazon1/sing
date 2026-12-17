@@ -3,6 +3,7 @@ package com.singularity.todo.core.llm
 import com.aallam.openai.api.chat.ChatCompletion
 import com.aallam.openai.api.chat.ChatCompletionChunk
 import com.aallam.openai.api.chat.ChatCompletionRequest
+import com.aallam.openai.api.exception.OpenAITimeoutException
 import com.aallam.openai.client.OpenAIConfig
 import com.singularity.todo.core.llm.contract.ChatMessage
 import com.singularity.todo.core.llm.contract.ModelId
@@ -12,6 +13,8 @@ import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.HttpTimeoutCapability
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
 import io.ktor.http.ContentType
@@ -37,10 +40,13 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Tag
+import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import com.aallam.openai.api.model.ModelId as OpenAiModelId
 
@@ -652,5 +658,95 @@ class OpenAiCompletionPortTest {
 
             assertEquals(0, engine.closes, "the engine the test owns was closed together with a client")
             port.complete(messages, model, emptyList())
+        }
+
+    // ─── The limits of the transport's own clients ─────────────────────────────
+    //
+    // The transport owns its clients, so the limits of the network are its own
+    // decision: the SDK's default of thirty seconds of silence is not a policy
+    // anybody here wrote down.
+
+    /** The limits the request carried to the endpoint. */
+    private fun HttpRequestData.limits(): HttpTimeoutConfig? = getCapabilityOrNull(HttpTimeoutCapability)
+
+    @Test
+    fun theCompletionRequestCarriesTheLimitsOfTheTransport() =
+        runTest {
+            val recorded = RecordedRequests()
+            val port = port(recorded) { jsonResponse(emptyAnswer) }
+
+            port.complete(messages, model, emptyList())
+
+            val limits = recorded.last.limits()
+            assertNotNull(limits, "the request reached the endpoint without the limits of the transport")
+            assertEquals(10_000L, limits.connectTimeoutMillis, "the connect limit of the transport was lost")
+            assertEquals(60_000L, limits.socketTimeoutMillis, "the limit on the silence of the endpoint was lost")
+            assertNull(
+                limits.requestTimeoutMillis,
+                "the transport put a deadline on the whole answer: a streamed answer may run for minutes",
+            )
+        }
+
+    @Test
+    fun theStreamedAnswerCarriesTheLimitsOfTheTransport() =
+        runTest {
+            val recorded = RecordedRequests()
+            val port =
+                port(recorded) {
+                    sseResponse(
+                        """data: {"id":"c1","created":1,"model":"gpt-4o-mini","choices":[{"index":0,"delta":{"content":"hi"}}]}""",
+                        "data: [DONE]",
+                    )
+                }
+
+            port.stream(messages, model, emptyList()).toList()
+
+            val limits = recorded.last.limits()
+            assertNotNull(limits, "the stream reached the endpoint without the limits of the transport")
+            assertEquals(10_000L, limits.connectTimeoutMillis, "the connect limit of the transport was lost")
+            assertEquals(60_000L, limits.socketTimeoutMillis, "the limit on the silence of the endpoint was lost")
+            assertNull(
+                limits.requestTimeoutMillis,
+                "the transport put a deadline on the whole stream: a streamed answer may run for minutes",
+            )
+        }
+
+    @Test
+    fun aTimeoutIsAFailureTheAppCanActOn() =
+        runTest {
+            val port = port { throw SocketTimeoutException("the endpoint went quiet") }
+
+            val failure = assertFailsWith<LlmFailure> { port.complete(messages, model, emptyList()) }
+
+            assertEquals(LlmFailure.Kind.NETWORK, failure.kind)
+        }
+
+    @Test
+    fun aTimeoutDoesNotKeepTheClientBorrowed() =
+        runTest {
+            val clients =
+                WatchedClients(answerFor = { key ->
+                    if (key == "key-1") {
+                        { throw OpenAITimeoutException(SocketTimeoutException("the endpoint went quiet")) }
+                    } else {
+                        { emptyCompletion() }
+                    }
+                })
+            val profiles = Profiles(configFor("key-1"))
+            val port = OpenAiCompletionPort(config = { profiles.current }, clientFactory = clients)
+
+            val failure = assertFailsWith<LlmFailure> { port.complete(messages, model, emptyList()) }
+            assertEquals(LlmFailure.Kind.NETWORK, failure.kind)
+
+            repeat(4) { index ->
+                profiles.switchTo("key-${index + 2}")
+                port.complete(messages, model, emptyList())
+            }
+
+            assertEquals(
+                1,
+                clients.made.first().closes,
+                "the client of a timed-out request kept its lease and was never closed",
+            )
         }
 }
