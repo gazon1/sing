@@ -278,6 +278,35 @@ abstract class IsolatedProcessTask : DefaultTask() {
         readerThread.isDaemon = true
         readerThread.start()
 
+        val knownDescendants =
+            java.util.concurrent.ConcurrentHashMap
+                .newKeySet<ProcessHandle>()
+
+        fun captureDescendants() {
+            if (process.isAlive) {
+                try {
+                    knownDescendants.addAll(process.toHandle().descendants().toList())
+                } catch (_: Exception) {
+                }
+            }
+        }
+        captureDescendants()
+        val watcherThread =
+            Thread {
+                while (process.isAlive) {
+                    captureDescendants()
+                    try {
+                        Thread.sleep(50)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+                captureDescendants()
+            }
+        watcherThread.name = "isolated-process-descendant-watcher"
+        watcherThread.isDaemon = true
+        watcherThread.start()
+
         // The process and every process it starts belong to this task.
         try {
             // Wait in a way that can be cancelled: Thread.interrupt is not
@@ -292,10 +321,18 @@ abstract class IsolatedProcessTask : DefaultTask() {
                 }
                 process.waitFor(100, java.util.concurrent.TimeUnit.MILLISECONDS)
             }
+            watcherThread.interrupt()
+            runCatching { watcherThread.join(1000) }
+            captureDescendants()
             // The main process exiting is NOT enough: a child that inherited its
             // stdout/stderr keeps the pipe open and the reader blocked. End the
             // whole tree first, then wait for the reader with a bound.
-            terminateProcessTree(process)
+            terminateProcessTree(process, knownDescendants)
+            if (!readerThread.isAlive) {
+            } else {
+                readerThread.interrupt()
+                runCatching { process.inputStream.close() }
+            }
             val readerFinished =
                 runCatching {
                     readerThread.join(5000)
@@ -303,6 +340,7 @@ abstract class IsolatedProcessTask : DefaultTask() {
                 }.getOrDefault(false) && !readerThread.isAlive
             if (!readerFinished) {
                 readerThread.interrupt()
+                runCatching { process.inputStream.close() }
                 runCatching { readerThread.join(1000) }
                 throw GradleException(
                     what + " failed: the output reader did not finish after the process tree ended",
@@ -315,24 +353,34 @@ abstract class IsolatedProcessTask : DefaultTask() {
             }
             return text
         } catch (e: InterruptedException) {
-            terminateProcessTree(process)
+            watcherThread.interrupt()
+            runCatching { watcherThread.join(1000) }
+            captureDescendants()
+            terminateProcessTree(process, knownDescendants)
             readerThread.interrupt()
+            runCatching { process.inputStream.close() }
             runCatching { readerThread.join(1000) }
             Thread.currentThread().interrupt()
             throw e
         } catch (e: java.io.IOException) {
-            terminateProcessTree(process)
+            watcherThread.interrupt()
+            runCatching { watcherThread.join(1000) }
+            captureDescendants()
+            terminateProcessTree(process, knownDescendants)
             readerThread.interrupt()
+            runCatching { process.inputStream.close() }
             runCatching { readerThread.join(1000) }
             if (Thread.currentThread().isInterrupted) {
                 Thread.currentThread().interrupt()
             }
             throw e
         } finally {
-            if (process.isAlive) {
-                terminateProcessTree(process)
-            }
+            watcherThread.interrupt()
+            runCatching { watcherThread.join(1000) }
+            captureDescendants()
+            terminateProcessTree(process, knownDescendants)
             readerThread.interrupt()
+            runCatching { process.inputStream.close() }
             runCatching { readerThread.join(1000) }
         }
     }
@@ -346,13 +394,16 @@ abstract class IsolatedProcessTask : DefaultTask() {
      * descendants are asked to leave before their parent, deepest first, so a
      * parent cannot respawn a child in the gap between the signal and its death.
      */
-    private fun terminateProcessTree(process: Process) {
+    private fun terminateProcessTree(
+        process: Process,
+        extraDescendants: Collection<ProcessHandle> = emptyList(),
+    ) {
         val handle = process.toHandle()
         val descendants =
             try {
-                handle.descendants().toList()
+                (handle.descendants().toList() + extraDescendants).distinct()
             } catch (e: Exception) {
-                emptyList()
+                extraDescendants.distinct()
             }
         // Deepest first: sort by distance to the root.
         val ordered =
