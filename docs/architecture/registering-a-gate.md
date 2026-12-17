@@ -114,6 +114,7 @@ gh api repos/gazon1/sing/branches/main/protection \
 | DI fixture sync | a Koin definition and the fixture table disagree | CI → `Static gates` → "DI fixture matches the definitions" | `CI gate` |
 | ktlint | the formatting of the Kotlin sources | CI → `detekt` → "ktlint (formatting)" | `CI gate` |
 | detekt | the semantics of the modules the change reaches | CI → `detekt` → "Gradle (detekt)" | `CI gate` |
+| the toolchain itself | the project compiles, and the analyser runs, with the pinned versions | CI → `Toolchain build` → "Compile every module" / "detekt" | `CI gate` — required when the pull request changes the build, skipped otherwise |
 | the gate suite's own tests | the tooling's tests | CI → `Static gates` → "the tooling's own tests" | `CI gate` |
 | the release policy | the configured release policy, and the workflows that apply it, are not the ones semantic-release applies | CI → `Static gates` → "the release policy is the one semantic-release applies" | `CI gate` |
 | the pull request title | the squash-merge subject is not a Conventional Commit | PR title → `Conventional Commit title` | `Conventional Commit title` |

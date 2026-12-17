@@ -40,7 +40,7 @@ trunk-путей, `concurrency` пропускается на `dev` PR, а `publ
 
 | событие | population | что запускается |
 |---|---|---|
-| PR в `dev` | `fast` | `quick`; path-filtered `static` для `scripts`/`gates` и отдельно для `release_policy` (корпус release-тулчейна: `package.json`, `package-lock.json`, `.releaserc.json`, `mise.toml` — он не входит в `scripts`/`gates`, а проверка release policy живёт внутри `static`); path-filtered компиляция Android (free leg) только для изменений Android/shared; `changes`/`ci-gate`; `tests`, `detekt`, `concurrency`, coverage и Allure пропущены |
+| PR в `dev` | `fast` | `quick`; path-filtered `static` для `scripts`/`gates` и отдельно для `release_policy` (корпус release-тулчейна: `package.json`, `package-lock.json`, `.releaserc.json`, `mise.toml` — он не входит в `scripts`/`gates`, а проверка release policy живёт внутри `static`); path-filtered компиляция Android (free leg) только для изменений Android/shared; `changes`/`ci-gate`; `tests`, `detekt`, `concurrency`, coverage и Allure пропущены. Исключение — PR, меняющий СБОРКУ (`gradle/**`, wrapper, build-скрипты): он дополнительно запускает `toolchain` (компиляция всех модулей + detekt) и fast `tests` |
 | PR `dev -> main` (и любой PR в `main`) | `full` | `static`, `tests` с slow-тестами и coverage floors, `detekt`, полный `android`, `concurrency`, `changes`, `ci-gate`; `quick` и `publish-allure` пропущены |
 | push в `dev` | `fast` | `static`, fast `tests` без coverage/slow, `android`, `concurrency`, `changes`, `ci-gate`; `detekt`, `quick` и `publish-allure` пропущены |
 | push в `main` | `fast` | минимальный exact-SHA post-merge gate: `static`, fast `tests` без coverage/slow, `android`, `concurrency`, `changes`; `CI gate` требует success всех пяти, `detekt`/`quick`/`publish-allure` пропущены |
@@ -71,6 +71,23 @@ PR `dev -> main` уже прогнал полный набор на своём s
 быть поймана на `dev -> main`, на weekly/nightly прогоне или на push. Это цена
 быстрого `dev`; полный вердикт живёт на пути в `main` и в scheduled/manual
 контуре, а не на каждом развивающем PR.
+
+**Джоб `toolchain`: bump версии — это сборка.** PR, меняющий только сборку
+(`gradle/**`, wrapper, build-скрипты), не выбирается ни одним обычным
+path-фильтром: селектор затронутых тестов не находит для записи каталога
+тест-класс (ответ — пустая выборка), а Android-джоб не выбран. То есть bump
+версии — единственное изменение, которое доезжало до `dev` вообще без
+компиляции, а auto-merge (`dependabot-auto-merge.yml`) сливает dependabot PR
+по зелёному `CI gate`. Джоб `toolchain` закрывает эту дыру: он компилирует
+все модули (список задач читается из графа модулей сборки,
+`scripts/changed-modules.py --compile-tasks`), гоняет detekt (анализатор сам
+собран под конкретную версию Kotlin и отказывается работать против другой —
+это и есть проверка совместимости) и спрашивает гейт каталога, живут ли
+версии в одном месте. Джоб read-only: `detekt`-джоб правит код и пушит ветку,
+а dependabot PR выполняется с read-only токеном — пуш упал бы и унёс с собой
+вердикт. `ci-gate` требует успеха `toolchain` там, где сборка менялась, и
+разрешает skip там, где не менялась (ADR
+`docs/decisions/2026-12-17-a-version-bump-is-compiled-before-it-merges.md`).
 
 **Релизная бухгалтерия — не инвариант приложения.** `scripts/check-release-tags.py`
 проверяет не исходники, а запись о релизах: снимок

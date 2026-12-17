@@ -511,7 +511,14 @@ class CiGatePolicyTest(unittest.TestCase):
         gate = workflow["jobs"][GATE_JOB]
         self.script = _step_named(gate, POLICY_STEP)["run"]
 
-    def _policy(self, event: str, *, base: str = "", ref: str = "") -> subprocess.CompletedProcess:
+    def _policy(
+        self,
+        event: str,
+        *,
+        base: str = "",
+        ref: str = "",
+        build: str = "false",
+    ) -> subprocess.CompletedProcess:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         output = pathlib.Path(tmp.name) / "output"
@@ -521,6 +528,7 @@ class CiGatePolicyTest(unittest.TestCase):
         environment["EVENT"] = event
         environment["BASE"] = base
         environment["REF"] = ref
+        environment["BUILD"] = build
         environment.pop("GITHUB_SHA", None)
         completed = subprocess.run(
             ["bash", "-e", "-c", self.script],
@@ -532,8 +540,8 @@ class CiGatePolicyTest(unittest.TestCase):
         self.output = output.read_text(encoding="utf-8")
         return completed
 
-    def _skips(self, event: str, *, base: str = "", ref: str = "") -> list[str]:
-        completed = self._policy(event, base=base, ref=ref)
+    def _skips(self, event: str, *, base: str = "", ref: str = "", build: str = "false") -> list[str]:
+        completed = self._policy(event, base=base, ref=ref, build=build)
         self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
         match = re.search(r"^allowed_skips=(.*)$", self.output, re.MULTILINE)
         self.assertIsNotNone(match, self.output)
@@ -558,15 +566,25 @@ class CiGatePolicyTest(unittest.TestCase):
         for job in ("static", "tests", "concurrency", "android", "detekt"):
             self.assertIn(job, skips)
 
+    def test_a_pull_request_that_changes_the_build_may_not_leave_the_toolchain_out(
+        self,
+    ) -> None:
+        # The lane that compiles the build runs only where the build changed,
+        # and where it runs the gate waits for it.
+        skips = self._skips("pull_request", base="dev", build="true")
+        self.assertNotIn("toolchain", skips)
+
     def test_the_release_pull_request_may_only_leave_the_fast_lane_out(self) -> None:
         skips = self._skips("pull_request", base="main")
-        self.assertEqual(skips, ["quick"])
+        # The toolchain lane runs only on a pull request to `dev`, so it is a
+        # skip this event allows.
+        self.assertEqual(skips, ["quick", "toolchain"])
         for job in ("static", "tests", "concurrency", "android", "detekt", "changes"):
             self.assertNotIn(job, skips)
 
     def test_the_nightly_run_may_only_leave_the_fast_lane_out(self) -> None:
-        self.assertEqual(self._skips("schedule"), ["quick"])
-        self.assertEqual(self._skips("workflow_dispatch"), ["quick"])
+        self.assertEqual(self._skips("schedule"), ["quick", "toolchain"])
+        self.assertEqual(self._skips("workflow_dispatch"), ["quick", "toolchain"])
 
     def test_the_decision_job_is_never_allowed_to_be_skipped(self) -> None:
         # changes decides which lanes are applicable. A gate that could not

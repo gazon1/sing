@@ -52,6 +52,13 @@ jobs:
       scripts: ${{ steps.filter.outputs.scripts }}
       android: ${{ steps.filter.outputs.android }}
       shared: ${{ steps.filter.outputs.shared }}
+      # Whether the BUILD changed: the version catalogue, the wrapper, the
+      # build scripts. A pull request that touches nothing else compiles
+      # NOTHING on the ordinary lanes — the affected-test selector finds no
+      # test class to run and the Android lane is not selected — so a
+      # version bump would reach `dev` without a single compilation behind
+      # it. The toolchain lane is selected by this filter.
+      build: ${{ steps.filter.outputs.build }}
       # The population every job in this run selects, decided ONCE and
       # published. A job that spelled its own selector would be a second answer
       # to the same question, and two answers drift — the map once selected the
@@ -120,6 +127,18 @@ jobs:
               - 'shared/src/jvmMain/**'
               - 'core-domain/**'
               - 'core-database/**'
+            # The build itself: the version catalogue, the wrapper, the build
+            # scripts and the build logic. A change in any of them is a change
+            # to WHAT compiles, and the ordinary lanes cannot see it: they
+            # select by source path, and a catalogue entry is not a source
+            # file. This filter is what puts the toolchain lane to work.
+            build:
+              - 'gradle/**'
+              - 'gradle.properties'
+              - 'build.gradle.kts'
+              - 'settings.gradle.kts'
+              - '**/build.gradle.kts'
+              - 'build-logic/**'
             release:
               - 'config/docs/releases-snapshot.json'
             release_policy:
@@ -416,16 +435,12 @@ jobs:
       # that found it and the steps after it do not run. The order below is the
       # order the checks were registered in, not an order of cost: they run one
       # after another, and the job's budget is their sum.
-      - name: version catalog has no literals
-        run: python3 scripts/build-version-catalog-gate.py --quiet .
       - name: the edge functions' own tests
         run: deno test infra/supabase/functions/google-oauth-exchange/
       - name: build-output readers precede the invocations that rewrite them
         run: python3 scripts/check-build-output-readers.py
       - name: the memory budget is one record
         run: python3 scripts/check-memory-budget.py
-      - name: the build toolchain matrix is declared
-        run: python3 scripts/check-build-toolchain-matrix.py
       - name: gradle invocations keep one test population
         run: python3 scripts/check-gradle-test-population.py
       - name: test-task external inputs declared
@@ -988,9 +1003,18 @@ jobs:
     # without coverage or slow tests; on push main the fast population is the
     # minimal exact-SHA post-merge gate. The dev -> main PR runs full with slow
     # tests and coverage.
+    #
+    # The ONE exception is a dev PR that changes the BUILD itself. The
+    # affected-test selector answers "which test can this change break", and
+    # a catalogue entry is not a source file: it names no test class, so the
+    # answer is an empty selection and the suite does not run. A version bump
+    # is therefore the change that reaches `dev` with the suite unrun — which
+    # is the one change a bump can break at runtime and not at compile time.
+    # The population is the fast one (the PR base is `dev`), without coverage.
     if: >
       (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'))
       || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main')
+      || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && needs.changes.outputs.build == 'true')
       || github.event_name == 'schedule'
       || github.event_name == 'workflow_dispatch'
     permissions:
@@ -2025,12 +2049,96 @@ jobs:
       # free graph, with the placeholder Supabase credentials and the auth
       # bypass, on the runs where the E2E workflow runs.
 
+  # The lane that answers the question a version bump asks: does the project
+  # still BUILD with these versions?
+  #
+  # A Dependabot pull request is the one pull request in this repository whose
+  # diff is not code. It touches `gradle/libs.versions.toml` or the wrapper, it
+  # compiles nothing on the ordinary lanes, and the failure it can cause is
+  # invisible until a build runs: "the plugin was compiled with Kotlin X but
+  # is running with Y", a compiler error inside a dependency, an ABI that
+  # moved under a library nobody touched. The auto-merge workflow merges a
+  # Dependabot pull request on a green `CI gate` — so a gate that compiles
+  # nothing merges an unverified bump.
+  #
+  # The verdict here is the BUILD's, not a table's. A hand-written
+  # compatibility matrix says what somebody believed about the versions on the
+  # day it was written; this lane says what the versions do. The analyser is
+  # itself compiled against a Kotlin version and refuses to run against
+  # another one, and that refusal is the check: a Kotlin bump the analyser
+  # cannot take fails here, with the analyser's own message, instead of in a
+  # table that has to be updated by hand to stay true.
+  #
+  # The lane is READ-ONLY on purpose. The `detekt` job cannot serve here: it
+  # corrects and pushes a branch, and a Dependabot pull request runs with a
+  # read-only token, so the push would fail and take the verdict with it.
+  toolchain:
+    name: Toolchain build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    needs: [changes]
+    # Only the integration branch, and only when the build changed. Every
+    # other path already compiles: the trunk, the release PR and the schedule
+    # run the whole suite, and a dev PR that touches code runs the affected
+    # tests and the Android compilation.
+    if: >
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.base.ref == 'dev' &&
+      needs.changes.outputs.build == 'true'
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-jvm-gradle
+        with:
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+
+      # The Android target compiles in this lane, so the platform the build
+      # declares has to be present before the first Gradle invocation.
+      - uses: ./.github/actions/setup-android-sdk
+
+      # The compile. The LIST is read from the module graph the build
+      # declares, so a module that joins the build is compiled here without
+      # anybody writing its task down.
+      - name: Compile every module
+        run: |
+          set -o pipefail
+          mapfile -t COMPILE_TASKS < <(python3 scripts/changed-modules.py --compile-tasks)
+          if [[ "${#COMPILE_TASKS[@]}" == "0" ]]; then
+            echo "the module graph names no compile task — this lane would compile nothing" >&2
+            exit 1
+          fi
+          ./gradlew --continue --no-parallel "${COMPILE_TASKS[@]}" -Pcoverage.enabled=false 2>&1 | tee build.log
+
+      # The analyser is the one tool in this repository that is compiled
+      # against a Kotlin version, and it says so when it refuses another one.
+      - name: detekt
+        run: |
+          set -o pipefail
+          mapfile -t DETEKT_TASKS < <(python3 scripts/changed-modules.py --detekt-tasks)
+          if [[ "${#DETEKT_TASKS[@]}" == "0" ]]; then
+            echo "the module graph names no detekt task — this lane would judge nothing" >&2
+            exit 1
+          fi
+          ./gradlew --continue --no-parallel "${DETEKT_TASKS[@]}" -Pcoverage.enabled=false 2>&1 | tee detekt.log
+
+      - name: Upload build log
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-log-toolchain-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build.log
+            detekt.log
+
   # The only job branch protection should require. `if: always()` is load-bearing:
   # without it this job is skipped when a leaf fails, and a skipped job reads as
   # neutral. The assertion is load-bearing too: a failed leaf leaves its siblings
   # `skipped`, so checking only for "no failures" would pass on a skipped job.
   #
-  # Needs [static, tests, concurrency, android, changes, quick, detekt, publish-allure].
+  # Needs [static, tests, concurrency, android, changes, quick, detekt, toolchain].
   # `changes` runs on every event and must succeed. A dev PR is the fast path:
   # `quick` is required; `static`, `android`, `tests`, `concurrency` and detekt
   # may be skipped only where their event/path conditions allow it, and a
@@ -2039,7 +2147,7 @@ jobs:
   # and detekt. Push dev and push main require static, fast tests, concurrency
   # and Android, and allow detekt/quick skipped; push main remains the minimal
   # exact-SHA post-merge gate. Schedule and manual dispatch require the full
-  # set, and Allure stays advisory.
+  # set.
   #
   # `quick` and `detekt` are in the list because they now carry verdicts: the
   # affected-test job is the pull request's fast signal, and detekt is judged
@@ -2048,20 +2156,32 @@ jobs:
   # it is two conditional steps of `tests`, which is already in the list, and a
   # skipped step is not a job the gate waits for.
   #
-  # `publish-allure` is waited for but not judged. It publishes a report, and
-  # a report that could not be published says nothing about the commit: a
-  # mirror of Maven Central that rate-limits, or a Pages deployment that
-  # does not answer, would fail the one check that blocks merges and
-  # releases. The job itself is marked `continue-on-error`, so the run does
-  # not fail either. Both halves are needed: a tolerated failure in a job
-  # the gate requires is a gate that fails.
+  # `toolchain` is in the list because a change of the build has to be COMPILED
+  # before it merges, and the lane that compiles it runs only where the build
+  # changed: the policy below allows its skip only where the build did not
+  # change (ADR
+  # `docs/decisions/2026-12-17-a-version-bump-is-compiled-before-it-merges.md`).
+  #
+  # `publish-allure` is NOT in the list. It publishes a report, and a report
+  # that could not be published says nothing about the commit: a mirror of
+  # Maven Central that rate-limits, or a Pages deployment that does not answer,
+  # would fail the one check that blocks merges and releases. The job itself is
+  # marked `continue-on-error`, so the run does not fail either — and the gate
+  # does not wait for it at all, so a report that could not be published cannot
+  # fail the check that blocks the merge (ADR
+  # `docs/decisions/2026-12-17-the-ci-gate-is-the-only-verdict.md`).
   ci-gate:
     name: CI gate
     if: ${{ always() }}
     # The publication of the Allure report is advisory: it is not part of the
     # verdict, so it is not a job the gate waits for. It still runs, and its
     # failure is still visible in the run.
-    needs: [static, tests, concurrency, android, changes, quick, detekt]
+    #
+    # The toolchain lane IS part of the verdict: a pull request that changes
+    # the build has to be compiled before it merges, and the lane that
+    # compiles it runs only where the build changed. The policy below is
+    # what says so.
+    needs: [static, tests, concurrency, android, changes, quick, detekt, toolchain]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -2079,6 +2199,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.ref }}
           REF: ${{ github.ref }}
+          BUILD: ${{ needs.changes.outputs.build }}
         run: |
           set -euo pipefail
           case "${EVENT:-}" in
@@ -2087,11 +2208,22 @@ jobs:
                 dev)
                   # The integration pull request proves the fast lane; the
                   # slow lanes are the ones this pull request may leave out.
-                  echo "allowed_skips=static,tests,concurrency,android,detekt" >> "$GITHUB_OUTPUT"
+                  skips="static,tests,concurrency,android,detekt"
+                  # The toolchain lane runs when the BUILD changed — and only
+                  # then. A pull request that changes the build has to be
+                  # COMPILED before it can be merged: a version bump is the
+                  # one change the affected-test selector cannot see, so
+                  # without this lane the gate would be green on a bump that
+                  # does not build. Where the build did not change, the lane
+                  # is skipped, and a skip the event allows is not a failure.
+                  if [ "${BUILD:-false}" != "true" ]; then
+                    skips="${skips},toolchain"
+                  fi
+                  echo "allowed_skips=${skips}" >> "$GITHUB_OUTPUT"
                   ;;
                 main)
                   # The release pull request proves everything but the fast lane.
-                  echo "allowed_skips=quick" >> "$GITHUB_OUTPUT"
+                  echo "allowed_skips=quick,toolchain" >> "$GITHUB_OUTPUT"
                   ;;
                 *)
                   echo "::error::unexpected pull_request base '${BASE:-<missing>}'"
@@ -2103,13 +2235,13 @@ jobs:
               case "${REF:-}" in
                 refs/heads/dev)
                   # The integration push: the four lanes below may not be skipped.
-                  echo "allowed_skips=quick,detekt" >> "$GITHUB_OUTPUT"
+                  echo "allowed_skips=quick,detekt,toolchain" >> "$GITHUB_OUTPUT"
                   ;;
                 refs/heads/main)
                   # The release-critical post-merge gate for the exact final
                   # SHA: none of static, tests, concurrency or android may be
                   # skipped.
-                  echo "allowed_skips=quick,detekt" >> "$GITHUB_OUTPUT"
+                  echo "allowed_skips=quick,detekt,toolchain" >> "$GITHUB_OUTPUT"
                   ;;
                 *)
                   echo "::error::unexpected push ref '${REF:-<missing>}'"
@@ -2118,7 +2250,7 @@ jobs:
               esac
               ;;
             schedule|workflow_dispatch)
-              echo "allowed_skips=quick" >> "$GITHUB_OUTPUT"
+              echo "allowed_skips=quick,toolchain" >> "$GITHUB_OUTPUT"
               ;;
             *)
               echo "::error::unsupported event '${EVENT:-<missing>}'"

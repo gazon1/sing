@@ -79,7 +79,7 @@ def _gate_run() -> str:
 
 
 #: The environment the policy step reads the event from.
-POLICY_ENV = ("EVENT", "BASE", "REF")
+POLICY_ENV = ("EVENT", "BASE", "REF", "BUILD")
 
 #: The action that aggregates the leaves, pinned to the commit of its release.
 AGGREGATOR = "re-actors/alls-green"
@@ -112,6 +112,7 @@ def _run_policy(
     event: str = "pull_request",
     base: str = "dev",
     ref: str = "refs/pull/1/merge",
+    build: str = "false",
 ) -> tuple[subprocess.CompletedProcess, str]:
     """Run the policy step and read the skips it allows.
 
@@ -127,6 +128,7 @@ def _run_policy(
     environment["EVENT"] = event
     environment["BASE"] = base
     environment["REF"] = ref
+    environment["BUILD"] = build
     with tempfile.TemporaryDirectory() as directory:
         output = pathlib.Path(directory) / "output"
         output.write_text("", encoding="utf-8")
@@ -437,28 +439,45 @@ class GatePolicyTest(unittest.TestCase):
         result, skips = _run_policy(event="pull_request", base="dev")
         self._assert_passes(result)
         self.assertEqual(
-            {"static", "tests", "concurrency", "android", "detekt"},
+            {"static", "tests", "concurrency", "android", "detekt", "toolchain"},
             set(skips.split(",")) - {""},
         )
 
     def test_a_pull_request_to_main_may_leave_out_the_fast_lane_only(self):
         result, skips = _run_policy(event="pull_request", base="main")
         self._assert_passes(result)
-        self.assertEqual({"quick"}, set(skips.split(",")) - {""})
+        self.assertEqual({"quick", "toolchain"}, set(skips.split(",")) - {""})
 
     def test_a_push_may_leave_out_the_fast_lane_and_the_detekt_lane(self):
         for ref in ("refs/heads/dev", "refs/heads/main"):
             with self.subTest(ref=ref):
                 result, skips = _run_policy(event="push", base="", ref=ref)
                 self._assert_passes(result)
-                self.assertEqual({"quick", "detekt"}, set(skips.split(",")) - {""})
+                self.assertEqual(
+                    {"quick", "detekt", "toolchain"},
+                    set(skips.split(",")) - {""},
+                )
 
     def test_a_schedule_or_a_manual_run_may_leave_out_the_fast_lane_only(self):
         for event in ("schedule", "workflow_dispatch"):
             with self.subTest(event=event):
                 result, skips = _run_policy(event=event, base="", ref="refs/heads/main")
                 self._assert_passes(result)
-                self.assertEqual({"quick"}, set(skips.split(",")) - {""})
+                self.assertEqual({"quick", "toolchain"}, set(skips.split(",")) - {""})
+
+    def test_a_pull_request_that_changes_the_build_may_not_leave_the_toolchain_out(self):
+        # A version bump is the one change the affected-test selector cannot
+        # see: no source file changed, so the ordinary lanes compile nothing.
+        # The lane that compiles the build is therefore not a skip the event
+        # allows where the build changed — a gate that allowed it would be
+        # green on a bump that does not build.
+        result, skips = _run_policy(event="pull_request", base="dev", build="true")
+        self._assert_passes(result)
+        skipped = set(skips.split(",")) - {""}
+        self.assertNotIn("toolchain", skipped)
+        for job in ("static", "tests", "concurrency", "android", "detekt"):
+            with self.subTest(job=job):
+                self.assertIn(job, skipped)
 
     def test_the_release_critical_lanes_of_a_push_to_main_are_never_skipped(self):
         # The post-merge gate of a push to main is the release-critical one:
@@ -524,7 +543,16 @@ class GateAggregationTest(unittest.TestCase):
 
     def test_the_gate_waits_for_every_decision_job(self):
         needs = list(_gate_job().get("needs") or [])
-        for job in ("static", "tests", "concurrency", "android", "changes", "quick", "detekt"):
+        for job in (
+            "static",
+            "tests",
+            "concurrency",
+            "android",
+            "changes",
+            "quick",
+            "detekt",
+            "toolchain",
+        ):
             with self.subTest(job=job):
                 self.assertIn(job, needs)
 
@@ -562,6 +590,8 @@ class GateAggregationTest(unittest.TestCase):
         self.assertIn("github.event_name", str(env.get("EVENT") or ""))
         self.assertIn("github.event.pull_request.base.ref", str(env.get("BASE") or ""))
         self.assertIn("github.ref", str(env.get("REF") or ""))
+        # The build filter decides whether the toolchain lane may be left out.
+        self.assertIn("needs.changes.outputs.build", str(env.get("BUILD") or ""))
 
 
 class AdvisoryPublicationTest(unittest.TestCase):

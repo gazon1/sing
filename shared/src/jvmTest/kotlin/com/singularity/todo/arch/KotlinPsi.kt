@@ -1,5 +1,6 @@
 package com.singularity.todo.arch
 
+import org.jetbrains.kotlin.CoreEnvironmentDeprecation
 import org.jetbrains.kotlin.K1Deprecation
 import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles
 import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
@@ -30,7 +31,12 @@ import org.jetbrains.kotlin.psi.KtPsiFactory
  * called reflectively: it is not visible to Kotlin source outside the compiler
  * module.
  */
-@OptIn(K1Deprecation::class, CompilerConfiguration.Internals::class, ExperimentalCompilerApi::class)
+@OptIn(
+    K1Deprecation::class,
+    CoreEnvironmentDeprecation::class,
+    CompilerConfiguration.Internals::class,
+    ExperimentalCompilerApi::class,
+)
 internal object KotlinPsi {
     private val project by lazy {
         val configuration =
