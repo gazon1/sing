@@ -10,9 +10,9 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.File
 import java.io.IOException
 import java.util.Properties
-import javax.inject.Inject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import javax.inject.Inject
 import java.time.Duration as JavaDuration
 
 plugins {
