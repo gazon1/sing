@@ -60,11 +60,6 @@ hooks {
         check = "ruff check scripts"
       }
 
-      ["gate: version catalog has no literals"] {
-        exclusive = true
-        check = "python3 scripts/build-version-catalog-gate.py --quiet ."
-      }
-
       ["gate: the edge functions' own tests"] {
         exclusive = true
         check = "deno test infra/supabase/functions/google-oauth-exchange/"
@@ -78,11 +73,6 @@ hooks {
       ["gate: the memory budget is one record"] {
         exclusive = true
         check = "python3 scripts/check-memory-budget.py"
-      }
-
-      ["gate: the build toolchain matrix is declared"] {
-        exclusive = true
-        check = "python3 scripts/check-build-toolchain-matrix.py"
       }
 
       ["gate: gradle invocations keep one test population"] {

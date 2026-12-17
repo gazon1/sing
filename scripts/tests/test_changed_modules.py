@@ -727,6 +727,47 @@ class TheGraphIsCompleteTest(unittest.TestCase):
         self.assertEqual([], orphans, f'these modules are compiled but own no path: {orphans}')
 
 
+class TheCompileTaskListTest(unittest.TestCase):
+    """The list CI compiles is read from the graph — and it has to BE a list.
+
+    The `Toolchain build` lane compiles every module with the tasks this flag
+    prints. A list that came out empty would compile nothing, and the lane
+    would be green — the vacuous pass that every gate in this repository
+    exists to prevent.
+    """
+
+    def _tasks(self) -> list[str]:
+        result = subprocess.run(
+            [sys.executable, str(SCRIPTS / 'changed-modules.py'), '--compile-tasks'],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return [line for line in result.stdout.splitlines() if line.strip()]
+
+    def test_the_list_is_not_empty(self):
+        self.assertNotEqual([], self._tasks())
+
+    def test_every_task_belongs_to_a_module_of_the_graph(self):
+        for task in self._tasks():
+            module = task.rsplit(':', 1)[0].lstrip(':')
+            self.assertIn(
+                module,
+                changed.MODULES,
+                f'{task} names a module the graph does not know',
+            )
+
+    def test_the_list_covers_every_module_the_graph_declares(self):
+        """A module the graph declares and the list does not compile is a module CI skips."""
+        compiled = {task.rsplit(':', 1)[0].lstrip(':') for task in self._tasks()}
+        missing = sorted(
+            name
+            for name, tasks in changed.COMPILE_TASKS.items()
+            if tasks and name not in compiled
+        )
+        self.assertEqual([], missing, f'these modules are compiled by nobody: {missing}')
+
+
 class TheLintStepSeesTheSamePathsTest(unittest.TestCase):
     """The lint step reads the paths of the change too, and it reads them raw.
 

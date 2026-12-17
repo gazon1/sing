@@ -359,9 +359,10 @@ and the compose stability configuration never listed it.
 | `kotlin-junit5` + `junit-jupiter` | **test only** | Repository test stack, matching `:core-domain`. |
 
 The catalog has **no** `androidx-lifecycle-viewmodel` alias today — only the `-compose` and
-`-navigation3` variants — so #3270 adds it as one line in `gradle/libs.versions.toml`, consistent
-with `scripts/build-version-catalog-gate.py`. The artifact resolves for both targets from the
-version already pinned (`2.11.0`).
+`-navigation3` variants — so #3270 adds it as one line in `gradle/libs.versions.toml`, the
+catalogue the build reads through `libs.*` (ADR
+`docs/decisions/2026-12-17-one-version-one-place.md`). The artifact resolves for both targets
+from the version already pinned (`2.11.0`).
 
 ### How the dependency boundary is enforced
 
@@ -371,8 +372,9 @@ or `jvmMain` never appears in `commonMain`'s sources at all. So the graph itself
 set the module declares** — `commonMain`, `androidMain`, `jvmMain` — and fails when any resolved
 coordinate, transitively, is outside an explicit allow-list:
 
-The JVM public ABI is also checked by KGP ABI validation: `:mvi:checkKotlinAbi`
-compares `mvi/api/jvm/mvi.api` and catches JVM member/signature changes. This is
+The public ABI is also checked by KGP ABI validation: `:mvi:checkKotlinAbi`
+compares `mvi/api/jvm/mvi.api` and `mvi/api/android/mvi.api` and catches
+member/signature changes. This is
 stronger than the source scan for JVM member visibility, but it is not a
 replacement for the cross-source-set top-level source scan, fixture import
 checks, or dependency-graph checks. The comparison is recorded in
@@ -391,7 +393,7 @@ androidx.collection:collection
 `MviBoundaryTest` covers the other half — what the sources *import* — and neither check subsumes
 the other: the task sees a declared dependency nothing uses yet, the test sees an import that
 arrives without a declaration (a leak through an `api` dependency). `:mvi:checkKotlinAbi` adds
-JVM member-level ABI coverage via `mvi/api/jvm/mvi.api`. These checks are wired into the loop
+member-level ABI coverage via `mvi/api/jvm/mvi.api` and `mvi/api/android/mvi.api`. These checks are wired into the loop
 (`hk.pkl`, `scripts/changed-modules.py`, CI MVI library boundaries step).
 
 Exact coordinates only. An earlier version allowed the prefix
