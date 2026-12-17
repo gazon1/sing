@@ -28,6 +28,33 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 CONFIG = ROOT / ".releaserc.json"
 SEMANTIC_RELEASE = ROOT / "node_modules" / ".bin" / "semantic-release"
 
+# The variables that name the run the test happens to sit in. `env-ci` reads
+# them to decide which branch semantic-release is running on, and on a pull
+# request it hands over `refs/pull/<n>/merge` — the branch of the workflow,
+# not of the fixture. semantic-release then refuses to publish, because the
+# fixture's `main` is not that branch, and every rule in this file goes
+# unproved. The fixture decides: its own history names the branch, so the
+# ambient identity is removed before the tool runs.
+CI_IDENTITY = (
+    "GITHUB_ACTIONS",
+    "GITHUB_EVENT_NAME",
+    "GITHUB_EVENT_PATH",
+    "GITHUB_REF",
+    "GITHUB_HEAD_REF",
+    "GITHUB_BASE_REF",
+    "GITHUB_SHA",
+    "GITHUB_REPOSITORY",
+    "GITHUB_SERVER_URL",
+    "GITHUB_RUN_ID",
+    "GITHUB_WORKSPACE",
+    "GITHUB_OUTPUT",
+    "GITHUB_ENV",
+    "GITHUB_PATH",
+    "GITHUB_STEP_SUMMARY",
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+)
+
 
 def _config() -> dict:
     return json.loads(CONFIG.read_text())
@@ -109,9 +136,9 @@ class ReleasePolicyTest(unittest.TestCase):
 
     def _release(self, repo: pathlib.Path) -> tuple[int, str]:
         """Run semantic-release in dry-run mode; return (exit code, log)."""
-        environment = dict(os.environ)
-        environment.pop("GITHUB_TOKEN", None)
-        environment.pop("GH_TOKEN", None)
+        environment = {
+            key: value for key, value in os.environ.items() if key not in CI_IDENTITY
+        }
         completed = subprocess.run(
             [str(SEMANTIC_RELEASE), "--dry-run", "--no-ci"],
             cwd=repo,
