@@ -57,11 +57,12 @@ Every APK, including every prerelease, gets a version code derived from the
 commit it was built from: `10_000_000 + git rev-list --count <sha>`. There is no
 counter file to advance. The derivation is monotonic by construction — a later
 release commit counts strictly more commits than an earlier one — and every code
-the repository published before the rule (2001, 2002, 2003, 2008) is below the
-offset, so RC1, RC2 and the final release each get a different, higher code and
-the first release under the new rule still installs over the last one under the
-old one. The release job checks the derived code against every earlier tag
-merged into `origin/main` and stops if one of them owns an equal or higher code.
+the repository has issued before the rule (2001, 2002, 2003, 2004, 2005, 2006,
+2007, 2008 — the highest is 2008) is below the offset, so RC1, RC2 and the final
+release each get a different, higher code and the first release under the new
+rule still installs over the last one under the old one. The release job checks
+the derived code against every earlier tag merged into `origin/main` and stops
+if one of them owns an equal or higher code.
 
 ## Fedora Desktop: signed DNF repository
 
@@ -168,8 +169,8 @@ whole matrix.
 
 The publication sequence is:
 
-1. let semantic-release decide the version and push the `v*` tag from a green
-   `main`;
+1. let the `CI gate` of the push to `main` pass, and let semantic-release —
+   called by that very CI run — decide the version and push the `v*` tag;
 2. build and verify the APK, DEB and RPM;
 3. sign the exact RPM that will be attached to the release;
 4. write `RPM-SCRIPTS.txt`, `MANIFEST.txt` and

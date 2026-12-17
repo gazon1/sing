@@ -82,12 +82,22 @@ make the next stable release `0.2.3`. `semantic-release` finds the latest stable
 version itself, and the test suite drives the real analyzer over throwaway git
 fixtures to prove it.
 
-The semantic-release workflow runs only on a push to `main`, and only when the
-pushed SHA is still contained in `origin/main` and has a successful CI run for
-that exact SHA. It checks out that exact SHA, not the branch tip, so a release is
-never computed from a commit that CI never saw. Concurrency is serialized per
-ref, and the analyzer is idempotent: a retry of the same source commit finds the
-existing tag and allocates no second version.
+The semantic-release workflow is **reusable**, and the production runs of it are
+started by `.github/workflows/ci.yml`: a job that `needs: [ci-gate]`, that
+exists only on a push to `main`, and that calls the reusable workflow with
+`publish: true`. CI is therefore the single source of the "this commit is
+green" verdict, and the release workflow has no second opinion of its own: it
+does not poll for a workflow run, does not compare run ids and does not
+re-derive the verdict.
+
+Inside a called workflow the `github` context is the caller's, so `github.sha`
+is the commit the gate verified. The workflow checks out that exact SHA, not
+the branch tip, so a release is never computed from a commit that CI never
+saw. It also checks that the SHA is still `main`'s tip — immediately before the
+tag is pushed — and refuses a stale commit rather than switching to a newer
+one. Concurrency is serialized per ref, and the analyzer is idempotent: a
+retry of the same source commit finds the existing tag and allocates no second
+version.
 
 The tag is pushed with a narrowly scoped GitHub App installation token
 (`actions/create-github-app-token`), not with `GITHUB_TOKEN`, because a tag push
@@ -96,9 +106,11 @@ would never see the tag it is supposed to publish.
 
 `semantic-release --dry-run --no-ci` is the non-publishing validation mode. It
 analyzes the commits and prints the version and the notes, and it pushes no tag
-and creates no release. It is available through `workflow_dispatch`.
+and creates no release. It is the **only** mode a manual run can reach:
+`workflow_dispatch` has no input that turns it into a publication, so the
+manual path never holds the App token and never writes.
 
-The Node toolchain is pinned in `mise.toml` (Node 24.24.0) and the dependencies
+The Node toolchain is pinned in `mise.toml` (Node 26.15.0) and the dependencies
 are exact-pinned in `package-lock.json`, installed with `npm ci`. There is no
 general Node application layer: `package.json` exists only to pin the release
 tooling.
@@ -135,15 +147,21 @@ stale run ends without a tag and without a release; the next push computes the
 version from the commits since the last tag, so the stale commit is released as
 part of that version instead of being lost.
 
-The CI run that decides is the CURRENT one, and the definition is written down
-so that it cannot drift: among the CI runs of that exact commit on `main`, the
-current one is the run with the greatest id. That is what makes the two
-directions of a rerun behave: an old failure does not end the wait while the
-newer run is still going, and the success of an old run is never taken as the
-outcome of a newer one that failed. Only the runs the push to `main` started are
-counted — a nightly or a manually dispatched run of the same commit is a
-different check — and the wait is bounded, and an API call that cannot be read
-ends the release rather than passing it.
+The CI verdict is not re-derived by the release. The earlier implementation
+polled the workflow runs of the commit and took the one with the greatest id
+as "the current run", which is a second implementation of the aggregation
+CI already performs — and an incorrect one: a rerun increases `run_attempt`
+without necessarily creating a new `run_id`, so the greatest id is not a
+reliable name for the latest attempt. Asking the pipeline that owns the
+verdict removes the question instead of answering it better. The caller
+already knows the answer — the gate succeeded, or the release job would not
+have started — and the SHA it hands over is the SHA the gate judged.
+
+The reusable workflow is the shape that makes this exact. A called workflow
+inherits the caller's `github` context, so the released SHA is the verified
+one by construction; and `uses: ./.github/workflows/semantic-release.yml`
+resolves to the workflow file in the caller's commit, not to the current tip
+of `main`, so the release is computed from the state CI tested.
 
 The App token is preferred over a personal access token because a PAT is a
 credential with the whole account's reach, while the App has exactly the
@@ -173,14 +191,14 @@ publisher makes at the end.
   enforces the same grammar before merge, so a malformed title cannot silently
   disappear from the notes.
 - The two workflows are pinned by tests as well. `scripts/tests/test_semantic_release_workflow.py`
-  asserts that the release waits for a green CI run of the exact commit, that the
-  commit is contained in `main` and is `main`'s tip, that the current CI run is
-  the one that decides, that the tag is pushed with the App token and that the
-  dry run publishes nothing. It also runs the gate step itself, against a real
-  git repository and a real `gh` answer: a commit `main` has moved past is not
-  released, an old failure does not end the wait while the current run is still
-  going, an old success does not pass for a newer failure, and an API that
-  cannot answer does not release.
+  asserts that the release workflow is reusable and has no CI polling of its
+  own, that the production caller in `ci.yml` needs the `ci-gate` job and runs
+  only on a push to `main`, that the commit is contained in `main` and is
+  `main`'s tip, that the tag is pushed with the App token and that the dry run
+  publishes nothing. It also runs the publisher's verdict step against a
+  controlled `gh` answer: an old success does not pass for a newer failure, a
+  missing, unfinished, cancelled or failed check does not pass, a check of
+  another SHA does not pass, and an API that cannot answer does not release.
   `scripts/tests/test_pr_title_workflow.py` runs the real linter over the
   examples the convention names — `feat`, `fix`, `perf`, `docs`, `chore` and a
   breaking change pass, a title that is not a Conventional Commit fails with a

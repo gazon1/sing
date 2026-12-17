@@ -16,6 +16,16 @@ The versions below are read from the build, not copied by hand:
 | Android Gradle Plugin | 9.5.3 | `gradle/libs.versions.toml` (`agp`) |
 | Android KMP library plugin | 9.5.3 | `gradle/libs.versions.toml` (`androidMultiplatformLibrary`, version ref `agp`, id `com.android.kotlin.multiplatform.library`) |
 | Gradle wrapper | 9.9.4 | `gradle/wrapper/gradle-wrapper.properties` |
+| Node.js (release tooling only) | 26.15.0 | `mise.toml` (`node`) |
+
+The Node toolchain is not part of the application build: it exists for the
+release tooling (`semantic-release` and `commitlint`), whose exact versions are
+pinned in `package-lock.json`. It is installed with
+`npm ci --ignore-scripts --no-audit --no-fund` — the lockfile is installed
+without lifecycle scripts, so a `postinstall` of a dependency is code that
+never runs in a workflow a fork can start. The version authority runs
+`semantic-release --dry-run --no-ci` for a manual run and `semantic-release`
+for the production one; see `docs/how-to/release.md`.
 
 ## Official compatibility evidence
 

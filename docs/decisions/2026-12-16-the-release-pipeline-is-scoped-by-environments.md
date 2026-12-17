@@ -49,13 +49,13 @@ more has to say so, out loud, in the job.
 
 | Job | Environment | Permissions | Credentials |
 |---|---|---|---|
-| `meta` | — | `actions: read`, `contents: read` | none |
+| `meta` | — | `checks: read`, `contents: read` | none |
 | `android` | `android-signing` | `contents: read` | Android keystore |
 | `desktop` | — | `contents: read` | none |
 | `desktop-windows` | `windows-signing` | `contents: read` | Windows certificate, if configured |
 | `publish` | `production` | `contents: write` | RPM GPG key, DNF repository write |
 | `cleanup-staging` | — | `contents: write` | Pages write |
-| `semantic-release` (separate workflow) | — | `contents: read`, `actions: read` | GitHub App installation token |
+| `semantic-release` (reusable workflow, called by `ci.yml`) | — | `contents: read` | GitHub App installation token |
 
 One environment holds one credential. The Android job cannot read the Windows
 certificate and the Windows job cannot read the Android keystore, because they
@@ -125,6 +125,12 @@ publisher               -> contents: write + production environment: the RPM key
 The App token is the semantic-release workflow's whole credential, and it is
 never given the Android keystore, the Windows certificate or the RPM key. It
 cannot sign anything.
+
+The reusable workflow does not change the boundary: it is called by the `CI`
+workflow, it holds the same `contents: read` permission, and the App key is
+passed to it by the caller as a workflow secret. The caller decides *whether*
+to call it — only a push to `main` does — and the called workflow refuses a
+publication from any other event.
 
 ## Rationale
 

@@ -9,13 +9,19 @@ notes; `.github/workflows/release.yml` owns the packages, the signatures and the
 publication. A job that builds cannot publish, and a job that publishes cannot
 build.
 
-## The two workflows
+## The pipeline
 
 ```
   push to main
         │
         ▼
-  semantic-release.yml ── main's tip? ── CI green for this exact SHA? ── no ──► stop
+  ci.yml ── the lanes (static, tests, concurrency, android, …)
+        │
+        ▼
+  ci-gate ── the ONE verdict: "CI gate"
+        │  (the release job needs it, and exists only on a push to main)
+        ▼
+  semantic-release.yml (reusable) ── main's tip? ── no ──► stop
         │ yes
         ▼
   tag v1.2.3  +  DRAFT GitHub Release (with the generated notes)
@@ -28,10 +34,17 @@ build.
         repository → smoke it over HTTPS → publish the draft
 ```
 
-`semantic-release.yml` runs on every push to `main` and waits for CI. It creates a
-**draft** release and pushes the tag. `release.yml` runs on the tag, builds and
+There is one chain and one chain only. The push to `main` starts `ci.yml`; the
+`CI gate` job of that run is the verdict; the release job of the same run calls
+`semantic-release.yml` as a **reusable workflow** — the version, the tag and the
+draft come from there. The tag push starts `release.yml`, which builds and
 verifies the artifacts, attaches them to the draft that semantic-release created,
 and publishes that same draft at the very end.
+
+**CI is the single source of the verdict.** The release workflow does not ask
+GitHub whether CI passed: it is *called by* the workflow that made CI pass, and
+the SHA it releases is the SHA the caller verified. There is no polling loop and
+no second opinion that could disagree with the first.
 
 Neither workflow creates a release on its own: the publisher never creates a draft
 (it would race the notes) and never deletes one.
@@ -105,16 +118,40 @@ and without a release. The next push to `main` runs the workflow again, and that
 run computes the version from the commits since the last tag — the stale commit
 included, so nothing is lost by the refusal.
 
-**The CI run that counts.** The release waits for the *current* CI run of that
-exact commit on `main`: among the runs of that commit, the one with the greatest
-id — the most recently created run, which is the rerun of a failed commit when
-there is one. An old failure therefore does not end the wait while the current
-run is still going, and the success of an old run is never taken as the outcome
-of a newer one that failed. Only the runs the push to `main` started are
-counted: a nightly or a manually dispatched run of the same commit is a
-different check and does not decide a release. The wait is bounded (55 minutes),
-and an API call that cannot be read ends the release — a proof that could not be
-fetched is not a proof.
+**The CI gate is the only verdict.** There is no second mechanism that decides
+whether a commit is green, and there never will be one. The release job of
+`ci.yml` is a job that `needs: [ci-gate]`: it exists only on a push to `main`,
+and it exists only after the gate of that exact run succeeded. Inside the
+called workflow the `github` context is the caller's, so `github.sha` is the
+commit the gate verified — the SHA the release is cut from is the SHA CI
+tested, by construction rather than by comparison.
+
+The gate itself is one job with the stable check name `CI gate`. It runs with
+`if: always()` — a gate that only runs when everything else succeeded would
+say nothing at all when something failed — and it aggregates the lanes with
+`re-actors/alls-green`, pinned to the commit of its release. The aggregation
+is a rule, not a comment: a job that had to succeed and did not fails the gate,
+a job the event's policy allows to be skipped and was skipped passes, and a
+cancellation is not a failure. Which jobs the event allows to skip is written
+down in the gate itself, per event and per branch: a pull request to `dev`
+proves the fast lane, a pull request to `main` proves everything but the fast
+lane, and a push to `main` — the release-critical post-merge gate — proves
+`static`, `tests`, `concurrency` and `android`, none of which may be skipped.
+The `changes` job is never skippable: it decides which lanes apply, so a gate
+that could not read it could not judge the others. The Allure publication is
+advisory — it runs, and its failure is visible, but it is not part of the
+verdict and is not a job the gate waits for.
+
+**The publisher checks the same gate, independently.** `release.yml` does not
+trust the pipeline that produced the tag: it reads the check runs of the
+tagged commit through the Checks API and requires exactly one check named
+`CI gate`, made by GitHub Actions, for that exact SHA, concluded `success`.
+The read is scoped to the commit and filtered to the latest attempt, so an old
+success cannot stand next to a newer failure. A missing check, an ambiguous
+check, an unfinished check, a check of another commit and an API that did not
+answer are all refusals: the publisher publishes nothing. This is a second
+line of defence, not a second version authority — it decides nothing about
+what the release is called.
 
 **The version is strict SemVer 2.0.0.** The publisher holds the tag to it: the
 core is three numbers without leading zeros, a prerelease is a dot-separated
@@ -134,15 +171,16 @@ publishing a release that a newer release has already superseded.
 
 None of this is a description — it is a gate. `the release policy is the one
 semantic-release applies` runs the real semantic-release over throwaway
-repositories, one per rule, and reads the two workflow files that apply the
-policy: that the release waits for a green CI run of the exact commit, that the
-commit is contained in `main` and is `main`'s tip, that the CI run that decides
-is the current one, that the tag is pushed with the App token, and that a pull
-request title is accepted or refused with a message that says why. The gate step
-itself is run against a real git repository and a real `gh` answer, so the rules
-above are proved by the workflow that applies them and not by a copy of them. A
-rule that is edited away fails the build instead of quietly changing what a
-release is.
+repositories, one per rule, and reads the workflow files that apply the policy:
+that the release is called by the CI pipeline and only after the `ci-gate` job,
+that the commit is contained in `main` and is `main`'s tip, that the release
+workflow contains no CI polling of its own, that the publisher reads the latest
+`CI gate` check run of the exact SHA, that the tag is pushed with the App
+token, and that a pull request title is accepted or refused with a message that
+says why. The gate steps themselves are run against a real git repository and a
+controlled `gh` answer, so the rules above are proved by the workflow that
+applies them and not by a copy of them. A rule that is edited away fails the
+build instead of quietly changing what a release is.
 
 ## The Android version code
 
@@ -154,10 +192,14 @@ version_code = 10_000_000 + (number of commits reachable from the release commit
 ```
 
 The offset is calibrated, not arbitrary: every version code this repository has
-actually published is below 10,000,000 (they are 2001, 2002, 2003 and 2008), so
-every code derived from the history is above every published one, and an update
-always installs over the APK a user already has. The result is far below Android's
-documented maximum of 2,100,000,000.
+actually issued is below 10,000,000. The audit of the real releases — the
+published `v0.2.2` (`2002`) and `v0.2.3-rc.7` (`2008`), and the drafts
+`v0.2.1-rc.1` (`2001`), `v0.2.1` (`2001`), `v0.2.3-rc.1` (`2003` through
+`v0.2.3-rc.6` (`2007`)) — reads the codes out of the `MANIFEST.txt` each
+release carries and out of the APKs themselves. The highest is `2008`, so every
+code derived from the history is above every code ever issued, and an update
+always installs over the APK a user already has. The result is far below
+Android's documented maximum of 2,100,000,000.
 
 The commit count is what makes it monotonic without a file to advance: a commit's
 reachable set contains its ancestors', so a later release commit always counts
@@ -182,14 +224,15 @@ the default for everything that does not say otherwise.
 
 | Workflow | Job | `permissions` | Environment | Secrets it can read | What it may do |
 |---|---|---|---|---|---|
-| `semantic-release.yml` | `release` | `contents: read`, `actions: read` | — | none (the App token is minted in the step that needs it) | read the history, read the CI verdict, push the tag, create the draft |
-| `release.yml` | `meta` | `actions: read`, `contents: read` | — | **none** | read the tag, compute the version facts, check that the tag is on `main` with a green CI run |
+| `ci.yml` | `release` | `contents: read` | — | the App key, passed to the called workflow | call the release workflow after the gate |
+| `semantic-release.yml` | `release` | `contents: read` | — | none (the App token is minted in the step that needs it) | read the history, push the tag, create the draft |
+| `release.yml` | `meta` | `checks: read`, `contents: read` | — | **none** | read the tag, compute the version facts, check that the tag is on `main` and that the `CI gate` of this SHA is green |
 | `release.yml` | `android` | `contents: read` | `android-signing` | `ANDROID_KEYSTORE_*`, `GOOGLE_CLIENT_ID` | build and verify the APK, sign it |
 | `release.yml` | `desktop` | `contents: read` | — | none | build, install and smoke-test the `.deb` and the `.rpm` |
 | `release.yml` | `desktop-windows` | `contents: read` | `windows-signing` | `WINDOWS_CERT_*` | build the MSI and sign it (the MSI is optional: without a certificate there is none) |
 | `release.yml` | `publish` | `contents: write` | `production` | `RPM_GPG_*` | attach the artifacts, publish the draft, sign and publish the DNF repository |
 | `release.yml` | `cleanup-staging` | `contents: write` | — | none | remove this run's staging tree from `gh-pages` if the publish failed |
-| `pr-title.yml` | `conventional-commit` | `contents: read`, `pull-requests: read` | — | none | read the pull request title and lint it |
+| `pr-title.yml` | `conventional-commit` | `contents: read` | — | none | read the pull request title from the event payload and lint it |
 | `ci.yml` | every job | declared per job | — | none (except where stated) | the ordinary gates |
 
 Three things follow from the table:
@@ -207,7 +250,14 @@ and no release environment. They cannot create a release, push a tag, attest an
   does reach the two signing environments — it builds a signed APK and a signed
   MSI, and it fails closed when a key is missing. The dry run of
   `semantic-release.yml` runs `--dry-run --no-ci` with the read-only
-  `GITHUB_TOKEN`.
+  `GITHUB_TOKEN`, and it is the only mode a manual run can reach: the manual
+  dispatch has no input that turns it into a publication, so it never holds
+  the App token at all.
+- **The release waits for the gate instead of asking for a verdict.** The
+  `release` job of `ci.yml` holds `contents: read` and nothing else, and it
+  starts the reusable workflow only after `ci-gate` succeeded. The release
+  workflow therefore cannot read a CI verdict of its own — it does not need
+  `actions: read`, and it does not have it.
 
 ## The threat boundary
 
@@ -217,9 +267,11 @@ The pipeline runs code from the repository. The boundary is therefore:
    `CI` workflow, which holds no production secret and no write token. The
    `PR title` workflow is the same: read-only, no secrets, so it runs for forks.
 2. **Trusted code** — `main`, after review and after CI. The release workflows
-   only ever run code from a tag on `main` (or from `main` itself, on a manual
-   dispatch). A pull request cannot start them: the tag trigger needs a tag, and
-   `workflow_dispatch` always runs the workflow file of the default branch.
+   only ever run code from a tag on `main`, or from the commit of a push to
+   `main` (the reusable workflow runs the file of that very commit). A pull
+   request cannot start them: the tag trigger needs a tag, the release job
+   needs a push to `main`, and `workflow_dispatch` always runs the workflow
+   file of the default branch.
 3. **The signing steps** — each one holds exactly one credential, in its own
    environment: the Android keystore in `android-signing`, the Authenticode
    certificate in `windows-signing`. Neither job can reach the other's key.
@@ -278,6 +330,13 @@ The App needs **contents: write** (to push the tag) and **pull requests: write**
 only if the success/failure comments are enabled — they are not, so it does not
 need it. It must not be given the Android, Windows or RPM credentials: those
 belong to the environments, which the App never names.
+
+The private key reaches the release workflow as a **workflow secret of the
+caller**: the `release` job of `ci.yml` passes `RELEASE_APP_PRIVATE_KEY`
+explicitly to the reusable workflow, and no other secret is passed. A
+reusable workflow cannot read the caller's secrets on its own, so the
+passing is an explicit grant — the caller decides which credential the
+called workflow holds.
 
 ## The setup a maintainer has to do once
 
@@ -355,6 +414,14 @@ gh api repos/gazon1/sing/branches/main/protection \
   -X PUT -F required_status_checks='{"contexts":["CI gate","easement","Conventional Commit title"]}'
 ```
 
+Step 8 is what makes "a production tag is never created by hand" a property
+of the repository and not a rule somebody remembers: the ruleset refuses a
+`v*` tag whose actor is not the release App. Without it, a hand-pushed tag
+is a version the pipeline did not allocate, and the publisher would build a
+release nobody planned — the one hole in the chain that the workflows
+themselves cannot close, because they only ever create the tags they were
+authorised to create.
+
 Steps 1 to 6 have to happen **before** the first release cut with the new
 workflow: a secret that is still a repository secret is invisible to a job that
 names an environment, and the Android, Windows and RPM jobs fail closed when
@@ -366,12 +433,43 @@ copy of the values that exists.
 
 | What | How | What it proves | What it does not do |
 |---|---|---|---|
-| The release policy | `semantic-release.yml` → *Run workflow* (dry run) | the version, the notes and the tag the next release would have | push a tag, create a release, write anything |
+| The release policy | `semantic-release.yml` → *Run workflow* (dry run) | the version, the notes and the tag the next release would have | push a tag, create a release, write anything — the manual run has no input that could |
 | The packages | `release.yml` → *Run workflow* with a version | that the APK, the `.deb` and the `.rpm` build, install and report the right version | publish a release, publish the DNF repository, touch the draft |
 
 The dry run of the publisher builds everything and keeps it as workflow artifacts;
 it never reaches the `publish` job, so it never sees the RPM key and never writes to
 `gh-pages`.
+
+## When a release fails halfway
+
+A failure before the final publication leaves the release as a **draft**, and
+that is the point of the draft: nothing public was ever promised, and nothing
+public has to be taken back.
+
+| Where it failed | What is left behind | What to do |
+|---|---|---|
+| Before the tag | nothing | push the fix; the next push to `main` runs the pipeline again |
+| After the tag, before the artifacts are attached | the tag and the draft | re-run the publisher workflow for that tag; the draft is reused, not recreated |
+| After the artifacts, before the staging smoke | the draft with its assets, the staging tree | the staging tree is removed by the cleanup job; re-run the publisher workflow for the same tag |
+| After the promotion, before the publication | the draft, the promoted `rpm/` tree | the publisher restores the previous production tree, verifies it and leaves the draft a draft |
+| After the publication | a public release | a published release is immutable: a correction is a new release |
+
+Two rules make the retry safe:
+
+- **The draft belongs to semantic-release.** The publisher never creates a
+  draft, never deletes one and never recreates one. It completes the draft
+  that belongs to the tag it is building, and it refuses to run if a
+  *published* release already exists for that tag.
+- **A retry replaces only its own assets.** The publisher uploads the assets
+  of the same tag with `--clobber` and then checks the whole asset set and
+  the checksums again. It never touches an asset of another release, and it
+  never removes the draft.
+
+**A production tag is never created by hand.** The tag is the output of the
+release decision; a tag pushed by a person is a version the pipeline did not
+allocate, and the publisher would build a release nobody planned. If a
+release has to be cut by hand, the pipeline is broken — fix the pipeline
+instead of working around it.
 
 ## Where the pieces live
 
@@ -380,6 +478,7 @@ it never reaches the `publish` job, so it never sees the RPM key and never write
 | The release policy | `.releaserc.json` |
 | The locked toolchain | `package.json`, `package-lock.json`; the Node version is pinned in `mise.toml` |
 | The version authority | `.github/workflows/semantic-release.yml` |
+| The CI verdict | `.github/workflows/ci.yml` — the `ci-gate` job, check name `CI gate` |
 | The publisher | `.github/workflows/release.yml` |
 | The title check | `.github/workflows/pr-title.yml` |
 | The version facts of a tag | `scripts/release/release-versions.sh` |
@@ -389,3 +488,26 @@ it never reaches the `publish` job, so it never sees the RPM key and never write
 | The version facts' own tests | `scripts/tests/test_release_versions.py` |
 | The publisher's own tests | `scripts/tests/test_release_update_channels.py` |
 | The decisions | `docs/decisions/2026-12-16-*.md` |
+
+## What is still open
+
+The pipeline in this document is the pipeline in the repository, but the
+**automation is not switched on for production yet**, and the reason is
+recorded rather than hidden.
+
+**#3640 — the tag baseline audit and the recovery drill — is not finished.**
+The version-code baseline *is* established: the codes of every release this
+repository has issued were read out of the real `MANIFEST.txt` assets and the
+real APKs (`2001`, `2002`, `2003`, `2004`, `2005`, `2006`, `2007`, `2008`; the
+highest is `2008`), and the offset `10_000_000` is above all of them. What
+is *not* established is the tag baseline semantic-release will start from:
+the existing `v*` tags were created by hand, one per release attempt, and
+the set of them that semantic-release will treat as "the previous release"
+has to be audited against the history before the first automated release.
+The recovery and rollback drill of a partially failed release — the
+rehearsal described in `docs/how-to/update-channels.md` — has not been run
+against this pipeline either.
+
+Until both are done, the first production release is a rehearsal: cut it on a
+prerelease tag, watch the whole chain, and only then let `main` allocate a
+stable version.

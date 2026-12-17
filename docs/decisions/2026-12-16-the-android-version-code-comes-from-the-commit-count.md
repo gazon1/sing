@@ -32,10 +32,14 @@ the older arithmetic (`major*1_000_000 + minor*1_000 + patch`). The file in the
 tree said `2008` while the snapshot's last entry said `2002`, so neither could
 be used as the baseline without auditing the actual published releases.
 
-The audit of the real releases found: `v0.2.1-rc.1` (`2001`), `v0.2.1` (`2002`),
-`v0.2.2` (`2003`) and the `v0.2.3-rc.1` … `v0.2.3-rc.7` prereleases (`2008` as
-the last of them). The highest published code is therefore `2008`, and every
-published code is below `1_000_000` — the old scheme could not reach the
+The audit of the real releases read the code out of the `MANIFEST.txt` each
+release carries and out of the APK itself, and found: `v0.2.1-rc.1` (`2001`),
+`v0.2.1` (`2001`), `v0.2.2` (`2002`), `v0.2.3-rc.1` (`2003`), `v0.2.3-rc.3`
+(`2004`), `v0.2.3-rc.4` (`2005`), `v0.2.3-rc.5` (`2006`), `v0.2.3-rc.6`
+(`2007`) and `v0.2.3-rc.7` (`2008`). The two published releases are `v0.2.2`
+(`2002`) and `v0.2.3-rc.7` (`2008`); the rest are drafts that carry a code
+but were never published. The highest code ever issued is therefore `2008`,
+and every code is below `1_000_000` — the old scheme could not reach the
 10,000 boundary while the project is on `0.x`.
 
 Meanwhile the version itself stopped being a number that could be encoded in a
@@ -56,10 +60,10 @@ version_code = 10_000_000 + git rev-list --count <sha>
 ```
 
 The offset is calibrated, not chosen for looks: every version code this
-repository has actually published (`2001`, `2002`, `2003`, `2008`) is below
-`10_000_000`, so every code produced by this rule is strictly above every
-published one. An update therefore always installs over the APK a user
-already has, including over the `v0.2.3-rc.7` prerelease.
+repository has actually issued (`2001` … `2008`) is below `10_000_000`, so
+every code produced by this rule is strictly above every code ever issued.
+An update therefore always installs over the APK a user already has, including
+over the `v0.2.3-rc.7` prerelease.
 
 The commit count is what makes the code monotonic without a file to advance:
 

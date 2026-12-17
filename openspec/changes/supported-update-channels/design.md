@@ -12,6 +12,14 @@ CI secrets and user documentation. It also has a rollback and credential-failure
 > `docs/decisions/2026-12-16-semantic-release-owns-the-version-tag-and-notes.md`
 > and
 > `docs/decisions/2026-12-16-the-android-version-code-comes-from-the-commit-count.md`.
+>
+> **Superseded in part by #3648 (2026-12-17).** The CI verdict has one owner:
+> the `ci-gate` job of `ci.yml`. The release workflow became a reusable
+> workflow that the CI pipeline calls after the gate, so the release no
+> longer polls for a CI run, and the publisher verifies the latest `CI gate`
+> check run of the exact SHA through the Checks API instead of filtering a
+> list of successful runs. The decision is
+> `docs/decisions/2026-12-17-the-ci-gate-is-the-only-verdict.md`.
 
 The architecture rationale is in
 `docs/decisions/2026-12-06-supported-update-channels.md`; this document records
