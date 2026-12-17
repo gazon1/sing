@@ -90,6 +90,17 @@ class ReleasePolicyTest(unittest.TestCase):
         origin = self.tmp / "origin.git"
         repo = self.tmp / "repo"
         subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+        # The bare origin's HEAD names the branch the fixture publishes. A
+        # fresh bare repository points HEAD at `master` — unless the machine
+        # happens to configure `init.defaultBranch` — and the branch the
+        # fixture pushes is `main`. semantic-release fetches the remote HEAD,
+        # so an origin whose HEAD names a branch that does not exist fails
+        # with "couldn't find remote ref HEAD". The fixture decides, not the
+        # machine it happens to run on: HEAD names `main`.
+        subprocess.run(
+            ["git", "-C", str(origin), "symbolic-ref", "HEAD", "refs/heads/main"],
+            check=True,
+        )
         repo.mkdir()
         _git(repo, "init", "-q", "-b", "main")
         _git(repo, "config", "user.email", "release-policy@example.invalid")
