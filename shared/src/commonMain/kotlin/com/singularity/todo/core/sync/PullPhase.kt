@@ -7,6 +7,8 @@ import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.error.toAppError
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.time.Clock
 
 /**
@@ -43,6 +45,17 @@ internal class PullPhase(
     private val shadowDao: SyncShadowDao? = null,
 ) {
     private val log = Logger.withTag("PullPhase")
+
+    /**
+     * The owner whose account-scoped profile snapshot is already reconciled in
+     * this pull phase. A process that just upgraded from a legacy client may hold
+     * a cursor past profile events it was never allowed to receive; the snapshot
+     * restores live profiles and tombstones regardless of the cursor. Tracking the
+     * owner rather than a boolean also covers signing into another account in the
+     * same process. A failed reconciliation is not marked done, so the next pull
+     * retries it.
+     */
+    private var profileSnapshotSynchronizedForOwner: String? = null
 
     /**
      * What one pulled event did, from the loop's point of view.
@@ -196,6 +209,11 @@ internal class PullPhase(
         sinceLsn: Long,
     ): PhaseResult<PullSummary> =
         try {
+            val snapshotFailure = reconcileProfileSnapshot(scope)
+            if (snapshotFailure != null) {
+                phases.pullFailed(snapshotFailure, sinceLsn)
+                return PhaseResult.Failed(snapshotFailure)
+            }
             when (val result = pullPages(scope, sinceLsn)) {
                 is PageResult.Ok -> {
                     phases.setStatus(SyncEngineStatus.Idle)
@@ -213,6 +231,101 @@ internal class PullPhase(
             phases.pullFailed(error, sinceLsn)
             PhaseResult.Failed(error)
         }
+
+    /**
+     * Applies the server's account-scoped profile snapshot through the normal
+     * profile handler. Idempotent: live documents upsert the profile, tombstones
+     * remove it with its content. Runs before the feed so newer feed events apply
+     * after the snapshot.
+     */
+    private suspend fun reconcileProfileSnapshot(scope: SyncScope): AppError? {
+        if (profileSnapshotSynchronizedForOwner == scope.ownerId) return null
+        val documents =
+            fetchProfileSnapshot().getOrElse { failure ->
+                return failure as? AppError ?: failure.toAppError()
+            }
+        val error = applyProfileSnapshotDocuments(documents)
+        if (error == null) {
+            profileSnapshotSynchronizedForOwner = scope.ownerId
+        }
+        return error
+    }
+
+    private suspend fun fetchProfileSnapshot(): Result<List<JsonObject>> =
+        try {
+            Result.success(api.getProfileSnapshot())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e.toAppError())
+        }
+
+    private suspend fun applyProfileSnapshotDocuments(documents: List<JsonObject>): AppError? {
+        if (documents.isEmpty()) return null
+        val handler =
+            getHandlers()[DocType.Profile] ?: return AppError.Persistence(
+                "The profile snapshot cannot be applied: no profile handler is registered",
+                code = "sync.profile_snapshot_unavailable",
+            )
+        for (document in documents) {
+            val error = applyProfileSnapshotDocument(document, handler)
+            if (error != null) return error
+        }
+        return null
+    }
+
+    private suspend fun applyProfileSnapshotDocument(
+        document: JsonObject,
+        handler: EntityApply,
+    ): AppError? {
+        val entityId =
+            (document["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                ?: return AppError.Network(
+                    "A profile snapshot document has no string 'id'",
+                    code = "sync.malformed_response",
+                )
+        val event =
+            SyncEvent(
+                serverLsn = 0,
+                entityId = entityId,
+                entityType = DocType.Profile,
+                eventType = SyncEventType.UPDATED,
+                data = document,
+                createdAt = 0,
+                protocolVersion = SyncProtocol.CURRENT_PROTOCOL_VERSION,
+                profileId = "",
+            )
+        val outcome =
+            try {
+                handler.apply(event)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                return e.toAppError()
+            }
+        return when (outcome) {
+            ApplyOutcome.Applied -> {
+                null
+            }
+
+            is ApplyOutcome.Skipped -> {
+                val error =
+                    AppError.Network(
+                        "Profile snapshot document $entityId could not be applied: ${outcome.reason}",
+                        code = "sync.profile_snapshot_failed",
+                    )
+                phases.protocolViolation(error)
+                error
+            }
+
+            is ApplyOutcome.Failed -> {
+                AppError.Persistence(
+                    "Profile snapshot document $entityId could not be applied: ${outcome.reason}",
+                    code = "sync.profile_snapshot_failed",
+                )
+            }
+        }
+    }
 
     /**
      * Executes the pagination loop and returns the pull outcome.

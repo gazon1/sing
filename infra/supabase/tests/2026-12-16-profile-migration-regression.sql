@@ -129,7 +129,8 @@ begin
     );
 
     select doc into v_doc from sync_profiles where id = 'legacy-profile-2';
-    perform pg_temp.assert_eq('null emoji becomes empty string', v_doc ->> 'emoji', '');
+    perform pg_temp.assert_eq('null emoji stays JSON null', jsonb_typeof(v_doc -> 'emoji'), 'null');
+    perform pg_temp.assert_eq('null emoji is not turned into an empty string', v_doc ->> 'emoji', null);
     perform pg_temp.assert_eq('empty name stays empty', v_doc ->> 'name', '');
     perform pg_temp.assert_eq('zero colorIdx stays zero', (v_doc ->> 'colorIdx')::int, 0);
     perform pg_temp.assert_eq('default flag copied', (v_doc ->> 'isDefault')::boolean, true);
@@ -167,15 +168,27 @@ update sync_profiles
 set doc = doc || '{"migratedByTest":true}'::jsonb
 where id = 'legacy-profile-1';
 
+-- A tombstone written after the migration stays intact on a re-apply too.
+update sync_profiles
+set doc = doc || '{"deletedAt":"2026-01-01T00:00:00Z"}'::jsonb,
+    deleted_at = 1767225600000
+where id = 'legacy-profile-2';
+
 \i infra/supabase/migrations/2026-12-16-sync_profile_documents.sql
 
 do $$
 declare
     v_doc jsonb;
+    v_deleted_at bigint;
 begin
     select doc into v_doc from sync_profiles where id = 'legacy-profile-1';
     perform pg_temp.assert_eq('re-apply keeps the existing document', v_doc ->> 'migratedByTest', 'true');
     perform pg_temp.assert_eq('re-apply keeps the converted name', v_doc ->> 'name', 'Work');
+
+    select doc, deleted_at into v_doc, v_deleted_at
+    from sync_profiles where id = 'legacy-profile-2';
+    perform pg_temp.assert_eq('re-apply keeps the tombstone field', v_doc ->> 'deletedAt', '2026-01-01T00:00:00Z');
+    perform pg_temp.assert_eq('re-apply keeps the tombstone column', v_deleted_at, 1767225600000::bigint);
 end
 $$;
 

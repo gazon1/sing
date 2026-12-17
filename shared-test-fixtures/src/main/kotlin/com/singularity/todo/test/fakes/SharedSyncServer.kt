@@ -312,6 +312,23 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
             devices[account]?.remove(deviceId) != null
         }
 
+    internal suspend fun profileSnapshot(account: String): List<JsonObject> =
+        mutex.withLock {
+            rows.entries
+                .filter { (key, _) ->
+                    key.account == account && key.entityType == DocType.Profile && key.profileId.isEmpty()
+                }.sortedBy { it.key.entityId }
+                .map { (key, row) ->
+                    JsonObject(
+                        row.storedDocument() +
+                            mapOf(
+                                "id" to JsonPrimitive(key.entityId),
+                                "userId" to JsonPrimitive(account),
+                            ),
+                    )
+                }
+        }
+
     // Not a `suspend` function: there is nothing to suspend for. The client's own
     // `testConnection` is the suspending one — it is the port's method.
     internal fun testConnection(): Result<Unit> = Result.success(Unit)
@@ -734,6 +751,8 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
             val fields = (SyncContract.serverFieldsFor(entityType) + doc.keys).toSet()
             return JsonObject(fields.associateWith { field -> doc[field] ?: JsonNull })
         }
+
+        fun storedDocument(): Map<String, JsonElement> = doc.toMap()
     }
 
     /** The device id a device row was registered under and its clocks. */
@@ -864,6 +883,8 @@ class SharedSyncClient(private val server: SharedSyncServer, authenticatedAs: St
             capabilities = SyncContract.wireCapabilityKeys(capabilities).toSet(),
             recordLegacy = false,
         )
+
+    override suspend fun getProfileSnapshot(): List<JsonObject> = server.profileSnapshot(authenticatedAs)
 
     override suspend fun registerDevice(registration: DeviceRegistration) {
         server.registerDevice(registration, authenticatedAs)

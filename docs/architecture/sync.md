@@ -270,6 +270,12 @@ protocol version:
   client does not support advance `nextLsn` instead of pinning the cursor, and
   `hasMore` says whether any window remains. A supported event that stalls the
   pull still holds the cursor before it.
+- Because a legacy client's cursor can pass profile events it never received,
+  the new client fetches `sync_profile_snapshot()` once per process before the
+  feed. The owner-scoped snapshot includes live profile documents and tombstones,
+  is applied idempotently through the profile pull handler, and a failure leaves
+  the cursor unchanged for the next retry. This is profile recovery, not an
+  acknowledgement protocol.
 - `sync_devices` is the account's device registry, keyed by
   `(owner_id, device_id)`. Its RPCs derive `owner_id` from `auth.uid()`:
   `sync_register_device` upserts the installation's name, platform, app version,

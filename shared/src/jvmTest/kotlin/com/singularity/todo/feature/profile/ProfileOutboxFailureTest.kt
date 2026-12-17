@@ -7,6 +7,10 @@ import com.singularity.todo.core.database.RoomUnitOfWork
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.sync.FakeSyncRepository
+import com.singularity.todo.core.sync.SyncOutboxEntity
+import com.singularity.todo.core.sync.SyncRepository
+import com.singularity.todo.core.sync.SyncScope
+import com.singularity.todo.core.sync.SyncableEntity
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import kotlinx.coroutines.test.TestScope
@@ -83,6 +87,56 @@ class ProfileOutboxFailureTest {
             }
         }
 
+    @Test
+    fun `a real outbox row enqueued before a failure is rolled back with the profile change`() =
+        runTest {
+            withFixture { fixture ->
+                val database = fixture.database()
+                val queue = OutboxThenFailSyncRepository(database, AppError.Persistence("disk full"))
+
+                val created = repository(database, queue).create(profile(WORK, "Work"))
+                assertTrue(created.isFailure)
+                assertNull(database.profileDao().getById(WORK))
+                assertEquals(0, database.syncOutboxDao().countForOwner(ACCOUNT))
+
+                seedProfiles(database)
+                val updated = repository(database, queue).update(profile(WORK, "Renamed"))
+                assertTrue(updated.isFailure)
+                assertEquals("Work", assertNotNull(database.profileDao().getById(WORK)).name)
+                assertEquals(0, database.syncOutboxDao().countForOwner(ACCOUNT))
+
+                val deleted = repository(database, queue).deleteWithUnsentChanges(ProfileId(WORK), 0)
+                assertTrue(deleted.isFailure)
+                assertNotNull(database.profileDao().getById(WORK))
+                assertEquals(0, database.syncOutboxDao().countForOwner(ACCOUNT))
+            }
+        }
+
+    /**
+     * Writes a real outbox row inside the caller's transaction and then fails, so
+     * rollback must remove both the profile mutation and the half-queued patch.
+     */
+    private class OutboxThenFailSyncRepository(private val database: AppDatabase, private val failure: Throwable) :
+        FakeSyncRepository() {
+        override suspend fun enqueue(
+            entity: SyncableEntity,
+            scope: SyncScope,
+        ): Result<Unit> {
+            database.syncOutboxDao().insert(
+                SyncOutboxEntity(
+                    patchId = "patch-${entity.syncId}",
+                    ownerId = scope.ownerId,
+                    profileId = scope.profileId,
+                    entityId = entity.syncId,
+                    entityType = entity.docType.key,
+                    payload = "{}",
+                    createdAt = 0L,
+                ),
+            )
+            throw failure
+        }
+    }
+
     private suspend fun TestScope.withFixture(block: suspend (DatabaseTestFixture) -> Unit) {
         val fixture = DatabaseTestFixture.inMemory()
         try {
@@ -94,7 +148,7 @@ class ProfileOutboxFailureTest {
 
     private fun TestScope.repository(
         database: AppDatabase,
-        queue: FakeSyncRepository,
+        queue: SyncRepository,
     ): ProfileRepositoryImpl =
         ProfileRepositoryImpl(
             profileDao = database.profileDao(),

@@ -146,6 +146,10 @@ class SyncCapabilitiesTest {
                             """{"deleted":true}"""
                         }
 
+                        "sync_profile_snapshot" -> {
+                            """{"profiles":[{"id":"p1","deletedAt":"2026-01-01T00:00:00Z"}]}"""
+                        }
+
                         else -> {
                             error("unexpected RPC $function")
                         }
@@ -165,6 +169,7 @@ class SyncCapabilitiesTest {
             client.registerDevice(registration)
             val snapshot = client.listDevices()
             assertTrue(client.deleteDevice("d1"))
+            val profiles = client.getProfileSnapshot()
 
             val registerParams = rpc.calls.first().second
             assertEquals("device-1", (registerParams.getValue("p_device_id") as JsonPrimitive).content)
@@ -186,11 +191,14 @@ class SyncCapabilitiesTest {
                 "d1",
                 (
                     rpc.calls
-                        .last()
+                        .single { it.first == "sync_delete_device" }
                         .second
                         .getValue("p_device_id") as JsonPrimitive
                 ).content,
             )
+            assertEquals(1, profiles.size)
+            assertEquals("p1", (profiles.single().getValue("id") as JsonPrimitive).content)
+            assertEquals("sync_profile_snapshot", rpc.calls.last().first)
         }
 
     private fun docTypesExceptProfile(): Set<DocType> =

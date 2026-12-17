@@ -1,15 +1,22 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package com.singularity.todo.feature.profile
 
 import com.singularity.todo.core.auth.CurrentUser
 import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
+import com.singularity.todo.core.database.ProfileDao
 import com.singularity.todo.core.database.ProfileEntity
 import com.singularity.todo.core.database.RoomUnitOfWork
+import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.database.textIndex
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.ProfileScopeGoneException
 import com.singularity.todo.core.sync.FakeSyncRepository
+import com.singularity.todo.core.sync.SyncOutboxEntity
+import com.singularity.todo.core.sync.SyncScope
+import com.singularity.todo.core.sync.SyncableEntity
 import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.feature.tasks.data.TaskRepositoryImpl
@@ -19,8 +26,11 @@ import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeClock
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -28,6 +38,7 @@ import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -57,6 +68,7 @@ import kotlin.time.Clock
  * repository would only prove that the fake says the profile is gone.
  */
 @Tag("fast")
+@Suppress("InjectDispatcher") // real SQLite lock contention needs real threads
 class ProfileStaleWriterGuardTest {
     @field:AutoClose
     private val fixture = DatabaseTestFixture.onDisk()
@@ -199,6 +211,87 @@ class ProfileStaleWriterGuardTest {
             }
         }
 
+    @Test
+    fun `a write that started before a delete blocks the delete and the delete sees its queued change`() =
+        runTest {
+            val scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+            try {
+                seedProfiles(db)
+                val gatedDao = GatedProfileDao(db.profileDao())
+                val writerGraph = Graph(db, scope, profileDao = gatedDao)
+                val identity = writerGraph.identity
+                identity.switchToProfileNow(ProfileId.fromString(WORK))
+                val sync = OutboxWritingSyncRepository(db, SyncScope(ACCOUNT, WORK))
+                val tasks = taskRepository(db, identity, sync)
+
+                val other = fixture.anotherInstance()
+                val deleterUnit = SignallingUnitOfWork(RoomUnitOfWork(other))
+                val deleterGraph = Graph(other, scope, unitOfWork = deleterUnit)
+
+                gatedDao.arm()
+                val write = async(Dispatchers.Default) { tasks.create(task("t1", identity.scopedUserId.value)) }
+                gatedDao.readStarted.await()
+
+                val delete =
+                    async(Dispatchers.Default) {
+                        deleterGraph.repository.deleteWithUnsentChanges(ProfileId.fromString(WORK), 0)
+                    }
+                deleterUnit.started.await()
+
+                gatedDao.releaseRead.complete(Unit)
+                assertTrue(write.await().isSuccess)
+
+                val outcome = assertIs<ProfileDeleteOutcome.UnsentChangesChanged>(delete.await().getOrThrow())
+                assertEquals(1, outcome.unsentChanges, "the delete saw the change committed before its lock")
+                assertNotNull(db.profileDao().getById(WORK), "the profile stays because the queue moved")
+                assertNotNull(db.taskDao().getByIdForUser("t1", "$WORK/$ACCOUNT"))
+                assertEquals(1, db.syncOutboxDao().countForScope(ACCOUNT, WORK))
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun `a write waiting behind a delete sees the profile gone and rolls back its outbox`() =
+        runTest {
+            val scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+            try {
+                seedProfiles(db)
+                val other = fixture.anotherInstance()
+                val gatedDeleterDao = GatedProfileDao(other.profileDao())
+                val deleterGraph = Graph(other, scope, profileDao = gatedDeleterDao)
+
+                val writerUnit = SignallingUnitOfWork(RoomUnitOfWork(db))
+                val writerGraph = Graph(db, scope, unitOfWork = writerUnit)
+                val identity = writerGraph.identity
+                identity.switchToProfileNow(ProfileId.fromString(WORK))
+                val sync = OutboxWritingSyncRepository(db, SyncScope(ACCOUNT, WORK))
+                val tasks = taskRepository(db, identity, sync, unitOfWork = writerUnit)
+
+                gatedDeleterDao.arm()
+                val delete =
+                    async(Dispatchers.Default) {
+                        deleterGraph.repository.deleteWithUnsentChanges(ProfileId.fromString(WORK), 0)
+                    }
+                gatedDeleterDao.readStarted.await()
+
+                val write = async(Dispatchers.Default) { tasks.create(task("t1", identity.scopedUserId.value)) }
+                writerUnit.started.await()
+
+                gatedDeleterDao.releaseRead.complete(Unit)
+                assertEquals(ProfileDeleteOutcome.Deleted, delete.await().getOrThrow())
+
+                val result = write.await()
+                assertTrue(result.isFailure)
+                assertIs<ProfileScopeGoneException>(result.exceptionOrNull())
+                assertNull(db.taskDao().getByIdForUser("t1", "$WORK/$ACCOUNT"))
+                assertEquals(0, db.syncOutboxDao().countForScope(ACCOUNT, WORK))
+                assertNull(db.profileDao().getById(WORK))
+            } finally {
+                scope.cancel()
+            }
+        }
+
     // ─── The pieces under test ──────────────────────────────────────────────────
 
     /**
@@ -208,7 +301,12 @@ class ProfileStaleWriterGuardTest {
      * process works as) and the identity needs the repository (it asks whether the
      * profile behind a scoped id is still there), so the two are built together.
      */
-    private class Graph(database: AppDatabase, scope: CoroutineScope) {
+    private class Graph(
+        database: AppDatabase,
+        scope: CoroutineScope,
+        profileDao: ProfileDao = database.profileDao(),
+        unitOfWork: UnitOfWork = RoomUnitOfWork(database),
+    ) {
         val repository: ProfileRepositoryImpl
         val identity: ProfileAwareCurrentUser
 
@@ -216,7 +314,7 @@ class ProfileStaleWriterGuardTest {
             val holder = arrayOfNulls<ProfileAwareCurrentUser>(1)
             repository =
                 ProfileRepositoryImpl(
-                    profileDao = database.profileDao(),
+                    profileDao = profileDao,
                     profileStateStore = null,
                     clock = FakeClock(),
                     scope = scope,
@@ -224,7 +322,7 @@ class ProfileStaleWriterGuardTest {
                         ProfileRepositoryCollaborators(
                             currentUserProvider = { holder[0] },
                             syncOutboxDaoProvider = { database.syncOutboxDao() },
-                            unitOfWorkProvider = { RoomUnitOfWork(database) },
+                            unitOfWorkProvider = { unitOfWork },
                             // The queue the deleted profile's tombstone is written to.
                             syncRepositoryProvider = { FakeSyncRepository() },
                         ),
@@ -239,6 +337,7 @@ class ProfileStaleWriterGuardTest {
         database: AppDatabase,
         identity: ProfileAwareCurrentUser,
         sync: FakeSyncRepository,
+        unitOfWork: UnitOfWork = RoomUnitOfWork(database),
     ): TaskRepository =
         TaskRepositoryImpl(
             taskDao = database.taskDao(),
@@ -247,8 +346,80 @@ class ProfileStaleWriterGuardTest {
             currentUser = identity,
             syncRepository = sync,
             dependencyValidator = DependencyValidatorImpl(database.taskDao(), identity),
-            unitOfWork = RoomUnitOfWork(database),
+            unitOfWork = unitOfWork,
         )
+
+    /**
+     * The real outbox row is written inside the caller's Room transaction, so a
+     * failure later in that transaction rolls the queue row back with the entity.
+     */
+    private class OutboxWritingSyncRepository(private val database: AppDatabase, private val scope: SyncScope) :
+        FakeSyncRepository() {
+        override suspend fun enqueue(entity: SyncableEntity): Result<Unit> {
+            val result = super.enqueue(entity)
+            if (result.isSuccess) insertOutbox(entity)
+            return result
+        }
+
+        override suspend fun enqueue(
+            entity: SyncableEntity,
+            scope: SyncScope,
+        ): Result<Unit> {
+            val result = super.enqueue(entity, scope)
+            if (result.isSuccess) insertOutbox(entity, scope)
+            return result
+        }
+
+        private suspend fun insertOutbox(
+            entity: SyncableEntity,
+            scope: SyncScope = this.scope,
+        ) {
+            database.syncOutboxDao().insert(
+                SyncOutboxEntity(
+                    patchId = "patch-${entity.syncId}",
+                    ownerId = scope.ownerId,
+                    profileId = scope.profileId,
+                    entityId = entity.syncId,
+                    entityType = entity.docType.key,
+                    payload = "{}",
+                    createdAt = 0L,
+                ),
+            )
+        }
+    }
+
+    private class GatedProfileDao(private val delegate: ProfileDao) : ProfileDao by delegate {
+        val readStarted = CompletableDeferred<Unit>()
+        val releaseRead = CompletableDeferred<Unit>()
+        private var armed = false
+
+        fun arm() {
+            armed = true
+        }
+
+        override suspend fun getById(id: String): ProfileEntity? {
+            if (armed) {
+                armed = false
+                readStarted.complete(Unit)
+                releaseRead.await()
+            }
+            return delegate.getById(id)
+        }
+    }
+
+    private class SignallingUnitOfWork(private val delegate: UnitOfWork) : UnitOfWork {
+        val started = CompletableDeferred<Unit>()
+
+        override suspend fun <R> write(block: suspend () -> R): R {
+            started.complete(Unit)
+            return delegate.write(block)
+        }
+
+        override suspend fun <R> writeWithAfterCommit(block: suspend ((suspend () -> Unit) -> Unit) -> R): R {
+            started.complete(Unit)
+            return delegate.writeWithAfterCommit(block)
+        }
+    }
 
     /** The two profiles a delete needs: the one it removes and the one it keeps. */
     private suspend fun seedProfiles(database: AppDatabase) {

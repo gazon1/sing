@@ -89,6 +89,7 @@ done
 | `2026-11-22-sync-task-sort-order.sql` | поле sortOrder задачи в allowlist |
 | `2026-12-16-sync_profile_documents.sql` | профиль как документ; перенос старых колонок в `doc` |
 | `2026-12-17-sync-capabilities-devices.sql` | capabilities-фильтр pull, реестр устройств и legacy-наблюдение |
+| `2026-12-18-sync-profile-snapshot.sql` | server snapshot профильных документов (включая tombstones) для восстановления после обновления legacy-клиента |
 
 `infra/supabase/sync_field_allowlist_seed.sql` — описание, а не миграция: он
 перечисляет имена полей, которые сервер принимает в патче, и лежит вне

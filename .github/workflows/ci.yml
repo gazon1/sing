@@ -97,6 +97,10 @@ jobs:
               - 'config/**'
               - '.github/**'
               - '.githooks/**'
+              # The static lane runs the Supabase schema integrity gate; a
+              # migration or SQL fixture change has to select the lane that
+              # checks the migration corpus, even when no script changed.
+              - 'infra/supabase/**'
             android:
               - 'androidApp/**'
               - 'shared/src/android*/**'

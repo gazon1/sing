@@ -110,6 +110,16 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
         return parseEventsPage(body, sinceLsn, limit)
     }
 
+    override suspend fun getProfileSnapshot(): List<JsonObject> {
+        val body =
+            callRpc("sync_profile_snapshot") { function ->
+                rpc.call(function, JsonObject(emptyMap()))
+            }.readObject("the profile snapshot")
+        return body
+            .requiredArray("profiles", "the profile snapshot")
+            .map { it.asObjectOrMalformed("the profile snapshot contains a non-object document") }
+    }
+
     private fun parseEventsPage(
         body: String,
         sinceLsn: Long,

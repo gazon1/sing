@@ -163,7 +163,7 @@ class DevicesSectionTest {
             }
 
             assertTextDisplayed(
-                "Removing a device deletes only its entry in this device list. Tasks, notes, profiles, attachments and sync history are not deleted; this is not a sign-out from the account and does not revoke the authorization session of the device.",
+                "Removing a device deletes only its entry in this device list. Tasks, notes, profiles, attachments and sync history are not deleted; this is not a sign-out from the account and does not revoke the authorization session of the device. A device that keeps syncing while still signed in can appear again on its next heartbeat.",
             )
             clickTag(TestTags.Sync.deviceDelete("phone"))
             assertTextDisplayed("Remove device?")

@@ -217,8 +217,18 @@ internal class SyncDocumentWriter(
      * is either there or not — there is no half a profile, and no field of it that a
      * device may fill in from the row it already holds.
      */
-    private fun profileDocument(document: JsonObject): ProfileDocument =
-        StableJson.decodeFromString(serializer<ProfileDocument>(), document.toString())
+    private fun profileDocument(document: JsonObject): ProfileDocument {
+        // Legacy profile rows could have a NULL emoji, which the migrated document
+        // preserves as JSON null. The local entity stores a non-null string, so
+        // normalize only at the decode boundary instead of changing server data.
+        val normalized =
+            if (document["emoji"] is kotlinx.serialization.json.JsonNull) {
+                document + ("emoji" to JsonPrimitive(""))
+            } else {
+                document
+            }
+        return StableJson.decodeFromString(serializer<ProfileDocument>(), normalized.toString())
+    }
 
     /**
      * The document as a task document: the row, and the parts the sender spoke about.

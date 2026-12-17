@@ -72,6 +72,24 @@ Two response shapes are deliberate:
 The pull filter keeps `owner_id = auth.uid()` and `SECURITY DEFINER`;
 capabilities never widen the caller's scope.
 
+### Profile recovery after a legacy client updates
+
+A legacy client advancing its cursor over a later legacy event can miss a
+profile create or tombstone that sits below that cursor. The filtered feed
+cannot selectively replay those rows to this client without an acknowledgement
+protocol, and the warning about an outdated device is not a data repair.
+
+So the capabilities-aware client reconciles an owner-derived snapshot of the
+account's profile documents (`sync_profile_snapshot()`) once per process before
+reading the feed. The snapshot includes live documents and tombstones in the same
+document shape the feed uses. It is applied through the ordinary profile pull
+handler, so live rows upsert and tombstones remove the profile with its content;
+applying it repeatedly is idempotent. A snapshot fetch/apply failure fails the
+pull without advancing the stored cursor and is retried next cycle. The snapshot
+runs before the feed so any newer events pulled afterwards win. This is a
+profile bootstrap, not an acknowledgement protocol, and it does not change the
+legacy RPC.
+
 ### Device registry
 
 Each installation has one stable UUID, stored in the existing
@@ -159,10 +177,10 @@ inventing a device id or name for clients that never sent one.
 - The old pull call remains an array; the new call returns an object with cursor
   metadata. `SupabaseSyncApiClient` keeps the old `getEventsSince` path and adds
   `getEventsSincePage` for the new shape.
-- An old client's cursor advances over events it cannot apply; after it updates
-  it receives profile events produced from then on. Events that happened while
-  it was on the old build were deliberately filtered to it and are not replayed
-  by the filtered feed.
+- An old client's cursor advances over events it cannot apply; after it updates,
+  the once-per-process profile snapshot restores the current live profiles and
+  tombstones, including those below its saved cursor, before the feed resumes.
+  Events are not replayed through the legacy array feed.
 - A registry delete is bookkeeping only: documents, sync history, local data,
   sign-in state and authorization sessions are untouched, and session
   revocation is not implemented here.
@@ -176,6 +194,7 @@ inventing a device id or name for clients that never sent one.
 - `docs/decisions/2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope.md`
 - `infra/supabase/migrations/2026-12-16-sync_profile_documents.sql`
 - `infra/supabase/migrations/2026-12-17-sync-capabilities-devices.sql`
+- `infra/supabase/migrations/2026-12-18-sync-profile-snapshot.sql`
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/SyncContract.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/DeviceRegistry.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/DeviceRegistrationService.kt`

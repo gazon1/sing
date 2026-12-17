@@ -74,6 +74,17 @@ interface SyncApiClient {
         )
     }
 
+    /**
+     * Account-scoped profile snapshot, including tombstones, used once per process
+     * to reconcile profiles after an old client advanced its cursor past profile
+     * events it could not receive.
+     *
+     * Empty by default so simple test transports keep working. The production and
+     * shared-server transports implement it; the documents are applied through the
+     * normal profile pull handler and are idempotent.
+     */
+    suspend fun getProfileSnapshot(): List<JsonObject> = emptyList()
+
     /** Verifies connectivity to the sync endpoint. Returns success if reachable. */
     suspend fun testConnection(): Result<Unit>
 

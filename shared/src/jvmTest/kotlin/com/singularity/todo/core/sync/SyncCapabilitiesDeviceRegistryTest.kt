@@ -302,6 +302,44 @@ class SyncCapabilitiesDeviceRegistryTest {
         }
 
     @Test
+    fun `deleting a device is reversible by its next heartbeat and repeated delete is false`() =
+        runTest {
+            val server = SharedSyncServer()
+            val client = server.client(ACCOUNT)
+            client.registerDevice(registration("device-a", legacyKeys()))
+
+            assertTrue(client.deleteDevice("device-a"))
+            assertFalse(client.deleteDevice("device-a"))
+            assertTrue(client.listDevices().devices.isEmpty())
+
+            // A still-running device's next heartbeat legitimately registers it again.
+            client.registerDevice(registration("device-a", currentKeys(), version = "2.0"))
+            val devices = client.listDevices().devices
+            assertEquals(1, devices.size)
+            assertEquals("device-a", devices.single().deviceId)
+            assertEquals("2.0", devices.single().appVersion)
+            assertTrue(devices.single().isActive)
+            assertFalse(devices.single().needsUpdate)
+        }
+
+    @Test
+    fun `deleting a device does not clear the aggregate legacy observation`() =
+        runTest {
+            val server = SharedSyncServer()
+            val oldClient = server.client(ACCOUNT)
+            val currentClient = server.client(ACCOUNT)
+            oldClient.getEventsSince(0)
+            currentClient.registerDevice(registration("device-a", currentKeys()))
+
+            assertTrue(currentClient.deleteDevice("device-a"))
+
+            val snapshot = currentClient.listDevices()
+            assertTrue(snapshot.devices.isEmpty())
+            assertNotNull(snapshot.legacyObservation, "the legacy observation is separate from the registry")
+            assertTrue(snapshot.shouldWarn)
+        }
+
+    @Test
     fun `two concurrent registrations of one device collapse onto one row`() =
         runTest {
             val server = SharedSyncServer()

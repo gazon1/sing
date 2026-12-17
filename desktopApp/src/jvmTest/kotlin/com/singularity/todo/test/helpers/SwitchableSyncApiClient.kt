@@ -90,6 +90,13 @@ class SwitchableSyncApiClient(private val delegate: SyncApiClient) :
         return page
     }
 
+    override suspend fun getProfileSnapshot(): List<JsonObject> {
+        gate()
+        val documents = delegate.getProfileSnapshot()
+        loseAnswer()
+        return documents
+    }
+
     override suspend fun registerDevice(registration: DeviceRegistration) {
         gate()
         deviceDelegate.registerDevice(registration)

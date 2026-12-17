@@ -74,7 +74,10 @@ begin
         update public.sync_profiles p
         set doc = jsonb_build_object(
                 'name', coalesce(p.name, ''),
-                'emoji', coalesce(p.emoji, ''),
+                -- `emoji` was nullable in the legacy table. Preserve NULL as JSON
+                -- null instead of inventing an empty emoji; the local entity uses
+                -- an empty string only when rendering/storing a value it can hold.
+                'emoji', p.emoji,
                 'colorIdx', coalesce(p.color_idx, 0),
                 'isDefault', coalesce(p.is_default, false),
                 'createdAt',
