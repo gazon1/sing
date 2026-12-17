@@ -224,6 +224,36 @@ data class SyncEvent(
     fun belongsTo(scope: SyncScope): Boolean = profileId.isEmpty() || profileId == scope.profileId
 }
 
+/**
+ * One event the server sent with a document or event type this build cannot decode.
+ *
+ * The server filters events by capabilities, so a violation means a server or a
+ * response is wrong. It is carried rather than thrown so the rest of the page can
+ * still be applied and the violation can be reported.
+ */
+data class SyncProtocolViolation(
+    val serverLsn: Long,
+    val entityTypeKey: String,
+    val entityId: String,
+    val reason: String,
+    val code: String = "sync.unknown_entity_type",
+)
+
+/**
+ * One page of the capabilities-aware feed.
+ *
+ * [nextLsn] is the position the cursor may advance to — it covers rows the server
+ * scanned and filtered out for this client, so unsupported events cannot pin a
+ * cursor forever. [hasMore] says whether any row (supported or not) remains after
+ * [nextLsn].
+ */
+data class SyncEventsPage(
+    val events: List<SyncEvent>,
+    val nextLsn: Long,
+    val hasMore: Boolean,
+    val protocolViolations: List<SyncProtocolViolation> = emptyList(),
+)
+
 object SyncProtocol {
     /** Current protocol version. Events with protocolVersion > CURRENT are dropped. */
     const val CURRENT_PROTOCOL_VERSION = SyncContract.CURRENT_PROTOCOL_VERSION

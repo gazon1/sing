@@ -58,6 +58,11 @@ internal class PushPhase(
     private val writerProvider: () -> SyncDocumentWriter,
     private val retryPolicy: PatchRetryPolicy,
     private val scope: AutoCloseableCoroutineScope,
+    /**
+     * Stable installation id for the wire request. Null keeps older test constructions
+     * generating the per-request id they were written against.
+     */
+    private val deviceIdProvider: DeviceIdProvider? = null,
 ) {
     private val log = Logger.withTag("PushPhase")
 
@@ -400,13 +405,14 @@ internal class PushPhase(
             phases
                 .localStorage("sync.outbox.decode", "assemble the queued changes") {
                     val patches = batched.map { entity -> StableJson.decodeFromString<DeltaPatch>(entity.payload) }
+                    val stableDeviceId = deviceIdProvider?.getOrInitStableDeviceId()
                     PushPlan.Ready(
                         scope = activeScope!!,
                         pending = batched,
                         patches = patches,
                         request =
                             BatchPushRequest(
-                                deviceId = idGenerator.next(),
+                                deviceId = stableDeviceId ?: idGenerator.next(),
                                 profileId = activeScope.profileId,
                                 patches = patches,
                             ),

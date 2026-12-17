@@ -2,8 +2,13 @@ package com.singularity.todo.test.helpers
 
 import com.singularity.todo.core.sync.BatchPushRequest
 import com.singularity.todo.core.sync.BatchPushResponse
+import com.singularity.todo.core.sync.DeviceRegistration
+import com.singularity.todo.core.sync.DeviceRegistrySnapshot
+import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.sync.SyncApiClient
+import com.singularity.todo.core.sync.SyncDeviceApi
 import com.singularity.todo.core.sync.SyncEvent
+import com.singularity.todo.core.sync.SyncEventsPage
 import com.singularity.todo.core.sync.SyncOutboxEntity
 import kotlinx.serialization.json.JsonObject
 import java.io.IOException
@@ -23,7 +28,11 @@ import java.io.IOException
  *
  * @param delegate the transport that answers when this one lets it.
  */
-class SwitchableSyncApiClient(private val delegate: SyncApiClient) : SyncApiClient {
+class SwitchableSyncApiClient(private val delegate: SyncApiClient) :
+    SyncApiClient,
+    SyncDeviceApi {
+    private val deviceDelegate: SyncDeviceApi
+        get() = delegate as? SyncDeviceApi ?: error("the delegate does not implement SyncDeviceApi")
     override var onBeforeResponseLoop: (
         pending: MutableList<SyncOutboxEntity>,
         response: BatchPushResponse,
@@ -68,6 +77,37 @@ class SwitchableSyncApiClient(private val delegate: SyncApiClient) : SyncApiClie
         val events = delegate.getEventsSince(sinceLsn, limit)
         loseAnswer()
         return events
+    }
+
+    override suspend fun getEventsSincePage(
+        sinceLsn: Long,
+        limit: Int,
+        capabilities: Set<DocType>,
+    ): SyncEventsPage {
+        gate()
+        val page = delegate.getEventsSincePage(sinceLsn, limit, capabilities)
+        loseAnswer()
+        return page
+    }
+
+    override suspend fun registerDevice(registration: DeviceRegistration) {
+        gate()
+        deviceDelegate.registerDevice(registration)
+        loseAnswer()
+    }
+
+    override suspend fun listDevices(): DeviceRegistrySnapshot {
+        gate()
+        val snapshot = deviceDelegate.listDevices()
+        loseAnswer()
+        return snapshot
+    }
+
+    override suspend fun deleteDevice(deviceId: String): Boolean {
+        gate()
+        val deleted = deviceDelegate.deleteDevice(deviceId)
+        loseAnswer()
+        return deleted
     }
 
     /** A connection test answers with a failure rather than throwing. */

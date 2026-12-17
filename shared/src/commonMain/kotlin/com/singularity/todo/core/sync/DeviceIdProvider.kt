@@ -12,4 +12,13 @@ package com.singularity.todo.core.sync
 interface DeviceIdProvider {
     /** Initializes and returns the device ID. Safe to call multiple times. */
     suspend fun getOrInitDeviceId(): String
+
+    /**
+     * The stable UUID of this installation, without any per-process suffix.
+     *
+     * Used by the device registry. The default keeps minimal test doubles working;
+     * the production store overrides it with the persisted id that [getOrInitDeviceId]
+     * suffix-names per process.
+     */
+    suspend fun getOrInitStableDeviceId(): String = getOrInitDeviceId()
 }

@@ -43,14 +43,36 @@ interface SyncApiClient {
     suspend fun batchPush(request: BatchPushRequest): BatchPushResponse
 
     /**
-     * Events for the authenticated scope, after [sinceLsn].
+     * Events for the authenticated scope, after [sinceLsn], legacy call shape.
      *
      * The scope is not an argument: it is whoever the transport is authenticated as.
+     * Calls without capabilities are treated by the server as a legacy client, and
+     * receive only the legacy document types.
      */
     suspend fun getEventsSince(
         sinceLsn: Long,
         limit: Int = 50,
     ): List<SyncEvent>
+
+    /**
+     * Capabilities-aware pull page.
+     *
+     * The default implementation delegates to [getEventsSince], so simple test
+     * doubles keep working. The production transport overrides it to send the
+     * client's capability list and read the server's cursor metadata.
+     */
+    suspend fun getEventsSincePage(
+        sinceLsn: Long,
+        limit: Int = 50,
+        capabilities: Set<DocType> = SyncContract.CURRENT_CAPABILITIES,
+    ): SyncEventsPage {
+        val events = getEventsSince(sinceLsn, limit)
+        return SyncEventsPage(
+            events = events,
+            nextLsn = events.maxOfOrNull { it.serverLsn } ?: sinceLsn,
+            hasMore = events.size >= limit,
+        )
+    }
 
     /** Verifies connectivity to the sync endpoint. Returns success if reachable. */
     suspend fun testConnection(): Result<Unit>

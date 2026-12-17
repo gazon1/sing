@@ -5,15 +5,21 @@ package com.singularity.todo.test.fakes
 import com.singularity.todo.core.sync.BatchPushRequest
 import com.singularity.todo.core.sync.BatchPushResponse
 import com.singularity.todo.core.sync.DeltaPatch
+import com.singularity.todo.core.sync.DeviceRegistration
+import com.singularity.todo.core.sync.DeviceRegistrySnapshot
 import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.sync.FieldChange
 import com.singularity.todo.core.sync.FieldOp
 import com.singularity.todo.core.sync.Hlc
+import com.singularity.todo.core.sync.LegacyClientObservation
 import com.singularity.todo.core.sync.PatchResult
+import com.singularity.todo.core.sync.RegisteredSyncDevice
 import com.singularity.todo.core.sync.SyncApiClient
 import com.singularity.todo.core.sync.SyncContract
+import com.singularity.todo.core.sync.SyncDeviceApi
 import com.singularity.todo.core.sync.SyncEvent
 import com.singularity.todo.core.sync.SyncEventType
+import com.singularity.todo.core.sync.SyncEventsPage
 import com.singularity.todo.core.sync.SyncOutboxEntity
 import com.singularity.todo.core.sync.SyncProtocol
 import kotlinx.coroutines.CompletableDeferred
@@ -130,6 +136,12 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
     /** The event feed, one list per owner. The lsn counter is global. */
     private val events = mutableMapOf<String, MutableList<SyncEvent>>()
 
+    /** Registered devices per account, keyed by device id. */
+    private val devices = mutableMapOf<String, MutableMap<String, StoredDevice>>()
+
+    /** Last time an account called the legacy pull RPC without capabilities. */
+    private val legacyObservations = mutableMapOf<String, Long>()
+
     /**
      * The answers already given, keyed by [PatchKey]: the owner, the profile,
      * the row's type and entity, and the patch id. The row's dimensions are in
@@ -201,22 +213,104 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
         sinceLsn: Long,
         limit: Int,
         account: String,
-    ): List<SyncEvent> {
+    ): List<SyncEvent> = pullPage(sinceLsn, limit, account, capabilities = null, recordLegacy = true).events
+
+    /**
+     * Capabilities-aware pull page, mirroring the production server: the window is
+     * the first [limit] rows after the cursor regardless of type, the returned events
+     * are the supported subset, [SyncEventsPage.nextLsn] advances over rows the
+     * client does not support, and [SyncEventsPage.hasMore] reports whether any row
+     * remains after that position.
+     */
+    internal suspend fun pullPage(
+        sinceLsn: Long,
+        limit: Int,
+        account: String,
+        capabilities: Set<String>?,
+        recordLegacy: Boolean,
+    ): SyncEventsPage {
         // Before the lock: a pull that waits here must not hold the server,
         // or the other device could not push while this one is paused.
         pullGate?.enter()
         return mutex.withLock {
+            val now = clock.now().toEpochMilliseconds()
+            if (recordLegacy && capabilities == null) {
+                legacyObservations[account] = now
+            }
             // No sort: the feed is append-only and [prune] only removes entries,
             // so it is already ordered by `serverLsn` — filtering preserves that
-            // order, and the first `limit` of it is the page. Sorting here would
-            // be dead work over up to [TARGET_RETAINED_EVENTS] events, per pull,
-            // inside the mutex.
-            events[account]
-                .orEmpty()
-                .filter { it.serverLsn > sinceLsn }
-                .take(limit)
+            // order, and the first `limit` of it is the window.
+            val accountEvents = events[account].orEmpty()
+            val window = accountEvents.filter { it.serverLsn > sinceLsn }.take(limit)
+            val allowed =
+                capabilities
+                    ?: SyncContract.wireCapabilityKeys(SyncContract.LEGACY_CAPABILITIES).toSet()
+            val supported = window.filter { it.entityType.key in allowed }
+            val nextLsn = window.maxOfOrNull { it.serverLsn } ?: sinceLsn
+            val hasMore = accountEvents.any { it.serverLsn > nextLsn }
+            SyncEventsPage(events = supported, nextLsn = nextLsn, hasMore = hasMore)
         }
     }
+
+    internal suspend fun registerDevice(
+        registration: DeviceRegistration,
+        account: String,
+    ) {
+        mutex.withLock {
+            val now = clock.now().toEpochMilliseconds()
+            val byAccount = devices.getOrPut(account) { mutableMapOf() }
+            val existing = byAccount[registration.deviceId]
+            byAccount[registration.deviceId] =
+                StoredDevice(
+                    registration = registration,
+                    lastSeenAt = now,
+                    createdAt = existing?.createdAt ?: now,
+                )
+        }
+    }
+
+    internal suspend fun listDevices(account: String): DeviceRegistrySnapshot =
+        mutex.withLock {
+            val now = clock.now().toEpochMilliseconds()
+            val windowMillis =
+                SyncContract.DEVICE_ACTIVE_WINDOW_DAYS.toLong() * MILLIS_PER_DAY
+            val currentKeys = SyncContract.wireCapabilityKeys(SyncContract.CURRENT_CAPABILITIES).toSet()
+            val registered =
+                devices[account]
+                    .orEmpty()
+                    .values
+                    .sortedByDescending { it.lastSeenAt }
+                    .map { stored ->
+                        val registration = stored.registration
+                        val missing = (currentKeys - registration.capabilities).sorted().toSet()
+                        RegisteredSyncDevice(
+                            deviceId = registration.deviceId,
+                            deviceName = registration.deviceName,
+                            platform = registration.platform,
+                            appVersion = registration.appVersion,
+                            protocolVersion = registration.protocolVersion,
+                            capabilities = registration.capabilities,
+                            missingCapabilities = missing,
+                            needsUpdate = missing.isNotEmpty(),
+                            isActive = now - stored.lastSeenAt <= windowMillis,
+                            lastSeenAt = stored.lastSeenAt,
+                            createdAt = stored.createdAt,
+                        )
+                    }
+            val legacy =
+                legacyObservations[account]
+                    ?.takeIf { now - it <= windowMillis }
+                    ?.let { LegacyClientObservation(lastSeenAt = it) }
+            DeviceRegistrySnapshot(devices = registered, legacyObservation = legacy)
+        }
+
+    internal suspend fun deleteDevice(
+        deviceId: String,
+        account: String,
+    ): Boolean =
+        mutex.withLock {
+            devices[account]?.remove(deviceId) != null
+        }
 
     // Not a `suspend` function: there is nothing to suspend for. The client's own
     // `testConnection` is the suspending one — it is the port's method.
@@ -642,6 +736,9 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
         }
     }
 
+    /** The device id a device row was registered under and its clocks. */
+    private data class StoredDevice(val registration: DeviceRegistration, val lastSeenAt: Long, val createdAt: Long)
+
     /** The identity of a row: the owner, the profile, the type and the entity. */
     private data class RowKey(
         val account: String,
@@ -684,6 +781,9 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
 
         /** How many idempotency answers are remembered before the oldest go. */
         const val MAX_RETAINED_ANSWERS = 4096
+
+        /** Milliseconds in a day, for the shared device registry freshness window. */
+        const val MILLIS_PER_DAY = 86_400_000L
 
         /**
          * The node id the server's legacy path orders a clockless patch under.
@@ -737,7 +837,9 @@ class PullPause internal constructor() {
  * with the old account's events, and the client filters events by profile but
  * not by owner — so the two have to agree.
  */
-class SharedSyncClient(private val server: SharedSyncServer, authenticatedAs: String) : SyncApiClient {
+class SharedSyncClient(private val server: SharedSyncServer, authenticatedAs: String) :
+    SyncApiClient,
+    SyncDeviceApi {
     /** The account this transport is authenticated as. */
     var authenticatedAs: String = authenticatedAs
 
@@ -749,6 +851,27 @@ class SharedSyncClient(private val server: SharedSyncServer, authenticatedAs: St
         sinceLsn: Long,
         limit: Int,
     ): List<SyncEvent> = server.pull(sinceLsn, limit, authenticatedAs)
+
+    override suspend fun getEventsSincePage(
+        sinceLsn: Long,
+        limit: Int,
+        capabilities: Set<DocType>,
+    ): SyncEventsPage =
+        server.pullPage(
+            sinceLsn = sinceLsn,
+            limit = limit,
+            account = authenticatedAs,
+            capabilities = SyncContract.wireCapabilityKeys(capabilities).toSet(),
+            recordLegacy = false,
+        )
+
+    override suspend fun registerDevice(registration: DeviceRegistration) {
+        server.registerDevice(registration, authenticatedAs)
+    }
+
+    override suspend fun listDevices(): DeviceRegistrySnapshot = server.listDevices(authenticatedAs)
+
+    override suspend fun deleteDevice(deviceId: String): Boolean = server.deleteDevice(deviceId, authenticatedAs)
 
     override suspend fun testConnection(): Result<Unit> = server.testConnection()
 

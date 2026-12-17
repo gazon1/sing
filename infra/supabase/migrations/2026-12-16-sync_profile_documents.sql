@@ -20,10 +20,18 @@
 --     every device of the account has to learn about it. `sync_events_since`
 --     already hands an event whose `profile_id` is empty to every profile's feed.
 --
--- The old columns (`name`, `emoji`, `color_idx`, `is_default`) go: a row of this
--- table is a document now, and a document's fields live in `doc`. `name` is
--- `not null` with no default, so it would refuse every insert the new shape
--- makes.
+-- Existing rows are converted before the legacy columns are dropped. The legacy
+-- columns hold a profile as columns, while the document form is a JSON object
+-- with the wire names (`colorIdx`, `isDefault`, `createdAt`, `updatedAt`), so a
+-- migration that only altered the table would erase every existing profile. The
+-- conversion is guarded by the presence of the old columns and only touches rows
+-- whose document is still empty, so re-applying the migration does not overwrite
+-- a document already written.
+--
+-- `created_at` and `updated_at` stay as the document table's own typed columns
+-- (`sync_apply_ops` and `sync_insert_row` maintain them for every type); their
+-- values are also copied into the document as `createdAt`/`updatedAt` before the
+-- remaining legacy columns go.
 --
 -- See ADR `2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope`.
 
@@ -38,16 +46,84 @@
 -- reformatted SQL. Re-derive with
 -- `select md5(prosrc) from pg_proc where proname like 'sync\_%'`.
 
+-- Add the document columns first: the data transfer below writes into them.
+alter table sync_profiles
+    add column if not exists profile_id text not null default '',
+    add column if not exists doc jsonb not null default '{}'::jsonb,
+    add column if not exists deleted_at bigint;
+
+-- Move existing profile rows from the legacy columns into the document. The
+-- timestamps are stored as ISO-8601 strings, the wire form the client's Instant
+-- serializer uses; the old columns are epoch milliseconds. `field_versions` keys
+-- are renamed alongside the fields so the per-field merge compares the right
+-- clocks after the move. Only an empty doc is migrated: a document written by a
+-- newer client, or by an earlier application of this migration, is kept as is.
+do $migrate_profiles$
+declare
+    v_has_legacy_columns boolean;
+begin
+    select exists (
+        select 1
+        from information_schema.columns
+        where table_schema = 'public'
+          and table_name = 'sync_profiles'
+          and column_name = 'color_idx'
+    ) into v_has_legacy_columns;
+
+    if v_has_legacy_columns then
+        update public.sync_profiles p
+        set doc = jsonb_build_object(
+                'name', coalesce(p.name, ''),
+                'emoji', coalesce(p.emoji, ''),
+                'colorIdx', coalesce(p.color_idx, 0),
+                'isDefault', coalesce(p.is_default, false),
+                'createdAt',
+                case
+                    when p.created_at is null or p.created_at <= 0 then '1970-01-01T00:00:00Z'
+                    else to_char(
+                        to_timestamp(p.created_at / 1000.0) at time zone 'UTC',
+                        'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
+                    )
+                end,
+                'updatedAt',
+                case
+                    when p.updated_at is null or p.updated_at <= 0 then '1970-01-01T00:00:00Z'
+                    else to_char(
+                        to_timestamp(p.updated_at / 1000.0) at time zone 'UTC',
+                        'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
+                    )
+                end
+            ),
+            field_versions =
+                (coalesce(p.field_versions, '{}'::jsonb)
+                    - 'color_idx' - 'is_default' - 'created_at' - 'updated_at')
+                || jsonb_strip_nulls(
+                    jsonb_build_object(
+                        'name', p.field_versions -> 'name',
+                        'emoji', p.field_versions -> 'emoji',
+                        'colorIdx',
+                        coalesce(p.field_versions -> 'color_idx', p.field_versions -> 'colorIdx'),
+                        'isDefault',
+                        coalesce(p.field_versions -> 'is_default', p.field_versions -> 'isDefault'),
+                        'createdAt',
+                        coalesce(p.field_versions -> 'created_at', p.field_versions -> 'createdAt'),
+                        'updatedAt',
+                        coalesce(p.field_versions -> 'updated_at', p.field_versions -> 'updatedAt')
+                    )
+                )
+        where coalesce(p.doc, '{}'::jsonb) = '{}'::jsonb;
+    end if;
+end
+$migrate_profiles$;
+
+-- Only after the data has moved into `doc`/`field_versions` do the legacy
+-- columns go. `name` is `not null` with no default, so it would refuse every
+-- insert the new shape makes.
 alter table sync_profiles
     drop column if exists name,
     drop column if exists emoji,
     drop column if exists color_idx,
     drop column if exists is_default;
-
-alter table sync_profiles
-    add column if not exists profile_id text not null default '',
-    add column if not exists doc jsonb not null default '{}'::jsonb,
-    add column if not exists deleted_at bigint;
 
 -- The three access shapes the other document tables have: the live rows, the
 -- owner's rows, and the per-field clocks. The old `sync_profiles_owner_idx` on

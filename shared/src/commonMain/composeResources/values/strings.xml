@@ -818,5 +818,32 @@
         <item quantity="one">%1$d item is not shown right now</item>
         <item quantity="other">%1$d items are not shown right now</item>
     </plurals>
+
+    <!-- Devices registered by this account, and whether they can receive every
+         synchronised type. The warning is the product wording asked for by
+         #3662; the legacy notice is deliberately separate because an old client
+         without a device id is not a named device. -->
+    <string name="devices_section_title">Devices</string>
+    <string name="devices_loading">Loading devices…</string>
+    <string name="devices_empty">No registered devices yet</string>
+    <string name="devices_load_error">Could not load devices</string>
+    <string name="devices_stale_notice">Showing last known device status; refresh failed</string>
+    <string name="devices_retry">Retry</string>
+    <string name="devices_update_warning">Some devices use an older version of the app. New data types such as profiles will not sync on them. Update the app on those devices to sync all data.</string>
+    <string name="devices_legacy_notice">Activity from a device with an older version of the app was detected. Its name and individual status are unavailable.</string>
+    <string name="devices_status_up_to_date">Up to date</string>
+    <string name="devices_status_update_required">Update required</string>
+    <string name="devices_status_inactive">Inactive</string>
+    <string name="devices_last_seen">Last seen: %1$s</string>
+    <string name="devices_missing_capabilities">Not syncing: %1$s</string>
+    <string name="devices_platform_android">Android</string>
+    <string name="devices_platform_desktop">Desktop</string>
+    <string name="devices_platform_unknown">Unknown platform</string>
+    <string name="devices_unknown_name">Unknown device</string>
+    <string name="devices_unknown_version">unknown</string>
+    <string name="devices_delete">Remove</string>
+    <string name="devices_delete_title">Remove device?</string>
+    <string name="devices_delete_body">Remove %1$s from this account\'s device list? This does not delete your tasks, notes, or sync history, and does not sign the device out.</string>
+    <string name="devices_delete_confirm">Remove</string>
 </resources>
 

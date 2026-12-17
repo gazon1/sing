@@ -51,16 +51,79 @@ import kotlinx.serialization.serializer
 object SyncContract {
     // ── Versions ───────────────────────────────────────────────────────────────
 
-    /** Protocol version sent in every [DeltaPatch]. Events with a higher version are dropped. */
+    /**
+     * Protocol version sent in every [DeltaPatch]. Events with a higher version are dropped.
+     *
+     * ## Why adding a document type does not bump this
+     *
+     * Protocol version is the transport's breaking-change declaration, not a feature
+     * list. The profile document joined the protocol without changing the shape of
+     * the old events, so bumping the version would have made every old client drop
+     * legacy events it can still apply. Compatibility with older clients is decided
+     * by [capabilities], which names the document types a client understands.
+     */
     const val CURRENT_PROTOCOL_VERSION = 1
 
     /** Event schema version. Events with a higher schema version are dropped. */
     const val EVENT_SCHEMA_VERSION = 1
 
+    // ── Capabilities ───────────────────────────────────────────────────────────
+
+    /**
+     * The document types that existed before [DocType.Profile] was added.
+     *
+     * Explicit, and deliberately not derived from [DocType.entries]: `entries` already
+     * contains `Profile`, and a legacy client is defined by *not* understanding it.
+     * This is the single source of that legacy set for the Kotlin side.
+     */
+    val LEGACY_CAPABILITIES: Set<DocType> =
+        setOf(
+            DocType.Task,
+            DocType.Note,
+            DocType.Project,
+            DocType.Tag,
+            DocType.TagGroup,
+            DocType.TimeEntry,
+        )
+
+    /**
+     * Every document type this build understands, including the account-scoped
+     * profile document. The single source of truth for the Kotlin side.
+     */
+    val CURRENT_CAPABILITIES: Set<DocType> = LEGACY_CAPABILITIES + DocType.Profile
+
     // ── Synchronisable document types ─────────────────────────────────────────
 
     /** Every [DocType] this client can sync. */
-    val SYNCABLE_DOC_TYPES: Set<DocType> = DocType.entries.toSet()
+    val SYNCABLE_DOC_TYPES: Set<DocType> = CURRENT_CAPABILITIES
+
+    /**
+     * The wire form of a capability set: the entity type keys the server understands
+     * as a JSON array of strings, sorted so the request bytes are deterministic.
+     */
+    fun wireCapabilityKeys(capabilities: Set<DocType>): List<String> = capabilities.map { it.key }.sorted()
+
+    /**
+     * Reads capability keys from the wire. Unknown keys are ignored — the caller's
+     * capability set is what this build supports, not what a future server might name.
+     */
+    fun capabilitiesFromWire(keys: Iterable<String>): Set<DocType> =
+        keys.mapNotNull { key -> DocType.entries.firstOrNull { it.key == key } }.toSet()
+
+    /** Whether [capabilities] covers every type in [CURRENT_CAPABILITIES]. */
+    fun isCurrent(capabilities: Set<DocType>): Boolean = capabilities.containsAll(CURRENT_CAPABILITIES)
+
+    /**
+     * How long a device or legacy-client observation stays "active" in the registry.
+     *
+     * Declared here once and matched by `sync_device_active_window()` on the server;
+     * the server computes the `active` flag from its own clock, the UI trusts the
+     * flag and never repeats this timeout.
+     */
+    const val DEVICE_ACTIVE_WINDOW_DAYS = 30
+
+    /** How often a signed-in device refreshes its heartbeat when the payload is unchanged. */
+    const val DEVICE_HEARTBEAT_INTERVAL_MINUTES = 5
 
     // ── The field lists ─────────────────────────────────────────────────────────
     //

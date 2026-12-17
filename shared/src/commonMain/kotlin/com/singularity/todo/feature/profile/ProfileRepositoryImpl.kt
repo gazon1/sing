@@ -2,7 +2,6 @@ package com.singularity.todo.feature.profile
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
-import co.touchlab.kermit.Logger
 import com.singularity.todo.core.database.AfterCommitFailure
 import com.singularity.todo.core.database.ProfileDao
 import com.singularity.todo.core.database.ProfileEntity
@@ -128,8 +127,6 @@ class ProfileRepositoryImpl(
             collaborators.syncRepositoryProvider()
                 ?: error("No sync queue is available to queue the profile's document")
 
-    private val log = Logger.withTag("ProfileRepositoryImpl")
-
     /**
      * The stored active profile, or null when this process does not have one.
      *
@@ -192,12 +189,11 @@ class ProfileRepositoryImpl(
                 if (!item.isDefault && item.id != ProfileId.default) {
                     val document = ProfileDocument.of(item, UserId.fromString(owner))
                     val scope = SyncScope.account(owner)
-                    syncRepository.enqueue(document, scope).onFailure { failure ->
-                        log.e(failure) {
-                            "the profile ${item.id.value} is saved locally and its document was " +
-                                "not queued: the other devices will not learn about it"
-                        }
-                    }
+                    // A failed enqueue must fail the whole write: reporting success would
+                    // leave a locally saved profile whose document was never queued, and
+                    // nothing would ever notice the sync was lost. Throwing rolls back the
+                    // row with the patch that describes it.
+                    syncRepository.enqueue(document, scope).getOrThrow()
                 }
             }
             item
@@ -233,12 +229,7 @@ class ProfileRepositoryImpl(
                 if (!domain.isDefault && domain.id != ProfileId.default) {
                     val document = ProfileDocument.of(domain, UserId.fromString(owner))
                     val scope = SyncScope.account(owner)
-                    syncRepository.enqueue(document, scope).onFailure { failure ->
-                        log.e(failure) {
-                            "the profile ${domain.id.value} is saved locally and its document was " +
-                                "not queued: the other devices will not learn about it"
-                        }
-                    }
+                    syncRepository.enqueue(document, scope).getOrThrow()
                 }
             }
             domain
@@ -379,13 +370,7 @@ class ProfileRepositoryImpl(
                                         deletedAt = clock.now(),
                                     )
                                 val scope = SyncScope.account(owner)
-                                syncRepository.enqueue(tombstone, scope).onFailure { failure ->
-                                    log.e(failure) {
-                                        "the profile ${profileId.value} is deleted locally and its " +
-                                            "tombstone was not queued: the other devices will not " +
-                                            "learn about it"
-                                    }
-                                }
+                                syncRepository.enqueue(tombstone, scope).getOrThrow()
                                 ProfileDeleteOutcome.Deleted
                             }
                         }

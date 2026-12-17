@@ -83,6 +83,12 @@ done
 | `2026-10-07-sync_schema.sql` | схема синхронизации, функции RPC |
 | `2026-10-24-backup_storage_bucket.sql` | бакет `backups` и его политики RLS |
 | `2026-10-24-google_calendar_grants.sql` | таблица грантов Google Calendar |
+| `2026-10-26-sync-workflow-state.sql` | поле workflowState в allowlist |
+| `2026-11-15-sync-task-description-html.sql` | поле descriptionHtml в allowlist |
+| `2026-11-22-sync-note-project-attachment.sql` | поле projectId заметки в allowlist |
+| `2026-11-22-sync-task-sort-order.sql` | поле sortOrder задачи в allowlist |
+| `2026-12-16-sync_profile_documents.sql` | профиль как документ; перенос старых колонок в `doc` |
+| `2026-12-17-sync-capabilities-devices.sql` | capabilities-фильтр pull, реестр устройств и legacy-наблюдение |
 
 `infra/supabase/sync_field_allowlist_seed.sql` — описание, а не миграция: он
 перечисляет имена полей, которые сервер принимает в патче, и лежит вне
@@ -106,6 +112,23 @@ docker exec supabase-db psql -U postgres -d postgres -tAc \
   "select count(*) from information_schema.tables
    where table_name='google_calendar_grants';"
 ```
+
+## SQL-тесты сети синхронизации
+
+После применения миграций можно прогнать серверные проверки:
+
+```bash
+docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  -f docs/sync-server-integration-test.sql
+docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  -f infra/supabase/tests/2026-12-16-profile-migration-regression.sql
+```
+
+Первый файл проверяет RPC синхронизации (включая capabilities и реестр устройств) на
+подготовленных пользователях из своего заголовка; второй создаёт legacy-строку
+`sync_profiles`, применяет миграцию документов и проверяет перенос данных, после чего
+откатывает транзакцию. Запускать их следует на базе без пользовательских данных или
+в обёртке `begin; … rollback;`.
 
 ## Приложение — на этот стек
 

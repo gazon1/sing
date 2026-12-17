@@ -85,32 +85,102 @@ internal fun eventTypeOrNull(key: String): SyncEventType? = SyncEventType.entrie
  * `protocolVersion` — a declared, versioned break — rather than by a type name
  * this build happens not to recognise.
  */
-internal fun JsonObject.toSyncEvent(): SyncEvent {
+internal fun JsonObject.toSyncEvent(): SyncEvent =
+    when (val parsed = toSyncEventOrViolation()) {
+        is ParsedEvent.Known -> parsed.event
+        is ParsedEvent.Violation -> throw AppError.Network(parsed.violation.reason, code = parsed.violation.code)
+    }
+
+internal sealed interface ParsedEvent {
+    data class Known(val event: SyncEvent) : ParsedEvent
+
+    data class Violation(val violation: SyncProtocolViolation) : ParsedEvent
+}
+
+/**
+ * Reads an event, separating a recognisable-but-unsupported type from a malformed
+ * row. A row with a valid log position but an unknown type becomes a protocol
+ * violation the pull loop can report and step over; a row missing required fields
+ * is a malformed response and fails the page.
+ */
+internal fun JsonObject.toSyncEventOrViolation(): ParsedEvent {
+    val serverLsn = requiredLong("serverLsn", "an event")
     val entityId = requiredString("entityId", "an event")
     val typeKey = requiredString("entityType", "the event for $entityId")
-    val docType =
-        docTypeOrNull(typeKey) ?: throw AppError.Network(
-            "The server sent an event of unknown type '$typeKey' for entity $entityId; " +
-                "this build understands ${DocType.entries.joinToString { it.key }}.",
-            code = "sync.unknown_entity_type",
+    val docType = docTypeOrNull(typeKey)
+    if (docType == null) {
+        return ParsedEvent.Violation(
+            SyncProtocolViolation(
+                serverLsn = serverLsn,
+                entityTypeKey = typeKey,
+                entityId = entityId,
+                reason =
+                    "The server sent an event of unknown type '$typeKey' for entity $entityId; " +
+                        "this build understands ${DocType.entries.joinToString { it.key }}.",
+                code = "sync.unknown_entity_type",
+            ),
         )
+    }
     val eventKey = requiredString("eventType", "the event for $entityId")
     val eventType =
-        eventTypeOrNull(eventKey) ?: throw AppError.Network(
-            "The server sent an event of unknown type '$eventKey' for entity $entityId.",
-            code = "sync.unknown_event_type",
+        eventTypeOrNull(eventKey) ?: return ParsedEvent.Violation(
+            SyncProtocolViolation(
+                serverLsn = serverLsn,
+                entityTypeKey = typeKey,
+                entityId = entityId,
+                reason = "The server sent an event of unknown type '$eventKey' for entity $entityId.",
+                code = "sync.unknown_event_type",
+            ),
         )
-    return SyncEvent(
-        serverLsn = requiredLong("serverLsn", "an event"),
-        entityId = entityId,
-        entityType = docType,
-        eventType = eventType,
-        data = this["data"],
-        createdAt = optionalLong("serverTs") ?: 0L,
-        protocolVersion = optionalLong("protocolVersion")?.toInt() ?: 1,
-        profileId = optionalString("profileId") ?: "",
+    return ParsedEvent.Known(
+        SyncEvent(
+            serverLsn = serverLsn,
+            entityId = entityId,
+            entityType = docType,
+            eventType = eventType,
+            data = this["data"],
+            createdAt = optionalLong("serverTs") ?: 0L,
+            protocolVersion = optionalLong("protocolVersion")?.toInt() ?: 1,
+            profileId = optionalString("profileId") ?: "",
+        ),
     )
 }
+
+internal fun JsonObject.requiredStringArray(
+    key: String,
+    what: String,
+): List<String> =
+    requiredArray(key, what).map { element ->
+        (element as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?: throw malformed("$what has a non-string entry in '$key'")
+    }
+
+internal fun JsonObject.requiredBoolean(
+    key: String,
+    what: String,
+): Boolean = optionalBoolean(key) ?: throw malformed("$what has no boolean '$key'")
+
+internal fun JsonElement.asObjectOrMalformed(what: String): JsonObject = this as? JsonObject ?: throw malformed(what)
+
+internal fun JsonObject.toRegisteredDevice(): RegisteredSyncDevice {
+    val deviceId = requiredString("deviceId", "a registered device")
+    return RegisteredSyncDevice(
+        deviceId = deviceId,
+        deviceName = optionalString("deviceName").orEmpty(),
+        platform = DevicePlatform.fromWire(optionalString("platform")),
+        appVersion = optionalString("appVersion").orEmpty(),
+        protocolVersion = optionalLong("protocolVersion")?.toInt() ?: 1,
+        capabilities = requiredStringArray("capabilities", "the device $deviceId").toSet(),
+        missingCapabilities = requiredStringArray("missingCapabilities", "the device $deviceId").toSet(),
+        needsUpdate = requiredBoolean("needsUpdate", "the device $deviceId"),
+        isActive = requiredBoolean("active", "the device $deviceId"),
+        lastSeenAt = requiredLong("lastSeenAt", "the device $deviceId"),
+        createdAt = requiredLong("createdAt", "the device $deviceId"),
+    )
+}
+
+internal fun JsonObject.toLegacyObservation(): LegacyClientObservation =
+    LegacyClientObservation(lastSeenAt = requiredLong("lastSeenAt", "a legacy observation"))
 
 internal fun JsonObject.toPatchResult(): PatchResult =
     PatchResult(

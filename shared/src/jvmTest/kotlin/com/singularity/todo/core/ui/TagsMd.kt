@@ -82,6 +82,7 @@ object TagsMd {
             "Plans",
             "Projects",
             "Pomodoro",
+            "Sync",
             "Dialog",
             "Backup",
             "Profile",
@@ -473,6 +474,18 @@ object TagsMd {
 
             "SavedSearches.chip" -> {
                 DynamicMeta(fnName, "Search", "My search", "Saved search chips")
+            }
+
+            "Sync.deviceRow" -> {
+                DynamicMeta(fnName, "Sync", "device-1", "Device rows in the Sync settings Devices section")
+            }
+
+            "Sync.deviceStatus" -> {
+                DynamicMeta(fnName, "Sync", "device-1", "Compatibility/activity status of one registered device")
+            }
+
+            "Sync.deviceDelete" -> {
+                DynamicMeta(fnName, "Sync", "device-1", "Remove button on one registered device")
             }
 
             "attentionNudge" -> {

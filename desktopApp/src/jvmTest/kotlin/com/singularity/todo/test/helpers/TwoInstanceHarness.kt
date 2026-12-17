@@ -9,6 +9,7 @@ import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.database.contract.createSqlDriver
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.sync.SyncApiClient
+import com.singularity.todo.core.sync.SyncDeviceApi
 import com.singularity.todo.core.sync.SyncOutcome
 import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.feature.profile.Profile
@@ -391,6 +392,7 @@ class TwoInstanceHarness private constructor(
                         // say whether that transaction holds.
                         single<UnitOfWork> { RoomUnitOfWork(database) }
                         single<SyncApiClient> { connection }
+                        single<SyncDeviceApi> { connection }
                         // Deterministic local auth: carriers call signIn/syncOnce and must
                         // never reach Supabase or the network. testPlatformModule() also
                         // binds FakeAuthRepository(), but binding it here makes the harness

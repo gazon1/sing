@@ -224,7 +224,6 @@ internal class PullPhase(
     ): PageResult {
         var maxLsn = sinceLsn
         var readFrom = sinceLsn
-        var lastPageFull = false
         var stalled: String? = null
         var received = 0
         var applied = 0
@@ -232,37 +231,53 @@ internal class PullPhase(
 
         var keepGoing = true
         while (keepGoing) {
-            val page = api.getEventsSince(readFrom, limit = PULL_PAGE_SIZE)
-            if (page.isEmpty()) {
+            val page =
+                api.getEventsSincePage(
+                    sinceLsn = readFrom,
+                    limit = PULL_PAGE_SIZE,
+                    capabilities = SyncContract.CURRENT_CAPABILITIES,
+                )
+            if (page.protocolViolations.isNotEmpty()) {
+                page.protocolViolations.forEach { violation ->
+                    dropped++
+                    phases.protocolViolation(
+                        AppError.Network(violation.reason, code = violation.code),
+                    )
+                }
+            }
+            if (page.events.isEmpty() && !page.hasMore && page.protocolViolations.isEmpty()) {
+                val next = maxOf(readFrom, page.nextLsn)
+                if (next > readFrom) maxLsn = maxOf(maxLsn, next)
                 keepGoing = false
             } else {
-                received += page.size
-                lastPageFull = page.size >= PULL_PAGE_SIZE
-
-                val outcome = applyPage(page, scope)
+                received += page.events.size
+                val outcome = applyPage(page.events, scope)
                 applied += outcome.applied
                 dropped += outcome.dropped
-                maxLsn = maxOf(maxLsn, outcome.maxLsn)
                 stalled = outcome.stalled
 
-                val next = page.maxOf { it.serverLsn }
-                if (next <= readFrom) {
+                val next =
+                    maxOf(
+                        readFrom,
+                        outcome.maxLsn,
+                        page.events.maxOfOrNull { it.serverLsn } ?: readFrom,
+                        page.nextLsn,
+                    )
+                if (stalled != null) {
+                    maxLsn = maxOf(maxLsn, outcome.maxLsn)
+                    keepGoing = false
+                } else if (next <= readFrom) {
                     log.w {
                         "The feed returned no position past lsn=$readFrom; " +
                             "stopping rather than asking again for the same page"
                     }
+                    maxLsn = maxOf(maxLsn, outcome.maxLsn)
                     keepGoing = false
                 } else {
                     readFrom = next
-                    keepGoing = stalled == null && lastPageFull
+                    maxLsn = maxOf(maxLsn, next)
+                    keepGoing = page.hasMore
                 }
-            }
-        }
-
-        if (lastPageFull && stalled == null) {
-            log.d {
-                "A page of exactly $PULL_PAGE_SIZE events arrived; the feed may hold " +
-                    "more, and a client-only loop cannot tell. The next cycle asks again."
             }
         }
 
@@ -331,7 +346,7 @@ internal class PullPhase(
                     dropped++
                     stalled = "an event this client cannot apply is at lsn=${event.serverLsn}"
                     log.w {
-                        "Dropping event at lsn=${event.serverLsn} for unknown type " +
+                        "Dropping event at lsn=${event.serverLsn} for type " +
                             "${event.entityType.key}; cursor stays at $maxLsn"
                     }
                     break
