@@ -243,43 +243,82 @@ abstract class IsolatedProcessTask : DefaultTask() {
         builder.directory(workingDirectory.get().asFile)
         builder.redirectErrorStream(true)
         val process = builder.start()
-        // The process and every process it starts belong to this task: nothing
-        // that runIsolated starts may outlive the call, on success, on failure,
-        // or on interruption.
-        try {
-            val output =
+
+        // stdout is read on its own thread: a read that blocks the caller
+        // cannot be interrupted by Gradle's cancellation, and the process
+        // would keep running with a full pipe. The reader caps the retained
+        // output and keeps draining the rest so the child never blocks.
+        val outputLimit = 1024 * 1024
+        val output = StringBuilder()
+        val readerThread =
+            Thread {
                 try {
-                    process.inputStream.bufferedReader(Charsets.UTF_8).readText()
-                } catch (e: InterruptedException) {
-                    terminateProcessTree(process)
-                    Thread.currentThread().interrupt()
-                    throw e
-                } catch (e: java.io.IOException) {
-                    terminateProcessTree(process)
-                    if (Thread.currentThread().isInterrupted) {
-                        Thread.currentThread().interrupt()
+                    val buf = CharArray(8192)
+                    val reader = process.inputStream.bufferedReader(Charsets.UTF_8)
+                    var retained = 0
+                    var done = false
+                    while (!done) {
+                        val n = reader.read(buf)
+                        if (n < 0) {
+                            done = true
+                        } else {
+                            if (retained < outputLimit) {
+                                val take = (outputLimit - retained).coerceAtMost(n)
+                                output.append(buf, 0, take)
+                                retained += take
+                            }
+                        }
                     }
-                    throw e
+                } catch (_: Exception) {
+                    // The stream closed underneath the reader: that is the end of
+                    // the output, not a failure of the task.
                 }
-            val code =
-                try {
-                    process.waitFor()
-                } catch (e: InterruptedException) {
-                    terminateProcessTree(process)
-                    Thread.currentThread().interrupt()
-                    throw e
-                }
-            if (code != 0) {
-                throw GradleException(what + " failed (exit code " + code + ")\n" + output.trim())
             }
-            return output
+        readerThread.name = "isolated-process-reader"
+        readerThread.isDaemon = true
+        readerThread.start()
+
+        // The process and every process it starts belong to this task.
+        try {
+            // Wait in a way that can be cancelled: Thread.interrupt is not
+            // delivered to Process.waitFor(), so poll and check the flag.
+            while (process.isAlive) {
+                if (Thread.currentThread().isInterrupted) {
+                    terminateProcessTree(process)
+                    readerThread.interrupt()
+                    runCatching { readerThread.join(1000) }
+                    Thread.currentThread().interrupt()
+                    throw InterruptedException()
+                }
+                process.waitFor(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }
+            runCatching { readerThread.join() }
+            val code = process.exitValue()
+            val text = output.toString()
+            if (code != 0) {
+                throw GradleException(what + " failed (exit code " + code + ")\n" + text.trim())
+            }
+            return text
+        } catch (e: InterruptedException) {
+            terminateProcessTree(process)
+            readerThread.interrupt()
+            runCatching { readerThread.join(1000) }
+            Thread.currentThread().interrupt()
+            throw e
+        } catch (e: java.io.IOException) {
+            terminateProcessTree(process)
+            readerThread.interrupt()
+            runCatching { readerThread.join(1000) }
+            if (Thread.currentThread().isInterrupted) {
+                Thread.currentThread().interrupt()
+            }
+            throw e
         } finally {
-            // On the success path the process has already exited, so this is a
-            // no-op; on any failure path it makes sure nothing is left behind.
-            // Cleanup errors must never replace the original failure.
             if (process.isAlive) {
                 terminateProcessTree(process)
             }
+            readerThread.interrupt()
+            runCatching { readerThread.join(1000) }
         }
     }
 

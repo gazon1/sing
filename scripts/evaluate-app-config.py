@@ -55,6 +55,7 @@ Exit code is 1 when anything is wrong, so it can fail a build.
 from __future__ import annotations
 
 import argparse
+import json
 import collections
 import dataclasses
 import os
@@ -278,6 +279,54 @@ def find_secret_values(values: Mapping[str, str]) -> list[str]:
     return findings
 
 
+def find_secret_values_in_data(data: object) -> list[str]:
+    """Every string value inside an evaluated configuration, checked for secrets.
+
+    The source scan and the environment scan both look at text that was written
+    by hand. A value that is COMPUTED — concatenated, interpolated, assembled
+    from several approved variables, or produced by an imported module — is
+    neither, and it is exactly the value the application ends up reading. The
+    evaluated JSON is that value, so it is checked here, recursively, across
+    every object and every collection in it.
+
+    The finding names the shape only, never the value: a diagnostic that
+    quotes the value would put the secret into a log, a build scan and a test
+    report.
+    """
+    findings: list[str] = []
+    seen: set[int] = set()
+
+    def walk(node: object) -> None:
+        if isinstance(node, str):
+            for label, pattern in SECRET_VALUE_PATTERNS:
+                if re.search(pattern, node):
+                    findings.append(
+                        f'a value in the evaluated configuration holds {label} — a secret never '
+                        'reaches a generated source file, a build cache entry or a build scan'
+                    )
+                    break
+            return
+        if isinstance(node, Mapping):
+            identity = id(node)
+            if identity in seen:
+                return
+            seen.add(identity)
+            for value in node.values():
+                walk(value)
+            return
+        if isinstance(node, (list, tuple, set, frozenset)):
+            identity = id(node)
+            if identity in seen:
+                return
+            seen.add(identity)
+            for value in node:
+                walk(value)
+            return
+
+    walk(data)
+    return findings
+
+
 def clean_output_dir(output_dir: pathlib.Path) -> None:
     """The generated tree, emptied before the generator writes into it.
 
@@ -327,21 +376,42 @@ def verify_generated_output(modules: list[pathlib.Path], output_dir: pathlib.Pat
     declare classes of the same name in different packages, and one of them
     missing is still a missing class.
     """
-    generated = collections.Counter(path.name for path in output_dir.rglob('*.kt'))
-    missing: list[str] = []
+    expected_names: list[str] = []
     for module in modules:
         class_name = module_class_name(module)
-        if class_name is None:
-            continue
-        if generated[class_name + '.kt'] == 0:
-            missing.append(
-                f'{module}: the generation wrote no {class_name}.kt — the generated tree does '
-                'not hold the class the module declares'
+        if class_name is not None:
+            expected_names.append(class_name)
+    expected = collections.Counter(expected_names)
+
+    generated_files = [path for path in output_dir.rglob('*.kt') if path.is_file()]
+    generated = collections.Counter(path.name for path in generated_files)
+
+    problems: list[str] = []
+    # Missing or under-generated classes.
+    for class_name, count in expected.items():
+        if generated[class_name + '.kt'] < count:
+            problems.append(
+                f'the generation wrote no {class_name}.kt — the generated tree does not hold '
+                'the class a module declares'
             )
-        else:
-            generated[class_name + '.kt'] -= 1
-    if missing:
-        raise PolicyError('\n'.join(missing))
+    # Unexpected Kotlin files left behind by a renamed or removed module.
+    expected_basenames = {name + '.kt' for name in expected}
+    for basename in sorted(set(generated)):
+        if basename not in expected_basenames:
+            problems.append(
+                f'{basename}: an unexpected Kotlin file in the generated tree — a renamed or '
+                'removed module left stale output behind'
+            )
+    # Duplicate class files beyond what the modules declare.
+    for basename, count in generated.items():
+        expected_count = expected.get(basename[:-3], 0) if basename.endswith('.kt') else 0
+        if count > expected_count:
+            problems.append(
+                f'{basename}: the generation wrote it {count} times, expected {expected_count} — '
+                'a duplicate class in the generated tree'
+            )
+    if problems:
+        raise PolicyError('\n'.join(problems))
 
 
 def build_command(
@@ -495,6 +565,18 @@ def evaluate(
     if output_dir is not None:
         clean_output_dir(output_dir)
     code = run(command, values, values, working_dir)
+    if code == 0 and output is not None and output.exists():
+        try:
+            evaluated = json.loads(output.read_text(encoding='utf-8'))
+        except (OSError, ValueError) as error:
+            raise PolicyError(f'{output}: the evaluated configuration cannot be read — {error}') from error
+        computed_secrets = find_secret_values_in_data(evaluated)
+        if computed_secrets:
+            try:
+                output.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise PolicyError('\n'.join(computed_secrets))
     if code == 0 and output_dir is not None:
         verify_generated_output(modules, output_dir)
     return code
