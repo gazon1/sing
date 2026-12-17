@@ -32,6 +32,7 @@
 
 :adr-cli	not mapped by decision	a command line tool, not application code
 :import-cli	not mapped by decision	a command line tool, not application code
+:shared-test-fixtures	not mapped by decision	the test fixtures of the application - doubles that no installed artefact carries
 :detekt-rules	not mapped by decision	a detekt plugin, not application code
 :tools:unwritten-properties	not mapped by decision	a KSP processor, not application code
 :tools	no production code	the container of the KSP processor

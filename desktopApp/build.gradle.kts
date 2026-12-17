@@ -178,6 +178,11 @@ sourceSets {
 dependencies {
     implementation(project(":shared"))
 
+    // The shared sync server (#2686) — the double the two-instance harness drives.
+    // It is a test dependency and nothing else: the shipped desktop artefact must
+    // not carry a fake sync server.
+    testImplementation(project(":shared-test-fixtures"))
+
     implementation(compose.desktop.currentOs)
     implementation(libs.kotlinx.coroutines.swing)
     implementation(libs.koin.core)

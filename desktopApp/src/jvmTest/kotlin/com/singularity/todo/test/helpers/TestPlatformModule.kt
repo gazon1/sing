@@ -31,7 +31,9 @@ import com.singularity.todo.core.observability.JvmCrashReportingPort
 import com.singularity.todo.core.observability.ToolCallEvent
 import com.singularity.todo.core.observability.ToolCallLog
 import com.singularity.todo.core.observability.ToolCallRecorder
+import com.singularity.todo.core.platform.DeviceMetadata
 import com.singularity.todo.core.platform.HostEnvironmentPort
+import com.singularity.todo.core.platform.JvmDeviceMetadata
 import com.singularity.todo.core.platform.JvmHostEnvironment
 import com.singularity.todo.core.platform.haptics.Haptic
 import com.singularity.todo.core.platform.haptics.createHaptic
@@ -324,6 +326,8 @@ private fun testOsPortModule(): Module =
         // `HostEnvironmentPort` is the real `JvmHostEnvironment`: it reads two system
         // properties and touches nothing else, so a fake would only be a way to be wrong.
         single<HostEnvironmentPort> { JvmHostEnvironment() }
+
+        single<DeviceMetadata> { JvmDeviceMetadata() }
 
         // Inert for the rest, because their production forms are exactly what a test must
         // not start: `JvmBackgroundWorkScheduler` and both `DelayLoop*PeriodicTrigger`s

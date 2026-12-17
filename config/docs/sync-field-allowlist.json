@@ -232,6 +232,30 @@
         "updatedAt",
         "deletedAt"
       ]
+    },
+    "profile": {
+      "wire": [
+        "id",
+        "name",
+        "emoji",
+        "colorIdx",
+        "isDefault",
+        "createdAt",
+        "updatedAt",
+        "userId",
+        "deletedAt",
+        "serverVersion",
+        "hlc"
+      ],
+      "serverWritable": [
+        "name",
+        "emoji",
+        "colorIdx",
+        "isDefault",
+        "createdAt",
+        "updatedAt",
+        "deletedAt"
+      ]
     }
   }
 }

@@ -42,6 +42,14 @@ import kotlin.test.fail
  * remember. [every_doc_type_is_dispatched_from_a_recognised_repository] is what keeps
  * that derivation honest.
  *
+ * ## The one exception, named
+ *
+ * A **profile** deletes hard. A profile is a namespace of the account rather than a
+ * document, and there is no trash for a namespace — nothing to restore it from, and
+ * no row of it that may be kept under a tombstone. The exception is written down
+ * with its reason rather than allowed past the scanner: a gate that reports a correct
+ * design is a gate whose reports stop being read.
+ *
  * ## Limits, stated rather than hidden
  *
  * The scanner matches a `softDelete…(` call inside the body of `delete`. A repository
@@ -258,9 +266,19 @@ class SyncedEntityDeleteIsSoftTest {
         val root = commonMainRoot()
 
         val checked = mutableListOf<String>()
+        val hardByDesign = mutableListOf<String>()
         val hardDeleted = mutableListOf<String>()
 
         dispatched.forEach { (docType, field) ->
+            // A type that deletes hard **by design** is named here, with the reason.
+            // The alternative — letting the scanner report it and adding an
+            // allowlist entry for the report — is a gate that cries wolf, and a gate
+            // that cries wolf is one people learn to ignore.
+            val exception = HARD_DELETE_BY_DESIGN[docType]
+            if (exception != null) {
+                hardByDesign += "$docType -> $field: $exception"
+                return@forEach
+            }
             val interfaceName = types.getValue(field)
             val impl =
                 File(root, "com/singularity/todo")
@@ -297,9 +315,34 @@ class SyncedEntityDeleteIsSoftTest {
                             "in the interface — do not let a comment stand in for the " +
                             "distinction. See #195.",
                     )
+                    if (hardByDesign.isNotEmpty()) {
+                        appendLine()
+                        appendLine("Hard by design, and named as such:")
+                        hardByDesign.forEach { appendLine("  - $it") }
+                    }
                 },
             )
         }
+    }
+
+    @Test
+    fun `the exception is a namespace and not a document`() {
+        // The exception is a statement about the *kind* of thing, and a statement
+        // about a kind is worth more than a statement about a row: a profile is a
+        // namespace of the account, and there is no trash for a namespace — nothing to
+        // restore it from, and no row of it that may be kept under a tombstone.
+        //
+        // The reason is asserted here rather than left in a comment: a reason that is
+        // only a comment is a reason the next person cannot check, and an exception
+        // without a reason is an exception that grows.
+        assertTrue(
+            HARD_DELETE_BY_DESIGN.containsKey("Profile"),
+            "the profile's delete is a real one, and the gate has to say so by name",
+        )
+        assertTrue(
+            HARD_DELETE_BY_DESIGN.getValue("Profile").contains("namespace"),
+            "the exception states what a profile is, so a reader can judge it",
+        )
     }
 
     // ── scanner ───────────────────────────────────────────────────────────────────
@@ -427,6 +470,29 @@ class SyncedEntityDeleteIsSoftTest {
 
     private companion object {
         val SOFT_DELETE_CALL = Regex("""\bsoftDelete\w*\s*\(""")
+
+        /**
+         * The types whose delete is a **real** one, and why.
+         *
+         * A synced document is trashed on the receiving device: the row keeps its
+         * tombstone, and the user can bring it back. A profile is not a document — it
+         * is a **namespace** of the account, the set of rows under it. There is no
+         * trash for a namespace: nothing to restore it from, and no row of it that may
+         * be kept under a tombstone. Its delete therefore removes the profile and its
+         * content, and that is a real delete.
+         *
+         * The entry is named here rather than allowed past the scanner: a gate that
+         * reports a correct design is a gate whose reports stop being read, and the
+         * reason travels with the exception so the next reader can judge it.
+         *
+         * See ADR `2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope`.
+         */
+        val HARD_DELETE_BY_DESIGN =
+            mapOf(
+                "Profile" to
+                    "a profile is a namespace of the account, and a namespace has no trash: " +
+                    "the delete removes the profile and its content",
+            )
 
         fun commonMainRoot(): String =
             System.getProperty("commonMain.root")

@@ -65,6 +65,11 @@ class InterceptableSyncApiClient(private val delegate: SyncApiClient, val authen
         limit: Int,
     ): List<SyncEvent> = delegate.getEventsSince(sinceLsn, limit)
 
+    override suspend fun getProfileSnapshot(): List<JsonObject> {
+        failWith?.let { throw it }
+        return delegate.getProfileSnapshot()
+    }
+
     override suspend fun testConnection(): Result<Unit> {
         failWith?.let { throw it }
         return delegate.testConnection()
