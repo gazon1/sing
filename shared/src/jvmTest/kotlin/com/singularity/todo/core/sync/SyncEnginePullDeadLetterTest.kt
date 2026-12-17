@@ -380,6 +380,139 @@ class SyncEnginePullDeadLetterTest {
         }
 
     /**
+     * A shelf that is already full keeps the event that has just been shelved.
+     *
+     * The pull writes the row and trims the shelf in one breath, and the trim is what
+     * keeps the shelf at its cap. If the trim could drop the row the pull has just
+     * written, the pull would report the event as shelved and move the cursor past it —
+     * while the row is gone, and the event is lost with nothing to say so.
+     *
+     * Every row on the shelf here carries the same timestamp, which is what the pull
+     * writes too: `failed_at` has millisecond resolution, so unreadable events that
+     * arrive together tie, and a tie is not an order the database promises. "The newest
+     * rows" is therefore not a set the caller may rely on, and the row the pull has
+     * just written has to be named as the one the trim must not drop.
+     */
+    @Test
+    fun `a shelf that is already full keeps the event that has just been shelved`() =
+        runTest {
+            val api = FakeSyncApiClient(pullEvents = listOf(corruptEvent(10, "broken")))
+            val auth = FakeSyncAuthRepository(signedIn())
+            val state = FakeSyncStateRepository()
+            val syncScope = pullTestScopeFor(auth)
+            val shelf = FakeSyncDeadLetterDao()
+            fillShelf(shelf, syncScope, rows = 200)
+            val engine =
+                pullTestEngine(
+                    clock = clock,
+                    log = log,
+                    api = api,
+                    scope = this,
+                    stateRepository = state,
+                    auth = auth,
+                    deadLetterDao = shelf,
+                )
+            engine.registerApplyingHandler(DocType.Task, PullEventHandler(writer = fakeSyncDocumentWriter())) { }
+
+            val pull = (engine.syncOnce() as SyncOutcome.Completed).pull.getOrThrow()
+
+            assertEquals(1, pull.dropped, "the event was dropped, as an unreadable event is")
+            assertEquals(
+                10L,
+                state.lastLsn(syncScope),
+                "the cursor moves past it: the event is on the shelf",
+            )
+            val shelved =
+                assertNotNull(
+                    shelf.rows.firstOrNull { it.entityId == "e-10" },
+                    "the event that was just shelved is still on the shelf",
+                )
+            assertEquals(syncScope.ownerId, shelved.ownerId)
+            assertEquals(
+                200,
+                shelf.rows.count { it.ownerId == syncScope.ownerId },
+                "and the shelf is still at its cap",
+            )
+        }
+
+    /**
+     * A trim that fails is not a shelved event.
+     *
+     * The trim is part of the write, not a tidy-up after it: it is what holds the
+     * shelf at its cap, and a shelf that could not be trimmed is a shelf this caller
+     * cannot vouch for. So the event is not reported as shelved, the cursor stays
+     * before it, and the event is delivered again on the next pull — the same contract
+     * as a write that failed.
+     */
+    @Test
+    fun `a trim that fails does not count as a shelved event`() =
+        runTest {
+            val api = FakeSyncApiClient(pullEvents = listOf(corruptEvent(10, "broken")))
+            val auth = FakeSyncAuthRepository(signedIn())
+            val state = FakeSyncStateRepository()
+            val syncScope = pullTestScopeFor(auth)
+            val shelf = FailingTrimShelf(FakeSyncDeadLetterDao())
+            val engine =
+                pullTestEngine(
+                    clock = clock,
+                    log = log,
+                    api = api,
+                    scope = this,
+                    stateRepository = state,
+                    auth = auth,
+                    deadLetterDao = shelf,
+                )
+            engine.registerApplyingHandler(DocType.Task, PullEventHandler(writer = fakeSyncDocumentWriter())) { }
+
+            val outcome = engine.syncOnce()
+            val pull = (outcome as SyncOutcome.Completed).pull
+
+            assertEquals(
+                0L,
+                state.lastLsn(syncScope),
+                "the cursor must not move past an event the shelf could not take",
+            )
+            val error = assertIs<AppError.Persistence>(pull.exceptionOrNull())
+            assertEquals("sync.pull_stalled", error.code)
+        }
+
+    /**
+     * Fills the shelf with inbound rows that all carry the same timestamp.
+     *
+     * The timestamp is the clock's own reading, so the row the pull writes ties with
+     * every row already there — which is the case the trim has to survive.
+     */
+    private suspend fun fillShelf(
+        shelf: FakeSyncDeadLetterDao,
+        scope: SyncScope,
+        rows: Int,
+    ) {
+        val now = clock.millis
+        repeat(rows) { index ->
+            shelf.insertInbound(
+                SyncDeadLetterEntity(
+                    patchId =
+                        SyncDeadLetterEntity.corruptEventId(
+                            ownerId = scope.ownerId,
+                            profileId = scope.profileId,
+                            lsn = index.toLong(),
+                            entityType = "task",
+                            entityId = "old-$index",
+                        ),
+                    ownerId = scope.ownerId,
+                    profileId = scope.profileId,
+                    entityId = "old-$index",
+                    entityType = "task",
+                    payload = "{\"broken\":true}",
+                    createdAt = now,
+                    failedAt = now,
+                    attempts = 1,
+                ),
+            )
+        }
+    }
+
+    /**
      * An event whose payload is there and is not a document.
      *
      * A JSON primitive rather than a JSON object: the bytes arrived, and they are not
@@ -427,6 +560,20 @@ class SyncEnginePullDeadLetterTest {
 private class FailingShelf(private val delegate: SyncDeadLetterDao, private val failure: Throwable) :
     SyncDeadLetterDao by delegate {
     override suspend fun insertInbound(entity: SyncDeadLetterEntity): Long = throw failure
+}
+
+/**
+ * A shelf whose trim fails.
+ *
+ * The failure is injected at the trim, because the trim is part of the write: the
+ * row is written, and the shelf that holds it cannot be put back in order afterwards.
+ */
+private class FailingTrimShelf(private val delegate: SyncDeadLetterDao) : SyncDeadLetterDao by delegate {
+    override suspend fun trimInboundForOwner(
+        ownerId: String,
+        keep: Int,
+        protectedPatchId: String,
+    ): Int = throw IllegalStateException("the shelf cannot be trimmed")
 }
 
 /**

@@ -165,7 +165,12 @@ class SyncDeadLetterDaoStatementsTest {
             dao.insert(outboundRow("patch-1", OWNER))
             dao.insertInbound(inboundRow("other-account", OTHER_OWNER, failedAt = 50L))
 
-            val dropped = dao.trimInboundForOwner(OWNER, keep = 2)
+            val dropped =
+                dao.trimInboundForOwner(
+                    ownerId = OWNER,
+                    keep = 2,
+                    protectedPatchId = inboundKey(OWNER, "newest"),
+                )
 
             assertEquals(1, dropped, "one row was over the cap")
             val keys = dao.getAll().map { it.patchId }
@@ -177,6 +182,116 @@ class SyncDeadLetterDaoStatementsTest {
                 inboundKey(OTHER_OWNER, "other-account") in keys,
                 "another account's rows are not this account's to trim",
             )
+        }
+
+    /**
+     * The row the pull has just written survives the trim that follows it.
+     *
+     * The trim is what keeps the shelf at its cap, and the pull writes the row and
+     * trims in one breath. If the trim could drop the row the pull has just written,
+     * the pull would report the event as shelved and move the cursor past it — while
+     * the row is gone, and the event is lost with nothing to say so.
+     *
+     * The timestamps here all tie: `failed_at` has millisecond resolution, so several
+     * unreadable events can carry the same one, and SQLite does not promise an order
+     * among rows that tie. "The newest rows" is therefore not a set a caller can
+     * rely on, and the row being protected has to be excluded from the candidates for
+     * deletion rather than merely sorted first among equals.
+     */
+    @Test
+    fun `the trim keeps the row the pull has just written even when the timestamps tie`() =
+        runTest {
+            repeat(5) { index ->
+                dao.insertInbound(inboundRow("event-$index", OWNER, failedAt = 1000L))
+            }
+            val protected = inboundKey(OWNER, "event-0")
+
+            val dropped =
+                dao.trimInboundForOwner(
+                    ownerId = OWNER,
+                    keep = 2,
+                    protectedPatchId = protected,
+                )
+
+            val keys = dao.getAll().map { it.patchId }
+            assertTrue(
+                protected in keys,
+                "the row the pull has just written must survive the trim",
+            )
+            assertEquals(
+                2,
+                keys.count { it.startsWith(SyncDeadLetterEntity.INBOUND_PREFIX) },
+                "and the cap still holds",
+            )
+            assertEquals(3, dropped, "the rows over the cap were dropped")
+        }
+
+    /**
+     * The protected row survives even when it is the oldest one on the shelf.
+     *
+     * The order of the timestamps is not the point: a row that is *oldest* and a row
+     * that is *newest* are both rows the pull has just written, and both have to
+     * survive. A trim that only sorted the protected row first among equals would
+     * still drop it here, because an old timestamp puts it last.
+     */
+    @Test
+    fun `the trim keeps the protected row even when it is the oldest one`() =
+        runTest {
+            dao.insertInbound(inboundRow("oldest", OWNER, failedAt = 100L))
+            dao.insertInbound(inboundRow("middle", OWNER, failedAt = 200L))
+            dao.insertInbound(inboundRow("newest", OWNER, failedAt = 300L))
+            val protected = inboundKey(OWNER, "oldest")
+
+            dao.trimInboundForOwner(
+                ownerId = OWNER,
+                keep = 2,
+                protectedPatchId = protected,
+            )
+
+            val keys = dao.getAll().map { it.patchId }
+            assertTrue(protected in keys, "the protected row survives the trim")
+            assertTrue(inboundKey(OWNER, "newest") in keys, "and so does the newest row")
+            assertTrue(inboundKey(OWNER, "middle") !in keys, "the row over the cap is the one that goes")
+        }
+
+    /**
+     * The trim is scoped to one account and to the inbound rows.
+     *
+     * The cap is a policy about rows this device could not read: it takes another
+     * account's rows with it if it is not scoped, and it takes the user's own
+     * shelved patches with it if it does not name the kind of row.
+     */
+    @Test
+    fun `the trim takes neither another account's rows nor an outbound patch`() =
+        runTest {
+            repeat(3) { index ->
+                dao.insertInbound(inboundRow("mine-$index", OWNER, failedAt = 100L))
+            }
+            repeat(3) { index ->
+                dao.insertInbound(inboundRow("theirs-$index", OTHER_OWNER, failedAt = 100L))
+            }
+            dao.insert(outboundRow("patch-1", OWNER))
+            dao.insert(outboundRow("patch-2", OWNER))
+
+            dao.trimInboundForOwner(
+                ownerId = OWNER,
+                keep = 1,
+                protectedPatchId = inboundKey(OWNER, "mine-0"),
+            )
+
+            val keys = dao.getAll().map { it.patchId }
+            assertEquals(
+                1,
+                keys.count { it.startsWith(SyncDeadLetterEntity.INBOUND_PREFIX) && it.contains(OWNER) },
+                "the owner's own inbound rows are capped",
+            )
+            assertEquals(
+                3,
+                keys.count { it.startsWith(SyncDeadLetterEntity.INBOUND_PREFIX) && it.contains(OTHER_OWNER) },
+                "another account's shelf is not this account's to trim",
+            )
+            assertTrue("patch-1" in keys, "an outbound patch is never trimmed away")
+            assertTrue("patch-2" in keys, "nor is the other one")
         }
 
     // ─── the outbound-only delete ────────────────────────────────────────────

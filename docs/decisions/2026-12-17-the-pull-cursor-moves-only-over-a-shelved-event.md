@@ -54,6 +54,22 @@ re-thrown, so a cancelled pull stops where the caller asked it to stop.
 The write itself does not change: the same key, the same payload, the same
 first sighting's timestamps, one more delivery on a redelivery.
 
+The trim that follows the write is part of the write. The shelf is capped per
+account, and the pull trims it after every row it writes, so the trim is what
+keeps the shelf from growing without bound - and, before this, it could drop
+the row the pull had just written: `failed_at` has millisecond resolution, so
+rows tie, and SQLite does not promise an order among rows that tie. A row
+written at the cap could fall outside the limit and be deleted by the trim
+that followed its insert, while the pull - which saw the insert succeed -
+reported the event as shelved and moved the cursor past it. The event was
+lost, and nothing said so.
+
+So the trim is told which row to protect: the one the pull has just written.
+It is never a candidate for deletion, it is counted among the rows that stay,
+and the rest are the newest of what is left, with the key as the tie-break so
+the choice is deterministic. A trim that failed is a failure of the write:
+the event is not reported as shelved, and the cursor stays before it.
+
 ## Rationale
 
 The alternatives were worse. Letting the exception out of the page handling
@@ -79,6 +95,9 @@ the database recovers.
 - The classification of the corrupt cases is unchanged: an absent payload
   and a newer-protocol event are still not corrupt, and still let the cursor
   advance.
+- The shelf's trim names the row it must not drop. Every implementation of the
+  statement - the SQL and the two fakes - keeps the protected row, so a fake
+  cannot disagree with the database about which rows survive.
 
 ## Links
 
@@ -86,5 +105,10 @@ the database recovers.
   the outcome the shelf write reports and the cursor it decides.
 - `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncEnginePullDeadLetterTest.kt` -
   the stall, the redelivery and the recovery.
+- `core-database/src/commonMain/kotlin/com/singularity/todo/core/sync/SyncDeadLetter.kt` -
+  the trim, and the row it protects.
+- `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncDeadLetterDaoStatementsTest.kt` -
+  the trim against the real database: tied timestamps, another account, an
+  outbound patch.
 - `docs/decisions/2026-12-16-the-retry-ownership-is-per-boundary.md` - who
   retries what, and why the shelf is not a retry.

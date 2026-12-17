@@ -2330,16 +2330,34 @@ private class FakeSyncDeadLetterDao(private val store: MutableStateFlow<Map<Stri
     /**
      * The newest `keep` inbound rows of the owner survive; the older ones go, and
      * an outbound patch is never touched.
+     *
+     * `protectedPatchId` is the row the caller has just written: it survives the
+     * trim and is counted among the `keep` rows that stay. `failed_at` alone
+     * cannot decide which rows are the newest — it has millisecond resolution, so
+     * rows tie, and a tie among them is not ordered by SQLite — so the protected
+     * row sorts first and `patch_id` breaks the rest of the ties.
      */
     override suspend fun trimInboundForOwner(
         ownerId: String,
         keep: Int,
+        protectedPatchId: String,
     ): Int {
-        val doomed =
+        val survivors =
             store.value.values
                 .filter { it.ownerId == ownerId && SyncDeadLetterEntity.isInboundKey(it.patchId) }
-                .sortedByDescending { it.failedAt }
-                .drop(keep)
+                .sortedWith(
+                    compareByDescending<SyncDeadLetterEntity> { it.patchId == protectedPatchId }
+                        .thenByDescending { it.failedAt }
+                        .thenByDescending { it.patchId },
+                ).take(keep)
+                .map { it.patchId }
+                .toSet()
+        val doomed =
+            store.value.values.filter {
+                it.ownerId == ownerId &&
+                    SyncDeadLetterEntity.isInboundKey(it.patchId) &&
+                    it.patchId !in survivors
+            }
         if (doomed.isEmpty()) return 0
         val doomedIds = doomed.map { it.patchId }.toSet()
         store.update { current -> current.filterKeys { it !in doomedIds } }

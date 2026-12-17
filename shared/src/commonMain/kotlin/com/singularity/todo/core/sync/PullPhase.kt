@@ -103,11 +103,12 @@ internal class PullPhase(
          * and a dropped remote change is a divergence between the server's state
          * and this device's.
          *
-         * The cursor advances once the row is written — the server sends the same
-         * bytes on every delivery, so waiting cannot make the bytes readable — but
-         * it does not advance when the row could not be written: an event that was
-         * neither applied nor recorded is a change nobody can find again, and the
-         * next pull must deliver it once more.
+         * The cursor advances once the row is written and kept — the server sends the
+         * same bytes on every delivery, so waiting cannot make the bytes readable —
+         * but it does not advance when the row could not be written, or when the trim
+         * that follows the write failed: an event that was neither applied nor
+         * recorded is a change nobody can find again, and the next pull must deliver
+         * it once more.
          */
         data class Corrupt(val reason: String) : PullStep
 
@@ -445,6 +446,13 @@ internal class PullPhase(
      * caller so the cursor can stay before the event and the event can be
      * delivered again once the database can hold it.
      *
+     * The trim that follows the write is part of the write, not a tidy-up after
+     * it: a trim that failed means the shelf is not in a state this caller can
+     * vouch for, so the event is not reported as shelved either. The row the trim
+     * is told to protect is the row just written — the trim is what keeps the cap,
+     * and without the protection it could drop the very row the cursor is about to
+     * move past.
+     *
      * Cancellation is not a failure to report: [runCatchingCancellable] re-throws
      * it, so a cancelled pull stops where the caller asked it to stop.
      */
@@ -478,19 +486,35 @@ internal class PullPhase(
                 attempts = 1,
                 lastError = reason,
             )
-        return runCatchingCancellable {
-            val inserted = dao.insertInbound(row)
-            if (inserted < 0) {
-                // The row is already there: this is another delivery of the same
-                // event. The row keeps its first sighting's timestamps, and the
-                // delivery count goes up by one.
-                dao.bumpInboundDelivery(row.patchId, scope.ownerId)
+        val written =
+            runCatchingCancellable {
+                val inserted = dao.insertInbound(row)
+                if (inserted < 0) {
+                    // The row is already there: this is another delivery of the same
+                    // event. The row keeps its first sighting's timestamps, and the
+                    // delivery count goes up by one.
+                    dao.bumpInboundDelivery(row.patchId, scope.ownerId)
+                }
             }
-            dao.trimInboundForOwner(scope.ownerId, MAX_SHELVED_INBOUND_ROWS)
-        }.fold(
-            onSuccess = { ShelfOutcome.Shelved },
-            onFailure = { ShelfOutcome.Failed(it) },
-        )
+        written.exceptionOrNull()?.let { return ShelfOutcome.Failed(it) }
+
+        // The trim is part of the write, not a tidy-up after it: it is what keeps the
+        // shelf at its cap, and a trim that failed leaves the shelf in a state this
+        // caller cannot vouch for. The row just written is named as the one the trim
+        // must not drop — without that, a row written at the cap can be deleted by
+        // the trim that followed it, and the caller would report a shelved event
+        // that is no longer on record.
+        val trimmed =
+            runCatchingCancellable {
+                dao.trimInboundForOwner(
+                    ownerId = scope.ownerId,
+                    keep = MAX_SHELVED_INBOUND_ROWS,
+                    protectedPatchId = row.patchId,
+                )
+            }
+        trimmed.exceptionOrNull()?.let { return ShelfOutcome.Failed(it) }
+
+        return ShelfOutcome.Shelved
     }
 
     /**
@@ -503,8 +527,9 @@ internal class PullPhase(
      *   may move past the event.
      * - [NotUsed] — this caller keeps no shelf at all (the DAO is not wired), so
      *   there is nothing to write and nothing to lose; the cursor moves past.
-     * - [Failed] — the row could not be written, so the change is not on record
-     *   anywhere; the cursor must stay before the event.
+     * - [Failed] — the row could not be written, or the shelf could not be trimmed
+     *   around it, so the change is not on record anywhere; the cursor must stay
+     *   before the event.
      */
     private sealed interface ShelfOutcome {
         data object Shelved : ShelfOutcome

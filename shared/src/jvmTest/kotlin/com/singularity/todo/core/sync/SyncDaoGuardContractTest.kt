@@ -269,6 +269,46 @@ abstract class SyncDaoGuardContractTest {
         }
 
     /**
+     * The shelf's trim keeps the row the pull has just written.
+     *
+     * The pull writes an unreadable event's row and trims the shelf in one breath, and
+     * the trim is what keeps the shelf at its cap. A trim that dropped the row the
+     * pull had just written would leave the pull reporting the event as shelved and the
+     * cursor moving past it — while the row is gone, and the event is lost with nothing
+     * to say so.
+     *
+     * All three rows here carry the same timestamp, because `failed_at` has
+     * millisecond resolution and rows tie: a trim that picked "the newest" by
+     * timestamp alone would be picking by a tie the database does not break for us. The
+     * protected row is named, so it has to survive whatever the tie says.
+     */
+    @Test
+    fun `the shelf's trim keeps the row the pull has just written`() =
+        runTest {
+            deadLetterDao.insertInbound(inboundShelfRow(OWNER_A, "event-a"))
+            deadLetterDao.insertInbound(inboundShelfRow(OWNER_A, "event-b"))
+            deadLetterDao.insertInbound(inboundShelfRow(OWNER_A, "event-c"))
+            val protected = inboundKey(OWNER_A, "event-a")
+
+            deadLetterDao.trimInboundForOwner(
+                ownerId = OWNER_A,
+                keep = 2,
+                protectedPatchId = protected,
+            )
+
+            val keys = deadLetterDao.getAll().map { it.patchId }
+            assertTrue(
+                protected in keys,
+                "the row the pull has just written survives the trim",
+            )
+            assertEquals(
+                2,
+                keys.count { it.startsWith(SyncDeadLetterEntity.INBOUND_PREFIX) },
+                "and the cap still holds",
+            )
+        }
+
+    /**
      * A flow taken from the shelf before the shelf changed reports the change.
      *
      * Two things are pinned here, and they are different. Re-collecting the flow reports

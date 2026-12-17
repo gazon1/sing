@@ -257,6 +257,28 @@ interface SyncDeadLetterDao {
      * Only the inbound rows are touched: an outbound patch is the user's own work and
      * is never trimmed away by a policy about rows this device could not read.
      *
+     * ## The row that must survive
+     *
+     * [protectedPatchId] is the row the caller has just written and is about to
+     * report as shelved. It is never a candidate for deletion, and it is counted
+     * among the [keep] rows that stay.
+     *
+     * The reason is that "the newest [keep] rows" is not a set the caller can
+     * rely on: `failed_at` has millisecond resolution, so several unreadable
+     * events can carry the same timestamp, and SQLite does not promise an order
+     * among rows that tie. A row written at the cap could therefore fall outside
+     * the limit and be deleted by the very trim that followed its insert — and
+     * the caller, which saw the insert succeed, would move the cursor past an
+     * event that is no longer on record. The event would be lost, and nothing
+     * would say so.
+     *
+     * So the protected row sorts first and the rest are the newest of what is
+     * left, with `patch_id` as the tie-break so the choice is deterministic and
+     * two devices trimming the same shelf keep the same rows.
+     *
+     * [keep] must be at least one: a limit of zero would drop the protected row
+     * along with everything else.
+     *
      * @return how many rows were dropped.
      */
     @Query(
@@ -265,11 +287,13 @@ interface SyncDeadLetterDao {
             "AND patch_id NOT IN (" +
             "SELECT patch_id FROM sync_dead_letter " +
             "WHERE owner_id = :ownerId AND patch_id LIKE 'pull:%' " +
-            "ORDER BY failed_at DESC LIMIT :keep)",
+            "ORDER BY CASE WHEN patch_id = :protectedPatchId THEN 0 ELSE 1 END, " +
+            "failed_at DESC, patch_id DESC LIMIT :keep)",
     )
     suspend fun trimInboundForOwner(
         ownerId: String,
         keep: Int,
+        protectedPatchId: String,
     ): Int
 
     /**
