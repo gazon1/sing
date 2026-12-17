@@ -285,8 +285,13 @@ class ScopedWriteQueryIsolationTest {
                 // exists to catch — and it caught it. #209.
                 "DELETE FROM sync_outbox" to
                     "full outbox drain after a successful push — deliberately cross-profile",
-                "DELETE FROM sync_dead_letter WHERE patch_id = :id" to
-                    "same transport queue, same absence of a user dimension; patch_id is a UUID",
+                // `DELETE FROM sync_dead_letter WHERE patch_id = :id` used to sit here,
+                // allowlisted on the grounds that a UUID cannot collide across profiles.
+                // It is gone rather than re-allowlisted: the statement now refuses the
+                // shelf's inbound keys as well, so the only row it can remove is a patch
+                // this device queued itself — the narrower statement is allowlisted below.
+                // Keeping the entry would have been a stale allowlist entry, which is
+                // exactly what `every_allowlist_entry_is_still_present` exists to catch.
                 // The outbound-only delete of the same queue: the same absence of a user
                 // dimension, and narrower rather than wider — patch_id is this device's
                 // own UUID, and the statement refuses the shelf's inbound keys, so the
