@@ -39,12 +39,6 @@ internal class PullPhase(
      */
     private val hlcFactory: HlcFactory,
     /**
-     * The shadow of what the server holds, kept current on pull so a lost-race
-     * revert restores the server's state (and its claims) rather than a stale
-     * snapshot. Nullable so callers that do not need the shadow (tests) can omit it.
-     */
-    private val shadowDao: SyncShadowDao? = null,
-    /**
      * The shelf of things that gave up.
      *
      * Used by the pull path for one case only: an event whose payload arrived
@@ -57,10 +51,18 @@ internal class PullPhase(
      * So a failed write stalls the pull at that event, and the event is delivered
      * again once the database can hold it.
      *
-     * Nullable so callers that do not need the shelf (tests) can omit it, the
-     * same way the shadow is optional here.
+     * Required, and not nullable: a pull without a shelf would drop every event
+     * it could not read and move the cursor past it, so the loss would leave no
+     * trace. A missing shelf is a wiring mistake, and it has to be a mistake the
+     * compiler refuses rather than a default nobody notices.
      */
-    private val deadLetterDao: SyncDeadLetterDao? = null,
+    private val deadLetterDao: SyncDeadLetterDao,
+    /**
+     * The shadow of what the server holds, kept current on pull so a lost-race
+     * revert restores the server's state (and its claims) rather than a stale
+     * snapshot. Nullable so callers that do not need the shadow (tests) can omit it.
+     */
+    private val shadowDao: SyncShadowDao? = null,
 ) {
     private val log = Logger.withTag("PullPhase")
 
@@ -397,14 +399,6 @@ internal class PullPhase(
                             }
                         }
 
-                        is ShelfOutcome.NotUsed -> {
-                            maxLsn = maxOf(maxLsn, event.serverLsn)
-                            log.w {
-                                "Skipping an undecodable event at lsn=${event.serverLsn}: ${step.reason}; " +
-                                    "cursor advances, the change is not applied, this caller keeps no shelf"
-                            }
-                        }
-
                         is ShelfOutcome.Failed -> {
                             // The event is neither applied nor recorded. Moving the cursor
                             // past it would drop the change for good and hide the loss, so
@@ -469,7 +463,6 @@ internal class PullPhase(
         scope: SyncScope,
         reason: String,
     ): ShelfOutcome {
-        val dao = deadLetterDao ?: return ShelfOutcome.NotUsed
         val now = clock.now().toEpochMilliseconds()
         val payload =
             event.data?.let { StableJson.encodeToString(JsonElement.serializer(), it) }.orEmpty()
@@ -500,7 +493,7 @@ internal class PullPhase(
         // would report a shelved event that is no longer on record.
         val shelved =
             runCatchingCancellable {
-                dao.shelveInboundAndTrim(
+                deadLetterDao.shelveInboundAndTrim(
                     row = row,
                     keep = MAX_SHELVED_INBOUND_ROWS,
                 )
@@ -518,21 +511,17 @@ internal class PullPhase(
     /**
      * What became of an event that could not be read.
      *
-     * Three answers, because there are three situations and they mean different
+     * Two answers, because there are two situations and they mean different
      * things to the cursor:
      *
      * - [Shelved] — the row is written, so the change is on record and the cursor
      *   may move past the event.
-     * - [NotUsed] — this caller keeps no shelf at all (the DAO is not wired), so
-     *   there is nothing to write and nothing to lose; the cursor moves past.
      * - [Failed] — the row could not be written, or the shelf could not be trimmed
      *   around it, so the change is not on record anywhere; the cursor must stay
      *   before the event.
      */
     private sealed interface ShelfOutcome {
         data object Shelved : ShelfOutcome
-
-        data object NotUsed : ShelfOutcome
 
         data class Failed(val error: Throwable) : ShelfOutcome
     }

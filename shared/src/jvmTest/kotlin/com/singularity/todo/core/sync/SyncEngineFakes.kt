@@ -317,7 +317,9 @@ class SequentialIdGenerator(private val prefix: String = "id") : IdGenerator {
  *   are the ones that must never leak: without the owner filter an account's erase
  *   would take another account's shelved work with it, and the count that precedes
  *   it would report rows the erase is about to destroy.
- * - **patch-id-keyed** — [delete], which names one row by its patch id.
+ * - **patch-id-keyed** — [delete], which names one row by its patch id and
+ *   refuses an inbound key: the delete exists so a patch can be put back on the
+ *   outbox, and an inbound row is a remote change this device could not read.
  * - **global drain** — [clearAll], for a reset with no owner to name. No production
  *   path calls it: a sign-out keeps local data (REQ-UA-006, `SignOutKeepsLocalDataTest`),
  *   so it reaches no sync table, and the account switch erases one owner through
@@ -366,10 +368,12 @@ class FakeSyncDeadLetterDao : SyncDeadLetterDao {
     }
 
     /**
-     * `DELETE FROM sync_dead_letter WHERE patch_id = :id` — patch-id-keyed, and
-     * therefore not owner-scoped: a patch id names one row, so the key is the guard.
+     * `DELETE FROM sync_dead_letter WHERE patch_id = :id AND patch_id NOT LIKE 'pull:%'` —
+     * an inbound row is not a patch that can be put back on the outbox, so the
+     * delete refuses it the way the real statement does.
      */
     override suspend fun delete(id: String): Int {
+        if (SyncDeadLetterEntity.isInboundKey(id)) return 0
         val present = store.value.any { it.patchId == id }
         store.value = store.value.filterNot { it.patchId == id }
         return if (present) 1 else 0

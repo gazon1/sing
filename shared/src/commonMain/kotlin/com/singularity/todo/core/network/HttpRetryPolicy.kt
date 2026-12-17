@@ -52,9 +52,21 @@ enum class HttpRetryPolicy {
  * Three attempts in total, with a backoff of roughly half a second and then a
  * second. Long enough to ride out a dropped connection or a server that
  * hiccuped, short enough that the caller's own deadline is what ends the
- * wait: three attempts at the client's thirty-second request timeout are
- * ninety seconds of budget, and the backoff adds at most a second and a
- * quarter on top of that.
+ * wait.
+ *
+ * ## The budget is the request timeout, and it covers the whole exchange
+ *
+ * The client installs its timeouts *before* this policy (see
+ * `HttpClientFactory`), and in Ktor the timeout plugin's send handler then
+ * wraps the retry plugin's: the request timeout covers every attempt and
+ * every wait between them, not each attempt on its own. So a read is bounded
+ * by the client's thirty-second request timeout in total — three attempts do
+ * not buy three of them.
+ *
+ * The backoff lives inside that budget too. Ktor's `exponentialDelay` waits
+ * `baseDelayMs * base^(retry - 1)` milliseconds plus a random part of
+ * `randomizationMs`, so the two waits this policy allows are at most 750 ms
+ * and 1250 ms — two seconds at most, on top of the attempts themselves.
  *
  * ## Why the backoff ignores `Retry-After`
  *

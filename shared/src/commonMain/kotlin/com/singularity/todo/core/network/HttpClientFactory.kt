@@ -59,6 +59,11 @@ internal object NetworkTimeouts {
      *
      * Ktor's `requestTimeoutMillis` is the latter; a caller waiting on a calendar refresh
      * is waiting on the former.
+     *
+     * The timeout plugin is installed before the retry policy, and in Ktor the
+     * timeout then wraps the retry: the bound covers the retries and the waits
+     * between them too. A read that is attempted three times is still one
+     * thirty-second exchange, not three.
      */
     const val REQUEST_MILLIS = 30_000L
 }

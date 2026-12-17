@@ -5,14 +5,17 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.plugins.HttpRequestTimeoutException
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -20,6 +23,7 @@ import kotlinx.io.IOException
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -285,5 +289,53 @@ class SafeReadRetryTest {
                 client.coroutineContext.job.isCompleted,
                 "the client is closed, so nothing of it is left running",
             )
+        }
+
+    /**
+     * The request timeout covers the whole exchange, the retries included.
+     *
+     * The client installs its timeouts *before* the retry policy, and in Ktor the
+     * timeout plugin's send handler then wraps the retry plugin's: the timeout is
+     * started once, and every attempt and every wait between them happens inside
+     * it. So a read that is attempted three times is still one exchange of the
+     * client's request timeout - three attempts do not buy three of them.
+     *
+     * The test says so by the outcome. With the timeout around the whole exchange,
+     * the attempts that do not fit in the budget are cut off and the caller hears
+     * about the timeout. With a timeout per attempt, the three attempts fit and the
+     * caller gets the last answer instead.
+     *
+     * The clock is the test's, and the timeout is measured with it: an attempt is
+     * given 300 ms and the exchange 400, so the second attempt cannot finish inside
+     * the budget and the third cannot start.
+     */
+    @Test
+    fun `the request timeout covers the retries too`() =
+        runTest {
+            var calls = 0
+            val engine =
+                MockEngine {
+                    calls++
+                    delay(300)
+                    respond("{}", HttpStatusCode.BadGateway)
+                }
+            val client =
+                HttpClient(engine) {
+                    expectSuccess = false
+                    install(HttpTimeout) { requestTimeoutMillis = 400 }
+                    installSafeReadRetry(backoff = { })
+                }
+
+            val failure = assertFails { client.get("https://example.com/a") }
+
+            assertTrue(
+                failure is HttpRequestTimeoutException || failure is CancellationException,
+                "the exchange ran out of time rather than answering: $failure",
+            )
+            assertTrue(
+                calls < SafeReadRetry.MAX_RETRIES + 1,
+                "the timeout cut the exchange short: $calls attempts",
+            )
+            client.close()
         }
 }

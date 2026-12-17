@@ -38,8 +38,8 @@ the cursor is the only thing that says it was.
 ## Decision
 
 `PullPhase.recordCorruptEvent()` says what became of the event instead of
-swallowing it: the row was written, this caller keeps no shelf, or the write
-failed and here is the error. On a failure the pull stops at that event:
+swallowing it: the row was written, or the write failed and here is the error.
+On a failure the pull stops at that event:
 
 - the cursor does not move past it, so the next pull asks from before it and
   the server delivers the same event again;
@@ -98,6 +98,31 @@ the account's last successful sync is not stamped: the device stopped
 before the event, and a timestamp that says otherwise is a claim the
 settings screen repeats.
 
+The shelf is required. `PullPhase` takes the shelf as a parameter with no
+default and no null, and the production graph wires it: a pull that cannot
+shelve has nowhere to put the change it could not read, so it would drop it
+and move the cursor past it - the very defect this decision is about. The
+parameter has no default so that a caller who forgets it does not compile,
+rather than running a pull that silently keeps no shelf.
+
+## What the committed write means
+
+The write and the trim are one transaction, and a transaction that commits
+says what it says at the moment it commits: the event was on the shelf. An
+erase that runs after that commit is a separate operation - the account is
+gone, and its shelved work goes with it - and the pull does not protect a
+row from a deletion that comes after the pull's own transaction. A second
+check after the commit would not close the gap either: the erase can happen
+between the check and the cursor's move.
+
+So the contract is the transaction's: the event was recorded, and what
+happens to the record afterwards is the erase's business. Whether an erase
+and a pull of the same account must be coordinated - and if so, by which of
+the mechanisms (serialising them per owner, a profile generation checked at
+commit, or a transactional freshness check) - is a question of its own, and
+it is tracked as #3713 rather than answered here. What is decided here is
+that the pull does not wait for an erase that has not happened yet.
+
 ## Rationale
 
 The alternatives were worse. Letting the exception out of the page handling
@@ -132,6 +157,11 @@ the database recovers.
 - A trim's limit below one is refused, and a refused limit deletes nothing.
 - A pull that stalled does not stamp a successful sync; its cursor still
   moves to the position before the event that stopped it.
+- The shelf is a required parameter of the pull phase and the production
+  graph wires it, so a pull that keeps no shelf does not compile.
+- A committed write says the event was on the shelf at that moment. An erase
+  that runs afterwards removes it, and the pull does not - and cannot - hold
+  the row against an erase it did not know about.
 
 ## Links
 
@@ -148,3 +178,5 @@ the database recovers.
   outbound patch.
 - `docs/decisions/2026-12-16-the-retry-ownership-is-per-boundary.md` - who
   retries what, and why the shelf is not a retry.
+- #3713 - the erase/pull coordination question this decision leaves open.
+- #3714 - the measurement of the shelf's extra `SELECT`.

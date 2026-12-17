@@ -315,6 +315,11 @@ private fun Scope.syncEngine(): SyncEngine {
             getHandlers = { get<SyncEngine>().handlers },
             scope = get(),
             hlcFactory = get(),
+            // The shelf the pull writes an unreadable event to. Without it the
+            // pull would drop the event and move the cursor past it, and the
+            // remote change this device could not read would be lost with no
+            // row to find it by.
+            deadLetterDao = get(),
         )
     return SyncEngine(
         log = Logger.withTag("SyncEngine"),

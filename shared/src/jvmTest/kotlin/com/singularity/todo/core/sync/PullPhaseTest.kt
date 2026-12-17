@@ -63,6 +63,7 @@ class PullPhaseTest {
         scopeProvider: FakeSyncScopeProvider = FakeSyncScopeProvider(testScopeObj),
         taskRepo: FakeTaskRepository = FakeTaskRepository(),
         shadow: FakeSyncShadowDao? = null,
+        deadLetterDao: SyncDeadLetterDao = FakeSyncDeadLetterDao(),
     ): Pair<PullPhase, AutoCloseableCoroutineScope> {
         val writer = fakeSyncDocumentWriter(tasks = taskRepo)
         val state = SyncEngineState(log, NoOpCrashReportingPort())
@@ -99,6 +100,7 @@ class PullPhaseTest {
                 getHandlers = { handlers },
                 scope = phaseScope,
                 hlcFactory = FakeHlcFactory(),
+                deadLetterDao = deadLetterDao,
                 shadowDao = shadow,
             )
         return p to phaseScope
@@ -161,6 +163,7 @@ class PullPhaseTest {
                     getHandlers = { emptyMap() },
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
+                    deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)
@@ -207,6 +210,7 @@ class PullPhaseTest {
                     getHandlers = { mapOf(DocType.Task to EntityApply { ApplyOutcome.Applied }) },
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
+                    deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)
@@ -255,6 +259,7 @@ class PullPhaseTest {
                     getHandlers = { emptyMap() }, // No handler for TagGroup.
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
+                    deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)
@@ -297,6 +302,7 @@ class PullPhaseTest {
                     getHandlers = { emptyMap() },
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
+                    deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
             p.pull(testScopeObj, sinceLsn = 5)
@@ -338,6 +344,7 @@ class PullPhaseTest {
                     getHandlers = { emptyMap() },
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
+                    deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
             p.pull(testScopeObj, sinceLsn = 0)
@@ -375,6 +382,7 @@ class PullPhaseTest {
                     getHandlers = { mapOf(DocType.Task to EntityApply { ApplyOutcome.Applied }) },
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
+                    deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)
@@ -416,6 +424,7 @@ class PullPhaseTest {
                     getHandlers = { mapOf(DocType.Task to EntityApply { ApplyOutcome.Applied }) },
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
+                    deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)
@@ -463,6 +472,7 @@ class PullPhaseTest {
                     getHandlers = { mapOf(DocType.Task to EntityApply { ApplyOutcome.Applied }) },
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
+                    deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
             p.pull(scope, sinceLsn = 0)
@@ -497,6 +507,7 @@ class PullPhaseTest {
                     getHandlers = { emptyMap() },
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
+                    deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)
@@ -532,6 +543,7 @@ class PullPhaseTest {
                     getHandlers = { mapOf(DocType.Task to EntityApply { ApplyOutcome.Applied }) },
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
+                    deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)

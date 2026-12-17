@@ -2281,7 +2281,13 @@ private class FakeSyncDeadLetterDao(private val store: MutableStateFlow<Map<Stri
         store.update { it + (entity.patchId to entity) }
     }
 
+    /**
+     * `DELETE FROM sync_dead_letter WHERE patch_id = :id AND patch_id NOT LIKE 'pull:%'` —
+     * an inbound row is not a patch that can be put back on the outbox, so the
+     * delete refuses it the way the real statement does.
+     */
     override suspend fun delete(id: String): Int {
+        if (SyncDeadLetterEntity.isInboundKey(id)) return 0
         val present = store.value.containsKey(id)
         store.update { it - id }
         return if (present) 1 else 0

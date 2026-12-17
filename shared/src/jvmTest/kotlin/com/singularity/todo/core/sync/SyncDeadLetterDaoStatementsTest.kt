@@ -431,6 +431,31 @@ class SyncDeadLetterDaoStatementsTest {
             assertEquals(0, dao.countOutboundForOwner(OWNER))
         }
 
+    /**
+     * The patch-id delete refuses an inbound key too.
+     *
+     * The delete exists so a shelved patch can be put back on the outbox, and an
+     * inbound row is a remote change this device could not read: on the outbox it
+     * would travel as this device's own work. Nothing in production restores a patch
+     * yet, and the guard is here so the first caller cannot get it wrong.
+     */
+    @Test
+    fun `the patch-id delete refuses an inbound key`() =
+        runTest {
+            dao.insertInbound(inboundRow("event-1", OWNER, failedAt = 100L))
+            dao.insert(outboundRow("patch-1", OWNER))
+
+            assertEquals(0, dao.delete(inboundKey(OWNER, "event-1")))
+            assertEquals(
+                1,
+                dao.countInboundForOwner(OWNER),
+                "the inbound row is still on the shelf",
+            )
+
+            assertEquals(1, dao.delete("patch-1"), "an outbound patch is deleted")
+            assertEquals(0, dao.countOutboundForOwner(OWNER))
+        }
+
     // ─── the erase ───────────────────────────────────────────────────────────
 
     /**

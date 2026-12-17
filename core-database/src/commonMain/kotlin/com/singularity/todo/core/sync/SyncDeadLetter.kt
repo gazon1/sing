@@ -144,7 +144,8 @@ data class SyncDeadLetterEntity(
  *   erase, and the preview that precedes it. Both kinds of row are the account's, so
  *   the erase takes both.
  * - **patch-id-keyed** — `delete`. A patch id is a UUID, so it names one row; the
- *   outbox's `delete` is keyed the same way.
+ *   outbox's `delete` is keyed the same way. An inbound key is refused, because
+ *   the delete exists so a patch can be put back on the outbox.
  * - **global** — `clearAll`, the wholesale drain. No production path calls it: a
  *   sign-out keeps local data (REQ-UA-006, `SignOutKeepsLocalDataTest`), and the
  *   account switch erases one owner through `deleteForOwner` — a path
@@ -390,11 +391,17 @@ interface SyncDeadLetterDao {
     /**
      * Removes a dead-lettered patch so it can be put back on the outbox.
      *
+     * An inbound row is refused, the same way [deleteOutbound] refuses it. The
+     * put-back path is the reason: a restore puts a row on the outbox, and an
+     * inbound row is a remote change this device could not read - on the outbox
+     * it would travel as this device's own work. No production path calls this
+     * yet, and the guard is here so that the first one cannot get it wrong.
+     *
      * @return how many rows were removed, so a caller can tell "restored" from
      *   "there was nothing there". An explicit retry of a patch that is not on the
      *   shelf should say so rather than appear to succeed.
      */
-    @Query("DELETE FROM sync_dead_letter WHERE patch_id = :id")
+    @Query("DELETE FROM sync_dead_letter WHERE patch_id = :id AND patch_id NOT LIKE 'pull:%'")
     suspend fun delete(id: String): Int
 
     /**

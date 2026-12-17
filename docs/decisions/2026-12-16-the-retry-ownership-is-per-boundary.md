@@ -86,9 +86,14 @@ that says who owns the retry everywhere else.
   on.
 - **The envelope is finite:** three attempts in total, a backoff of about
   half a second and then a second, and the `Retry-After` header ignored so
-  that the server cannot make the wait an arbitrary number of seconds. Three
-  attempts at the client's thirty-second request timeout are ninety seconds,
-  and the backoff adds at most a second and a quarter.
+  that the server cannot make the wait an arbitrary number of seconds. The
+  client installs its timeouts before this policy, and in Ktor the timeout
+  then wraps the retry, so the request timeout covers the whole exchange -
+  every attempt and every wait between them. A read is therefore bounded by
+  the thirty-second request timeout in total, not by three of them, and the
+  backoff adds at most two seconds on top of the attempts (Ktor's
+  `exponentialDelay` waits `baseDelayMs * base^(retry - 1)` plus a random
+  part of `randomizationMs`: 750 ms and 1250 ms at the most here).
 - **Cancellation is never retried.** A cancelled request is not a failed
   request, the wait between the attempts is cancellable, and a cancellation
   does not consume an attempt.
@@ -114,10 +119,12 @@ that says who owns the retry everywhere else.
 
 The calendar worker already retries the whole operation with an exponential
 backoff from thirty seconds. The in-request retry is therefore kept small:
-three attempts inside one request, so one worker execution spends at most
-about ninety-two seconds on a read before the job either succeeds or fails.
-The worker-level backoff is what spaces the executions out, and it is not
-touched - the two are separate budgets and neither waits for the other.
+three attempts inside one request, and the request timeout bounds the whole
+exchange, so one worker execution spends at most about thirty seconds on a
+read before the job either succeeds or fails. The worker-level backoff is what
+spaces the executions out, and it is not touched - the two are separate
+budgets and neither waits for the other. The worker itself has no deadline of
+its own: the scheduler only says what the next execution waits for.
 
 ## Rationale
 

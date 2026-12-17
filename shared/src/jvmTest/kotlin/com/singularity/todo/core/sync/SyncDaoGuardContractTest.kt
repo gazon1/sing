@@ -568,6 +568,27 @@ abstract class SyncDaoGuardContractTest {
         }
 
     /**
+     * The patch-id delete refuses an inbound row.
+     *
+     * The delete exists so a shelved patch can be put back on the outbox, and an
+     * inbound row is a remote change this device could not read: on the outbox it
+     * would travel as this device's own work. Nothing in production restores a patch
+     * yet, and the guard is here so the first caller cannot get it wrong.
+     */
+    @Test
+    fun `the patch-id delete refuses an inbound row`() =
+        runTest {
+            deadLetterDao.insertInbound(inboundShelfRow(OWNER_A, "event-a"))
+
+            assertEquals(0, deadLetterDao.delete(inboundKey(OWNER_A, "event-a")))
+            assertEquals(
+                1,
+                deadLetterDao.countInboundForOwner(OWNER_A),
+                "the inbound row is still on the shelf",
+            )
+        }
+
+    /**
      * The global drain empties the shelf for every account.
      *
      * Wholesale reset with no owner to name. Sign-out keeps local data (REQ-UA-006)

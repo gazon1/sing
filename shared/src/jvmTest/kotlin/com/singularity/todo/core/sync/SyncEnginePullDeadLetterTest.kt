@@ -261,6 +261,51 @@ class SyncEnginePullDeadLetterTest {
         }
 
     /**
+     * An event of another profile never reaches the shelf.
+     *
+     * The profile is checked before the event is read, so an event that names
+     * another profile is not this device's corrupt event: it is not a change this
+     * profile received and could not read, and it must not become a row of this
+     * account's shelf. A row there would say that this profile dropped a change it
+     * never saw, and the delivery count of a row nobody owns would move for a
+     * delivery that was not this account's.
+     *
+     * The shelf counts its writes, so the test can say that the event was dropped
+     * *before* the shelf was touched, and not merely that no row was left behind.
+     */
+    @Test
+    fun `an event of another profile never reaches the shelf`() =
+        runTest {
+            val api = FakeSyncApiClient(pullEvents = listOf(corruptEvent(10, "broken", profile = "other")))
+            val auth = FakeSyncAuthRepository(signedIn())
+            val state = FakeSyncStateRepository()
+            val syncScope = pullTestScopeFor(auth)
+            val shelf = CountingShelf(FakeSyncDeadLetterDao())
+            val engine =
+                pullTestEngine(
+                    clock = clock,
+                    log = log,
+                    api = api,
+                    scope = this,
+                    stateRepository = state,
+                    auth = auth,
+                    deadLetterDao = shelf,
+                )
+            engine.registerApplyingHandler(DocType.Task, PullEventHandler(writer = fakeSyncDocumentWriter())) { }
+
+            val pull = (engine.syncOnce() as SyncOutcome.Completed).pull.getOrThrow()
+
+            assertEquals(1, pull.dropped, "the event is another profile's, so it is dropped")
+            assertEquals(0, shelf.writes, "the shelf is not touched for another profile's event")
+            assertTrue(shelf.rows.isEmpty(), "and no row is left behind")
+            assertEquals(
+                10L,
+                state.lastLsn(syncScope),
+                "the cursor advances: the event belongs to another profile, not to this one",
+            )
+        }
+
+    /**
      * A shelf that cannot be written stops the pull before the event.
      *
      * The row is the only trace of the change this device dropped. A write that failed
@@ -511,8 +556,10 @@ class SyncEnginePullDeadLetterTest {
             val shelf =
                 FakeSyncDeadLetterDao().apply {
                     // The account is erased right after the write: the row is not there
-                    // when the shelf looks for it.
-                    onInboundWritten = { row -> delete(row.patchId) }
+                    // when the shelf looks for it. The erase is what removes it -
+                    // the patch-id delete refuses an inbound key, because that
+                    // delete exists so a patch can be put back on the outbox.
+                    onInboundWritten = { row -> deleteForOwner(row.ownerId) }
                 }
             val engine =
                 pullTestEngine(
@@ -633,6 +680,30 @@ private class FailingShelf(private val delegate: SyncDeadLetterDao, private val 
 }
 
 /**
+ * A shelf that counts the writes the pull makes to it.
+ *
+ * The count is what says the pull never *tried* to shelve the event, rather than
+ * that it tried and left no row behind: the second is also what a successful write
+ * followed by an erase looks like.
+ */
+private class CountingShelf(val delegate: FakeSyncDeadLetterDao) : SyncDeadLetterDao by delegate {
+    /** How many times the pull wrote to the shelf. */
+    var writes: Int = 0
+        private set
+
+    /** The rows on the shelf. */
+    val rows: List<SyncDeadLetterEntity> get() = delegate.rows
+
+    override suspend fun shelveInboundAndTrim(
+        row: SyncDeadLetterEntity,
+        keep: Int,
+    ): Boolean {
+        writes++
+        return delegate.shelveInboundAndTrim(row, keep)
+    }
+}
+
+/**
  * A shelf whose trim fails.
  *
  * The failure is injected at the trim, because the trim is part of the write: the
@@ -652,7 +723,9 @@ private class FailingTrimShelf(private val delegate: SyncDeadLetterDao) : SyncDe
         keep: Int,
     ): Boolean {
         delegate.insertInbound(row)
-        delegate.delete(row.patchId)
+        // The row is taken away again through the owner-scoped erase: the patch-id
+        // delete refuses an inbound key, and this row is an inbound one.
+        delegate.deleteForOwner(row.ownerId)
         error("the shelf cannot be trimmed")
     }
 }
