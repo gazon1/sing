@@ -71,11 +71,15 @@ and `@semantic-release/git` are deliberately absent: the GitHub Release notes ar
 the canonical changelog, and a generated file plus a generated commit is a second
 artifact nobody asked for.
 
-The previous stable release is the highest stable `v*` tag that semantic-release
-itself published, so the version range is always "everything since the last
-release", never "everything since some tag a human remembered". A repository
-with no release yet bootstraps at `1.0.0`; that is a documented rule, not an
-empty range that silently produces `0.0.1`.
+The previous stable release is the highest stable `v*` tag of the branch, so the
+version range is always "everything since the last release", never "everything
+since some tag a human remembered". In this repository the tags were created
+by hand and not by semantic-release, so which of them the first automatic
+release counts from was measured with the real tool rather than assumed: the
+answer is the last stable tag `v0.2.2`, and the measurement is written down in
+`docs/how-to/release.md`. A repository with no release yet bootstraps at
+`1.0.0`; that is a documented rule, not an empty range that silently produces
+`0.0.1`.
 
 Prerelease tags are excluded from the range calculation: `v0.2.2-rc.7` does not
 make the next stable release `0.2.3`. `semantic-release` finds the latest stable
@@ -95,8 +99,12 @@ is the commit the gate verified. The workflow checks out that exact SHA, not
 the branch tip, so a release is never computed from a commit that CI never
 saw. It also checks that the SHA is still `main`'s tip — immediately before the
 tag is pushed — and refuses a stale commit rather than switching to a newer
-one. Concurrency is serialized per ref, and the analyzer is idempotent: a
-retry of the same source commit finds the existing tag and allocates no second
+one. That window is not closed: the two checks and the tag push are sequential
+steps, GitHub has no compare-and-create for a tag, and the residual seconds
+between the last check and the push are a property of the repository, not a bug
+in the workflow. What survives the window is that the tag points at the commit
+CI verified. Concurrency is serialized per ref, and the analyzer is idempotent:
+a retry of the same source commit finds the existing tag and allocates no second
 version.
 
 The tag is pushed with a narrowly scoped GitHub App installation token
@@ -210,8 +218,16 @@ publisher makes at the end.
 - A GitHub App must exist in the repository and be installed on it, with its ID
   in the `RELEASE_APP_ID` variable and its private key in the `RELEASE_APP_PRIVATE_KEY`
   secret. Until then, the semantic-release workflow fails closed.
-- The first release after this change is `0.3.0`: `main` carries 53 `feat:`
-  commits since the last stable tag `v0.2.2` and no breaking change.
+- The first release after this change is not fixed before it happens: the
+  version is computed from the commits that are on `main` when the release
+  runs. The base is known — the last stable tag `v0.2.2` — and the
+  measurement of 2026-12-17 (`main` at `107a5a05`, 1296 commits since that tag,
+  a minor release) yields `0.3.0`. That is a measurement of that day, not a
+  promise about the next one.
+- The production automation is **not** switched on by this decision. It waits
+  for the tag ruleset that refuses a hand-pushed `v*` tag, for the release App
+  and for the environment secrets — see
+  `docs/decisions/2026-12-17-the-production-release-stays-blocked-until-the-tag-baseline-is-audited.md`.
 
 ## Links
 

@@ -201,6 +201,17 @@ operational gate, not a special production failure mode in the workflow. Use a u
 commit for each run; the version code is derived from it, so a rejected rehearsal
 never consumes a code that a later one needs.
 
+**The rehearsal tag does not come from the release pipeline.** `.releaserc.json`
+publishes from `main` only, and the manual run of `semantic-release.yml` is a
+dry run that pushes no tag at all, so a prerelease tag has to be produced by the
+operator, with the operator's own means. Which means, and in which repository the
+rehearsal runs, is an operator decision that this repository does not make. The
+constraint the pipeline puts on the drill is that the rehearsal may not
+allocate a version on `main` and may not become a second release authority — and
+that the rehearsal tag is not a `v*` tag the publisher would treat as a
+production release: once the tag ruleset of `docs/how-to/release.md` is in
+place, a tag pushed by hand is refused by the repository itself.
+
 Success path:
 
 1. publish the staging repository;

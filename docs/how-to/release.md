@@ -96,8 +96,10 @@ The policy lives in `.releaserc.json`, and only there:
 the release that follows a candidate series is the stable `0.2.3`, not `0.2.4`.
 
 **The first release** of a history with no tag at all is `1.0.0` — a repository that
-has never released does not start at `0.0.1`. In this repository the first tag
-already exists, so the rule is only the documented fallback.
+has never released does not start at `0.0.1`. This repository is not in that
+situation: it has twelve tags, and which of them the first automatic release
+counts from is a fact about the history, not a rule that may be assumed. That
+fact was read with the real tool — see **The bootstrap** below.
 
 **One commit, one version.** The version is computed from the commits since the
 last release, so a retry of the same commit computes the same version; if the tag
@@ -110,8 +112,30 @@ current tip — not merely a commit `main` has reached. `main` moves on while th
 workflow waits for CI, and a version cut from a commit the branch has already
 moved past is a version of a state that no longer exists. The check is made
 twice: when the workflow starts, and again immediately before the tag is
-pushed, so that the window between the last check and the tag is as small as it
-can be.
+pushed, so that the window between the last check and the tag is as small as
+this workflow can make it.
+
+**That window is not zero, and nothing in this repository closes it.** The two
+checks and the tag push are three sequential steps, not one atomic act:
+semantic-release creates the tag at the commit that is checked out — the SHA CI
+verified — and pushes it with `git push --tags`, an unconditional update of a
+ref. There is no GitHub primitive that says "create this tag only while `main`
+still points at this commit": the REST API can create a tag from a branch name,
+but that tags `main`'s *current* tip — a different commit, which is a worse race
+rather than a closed one — and `git push --force-with-lease` leases the ref that
+is written (the tag), not the branch that is read. The window is a few seconds
+wide, because the analysis of the commits and the generation of the notes
+happen inside it.
+
+The workflow narrows it as far as it can: the App token is minted *before* the
+two checks, so that minting is not part of the window, and the last check is the
+step right before the release starts. Closing the window completely would mean
+changing the repository's merge policy — `main` must not advance while a
+release is in flight — and that is an operator's decision, not something a
+workflow may decide for itself. **The residual limitation is therefore part of
+the architecture, not a defect to be fixed later.** What survives it is the part
+that matters: the tag points at the commit CI verified, and the publisher
+refuses to publish a tag whose commit has no green `CI gate` of its own.
 
 A stale run does not switch itself to the newer commit: it ends, without a tag
 and without a release. The next push to `main` runs the workflow again, and that
@@ -181,6 +205,59 @@ says why. The gate steps themselves are run against a real git repository and a
 controlled `gh` answer, so the rules above are proved by the workflow that
 applies them and not by a copy of them. A rule that is edited away fails the
 build instead of quietly changing what a release is.
+
+## The bootstrap: the tag the first automatic release counts from
+
+The `v*` tags of this repository were created by hand, one per release attempt.
+Nothing in this pipeline deletes, moves or rewrites them: the pipeline reads
+them and leaves them alone. These are the twelve of them:
+
+| Tag | Kind | In `config/docs/releases-snapshot.json` |
+|---|---|---|
+| `v0.1.0` | stable | no |
+| `v0.2.0` | stable | no |
+| `v0.2.1` | stable | yes (draft) |
+| `v0.2.1-rc.1` | candidate | yes (draft) |
+| `v0.2.2` | stable | yes |
+| `v0.2.3-rc.1` … `v0.2.3-rc.7` | candidates | no |
+
+All twelve are inside `main`'s history.
+
+The base the first automatic release counts from is the **highest stable** tag:
+`v0.2.2`. The candidate series `v0.2.3-rc.1 … rc.7` does not move the version
+forward — a candidate is not a stable release, and the stable `0.2.3` was never
+published — so the count continues from `0.2.2`, and the release that follows
+the candidates is the stable `0.2.3`.
+
+This was not assumed; it was measured, with the real tool over the real history.
+A dry run of `semantic-release --dry-run --no-ci` against a clone of `main` at
+its tip of that day (`107a5a056dca4c54dd9258c0583c626ce41a563f`, 2026-12-17)
+said:
+
+```
+Found git tag v0.2.2 associated with version 0.2.2 on branch main
+Found 1296 commits since last release
+Analysis of 1296 commits complete: minor release
+The next release version is 0.3.0
+```
+
+So on that day the first automatic release would have been `0.3.0`. **That is a
+measurement, not a fixed version.** The version is computed from the commits
+that are on `main` when the release happens, so the number above describes that
+day's history and promises nothing about the next one. What the analysis does
+establish is the *base*: the release after this one counts from `v0.2.2`, and it
+lands above every version that was published before it.
+
+`config/docs/releases-snapshot.json` is not a substitute for this history. It
+lists the three releases that carry assets; the history carries twelve tags. The
+baseline is read from git, and the test suite reads it from git as well:
+`scripts/tests/test_release_policy.py` refuses a checkout whose published tags
+have gone missing, points a tag out of `main`'s history, or whose next version
+would not be above every published version.
+
+The audit of this baseline is issue #3640, and it is not finished — see **What
+is still open**. The reasoning behind the blockers is in
+`docs/decisions/2026-12-17-the-production-release-stays-blocked-until-the-tag-baseline-is-audited.md`.
 
 ## The Android version code
 
@@ -338,6 +415,75 @@ reusable workflow cannot read the caller's secrets on its own, so the
 passing is an explicit grant — the caller decides which credential the
 called workflow holds.
 
+## The tag ruleset
+
+**A production tag is never created by hand.** The tag is the output of the
+release decision; a tag pushed by a person is a version the pipeline never
+allocated. The publisher listens for such a tag — its trigger is
+`on: push: tags: ["v[0-9]+.[0-9]+.[0-9]+*"]`, and a candidate such as
+`v0.2.3-rc.8` matches it as well — so without a ruleset a hand-pushed tag
+starts the whole publisher and ends in a public release of a version that no
+commit earned. The workflows cannot close this hole themselves: they only ever
+create the tags they were authorised to create.
+
+The ruleset is what closes it: a tag ruleset that refuses a `v*` tag whose
+actor is not the release automation. **It does not exist yet.** The state of the
+repository was read on 2026-12-17:
+
+| What | State |
+|---|---|
+| `gh api repos/gazon1/sing/rulesets` | `[]` — there is no ruleset at all |
+| `RELEASE_APP_ID` (repository variable) | absent |
+| `RELEASE_APP_PRIVATE_KEY` (repository secret) | absent |
+| the App itself | not created — `gh api repos/gazon1/sing/installation` answers `401` |
+
+So the rule — only the release automation may create a `v*` tag — currently
+exists in this document and nowhere else. **The ruleset is a precondition for
+switching the production automation on, not a follow-up to it:** until it is in
+place, a hand-pushed tag is a release nobody planned.
+
+The ruleset is repository administration and is created outside the repository,
+by the operator, against the real identity of the release App. This document does
+not name an App id, a slug or an installation id, because the App does not exist
+yet: a ruleset that names an actor that does not exist refuses every `v*` tag —
+including the one the pipeline itself would push — and the failure would look
+like a broken release rather than like a missing precondition. The shape of the
+rule is a `creation` rule whose actor is the App installation id, with the
+identity left to the operator:
+
+```bash
+# The App has to exist and be installed on the repository first: the actor of
+# the rule is the installation id GitHub assigns to that installation, and it
+# is only known after the installation. A rule with an actor that does not
+# exist refuses every tag — the pipeline's own included.
+gh api --method POST repos/gazon1/sing/rulesets \
+  -f name=production-release-tags \
+  -f target=tag \
+  -f enforcement=active \
+  --input - <<JSON
+{
+  "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
+  "rules": [
+    {
+      "type": "creation",
+      "parameters": {
+        "name": "only-the-release-automation-creates-a-release-tag",
+        "actor_ids": ["<the installation id of the release App>"]
+      }
+    }
+  ]
+}
+JSON
+```
+
+The rule allows exactly the App and refuses everyone else: a `creation` rule
+with the App installation id as its actor permits that actor to create the tag,
+and the ruleset default is to refuse the rest. The API shape above is a sketch
+for the operator to check against GitHub's own tag rulesets documentation
+(<https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-repositories>)
+— this repository does not create the ruleset itself, and a rule that was
+written from memory would be a rule nobody had tested.
+
 ## The setup a maintainer has to do once
 
 The repository cannot do these from a file — they are repository administration.
@@ -407,7 +553,9 @@ gh variable set RELEASE_APP_ID --body "$(cat release-app-id.txt)"
 gh secret set RELEASE_APP_PRIVATE_KEY --body "$(cat release-app-private-key.pem)"
 
 # 8. The tag ruleset: only the release App may create a v* tag.
-#    (the ruleset itself is created in the repository settings)
+#    It does not exist yet (2026-12-17: `gh api repos/gazon1/sing/rulesets` is
+#    empty), and it is created in the repository settings, against the real
+#    installation id of the App from step 7 — see "The tag ruleset".
 
 # 9. The PR title check as a required status check on dev and main.
 gh api repos/gazon1/sing/branches/main/protection \
@@ -420,7 +568,8 @@ of the repository and not a rule somebody remembers: the ruleset refuses a
 is a version the pipeline did not allocate, and the publisher would build a
 release nobody planned — the one hole in the chain that the workflows
 themselves cannot close, because they only ever create the tags they were
-authorised to create.
+authorised to create. **It does not exist yet**, and the production automation
+stays off until it does: see **The tag ruleset**.
 
 Steps 1 to 6 have to happen **before** the first release cut with the new
 workflow: a secret that is still a repository secret is invisible to a job that
@@ -487,7 +636,7 @@ instead of working around it.
 | The title check's own tests | `scripts/tests/test_pr_title_workflow.py` |
 | The version facts' own tests | `scripts/tests/test_release_versions.py` |
 | The publisher's own tests | `scripts/tests/test_release_update_channels.py` |
-| The decisions | `docs/decisions/2026-12-16-*.md` |
+| The decisions | `docs/decisions/2026-12-16-*.md`, `docs/decisions/2026-12-17-*.md` |
 
 ## What is still open
 
@@ -499,15 +648,38 @@ recorded rather than hidden.
 The version-code baseline *is* established: the codes of every release this
 repository has issued were read out of the real `MANIFEST.txt` assets and the
 real APKs (`2001`, `2002`, `2003`, `2004`, `2005`, `2006`, `2007`, `2008`; the
-highest is `2008`), and the offset `10_000_000` is above all of them. What
-is *not* established is the tag baseline semantic-release will start from:
-the existing `v*` tags were created by hand, one per release attempt, and
-the set of them that semantic-release will treat as "the previous release"
-has to be audited against the history before the first automated release.
-The recovery and rollback drill of a partially failed release — the
-rehearsal described in `docs/how-to/update-channels.md` — has not been run
-against this pipeline either.
+highest is `2008`), and the offset `10_000_000` is above all of them.
 
-Until both are done, the first production release is a rehearsal: cut it on a
-prerelease tag, watch the whole chain, and only then let `main` allocate a
-stable version.
+What the baseline audit has established so far is the *selection*: the tag the
+first automatic release counts from is `v0.2.2`, the highest stable tag of the
+twelve, and the measurement that shows it is written down in **The bootstrap**.
+What it has not established is the *inventory* — the frozen list of which of
+those tags were really published, with which artifacts and which version codes,
+reconciled tag by tag against the releases that carry assets. The recovery and
+rollback drill of a partially failed release — the rehearsal described in
+`docs/how-to/update-channels.md` — has not been run against this pipeline
+either.
+
+**Until both are done, the production automation stays off.** It is not switched
+on by a file in this repository: it is switched on by the operator, and only
+after the conditions of this document are met — the tag ruleset in place, the
+release App created and installed, the environments carrying their secrets.
+
+**There is no rehearsal mechanism in this pipeline, and none is invented
+here.** A rehearsal on a prerelease tag was the earlier idea, and it does not
+work with the pipeline as it stands:
+
+- `.releaserc.json` publishes from `main` only (`branches: ["main"]`), so
+  semantic-release allocates no version anywhere else and would push no
+  prerelease tag from another branch;
+- the manual run of `semantic-release.yml` (`workflow_dispatch`) is a dry run:
+  it computes the version and the notes and pushes no tag at all;
+- `release.yml` starts on a `v*` tag, so a rehearsal needs a tag — and a tag
+  pushed by a person is exactly what the tag ruleset exists to refuse.
+
+Choosing a safe rehearsal mechanism is therefore an operator decision, taken
+outside this repository with the operator own credentials and the operator own
+risk; this document records the constraint it has to satisfy and nothing more:
+**a rehearsal may not allocate or publish a version on `main`, and it may not
+become a second release authority.** The first release that `main` allocates is
+the first release that is public.
