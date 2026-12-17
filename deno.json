@@ -1,0 +1,16 @@
+{
+  // The release tooling's `package.json` is an npm project, not a Deno one.
+  // Deno reads an ancestor `package.json` as its own workspace and then
+  // insists that every npm package it needs sits in a `node_modules`
+  // directory - the directory the npm project owns and Deno must not write
+  // into. The Edge Function resolves its npm specifiers from Deno's own
+  // cache, as it did before the manifest existed, so this project declares
+  // that it uses no `node_modules` directory at all.
+  //
+  // There is no lock file either, for the same reason: the Edge Function kept
+  // no lock before the npm manifest existed, and a lock written here would
+  // also record the release tooling's dependencies as workspace members.
+  // ADR: docs/decisions/2026-12-17-the-deno-project-does-not-share-the-npm-manifest.md
+  "nodeModulesDir": "none",
+  "lock": false
+}
