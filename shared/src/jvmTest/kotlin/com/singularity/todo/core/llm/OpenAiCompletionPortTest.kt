@@ -1,9 +1,14 @@
 package com.singularity.todo.core.llm
 
+import com.aallam.openai.api.chat.ChatCompletion
+import com.aallam.openai.api.chat.ChatCompletionChunk
+import com.aallam.openai.api.chat.ChatCompletionRequest
+import com.aallam.openai.client.OpenAIConfig
 import com.singularity.todo.core.llm.contract.ChatMessage
 import com.singularity.todo.core.llm.contract.ModelId
 import com.singularity.todo.core.llm.contract.ModelStreamFrame
 import com.singularity.todo.core.llm.contract.ToolDefinition
+import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
@@ -15,9 +20,14 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -27,10 +37,21 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Tag
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import com.aallam.openai.api.model.ModelId as OpenAiModelId
+
+/** An answer with nothing in it: the lifecycle tests care about the client, not the text. */
+private fun emptyCompletion(): ChatCompletion =
+    ChatCompletion(
+        id = "c1",
+        created = 1,
+        model = OpenAiModelId("gpt-4o-mini"),
+        choices = emptyList(),
+    )
 
 /**
  * The transport, spoken to by a fake endpoint.
@@ -294,5 +315,342 @@ class OpenAiCompletionPortTest {
                 seen is CancellationException,
                 "the cancellation reached the caller as a cancellation, not as a failure: $seen",
             )
+        }
+
+    // ─── The lifecycle of a client ────────────────────────────────────────────
+    //
+    // The transport keeps a few clients and closes the rest. Closing is a lease and
+    // not a moment: a client that falls out of the cache while a request is still
+    // running on it must not be closed under that request.
+
+    /** A client the test can watch and steer. */
+    private class WatchedClient(
+        private val answer: suspend () -> ChatCompletion,
+        private val chunks: () -> Flow<ChatCompletionChunk>,
+    ) : ChatClient {
+        /** How often the client was closed. */
+        var closes = 0
+
+        override suspend fun chatCompletion(request: ChatCompletionRequest): ChatCompletion = answer()
+
+        override fun chatCompletions(request: ChatCompletionRequest): Flow<ChatCompletionChunk> = chunks()
+
+        override fun close() {
+            closes++
+        }
+    }
+
+    /**
+     * The clients the transport made, in the order it made them.
+     *
+     * The transport resolves the configuration per request, so the client a profile
+     * gets is the one the test steers by the profile's key.
+     */
+    private class WatchedClients(
+        private val answerFor: (String) -> suspend () -> ChatCompletion = { { emptyCompletion() } },
+        private val streamFor: (String) -> () -> Flow<ChatCompletionChunk> = { { emptyFlow() } },
+    ) : (OpenAIConfig) -> ChatClient {
+        val made = mutableListOf<WatchedClient>()
+
+        override fun invoke(config: OpenAIConfig): ChatClient {
+            val client = WatchedClient(answerFor(config.token), streamFor(config.token))
+            made += client
+            return client
+        }
+    }
+
+    /** The configuration the transport resolves, as the user changes it. */
+    private inner class Profiles(current: OpenAiConfig) {
+        var current: OpenAiConfig = current
+
+        fun switchTo(key: String) {
+            current = configFor(key)
+        }
+    }
+
+    /** An engine that remembers whether it was closed. */
+    private class CloseWatchingEngine(private val delegate: MockEngine) : HttpClientEngine by delegate {
+        var closes = 0
+
+        override fun close() {
+            closes++
+            delegate.close()
+        }
+    }
+
+    private fun configFor(key: String) =
+        OpenAiConfig(
+            provider = LlmProvider.OPENAI,
+            apiKey = ApiKey(key),
+            baseUrl = baseUrl,
+            defaultModelId = "gpt-4o-mini",
+        )
+
+    @Test
+    fun aRequestThatIsRunningIsNotCutShortByTheEvictionOfItsClient() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val running = CompletableDeferred<Unit>()
+            val clients =
+                WatchedClients(answerFor = { key ->
+                    if (key == "key-1") {
+                        {
+                            running.complete(Unit)
+                            gate.await()
+                            emptyCompletion()
+                        }
+                    } else {
+                        { emptyCompletion() }
+                    }
+                })
+            val profiles = Profiles(configFor("key-1"))
+            val port = OpenAiCompletionPort(config = { profiles.current }, clientFactory = clients)
+
+            val answer = async { port.complete(messages, model, emptyList()) }
+            running.await()
+
+            // Four more profiles push the running request's client out of the cache.
+            repeat(4) { index ->
+                profiles.switchTo("key-${index + 2}")
+                port.complete(messages, model, emptyList())
+            }
+
+            assertEquals(
+                0,
+                clients.made.first().closes,
+                "the client of a running request was closed under it",
+            )
+
+            gate.complete(Unit)
+            answer.await()
+
+            assertEquals(
+                1,
+                clients.made.first().closes,
+                "the evicted client was not closed after its last request",
+            )
+        }
+
+    @Test
+    fun anEvictedClientThatNobodyIsUsingIsClosedAtOnce() =
+        runTest {
+            val clients = WatchedClients()
+            val profiles = Profiles(configFor("key-1"))
+            val port = OpenAiCompletionPort(config = { profiles.current }, clientFactory = clients)
+
+            repeat(5) { index ->
+                profiles.switchTo("key-${index + 1}")
+                port.complete(messages, model, emptyList())
+            }
+
+            assertEquals(1, clients.made.first().closes, "the evicted client was not closed")
+        }
+
+    @Test
+    fun aClientSharedBySeveralRequestsIsClosedAfterTheLastOfThem() =
+        runTest {
+            val gates = listOf(CompletableDeferred<Unit>(), CompletableDeferred<Unit>())
+            val bothRunning = CompletableDeferred<Unit>()
+            val started = AtomicInteger(0)
+            val clients =
+                WatchedClients(answerFor = { key ->
+                    if (key == "key-1") {
+                        {
+                            val index = started.getAndIncrement()
+                            if (index == 1) bothRunning.complete(Unit)
+                            gates[index].await()
+                            emptyCompletion()
+                        }
+                    } else {
+                        { emptyCompletion() }
+                    }
+                })
+            val profiles = Profiles(configFor("key-1"))
+            val port = OpenAiCompletionPort(config = { profiles.current }, clientFactory = clients)
+
+            val first = async { port.complete(messages, model, emptyList()) }
+            val second = async { port.complete(messages, model, emptyList()) }
+            bothRunning.await()
+
+            repeat(4) { index ->
+                profiles.switchTo("key-${index + 2}")
+                port.complete(messages, model, emptyList())
+            }
+            assertEquals(0, clients.made.first().closes, "the client of two running requests was closed under them")
+
+            gates[0].complete(Unit)
+            first.await()
+            assertEquals(
+                0,
+                clients.made.first().closes,
+                "the client was closed while a second request was still running on it",
+            )
+
+            gates[1].complete(Unit)
+            second.await()
+            assertEquals(1, clients.made.first().closes, "the client was not closed after its last request")
+        }
+
+    @Test
+    fun aCancelledStreamGivesItsClientBack() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val subscribed = CompletableDeferred<Unit>()
+            val clients =
+                WatchedClients(
+                    streamFor = { key ->
+                        if (key == "key-1") {
+                            {
+                                subscribed.complete(Unit)
+                                flow { gate.await() }
+                            }
+                        } else {
+                            { emptyFlow() }
+                        }
+                    },
+                )
+            val profiles = Profiles(configFor("key-1"))
+            val port = OpenAiCompletionPort(config = { profiles.current }, clientFactory = clients)
+
+            val job =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    port.stream(messages, model, emptyList()).toList()
+                }
+            subscribed.await()
+
+            repeat(4) { index ->
+                profiles.switchTo("key-${index + 2}")
+                port.complete(messages, model, emptyList())
+            }
+            assertEquals(0, clients.made.first().closes, "the client of a running stream was closed under it")
+
+            job.cancelAndJoin()
+
+            assertEquals(
+                1,
+                clients.made.first().closes,
+                "the cancelled stream kept its client borrowed",
+            )
+        }
+
+    @Test
+    fun aStreamThatEndsGivesItsClientBack() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val subscribed = CompletableDeferred<Unit>()
+            val clients =
+                WatchedClients(
+                    streamFor = { key ->
+                        if (key == "key-1") {
+                            {
+                                subscribed.complete(Unit)
+                                flow { gate.await() }
+                            }
+                        } else {
+                            { emptyFlow() }
+                        }
+                    },
+                )
+            val profiles = Profiles(configFor("key-1"))
+            val port = OpenAiCompletionPort(config = { profiles.current }, clientFactory = clients)
+
+            val job =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    port.stream(messages, model, emptyList()).toList()
+                }
+            subscribed.await()
+
+            repeat(4) { index ->
+                profiles.switchTo("key-${index + 2}")
+                port.complete(messages, model, emptyList())
+            }
+            assertEquals(0, clients.made.first().closes, "the client of a running stream was closed under it")
+
+            gate.complete(Unit)
+            job.join()
+
+            assertEquals(1, clients.made.first().closes, "the ended stream kept its client borrowed")
+        }
+
+    @Test
+    fun aRequestThatFailsGivesItsClientBack() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val running = CompletableDeferred<Unit>()
+            val clients =
+                WatchedClients(answerFor = { key ->
+                    if (key == "key-1") {
+                        {
+                            running.complete(Unit)
+                            gate.await()
+                            error("the endpoint went away")
+                        }
+                    } else {
+                        { emptyCompletion() }
+                    }
+                })
+            val profiles = Profiles(configFor("key-1"))
+            val port = OpenAiCompletionPort(config = { profiles.current }, clientFactory = clients)
+
+            val failures = mutableListOf<Throwable>()
+            val request =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        port.complete(messages, model, emptyList())
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (failure: IllegalStateException) {
+                        failures += failure
+                    }
+                }
+            running.await()
+
+            repeat(4) { index ->
+                profiles.switchTo("key-${index + 2}")
+                port.complete(messages, model, emptyList())
+            }
+            assertEquals(0, clients.made.first().closes, "the client of a running request was closed under it")
+
+            gate.complete(Unit)
+            request.join()
+
+            assertEquals(1, failures.size, "the request did not fail the way the test expects")
+            assertEquals(1, clients.made.first().closes, "the failed request kept its client borrowed")
+        }
+
+    @Test
+    fun anEvictedClientIsNotHandedToANewRequest() =
+        runTest {
+            val clients = WatchedClients()
+            val profiles = Profiles(configFor("key-1"))
+            val port = OpenAiCompletionPort(config = { profiles.current }, clientFactory = clients)
+
+            repeat(5) { index ->
+                profiles.switchTo("key-${index + 1}")
+                port.complete(messages, model, emptyList())
+            }
+            val evicted = clients.made.first()
+
+            profiles.switchTo("key-1")
+            port.complete(messages, model, emptyList())
+
+            assertEquals(6, clients.made.size, "the evicted client was handed to a new request")
+            assertEquals(1, evicted.closes, "the evicted client was not closed exactly once")
+        }
+
+    @Test
+    fun closingAClientLeavesTheEngineThatTheTestOwnsAlone() =
+        runTest {
+            val engine = CloseWatchingEngine(MockEngine { jsonResponse(emptyAnswer) })
+            val profiles = Profiles(configFor("key-1"))
+            val port = OpenAiCompletionPort(config = { profiles.current }, engine = engine)
+
+            repeat(5) { index ->
+                profiles.switchTo("key-${index + 1}")
+                port.complete(messages, model, emptyList())
+            }
+
+            assertEquals(0, engine.closes, "the engine the test owns was closed together with a client")
+            port.complete(messages, model, emptyList())
         }
 }

@@ -13,6 +13,7 @@ import com.aallam.openai.client.OpenAI
 import com.aallam.openai.client.OpenAIConfig
 import com.aallam.openai.client.OpenAIHost
 import com.aallam.openai.client.RetryStrategy
+import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.llm.contract.ChatMessage
 import com.singularity.todo.core.llm.contract.CompletionPort
 import com.singularity.todo.core.llm.contract.ModelId
@@ -49,8 +50,15 @@ import com.aallam.openai.api.model.ModelId as OpenAiModelId
  * It does not retry. A retried stream would repeat the text the reader already saw,
  * and a retried request is a second billable request; a caller that wants another
  * answer asks for one.
+ *
+ * ## How it owns its clients
+ *
+ * A client owns a connection pool and its threads, so the transport keeps a few and
+ * closes the rest. Closing is a lease, not a moment: a client that falls out of the
+ * cache while a request is still running on it is closed when that request is done,
+ * never under it.
  */
-class OpenAiCompletionPort(
+class OpenAiCompletionPort private constructor(
     private val config: suspend () -> OpenAiConfig,
     /**
      * The HTTP engine the client speaks over.
@@ -60,21 +68,42 @@ class OpenAiCompletionPort(
      * only way out of the process, and a test that has to reach the internet to check a
      * header is a test that never runs.
      */
-    private val engine: HttpClientEngine? = null,
+    private val engine: HttpClientEngine?,
+    /** The client the transport talks over; the seam the lifecycle is watched through. */
+    private val clientFactory: (OpenAIConfig) -> ChatClient,
 ) : CompletionPort {
+    /**
+     * The transport over the HTTP stack of the platform.
+     *
+     * [engine] is `null` in the app: the client then picks the engine of the platform
+     * and closes it together with the client. It is a parameter so that the transport
+     * can be spoken to by a test without a network.
+     */
+    constructor(
+        config: suspend () -> OpenAiConfig,
+        engine: HttpClientEngine? = null,
+    ) : this(config, engine, { settings -> OpenAiChatClient(OpenAI(settings)) })
+
+    /** The transport over a client the caller owns — the seam the tests watch. */
+    internal constructor(
+        config: suspend () -> OpenAiConfig,
+        clientFactory: (OpenAIConfig) -> ChatClient,
+    ) : this(config, null, clientFactory)
+
     private val json = Json { ignoreUnknownKeys = true }
     private val mutex = Mutex()
-    private val clients = LinkedHashMap<ClientKey, OpenAI>()
+    private val clients = LinkedHashMap<ClientKey, ClientEntry>()
 
     override suspend fun complete(
         messages: List<ChatMessage>,
         model: ModelId,
         tools: List<ToolDefinition>,
-    ): ChatMessage.Assistant =
+    ): ChatMessage.Assistant {
+        val lease = acquire()
         try {
-            val response = client().chatCompletion(request(messages, model, tools))
+            val response = lease.client.chatCompletion(request(messages, model, tools))
             val message = response.choices.firstOrNull()?.message
-            ChatMessage.Assistant(
+            return ChatMessage.Assistant(
                 text = message?.content.orEmpty(),
                 toolCalls = message?.toolCalls.orEmpty().mapNotNull { it.toToolCall() },
             )
@@ -82,7 +111,10 @@ class OpenAiCompletionPort(
             throw cancellation
         } catch (failure: OpenAIException) {
             throw failure.toLlmFailure()
+        } finally {
+            lease.release()
         }
+    }
 
     override fun stream(
         messages: List<ChatMessage>,
@@ -91,8 +123,11 @@ class OpenAiCompletionPort(
     ): Flow<ModelStreamFrame> =
         flow {
             val calls = mutableMapOf<Int, StreamedCall>()
+            // The lease is held for the whole subscription: a stream that is still
+            // running keeps its client alive, and a cancelled stream gives it back.
+            val lease = acquire()
             try {
-                client()
+                lease.client
                     .chatCompletions(request(messages, model, tools))
                     .collect { chunk ->
                         val delta = chunk.choices.firstOrNull()?.delta
@@ -111,6 +146,8 @@ class OpenAiCompletionPort(
                 throw cancellation
             } catch (failure: OpenAIException) {
                 throw failure.toLlmFailure()
+            } finally {
+                lease.release()
             }
             // The tool calls of a round arrive in fragments; the round is over when the
             // stream is, so the calls are handed over whole.
@@ -130,35 +167,114 @@ class OpenAiCompletionPort(
             tools = tools.map { it.toOpenAiTool() }.takeIf { it.isNotEmpty() },
         )
 
-    private suspend fun client(): OpenAI {
+    /**
+     * Borrows the client for the configuration at hand, or makes one.
+     *
+     * The borrow is a lease. The client stays alive until the last operation that
+     * borrowed it is done, even if it has fallen out of the cache in the meantime.
+     */
+    private suspend fun acquire(): Lease {
         val cfg = config()
         val key = ClientKey(baseUrl = cfg.baseUrl, apiKey = cfg.apiKey.value)
-        return mutex.withLock {
-            clients[key]?.let { return it }
-            val client = createClient(cfg)
-            clients[key] = client
-            // A client owns a connection pool and its threads. Keeping the last few
-            // covers the profiles and the settings a user cycles through, and dropping
-            // the rest keeps a long session from accumulating them.
-            if (clients.size > MAX_CLIENTS) {
-                clients.entries.firstOrNull()?.let { eldest ->
-                    clients.remove(eldest.key)
-                    eldest.value.close()
-                }
+        val evicted = mutableListOf<ChatClient>()
+        val lease =
+            mutex.withLock {
+                val entry = clients[key] ?: createEntry(cfg, key, evicted)
+                entry.leases++
+                Lease(entry)
             }
-            client
+        evicted.forEach { closeQuietly(it) }
+        return lease
+    }
+
+    /**
+     * Puts a new client into the cache and makes room for it.
+     *
+     * A client owns a connection pool and its threads. Keeping the last few covers the
+     * profiles and the settings a user cycles through, and dropping the rest keeps a
+     * long session from accumulating them. A dropped client that is still serving a
+     * request owes a close, and that close waits for the request.
+     */
+    private fun createEntry(
+        cfg: OpenAiConfig,
+        key: ClientKey,
+        evicted: MutableList<ChatClient>,
+    ): ClientEntry {
+        val entry = ClientEntry(clientFactory(libraryConfig(cfg)))
+        clients[key] = entry
+        if (clients.size > MAX_CLIENTS) {
+            val eldest = clients.entries.first()
+            clients.remove(eldest.key)
+            eldest.value.pendingClose = true
+            eldest.value.closeIfUnused()?.let { evicted += it }
+        }
+        return entry
+    }
+
+    private fun libraryConfig(cfg: OpenAiConfig): OpenAIConfig =
+        OpenAIConfig(
+            token = cfg.apiKey.value,
+            host = OpenAIHost(baseUrl = cfg.baseUrl.withTrailingSlash()),
+            retry = RetryStrategy(maxRetries = 0),
+            engine = engine,
+        )
+
+    /**
+     * A client, borrowed for the length of one operation.
+     *
+     * The lease is what keeps an evicted client alive: the client is closed when the
+     * last operation that borrowed it is done. The lease is given back exactly once,
+     * whether the operation ended in an answer, in a failure or in a cancellation.
+     */
+    private inner class Lease(private val entry: ClientEntry) {
+        private var released = false
+
+        val client: ChatClient get() = entry.client
+
+        suspend fun release() {
+            val toClose =
+                mutex.withLock {
+                    if (released) return@withLock null
+                    released = true
+                    entry.leases--
+                    entry.closeIfUnused()
+                }
+            toClose?.let { closeQuietly(it) }
         }
     }
 
-    private fun createClient(cfg: OpenAiConfig): OpenAI =
-        OpenAI(
-            OpenAIConfig(
-                token = cfg.apiKey.value,
-                host = OpenAIHost(baseUrl = cfg.baseUrl.withTrailingSlash()),
-                retry = RetryStrategy(maxRetries = 0),
-                engine = engine,
-            ),
-        )
+    /** A client in the cache, and what is still borrowing it. */
+    private class ClientEntry(val client: ChatClient) {
+        /** How many operations are borrowing this client right now. */
+        var leases: Int = 0
+
+        /** The client has fallen out of the cache and owes a close. */
+        var pendingClose: Boolean = false
+
+        /** The client has been closed; it is never closed twice. */
+        var closed: Boolean = false
+
+        /**
+         * The client to close now, if it is out of the cache and nobody is using it.
+         *
+         * Called under the lock, so the decision to close is made once, in one place.
+         */
+        fun closeIfUnused(): ChatClient? {
+            if (!pendingClose || leases > 0 || closed) return null
+            closed = true
+            return client
+        }
+    }
+
+    /**
+     * Closes a client whose close failed.
+     *
+     * A client that does not close cleanly has nothing left to leak, and its failure
+     * must not replace the failure of the request that brought us here.
+     */
+    private fun closeQuietly(client: ChatClient) {
+        runCatchingCancellable { client.close() }
+    }
 
     private fun ChatMessage.toOpenAi(): com.aallam.openai.api.chat.ChatMessage =
         when (this) {
