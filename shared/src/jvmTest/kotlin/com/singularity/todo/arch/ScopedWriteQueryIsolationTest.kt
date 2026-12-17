@@ -287,6 +287,14 @@ class ScopedWriteQueryIsolationTest {
                     "full outbox drain after a successful push — deliberately cross-profile",
                 "DELETE FROM sync_dead_letter WHERE patch_id = :id" to
                     "same transport queue, same absence of a user dimension; patch_id is a UUID",
+                // The outbound-only delete of the same queue: the same absence of a user
+                // dimension, and narrower rather than wider — patch_id is this device's
+                // own UUID, and the statement refuses the shelf's inbound keys, so the
+                // only row it can remove is a patch this device queued itself.
+                "DELETE FROM sync_dead_letter WHERE patch_id = :id AND patch_id NOT LIKE 'pull:%'" to
+                    "the same queue and the same absence of a user dimension, narrowed: " +
+                    "patch_id is this device's own UUID and the statement refuses the " +
+                    "shelf's inbound keys, so it can only remove a patch this device queued",
                 "DELETE FROM sync_dead_letter" to
                     "full dead-letter drain — deliberately cross-profile",
                 "DELETE FROM sync_shadow" to

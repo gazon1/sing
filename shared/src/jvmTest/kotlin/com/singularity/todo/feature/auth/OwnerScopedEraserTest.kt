@@ -169,6 +169,36 @@ class OwnerScopedEraserTest {
         attempts = 10,
     )
 
+    /**
+     * A remote change this device could not read, as the shelf holds it.
+     *
+     * The other kind of row on the same shelf: the key carries the `pull:` prefix, so
+     * the shelf can tell the two apart, and the two cannot be treated alike — this one
+     * cannot be put back on the outbox, and it is not a patch of this device's own.
+     */
+    private fun unreadableEvent(
+        entityId: String,
+        ownerId: String,
+    ) = SyncDeadLetterEntity(
+        patchId =
+            SyncDeadLetterEntity.corruptEventId(
+                ownerId = ownerId,
+                profileId = "prof",
+                lsn = 42L,
+                entityType = "task",
+                entityId = entityId,
+            ),
+        ownerId = ownerId,
+        profileId = "prof",
+        entityId = entityId,
+        entityType = "task",
+        payload = """{"broken":true}""",
+        createdAt = 1_000L,
+        failedAt = 2_000L,
+        attempts = 1,
+        lastError = "the event payload does not decode",
+    )
+
     /** The server's known state for one entity, as the shadow holds it. */
     private fun shadow(
         ownerId: String,
@@ -552,6 +582,85 @@ class OwnerScopedEraserTest {
                     .first()
                     .size,
                 "another account's rows vanished",
+            )
+        }
+
+    /**
+     * The erase's counts tell the two kinds of shelved row apart — and the two places
+     * that count them agree.
+     *
+     * The shelf holds two kinds of row: this device's own patches that the server would
+     * not take, and remote changes whose payload arrived and could not be decoded. A
+     * summary that says "12 shelved patches" is a lie when three of them are the second
+     * kind — they are not patches, they cannot be retried, and they are evidence of a
+     * change the server holds and this device does not.
+     *
+     * Three things are pinned here, because the count can be wrong in three ways. The
+     * calculator and the preview must say the same thing — they are two implementations
+     * of one contract, and a screen that shows one number and erases another is a screen
+     * that lies. The two kinds must add up to the total, so neither can be double
+     * counted. And the erase must take both kinds of the owner's rows and leave another
+     * account's alone — "gone" means nothing until something is shown to have stayed.
+     */
+    @Test
+    fun `the erase's counts tell the two kinds of shelved row apart`() =
+        runTest {
+            val db = db()
+            db.syncDeadLetterDao().insert(shelvedPatch("s1", owner.value))
+            db.syncDeadLetterDao().insertInbound(unreadableEvent("e1", owner.value))
+            db.syncDeadLetterDao().insert(shelvedPatch("s2", other.value))
+            db.syncDeadLetterDao().insertInbound(unreadableEvent("e2", other.value))
+
+            val resolved = OwnerRowIdResolver(db).resolve(owner)
+
+            val computed = OwnerCountsCalculator(db).compute(resolved).erase
+            assertEquals(2, computed.deadLetter, "the owner's shelf holds two rows")
+            assertEquals(1, computed.deadLetterInbound, "one of them is an unreadable remote change")
+            assertEquals(1, computed.deadLetterOutbound, "and one is this device's own patch")
+            assertEquals(
+                computed.deadLetter,
+                computed.deadLetterInbound + computed.deadLetterOutbound,
+                "the two kinds add up to the total, so neither is counted twice",
+            )
+
+            val preview = OwnerScopedEraser(db).preview(resolved)
+            assertEquals(
+                computed.deadLetter,
+                preview.deadLetter,
+                "the preview must promise what the erase takes",
+            )
+            assertEquals(computed.deadLetterInbound, preview.deadLetterInbound)
+            assertEquals(computed.deadLetterOutbound, preview.deadLetterOutbound)
+
+            val erased = OwnerScopedEraser(db).erase(resolved)
+
+            assertEquals(2, erased.deadLetter, "the erase took both of the owner's rows")
+            assertEquals(1, erased.deadLetterInbound, "the unreadable remote change went with them")
+            assertEquals(1, erased.deadLetterOutbound, "and so did this device's own patch")
+            assertEquals(
+                erased.deadLetter,
+                erased.deadLetterInbound + erased.deadLetterOutbound,
+                "the reported counts add up to what was removed",
+            )
+            assertEquals(
+                0,
+                db.syncDeadLetterDao().countForOwner(owner.value),
+                "the owner's shelf is empty",
+            )
+            assertEquals(
+                2,
+                db.syncDeadLetterDao().countForOwner(other.value),
+                "another account's shelf survives, both kinds of it",
+            )
+            assertEquals(
+                1,
+                db.syncDeadLetterDao().countOutboundForOwner(other.value),
+                "and so does its own patch",
+            )
+            assertEquals(
+                1,
+                db.syncDeadLetterDao().countInboundForOwner(other.value),
+                "and its unreadable remote change",
             )
         }
 }

@@ -403,8 +403,11 @@ class FakeSyncDeadLetterDao : SyncDeadLetterDao {
 
     /**
      * `UPDATE ... SET attempts = attempts + 1 WHERE patch_id = :id AND owner_id =
-     * :ownerId` — the owner filter is the guard, so another account's key is not
-     * counted.
+     * :ownerId AND patch_id LIKE 'pull:%'` — the owner filter is the guard, so another
+     * account's key is not counted, and the kind filter is the second one: the delivery
+     * count belongs to the inbound rows, and an outbound patch's `attempts` is the
+     * failed-delivery count that decides when the user's own patch is shelved. A bump
+     * that reached it would spend the retry budget without a delivery failing.
      */
     override suspend fun bumpInboundDelivery(
         id: String,
@@ -412,6 +415,7 @@ class FakeSyncDeadLetterDao : SyncDeadLetterDao {
     ): Int {
         val index = store.value.indexOfFirst { it.patchId == id && it.ownerId == ownerId }
         if (index < 0) return 0
+        if (!SyncDeadLetterEntity.isInboundKey(id)) return 0
         store.value =
             store.value.toMutableList().also { rows ->
                 rows[index] = rows[index].copy(attempts = rows[index].attempts + 1)

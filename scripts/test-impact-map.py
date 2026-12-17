@@ -350,6 +350,17 @@ BUILD_ROOT_FILES: tuple[str, ...] = (
 COVERAGE_OFF = '-Pcoverage.enabled=false'
 
 #: The source sets that hold tests, and the module each belongs to.
+#:
+#: A source set the map does not know is a test file the map cannot place: the
+#: change reads as "this change claims no test class", the CI job is green,
+#: and the tests the change touched never ran. The set is therefore the
+#: repository's, not the map's memory of it — and
+#: `scripts/tests/test_test_impact_map.py` holds it to that: every test
+#: source set of the repository has to be named here.
+#:
+#: The instrumented source sets (`androidTest`) are NOT here: they run on a
+#: device, in their own lane, and the map answers about the tests a developer
+#: runs on the host.
 TEST_SOURCE_DIRS: dict[str, str] = {
     'shared/src/commonTest': 'shared',
     'core-database/src/commonTest': 'core-database',
@@ -362,7 +373,29 @@ TEST_SOURCE_DIRS: dict[str, str] = {
     'desktopApp/src/jvmTest': 'desktopApp',
     'mcp-server/src/test': 'mcp-server',
     'androidApp/src/test': 'androidApp',
+    # The tooling modules carry their own tests, and their tests are the
+    # gates' own: the ADR corpus, the CLI, the importer, the detekt rules.
+    # A change to one of them is a change to a test — and the map that does
+    # not know the source set answers "no test class claims it", which is
+    # the answer that lets a changed test file go unrun.
+    'adr-core/src/jvmTest': 'adr-core',
+    'adr-cli/src/test': 'adr-cli',
+    'import-cli/src/test': 'import-cli',
+    'detekt-rules/src/test': 'detekt-rules',
+    'tools/unwritten-properties/src/test': 'tools:unwritten-properties',
 }
+
+#: The test source sets whose module is NOT in the default build.
+#:
+#: `:pro` is included only with `-PwithPro=true` — the open-core rule: the
+#: public repository builds and passes every gate without it. A command that
+#: named `:pro:testDebugUnitTest` in the default build would name a task that
+#: does not exist, and the affected-tests job would fail on a task instead of
+#: on a test. The pro lane runs those tests, and the map does not answer for
+#: a build it is not in.
+CONDITIONAL_SOURCE_SETS: tuple[str, ...] = (
+    'pro/src/test',
+)
 
 #: The source roots that hold production code — every root of the
 #: inventory, the platform sets included.
@@ -408,6 +441,11 @@ SOURCE_SET_TASKS: dict[str, str] = {
     'shared/src/androidHostTest': ':shared:testAndroidHostTest',
     'desktopApp/src/jvmTest': ':desktopApp:test',
     'mcp-server/src/test': ':mcp-server:test',
+    'adr-core/src/jvmTest': ':adr-core:jvmTest',
+    'adr-cli/src/test': ':adr-cli:test',
+    'import-cli/src/test': ':import-cli:test',
+    'detekt-rules/src/test': ':detekt-rules:test',
+    'tools/unwritten-properties/src/test': ':tools:unwritten-properties:test',
     # `:androidApp:test` is a LIFECYCLE task in the Android Gradle plugin: it
     # depends on `testDebugUnitTest` and `testReleaseUnitTest` and runs
     # neither. Gradle rejects `--tests` on it — "Unknown command-line option

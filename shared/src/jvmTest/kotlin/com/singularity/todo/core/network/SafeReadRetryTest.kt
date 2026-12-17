@@ -1,5 +1,6 @@
 package com.singularity.todo.core.network
 
+import com.singularity.todo.core.error.runCatchingCancellable
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -12,6 +13,7 @@ import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
@@ -19,6 +21,8 @@ import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * The safe-read retry, exercised against a client whose answers the test chooses.
@@ -221,5 +225,65 @@ class SafeReadRetryTest {
             job.cancelAndJoin()
 
             assertEquals(1, engine.requestHistory.size, "a cancelled read must not be attempted again")
+        }
+
+    /**
+     * A read cancelled while it is *in flight* is not asked again either.
+     *
+     * The other cancellation test cancels during the backoff — between two attempts,
+     * where the request is over and the wait has begun. This one cancels during the
+     * request itself: the engine is asked, the engine suspends, and the caller walks
+     * away. That is the case the retry plugin has to get right on its own, because the
+     * cancellation arrives while the request is in flight rather than between two of
+     * them.
+     *
+     * Three things are pinned. The cancellation comes out as a cancellation and not as a
+     * recoverable failure — the caller asked to stop, and a failed request it did not
+     * make is a lie. No second attempt starts: a request that was cancelled has not
+     * failed, so there is nothing to repeat. And the client is closed afterwards, so a
+     * cancelled read does not leave anything of it running.
+     */
+    @Test
+    fun `a read cancelled while the request is in flight is not asked again`() =
+        runTest {
+            var calls = 0
+            val entered = CompletableDeferred<Unit>()
+            val engine =
+                MockEngine {
+                    calls++
+                    entered.complete(Unit)
+                    // Suspends until the request's context is cancelled — the shape of a
+                    // request that is waiting for the network. No sleep, no wall clock.
+                    awaitCancellation()
+                }
+            val client =
+                HttpClient(engine) {
+                    expectSuccess = false
+                    installSafeReadRetry(backoff = { })
+                }
+
+            // `runCatchingCancellable` re-throws a cancellation instead of turning it
+            // into a value, so the flag below says what the client did: a client that
+            // swallowed the cancellation and answered with something else would set it.
+            var answered = false
+            val job =
+                launch {
+                    runCatchingCancellable { client.get("https://example.com/a") }
+                    answered = true
+                }
+            entered.await()
+            job.cancelAndJoin()
+            client.close()
+
+            assertFalse(
+                answered,
+                "the cancellation is not turned into a recoverable failure: the request came back with an answer",
+            )
+            assertTrue(job.isCancelled, "and it comes out as a cancellation")
+            assertEquals(1, calls, "a cancelled request must not be attempted again")
+            assertTrue(
+                client.coroutineContext.job.isCompleted,
+                "the client is closed, so nothing of it is left running",
+            )
         }
 }

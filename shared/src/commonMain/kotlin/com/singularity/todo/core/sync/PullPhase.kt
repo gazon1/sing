@@ -411,7 +411,7 @@ internal class PullPhase(
         val dao = deadLetterDao ?: return
         val now = clock.now().toEpochMilliseconds()
         val payload =
-            event.data?.let { StableJson.encodeToString(JsonElement.serializer(), it) } ?: ""
+            event.data?.let { StableJson.encodeToString(JsonElement.serializer(), it) }.orEmpty()
         val row =
             SyncDeadLetterEntity(
                 patchId =

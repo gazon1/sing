@@ -4,12 +4,7 @@ package com.singularity.todo.core.sync
 
 import co.touchlab.kermit.Logger
 import com.singularity.todo.core.auth.Session
-import com.singularity.todo.core.coroutines.testScope
 import com.singularity.todo.core.error.AppError
-import com.singularity.todo.core.ids.UserId
-import com.singularity.todo.core.observability.NoOpCrashReportingPort
-import com.singularity.todo.core.sync.work.FakeHlcFactory
-import com.singularity.todo.core.sync.work.FakeSyncWorkScheduler
 import com.singularity.todo.test.helpers.MutableClock
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -54,56 +49,35 @@ class SyncEnginePullTest {
      * `(owner, profile)`, so a test that seeded a cursor under a different owner
      * would silently assert against a row the engine never reads — and pass.
      */
-    private fun scopeFor(auth: FakeSyncAuthRepository): SyncScope {
-        val session = auth.currentSession.value as Session.SignedIn
-        return SyncScope(ownerId = session.userId.value, profileId = profileId)
-    }
+    private fun scopeFor(auth: FakeSyncAuthRepository): SyncScope = pullTestScopeFor(auth, profileId)
 
+    /**
+     * The engine under test.
+     *
+     * The builder lives in [pullTestEngine], next to the shelf suite's: the two suites
+     * drive the same engine, and a copy of the builder in each of them would be a
+     * second answer to "how is the engine built for a pull test".
+     */
     private fun engine(
         api: FakeSyncApiClient,
         scope: TestScope,
         stateRepository: FakeSyncStateRepository = FakeSyncStateRepository(),
         auth: FakeSyncAuthRepository = FakeSyncAuthRepository(signedIn()),
         scopeProvider: FakeSyncScopeProvider = FakeSyncScopeProvider(scopeFor(auth)),
-    ): SyncEngine {
-        val engineScope = testScope(scope.backgroundScope)
-        val state = SyncEngineState(log, NoOpCrashReportingPort())
-        val outboxDao = FakeSyncOutboxDao()
-        val outboxService =
-            OutboxService(
-                outboxDao = outboxDao,
-                patchBuilder = productionPatchBuilder(),
-                scopeProvider = scopeProvider,
-                engineState = state,
-                monoNow = { clock.now().toEpochMilliseconds() },
-            )
-        return SyncEngine(
-            log = log,
+        deadLetterDao: SyncDeadLetterDao = FakeSyncDeadLetterDao(),
+    ): SyncEngine =
+        pullTestEngine(
             api = api,
-            authRepository = auth,
-            idGenerator = SequentialIdGenerator(),
-            stateRepository = stateRepository,
-            scopeProvider = scopeProvider,
-            shadowDao = FakeSyncShadowDao(),
-            patchBuilder = productionPatchBuilder(),
-            outboxService = outboxService,
-            _outboxDao = outboxDao,
-            _deadLetterDao = FakeSyncDeadLetterDao(),
-            writerProvider = { fakeSyncDocumentWriter() },
-            scheduler = FakeSyncWorkScheduler(),
-            // `backgroundScope`, not the test scope. The engine's init collects the auth
-            // session forever, so a scope parented to the test's own job would leave an
-            // active child at the end of the test body — which `runTest` reports as
-            // UncompletedCoroutinesError after a full minute of waiting.
+            scope = scope,
             clock = clock,
-            scope = engineScope,
-            crashReporter = NoOpCrashReportingPort(),
-            syncAuthBridge = fakeSyncAuthBridge(auth),
-            hlcFactory = FakeHlcFactory(),
+            log = log,
+            stateRepository = stateRepository,
+            auth = auth,
+            scopeProvider = scopeProvider,
+            deadLetterDao = deadLetterDao,
         )
-    }
 
-    private fun signedIn() = Session.SignedIn(UserId.generate(), "t@x.com", "access", "refresh")
+    private fun signedIn() = pullTestSession()
 
     /**
      * A task event that carries a document.

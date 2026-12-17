@@ -1,0 +1,377 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
+package com.singularity.todo.core.sync
+
+import co.touchlab.kermit.Logger
+import com.singularity.todo.test.helpers.MutableClock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.jupiter.api.Tag
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/**
+ * The pull and the dead-letter shelf: what a pull writes when it cannot read an event.
+ *
+ * ## What this suite is for
+ *
+ * The shelf's statements are pinned against the real database in
+ * `SyncDeadLetterDaoStatementsTest`, and that is not the same thing as proving the
+ * pull writes them. A DAO can hold every row the production pull never makes, and a
+ * production pull can shelve rows no test looks at: both leave a green suite and a
+ * device that drops a remote change on the floor.
+ *
+ * So the pull is driven here the way production drives it — through the real
+ * `PullEventHandler`, so the corrupt classification is the production one — and the
+ * shelf is read afterwards. The engine is the one the cursor suite drives as well
+ * (`pullTestEngine`), so a claim made here is a claim about the engine that runs on
+ * the device.
+ */
+@Tag("fast")
+class SyncEnginePullDeadLetterTest {
+    /**
+     * The engine reads this for every timestamp, and the tests below assert on two of
+     * them. Movable rather than fixed so a second delivery can be observed arriving
+     * later without the test waiting in real time.
+     */
+    private val clock = MutableClock()
+
+    private val log = Logger.withTag("SyncEnginePullDeadLetterTest")
+
+    /**
+     * A payload that is there and is not a document is shelved as an inbound row.
+     *
+     * The bytes arrived and this device cannot make sense of them, so the event is
+     * corrupt: the cursor moves past it (the server sends the same bytes on every
+     * delivery, so waiting cannot help and blocking here would end the account's sync
+     * over one bad row), the event is counted as dropped, and it is written to the
+     * shelf — with everything that identifies it, because a row nobody can place is a
+     * row nobody can act on.
+     */
+    @Test
+    fun `a payload that is not a document is shelved as an inbound row`() =
+        runTest {
+            val api = FakeSyncApiClient(pullEvents = listOf(corruptEvent(10, "not a document")))
+            val auth = FakeSyncAuthRepository(signedIn())
+            val state = FakeSyncStateRepository()
+            val syncScope = pullTestScopeFor(auth)
+            val shelf = FakeSyncDeadLetterDao()
+            val engine =
+                pullTestEngine(
+                    clock = clock,
+                    log = log,
+                    api = api,
+                    scope = this,
+                    stateRepository = state,
+                    auth = auth,
+                    deadLetterDao = shelf,
+                )
+            engine.registerApplyingHandler(DocType.Task, PullEventHandler(writer = fakeSyncDocumentWriter())) { }
+
+            val pull = (engine.syncOnce() as SyncOutcome.Completed).pull.getOrThrow()
+
+            assertEquals(0, pull.applied, "an unreadable payload is not applied")
+            assertEquals(1, pull.dropped, "and it is counted as dropped")
+            assertEquals(
+                10L,
+                state.lastLsn(syncScope),
+                "the cursor advances past it: the same bytes will arrive again, and blocking here ends the sync",
+            )
+
+            val row = assertNotNull(shelf.rows.singleOrNull(), "the event is on the shelf")
+            assertTrue(
+                row.patchId.startsWith(SyncDeadLetterEntity.INBOUND_PREFIX),
+                "an inbound row's key says which kind it is",
+            )
+            assertEquals(syncScope.ownerId, row.ownerId, "the row belongs to the account that received it")
+            assertEquals(syncScope.profileId, row.profileId, "and to the profile that received it")
+            assertEquals("task", row.entityType)
+            assertEquals("e-10", row.entityId)
+            assertTrue(row.payload.contains("not a document"), "the payload as it arrived is the evidence")
+            assertNotNull(row.lastError, "and the reason it could not be read is kept with it")
+            assertEquals(1, row.attempts, "the first sighting is one delivery")
+        }
+
+    /**
+     * A payload that is a document and does not decode is shelved too, and the next
+     * delivery of the same event does not make a second row.
+     *
+     * The same class of failure as a payload that is not a document at all — the bytes
+     * are there and this device cannot read them — and it gets the same treatment: the
+     * cursor moves, the event is dropped, and the event is shelved. The decode happens
+     * in the apply, so the test throws from the apply: the writer's `upsert` is where a
+     * real document fails to decode, and that is the failure this path exists for.
+     */
+    @Test
+    fun `a payload that does not decode is shelved once and not duplicated`() =
+        runTest {
+            val api =
+                FakeSyncApiClient(pullEvents = listOf(undecodableEvent(10))).apply {
+                    ignoreSinceLsn = true
+                }
+            val auth = FakeSyncAuthRepository(signedIn())
+            val state = FakeSyncStateRepository()
+            val syncScope = pullTestScopeFor(auth)
+            val shelf = FakeSyncDeadLetterDao()
+            val engine =
+                pullTestEngine(
+                    clock = clock,
+                    log = log,
+                    api = api,
+                    scope = this,
+                    stateRepository = state,
+                    auth = auth,
+                    deadLetterDao = shelf,
+                )
+            engine.registerApplyingHandler(DocType.Task, PullEventHandler(writer = fakeSyncDocumentWriter())) {
+                throw SerializationException("the document does not decode")
+            }
+
+            val pull = (engine.syncOnce() as SyncOutcome.Completed).pull.getOrThrow()
+
+            assertEquals(1, pull.dropped, "an event that could not be read is dropped")
+            assertEquals(10L, state.lastLsn(syncScope), "and the cursor advances past it")
+
+            val row = assertNotNull(shelf.rows.singleOrNull(), "the event is on the shelf")
+            assertTrue(row.patchId.startsWith(SyncDeadLetterEntity.INBOUND_PREFIX))
+            assertTrue(
+                row.lastError.orEmpty().contains("does not decode"),
+                "the reason is kept with the row: ${row.lastError}",
+            )
+
+            // The same event, delivered again: the server sends the same bytes every
+            // time, so this is one row counted twice and not two rows.
+            engine.syncOnce()
+
+            assertEquals(1, shelf.rows.size, "one logical event is one row")
+        }
+
+    /**
+     * A second delivery counts one more delivery and changes nothing else.
+     *
+     * The row says when this device first saw the change and how many deliveries there
+     * have been since. Replacing it would move those timestamps and reset the count —
+     * and would lose the payload the first delivery carried, which is the evidence the
+     * row exists to keep. So the second sighting counts, and writes nothing.
+     */
+    @Test
+    fun `a second delivery counts one more delivery and replaces nothing`() =
+        runTest {
+            val events = mutableListOf(corruptEvent(10, "the first payload"))
+            val api = FakeSyncApiClient(pullEvents = events).apply { ignoreSinceLsn = true }
+            val auth = FakeSyncAuthRepository(signedIn())
+            val shelf = FakeSyncDeadLetterDao()
+            val engine =
+                pullTestEngine(
+                    clock = clock,
+                    log = log,
+                    api = api,
+                    scope = this,
+                    auth = auth,
+                    deadLetterDao = shelf,
+                )
+            engine.registerApplyingHandler(DocType.Task, PullEventHandler(writer = fakeSyncDocumentWriter())) { }
+
+            engine.syncOnce()
+            val first = assertNotNull(shelf.rows.singleOrNull())
+
+            // The clock moves and the bytes change: a row that was written again would
+            // carry the new timestamp and the new payload.
+            clock.advanceBy(60_000L)
+            events[0] = corruptEvent(10, "a different payload")
+            engine.syncOnce()
+
+            val second = assertNotNull(shelf.rows.singleOrNull(), "still one row")
+            assertEquals(2, second.attempts, "the delivery count went up by one")
+            assertEquals(first.createdAt, second.createdAt, "the first sighting's timestamp stands")
+            assertEquals(first.failedAt, second.failedAt, "and so does the other one")
+            assertEquals(first.payload, second.payload, "the payload of the first delivery is not replaced")
+            assertTrue(first.payload.contains("the first payload"))
+        }
+
+    /**
+     * A shelved row belongs to the scope that received the event — and to no other.
+     *
+     * Two accounts can share one device, and one account can have several profiles. A
+     * row that says "this change" without saying whose change it was cannot be found
+     * by the person who needs to find it, and a row filed under the wrong profile is
+     * filed under the wrong account. So the row carries the scope it arrived in, and a
+     * profile switch does not move it.
+     */
+    @Test
+    fun `a shelved row belongs to the scope that received the event`() =
+        runTest {
+            val api =
+                FakeSyncApiClient(
+                    pullEvents =
+                        listOf(
+                            corruptEvent(10, "broken"),
+                            corruptEvent(20, "broken", profile = "other"),
+                        ),
+                ).apply { ignoreSinceLsn = true }
+            val auth = FakeSyncAuthRepository(signedIn())
+            val syncScope = pullTestScopeFor(auth)
+            val scopeProvider = FakeSyncScopeProvider(syncScope)
+            val shelf = FakeSyncDeadLetterDao()
+            val engine =
+                pullTestEngine(
+                    clock = clock,
+                    log = log,
+                    api = api,
+                    scope = this,
+                    auth = auth,
+                    scopeProvider = scopeProvider,
+                    deadLetterDao = shelf,
+                )
+            engine.registerApplyingHandler(DocType.Task, PullEventHandler(writer = fakeSyncDocumentWriter())) { }
+
+            engine.syncOnce()
+
+            val first = assertNotNull(shelf.rows.singleOrNull(), "only this scope's event is shelved")
+            assertEquals(syncScope.ownerId, first.ownerId)
+            assertEquals(syncScope.profileId, first.profileId)
+
+            // The profile changes under the running device: the row already written
+            // keeps its profile, and the same event delivered to the new profile is a
+            // row of its own.
+            scopeProvider.set(SyncScope(syncScope.ownerId, "profile-2"))
+            engine.syncOnce()
+
+            assertEquals(2, shelf.rows.size, "one row per scope that received the event")
+            val byProfile = shelf.rows.associateBy { it.profileId }
+            assertEquals(syncScope.profileId, byProfile.getValue("profile-1").profileId)
+            assertEquals("profile-2", byProfile.getValue("profile-2").profileId)
+            assertEquals(
+                syncScope.ownerId,
+                byProfile.getValue("profile-2").ownerId,
+                "and both rows belong to the account",
+            )
+        }
+
+    /**
+     * A shelf that cannot be written does not end the account's sync.
+     *
+     * The event is lost either way — it could not be read, and it could not be kept —
+     * and a storage error must not wedge the cursor over one unreadable row: the same
+     * reasoning that keeps a failed delete from being reported as applied. So the pull
+     * carries on, the cursor advances, and the event is counted as dropped. What must
+     * not happen is the opposite: nothing may claim the payload was saved when it was
+     * not.
+     */
+    @Test
+    fun `a shelf that cannot be written does not stop the pull`() =
+        runTest {
+            val api = FakeSyncApiClient(pullEvents = listOf(corruptEvent(10, "broken")))
+            val auth = FakeSyncAuthRepository(signedIn())
+            val state = FakeSyncStateRepository()
+            val syncScope = pullTestScopeFor(auth)
+            val backing = FakeSyncDeadLetterDao()
+            val shelf = FailingShelf(backing, IllegalStateException("the disk is full"))
+            val engine =
+                pullTestEngine(
+                    clock = clock,
+                    log = log,
+                    api = api,
+                    scope = this,
+                    stateRepository = state,
+                    auth = auth,
+                    deadLetterDao = shelf,
+                )
+            engine.registerApplyingHandler(DocType.Task, PullEventHandler(writer = fakeSyncDocumentWriter())) { }
+
+            val outcome = engine.syncOnce()
+            val pull = (outcome as SyncOutcome.Completed).pull
+
+            assertTrue(pull.isSuccess, "one unreadable event must not fail the cycle: $pull")
+            assertEquals(1, pull.getOrThrow().dropped, "and it is still counted as dropped")
+            assertEquals(
+                10L,
+                state.lastLsn(syncScope),
+                "the cursor advances: the same bytes will arrive again, and blocking here ends the sync",
+            )
+            assertTrue(backing.rows.isEmpty(), "and nothing claims the payload was saved")
+        }
+
+    /**
+     * A cancelled pull is not swallowed by the shelf.
+     *
+     * Cancellation is not a failure to report — it is the caller walking away. A shelf
+     * that turned it into an ordinary error would let the pull carry on past the point
+     * the caller asked it to stop, so the cancellation is re-thrown rather than caught.
+     */
+    @Test
+    fun `a cancelled pull is not swallowed by the shelf`() =
+        runTest {
+            val api = FakeSyncApiClient(pullEvents = listOf(corruptEvent(10, "broken")))
+            val auth = FakeSyncAuthRepository(signedIn())
+            val shelf = FailingShelf(FakeSyncDeadLetterDao(), CancellationException("the pull was cancelled"))
+            val engine =
+                pullTestEngine(
+                    clock = clock,
+                    log = log,
+                    api = api,
+                    scope = this,
+                    auth = auth,
+                    deadLetterDao = shelf,
+                )
+            engine.registerApplyingHandler(DocType.Task, PullEventHandler(writer = fakeSyncDocumentWriter())) { }
+
+            assertFailsWith<CancellationException> {
+                engine.syncOnce()
+            }
+        }
+
+    /**
+     * An event whose payload is there and is not a document.
+     *
+     * A JSON primitive rather than a JSON object: the bytes arrived, and they are not
+     * a document — which is the corrupt case, as against an event that carries no
+     * payload at all (not corrupt: there is nothing broken to record).
+     */
+    private fun corruptEvent(
+        lsn: Long,
+        payload: String,
+        profile: String = "",
+    ) = syncEvent {
+        serverLsn = lsn
+        entityType = DocType.Task
+        entityId = "e-$lsn"
+        this.profileId = profile
+        data = JsonPrimitive(payload)
+    }
+
+    /**
+     * An event whose payload is a document that does not decode.
+     *
+     * The shape is right and the content is not: the bytes are a JSON object, so the
+     * failure happens one layer deeper than [corruptEvent] — in the decode, inside the
+     * apply.
+     */
+    private fun undecodableEvent(lsn: Long) =
+        syncEvent {
+            serverLsn = lsn
+            entityType = DocType.Task
+            entityId = "e-$lsn"
+            data = jsonObject("id" to "e-$lsn", "title" to "a title")
+        }
+
+    /** The session the fake auth repository reports. */
+    private fun signedIn() = pullTestSession()
+}
+
+/**
+ * A shelf whose write of an inbound row fails.
+ *
+ * The failure is injected at the write, not at the whole DAO, because the write is
+ * what the pull does: everything else about the shelf works, so the test says what
+ * happens when *this* call fails and not what happens when the shelf is absent.
+ */
+private class FailingShelf(private val delegate: SyncDeadLetterDao, private val failure: Throwable) :
+    SyncDeadLetterDao by delegate {
+    override suspend fun insertInbound(entity: SyncDeadLetterEntity): Long = throw failure
+}

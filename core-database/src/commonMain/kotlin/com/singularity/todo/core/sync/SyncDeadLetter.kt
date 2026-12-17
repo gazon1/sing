@@ -174,10 +174,15 @@ data class SyncDeadLetterEntity(
  * - an inbound event **cannot** be retried — the server sends the same bytes on every
  *   delivery — so it is written once, with the ignored insert, and every later
  *   delivery of the same event only bumps its delivery count;
+ * - the delivery count only ever moves an inbound row: `bumpInboundDelivery` names the
+ *   kind as well as the owner, because `attempts` is the failed-delivery count of an
+ *   outbound patch and the delivery count of an inbound one, and a bump that reached
+ *   the wrong kind would spend the user's retry budget without a delivery failing;
  * - the inbound rows are capped per account ([trimInboundForOwner]), because the pull
  *   path writes one per unreadable event and nothing ever removes them.
  */
 @Dao
+@Suppress("TooManyFunctions")
 interface SyncDeadLetterDao {
     /**
      * Watch dead-lettered patches, newest first — for a settings screen.
@@ -219,11 +224,23 @@ interface SyncDeadLetterDao {
      * Owner-scoped: a key that belongs to another account is not this account's row to
      * count, and the bump must not reach it.
      *
+     * **Inbound-only, and the reason is the `attempts` column.** The owner's filter
+     * alone is not enough: `attempts` means two different things depending on the kind
+     * of row, and only one of them is a delivery count. For an outbound patch it is the
+     * number of *failed deliveries* — the number that decides when the user's own patch
+     * is moved to the shelf — and for an inbound row it is the number of times the
+     * server delivered an event this device cannot read. A bump that reached an
+     * outbound patch would raise the user's retry budget without a single delivery
+     * having failed, and the patch would be shelved sooner than its own policy says.
+     * So the statement names the kind as well as the owner: `pull:%` is the inbound
+     * prefix (see [SyncDeadLetterEntity.INBOUND_PREFIX]), and an outbound key matches
+     * no row at all.
+     *
      * @return how many rows were updated — zero when this owner has no such row.
      */
     @Query(
         "UPDATE sync_dead_letter SET attempts = attempts + 1 " +
-            "WHERE patch_id = :id AND owner_id = :ownerId",
+            "WHERE patch_id = :id AND owner_id = :ownerId AND patch_id LIKE 'pull:%'",
     )
     suspend fun bumpInboundDelivery(
         id: String,

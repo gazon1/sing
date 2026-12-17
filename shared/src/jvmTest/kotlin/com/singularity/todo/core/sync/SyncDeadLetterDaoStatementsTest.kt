@@ -95,6 +95,58 @@ class SyncDeadLetterDaoStatementsTest {
             assertEquals(1, theirs.attempts, "and the other account's row did not move")
         }
 
+    /**
+     * The delivery counter cannot move an outbound patch's `attempts`.
+     *
+     * The column means two different things depending on the kind of row, and only one
+     * of them is a delivery count. For an inbound row `attempts` is the number of times
+     * the server delivered an event this device cannot read; for an outbound patch it
+     * is the number of *failed deliveries*, and that number is what decides when the
+     * user's own patch is moved to the shelf. A counter that reached an outbound patch
+     * would spend the user's retry budget without a single delivery having failed — the
+     * patch would be shelved sooner than the policy says, and the shelf would claim a
+     * failure that never happened.
+     *
+     * The guard is in the statement, so it is pinned here against the real database:
+     * a fake that forgot it would pass every other test in this file.
+     */
+    @Test
+    fun `the delivery counter does not move an outbound patch`() =
+        runTest {
+            dao.insertInbound(inboundRow("event-1", OWNER, failedAt = 100L, attempts = 1))
+            dao.insert(outboundRow("patch-1", OWNER))
+
+            assertEquals(
+                1,
+                dao.bumpInboundDelivery(inboundKey(OWNER, "event-1"), OWNER),
+                "the owner's inbound row is counted",
+            )
+            assertEquals(
+                0,
+                dao.bumpInboundDelivery("patch-1", OWNER),
+                "an outbound patch has no deliveries to count",
+            )
+            assertEquals(
+                0,
+                dao.bumpInboundDelivery(inboundKey(OTHER_OWNER, "event-2"), OWNER),
+                "another account's key is not this account's row to count",
+            )
+
+            val outbound = assertNotNull(dao.getAll().firstOrNull { it.patchId == "patch-1" })
+            assertEquals(
+                10,
+                outbound.attempts,
+                "the user's own patch must not spend its retry budget on a delivery that never failed",
+            )
+            val inbound = assertNotNull(dao.getAll().firstOrNull { it.ownerId == OWNER })
+            assertEquals(2, inbound.attempts, "the owner's inbound row counted one more delivery")
+            assertEquals(
+                0,
+                dao.countInboundForOwner(OTHER_OWNER),
+                "and nothing of another account's was touched",
+            )
+        }
+
     // ─── the per-account trim ────────────────────────────────────────────────
 
     /**

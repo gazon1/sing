@@ -35,6 +35,11 @@ verified:
     sync-engine: 83107408e4188e0452641d74212c4085ae655946
     sync-outbox-worker: 22640a95939d93e858a70b728f814cf82cba93f5
   body_state: 167664fef025d947384bd62aa6f7036ad1fea065c3b39e88768d66f38df9dc24
+- by: human:maintainer
+  source_state:
+    sync-engine: 2b8771996e94518ce56ee918f48c2df8910c2f5c
+    sync-outbox-worker: 22640a95939d93e858a70b728f814cf82cba93f5
+  body_state: 167664fef025d947384bd62aa6f7036ad1fea065c3b39e88768d66f38df9dc24
 ---
 
 # Synchronization

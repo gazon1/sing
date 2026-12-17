@@ -52,6 +52,7 @@ import kotlin.test.fail
  * | queue `deleteForOwner` / `countForOwner` | `the queue's owner erase takes only that owner's rows` |
  * | shelf `deleteForOwner` | `the shelf's owner erase takes only that owner's rows` |
  * | shelf `countForOwner` | `the shelf's count is the owner's own` |
+ * | shelf `bumpInboundDelivery` | `the shelf's delivery counter does not reach an outbound patch` |
  * | shelf `delete` | `the shelf's patch-id delete takes that patch and nothing else` |
  * | shelf `clearAll` | `the shelf's global drain empties every account` |
  * | shelf `watch` / `watchCount` flow delivery | `the shelf reports a patch shelved after the flow was taken` |
@@ -206,6 +207,65 @@ abstract class SyncDaoGuardContractTest {
             assertEquals(2, deadLetterDao.countForOwner(OWNER_A))
             assertEquals(1, deadLetterDao.countForOwner(OWNER_B))
             assertEquals(0, deadLetterDao.countForOwner("owner-c"))
+        }
+
+    /**
+     * The delivery counter moves the owner's inbound row and nothing else.
+     *
+     * The `attempts` column means two different things depending on the kind of row,
+     * and only one of them is a delivery count: for an outbound patch it is the number
+     * of *failed deliveries*, which is what decides when the user's own patch is moved
+     * to the shelf; for an inbound row it is the number of times the server delivered an
+     * event this device cannot read. A bump that reached an outbound patch would raise
+     * that number without a single delivery having failed — and the user's patch would
+     * be shelved sooner than its own policy says.
+     *
+     * Three things are pinned, because a statement can get any of them wrong: the
+     * owner's inbound row is counted; an outbound key of the same owner is not; and
+     * another account's inbound key is not this account's row to count.
+     */
+    @Test
+    fun `the shelf's delivery counter does not reach an outbound patch`() =
+        runTest {
+            deadLetterDao.insertInbound(inboundShelfRow(OWNER_A, "event-a"))
+            deadLetterDao.insertInbound(inboundShelfRow(OWNER_B, "event-b"))
+            deadLetterDao.insert(shelfRow("patch-a", OWNER_A))
+
+            assertEquals(
+                1,
+                deadLetterDao.bumpInboundDelivery(inboundKey(OWNER_A, "event-a"), OWNER_A),
+                "the owner's inbound row is counted",
+            )
+            assertEquals(
+                0,
+                deadLetterDao.bumpInboundDelivery("patch-a", OWNER_A),
+                "an outbound patch has no deliveries to count, and its retry budget is not the counter's to spend",
+            )
+            assertEquals(
+                0,
+                deadLetterDao.bumpInboundDelivery(inboundKey(OWNER_B, "event-b"), OWNER_A),
+                "another account's key is not this account's row to count",
+            )
+
+            val inbound =
+                assertNotNull(
+                    deadLetterDao.getAll().firstOrNull { it.patchId == inboundKey(OWNER_A, "event-a") },
+                )
+            assertEquals(2, inbound.attempts, "the owner's inbound row counted one more delivery")
+            val outbound =
+                assertNotNull(
+                    deadLetterDao.getAll().firstOrNull { it.patchId == "patch-a" },
+                )
+            assertEquals(
+                10,
+                outbound.attempts,
+                "the user's own patch must not spend its retry budget on a delivery that never failed",
+            )
+            val theirs =
+                assertNotNull(
+                    deadLetterDao.getAll().firstOrNull { it.patchId == inboundKey(OWNER_B, "event-b") },
+                )
+            assertEquals(1, theirs.attempts, "and the other account's row did not move")
         }
 
     /**
@@ -571,6 +631,40 @@ abstract class SyncDaoGuardContractTest {
         createdAt = 1L,
         failedAt = 2L,
         attempts = 10,
+    )
+
+    /**
+     * The key an unreadable inbound event is shelved under.
+     *
+     * Built with the entity's own function, so the key the counter is asked about is
+     * the key the shelf is written under — and the two copies of the `pull:` prefix
+     * cannot drift apart without this test failing.
+     */
+    private fun inboundKey(
+        ownerId: String,
+        entityId: String,
+    ) = SyncDeadLetterEntity.corruptEventId(
+        ownerId = ownerId,
+        profileId = PROFILE_ONE,
+        lsn = 42L,
+        entityType = TASK,
+        entityId = entityId,
+    )
+
+    /** An inbound row: a remote change this device could not read. */
+    private fun inboundShelfRow(
+        ownerId: String,
+        entityId: String,
+    ) = SyncDeadLetterEntity(
+        patchId = inboundKey(ownerId, entityId),
+        ownerId = ownerId,
+        profileId = PROFILE_ONE,
+        entityId = entityId,
+        entityType = TASK,
+        payload = """{"broken":true}""",
+        createdAt = 1L,
+        failedAt = 2L,
+        attempts = 1,
     )
 
     /** A queued patch, as the queue holds it. */
