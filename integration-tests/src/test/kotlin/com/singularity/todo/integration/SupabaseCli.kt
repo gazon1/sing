@@ -1,9 +1,11 @@
 package com.singularity.todo.integration
 
-import java.io.BufferedReader
 import java.io.IOException
+import java.io.InputStreamReader
+import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.time.Duration
+import java.util.Collections
 import java.util.concurrent.TimeUnit
 
 /**
@@ -145,31 +147,61 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
         // to fail. The read and the wait have to be independent, and only
         // then can the timeout kill what it is there to kill.
         val collected = BoundedOutput()
-        val reader = process.inputStream.bufferedReader()
-        val pump = outputPump(reader, collected)
+        val pump = outputPump(process, collected)
+        // The children the CLI starts, remembered while the CLI is alive.
+        //
+        // A child that outlives its parent is a child the JVM has lost track
+        // of: the parent is reaped, the child is re-parented, and the
+        // descendants of a dead process are an empty list. So the only moment
+        // at which the JVM can learn about such a child is while its parent
+        // is still alive — and a child that outlives the CLI holds the CLI's
+        // output open, which is exactly the case the reader cannot survive.
+        val descendants = Collections.synchronizedSet(mutableSetOf<ProcessHandle>())
+        val watcher = descendantWatcher(process, descendants)
         pump.start()
+        watcher.start()
 
-        val finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)
-        if (!finished) {
-            kill(process)
-            finishReading(pump, reader)
-            error(
-                "the Supabase CLI did not finish within ${describe(timeout)}:\n" +
-                    "${command.joinToString(" ")}\n${collected.text}",
-            )
+        try {
+            val finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)
+            if (!finished) {
+                kill(process, descendants)
+                val note = finishReading(pump)
+                error(
+                    "the Supabase CLI did not finish within ${describe(timeout)}:\n" +
+                        "${command.joinToString(" ")}\n${collected.text}\n$note",
+                )
+            }
+            // The CLI is gone. Whatever it started and left behind is an
+            // orphan, and an orphan that holds the output pipe keeps the
+            // reader waiting for an EOF that is never going to come.
+            kill(process, descendants)
+            val note = finishReading(pump)
+            val exitCode = process.exitValue()
+            return CliResult(exitCode, collected.text, command.joinToString(" "), note)
+        } finally {
+            watcher.interrupt()
         }
-        finishReading(pump, reader)
-        val exitCode = process.exitValue()
-        return CliResult(exitCode, collected.text, command.joinToString(" "))
     }
 
-    /** The thread that reads what the CLI printed, while the wait goes on. */
+    /**
+     * The thread that reads what the CLI printed, while the wait goes on.
+     *
+     * It reads through a plain `InputStreamReader`, and nobody closes it from
+     * another thread. A `BufferedReader` synchronises its reads and its close
+     * on one lock, and a reader that is blocked in `read` HOLDS that lock — so
+     * a close from another thread waits for the very read it is meant to
+     * interrupt, and the wait it introduces is the one thing that has to be
+     * bounded. There is no close from another thread here, and therefore no
+     * lock to wait on: the reader ends when the stream ends, and the stream
+     * ends when the last process holding it is gone.
+     */
     private fun outputPump(
-        reader: BufferedReader,
+        process: Process,
         collected: BoundedOutput,
     ): Thread =
         Thread {
             try {
+                val reader = InputStreamReader(process.inputStream, StandardCharsets.UTF_8)
                 val chunk = CharArray(CHUNK)
                 while (true) {
                     val read = reader.read(chunk)
@@ -177,11 +209,13 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
                     collected.append(String(chunk, 0, read))
                 }
             } catch (ignored: IOException) {
-                // The stream was closed under the reader — the process was
-                // killed, or the pipe was taken away. Either way the reading
-                // is over, and what was read so far is what there is.
+                // The stream ended under the reader — the process was killed,
+                // or the pipe was taken away. Either way the reading is over,
+                // and what was read so far is what there is.
             } finally {
-                runCatching { reader.close() }
+                // Closed HERE, in the thread that reads it: the thread that
+                // holds the lock is the thread that releases it.
+                runCatching { process.inputStream.close() }
             }
         }.apply {
             // A daemon: a reader that never ends must not keep the test JVM
@@ -191,22 +225,50 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
         }
 
     /**
+     * Watches what the CLI starts, while the CLI is alive.
+     *
+     * The JVM can enumerate the descendants of a process only while that
+     * process is alive; once it is reaped, the list is empty and the children
+     * it left are orphans the JVM cannot name. So the list is taken while the
+     * CLI runs, and the handles are kept — a handle knows whether the process
+     * it names is still alive, and a handle that names a process that has
+     * died never names the process that took its number.
+     */
+    private fun descendantWatcher(
+        process: Process,
+        descendants: MutableSet<ProcessHandle>,
+    ): Thread =
+        Thread {
+            while (!Thread.currentThread().isInterrupted) {
+                runCatching { process.descendants().forEach { descendants.add(it) } }
+                try {
+                    Thread.sleep(WATCH_INTERVAL_MILLIS)
+                } catch (stopped: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+            }
+        }.apply {
+            isDaemon = true
+            name = "supabase-cli-descendants"
+        }
+
+    /**
      * Ends the reading, in a bounded time.
      *
      * The process is gone, but the reader can still be waiting: a child the
      * CLI started may be holding the pipe open. The wait for the reader is
-     * therefore bounded, and when the bound is reached the stream is taken
-     * from the reader — closing it ends the read — and the reader is given
-     * one more moment to notice.
+     * therefore bounded — and when the bound is reached the reader is LEFT
+     * ALONE, because interrupting it from here would mean closing a stream a
+     * blocked read is holding, which waits for the lock that read holds. The
+     * reader is a daemon thread: it cannot keep the test JVM alive, and the
+     * caller is told that the output was cut short.
      */
-    private fun finishReading(
-        pump: Thread,
-        reader: BufferedReader,
-    ) {
+    private fun finishReading(pump: Thread): String {
         pump.join(READ_GRACE_MILLIS)
-        if (!pump.isAlive) return
-        runCatching { reader.close() }
-        pump.join(READ_GRACE_MILLIS)
+        if (!pump.isAlive) return ""
+        return "the CLI's output reader did not finish within $READ_GRACE_MILLIS ms — " +
+            "something the CLI started is still holding its output open, and the " +
+            "output above is what was read until then."
     }
 
     /**
@@ -218,10 +280,24 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
      * child that outlives the process that spawned it is a process the test
      * cannot account for.
      */
-    private fun kill(process: Process) {
-        runCatching { process.descendants().forEach { it.destroyForcibly() } }
-        process.destroyForcibly()
+    private fun kill(
+        process: Process,
+        descendants: MutableSet<ProcessHandle>,
+    ) {
+        runCatching { process.descendants().forEach { descendants.add(it) } }
+        // A snapshot: the watcher is still adding to the set, and iterating a
+        // set that is being written to is a ConcurrentModificationException
+        // waiting for the wrong moment.
+        val known = synchronized(descendants) { descendants.toList() }
+        known.filter { it.isAlive }.forEach { runCatching { it.destroyForcibly() } }
+        runCatching { process.destroyForcibly() }
         process.waitFor(KILL_GRACE_SECONDS, TimeUnit.SECONDS)
+        // The children get the same grace period: a child that is still alive
+        // after it is a child the test cannot account for.
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(KILL_GRACE_SECONDS)
+        while (System.nanoTime() < deadline && known.any { it.isAlive }) {
+            Thread.sleep(50)
+        }
     }
 
     /** A duration as a sentence: "10 minutes", "5 seconds". */
@@ -233,11 +309,14 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
         }
 
     private companion object {
-        /** How long the reader is given to finish, and how long it is given to notice. */
+        /** How long the reader is given to finish. */
         const val READ_GRACE_MILLIS = 10_000L
 
         /** How long a killed process is given to die. */
         const val KILL_GRACE_SECONDS = 30L
+
+        /** How often the children of the CLI are counted. */
+        const val WATCH_INTERVAL_MILLIS = 50L
 
         /** How much is read at a time. */
         const val CHUNK = 4096
@@ -297,6 +376,12 @@ class CliOutput(val text: String) {
 }
 
 /** What the CLI did: its exit code and everything it printed. */
-class CliResult(val exitCode: Int, val output: String, val command: String) {
-    override fun toString(): String = "exit code $exitCode from `$command`\n$output"
+class CliResult(
+    val exitCode: Int,
+    val output: String,
+    val command: String,
+    /** What the supervision had to say about the run itself, if anything. */
+    val note: String? = null,
+) {
+    override fun toString(): String = "exit code $exitCode from `$command`\n$output" + (note?.let { "\n$it" } ?: "")
 }
