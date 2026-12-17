@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.error.AppError
@@ -348,7 +349,7 @@ fun TagCard(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onOpen)
+                .clickable(onClick = onOpen, role = Role.Button)
                 .testTag(TestTags.tagOpen(tag.name)),
         colors =
             androidx.compose.material3.CardDefaults.cardColors(
