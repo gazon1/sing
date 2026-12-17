@@ -16,7 +16,7 @@ import com.singularity.todo.core.llm.contract.CompletionPort
 import com.singularity.todo.core.llm.contract.ModelId
 import com.singularity.todo.core.llm.contract.ModelStreamFrame
 import com.singularity.todo.core.llm.contract.ToolDefinition
-import com.singularity.todo.core.llm.resolveModel
+import com.singularity.todo.core.llm.resolveModelWithFlags
 import com.singularity.todo.core.observability.ToolCallRecorder
 import com.singularity.todo.core.observability.ToolCallSource
 import com.singularity.todo.core.security.ProfileAwareSecureStorage
@@ -54,7 +54,7 @@ class AiAgentService(
     private val secureStorage: ProfileAwareSecureStorage,
     private val settings: SettingsRepository,
     allTools: List<AppTool>,
-    remoteConfigPort: RemoteConfigPort,
+    private val remoteConfigPort: RemoteConfigPort,
     toolCallRecorder: ToolCallRecorder? = null,
 ) : TextGenPort {
     /**
@@ -114,7 +114,14 @@ class AiAgentService(
             val effectiveSystemPrompt =
                 systemPrompt
                     ?: settings.aiSystemPrompt.first().ifBlank { Prompts.chatSystem }
-            val resolved = model?.let { resolveModel(it) } ?: models.resolve()
+            // An explicitly named model is still a model the remote config may have switched
+            // off: the kill switch applies to every request, not only to the one the settings
+            // asked for. Otherwise a call that names a disabled model (the provider check in
+            // Settings, for one) would talk to the model that was switched off.
+            val resolved =
+                model?.let { requested ->
+                    resolveModelWithFlags(requested, remoteConfigPort.observe().value.modelFlags)
+                } ?: models.resolve()
 
             val answer = StringBuilder()
             ToolCallLoop(tools = agentTools)

@@ -264,4 +264,38 @@ class AiAgentServiceTest {
                 "a model that is switched off is replaced by the one that always answers",
             )
         }
+
+    @Test
+    fun anExplicitModelTheRemoteConfigSwitchedOffFallsBackToTheModelThatAlwaysAnswers() =
+        runTest {
+            giveTheKeyTo(ProfileId.default)
+            val port = RecordingPort()
+            val remoteConfig = FakeRemoteConfig(modelFlags = mapOf("model.gpt-4o" to false))
+
+            service(port = port, remoteConfig = remoteConfig)
+                .generate("hello", null, "gpt-4o")
+
+            assertEquals(
+                "gpt-4o-mini",
+                port.models.single().model,
+                "an explicitly named model that is switched off does not reach the provider",
+            )
+        }
+
+    @Test
+    fun anExplicitModelTheRemoteConfigAllowsIsTheModelThatIsAsked() =
+        runTest {
+            giveTheKeyTo(ProfileId.default)
+            val port = RecordingPort()
+            val remoteConfig = FakeRemoteConfig(modelFlags = mapOf("model.gpt-4o" to true))
+
+            service(port = port, remoteConfig = remoteConfig)
+                .generate("hello", null, "gpt-4o")
+
+            assertEquals(
+                "gpt-4o",
+                port.models.single().model,
+                "an explicitly named model that is allowed stays the model that is asked",
+            )
+        }
 }
