@@ -5,11 +5,15 @@ import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.fakes.FakeReminderRepository
 import com.singularity.todo.test.fakes.FakeReminderScheduler
 import com.singularity.todo.test.fakes.testReminderCleanup
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -203,5 +207,233 @@ class TaskReminderCleanupTest {
             assertTrue(result.isFailure, "the resolution failed: $result")
             assertFalse(wrote, "the task row is not written when the tasks are unknown")
             assertEquals(1, repository.reminders.value.size, "the rows are still there")
+        }
+
+    /**
+     * A cancellation that failed for one task does not leave the tasks after it armed.
+     *
+     * The batch contract says every task is attempted. A series whose second member could
+     * not have its alarm stopped is not a reason for the third member to keep its armed
+     * alarm and its row: the cleanup that can be done is done, and the failure is reported
+     * at the end.
+     */
+    @Test
+    fun `a failed cancellation does not stop the rest of the batch`() =
+        runTest {
+            val first = TaskId("task-1")
+            val second = TaskId("task-2")
+            val repository =
+                FakeReminderRepository().apply {
+                    seed(reminder("r1", first), reminder("r2", second))
+                }
+            val failing =
+                object : FakeReminderScheduler() {
+                    override suspend fun cancelByTask(
+                        taskId: TaskId,
+                        userId: UserId,
+                    ): ReminderCancelOutcome {
+                        if (taskId == first) throw IllegalStateException("the manager stopped answering")
+                        return super.cancelByTask(taskId, userId)
+                    }
+                }
+            failing.schedule(reminder("r1", first))
+            failing.schedule(reminder("r2", second))
+            val cleanup = testReminderCleanup(failing, repository)
+            var wrote = false
+
+            val result =
+                cleanup.withRemindersRemoved(listOf(first, second), userId) {
+                    wrote = true
+                }
+
+            assertTrue(result.isFailure, "the cleanup failed: $result")
+            assertFalse(wrote, "the task row is not written when the cleanup failed")
+            val failure = result.exceptionOrNull()
+            assertNotNull(failure, "the failure is reported")
+            assertEquals(ReminderCleanupStage.Cancel, (failure as ReminderCleanupFailedException).stage)
+            assertEquals("the manager stopped answering", failure.cause?.message)
+            assertNull(
+                failing.armedFor(ReminderId("r2"), userId),
+                "the alarm of the task after the failed one is stopped anyway",
+            )
+            assertEquals(0, repository.reminders.value.size, "the rows of every task are gone")
+        }
+
+    /**
+     * A failed row deletion for one task does not leave the tasks after it undeleted.
+     *
+     * The row is what makes a leftover alarm harmless, so the row of a task whose
+     * cancellation failed is deleted anyway; and a task whose row could not be deleted
+     * does not stop the rows of the tasks after it from being deleted.
+     */
+    @Test
+    fun `a failed row deletion does not stop the rest of the batch`() =
+        runTest {
+            val first = TaskId("task-1")
+            val second = TaskId("task-2")
+            val repository =
+                object : FakeReminderRepository() {
+                    override suspend fun deleteByTask(taskId: TaskId): Result<Unit> {
+                        if (taskId == first) return Result.failure(IllegalStateException("the store is down"))
+                        return super.deleteByTask(taskId)
+                    }
+                }
+            repository.seed(reminder("r1", first), reminder("r2", second))
+            val scheduler = FakeReminderScheduler()
+            val cleanup = testReminderCleanup(scheduler, repository)
+            var wrote = false
+
+            val result =
+                cleanup.withRemindersRemoved(listOf(first, second), userId) {
+                    wrote = true
+                }
+
+            assertTrue(result.isFailure, "the cleanup failed: $result")
+            assertFalse(wrote, "the task row is not written when the cleanup failed")
+            val failure = result.exceptionOrNull()
+            assertNotNull(failure, "the failure is reported")
+            assertEquals(ReminderCleanupStage.Rows, (failure as ReminderCleanupFailedException).stage)
+            assertEquals("the store is down", failure.cause?.message)
+            assertEquals(
+                listOf("r1"),
+                repository.reminders.value.values
+                    .map { it.id.value },
+                "only the rows that could not be deleted are still there",
+            )
+        }
+
+    /**
+     * A row deletion that threw does not stop the rest of the batch either.
+     *
+     * The repository can fail in two ways: it can answer that the deletion failed, or
+     * it can throw while the deletion is running. Both leave the rows of that task
+     * behind, and neither may leave the tasks after it armed and undeleted.
+     */
+    @Test
+    fun `a row deletion that threw does not stop the rest of the batch`() =
+        runTest {
+            val first = TaskId("task-1")
+            val second = TaskId("task-2")
+            val repository =
+                object : FakeReminderRepository() {
+                    override suspend fun deleteByTask(taskId: TaskId): Result<Unit> {
+                        if (taskId == first) throw IllegalStateException("the store is down")
+                        return super.deleteByTask(taskId)
+                    }
+                }
+            repository.seed(reminder("r1", first), reminder("r2", second))
+            val cleanup = testReminderCleanup(reminderRepo = repository)
+            var wrote = false
+
+            val result =
+                cleanup.withRemindersRemoved(listOf(first, second), userId) {
+                    wrote = true
+                }
+
+            assertTrue(result.isFailure, "the cleanup failed: $result")
+            assertFalse(wrote, "the task row is not written when the cleanup failed")
+            val failure = result.exceptionOrNull()
+            assertNotNull(failure, "the failure is reported")
+            assertEquals(ReminderCleanupStage.Rows, (failure as ReminderCleanupFailedException).stage)
+            assertEquals("the store is down", failure.cause?.message)
+            assertEquals(
+                listOf("r1"),
+                repository.reminders.value.values
+                    .map { it.id.value },
+                "only the rows that could not be deleted are still there",
+            )
+        }
+
+    /**
+     * A batch that failed in several places reports the first failure and keeps the others.
+     *
+     * The first failure is the one that happened first, and its cause is the one that
+     * explains the outcome. The failures after it are not dropped: they hang on it as
+     * suppressed exceptions, so the batch says everything that went wrong.
+     */
+    @Test
+    fun `the first failure is kept and the later ones are attached to it`() =
+        runTest {
+            val first = TaskId("task-1")
+            val second = TaskId("task-2")
+            val repository =
+                object : FakeReminderRepository() {
+                    override suspend fun deleteByTask(taskId: TaskId): Result<Unit> {
+                        if (taskId == first) return Result.failure(IllegalStateException("the rows are stuck"))
+                        return super.deleteByTask(taskId)
+                    }
+                }
+            repository.seed(reminder("r1", first), reminder("r2", second))
+            val scheduler =
+                object : FakeReminderScheduler() {
+                    override suspend fun cancelByTask(
+                        taskId: TaskId,
+                        userId: UserId,
+                    ): ReminderCancelOutcome {
+                        if (taskId == first) throw IllegalStateException("the manager stopped answering")
+                        if (taskId == second) throw IllegalStateException("the second manager stopped answering")
+                        return super.cancelByTask(taskId, userId)
+                    }
+                }
+            val cleanup = testReminderCleanup(scheduler, repository)
+
+            val result = cleanup.withRemindersRemoved(listOf(first, second), userId) { }
+
+            assertTrue(result.isFailure, "the cleanup failed: $result")
+            val failure = result.exceptionOrNull()
+            assertNotNull(failure, "the failure is reported")
+            assertEquals(
+                "the manager stopped answering",
+                failure.cause?.message,
+                "the first failure is the reported one",
+            )
+            val suppressed = failure.suppressed.map { it.message }
+            assertTrue(
+                suppressed.any { it?.contains("the rows are stuck") == true },
+                "the failed row deletion is attached to the first failure: $suppressed",
+            )
+            assertTrue(
+                suppressed.any { it?.contains("the second manager stopped answering") == true },
+                "the later cancellation failure is attached to the first failure: $suppressed",
+            )
+        }
+
+    /**
+     * A cancellation is not a cleanup failure: it propagates and ends the batch there.
+     *
+     * The coroutine that asked for the cleanup is gone, so nobody is waiting for the
+     * answer, and the tasks after the cancelled one are not cleaned: the batch was
+     * abandoned, not failed.
+     */
+    @Test
+    fun `a cancellation propagates and ends the batch`() =
+        runTest {
+            val first = TaskId("task-1")
+            val second = TaskId("task-2")
+            val repository =
+                FakeReminderRepository().apply {
+                    seed(reminder("r1", first), reminder("r2", second))
+                }
+            val scheduler =
+                object : FakeReminderScheduler() {
+                    override suspend fun cancelByTask(
+                        taskId: TaskId,
+                        userId: UserId,
+                    ): ReminderCancelOutcome {
+                        if (taskId == first) throw CancellationException("the caller is gone")
+                        return super.cancelByTask(taskId, userId)
+                    }
+                }
+            val cleanup = testReminderCleanup(scheduler, repository)
+            var wrote = false
+
+            assertFailsWith<CancellationException> {
+                cleanup.withRemindersRemoved(listOf(first, second), userId) {
+                    wrote = true
+                }
+            }
+
+            assertFalse(wrote, "the task row is not written")
+            assertEquals(2, repository.reminders.value.size, "the rows are still there: the batch was abandoned")
         }
 }

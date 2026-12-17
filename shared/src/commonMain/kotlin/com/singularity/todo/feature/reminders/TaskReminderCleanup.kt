@@ -127,7 +127,17 @@ class TaskReminderCleanup(
      *
      * Every task is attempted even when one of them fails: the cleanup that can be done
      * is done, and the failure that is reported keeps the write from running — the task
-     * stays where the user can try again.
+     * stays where the user can try again. A failure of one task therefore never leaves
+     * the tasks after it armed and undeleted: a series whose second member could not be
+     * cleaned is not a reason for the third member to keep its armed alarm and its row.
+     *
+     * The first failure is the one that is reported; the failures after it are attached
+     * to it as suppressed exceptions, so a batch that failed in three places says so
+     * instead of saying only the first thing that went wrong.
+     *
+     * A cancellation is not a cleanup failure: it ends the batch where it happens and
+     * propagates, because the coroutine that asked for the cleanup is gone and nobody
+     * is waiting for the answer any more.
      */
     private suspend fun cleanupRows(
         taskIds: List<TaskId>,
@@ -136,40 +146,83 @@ class TaskReminderCleanup(
         var failure: ReminderCleanupFailedException? = null
         taskIds.forEach { taskId ->
             val cancelled = cancelAlarms(taskId, userId)
-            if (cancelled is ReminderCancelOutcome.Unconfirmed) {
-                // The alarm may still be armed, but the row goes anyway: a stale
-                // unit that fires afterwards finds no row and shows nothing. The
-                // fact is worth a log line, because it is the one case where the
-                // platform and the database disagree.
-                logger.w {
-                    "Task $taskId is being removed while its reminder alarm could not " +
-                        "be confirmed stopped: ${cancelled.reason}"
+            if (cancelled.isFailure) {
+                failure =
+                    record(
+                        failure,
+                        ReminderCleanupFailedException(
+                            ReminderCleanupStage.Cancel,
+                            causeOf(cancelled),
+                        ),
+                    )
+            } else {
+                val outcome = cancelled.getOrNull()
+                if (outcome is ReminderCancelOutcome.Unconfirmed) {
+                    // The alarm may still be armed, but the row goes anyway: a stale
+                    // unit that fires afterwards finds no row and shows nothing. The
+                    // fact is worth a log line, because it is the one case where the
+                    // platform and the database disagree.
+                    logger.w {
+                        "Task $taskId is being removed while its reminder alarm could not " +
+                            "be confirmed stopped: ${outcome.reason}"
+                    }
                 }
             }
             val deleted = deleteRows(taskId)
             if (deleted.isFailure) {
                 failure =
-                    ReminderCleanupFailedException(
-                        ReminderCleanupStage.Rows,
-                        deleted.exceptionOrNull() ?: IllegalStateException("the reminder rows could not be deleted"),
+                    record(
+                        failure,
+                        ReminderCleanupFailedException(
+                            ReminderCleanupStage.Rows,
+                            causeOf(deleted),
+                        ),
                     )
             }
         }
         failure?.let { throw it }
     }
 
-    /** Stops the alarms of one task; a platform failure is a cleanup failure of the cancel half. */
+    /**
+     * Keeps the first failure and hangs the ones after it on it.
+     *
+     * The first failure is the one a caller reads: it is the one that happened first,
+     * and the one whose cause explains the outcome. The failures after it are not
+     * dropped — they are suppressed exceptions on it, so the batch that failed in three
+     * places says three things.
+     */
+    private fun record(
+        primary: ReminderCleanupFailedException?,
+        failure: ReminderCleanupFailedException,
+    ): ReminderCleanupFailedException {
+        if (primary == null) return failure
+        primary.addSuppressed(failure)
+        return primary
+    }
+
+    /** The cause of a failed call, with a fallback for a failure that carries none. */
+    private fun causeOf(failure: Result<*>): Throwable =
+        failure.exceptionOrNull() ?: IllegalStateException("the reminder cleanup failed")
+
+    /** Stops the alarms of one task; a platform failure is a failure of the cancel half. */
     private suspend fun cancelAlarms(
         taskId: TaskId,
         userId: UserId,
-    ): ReminderCancelOutcome =
-        runCatchingCancellable { scheduler.cancelByTask(taskId, userId) }
-            .getOrElse { throw ReminderCleanupFailedException(ReminderCleanupStage.Cancel, it) }
+    ): Result<ReminderCancelOutcome> = runCatchingCancellable { scheduler.cancelByTask(taskId, userId) }
 
-    /** Deletes the reminder rows of one task; a repository failure is a cleanup failure of the rows half. */
-    private suspend fun deleteRows(taskId: TaskId): Result<Unit> =
-        runCatchingCancellable { reminderRepo.deleteByTask(taskId) }
-            .getOrElse { throw ReminderCleanupFailedException(ReminderCleanupStage.Rows, it) }
+    /**
+     * Deletes the reminder rows of one task; a repository failure is a failure of the rows half.
+     *
+     * The repository answers with a `Result` of its own: the outer one says the call
+     * itself failed, the inner one says the deletion failed. Both are the same answer for
+     * the caller — the rows are still there.
+     */
+    private suspend fun deleteRows(taskId: TaskId): Result<Unit> {
+        val call = runCatchingCancellable { reminderRepo.deleteByTask(taskId) }
+        val thrown = call.exceptionOrNull()
+        if (thrown != null) return Result.failure(thrown)
+        return call.getOrNull() ?: Result.failure(IllegalStateException("the reminder rows could not be deleted"))
+    }
 }
 
 /**
