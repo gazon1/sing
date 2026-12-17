@@ -21,6 +21,7 @@ import com.singularity.todo.feature.reminders.ReminderId
 import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.feature.reminders.ReminderType
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskDraftKeys
 import com.singularity.todo.feature.tasks.domain.model.TaskFilter
@@ -173,9 +174,12 @@ class AgendaViewModelTest {
         timeZone = TEST_TZ,
         logger = Logger,
         draftStore = draftStore,
-        reminderScheduler = reminderScheduler,
-        reminderRepo = reminderRepo,
-        reminderMutationCoordinator = reminderMutationCoordinator,
+        reminderCleanup =
+            TaskReminderCleanup(
+                scheduler = reminderScheduler,
+                reminderRepo = reminderRepo,
+                coordinator = reminderMutationCoordinator,
+            ),
         currentUser = fakeCurrentUser,
         taskMutations = fakeTaskMutations,
         completion = completion,

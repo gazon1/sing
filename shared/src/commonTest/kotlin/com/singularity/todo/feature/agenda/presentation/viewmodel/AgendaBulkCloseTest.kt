@@ -13,6 +13,7 @@ import com.singularity.todo.feature.reminders.ReminderCancelOutcome
 import com.singularity.todo.feature.reminders.ReminderId
 import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.reminders.ReminderScheduler
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.tasks.domain.model.DependencyVerb
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -114,9 +115,12 @@ class AgendaBulkCloseTest {
                         timeZone = TEST_TZ,
                         logger = Logger,
                         draftStore = FakeDraftStore(),
-                        reminderScheduler = fakeReminderScheduler,
-                        reminderRepo = FakeReminderRepository(),
-                        reminderMutationCoordinator = ReminderMutationCoordinator(),
+                        reminderCleanup =
+                            TaskReminderCleanup(
+                                scheduler = fakeReminderScheduler,
+                                reminderRepo = FakeReminderRepository(),
+                                coordinator = ReminderMutationCoordinator(),
+                            ),
                         currentUser = fakeCurrentUser,
                         taskMutations = fakeTaskMutations,
                         completion = completion,

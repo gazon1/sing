@@ -20,9 +20,7 @@ import com.singularity.todo.feature.agenda.presentation.viewmodel.SavedAgendaScr
 import com.singularity.todo.feature.agenda.presentation.viewmodel.SavedAgendaSeedStore
 import com.singularity.todo.feature.agenda.presentation.viewmodel.SavedAgendaViewModel
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
-import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
-import com.singularity.todo.feature.reminders.ReminderScheduler
-import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.feature.tasks.domain.usecase.MergeTaskSeriesUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.TaskMutationsUseCase
@@ -71,9 +69,7 @@ fun agendaModule(): Module =
                         timeZone = get<TimeZoneProvider>(),
                         logger = Logger.withTag("Agenda"),
                         draftStore = get<DraftStore>(),
-                        reminderScheduler = get<ReminderScheduler>(),
-                        reminderRepo = get<ReminderRepository>(),
-                        reminderMutationCoordinator = get<ReminderMutationCoordinator>(),
+                        reminderCleanup = get<TaskReminderCleanup>(),
                         currentUser = get<ProfileAwareCurrentUser>(),
                         taskMutations = get<TaskMutationsUseCase>(),
                         completion = get<TaskReopenUseCase>(),

@@ -87,9 +87,12 @@ the user sets one again — the same contract the single delete and archive alre
 
 **The agenda deletes the same way.** The agenda screen deletes tasks too — one at a time
 and in bulk — and it used to soft-delete the task rows and nothing else, so the reminders
-of the deleted tasks stayed armed and deliverable. It removes them under the same
-reminder lock, before the task rows are written: the same step, in the same order, with
-the same outcomes.
+of the deleted tasks stayed armed and deliverable. It now goes through the same
+`TaskReminderCleanup` collaborator, which owns the lock: the cleanup and the write are
+one critical section there too, in the same order, with the same outcomes. A bulk delete
+takes the lock once for the whole batch — the lock is not reentrant, and a lock per task
+would leave a window in which a reminder for a still-active task could be created between
+the cleanup and the delete.
 
 ## Rationale
 

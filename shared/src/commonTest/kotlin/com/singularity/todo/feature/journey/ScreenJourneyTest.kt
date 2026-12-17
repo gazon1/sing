@@ -15,6 +15,7 @@ import com.singularity.todo.feature.agenda.presentation.viewmodel.AgendaDeps
 import com.singularity.todo.feature.agenda.presentation.viewmodel.AgendaViewModel
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectId
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskPriority
@@ -635,9 +636,12 @@ private class JourneyScreens(private val scope: TestScope) {
             timeZone = TEST_TZ,
             logger = Logger,
             draftStore = draftStore,
-            reminderScheduler = fakes.scheduler,
-            reminderRepo = fakes.reminderRepo,
-            reminderMutationCoordinator = fakes.reminderMutationCoordinator,
+            reminderCleanup =
+                TaskReminderCleanup(
+                    scheduler = fakes.scheduler,
+                    reminderRepo = fakes.reminderRepo,
+                    coordinator = fakes.reminderMutationCoordinator,
+                ),
             currentUser = fakes.currentUser,
             taskMutations = FakeTaskMutationsUseCase(fakes.taskRepo),
             completion = TaskReopenUseCase(fakes.taskRepo, fakes.projectsRepo, clock),

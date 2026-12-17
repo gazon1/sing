@@ -729,13 +729,14 @@ class AgendaViewModel(
      * [com.singularity.todo.feature.reminders.ReminderMutationCoordinator], for the
      * same reason the single delete is: a reminder created for a task that is still
      * active — by the reminder sheet, by a calendar sync — must not land between the
-     * cleanup and the delete and outlive the task.
+     * cleanup and the delete and outlive the task. The shared cleanup takes that lock
+     * once, for the whole batch — this screen must not take it itself.
      */
     private suspend fun handleBulkDelete() {
         val ids = selectedIds().toList()
         if (ids.isEmpty()) return
 
-        val outcome = deps.reminderMutationCoordinator.mutate { deletion.bulkDelete(ids) }
+        val outcome = deletion.bulkDelete(ids)
         if (outcome is AgendaDeleteOutcome.Failed) {
             crashReporter.report(outcome.error, outcome.label)
             emit(
@@ -857,9 +858,9 @@ class AgendaViewModel(
      * [com.singularity.todo.feature.reminders.ReminderMutationCoordinator]:
      * the cleanup and the task write happen together, so a calendar sync cannot slip
      * a reminder for this task in between them, and so the delete cannot interleave
-     * with a sync that is moving this task's reminders right now. The lock is
-     * released before the offer below, so nothing that reports to the UI runs while
-     * it is held.
+     * with a sync that is moving this task's reminders right now. The shared cleanup
+     * takes that lock — once, for the cleanup and the write — and releases it before
+     * the offer below, so nothing that reports to the UI runs while it is held.
      */
     private fun handleTaskDelete(taskId: TaskId) {
         // Find the task title from the current state for the snackbar label.
@@ -871,7 +872,7 @@ class AgendaViewModel(
         val request = deleteSequence.incrementAndFetch()
 
         scope.launch {
-            val outcome = deps.reminderMutationCoordinator.mutate { deletion.delete(taskId) }
+            val outcome = deletion.delete(taskId)
             if (outcome is AgendaDeleteOutcome.Failed) {
                 report(outcome.error, outcome.label, outcome.message)
                 return@launch

@@ -1,7 +1,7 @@
 package com.singularity.todo.feature.agenda.presentation.viewmodel
 
-import com.singularity.todo.core.error.runCatchingCancellable
-import com.singularity.todo.feature.reminders.ReminderCancelOutcome
+import com.singularity.todo.feature.reminders.ReminderCleanupFailedException
+import com.singularity.todo.feature.reminders.ReminderCleanupStage
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 
 /**
@@ -16,11 +16,20 @@ import com.singularity.todo.feature.tasks.domain.model.TaskId
  * the active lists. A reminder whose task is gone is a reminder the user can neither
  * see nor remove.
  *
- * The three writes are one critical section under the shared
- * [com.singularity.todo.feature.reminders.ReminderMutationCoordinator]: the cleanup
- * and the task write happen together, so a calendar sync cannot slip a reminder for
- * this task in between them, and so the delete cannot interleave with a sync that is
- * moving this task's reminders right now.
+ * ## Why the cleanup is somebody else's job
+ *
+ * The rule that decides what may fail on that way out — an unconfirmed cancellation does
+ * not keep the rows, a failed row deletion does not write the task row — lives in
+ * [com.singularity.todo.feature.reminders.TaskReminderCleanup], and so does the lock: the
+ * cleanup and the task write happen together, under the shared
+ * [com.singularity.todo.feature.reminders.ReminderMutationCoordinator], so a calendar sync
+ * cannot slip a reminder for this task in between them, and so the delete cannot interleave
+ * with a sync that is moving this task's reminders right now.
+ *
+ * This class used to do the cancellation and the row deletion itself, and to be told that
+ * the lock was held by its caller. Two copies of the rule — and a lock held somewhere else
+ * than the operation that needs it — is how the two drift apart. So the cleanup does the
+ * work, and this class only says what the user is told when it fails.
  *
  * The class is a collaborator of the ViewModel rather than part of it: the ViewModel
  * keeps one handler per intent, and the destructive sequence — with its rules about
@@ -45,18 +54,22 @@ internal class AgendaTaskDeletion(private val deps: AgendaDeps) {
      * alarm harmless, so the task stays where the user can try again.
      */
     suspend fun delete(taskId: TaskId): AgendaDeleteOutcome {
-        val cleanup = cleanupRemindersUnderLock(taskId)
-        if (cleanup != null) return cleanup
-
-        val deleted = deps.taskRepo.softDelete(taskId)
-        if (deleted.isFailure) {
-            return AgendaDeleteOutcome.Failed(
-                deleted.exceptionOrNull() ?: IllegalStateException("delete failed"),
-                SOFT_DELETE_FAILED,
-                "Delete failed",
-            )
-        }
-        return AgendaDeleteOutcome.Deleted
+        val userId = deps.currentUser.scopedUserId.value
+        val result =
+            deps.reminderCleanup.withRemindersRemoved(taskId, userId) {
+                deps.taskRepo.softDelete(taskId).getOrThrow()
+            }
+        return result.fold(
+            onSuccess = { AgendaDeleteOutcome.Deleted },
+            onFailure = { error ->
+                cleanupFailure(error)
+                    ?: AgendaDeleteOutcome.Failed(
+                        error,
+                        SOFT_DELETE_FAILED,
+                        "Delete failed",
+                    )
+            },
+        )
     }
 
     /**
@@ -66,73 +79,59 @@ internal class AgendaTaskDeletion(private val deps: AgendaDeps) {
      * The alarms are stopped and the rows are deleted for every task before the
      * first task row is touched; a cleanup that fails stops the delete, so a task
      * that is gone while its reminder rows are still there is never produced.
+     *
+     * The lock is taken once for the whole batch, not once per task: the coordinator
+     * is not reentrant, and a lock per task would leave a window in which a reminder
+     * for a task that is still active could be created between the cleanup and the
+     * delete.
      */
     suspend fun bulkDelete(ids: List<TaskId>): AgendaDeleteOutcome {
-        ids.forEach { id ->
-            val cleanup = cleanupRemindersUnderLock(id)
-            if (cleanup != null) return cleanup
-        }
-
-        val deleted = deps.taskMutations.bulkDelete(ids)
-        if (deleted.isFailure) {
-            return AgendaDeleteOutcome.Failed(
-                deleted.exceptionOrNull() ?: IllegalStateException("bulk delete failed"),
-                BULK_DELETE_FAILED,
-                deleted.exceptionOrNull()?.message ?: "Delete failed",
-            )
-        }
-        return AgendaDeleteOutcome.Deleted
+        val userId = deps.currentUser.scopedUserId.value
+        val result =
+            deps.reminderCleanup.withRemindersRemoved(ids, userId) {
+                deps.taskMutations.bulkDelete(ids).getOrThrow()
+            }
+        return result.fold(
+            onSuccess = { AgendaDeleteOutcome.Deleted },
+            onFailure = { error ->
+                cleanupFailure(error)
+                    ?: AgendaDeleteOutcome.Failed(
+                        error,
+                        BULK_DELETE_FAILED,
+                        error.message ?: "Delete failed",
+                    )
+            },
+        )
     }
 
     /**
-     * Stops the alarms of a task's reminders and deletes their rows.
+     * The failure of the cleanup itself, or `null` when the failure was the task write.
      *
-     * Returns the failure that stopped it, or `null` when the reminders are gone.
+     * The two halves of the cleanup fail for different reasons, and the user is told
+     * different things about them: the platform would not stop the alarms, or the rows
+     * could not be removed. The machine-readable label says the same, so the failure can
+     * be counted apart from the failures of the task write itself.
      */
-    private suspend fun cleanupRemindersUnderLock(taskId: TaskId): AgendaDeleteOutcome.Failed? {
-        // `runCatchingCancellable` rather than a try/catch: cancellation must still
-        // propagate, and it hands back a Result, which is what the rest of this
-        // feature already speaks.
-        val cancelOutcome =
-            runCatchingCancellable {
-                deps.reminderScheduler.cancelByTask(taskId, deps.currentUser.scopedUserId.value)
-            }.getOrElse {
-                return AgendaDeleteOutcome.Failed(
-                    it,
+    private fun cleanupFailure(error: Throwable): AgendaDeleteOutcome.Failed? {
+        val cleanup = error as? ReminderCleanupFailedException ?: return null
+        val cause = cleanup.cause ?: cleanup
+        return when (cleanup.stage) {
+            ReminderCleanupStage.Cancel -> {
+                AgendaDeleteOutcome.Failed(
+                    cause,
                     CANCEL_REMINDERS_FAILED,
                     "Could not delete — its reminder is still scheduled",
                 )
             }
-        if (cancelOutcome is ReminderCancelOutcome.Unconfirmed) {
-            // The alarm could not be confirmed stopped, but the delete still goes ahead:
-            // the reminder row goes with the task, and a stale unit that fires afterwards
-            // finds no row and shows nothing. Blocking the delete here would make the
-            // task undeletable for as long as the systemd user manager is unreachable.
-            deps.logger.w {
-                "Task $taskId deleted while its reminder alarm could not be confirmed " +
-                    "stopped: ${cancelOutcome.reason}"
-            }
-        }
 
-        // The repository answers with a `Result` of its own: the outer one says the
-        // call itself failed, the inner one says the deletion failed. Both are the
-        // same answer for the caller — the rows are still there.
-        val rows =
-            runCatchingCancellable { deps.reminderRepo.deleteByTask(taskId) }.getOrElse {
-                return AgendaDeleteOutcome.Failed(
-                    it,
+            ReminderCleanupStage.Rows -> {
+                AgendaDeleteOutcome.Failed(
+                    cause,
                     REMINDER_CLEANUP_FAILED,
                     "Could not delete — its reminder could not be removed",
                 )
             }
-        if (rows.isFailure) {
-            return AgendaDeleteOutcome.Failed(
-                rows.exceptionOrNull() ?: IllegalStateException("reminder cleanup failed"),
-                REMINDER_CLEANUP_FAILED,
-                "Could not delete — its reminder could not be removed",
-            )
         }
-        return null
     }
 
     companion object {

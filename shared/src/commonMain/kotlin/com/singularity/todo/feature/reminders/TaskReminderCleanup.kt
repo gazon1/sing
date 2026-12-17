@@ -38,6 +38,16 @@ import com.singularity.todo.feature.tasks.domain.model.TaskId
  * [ReminderMutationCoordinator]. A calendar sync that is moving this task's reminders
  * right now cannot slip a reminder in between the two, and cannot interleave with the
  * delete at all. The lock is taken once, for the whole of it.
+ *
+ * A caller therefore must **not** take the lock itself: the coordinator is not
+ * reentrant, and a `mutate` inside a `mutate` waits for itself forever.
+ *
+ * ## What a failure says
+ *
+ * A failed cleanup says which half failed — [ReminderCleanupStage.Cancel] or
+ * [ReminderCleanupStage.Rows] — because the two mean different things to a caller that
+ * reports the failure: the platform would not stop the alarms, or the rows could not be
+ * deleted. The cause is the original failure.
  */
 class TaskReminderCleanup(
     private val scheduler: ReminderScheduler,
@@ -123,9 +133,9 @@ class TaskReminderCleanup(
         taskIds: List<TaskId>,
         userId: UserId,
     ) {
-        var failure: Result<Unit> = Result.success(Unit)
+        var failure: ReminderCleanupFailedException? = null
         taskIds.forEach { taskId ->
-            val cancelled = scheduler.cancelByTask(taskId, userId)
+            val cancelled = cancelAlarms(taskId, userId)
             if (cancelled is ReminderCancelOutcome.Unconfirmed) {
                 // The alarm may still be armed, but the row goes anyway: a stale
                 // unit that fires afterwards finds no row and shows nothing. The
@@ -136,10 +146,52 @@ class TaskReminderCleanup(
                         "be confirmed stopped: ${cancelled.reason}"
                 }
             }
-            val deleted = reminderRepo.deleteByTask(taskId)
-            if (deleted.isFailure) failure = deleted
+            val deleted = deleteRows(taskId)
+            if (deleted.isFailure) {
+                failure =
+                    ReminderCleanupFailedException(
+                        ReminderCleanupStage.Rows,
+                        deleted.exceptionOrNull() ?: IllegalStateException("the reminder rows could not be deleted"),
+                    )
+            }
         }
-        val cleanupError = failure.exceptionOrNull()
-        if (cleanupError != null) throw cleanupError
+        failure?.let { throw it }
     }
+
+    /** Stops the alarms of one task; a platform failure is a cleanup failure of the cancel half. */
+    private suspend fun cancelAlarms(
+        taskId: TaskId,
+        userId: UserId,
+    ): ReminderCancelOutcome =
+        runCatchingCancellable { scheduler.cancelByTask(taskId, userId) }
+            .getOrElse { throw ReminderCleanupFailedException(ReminderCleanupStage.Cancel, it) }
+
+    /** Deletes the reminder rows of one task; a repository failure is a cleanup failure of the rows half. */
+    private suspend fun deleteRows(taskId: TaskId): Result<Unit> =
+        runCatchingCancellable { reminderRepo.deleteByTask(taskId) }
+            .getOrElse { throw ReminderCleanupFailedException(ReminderCleanupStage.Rows, it) }
 }
+
+/**
+ * Which half of a reminder cleanup failed.
+ *
+ * The two halves fail for different reasons and mean different things to a caller: the
+ * platform would not stop the alarms, or the rows could not be deleted. A caller that
+ * reports the failure to a user — or groups it under a machine-readable label — needs to
+ * say which one it was.
+ */
+enum class ReminderCleanupStage {
+    /** The platform did not stop the alarms: the call failed or the platform refused. */
+    Cancel,
+
+    /** The reminder rows could not be deleted. */
+    Rows,
+}
+
+/**
+ * A cleanup that failed, and the half that failed.
+ *
+ * The cause is the original failure — the platform's own exception, or the repository's
+ * — so a caller that reports it reports what actually went wrong and not this wrapper.
+ */
+class ReminderCleanupFailedException(val stage: ReminderCleanupStage, cause: Throwable) : RuntimeException(cause)
