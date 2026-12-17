@@ -383,5 +383,5 @@ class CliResult(
     /** What the supervision had to say about the run itself, if anything. */
     val note: String? = null,
 ) {
-    override fun toString(): String = "exit code $exitCode from `$command`\n$output" + (note?.let { "\n$it" } ?: "")
+    override fun toString(): String = "exit code $exitCode from `$command`\n$output" + note?.let { "\n$it" }.orEmpty()
 }
