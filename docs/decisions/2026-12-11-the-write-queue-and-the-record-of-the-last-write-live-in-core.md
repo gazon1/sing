@@ -123,7 +123,7 @@ asked for it; and a target that has no write left holds no place in the queue.
   — the record's four answers
 - `shared/src/jvmTest/kotlin/com/singularity/todo/feature/projects/ProjectDetailDraftFlushTest.kt`
   — the project detail's flush: one flush is one write, and the flush waits for
-    the write it asked for
+  the write it asked for
 - `docs/decisions/2026-12-01-the-bridged-text-field-flushes-on-demand.md`
   — the bridge layer of the three
 - gazon1/sing#3344

@@ -136,7 +136,7 @@ gate would hold the flow to a wait for a row that was never written — a flow
 that waits for nothing it cannot have.
 
 The key is read as the link spells it. The seeder decodes the key and looks it
-up as it is: ` task=Fixture` names no parameter it knows, and it writes nothing.
+up as it is: `task=Fixture` names no parameter it knows, and it writes nothing.
 A model that trimmed the key away would say the link wrote a task, and the gate
 would let a flow through that fails on the device, on a row that was never
 written.
@@ -568,7 +568,7 @@ profile therefore behaves exactly as it did before.
 - The scope is a hierarchy: a seed in a block is held to an assertion in a
   block nested inside it, and a seed in a nested block is not held to an
   assertion in the outer block — the inner condition may not have held.
-- A parameter's key is read as the link spells it: ` task=…` names no
+- A parameter's key is read as the link spells it: `task=…` names no
   parameter the seeder knows, it writes nothing, and the gate does not hold a
   flow to a wait for a row that was never written.
 - A container belongs to the entity and not to the seed: a wait for the section
