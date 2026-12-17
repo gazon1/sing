@@ -37,7 +37,9 @@ creates is a statement that fails on a fresh deploy, and a reader that resolves 
 the whole history says the file is fine.
 
 That is why the gate models the statements in order: a creation adds a signature, a
-`drop function` removes one, and a grant is resolved against the state as it stands.
+`drop function` removes one, a move to another schema carries the signature to its new
+schema — the schema is part of the identity Postgres resolves a grant by — and a grant is
+resolved against the state as it stands.
 
 ## How it reads SQL
 
@@ -272,6 +274,22 @@ class DropFunction:
 
 
 @dataclass(frozen=True)
+class MoveFunction:
+    """A function moved to another schema by `alter function ... set schema`.
+
+    A move is not a rename: the function keeps its name and its arguments and changes
+    the schema it lives in — and the schema is part of the identity Postgres resolves a
+    grant by. `types` is `None` when the statement names no signature; Postgres accepts
+    that only when the name is not overloaded.
+    """
+
+    schema: str
+    name: str
+    types: tuple[str, ...] | None
+    new_schema: str
+
+
+@dataclass(frozen=True)
 class GrantFunction:
     """A grant or a revoke that names a function."""
 
@@ -349,10 +367,10 @@ def operations(text: str) -> list:
     """The statements of one migration file, in the order the server reads them.
 
     Only the statements that change the set of functions are returned: a creation, a
-    drop, a grant or a revoke. A statement whose effect the gate cannot know — a
-    function created inside a PL/pgSQL block, a renamed function — comes back as
-    `Unreadable`, so the gate reports it instead of resolving grants against a
-    state it does not have.
+    drop, a move to another schema, a grant or a revoke. A statement whose effect the
+    gate cannot know — a function created inside a PL/pgSQL block, a renamed function —
+    comes back as `Unreadable`, so the gate reports it instead of resolving grants
+    against a state it does not have.
     """
     found: list = []
     for raw in _statements(text):
@@ -386,6 +404,34 @@ def operations(text: str) -> list:
                         "migrations create, and a rename moves one out of that set."
                     )
                 )
+        elif isinstance(statement, pg_ast.AlterObjectSchemaStmt):
+            if statement.objectType != PgObjectType.OBJECT_FUNCTION:
+                continue
+            target = statement.object
+            if target is None:
+                found.append(
+                    Unreadable(
+                        "a function is moved to another schema in a form the gate cannot "
+                        "read. The schema is part of the identity a grant is resolved "
+                        "by, so the gate cannot say what the statements after it see."
+                    )
+                )
+                continue
+            schema, name = _qualified_name(target.objname)
+            # The parser hands the schema over as a plain string in this version;
+            # older shapes carry a name node. Both are read the same way here.
+            new_schema = statement.newschema
+            if not isinstance(new_schema, str):
+                new_schema = getattr(new_schema, "sval", None)
+            if not new_schema:
+                found.append(
+                    Unreadable(
+                        "a function is moved to another schema the statement does not "
+                        "name. The gate cannot say where the function goes."
+                    )
+                )
+                continue
+            found.append(MoveFunction(schema, name, _types_of(target), new_schema))
         elif isinstance(statement, pg_ast.DoStmt):
             body = " ".join(str(argument.arg or "") for argument in statement.args or [])
             if FUNCTION_IN_BLOCK.search(body):
@@ -563,6 +609,43 @@ def _process(
                 )
             for signature in dropped:
                 live.discard(signature)
+        elif isinstance(operation, MoveFunction):
+            # A move changes the schema the function lives in, and the schema is part
+            # of the identity Postgres resolves a grant by: the old signature is gone
+            # and the new one is in the schema the statement names.
+            named = [
+                signature
+                for signature in live
+                if signature.schema == operation.schema
+                and signature.name == operation.name
+            ]
+            if operation.types is None and len(named) > 1:
+                # Postgres refuses to move an overloaded name without a signature:
+                # `function name "public.f" is not unique`. The statement fails at
+                # replay, so the state after it is not the state the gate would model.
+                errors.append(
+                    f"{name}: the move of '{operation.schema}.{operation.name}' to schema "
+                    f"'{operation.new_schema}' names no signature and the name is not "
+                    f"unique: Postgres refuses to move an overloaded name without one. "
+                    f"The statement fails at replay."
+                )
+                continue
+            moved = [
+                signature
+                for signature in named
+                if operation.types is None or signature.types == operation.types
+            ]
+            if not moved:
+                errors.append(
+                    f"{name}: the move of '{operation.schema}.{operation.name}' to schema "
+                    f"'{operation.new_schema}' names a function that does not exist when "
+                    f"the statement runs. The statement fails at replay."
+                )
+            for signature in moved:
+                live.discard(signature)
+                live.add(
+                    Signature(operation.new_schema, signature.name, signature.types)
+                )
         elif isinstance(operation, GrantFunction):
             errors += _grant_findings(name, operation.grant, live, later)
         elif isinstance(operation, Unreadable):

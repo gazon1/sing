@@ -89,7 +89,8 @@ evidence.
 The migrations are applied one after another, and a statement sees only what the
 statements before it created. So the gate reads the files in order, and inside a file it
 reads the statements in the order they are written: a creation adds a signature, a
-`drop function` removes one, and a grant is resolved against the state as it stands.
+`drop function` removes one, an `alter function ... set schema` carries one to its new
+schema, and a grant is resolved against the state as it stands.
 
 A grant may name a function an earlier migration created — that is the normal case — and
 it may not name a function a later migration creates: that statement fails on a fresh
@@ -98,15 +99,26 @@ resolves grants against the whole history calls such a file fine, which is the d
 this rule exists to catch.
 
 **The gate models the statements that change the set of functions, and says so when it
-cannot.** A creation, a drop, a grant and a revoke are modelled. A function created or
-dropped inside a PL/pgSQL block, and a renamed function, are not: the block is a string
-to the grammar, and a rename moves a function out of the set the gate follows. Both are
-reported as findings rather than resolved against a state the gate does not have — a gate
-that skips what it cannot read is a gate that reports success where it has no evidence.
+cannot.** A creation, a drop, a move to another schema, a grant and a revoke are
+modelled. A function created or dropped inside a PL/pgSQL block, and a renamed function,
+are not: the block is a string to the grammar, and a rename moves a function out of the
+set the gate follows. Both are reported as findings rather than resolved against a state
+the gate does not have — a gate that skips what it cannot read is a gate that reports
+success where it has no evidence.
 
 **A drop is a statement too.** `drop function` removes the signature it names, and a
 grant after the drop no longer resolves. A drop of a function that does not exist fails
 at replay, unless it says `if exists`.
+
+**A move is not a rename.** `alter function public.f(text) set schema other` moves the
+function: it keeps its name and its arguments and changes the schema it lives in — and
+the schema is part of the identity Postgres resolves a grant by. The move takes the
+signature out of the old schema and puts it in the new one, so a grant that names the old
+schema after the move no longer resolves, and a grant that names the new schema does.
+The statement without a signature moves the function only when the name is not
+overloaded: Postgres refuses to move an overloaded name without one (`function name
+"public.f" is not unique`). A move that names a function or a signature that does not
+exist fails at replay, and the gate reports it.
 
 **An `OUT` argument is not part of a function's identity.** Postgres identifies a function
 by its input arguments; a default value, a parameter's name, a type modifier and an
@@ -178,15 +190,20 @@ the same file, so the order inside the file has to be part of the model too.
   inside a PL/pgSQL block — `2026-12-14-profile_lifecycle_sync.sql` does — and the
   grammar does not expose what such a block creates at run time.
 - The function rules model the statements that change the set of functions: a creation, a
-  drop, a grant, a revoke. A function created inside a PL/pgSQL block, or renamed, is
-  reported as a finding rather than resolved against a state the gate cannot know. The
-  gate is not a catalog emulator and does not try to be one: it follows the functions the
-  migrations create, in the order they create them.
+  drop, a move to another schema, a grant, a revoke. A function created inside a PL/pgSQL
+  block, or renamed, is reported as a finding rather than resolved against a state the
+  gate cannot know. The gate is not a catalog emulator and does not try to be one: it
+  follows the functions the migrations create, in the order they create them.
 - The state the gate keeps is the set of function identities the migrations create. It
   does not model a function that a migration creates and a later one drops and a third
   one creates again — it does: the drop removes the identity and the creation puts it
   back — but it does not model anything about a function's body, its owner or its
   privileges beyond whether the statement that names it resolves.
+- The gate sees the functions the migrations create and nothing else. Postgres resolves
+  `alter function public.f set schema other` against the catalog, so a name that is
+  overloaded by a function the migrations do not create is refused by the server while
+  the gate sees one function and accepts the move. The same bound applies to every
+  other statement the gate resolves: it answers for the corpus it read.
 
 ## Links
 

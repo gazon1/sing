@@ -862,6 +862,125 @@ class MigrationOrderTest(unittest.TestCase):
             )
             self.assertEqual(gate.VALIDATION_FAILURE, gate.main_for([directory]))
 
+    def test_a_grant_after_the_function_moved_to_another_schema_is_reported(self):
+        # `alter function ... set schema` moves the function: it is no longer in the
+        # schema the grant names, so the grant fails at replay. A model that ignores the
+        # move still holds the old signature and calls the file fine.
+        with tempfile.TemporaryDirectory() as directory:
+            self._write(
+                directory,
+                ("001-create.sql", ("f",), [self.CREATE_F]),
+                (
+                    "002-move.sql",
+                    (),
+                    ["alter function public.f(text) set schema another_schema;"],
+                ),
+                (
+                    "003-grant.sql",
+                    (),
+                    ["grant execute on function public.f(text) to authenticated;"],
+                ),
+            )
+            self.assertEqual(gate.VALIDATION_FAILURE, gate.main_for([directory]))
+
+    def test_a_grant_on_the_function_in_its_new_schema_is_accepted(self):
+        # The same move, and the grant that names where the function now is: that is a
+        # statement that runs.
+        with tempfile.TemporaryDirectory() as directory:
+            self._write(
+                directory,
+                ("001-create.sql", ("f",), [self.CREATE_F]),
+                (
+                    "002-move.sql",
+                    (),
+                    ["alter function public.f(text) set schema another_schema;"],
+                ),
+                (
+                    "003-grant.sql",
+                    (),
+                    ["grant execute on function another_schema.f(text) to authenticated;"],
+                ),
+            )
+            self.assertEqual(gate.CLEAN, gate.main_for([directory]))
+
+    def test_a_move_without_a_signature_moves_the_only_overload(self):
+        # `alter function public.f set schema s` names no signature: Postgres moves
+        # the function when the name is not overloaded, and a grant on the old schema
+        # finds nothing after the move.
+        with tempfile.TemporaryDirectory() as directory:
+            self._write(
+                directory,
+                ("001-create.sql", ("f",), [self.CREATE_F]),
+                (
+                    "002-move.sql",
+                    (),
+                    ["alter function public.f set schema another_schema;"],
+                ),
+                (
+                    "003-grant.sql",
+                    (),
+                    ["grant execute on function public.f(text) to authenticated;"],
+                ),
+            )
+            self.assertEqual(gate.VALIDATION_FAILURE, gate.main_for([directory]))
+
+    def test_a_move_without_a_signature_of_an_overloaded_name_is_reported(self):
+        # The same statement, but the name carries two overloads: Postgres refuses it
+        # (`function name "public.f" is not unique`) and the statement fails at replay.
+        with tempfile.TemporaryDirectory() as directory:
+            self._write(
+                directory,
+                (
+                    "001-create.sql",
+                    ("f",),
+                    [
+                        self.CREATE_F,
+                        "create or replace function public.f(p_count integer) returns integer "
+                        "language sql as $$ select p_count $$;",
+                    ],
+                ),
+                (
+                    "002-move.sql",
+                    (),
+                    ["alter function public.f set schema another_schema;"],
+                ),
+                (
+                    "003-grant.sql",
+                    (),
+                    ["grant execute on function public.f(integer) to authenticated;"],
+                ),
+            )
+            self.assertEqual(gate.VALIDATION_FAILURE, gate.main_for([directory]))
+
+    def test_a_move_of_a_function_that_does_not_exist_is_reported(self):
+        # The statement names a function nobody created: it fails at replay, and a gate
+        # that ignores it cannot say so.
+        with tempfile.TemporaryDirectory() as directory:
+            self._write(
+                directory,
+                (
+                    "001-move.sql",
+                    (),
+                    ["alter function public.f(text) set schema another_schema;"],
+                ),
+            )
+            self.assertEqual(gate.VALIDATION_FAILURE, gate.main_for([directory]))
+
+    def test_a_move_that_names_another_signature_is_reported(self):
+        # The move names a signature that does not exist: the overload it names is not
+        # the one that moves.
+        with tempfile.TemporaryDirectory() as directory:
+            self._write(
+                directory,
+                ("001-create.sql", ("f",), [self.CREATE_F]),
+                (
+                    "002-move.sql",
+                    (),
+                    ["alter function public.f(integer) set schema another_schema;"],
+                ),
+            )
+            self.assertEqual(gate.VALIDATION_FAILURE, gate.main_for([directory]))
+
 
 if __name__ == "__main__":
     unittest.main()
