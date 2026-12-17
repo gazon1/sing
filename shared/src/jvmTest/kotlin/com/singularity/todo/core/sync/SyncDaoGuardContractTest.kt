@@ -803,7 +803,10 @@ abstract class SyncDaoGuardContractTest {
         entityId: String,
     ) = SyncDeadLetterEntity.corruptEventId(
         ownerId = ownerId,
-        profileId = PROFILE_ONE,
+        // The default profile: the one profile that is always alive, so the shelf's
+        // scenarios are about the shelf and not about the profile's liveness — that
+        // guard has its own contract, in `SyncProfileLivenessGuardContractTest`.
+        profileId = DEFAULT_PROFILE_ID,
         lsn = 42L,
         entityType = TASK,
         entityId = entityId,
@@ -816,7 +819,7 @@ abstract class SyncDaoGuardContractTest {
     ) = SyncDeadLetterEntity(
         patchId = inboundKey(ownerId, entityId),
         ownerId = ownerId,
-        profileId = PROFILE_ONE,
+        profileId = DEFAULT_PROFILE_ID,
         entityId = entityId,
         entityType = TASK,
         payload = """{"broken":true}""",

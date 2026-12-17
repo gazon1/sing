@@ -1,0 +1,291 @@
+package com.singularity.todo.core.sync
+
+import com.singularity.todo.core.database.AppDatabase
+import com.singularity.todo.core.database.DatabaseTestFixture
+import com.singularity.todo.core.database.ProfileEntity
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AutoClose
+import org.junit.jupiter.api.Tag
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * The pull's writes, against a profile that is being deleted underneath them.
+ *
+ * ## What this suite is for
+ *
+ * A profile can be deleted while a pull is running: the user deletes a profile on one
+ * screen while the sync cycle is halfway through a page of events. The delete takes
+ * the profile's rows with it — its content, its dead-letter shelf, its sync state — and
+ * a pull that writes afterwards puts rows back under a profile nobody holds any more.
+ * A cursor written after the delete is the worst of them: it says the events before
+ * it are done, for a history that has just been erased, so the events before it are
+ * never delivered again.
+ *
+ * The guard against that is the profile's own row: the delete removes it, and a write
+ * that finds it missing refuses. The check has to be inside the write's own
+ * transaction — a check that reads the profile and then writes in a second statement
+ * leaves exactly the window the delete walks through.
+ *
+ * So these tests run against Room itself: the guarantee is a transactional one, and a
+ * fake cannot show it.
+ */
+@Tag("slow")
+@Tag("slow:data")
+class SyncProfileLivenessGuardTest {
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.inMemory()
+
+    private val db: AppDatabase by lazy { fixture.database("profile-liveness") }
+
+    // ─── the shelf ──────────────────────────────────────────────────────────
+
+    /**
+     * The shelf takes nothing for a profile that is not there.
+     *
+     * A row under a deleted profile is a row nobody reads, and it says the event is
+     * on record when the profile's erase has just taken the record away. So the write
+     * is refused, and the pull is told the event is not shelved — which is what keeps
+     * the cursor before it.
+     */
+    @Test
+    fun `the shelf refuses a row for a profile that is not there`() =
+        runTest {
+            val dao = db.syncDeadLetterDao()
+
+            val shelved = dao.shelveInboundAndTrim(inboundRow(profileId = "gone"), keep = 200)
+
+            assertFalse(shelved, "the row is not shelved for a profile that does not exist")
+            assertTrue(dao.getAll().isEmpty(), "and nothing is left behind")
+        }
+
+    /**
+     * The shelf takes the row for a profile that is there.
+     *
+     * The guard is a guard, not a switch that is always on: the ordinary case — a
+     * profile that exists — must still shelve the event.
+     */
+    @Test
+    fun `the shelf takes a row for a profile that is there`() =
+        runTest {
+            db.profileDao().upsert(profile("alive"))
+            val dao = db.syncDeadLetterDao()
+
+            val shelved = dao.shelveInboundAndTrim(inboundRow(profileId = "alive"), keep = 200)
+
+            assertTrue(shelved, "the row is shelved for a profile that exists")
+            assertEquals(1, dao.getAll().size, "and the row is on the shelf")
+        }
+
+    /**
+     * The default profile is alive even without a row.
+     *
+     * The default profile is the account's own namespace, it cannot be deleted, and
+     * its row may not even exist yet on a fresh install — before the bootstrapper has
+     * created it. A guard that refused it would refuse the very first pull of every
+     * account.
+     */
+    @Test
+    fun `the default profile is alive without a row`() =
+        runTest {
+            val dao = db.syncDeadLetterDao()
+
+            val shelved = dao.shelveInboundAndTrim(inboundRow(profileId = DEFAULT_PROFILE_ID), keep = 200)
+
+            assertTrue(shelved, "the default profile is always alive")
+            assertEquals(1, dao.getAll().size)
+        }
+
+    // ─── the cursor ─────────────────────────────────────────────────────────
+
+    /**
+     * The cursor does not move for a profile that is not there.
+     *
+     * The cursor says where this account has read up to. A cursor written for a
+     * profile that was just deleted says the events before it are done — for a history
+     * that has just been erased, so they are never delivered again.
+     */
+    @Test
+    fun `the cursor does not move for a profile that is not there`() =
+        runTest {
+            val dao = db.syncStateDao()
+
+            val moved =
+                dao.setLastLsnForLiveProfile(
+                    ownerId = OWNER,
+                    profileId = "gone",
+                    lsn = 42L,
+                    adopted = stateRow(profileId = "gone"),
+                )
+
+            assertFalse(moved, "the cursor is not moved for a profile that does not exist")
+            assertNull(dao.get(OWNER, "gone"), "and no orphan row is created for it")
+        }
+
+    /**
+     * The cursor moves for a profile that is there.
+     */
+    @Test
+    fun `the cursor moves for a profile that is there`() =
+        runTest {
+            db.profileDao().upsert(profile("alive"))
+            val dao = db.syncStateDao()
+
+            val moved =
+                dao.setLastLsnForLiveProfile(
+                    ownerId = OWNER,
+                    profileId = "alive",
+                    lsn = 42L,
+                    adopted = stateRow(profileId = "alive"),
+                )
+
+            assertTrue(moved, "the cursor is moved for a profile that exists")
+            assertEquals(42L, assertNotNull(dao.get(OWNER, "alive")).lastLsn)
+        }
+
+    /**
+     * The successful-sync mark is not stamped for a profile that is not there.
+     *
+     * The mark says "this account is up to date". It must not be stamped for a
+     * profile that does not exist, and it must not leave an orphan row behind either.
+     */
+    @Test
+    fun `the successful-sync mark is not stamped for a profile that is not there`() =
+        runTest {
+            val dao = db.syncStateDao()
+
+            val stamped =
+                dao.recordSuccessfulSyncForLiveProfile(
+                    ownerId = OWNER,
+                    profileId = "gone",
+                    at = 1_000L,
+                    adopted = stateRow(profileId = "gone"),
+                )
+
+            assertFalse(stamped, "the mark is not stamped for a profile that does not exist")
+            assertNull(dao.get(OWNER, "gone"), "and no orphan row is created for it")
+        }
+
+    /**
+     * A row of state is not created for a profile that is not there.
+     *
+     * The row is created on the first write of a scope that has never synced. A pull
+     * that is still running when the profile is deleted must not put the row back: an
+     * account switch erases every row of an owner, and a row that comes back after the
+     * erase says the account still has a cursor.
+     */
+    @Test
+    fun `a row of state is not created for a profile that is not there`() =
+        runTest {
+            val dao = db.syncStateDao()
+
+            val row = dao.ensureRowForLiveProfile(OWNER, "gone", stateRow(profileId = "gone"))
+
+            assertNull(row, "no row is created for a profile that does not exist")
+            assertNull(dao.get(OWNER, "gone"), "and none is left behind")
+        }
+
+    // ─── the shadow ─────────────────────────────────────────────────────────
+
+    /**
+     * The shadow is not written for a profile that is not there.
+     *
+     * The shadow is what the next push diffs against. A shadow written under a
+     * deleted profile is a row about a namespace nobody reads, and a patch built
+     * against it would be a diff from a base that is not there.
+     */
+    @Test
+    fun `the shadow is not written for a profile that is not there`() =
+        runTest {
+            val dao = db.syncShadowDao()
+
+            val written =
+                dao.confirmPulledEntity(
+                    ownerId = OWNER,
+                    profileId = "gone",
+                    entityType = "task",
+                    entityId = "e-1",
+                    json = "{}",
+                )
+
+            assertFalse(written, "the shadow is not written for a profile that does not exist")
+            assertNull(
+                dao.get(OWNER, "gone", "task", "e-1"),
+                "and no orphan row is created for it",
+            )
+        }
+
+    /**
+     * The shadow is written for a profile that is there.
+     */
+    @Test
+    fun `the shadow is written for a profile that is there`() =
+        runTest {
+            db.profileDao().upsert(profile("alive"))
+            val dao = db.syncShadowDao()
+
+            val written =
+                dao.confirmPulledEntity(
+                    ownerId = OWNER,
+                    profileId = "alive",
+                    entityType = "task",
+                    entityId = "e-1",
+                    json = "{}",
+                )
+
+            assertTrue(written, "the shadow is written for a profile that exists")
+            assertNotNull(dao.get(OWNER, "alive", "task", "e-1"))
+        }
+
+    // ─── the helpers ────────────────────────────────────────────────────────
+
+    /** A profile row: the truth about a profile's life. */
+    private fun profile(id: String) =
+        ProfileEntity(
+            id = id,
+            name = id,
+            emoji = "🙂",
+            colorIdx = 0,
+            isDefault = false,
+            createdAt = 0L,
+            updatedAt = 0L,
+            userId = OWNER,
+        )
+
+    /** An inbound row of the shelf. */
+    private fun inboundRow(profileId: String) =
+        SyncDeadLetterEntity(
+            patchId =
+                SyncDeadLetterEntity.corruptEventId(
+                    ownerId = OWNER,
+                    profileId = profileId,
+                    lsn = 10L,
+                    entityType = "task",
+                    entityId = "e-10",
+                ),
+            ownerId = OWNER,
+            profileId = profileId,
+            entityId = "e-10",
+            entityType = "task",
+            payload = "{}",
+            createdAt = 0L,
+            failedAt = 0L,
+            attempts = 1,
+        )
+
+    /** A row of sync state, used as the row a first write would create. */
+    private fun stateRow(profileId: String) =
+        SyncStateEntity(
+            ownerId = OWNER,
+            profileId = profileId,
+            deviceId = "device-1",
+        )
+
+    private companion object {
+        const val OWNER = "owner-1"
+    }
+}

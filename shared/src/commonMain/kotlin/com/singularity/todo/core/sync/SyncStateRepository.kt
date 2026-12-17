@@ -18,15 +18,29 @@ interface SyncStateRepository {
 
     suspend fun get(scope: SyncScope): SyncState
 
+    /**
+     * Moves the download cursor of a scope.
+     *
+     * @return whether the cursor was moved. False when the scope's profile is gone:
+     *   the cursor of a profile that no longer exists is not written, and a caller
+     *   that read a cursor it did not write must not report the cycle as a
+     *   successful one.
+     */
     suspend fun setLastLsn(
         scope: SyncScope,
         lsn: Long,
-    )
+    ): Boolean
 
+    /**
+     * Records that a scope synced successfully.
+     *
+     * @return whether the mark was recorded — false for a scope whose profile is
+     *   gone, for the same reason [setLastLsn] does not move its cursor.
+     */
     suspend fun recordSuccessfulSync(
         scope: SyncScope,
         at: Long,
-    )
+    ): Boolean
 
     suspend fun setAutoSyncEnabled(
         scope: SyncScope,
@@ -122,22 +136,24 @@ internal class RoomSyncStateRepository(
     override fun observe(scope: SyncScope): Flow<SyncState> =
         dao.observe(scope.ownerId, scope.profileId).map { it?.let(SyncState::from) ?: SyncState() }
 
-    override suspend fun get(scope: SyncScope): SyncState = SyncState.from(ensureRow(scope))
+    override suspend fun get(scope: SyncScope): SyncState = ensureRow(scope)?.let(SyncState::from) ?: SyncState()
 
     override suspend fun setLastLsn(
         scope: SyncScope,
         lsn: Long,
-    ) {
-        ensureRow(scope)
-        dao.setLastLsn(scope.ownerId, scope.profileId, lsn)
+    ): Boolean {
+        val existing = dao.get(scope.ownerId, scope.profileId)
+        val adopted = if (existing == null) adoptedEntity(scope) else null
+        return dao.setLastLsnForLiveProfile(scope.ownerId, scope.profileId, lsn, adopted)
     }
 
     override suspend fun recordSuccessfulSync(
         scope: SyncScope,
         at: Long,
-    ) {
-        ensureRow(scope)
-        dao.setLastSuccessfulSyncAt(scope.ownerId, scope.profileId, at)
+    ): Boolean {
+        val existing = dao.get(scope.ownerId, scope.profileId)
+        val adopted = if (existing == null) adoptedEntity(scope) else null
+        return dao.recordSuccessfulSyncForLiveProfile(scope.ownerId, scope.profileId, at, adopted)
     }
 
     override suspend fun setAutoSyncEnabled(
@@ -188,34 +204,42 @@ internal class RoomSyncStateRepository(
 
     override suspend fun clearAll() = dao.clearAll()
 
-    private suspend fun ensureRow(scope: SyncScope): SyncStateEntity {
+    /**
+     * The row of a scope that has never synced, or null when it already has one.
+     *
+     * The device id is generated, not adopted — the old one lived in the session store,
+     * and inventing a second source of truth for it would be worse than generating a
+     * fresh one. Generating it here rather than at first use means the row is complete
+     * the moment it exists, so nothing ever sends a sync labelled with an empty
+     * device.
+     */
+    private fun adoptedEntity(scope: SyncScope): SyncStateEntity =
+        SyncStateEntity(
+            ownerId = scope.ownerId,
+            profileId = scope.profileId,
+            lastLsn = legacyPrefs.lastLsn,
+            lastSuccessfulSyncAt = legacyPrefs.lastSuccessfulSyncAt,
+            deviceId = idGenerator.next(),
+            autoSyncEnabled = legacyPrefs.autoSyncEnabled,
+            scheduledIntervalMinutes =
+                legacyPrefs.scheduledInterval
+                    .inWholeMinutes
+                    .toInt()
+                    .coerceAtLeast(1),
+            enabledTriggers = SyncTrigger.toCsv(legacyPrefs.enabledTriggers),
+        )
+
+    /**
+     * The scope's row, created when it has none.
+     *
+     * A scope whose profile is gone gets no row: the row would be an orphan under a
+     * profile nobody holds any more, and the account switch erases every row of an
+     * owner — a pull that is still running must not put one back.
+     */
+    private suspend fun ensureRow(scope: SyncScope): SyncStateEntity? {
         val existing = dao.get(scope.ownerId, scope.profileId)
         if (existing != null) return existing
-
-        val adopted =
-            SyncStateEntity(
-                ownerId = scope.ownerId,
-                profileId = scope.profileId,
-                lastLsn = legacyPrefs.lastLsn,
-                lastSuccessfulSyncAt = legacyPrefs.lastSuccessfulSyncAt,
-                // A device id is generated, not adopted — the old one lived in the session
-                // store, and inventing a second source of truth for it would be worse than
-                // generating a fresh one. Generating it here rather than at first use means
-                // the row is complete the moment it exists, so nothing ever sends a sync
-                // labelled with an empty device.
-                deviceId = idGenerator.next(),
-                autoSyncEnabled = legacyPrefs.autoSyncEnabled,
-                scheduledIntervalMinutes =
-                    legacyPrefs.scheduledInterval
-                        .inWholeMinutes
-                        .toInt()
-                        .coerceAtLeast(1),
-                enabledTriggers = SyncTrigger.toCsv(legacyPrefs.enabledTriggers),
-            )
-        // IGNORE, not REPLACE: two scopes can initialise concurrently, and whichever
-        // loses the race must not overwrite the row that won with a different one.
-        dao.insertIfAbsent(adopted)
-        return dao.get(scope.ownerId, scope.profileId) ?: adopted
+        return dao.ensureRowForLiveProfile(scope.ownerId, scope.profileId, adoptedEntity(scope))
     }
 }
 

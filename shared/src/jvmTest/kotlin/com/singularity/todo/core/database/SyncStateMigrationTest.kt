@@ -59,6 +59,32 @@ class SyncStateMigrationTest {
         return fixture.database()
     }
 
+    /**
+     * Gives the scope's profile a row.
+     *
+     * The profile's row is the truth about the profile's life: a cursor is written
+     * only for a profile that still exists, because a cursor under a deleted profile
+     * is an orphan row and a position in a history that has been erased. A scope
+     * whose profile has no row is therefore a deleted profile, and this migration
+     * test is about the table's shape — so it says which profiles it works with.
+     */
+    private suspend fun ensureProfile(
+        db: AppDatabase,
+        profileId: String,
+    ) {
+        db.profileDao().upsert(
+            ProfileEntity(
+                id = profileId,
+                name = profileId,
+                emoji = "",
+                colorIdx = 0,
+                isDefault = false,
+                createdAt = 0,
+                updatedAt = 0,
+            ),
+        )
+    }
+
     @Test
     fun `a v33 database upgrades to v34 with a usable sync_state table`() =
         runTest {
@@ -104,6 +130,9 @@ class SyncStateMigrationTest {
                 val a = SyncScope("owner-1", "profile-a")
                 val b = SyncScope("owner-1", "profile-b")
 
+                ensureProfile(db, a.profileId)
+                ensureProfile(db, b.profileId)
+
                 repo.setLastLsn(a, 10)
                 repo.setLastLsn(b, 99)
 
@@ -129,6 +158,8 @@ class SyncStateMigrationTest {
                         idGenerator = SequenceIdGenerator("device"),
                     )
                 val fresh = SyncScope("owner-new", "profile-new")
+
+                ensureProfile(db, fresh.profileId)
 
                 val state = repo.get(fresh)
 
@@ -160,6 +191,8 @@ class SyncStateMigrationTest {
                         idGenerator = SequenceIdGenerator("device"),
                     )
                 val scope = SyncScope("owner-legacy", "profile-1")
+
+                ensureProfile(db, scope.profileId)
 
                 // First use adopts the old values, so the device does not re-download
                 // its whole history on upgrade.
@@ -195,6 +228,8 @@ class SyncStateMigrationTest {
                     )
                 val scope = SyncScope("owner-1", "profile-a")
 
+                ensureProfile(db, scope.profileId)
+
                 assertEquals(
                     SyncTrigger.entries.toSet(),
                     repo.get(scope).enabledTriggers,
@@ -218,6 +253,8 @@ class SyncStateMigrationTest {
             val db = openMigrated()
             try {
                 val scope = SyncScope("owner-1", "profile-a")
+
+                ensureProfile(db, scope.profileId)
                 db.syncStateDao().insertIfAbsent(
                     SyncStateEntity(
                         ownerId = scope.ownerId,
@@ -253,8 +290,13 @@ class SyncStateMigrationTest {
                         legacyPrefs = InMemorySyncPrefs(MutableClock()),
                         idGenerator = SequenceIdGenerator("device"),
                     )
-                repo.setLastLsn(SyncScope("owner-1", "profile-a"), 10)
-                repo.setLastLsn(SyncScope("owner-2", "profile-b"), 20)
+                val first = SyncScope("owner-1", "profile-a")
+                val second = SyncScope("owner-2", "profile-b")
+                ensureProfile(db, first.profileId)
+                ensureProfile(db, second.profileId)
+
+                repo.setLastLsn(first, 10)
+                repo.setLastLsn(second, 20)
 
                 repo.clearAll()
 

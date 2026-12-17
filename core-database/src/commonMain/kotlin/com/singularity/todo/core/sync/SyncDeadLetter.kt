@@ -332,6 +332,17 @@ interface SyncDeadLetterDao {
     ): Int
 
     /**
+     * Whether the profile a scope names is still there.
+     *
+     * The profile's row is the truth about a profile's life: the delete removes the
+     * row, and nothing else does. A write that lands after the delete would put a row
+     * under a profile that no longer exists — a row nobody reads, and a row that says
+     * a change is on record when the change was erased with its profile.
+     */
+    @Query("SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)")
+    suspend fun profileRowExists(profileId: String): Boolean
+
+    /**
      * Shelves an inbound event and trims the shelf around it, in one transaction.
      *
      * ## Why this is one operation and not three
@@ -370,6 +381,19 @@ interface SyncDeadLetterDao {
     ): Boolean {
         require(keep >= 1) {
             "the inbound shelf keeps at least one row, so keep must be at least one, not $keep"
+        }
+        // The profile has to be alive for the row to mean anything. A profile that
+        // was deleted while the pull was running takes its shelf rows with it, and a
+        // row written after that would be a row about a profile nobody holds: the
+        // pull would report the event as shelved and move the cursor past it, while
+        // the change it dropped is on record nowhere.
+        //
+        // The check and the write are one transaction, so the delete and this write
+        // are two writes to one database and the database serializes them: either the
+        // row is committed first and the delete takes it with it, or the delete is
+        // committed first and this write is refused.
+        if (row.profileId != DEFAULT_PROFILE_ID && !profileRowExists(row.profileId)) {
+            return false
         }
         val inserted = insertInbound(row)
         if (inserted < 0) {

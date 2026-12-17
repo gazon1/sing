@@ -6,6 +6,7 @@ import androidx.room3.Entity
 import androidx.room3.Insert
 import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
+import androidx.room3.Transaction
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -121,6 +122,102 @@ interface SyncStateDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIfAbsent(entity: SyncStateEntity)
+
+    /**
+     * Whether the profile a scope names is still there.
+     *
+     * The profile's row is the truth about a profile's life: the delete removes the
+     * row, and nothing else does. A cursor written after the delete would be a row
+     * under a profile that no longer exists — and a cursor that says "this account
+     * has read up to here" for a profile nobody holds any more is a statement about a
+     * history that is gone.
+     */
+    @Query("SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)")
+    suspend fun profileRowExists(profileId: String): Boolean
+
+    /**
+     * The scope's row, created when it has none — for a scope whose profile is still
+     * there.
+     *
+     * The liveness check and the insert are one transaction, for the same reason
+     * [setLastLsnForLiveProfile] gives: a row created after the profile delete is an
+     * orphan under a profile nobody holds any more, and the account switch erases
+     * every row of an owner.
+     *
+     * @return the scope's row, or null when the profile is gone.
+     */
+    @Transaction
+    suspend fun ensureRowForLiveProfile(
+        ownerId: String,
+        profileId: String,
+        adopted: SyncStateEntity,
+    ): SyncStateEntity? {
+        if (profileId != DEFAULT_PROFILE_ID && !profileRowExists(profileId)) return null
+        // IGNORE, not REPLACE: two scopes can initialise concurrently, and whichever
+        // loses the race must not overwrite the row that won with a different one.
+        insertIfAbsent(adopted)
+        return get(ownerId, profileId) ?: adopted
+    }
+
+    /**
+     * Moves the cursor of a scope whose profile is still there.
+     *
+     * The liveness check and the write are one transaction, and that is the whole
+     * point of the operation. A read of the profile followed by a write of the cursor
+     * is two statements with a window between them, and the profile delete walks
+     * straight through that window: the delete commits, the write lands afterwards,
+     * and the cursor of a deleted profile is recreated with a position that says the
+     * events before it are done — for a history that has just been erased.
+     *
+     * So the check and the write are one transaction, and the database serializes the
+     * delete against it: either the cursor is committed first and the delete takes the
+     * row with it, or the delete is committed first and the cursor is not written.
+     *
+     * @param adopted the row to create when the scope has no state yet. Null when the
+     *   caller has no row to adopt — and then a scope whose row is missing is not
+     *   created: a row that was erased (an account switch takes every row of an
+     *   owner) must not be resurrected by a pull that is still running.
+     * @return whether the cursor was moved.
+     */
+    @Transaction
+    suspend fun setLastLsnForLiveProfile(
+        ownerId: String,
+        profileId: String,
+        lsn: Long,
+        adopted: SyncStateEntity?,
+    ): Boolean {
+        if (profileId != DEFAULT_PROFILE_ID && !profileRowExists(profileId)) return false
+        if (get(ownerId, profileId) == null) {
+            val row = adopted ?: return false
+            insertIfAbsent(row)
+        }
+        setLastLsn(ownerId, profileId, lsn)
+        return true
+    }
+
+    /**
+     * Records a successful sync for a scope whose profile is still there.
+     *
+     * The same transaction, for the same reason: the mark says "this account is up to
+     * date", and it must not be stamped for a profile that is gone.
+     *
+     * @return whether the mark was recorded.
+     */
+    @Transaction
+    suspend fun recordSuccessfulSyncForLiveProfile(
+        ownerId: String,
+        profileId: String,
+        at: Long,
+        adopted: SyncStateEntity?,
+    ): Boolean {
+        if (profileId != DEFAULT_PROFILE_ID && !profileRowExists(profileId)) return false
+        if (get(ownerId, profileId) == null) {
+            val row = adopted ?: return false
+            insertIfAbsent(row)
+        }
+        setLastSuccessfulSyncAt(ownerId, profileId, at)
+        return true
+    }
 
     @Query("UPDATE sync_state SET last_lsn = :lsn WHERE owner_id = :ownerId AND profile_id = :profileId")
     suspend fun setLastLsn(

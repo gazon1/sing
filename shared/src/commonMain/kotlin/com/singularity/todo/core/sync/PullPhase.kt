@@ -119,6 +119,16 @@ internal class PullPhase(
          * event is delivered again next cycle.
          */
         data object Unappliable : PullStep
+
+        /**
+         * The scope this pull belongs to is gone: its profile was deleted while the
+         * pull was running.
+         *
+         * Nothing the pull writes can be kept — the shelf row, the shadow row and the
+         * cursor all belong to a profile that no longer exists — so the pull stops
+         * here rather than write into a namespace nobody reads.
+         */
+        data object ScopeGone : PullStep
     }
 
     /**
@@ -150,8 +160,7 @@ internal class PullPhase(
         val handler = getHandlers()[event.entityType] ?: return PullStep.Unappliable
         return when (val outcome = handler.apply(event)) {
             is ApplyOutcome.Applied -> {
-                refreshShadow(event, scope)
-                PullStep.Done
+                if (!refreshShadow(event, scope)) PullStep.ScopeGone else PullStep.Done
             }
 
             is ApplyOutcome.Skipped -> {
@@ -179,39 +188,35 @@ internal class PullPhase(
      * diffs against the server's state instead of an empty base.
      *
      * The in-flight marker (if any) is preserved: only `confirmed_json` moves.
+     *
+     * @return whether the shadow was written. False when the scope's profile is gone:
+     *   a shadow under a profile that was deleted while the pull was running is a row
+     *   about a namespace nobody reads, and the pull must not carry on as if the
+     *   event had been fully dealt with.
      */
     private suspend fun refreshShadow(
         event: SyncEvent,
         scope: SyncScope,
-    ) {
-        val dao = shadowDao ?: return
-        val data = event.data as? kotlinx.serialization.json.JsonObject ?: return
-        if (event.eventType == SyncEventType.DELETED) return
+    ): Boolean {
+        val dao = shadowDao ?: return true
+        val data = event.data as? kotlinx.serialization.json.JsonObject ?: return true
+        if (event.eventType == SyncEventType.DELETED) return true
         val json =
             com.singularity.todo.core.serialization.StableJson.encodeToString(
                 kotlinx.serialization.json.JsonObject
                     .serializer(),
                 data,
             )
-        val updated =
-            dao.updateConfirmed(
-                ownerId = scope.ownerId,
-                profileId = scope.profileId,
-                entityType = event.entityType.key,
-                entityId = event.entityId,
-                json = json,
-            )
-        if (updated == 0) {
-            dao.upsert(
-                SyncShadowEntity(
-                    ownerId = scope.ownerId,
-                    profileId = scope.profileId,
-                    entityType = event.entityType.key,
-                    entityId = event.entityId,
-                    confirmedJson = json,
-                ),
-            )
-        }
+        // One operation, and it says whether it happened: the shadow is what the
+        // next push diffs against, and a shadow written under a profile that was
+        // deleted while the pull was running is a row about a namespace nobody reads.
+        return dao.confirmPulledEntity(
+            ownerId = scope.ownerId,
+            profileId = scope.profileId,
+            entityType = event.entityType.key,
+            entityId = event.entityId,
+            json = json,
+        )
     }
 
     /**
@@ -239,6 +244,7 @@ internal class PullPhase(
      * Runs the paginated pull loop for a signed-in session.
      * Returns [PhaseResult.Failed] on any error (stalled event, network exception).
      */
+    @Suppress("TooGenericExceptionCaught") // a pull may fail in many ways; the fatal ones must escape
     private suspend fun pullWithSession(
         scope: SyncScope,
         sinceLsn: Long,
@@ -256,7 +262,14 @@ internal class PullPhase(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Throwable) {
+        } catch (e: Exception) {
+            // Only recoverable failures are converted. A fatal `Error` — an
+            // `OutOfMemoryError`, a `StackOverflowError` — is not a transport failure
+            // and must not become an ordinary failed pull: it would be reported, and
+            // the cycle would look like a network problem rather than the runtime
+            // failure it is. Such an error escapes this boundary and takes the process
+            // down, which is the correct outcome for a fatal runtime failure — the
+            // same rule the push phase follows.
             val error = e.toAppError()
             phases.pullFailed(error, sinceLsn)
             PhaseResult.Failed(error)
@@ -318,7 +331,27 @@ internal class PullPhase(
         // stalled pull this is the position *before* the event that could not be
         // handled: the events before it are done and need not be read again, and
         // the event itself is delivered again.
-        stateRepository.setLastLsn(scope, maxLsn)
+        //
+        // The write is guarded by the profile's own row, and the guard is inside the
+        // write's transaction: a profile deleted while the pull was running takes its
+        // sync state with it, and a cursor written afterwards would be a cursor for a
+        // profile nobody holds any more — an orphan row that says the events before it
+        // are done, for a history that has just been erased.
+        val cursorMoved = stateRepository.setLastLsn(scope, maxLsn)
+        if (!cursorMoved) {
+            // The scope is gone: nothing this pull writes can be kept, and the cycle
+            // cannot be reported as a successful one for a profile that does not exist.
+            val error =
+                AppError.Persistence(
+                    "Sync stopped: the profile this pull belongs to was deleted. Its cursor " +
+                        "and its shelved events went with it, and nothing is written into a " +
+                        "profile that is not there.",
+                    code = "sync.pull_scope_gone",
+                )
+            phases.recordPullResult(Result.failure(error))
+            phases.setStatus(SyncEngineStatus.Failure(error))
+            return PageResult.Stalled(error, received, applied, dropped)
+        }
 
         if (stalled != null) {
             // A stalled pull is not a successful one, and the timestamp would say it
@@ -337,7 +370,20 @@ internal class PullPhase(
             return PageResult.Stalled(error, received, applied, dropped)
         }
 
-        stateRepository.recordSuccessfulSync(scope, clock.now().toEpochMilliseconds())
+        if (!stateRepository.recordSuccessfulSync(scope, clock.now().toEpochMilliseconds())) {
+            // The profile went away between the cursor and the mark. The mark says
+            // "this account is up to date", and it must not be stamped for a profile
+            // that does not exist.
+            val error =
+                AppError.Persistence(
+                    "Sync stopped: the profile this pull belongs to was deleted before the " +
+                        "sync could be marked as done.",
+                    code = "sync.pull_scope_gone",
+                )
+            phases.recordPullResult(Result.failure(error))
+            phases.setStatus(SyncEngineStatus.Failure(error))
+            return PageResult.Stalled(error, received, applied, dropped)
+        }
 
         val summary = PullSummary(received, applied, dropped)
         phases.recordPullResult(Result.success(summary))
@@ -424,6 +470,16 @@ internal class PullPhase(
                     }
                     stop = true
                 }
+
+                PullStep.ScopeGone -> {
+                    dropped++
+                    stalled = "the profile this pull belongs to was deleted"
+                    log.w {
+                        "The profile of this pull was deleted while it was running; " +
+                            "cursor stays at $maxLsn, nothing is written into the deleted profile"
+                    }
+                    stop = true
+                }
             }
             if (stop) break
         }
@@ -500,9 +556,15 @@ internal class PullPhase(
             }.getOrElse { return ShelfOutcome.Failed(it) }
         if (!shelved) {
             // The write did not leave the row on the shelf: the event is not on
-            // record, and the cursor must not move past it.
+            // record, and the cursor must not move past it. The write is refused
+            // when the profile the event belongs to is gone — the shelf row would be
+            // a row under a profile nobody holds any more, and the profile's delete
+            // takes the shelf with it.
             return ShelfOutcome.Failed(
-                IllegalStateException("the event is not on the shelf after it was written"),
+                IllegalStateException(
+                    "the event is not on the shelf: it could not be written, or the profile " +
+                        "it belongs to was deleted while the pull was running",
+                ),
             )
         }
         return ShelfOutcome.Shelved

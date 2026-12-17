@@ -71,7 +71,7 @@ class PullPhaseShelfWiringTest {
         )
         assertEquals(
             "get()",
-            shelf?.second,
+            shelf.second,
             "The shelf must come from the graph, not from a hand-made instance.",
         )
     }

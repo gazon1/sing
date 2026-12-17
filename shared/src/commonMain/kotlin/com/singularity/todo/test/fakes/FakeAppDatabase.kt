@@ -132,6 +132,21 @@ class FakeAppDatabase : AppDatabase() {
     private val _checklist = MutableStateFlow<Map<String, ChecklistItemEntity>>(emptyMap())
     private val _llmUsage = MutableStateFlow<Map<String, LlmUsageEntity>>(emptyMap())
     private val _profiles = MutableStateFlow<Map<String, ProfileEntity>>(emptyMap())
+
+    /**
+     * The profiles that were deleted.
+     *
+     * The profile's row is the truth about a profile's life, and a delete removes it.
+     * The fake keeps the same truth in the same shape: a profile that was deleted is
+     * gone, and a write that lands under it is refused — the guard the sync layer
+     * puts on its own writes (a shelf row, a shadow row, a cursor).
+     *
+     * A profile the fake was never told about is alive: the fake database has no
+     * profile table to be missing a row in, and a guard that read "gone" out of an
+     * empty registry would refuse every write of every test that never seeded a
+     * profile.
+     */
+    private val _deletedProfiles = MutableStateFlow<Set<String>>(emptySet())
     private val _agendaViews = MutableStateFlow<Map<String, AgendaViewEntity>>(emptyMap())
     private val _remoteConfigs = MutableStateFlow<Map<String, RemoteConfigEntity>>(emptyMap())
     private val _remoteConfigCache = MutableStateFlow<RemoteConfigCacheEntity?>(null)
@@ -194,11 +209,11 @@ class FakeAppDatabase : AppDatabase() {
 
     override fun syncOutboxDao(): SyncOutboxDao = FakeSyncOutboxDao(_outbox)
 
-    override fun syncDeadLetterDao(): SyncDeadLetterDao = FakeSyncDeadLetterDao(_deadLetter)
+    override fun syncDeadLetterDao(): SyncDeadLetterDao = FakeSyncDeadLetterDao(_deadLetter, _deletedProfiles)
 
-    override fun syncStateDao(): SyncStateDao = FakeSyncStateDao(_syncState)
+    override fun syncStateDao(): SyncStateDao = FakeSyncStateDao(_syncState, _deletedProfiles)
 
-    override fun syncShadowDao(): SyncShadowDao = FakeSyncShadowDao(_syncShadow)
+    override fun syncShadowDao(): SyncShadowDao = FakeSyncShadowDao(_syncShadow, _deletedProfiles)
 
     override fun attachmentDao(): AttachmentDao = FakeAttachmentDao(_attachments)
 
@@ -216,7 +231,7 @@ class FakeAppDatabase : AppDatabase() {
 
     override fun llmUsageDao(): LlmUsageDao = FakeLlmUsageDao(_llmUsage)
 
-    override fun profileDao(): ProfileDao = FakeProfileDao(_profiles)
+    override fun profileDao(): ProfileDao = FakeProfileDao(_profiles, _deletedProfiles)
 
     override fun agendaViewDao(): AgendaViewDao = FakeAgendaViewDao(_agendaViews)
 
@@ -327,6 +342,7 @@ class FakeAppDatabase : AppDatabase() {
         _checklist.value = emptyMap()
         _llmUsage.value = emptyMap()
         _profiles.value = emptyMap()
+        _deletedProfiles.value = emptySet()
         _agendaViews.value = emptyMap()
         _remoteConfigs.value = emptyMap()
         _remoteConfigCache.value = null
@@ -2268,8 +2284,18 @@ private class FakeSyncOutboxDao(private val store: MutableStateFlow<Map<String, 
     }
 }
 
-private class FakeSyncDeadLetterDao(private val store: MutableStateFlow<Map<String, SyncDeadLetterEntity>>) :
-    SyncDeadLetterDao {
+private class FakeSyncDeadLetterDao(
+    private val store: MutableStateFlow<Map<String, SyncDeadLetterEntity>>,
+    private val deletedProfiles: MutableStateFlow<Set<String>>,
+) : SyncDeadLetterDao {
+    /**
+     * `SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)` — the profile's row
+     * is the truth about a profile's life, and the fake reads the same registry the
+     * real database keeps: a profile that was deleted is gone, and a write under it is
+     * refused.
+     */
+    override suspend fun profileRowExists(profileId: String): Boolean = profileId !in deletedProfiles.value
+
     override fun watch(): Flow<List<SyncDeadLetterEntity>> =
         store.map { it.values.sortedByDescending { e -> e.failedAt } }
 
@@ -2408,7 +2434,18 @@ private class FakeSyncDeadLetterDao(private val store: MutableStateFlow<Map<Stri
  * rather than a filter over a flat row list — a fake that cannot express the
  * distinction is a fake that cannot test the thing the table exists for.
  */
-private class FakeSyncStateDao(private val store: MutableStateFlow<Map<SyncScope, SyncStateEntity>>) : SyncStateDao {
+private class FakeSyncStateDao(
+    private val store: MutableStateFlow<Map<SyncScope, SyncStateEntity>>,
+    private val deletedProfiles: MutableStateFlow<Set<String>>,
+) : SyncStateDao {
+    /**
+     * `SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)` — the profile's row
+     * is the truth about a profile's life, and the fake reads the same registry the
+     * real database keeps: a profile that was deleted is gone, and a write under it is
+     * refused.
+     */
+    override suspend fun profileRowExists(profileId: String): Boolean = profileId !in deletedProfiles.value
+
     private fun key(
         ownerId: String,
         profileId: String,
@@ -2515,8 +2552,18 @@ private data class SyncShadowKey(
  * cannot promote a superseded patch's state, and a fake without it would let a test
  * assert that the guard works.
  */
-private class FakeSyncShadowDao(private val store: MutableStateFlow<Map<SyncShadowKey, SyncShadowEntity>>) :
-    SyncShadowDao {
+private class FakeSyncShadowDao(
+    private val store: MutableStateFlow<Map<SyncShadowKey, SyncShadowEntity>>,
+    private val deletedProfiles: MutableStateFlow<Set<String>>,
+) : SyncShadowDao {
+    /**
+     * `SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)` — the profile's row
+     * is the truth about a profile's life, and the fake reads the same registry the
+     * real database keeps: a profile that was deleted is gone, and a write under it is
+     * refused.
+     */
+    override suspend fun profileRowExists(profileId: String): Boolean = profileId !in deletedProfiles.value
+
     private fun key(
         ownerId: String,
         profileId: String,
@@ -3513,7 +3560,10 @@ private class FakeLlmUsageDao(private val store: MutableStateFlow<Map<String, Ll
 
 // ─── ProfileDao ─────────────────────────────────────────────────────────────────
 
-private class FakeProfileDao(private val store: MutableStateFlow<Map<String, ProfileEntity>>) : ProfileDao {
+private class FakeProfileDao(
+    private val store: MutableStateFlow<Map<String, ProfileEntity>>,
+    private val deletedProfiles: MutableStateFlow<Set<String>>,
+) : ProfileDao {
     override fun all(): Flow<List<ProfileEntity>> = store.map { it.values.sortedBy { p -> p.createdAt } }
 
     override suspend fun getById(id: String): ProfileEntity? = store.value[id]
@@ -3527,10 +3577,16 @@ private class FakeProfileDao(private val store: MutableStateFlow<Map<String, Pro
 
     override suspend fun upsert(profile: ProfileEntity) {
         store.update { it + (profile.id to profile) }
+        // A profile that is created again is alive: the delete that took it away
+        // does not follow it back.
+        deletedProfiles.update { it - profile.id }
     }
 
     override suspend fun deleteById(id: String) {
         store.update { it - id }
+        // The delete removes the profile's row, and the row is the truth about the
+        // profile's life: the sync layer's guards read it.
+        deletedProfiles.update { it + id }
     }
 
     override suspend fun deleteForUser(
@@ -3540,6 +3596,7 @@ private class FakeProfileDao(private val store: MutableStateFlow<Map<String, Pro
         val existing = store.value[id] ?: return 0
         if (existing.userId != null && existing.userId != userId) return 0
         store.update { it - id }
+        deletedProfiles.update { it + id }
         return 1
     }
 

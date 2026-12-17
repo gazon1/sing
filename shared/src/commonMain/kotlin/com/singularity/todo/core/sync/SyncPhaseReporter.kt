@@ -86,7 +86,7 @@ internal class SyncPhaseReporter(
      *   group anything. Two Storage failures from the same call site are one dashboard
      *   group; two different call sites are two.
      */
-    @Suppress("TooGenericExceptionCaught") // a DAO may throw anything, and nothing may escape a phase
+    @Suppress("TooGenericExceptionCaught") // a DAO may throw anything recoverable, and the phase reports it
     suspend fun <T> localStorage(
         code: String,
         what: String,
@@ -96,7 +96,13 @@ internal class SyncPhaseReporter(
             Result.success(block())
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Throwable) {
+        } catch (e: Exception) {
+            // Only recoverable failures are converted. A fatal `Error` — an
+            // `OutOfMemoryError`, a `StackOverflowError` — is not a storage failure,
+            // and reporting one as "could not read the thing" would turn a runtime
+            // failure into an ordinary persistence error: the cycle would look like a
+            // disk problem, and the process would carry on as if it could. The error
+            // escapes instead, the same rule the push and pull phases follow.
             Result.failure(AppError.Persistence("Could not $what", code = code, cause = e))
         }
 

@@ -334,6 +334,22 @@ class FakeSyncDeadLetterDao : SyncDeadLetterDao {
     private val store = MutableStateFlow<List<SyncDeadLetterEntity>>(emptyList())
 
     /**
+     * The profiles that are gone.
+     *
+     * A profile's row is the truth about its life: the delete removes the row, and
+     * the real shelf refuses to write a row for a profile that is not there. The fake
+     * keeps the same switch, so a test can say "the profile was deleted while the
+     * pull was running" and watch the write be refused.
+     */
+    val goneProfiles: MutableSet<String> = mutableSetOf()
+
+    /**
+     * `SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)` — the profile's row
+     * is the truth about a profile's life.
+     */
+    override suspend fun profileRowExists(profileId: String): Boolean = profileId !in goneProfiles
+
+    /**
      * The shelved rows, in the order they were shelved.
      *
      * A view of the shelf rather than the shelf itself: the shelf is a [MutableStateFlow]
@@ -537,12 +553,30 @@ open class FakeSyncStateRepository : SyncStateRepository {
     override suspend fun setLastLsn(
         scope: SyncScope,
         lsn: Long,
-    ) = update(scope) { it.copy(lastLsn = lsn) }
+    ): Boolean {
+        if (scope.profileId != DEFAULT_PROFILE_ID && scope.profileId in goneProfiles) return false
+        update(scope) { it.copy(lastLsn = lsn) }
+        return true
+    }
 
     override suspend fun recordSuccessfulSync(
         scope: SyncScope,
         at: Long,
-    ) = update(scope) { it.copy(lastSuccessfulSyncAt = at) }
+    ): Boolean {
+        if (scope.profileId != DEFAULT_PROFILE_ID && scope.profileId in goneProfiles) return false
+        update(scope) { it.copy(lastSuccessfulSyncAt = at) }
+        return true
+    }
+
+    /**
+     * The profiles that are gone.
+     *
+     * A profile's row is the truth about its life, and the real repository refuses to
+     * write the cursor of a profile that is not there. The fake keeps the same
+     * switch: a test marks a profile gone and the cursor and the success mark stop
+     * being written, exactly as the database would refuse them.
+     */
+    val goneProfiles: MutableSet<String> = mutableSetOf()
 
     override suspend fun setAutoSyncEnabled(
         scope: SyncScope,
@@ -655,6 +689,19 @@ open class FakeSyncShadowDao : SyncShadowDao {
     private data class Key(val ownerId: String, val profileId: String, val entityType: String, val entityId: String)
 
     private val rows = mutableMapOf<Key, SyncShadowEntity>()
+
+    /**
+     * The profiles that are gone.
+     *
+     * The profile's row is the truth about a profile's life, and the real shadow
+     * refuses to write for a profile that is not there. The fake keeps the same
+     * switch, so a test can say "the profile was deleted while the pull was
+     * running" and watch the shadow write be refused.
+     */
+    val goneProfiles: MutableSet<String> = mutableSetOf()
+
+    /** `SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)`. */
+    override suspend fun profileRowExists(profileId: String): Boolean = profileId !in goneProfiles
 
     fun state(
         ownerId: String,

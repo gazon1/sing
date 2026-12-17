@@ -591,6 +591,104 @@ class SyncEnginePullDeadLetterTest {
         }
 
     /**
+     * A profile deleted while the pull was running takes the event with it.
+     *
+     * The profile's row is the truth about its life: the delete removes it, and a
+     * write that finds it missing refuses. So the shelf takes nothing, the event is
+     * not on record, and the pull stops before it — the cursor stays where it was, so
+     * the event is delivered again once there is a profile to deliver it to.
+     *
+     * Nothing is written into a profile nobody holds: an orphan row under a deleted
+     * profile is a row nobody reads, and a cursor that says the event is done is a
+     * statement about a history that has just been erased.
+     */
+    @Test
+    fun `a profile deleted while the pull was running takes the event with it`() =
+        runTest {
+            val api = FakeSyncApiClient(pullEvents = listOf(corruptEvent(10, "broken")))
+            val auth = FakeSyncAuthRepository(signedIn())
+            val state = FakeSyncStateRepository()
+            val syncScope = pullTestScopeFor(auth)
+            val shelf = FakeSyncDeadLetterDao().apply { goneProfiles += syncScope.profileId }
+            val engine =
+                pullTestEngine(
+                    clock = clock,
+                    log = log,
+                    api = api,
+                    scope = this,
+                    stateRepository = state,
+                    auth = auth,
+                    deadLetterDao = shelf,
+                )
+            engine.registerApplyingHandler(DocType.Task, PullEventHandler(writer = fakeSyncDocumentWriter())) { }
+
+            val outcome = engine.syncOnce()
+            val pull = (outcome as SyncOutcome.Completed).pull
+
+            assertTrue(shelf.rows.isEmpty(), "nothing is shelved for a profile that does not exist")
+            assertEquals(0L, state.lastLsn(syncScope), "the cursor does not move")
+            assertNull(
+                state.get(syncScope).lastSuccessfulSyncAt,
+                "and a pull that stopped is not a successful one",
+            )
+            val error = assertIs<AppError.Persistence>(pull.exceptionOrNull())
+            assertEquals("sync.pull_stalled", error.code)
+        }
+
+    /**
+     * The cursor does not move for a profile that was deleted after the event was shelved.
+     *
+     * The other half of the race, and the half that loses the event: the shelf took
+     * the row, and then the profile was deleted — which takes the row with it. A
+     * cursor written after that would say the event is done for a history that has
+     * just been erased, so the event would never be delivered again.
+     *
+     * The check and the write are one transaction, so the database serializes them:
+     * either the cursor is written first and the delete takes it with it, or the
+     * delete is written first and the cursor is refused. The second case is this test.
+     */
+    @Test
+    fun `the cursor does not move for a profile deleted after the event was shelved`() =
+        runTest {
+            val api = FakeSyncApiClient(pullEvents = listOf(corruptEvent(10, "broken")))
+            val auth = FakeSyncAuthRepository(signedIn())
+            val state = FakeSyncStateRepository()
+            val syncScope = pullTestScopeFor(auth)
+            val shelf =
+                FakeSyncDeadLetterDao().apply {
+                    // The profile is deleted right after the row is written: the
+                    // shelf takes it, and then the profile goes.
+                    onInboundWritten = { state.goneProfiles += syncScope.profileId }
+                }
+            val engine =
+                pullTestEngine(
+                    clock = clock,
+                    log = log,
+                    api = api,
+                    scope = this,
+                    stateRepository = state,
+                    auth = auth,
+                    deadLetterDao = shelf,
+                )
+            engine.registerApplyingHandler(DocType.Task, PullEventHandler(writer = fakeSyncDocumentWriter())) { }
+
+            val outcome = engine.syncOnce()
+            val pull = (outcome as SyncOutcome.Completed).pull
+
+            assertEquals(
+                0L,
+                state.lastLsn(syncScope),
+                "the cursor must not move for a profile that does not exist",
+            )
+            assertNull(
+                state.get(syncScope).lastSuccessfulSyncAt,
+                "and the sync is not marked as done either",
+            )
+            val error = assertIs<AppError.Persistence>(pull.exceptionOrNull())
+            assertEquals("sync.pull_scope_gone", error.code)
+        }
+
+    /**
      * Fills the shelf with inbound rows that all carry the same timestamp.
      *
      * The timestamp is the clock's own reading, so the row the pull writes ties with

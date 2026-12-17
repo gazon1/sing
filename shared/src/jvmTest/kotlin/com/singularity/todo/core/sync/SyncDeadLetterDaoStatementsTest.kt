@@ -2,6 +2,7 @@ package com.singularity.todo.core.sync
 
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
+import com.singularity.todo.core.database.ProfileEntity
 import com.singularity.todo.feature.auth.OwnerRowIds
 import com.singularity.todo.feature.auth.OwnerScopedEraser
 import kotlinx.coroutines.test.runTest
@@ -362,6 +363,7 @@ class SyncDeadLetterDaoStatementsTest {
     @Test
     fun `the write of an unreadable event leaves it on the shelf`() =
         runTest {
+            withProfile()
             val row = inboundRow("event-1", OWNER, failedAt = 100L)
 
             assertTrue(
@@ -519,6 +521,29 @@ class SyncDeadLetterDaoStatementsTest {
         entityType = "task",
         entityId = entityId,
     )
+
+    /**
+     * The profile the rows belong to.
+     *
+     * The profile's row is the truth about a profile's life, and the shelf's write
+     * reads it: a row shelved under a profile that is not there is a row nobody
+     * reads, so the write is refused. The scenarios that shelve a row therefore need
+     * a profile that is there.
+     */
+    private suspend fun withProfile(profileId: String = PROFILE) {
+        db.profileDao().upsert(
+            ProfileEntity(
+                id = profileId,
+                name = profileId,
+                emoji = "🙂",
+                colorIdx = 0,
+                isDefault = false,
+                createdAt = 0L,
+                updatedAt = 0L,
+                userId = OWNER,
+            ),
+        )
+    }
 
     /** An inbound row: a remote change this device could not read. */
     private fun inboundRow(
