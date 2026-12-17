@@ -75,7 +75,8 @@ map selects by Kotlin source — a suite that applies SQL files names none. So t
 fast lane runs the suite itself, in a step of its own, when the migrations or the
 suite changed (a path filter on `infra/supabase/migrations/**` and
 `integration-tests/**`). A change to a migration reaches CI and is applied to a
-server.
+server. The step prints the number of tests it ran and the number that failed,
+so the log says what was applied and not only that the step was green.
 
 **The environment is the image the project pins.** `supabase/postgres:15.8.1.085` —
 the database of the local stack (`infra/supabase/local-stack`) — started by

@@ -933,6 +933,10 @@ jobs:
           ./gradlew :integration-tests:test \
             -Pcoverage.enabled=false \
             2>&1 | tee integration.log
+          # The evidence in the log: how many tests ran against the server,
+          # and how many of them failed. A green step that says nothing about
+          # what it ran is a step a reader has to take on trust.
+          python3 -c "import glob,xml.etree.ElementTree as ET;t=[ET.parse(f).getroot() for f in glob.glob('integration-tests/build/test-results/test/*.xml')];print('migration tests:',sum(int(r.get('tests')) for r in t),'failures:',sum(int(r.get('failures'))+int(r.get('errors')) for r in t))"
 
   # One Gradle invocation => one JVM start, one configuration phase, and the
   # tests run ONCE. The previous shape ran jvmTest twice (this job and
