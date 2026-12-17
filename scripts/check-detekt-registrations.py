@@ -63,6 +63,11 @@ BUILTIN_SECTIONS = frozenset({
     'config', 'processors', 'console-reports', 'comments', 'complexity',
     'coroutines', 'empty-blocks', 'exceptions', 'naming', 'performance',
     'potential-bugs', 'style',
+    # detekt 2.0.0-alpha.8 moved the "the standard library already has this"
+    # rules into a ruleset of their own. It is detekt's own ruleset — the
+    # block configures detekt's rules, not a custom provider's — so it belongs
+    # here and not to the provider registry.
+    'standard-library',
 })
 
 #: The provider class declaration — the provider class name is NOT the file name

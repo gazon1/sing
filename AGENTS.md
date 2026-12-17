@@ -73,8 +73,10 @@ notes, pomodoro, profile, projects, reminders, search, settings, statistics, tag
 
 ## DI: Koin 4.x (pure DSL)
 
-**DI-валидация:** `koin-compiler-plugin 1.2.1` (build-logic/Plugins.kt) даёт
-compile-time проверку графа; аннотации (`@Single`, `@Factory`) не используются.
+**DI-валидация:** плагин `io.insert-koin.compiler.plugin` (версия —
+`gradle.properties: koinCompilerPluginVersion`; подключается как `id(...)` без
+версии) даёт compile-time проверку графа; аннотации (`@Single`, `@Factory`)
+не используются.
 **Никогда** не используй `*domainModule().toTypedArray()` в `modules()` — это даёт
 KOIN-W003 (graph unverifiable). Используй list composition:
 `modules(listOf(...) + domainModule() + listOf(...))`.
