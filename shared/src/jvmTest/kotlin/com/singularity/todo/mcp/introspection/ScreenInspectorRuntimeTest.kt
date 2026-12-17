@@ -637,7 +637,7 @@ class ScreenInspectorRuntimeTest {
             koinApplication {
                 modules(
                     listOf(jvmPlatformModule(File(tempHome, "app")), coreLoggingModule()) +
-                        domainModule(ProfileId.fromString("ai-agent")),
+                        domainModule(ProfileId.fromString(AGENT_PROFILE_ID)),
                 )
             }
         try {
@@ -649,13 +649,14 @@ class ScreenInspectorRuntimeTest {
                 // is refused: the write would land in a namespace nobody reads any
                 // more. The row has to exist before the first write, and a host
                 // process told which profile to serve has the same precondition
-                // (it refuses to start without one).
+                // (the production host seeds the profile it works as; `BootstrapTheProfiles`
+                // seeds "AI Agent"), so the fixture seeds it too.
                 val profileCreatedAt = Clock.System.now()
                 koin
                     .get<ProfileRepository>()
                     .create(
                         Profile(
-                            id = ProfileId.fromString("ai-agent"),
+                            id = ProfileId.fromString(AGENT_PROFILE_ID),
                             name = "AI Agent",
                             emoji = "🤖",
                             colorIdx = 1,
@@ -676,6 +677,11 @@ class ScreenInspectorRuntimeTest {
             if (prevHome != null) System.setProperty("user.home", prevHome) else System.clearProperty("user.home")
             if (prevName != null) System.setProperty("user.name", prevName)
         }
+    }
+
+    /** The profile this process works as. Its row is seeded in [withRuntime]. */
+    private companion object {
+        const val AGENT_PROFILE_ID = "ai-agent"
     }
 
     private fun awaitLoaded(

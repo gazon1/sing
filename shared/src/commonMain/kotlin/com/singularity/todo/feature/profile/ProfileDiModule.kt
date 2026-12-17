@@ -64,6 +64,13 @@ fun profileModule(fixedProfileId: ProfileId? = null): Module =
                             currentUserProvider = { get<ProfileAwareCurrentUser>() },
                             syncOutboxDaoProvider = { get<com.singularity.todo.core.sync.SyncOutboxDao>() },
                             unitOfWorkProvider = { getOrNull<UnitOfWork>() },
+                            // The queue the profile's own document is written to. A
+                            // provider and not the repository itself: the profile
+                            // repository and the sync engine reach each other (the
+                            // engine writes the documents the profile repository
+                            // stores), and a direct dependency would close the loop
+                            // at construction time.
+                            syncRepositoryProvider = { getOrNull<com.singularity.todo.core.sync.SyncRepository>() },
                         ),
                 )
             } else {
@@ -82,6 +89,7 @@ fun profileModule(fixedProfileId: ProfileId? = null): Module =
                             currentUserProvider = { get<ProfileAwareCurrentUser>() },
                             syncOutboxDaoProvider = { get<com.singularity.todo.core.sync.SyncOutboxDao>() },
                             unitOfWorkProvider = { getOrNull<UnitOfWork>() },
+                            syncRepositoryProvider = { getOrNull<com.singularity.todo.core.sync.SyncRepository>() },
                         ),
                 )
             }

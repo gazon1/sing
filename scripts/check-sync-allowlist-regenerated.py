@@ -244,10 +244,16 @@ _SCHEMA = "public"
 _COLUMNS = ("entity_type", "field", "writable")
 
 #: The types the server has of its own. A row of one of them is the server's
-#: business — its profile table is one — and the gate says nothing about its
-#: fields. A type that is neither the client's nor the server's is a row the
-#: server never reads, and the gate names it.
-_SERVER_TYPES = frozenset({"profile"})
+#: business and the gate says nothing about its fields. A type that is neither
+#: the client's nor the server's is a row the server never reads, and the gate
+#: names it.
+#:
+#: It is empty: the profile table used to be the server's own — the profile record
+#: did not travel, so the server held it beside the document tables and the client
+#: had no type to send it under. The profile is a document now (ADR
+#: `2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope`), so
+#: its fields are the client's fields and the gate checks them like any other.
+_SERVER_TYPES = frozenset()
 
 #: The words PostgreSQL accepts for a boolean, unquoted and quoted.
 _TRUE_WORDS = frozenset({"true", "t", "yes", "y", "on", "1"})

@@ -359,6 +359,12 @@ non-alphanumeric characters with `_`.
 |---|---|---|
 | `Sync.ATTACHMENTS_SWITCH` | `sync_attachments_switch` | |
 | `Sync.AUTO_SYNC_SWITCH` | `sync_auto_sync_switch` | |
+| `Sync.DEVICES_ERROR` | `sync_devices_error` | |
+| `Sync.DEVICES_LEGACY_NOTICE` | `sync_devices_legacy_notice` | |
+| `Sync.DEVICES_RETRY` | `sync_devices_retry` | |
+| `Sync.DEVICES_SECTION` | `sync_devices_section` | |
+| `Sync.DEVICES_STALE_NOTICE` | `sync_devices_stale_notice` | |
+| `Sync.DEVICES_UPDATE_WARNING` | `sync_devices_update_warning` | |
 | `Sync.INTERVAL_ROW` | `sync_interval_row` | |
 | `Sync.SYNC_NOW_ROW` | `sync_now_row` | |
 | `Sync.TAB_SLUG` | `sync` | |
@@ -628,6 +634,9 @@ use the expanded string directly).
 | `projectChildRow("p-1")` | `"p-1"` | `project_child_row_p_1` | Sub-project rows in the sheet a project's screen opens |
 | `projectPickerRow("p-1")` | `"p-1"` | `project_picker_row_p_1` | Project rows in the task editor's picker |
 | `pomodoroTaskChip("Buy milk")` | `"Buy milk"` | `pomodoro_task_chip_buy_milk` | Pomodoro focus-task chips |
+| `Sync.deviceDelete("device-1")` | `"device-1"` | `sync_device_delete_device_1` | Remove button on one registered device |
+| `Sync.deviceRow("device-1")` | `"device-1"` | `sync_device_row_device_1` | Device rows in the Sync settings Devices section |
+| `Sync.deviceStatus("device-1")` | `"device-1"` | `sync_device_status_device_1` | Compatibility/activity status of one registered device |
 | `Dialog.title("discard")` | `"discard"` | `dialog_title_discard` | Dialog title |
 | `taskAction("Archive")` | `"Archive"` | `task_action_archive` | Long-press action rows |
 | `backupRestoreFromCloud("singularity_backup_1.zip")` | `"singularity_backup_1.zip"` | `backup_restore_from_cloud_singularity_backup_1_zip` | The Restore button of one archive in the cloud |
