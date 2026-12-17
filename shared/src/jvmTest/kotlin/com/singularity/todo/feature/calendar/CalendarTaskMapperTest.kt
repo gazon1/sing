@@ -53,6 +53,7 @@ class CalendarTaskMapperTest {
             startTime = null,
             endDate = null,
             endTime = null,
+            estimateMinutes = null,
             accentColor = accentColor,
             emoji = emoji,
             completedAt = completedAt,
@@ -141,10 +142,34 @@ class CalendarTaskMapperTest {
         assertEquals(LocalTime(10, 30), CalendarTaskMapper.toCalendarTaskUi(task, today).startTime)
     }
 
+    // ─── placement ──────────────────────────────────────────────────────────
+
     @Test
-    fun `endTime is always null in current mapping`() {
-        val task = makeTask(dueTime = LocalTime(10, 30))
-        assertNull(CalendarTaskMapper.toCalendarTaskUi(task, today).endTime)
+    fun `the deadline does not move the task in the calendar`() {
+        val plain = makeTask(dueDate = LocalDate(2026, Month.OCTOBER, 5), dueTime = LocalTime(9, 0))
+        val withDeadline =
+            plain.copy(
+                endDate = LocalDate(2026, Month.DECEMBER, 31),
+                endTime = LocalTime(23, 59),
+            )
+
+        assertEquals(
+            CalendarTaskMapper.toCalendarTaskUi(plain, today),
+            CalendarTaskMapper.toCalendarTaskUi(withDeadline, today),
+            "the deadline is a deadline, not the end of a calendar event",
+        )
+    }
+
+    @Test
+    fun `the estimate does not move the task in the calendar`() {
+        val plain = makeTask(dueDate = LocalDate(2026, Month.OCTOBER, 5))
+        val estimated = plain.copy(estimateMinutes = 90)
+
+        assertEquals(
+            CalendarTaskMapper.toCalendarTaskUi(plain, today),
+            CalendarTaskMapper.toCalendarTaskUi(estimated, today),
+            "an estimate is an effort, not a duration of a calendar item",
+        )
     }
 
     // ─── isRecurring ───────────────────────────────────────────────────────

@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -474,7 +475,10 @@ private fun BacklinksSheet(
                                         tint = MaterialTheme.colorScheme.primary,
                                     )
                                 },
-                                modifier = Modifier.fillMaxWidth().clickable { onNoteSelected(note.id) },
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable(role = Role.Button) { onNoteSelected(note.id) },
                             )
                             HorizontalDivider()
                         }

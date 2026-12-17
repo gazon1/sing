@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -717,7 +718,7 @@ private fun SimpleResultCard(
                     width = if (focused) 2.dp else 0.dp,
                     color = MaterialTheme.colorScheme.primary,
                     shape = MaterialTheme.shapes.medium,
-                ).clickable(interactionSource = interactionSource, onClick = onClick)
+                ).clickable(interactionSource = interactionSource, onClick = onClick, role = Role.Button)
                 .focusable(interactionSource = interactionSource),
     ) {
         SelectableText(

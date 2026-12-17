@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
@@ -45,9 +46,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -190,17 +188,25 @@ private fun ProjectTasksHeader(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // Same text-link idiom as the completed toggle, so the two
                 // read as one control rather than two competing styles.
+                //
+                // `toggleable`, not `clickable`: the link is a switch — it
+                // says whether the completed tasks are hidden — and a
+                // `clickable` with a checkbox role carries no state, so a
+                // screen reader could not tell a set switch from an unset
+                // one (ADR 2026-12-16-a-tag-row-is-the-switch-it-draws).
+                // The label already says what the switch does, so the state
+                // is carried by the standard `ToggleableState` alone.
                 Text(
                     if (hideCompleted) "Show completed" else "Hide completed",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     modifier =
                         Modifier
-                            .clickable(onClick = actions::onToggleHideCompleted)
-                            .semantics {
-                                role = Role.Button
-                                stateDescription = if (hideCompleted) "Completed hidden" else "Completed shown"
-                            },
+                            .toggleable(
+                                value = hideCompleted,
+                                role = Role.Checkbox,
+                                onValueChange = { actions.onToggleHideCompleted() },
+                            ),
                 )
                 Text(
                     "  ·  ",
@@ -213,11 +219,11 @@ private fun ProjectTasksHeader(
                     color = MaterialTheme.colorScheme.primary,
                     modifier =
                         Modifier
-                            .clickable(onClick = actions::onToggleHideBlocked)
-                            .semantics {
-                                role = Role.Button
-                                stateDescription = if (hideBlocked) "Blocked hidden" else "Blocked shown"
-                            },
+                            .toggleable(
+                                value = hideBlocked,
+                                role = Role.Checkbox,
+                                onValueChange = { actions.onToggleHideBlocked() },
+                            ),
                 )
             }
         }
@@ -448,7 +454,7 @@ private fun AddExistingTaskPopup(
                     items(filtered, key = { it.id.value }) { task ->
                         ListItem(
                             headlineContent = { Text(task.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            modifier = Modifier.clickable { onPick(task.id) },
+                            modifier = Modifier.clickable(role = Role.Button) { onPick(task.id) },
                         )
                     }
                 }

@@ -140,7 +140,7 @@ fun ChecklistItemRow(
     // no `onOpen` the label is inert. It used to fall back to `onToggle`, so a
     // tap on the text completed the item — a destructive write behind the one
     // gesture that reads as "let me read this line".
-    val titleClick: Modifier = if (onOpen != null) Modifier.clickable { onOpen() } else Modifier
+    val titleClick: Modifier = if (onOpen != null) Modifier.clickable(role = Role.Button) { onOpen() } else Modifier
 
     Row(
         modifier =

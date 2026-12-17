@@ -1,6 +1,6 @@
 [versions]
 # Kotlin / Build
-agp = "9.5.1"
+agp = "9.5.3"
 kotlin = "2.4.10"
 ksp = "2.3.14"
 kotlin-serialization = "1.13.0"
@@ -24,7 +24,7 @@ composeMultiplatform = "1.12.2"
 # Material3 — alpha; stable channel should be used when available
 # 1.12.0-alpha03 is the release that pairs with composeMultiplatform 1.12.2.
 # 1.13.0-beta01 dropped ExposedDropdownMenu; requires compileSdk 37.1.
-material3 = "1.13.0-beta02"
+material3 = "1.13.0"
 
 # Coroutines / DateTime
 coroutines = "1.11.0"
@@ -37,12 +37,12 @@ sqlite = "2.7.0"
 sqliteJdbc = "3.47.0.0"
 
 # Networking / Ktor
-ktor = "3.6.1"
+ktor = "3.6.2"
 
 # DI / Koin
 koin = "4.2.2"
 koin-annotations = "4.2.2"
-koin-compiler-plugin = "1.2.3"
+koin-compiler-plugin = "1.2.4"
 
 # Persistence / DataStore
 datastore = "1.3.0"
@@ -99,7 +99,7 @@ turbine = "1.2.1"
 kotlinxCollectionsImmutable = "0.5.2"
 
 # FileKit
-filekit = "0.17.0"
+filekit = "0.17.1"
 
 # Rich Text Editor
 rich-editor = "1.2.1"
@@ -156,7 +156,7 @@ junit-jupiter-params = "5.12.2"
 # platform 1.12.2, and the launcher must match the engine it drives.
 junit-platform = "1.12.2"
 junit-vintage-engine = "5.12.2"
-robolectric = "4.18"
+robolectric = "4.18.1"
 kotest-assertions = "5.9.1"
 konsist = "0.18.1"
 
@@ -175,6 +175,16 @@ kover = "0.9.11"
 # MCP server
 kotlinSdk = "0.16.0"
 kotlinxIo = "0.9.3"
+
+# Pkl — the configuration language.
+#
+# `pkl-tools` is the fat jar that carries the evaluator AND the official
+# Kotlin code generator (`org.pkl.codegen.kotlin.Main`). One version pins both,
+# so the generator and the language that describes the modules can never drift
+# apart. The proof that the generated Kotlin is usable from `commonMain` lives
+# in `shared/build.gradle.kts`; the boundary ADR is
+# `docs/decisions/2026-12-16-the-pkl-app-config-boundary.md`.
+pkl = "0.33.1"
 
 # The importer CLI's argument parser. A JVM library, used only by :import-cli.
 clikt = "5.2.1"
@@ -411,6 +421,11 @@ datafaker = { module = "net.datafaker:datafaker", version.ref = "datafaker" }
 detekt-api = { module = "dev.detekt:detekt-api", version.ref = "detekt" }
 detekt-test = { module = "dev.detekt:detekt-test", version.ref = "detekt" }
 detekt-test-utils = { module = "dev.detekt:detekt-test-utils", version.ref = "detekt" }
+
+# The Pkl tools — the fat jar that carries the Pkl evaluator AND the official
+# Kotlin code generator (`org.pkl.codegen.kotlin.Main`). It is a BUILD-TIME
+# dependency of `:shared` only: it never reaches an application artifact.
+pkl-tools = { module = "org.pkl-lang:pkl-tools", version.ref = "pkl" }
 
 [bundles]
 # Koin — core DI + Compose integration + annotations, always together
