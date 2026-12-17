@@ -508,4 +508,68 @@ class ToolCallLoopTest {
                 "the turn was called off: the model was never asked another round",
             )
         }
+
+    @Test
+    fun `a failure of the tool is the tool's own`() =
+        runTest {
+            val failing =
+                object : JsonTool<EchoInput>(EchoInput.serializer(), "boom", "Always fails.") {
+                    override suspend fun execute(args: EchoInput): String = throw RuntimeException("the disk is full")
+                }
+            val model =
+                ScriptedModel(
+                    listOf(
+                        listOf(
+                            ModelStreamFrame.ToolCallComplete(id = "call-1", name = "boom", arguments = "{}"),
+                        ),
+                        listOf(ModelStreamFrame.TextDelta("That did not work.")),
+                    ),
+                )
+
+            val text =
+                textOf(
+                    ToolCallLoop(tools = listOf(failing))
+                        .run(initialMessages(), model::stream)
+                        .toList(),
+                )
+
+            assertEquals(listOf("That did not work."), text)
+            val result = model.conversations[1].filterIsInstance<ChatMessage.ToolResult>().single()
+            assertTrue(result.isError, "a failed tool is an error the model can read")
+        }
+
+    @Test
+    fun `a fatal error is not turned into a tool failure`() =
+        runTest {
+            // A fatal error is the JVM saying that the process is in trouble. It is not
+            // the tool's own failure: the round must not go on calling tools as if
+            // nothing had happened, and the model must not be told that the tool merely
+            // failed.
+            val fatal =
+                object : JsonTool<EchoInput>(EchoInput.serializer(), "fatal", "Fails fatally.") {
+                    override suspend fun execute(args: EchoInput): String =
+                        throw LinkageError("the tool's class went missing")
+                }
+            val model =
+                ScriptedModel(
+                    listOf(
+                        listOf(
+                            ModelStreamFrame.ToolCallComplete(id = "call-1", name = "fatal", arguments = "{}"),
+                        ),
+                        listOf(ModelStreamFrame.TextDelta("That did not work.")),
+                    ),
+                )
+
+            assertFailsWith<LinkageError> {
+                ToolCallLoop(tools = listOf(fatal))
+                    .run(initialMessages(), model::stream)
+                    .toList()
+            }
+
+            assertEquals(
+                1,
+                model.conversations.size,
+                "the round went on after a fatal error: the model was asked another round",
+            )
+        }
 }

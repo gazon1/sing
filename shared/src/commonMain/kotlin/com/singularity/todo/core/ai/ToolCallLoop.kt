@@ -149,7 +149,12 @@ internal class ToolCallLoop(
             ToolExecutionResult(call.id, call.name, malformedArguments(call, malformed), true)
         } catch (malformed: IllegalArgumentException) {
             ToolExecutionResult(call.id, call.name, malformedArguments(call, malformed), true)
-        } catch (failure: Throwable) {
+        } catch (failure: Exception) {
+            // Only the failures of the tool are the tool's own. A fatal error — a
+            // VirtualMachineError, a ThreadDeath, a LinkageError — is the JVM saying
+            // that the process is in trouble, and turning it into an ordinary tool
+            // failure would hide it from the code that has to deal with it: the round
+            // would go on calling tools as if nothing had happened.
             ToolExecutionResult(
                 call.id,
                 call.name,
