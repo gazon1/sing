@@ -56,8 +56,8 @@ from __future__ import annotations
 
 import argparse
 import collections
-import json
 import dataclasses
+import json
 import os
 import pathlib
 import re
