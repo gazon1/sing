@@ -165,9 +165,15 @@ the same file, so the order inside the file has to be part of the model too.
   the repaired file lands them; a project whose migrations are applied once has to apply
   them again. That is the state the repair leaves behind, and it is stated here rather
   than assumed away.
-- `2026-10-24-backup_storage_bucket.sql` still fails on the `supabase/postgres:15.8.1`
-  image, which has no `public` column on `storage.buckets`. That is a version
-  difference in the image rather than a defect in the file, and it is left alone.
+- `2026-10-24-backup_storage_bucket.sql` named a `storage.buckets.public` column the
+  `supabase/postgres:15.8.1` image does not have, so the file failed on the image this
+  repository runs against and the policies below the insert never landed. The file is
+  repaired where it lies: the bucket row is created through a block that names the
+  column only where the column exists, so the same file works on an image with the
+  column and on one without it. The bucket stays private either way. Measured on the
+  same image: the whole chain applies under `ON_ERROR_STOP`, the bucket row and the
+  four policies land, a second application changes nothing, and an image that does have
+  the column gets the bucket with `public = false`.
 - The table, policy and index rules still read the text. A migration may create a table
   inside a PL/pgSQL block — `2026-12-14-profile_lifecycle_sync.sql` does — and the
   grammar does not expose what such a block creates at run time.

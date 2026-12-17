@@ -13,9 +13,34 @@
 -- created "if not exists": a policy that exists with the wrong body is the failure
 -- this migration exists to prevent, and "if not exists" would leave it in place.
 
-insert into storage.buckets (id, name, public)
-values ('backups', 'backups', false)
-on conflict (id) do nothing;
+-- The bucket row is created without naming the `public` column, because the
+-- column is not on every image this migration runs against: `storage.buckets`
+-- on `supabase/postgres:15.8.1` has no `public` column, and a statement that
+-- names a column the server does not have fails — and under ON_ERROR_STOP it
+-- takes the policies below with it.
+--
+-- The bucket is private either way. On an image without the column every
+-- bucket is private. On an image with it, the column is set to false here,
+-- so the bucket does not become public by accident.
+do $$
+begin
+    if exists (
+        select 1
+        from information_schema.columns
+        where table_schema = 'storage'
+          and table_name = 'buckets'
+          and column_name = 'public'
+    ) then
+        insert into storage.buckets (id, name, public)
+        values ('backups', 'backups', false)
+        on conflict (id) do nothing;
+    else
+        insert into storage.buckets (id, name)
+        values ('backups', 'backups')
+        on conflict (id) do nothing;
+    end if;
+end
+$$;
 
 -- Whose archive is this?
 --
