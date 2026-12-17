@@ -1,488 +1,677 @@
-"""Tests for the workflow that decides what a release is.
+"""Tests for the workflows of the release pipeline.
 
-`.github/workflows/semantic-release.yml` is the only thing in this repository
-that turns a commit history into a version, a tag and a draft release. The
-file IS the program: nothing else calls it, GitHub Actions runs it. A unit
-test of a helper cannot say whether the workflow releases the commit CI
-passed, or a commit CI never saw — so this module reads the workflow and pins
-the properties that make it safe to run unattended.
+The release pipeline is three files, and each of them IS the program: nothing
+calls them, GitHub Actions runs them.
+
+* `.github/workflows/semantic-release.yml` decides what a release is called.
+  It is a REUSABLE workflow: production runs of it are started by the CI
+  workflow, in a job that runs only after the CI gate has succeeded. The
+  release workflow therefore never asks GitHub whether CI passed — it does
+  not poll, it does not sort workflow runs by id, and it does not keep a
+  second opinion that could disagree with the CI gate.
+* `.github/workflows/ci.yml` owns the verdict. Its aggregate job is the
+  `CI gate` check, and the production release job waits for it.
+* `.github/workflows/release.yml` publishes what was built. Before it
+  publishes anything it proves, itself, that the CI gate of the tagged
+  commit was green — through the Checks API, for that exact commit.
 
 What is pinned, and why each of them matters:
 
-* **only `main` starts a release** — a release from a feature branch, a pull
-  request or a manual run would publish a version nobody released;
-* **the commit is contained in `main` AND is `main`'s tip** — `main` may have
-  advanced since the commit was pushed, and a commit that `main` has not
-  reached, or that `main` has already moved past, is not a release;
-* **CI has spoken about THIS commit** — the run is looked up by `head_sha`,
-  on the `main` branch, with the `CI` workflow's name. A green run of the
-  branch tip is not a green run of this commit;
-* **the CURRENT CI run decides** — among the runs of that commit, the one
-  with the greatest id is the current one. A failing current run fails the
-  release, an old failure does not end the wait while the current run is
-  still going, and an old success is not the outcome of a current failure;
-* **a failing CI fails the release** — the wait is bounded, and a failed,
-  cancelled or timed-out run stops the job instead of waiting for a green
-  one to arrive;
-* **an API that cannot answer is not a green run** — the proof has to be read,
-  and a failed read ends the release;
-* **the tag is pushed with the App token** — a tag pushed with `GITHUB_TOKEN`
-  does not trigger a workflow, so the release would never build itself;
-* **a retry does not release twice** — the concurrency group serialises the
-  runs on the branch, and a retry of the same commit finds the tag the first
-  run pushed;
-* **the dry run writes nothing** — it analyses the same commits and prints
-  the same version, and it asks for no token that could write.
+* **CI is the only verdict** — the release workflow contains no polling of
+  its own, and the only production path into it is a job that needs the
+  CI gate;
+* **the released SHA is the verified SHA** — the release workflow is called
+  for the SHA of the calling run and checks out that commit, not the branch
+  tip;
+* **main's tip is checked, and checked again** — a commit main has
+  moved past is not released, and the check is repeated right before the tag
+  is pushed;
+* **the manual path publishes nothing** — a manual run analyses the commits
+  and writes nothing: no tag, no release, no App token;
+* **the publisher proves the verdict** — an old success next to a newer
+  failure, a missing check, an unfinished check and an API that cannot
+  answer all stop the publication;
+* **the gate allows only the skips the event allows** — `changes` is never
+  allowed to be skipped, and the post-merge gate on `main` requires the
+  four release-critical lanes.
 
-Every assertion is about the file as it is, in this repository. A test that
-asserts a synthetic workflow proves that the parser reads what it claims to
-read, and nothing about the workflow this repository runs.
+Every assertion is about the files as they are, in this repository. A test
+that asserts a synthetic workflow proves that the parser reads what it
+claims to read, and nothing about the workflow this repository runs.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import pathlib
-import shutil
+import re
 import subprocess
-import sys
 import tempfile
 import unittest
 
 import yaml
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-
-from git_sandbox import assert_own_repository, git, git_output, sandbox_env  # noqa: E402
-
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
-WORKFLOW = ROOT / ".github/workflows/semantic-release.yml"
+SEMANTIC_WORKFLOW = ROOT / ".github" / "workflows" / "semantic-release.yml"
+CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 
-#: The one job of the workflow.
+#: The one job of the reusable release workflow.
 JOB = "release"
 
-#: The gate that decides whether a release may happen at all.
-GATE_STEP = "The commit must be the tip of main and have a green CI run"
+#: The aggregate job of the CI workflow, and the check it publishes.
+GATE_JOB = "ci-gate"
+GATE_CHECK = "CI gate"
 
-#: The gate that is repeated right before the tag is pushed.
+#: The job of the CI workflow that starts the production release.
+RELEASE_JOB = "release"
+
+#: The step that decides which jobs the event may leave out.
+POLICY_STEP = "The jobs this event may leave out"
+
+#: The step of the publisher that proves the CI verdict.
+VERDICT_STEP = "The CI gate of this exact commit must be green"
+
+#: The step of the release workflow that re-checks the freshness of main.
 FRESHNESS_STEP = "main must still be at this commit"
 
 
-def _workflow() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8")) or {}
+def _load(path: pathlib.Path) -> dict:
+    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 
-def _job() -> dict:
-    jobs = _workflow().get("jobs") or {}
-    return jobs.get(JOB) or {}
+def _triggers(workflow: dict) -> dict:
+    # YAML 1.1 reads the key `on` as the boolean True; both spellings are
+    # accepted here so the test does not depend on the parser's taste.
+    return workflow.get("on", workflow.get(True)) or {}
 
 
-def _steps() -> list[dict]:
-    return _job().get("steps") or []
+def _steps(job: dict) -> list[dict]:
+    return job.get("steps") or []
 
 
-def _step_named(name: str) -> dict:
-    for step in _steps():
+def _step_named(job: dict, name: str) -> dict:
+    for step in _steps(job):
         if step.get("name") == name:
             return step
     raise AssertionError(f"no step named {name!r}")
 
 
-def _run() -> str:
-    """Every shell line of the job, joined — the text the steps execute."""
-    return "\n".join(str(step.get("run", "")) for step in _steps())
-
-
 class SemanticReleaseWorkflowTest(unittest.TestCase):
-    """The properties that make an unattended release safe."""
+    """The reusable workflow that decides what a release is."""
 
     maxDiff = None
 
-    def _triggers(self) -> dict:
-        # YAML 1.1 reads the key `on` as the boolean True; both spellings are
-        # accepted here so the test does not depend on the parser's taste.
-        workflow = _workflow()
-        return workflow.get("on", workflow.get(True)) or {}
+    def setUp(self) -> None:
+        self.workflow = _load(SEMANTIC_WORKFLOW)
+        self.job = (self.workflow.get("jobs") or {}).get(JOB) or {}
 
-    def test_only_main_starts_a_release(self) -> None:
+    def _triggers(self) -> dict:
+        return _triggers(self.workflow)
+
+    def _run(self) -> str:
+        return os.linesep.join(str(step.get("run", "")) for step in _steps(self.job))
+
+    def test_it_is_reusable_and_it_can_be_dispatched_by_hand(self) -> None:
         triggers = self._triggers()
-        self.assertEqual(triggers["push"]["branches"], ["main"])
-        # The manual path exists, and it is the dry run: it must not be able
-        # to publish a version from a branch that `main` never saw.
+        self.assertIn("workflow_call", triggers)
         self.assertIn("workflow_dispatch", triggers)
 
+    def test_it_has_no_push_trigger_of_its_own(self) -> None:
+        # The production trigger used to be a push to main in this file.
+        # It is not here any more: the CI workflow starts the release, after
+        # its own gate has passed, and a release that decides for itself
+        # whether CI passed is a release with two opinions about CI.
+        self.assertNotIn("push", self._triggers())
+
+    def test_the_caller_decides_whether_the_release_is_published(self) -> None:
+        call = self._triggers()["workflow_call"]
+        self.assertIn("publish", call["inputs"])
+        self.assertEqual(call["inputs"]["publish"]["type"], "boolean")
+        # The default is the safe one: a caller that says nothing publishes
+        # nothing.
+        self.assertIs(call["inputs"]["publish"]["default"], False)
+        # The App key is the one credential the workflow needs, and it is
+        # declared, so that a caller cannot hand over the whole repository.
+        self.assertIn("RELEASE_APP_PRIVATE_KEY", call["secrets"])
+
+    def test_there_is_no_custom_ci_polling_in_the_release_workflow(self) -> None:
+        run = self._run()
+        # No query for workflow runs, no sorting of runs by id, no waiting for
+        # a run to conclude: the CI gate of the calling workflow is the
+        # verdict, and this workflow does not look for another one.
+        self.assertNotIn("gh api", run)
+        self.assertNotIn("actions/runs", run)
+        self.assertNotIn("sort_by(.id)", run)
+        self.assertNotIn("run_id", run)
+        self.assertNotIn("databaseId", run)
+        self.assertNotIn("CI_WAIT_SECONDS", run)
+        self.assertNotIn("sleep ", run)
+
+    def test_the_workflow_asks_for_no_permission_to_read_workflow_runs(self) -> None:
+        self.assertEqual(self.workflow.get("permissions"), {"contents": "read"})
+        self.assertEqual(self.job.get("permissions"), {"contents": "read"})
+        self.assertNotIn("actions", str(self.job.get("permissions")))
+
+    def test_the_released_commit_is_the_commit_that_was_verified(self) -> None:
+        # github.sha of a called workflow is the SHA of the CALLING run, so
+        # the release is computed from the commit the CI gate verified.
+        # The SHA is taken from the context of the calling run: it is the
+        # commit the CI gate verified, and it is what the steps below read.
+        sha = [str(step.get("env", {})) for step in _steps(self.job)]
+        self.assertTrue(any("github.sha" in item for item in sha))
+        checkout = next(
+            step for step in _steps(self.job)
+            if str(step.get("uses", "")).startswith("actions/checkout")
+        )
+        # The whole history: the version is calculated from the commits since
+        # the previous tag.
+        self.assertEqual(checkout.get("with", {}).get("fetch-depth"), 0)
+        # No ref: the checkout is the verified commit, not a branch tip that
+        # may have moved on by the time the workflow runs.
+        self.assertNotIn("ref", checkout.get("with", {}))
+
     def test_the_commit_must_be_contained_in_main(self) -> None:
-        run = _run()
+        run = self._run()
         self.assertIn('git merge-base --is-ancestor "$SHA" origin/main', run)
-        # The direction matters: `main` has to have reached the commit, not the
-        # other way round, and a commit `main` has not reached is refused.
+        # The direction matters: main has to have reached the commit, not the
+        # other way round, and a commit main has not reached is refused.
         self.assertIn("is not contained in main", run)
 
     def test_the_commit_must_also_be_the_tip_of_main(self) -> None:
-        run = _step_named(GATE_STEP)["run"]
-        # Membership is not freshness: `main` can advance while this workflow
-        # waits for CI, and a commit that is no longer `main`'s tip must not be
-        # released. The tip is read from the remote, freshly fetched.
-        self.assertIn("git fetch --prune --force origin +refs/heads/main:refs/remotes/origin/main", run)
+        run = _step_named(self.job, "The commit must be the tip of main")["run"]
+        # Membership is not freshness: main can advance while CI is running,
+        # and a commit that is no longer main's tip must not be released.
+        # The tip is read from the remote, freshly fetched.
+        self.assertIn(
+            "git fetch --prune --force origin +refs/heads/main:refs/remotes/origin/main",
+            run,
+        )
         self.assertIn('tip=$(git rev-parse origin/main)', run)
         self.assertIn('[ "$tip" = "$SHA" ]', run)
         self.assertIn("would publish a stale version", run)
 
     def test_the_freshness_is_checked_again_right_before_the_tag_is_pushed(self) -> None:
-        step = _step_named(FRESHNESS_STEP)
-        self.assertEqual(step.get("if"), "github.event_name == 'push'")
+        step = _step_named(self.job, FRESHNESS_STEP)
         self.assertIn('tip=$(git rev-parse origin/main)', step["run"])
         self.assertIn('[ "$tip" = "$SHA" ]', step["run"])
-        # The re-check has to come AFTER the CI wait and BEFORE the release is
-        # created: that is the only order in which it shortens the window.
-        names = [step.get("name") for step in _steps()]
-        self.assertLess(names.index(GATE_STEP), names.index(FRESHNESS_STEP))
+        # The re-check has to come AFTER the tip check and BEFORE the release
+        # is created: that is the only order in which it shortens the window.
+        names = [step.get("name") for step in _steps(self.job)]
+        self.assertLess(names.index("The commit must be the tip of main"), names.index(FRESHNESS_STEP))
         self.assertLess(names.index(FRESHNESS_STEP), names.index("Create the release"))
 
-    def test_the_release_waits_for_a_green_ci_run_of_that_exact_commit(self) -> None:
-        run = _step_named(GATE_STEP)["run"]
-        # The run is looked up by the SHA, not by the branch: a green run of
-        # the branch tip says nothing about this commit.
-        self.assertIn("head_sha=$SHA", run)
-        self.assertIn('.name == "CI"', run)
-        self.assertIn('.head_branch == "main"', run)
-        # Only the runs the push to main started count: a nightly or a manually
-        # dispatched run of the same commit is a different check.
-        self.assertIn('.event == "push"', run)
-
-    def test_the_current_ci_run_decides_and_the_others_are_ignored(self) -> None:
-        run = _step_named(GATE_STEP)["run"]
-        # The current run is the one with the greatest id: the runs are sorted
-        # by id and the last one is the one the decision is made from.
-        self.assertIn("sort_by(.id)", run)
-        self.assertIn('while IFS= read -r line; do current="$line"; done <<< "$runs"', run)
-        # The decision reads the CURRENT run only — no `grep` over all of them,
-        # which is what made an old success pass for a newer failure.
-        self.assertNotIn("grep -q ' success$'", run)
-        self.assertNotIn("grep -Eq", run)
-
-    def test_an_api_that_cannot_answer_is_not_a_green_run(self) -> None:
-        run = _step_named(GATE_STEP)["run"]
-        # The failed read has to end the release, not pass it.
-        self.assertIn("if ! runs=$(gh api", run)
-        self.assertIn("the GitHub API did not answer with the CI runs of $SHA", run)
-        self.assertIn("no release is created", run)
-
-    def test_a_failing_ci_run_stops_the_release(self) -> None:
-        run = _step_named(GATE_STEP)["run"]
-        for conclusion in ("failure", "cancelled", "timed_out", "action_required"):
-            self.assertIn(conclusion, run)
-        # The wait is bounded: a release is not decided by waiting forever.
-        # The bound is 55 minutes, and it is not raised: the override exists so
-        # that the test can shorten it, not so that the wait can grow.
-        self.assertIn("deadline=$((SECONDS + ${CI_WAIT_SECONDS:-3300}))", run)
-        self.assertNotIn("CI_WAIT_SECONDS:-3301", run)
-        self.assertIn("no release is created", run)
-
-    def test_the_checked_out_commit_is_the_one_that_is_released(self) -> None:
-        checkout = next(step for step in _steps() if str(step.get("uses", "")).startswith("actions/checkout"))
-        # The whole history: the version is calculated from the commits since
-        # the previous tag.
-        self.assertEqual(checkout.get("with", {}).get("fetch-depth"), 0)
-        # No `ref:` — the checkout is the triggering commit, not a branch tip
-        # that may have moved on by the time the workflow runs.
-        self.assertNotIn("ref", checkout.get("with", {}))
+    def test_a_publication_may_only_come_from_a_push_to_main(self) -> None:
+        step = _step_named(self.job, "Only a push to main may publish")
+        # The step fails the run rather than quietly doing nothing: a release
+        # that was asked for and did not happen is a failure.
+        self.assertIn('= "push"', step["run"])
+        self.assertIn("refs/heads/main", step["run"])
+        self.assertIn("exit 1", step["run"])
+        # And it runs whenever a publication was asked for.
+        self.assertEqual(step.get("if"), "inputs.publish == true")
 
     def test_the_tag_is_pushed_with_the_app_token(self) -> None:
         app_step = next(
-            (step for step in _steps() if str(step.get("uses", "")).startswith("actions/create-github-app-token")),
+            (step for step in _steps(self.job)
+             if str(step.get("uses", "")).startswith("actions/create-github-app-token")),
             None,
         )
         self.assertIsNotNone(app_step, "the tag is pushed with no App token")
         self.assertEqual(app_step.get("id"), "app-token")
         self.assertIn("vars.RELEASE_APP_ID", str(app_step.get("with")))
         self.assertIn("secrets.RELEASE_APP_PRIVATE_KEY", str(app_step.get("with")))
+        # The App token exists only for a publication.
+        self.assertEqual(app_step.get("if"), "inputs.publish == true")
 
-        release = _step_named("Create the release")
-        # The App token, not `github.token`: a tag pushed with `GITHUB_TOKEN`
+        release = _step_named(self.job, "Create the release")
+        # The App token, not github.token: a tag pushed with GITHUB_TOKEN
         # does not trigger the workflow that builds the release.
         self.assertIn("steps.app-token.outputs.token", str(release.get("env")))
         self.assertNotIn("github.token", str(release.get("env")))
+        self.assertEqual(release.get("if"), "inputs.publish == true")
 
-    def test_the_app_token_exists_only_for_a_push(self) -> None:
+    def test_there_is_no_fallback_to_the_github_token(self) -> None:
+        # A missing App credential fails the release. It never falls back to
+        # GITHUB_TOKEN: a tag pushed with it does not trigger the release
+        # workflow, so the fallback would publish a version whose artifacts
+        # nobody ever builds.
         app_step = next(
-            step for step in _steps()
+            step for step in _steps(self.job)
             if str(step.get("uses", "")).startswith("actions/create-github-app-token")
         )
-        self.assertEqual(app_step.get("if"), "github.event_name == 'push'")
+        self.assertNotIn("github.token", str(app_step.get("with")))
+        self.assertNotIn("secrets.GITHUB_TOKEN", str(app_step.get("with")))
+        self.assertNotIn("secrets.GITHUB_TOKEN", self._run())
 
     def test_a_retry_of_the_same_commit_does_not_release_twice(self) -> None:
-        concurrency = _workflow().get("concurrency") or {}
+        concurrency = self.workflow.get("concurrency") or {}
         # Serialised on the branch: two runs must not calculate a version for
         # the same commits at the same time.
-        self.assertEqual(concurrency.get("group"), "semantic-release-${{ github.ref }}")
+        self.assertEqual(concurrency.get("group"), "semantic-release-" + "$" + "{{ github.ref }}")
         # A run in flight is not cancelled: it is the run that owns the tag.
         self.assertFalse(concurrency.get("cancel-in-progress"))
 
     def test_the_dry_run_publishes_nothing(self) -> None:
-        dry = _step_named("Validate the release without publishing it")
-        self.assertEqual(dry.get("if"), "github.event_name != 'push'")
+        dry = _step_named(self.job, "Validate the release without publishing it")
+        self.assertEqual(dry.get("if"), "inputs.publish != true")
         self.assertIn("--dry-run", dry["run"])
         self.assertIn("--no-ci", dry["run"])
         # The read-only token: a dry run has nothing to publish with.
         self.assertIn("github.token", str(dry.get("env")))
 
-    def test_the_workflow_asks_for_no_write_permission(self) -> None:
-        self.assertEqual(_workflow().get("permissions"), {"contents": "read"})
-        self.assertEqual(_job().get("permissions"), {"actions": "read", "contents": "read"})
-        # The only write in the file is the token of the App, which is not a
-        # permission of the workflow.
-        self.assertNotIn("write", str(_workflow().get("permissions")))
+    def test_the_manual_path_cannot_ask_for_a_publication(self) -> None:
+        dispatch = self._triggers()["workflow_dispatch"] or {}
+        # A manual run has no input that turns it into a release.
+        self.assertNotIn("inputs", dispatch)
+        self.assertEqual(dispatch, {})
 
     def test_the_release_step_is_the_only_thing_that_publishes(self) -> None:
         publishing = [
-            step for step in _steps()
+            step for step in _steps(self.job)
             if "semantic-release" in str(step.get("run", ""))
             and "--dry-run" not in str(step.get("run", ""))
         ]
         self.assertEqual(len(publishing), 1, "more than one step publishes a release")
-        self.assertEqual(publishing[0].get("if"), "github.event_name == 'push'")
+        self.assertEqual(publishing[0].get("if"), "inputs.publish == true")
 
 
-def _gate_script() -> str:
-    """The shell of the gate step, read from the workflow that runs it."""
-    return _step_named(GATE_STEP)["run"]
+class CiWorkflowTest(unittest.TestCase):
+    """The CI workflow: the verdict, and the one caller of the release."""
+
+    maxDiff = None
+
+    def setUp(self) -> None:
+        self.workflow = _load(CI_WORKFLOW)
+        self.jobs = self.workflow.get("jobs") or {}
+
+    def test_the_aggregate_job_is_the_ci_gate_check(self) -> None:
+        gate = self.jobs.get(GATE_JOB) or {}
+        # The identifier and the name of the check are both part of the
+        # contract: the branch protection of dev and main requires them.
+        self.assertEqual(gate.get("name"), GATE_CHECK)
+        # The gate runs even when a job it needs failed — otherwise it would
+        # be skipped and would say nothing.
+        self.assertEqual(gate.get("if"), "$" + "{{ always() }}")
+
+    def test_the_gate_aggregates_with_the_maintained_action(self) -> None:
+        gate = self.jobs.get(GATE_JOB) or {}
+        action = next(
+            (step for step in _steps(gate) if "alls-green" in str(step.get("uses", ""))),
+            None,
+        )
+        self.assertIsNotNone(action, "the gate aggregates the jobs on its own again")
+        # The action is pinned to a COMMIT, not to a tag: a tag is a name
+        # that can be moved, a commit cannot.
+        reference = str(action.get("uses"))
+        self.assertTrue(reference.startswith("re-actors/alls-green@"))
+        sha = reference.split("@", 1)[1]
+        self.assertRegex(sha, r"^[0-9a-f]{40}$")
+        # The jobs are handed over as the needs context, and the action
+        # judges them by the policy of the step above.
+        self.assertEqual(action.get("with", {}).get("jobs"), "$" + "{{ toJSON(needs) }}")
+        self.assertIn("allowed-skips", action.get("with", {}))
+
+    def test_the_advisory_publication_is_not_part_of_the_verdict(self) -> None:
+        gate = self.jobs.get(GATE_JOB) or {}
+        # The Allure report is published for the readers of the run, not for
+        # the gate: a report that could not be published must not fail the
+        # build, and a build must not wait for it.
+        self.assertNotIn("publish-allure", gate.get("needs") or [])
+
+    def test_the_gate_knows_every_decision_job(self) -> None:
+        gate = self.jobs.get(GATE_JOB) or {}
+        needs = gate.get("needs") or []
+        for job in ("static", "tests", "concurrency", "android", "changes", "quick", "detekt"):
+            self.assertIn(job, needs)
+
+    def test_the_release_waits_for_the_gate(self) -> None:
+        job = self.jobs.get(RELEASE_JOB) or {}
+        # The production release is a job of the CI workflow, and the CI gate
+        # is what it waits for.
+        self.assertEqual(job.get("needs"), [GATE_JOB])
+        # The gate does not wait for the release: that would be a cycle.
+        self.assertNotIn(RELEASE_JOB, (self.jobs.get(GATE_JOB) or {}).get("needs") or [])
+
+    def test_the_release_runs_only_for_a_push_to_main(self) -> None:
+        job = self.jobs.get(RELEASE_JOB) or {}
+        condition = str(job.get("if"))
+        self.assertIn("success()", condition)
+        self.assertIn("github.event_name == 'push'", condition)
+        self.assertIn("github.ref == 'refs/heads/main'", condition)
+
+    def test_the_release_calls_the_workflow_of_this_commit(self) -> None:
+        job = self.jobs.get(RELEASE_JOB) or {}
+        # The local path means the workflow of the caller's commit, never
+        # the current main: a release must be computed from the code that
+        # was verified.
+        self.assertEqual(job.get("uses"), "./.github/workflows/semantic-release.yml")
+        self.assertIs(job.get("with", {}).get("publish"), True)
+        # The App key is handed over explicitly, not with secrets: inherit.
+        self.assertIn("RELEASE_APP_PRIVATE_KEY", str(job.get("secrets")))
+        self.assertNotIn("inherit", str(job.get("secrets")))
+
+    def test_a_change_of_the_integration_runs_the_release_policy_tests(self) -> None:
+        # The filter that selects the Node-backed policy tests has to name
+        # the integration itself: a change of the CI workflow is a change of
+        # the release policy.
+        workflow = _load(CI_WORKFLOW)
+        changes = workflow["jobs"]["changes"]
+        filter_step = next(
+            step for step in _steps(changes)
+            if str(step.get("with", {}).get("filters", "")).find("release_policy") >= 0
+        )
+        filters = yaml.safe_load(filter_step["with"]["filters"])
+        self.assertIn(".github/workflows/ci.yml", filters["release_policy"])
 
 
-def _freshness_script() -> str:
-    """The shell of the freshness re-check, read from the workflow."""
-    return _step_named(FRESHNESS_STEP)["run"]
+class CiGatePolicyTest(unittest.TestCase):
+    """The rule of what the gate may accept, run for real.
 
-
-#: A fake `gh` for the gate test. It answers the runs query with the payload
-#: the test prepared and applies the jq filter the workflow asks for — the
-#: filter is part of the rule, so the fake does not reimplement it.
-FAKE_GH = '''#!/usr/bin/env python3
-import os
-import pathlib
-import subprocess
-import sys
-
-directory = pathlib.Path(os.environ["FAKE_GH_DIR"])
-counter = directory / "calls"
-number = int(counter.read_text()) if counter.exists() else 0
-counter.write_text(str(number + 1))
-if (directory / "fail").exists():
-    sys.exit(1)
-payloads = sorted(directory.glob("payload-*.json"))
-if not payloads:
-    sys.exit(1)
-payload = payloads[min(number, len(payloads) - 1)]
-filter_text = sys.argv[sys.argv.index("--jq") + 1]
-result = subprocess.run(
-    ["jq", "-r", filter_text],
-    input=payload.read_text(encoding="utf-8"),
-    capture_output=True,
-    text=True,
-)
-sys.stdout.write(result.stdout)
-sys.exit(result.returncode)
-'''
-
-
-def _ci_run(run_id: int, conclusion: str | None, *, name: str = "CI", branch: str = "main",
-         event: str = "push") -> dict:
-    """One CI run as the GitHub API reports it."""
-    return {
-        "id": run_id,
-        "name": name,
-        "head_branch": branch,
-        "event": event,
-        "head_sha": "sha",
-        "status": "completed" if conclusion else "in_progress",
-        "conclusion": conclusion,
-    }
-
-
-class SemanticReleaseGateTest(unittest.TestCase):
-    """The gate step of the release workflow, run for real.
-
-    The gate is what decides whether a release happens at all, so the test
-    runs the step itself: a real git repository with a real `origin`, a real
-    `main`, real commits — and a `gh` that answers with the runs the test
-    prepared. Nothing here is a stand-in for the thing being tested.
-
-    The properties under test are the ones a release depends on:
-
-    * a commit that is no longer `main`'s tip is not released;
-    * the CURRENT CI run decides — an old failure does not end the wait while
-      the current run is still going, and an old success is not the outcome of
-      a current failure;
-    * a failed API call is not a green run.
+    The gate decides with two things: the policy of the event — which jobs
+    the event allows the gate to accept as skipped — and the aggregation
+    action. The policy is the part this repository owns, so it is run here:
+    the step is executed with the shape of an event, and the answer it
+    writes is the answer the gate gets.
     """
 
     maxDiff = None
 
     def setUp(self) -> None:
+        workflow = _load(CI_WORKFLOW)
+        gate = workflow["jobs"][GATE_JOB]
+        self.script = _step_named(gate, POLICY_STEP)["run"]
+
+    def _policy(self, event: str, *, base: str = "", ref: str = "") -> subprocess.CompletedProcess:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        output = pathlib.Path(tmp.name) / "output"
+        output.write_text("", encoding="utf-8")
+        environment = dict(os.environ)
+        environment["GITHUB_OUTPUT"] = str(output)
+        environment["EVENT"] = event
+        environment["BASE"] = base
+        environment["REF"] = ref
+        environment.pop("GITHUB_SHA", None)
+        completed = subprocess.run(
+            ["bash", "-e", "-c", self.script],
+            capture_output=True,
+            text=True,
+            env=environment,
+            check=False,
+        )
+        self.output = output.read_text(encoding="utf-8")
+        return completed
+
+    def _skips(self, event: str, *, base: str = "", ref: str = "") -> list[str]:
+        completed = self._policy(event, base=base, ref=ref)
+        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+        match = re.search(r"^allowed_skips=(.*)$", self.output, re.MULTILINE)
+        self.assertIsNotNone(match, self.output)
+        return [item for item in match.group(1).split(",") if item]
+
+    def test_the_post_merge_gate_on_main_requires_the_release_lanes(self) -> None:
+        # The release-critical gate for the exact final SHA: none of the four
+        # lanes may be skipped.
+        skips = self._skips("push", ref="refs/heads/main")
+        for job in ("static", "tests", "concurrency", "android", "changes"):
+            self.assertNotIn(job, skips)
+
+    def test_the_integration_push_requires_the_same_lanes(self) -> None:
+        skips = self._skips("push", ref="refs/heads/dev")
+        for job in ("static", "tests", "concurrency", "android", "changes"):
+            self.assertNotIn(job, skips)
+
+    def test_the_integration_pull_request_may_leave_the_slow_lanes_out(self) -> None:
+        skips = self._skips("pull_request", base="dev")
+        # The fast lane is the one an integration pull request proves.
+        self.assertNotIn("quick", skips)
+        for job in ("static", "tests", "concurrency", "android", "detekt"):
+            self.assertIn(job, skips)
+
+    def test_the_release_pull_request_may_only_leave_the_fast_lane_out(self) -> None:
+        skips = self._skips("pull_request", base="main")
+        self.assertEqual(skips, ["quick"])
+        for job in ("static", "tests", "concurrency", "android", "detekt", "changes"):
+            self.assertNotIn(job, skips)
+
+    def test_the_nightly_run_may_only_leave_the_fast_lane_out(self) -> None:
+        self.assertEqual(self._skips("schedule"), ["quick"])
+        self.assertEqual(self._skips("workflow_dispatch"), ["quick"])
+
+    def test_the_decision_job_is_never_allowed_to_be_skipped(self) -> None:
+        # changes decides which lanes are applicable. A gate that could not
+        # read it could not say whether the other jobs should have run.
+        for event, kwargs in (
+            ("push", {"ref": "refs/heads/main"}),
+            ("push", {"ref": "refs/heads/dev"}),
+            ("pull_request", {"base": "dev"}),
+            ("pull_request", {"base": "main"}),
+            ("schedule", {}),
+            ("workflow_dispatch", {}),
+        ):
+            with self.subTest(event=event, **kwargs):
+                self.assertNotIn("changes", self._skips(event, **kwargs))
+
+    def test_an_event_the_gate_does_not_know_fails_the_gate(self) -> None:
+        completed = self._policy("pull_request", base="nowhere")
+        self.assertNotEqual(0, completed.returncode)
+        self.assertIn("unexpected pull_request base", completed.stdout + completed.stderr)
+
+    def test_an_unknown_event_fails_the_gate(self) -> None:
+        completed = self._policy("whatever")
+        self.assertNotEqual(0, completed.returncode)
+        self.assertIn("unsupported event", completed.stdout + completed.stderr)
+
+    def test_an_unknown_push_ref_fails_the_gate(self) -> None:
+        completed = self._policy("push", ref="refs/heads/somewhere")
+        self.assertNotEqual(0, completed.returncode)
+        self.assertIn("unexpected push ref", completed.stdout + completed.stderr)
+
+
+#: A fake gh that answers the Checks API of one commit. The payload is the
+#: list of check runs the test prepared; filter=latest is applied the way the
+#: API applies it — the most recent attempt of each check name — so the test
+#: controls what the API answers without imitating the decision the workflow
+#: makes.
+FAKE_GH = '''#!/usr/bin/env python3
+import json
+import os
+import pathlib
+import sys
+
+directory = pathlib.Path(os.environ["FAKE_GH_DIR"])
+with (directory / "requests").open("a", encoding="utf-8") as requests:
+    requests.write(" ".join(sys.argv[1:]) + chr(10))
+if (directory / "fail").exists():
+    sys.exit(1)
+payload = json.loads((directory / "payload.json").read_text(encoding="utf-8"))
+latest = {}
+for run in payload.get("check_runs", []):
+    name = run.get("name")
+    known = latest.get(name)
+    if known is None or run.get("id", 0) > known.get("id", 0):
+        latest[name] = run
+sys.stdout.write(json.dumps({"total_count": len(latest), "check_runs": list(latest.values())}))
+'''
+
+
+def _check_run(
+    identifier: int,
+    *,
+    name: str = "CI gate",
+    status: str = "completed",
+    conclusion: str | None = "success",
+    head_sha: str | None = None,
+    slug: str = "github-actions",
+) -> dict:
+    """One check run, as the Checks API reports it."""
+    return {
+        "id": identifier,
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "head_sha": head_sha,
+        "app": {"slug": slug},
+    }
+
+
+class PublisherVerdictTest(unittest.TestCase):
+    """The publisher's own proof that the CI gate of the commit was green.
+
+    The publisher does not take the release pipeline's word for it: it reads
+    the check runs of the tagged commit and decides for itself. The step is
+    run here, with a gh that answers with the check runs the test prepared,
+    because the decision is the thing that must not be wrong.
+    """
+
+    maxDiff = None
+
+    SHA = "1f0c3a9e5d2b4a6c8e0f2a4b6c8e0f2a4b6c8e0"
+
+    def setUp(self) -> None:
+        workflow = _load(RELEASE_WORKFLOW)
+        meta = workflow["jobs"]["meta"]
+        self.script = _step_named(meta, VERDICT_STEP)["run"]
+
         self.tmp = tempfile.TemporaryDirectory()
-        self.root = pathlib.Path(self.tmp.name)
-        self.origin = self.root / "origin.git"
-        self.repo = self.root / "repo"
-        self.env = sandbox_env(self.repo)
-        git("init", "-q", "--bare", str(self.origin), cwd=self.root, env=self.env)
-        self.repo.mkdir()
-        git("init", "-q", "-b", "main", cwd=self.repo, env=self.env)
-        git("config", "user.email", "release@example.invalid", cwd=self.repo, env=self.env)
-        git("config", "user.name", "Release", cwd=self.repo, env=self.env)
-        git("remote", "add", "origin", str(self.origin), cwd=self.repo, env=self.env)
-        assert_own_repository(self, self.repo, self.env)
         self.addCleanup(self.tmp.cleanup)
-
-    def commit(self, message: str) -> str:
-        (self.repo / "file.txt").write_text(message, encoding="utf-8")
-        git("add", "file.txt", cwd=self.repo, env=self.env)
-        git("commit", "-q", "-m", message, cwd=self.repo, env=self.env)
-        sha = git_output("rev-parse", "HEAD", cwd=self.repo, env=self.env)
-        git("push", "-q", "origin", "main", cwd=self.repo, env=self.env)
-        return sha
-
-    def fake_gh(self, payloads: list[list[dict]], *, fail: bool = False) -> pathlib.Path:
-        """Install the fake `gh` and the payloads it answers with."""
+        self.root = pathlib.Path(self.tmp.name)
+        self.directory = self.root / "gh"
+        self.directory.mkdir()
         binary = self.root / "bin"
-        binary.mkdir(exist_ok=True)
+        binary.mkdir()
         gh = binary / "gh"
         gh.write_text(FAKE_GH, encoding="utf-8")
         gh.chmod(0o755)
-        directory = self.root / "gh"
-        directory.mkdir(exist_ok=True)
-        for index, runs in enumerate(payloads):
-            payload = {"workflow_runs": runs}
-            (directory / f"payload-{index:03d}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    def _publish(self, runs: list[dict], *, fail: bool = False) -> subprocess.CompletedProcess:
+        # A check run belongs to a commit: the check of another commit is not
+        # the check of this one, and the publisher must not accept it.
+        prepared = [
+            dict(run, head_sha=self.SHA if run.get("head_sha") is None else run["head_sha"])
+            for run in runs
+        ]
+        (self.directory / "payload.json").write_text(
+            json.dumps({"check_runs": prepared}), encoding="utf-8"
+        )
         if fail:
-            (directory / "fail").write_text("yes", encoding="utf-8")
-        return directory
-
-    def run_gate(self, sha: str, payloads: list[list[dict]], *, fail: bool = False,
-                 poll: str = "0", wait: str = "5") -> subprocess.CompletedProcess:
-        directory = self.fake_gh(payloads, fail=fail)
-        environment = dict(self.env)
+            (self.directory / "fail").write_text("yes", encoding="utf-8")
+        environment = dict(os.environ)
         environment["PATH"] = f"{self.root / 'bin'}:{environment['PATH']}"
-        environment["SHA"] = sha
+        environment["GH_TOKEN"] = "token"
         environment["GITHUB_REPOSITORY"] = "gazon1/sing"
-        environment["CI_POLL_INTERVAL"] = poll
-        environment["CI_WAIT_SECONDS"] = wait
-        environment["FAKE_GH_DIR"] = str(directory)
+        environment["GITHUB_SHA"] = self.SHA
+        environment["FAKE_GH_DIR"] = str(self.directory)
+        environment.pop("GITHUB_OUTPUT", None)
         return subprocess.run(
-            ["bash", "-e", "-c", _gate_script()],
-            cwd=str(self.repo),
+            ["bash", "-e", "-c", self.script],
             capture_output=True,
             text=True,
             env=environment,
             check=False,
         )
 
-    def calls(self, directory: pathlib.Path) -> int:
-        counter = directory / "calls"
-        return int(counter.read_text()) if counter.exists() else 0
+    def _requests(self) -> str:
+        return (self.directory / "requests").read_text(encoding="utf-8")
 
-    def test_a_commit_that_is_still_the_tip_of_main_is_released(self) -> None:
-        sha = self.commit("feat: one")
-        result = self.run_gate(sha, [[_ci_run(10, "success")]])
+    def test_a_green_ci_gate_of_this_commit_lets_the_publication_continue(self) -> None:
+        result = self._publish([_check_run(1)])
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertIn("CI passed for", result.stdout)
+        self.assertIn("is green", result.stdout)
 
-    def test_a_commit_that_main_has_moved_past_is_not_released(self) -> None:
-        first = self.commit("feat: one")
-        self.commit("feat: two")
-        # The commit is contained in main — it was main's tip — but main has
-        # moved on while this workflow was waiting for CI.
-        result = self.run_gate(first, [[_ci_run(10, "success")]])
+    def test_the_verdict_is_read_for_the_exact_commit_and_the_latest_attempt(self) -> None:
+        self._publish([_check_run(1)])
+        request = self._requests()
+        # The endpoint names the commit, so the verdict can only be the
+        # verdict of that commit.
+        self.assertIn("commits/" + self.SHA + "/check-runs", request)
+        # The latest attempt is the one that counts: a rerun replaces the
+        # verdict of the check instead of adding a second verdict to choose
+        # from.
+        self.assertIn("filter=latest", request)
+
+    def test_an_old_success_does_not_pass_a_newer_failure(self) -> None:
+        # The old query asked for a successful run and limited the list
+        # afterwards, so the success of an earlier run could satisfy a query
+        # that the newer failure had already invalidated.
+        result = self._publish([
+            _check_run(1, conclusion="success"),
+            _check_run(2, conclusion="failure"),
+        ])
         self.assertNotEqual(0, result.returncode)
-        self.assertIn("would publish a stale version", result.stdout + result.stderr)
-        self.assertNotIn("CI passed for", result.stdout)
+        self.assertIn("nothing is published", result.stdout + result.stderr)
 
-    def test_a_commit_that_main_never_reached_is_not_released(self) -> None:
-        self.commit("feat: one")
-        other = self.root / "other"
-        other.mkdir()
-        env = sandbox_env(other)
-        git("init", "-q", "-b", "main", cwd=other, env=env)
-        git("config", "user.email", "release@example.invalid", cwd=other, env=env)
-        git("config", "user.name", "Release", cwd=other, env=env)
-        (other / "file.txt").write_text("elsewhere", encoding="utf-8")
-        git("add", "file.txt", cwd=other, env=env)
-        git("commit", "-q", "-m", "feat: elsewhere", cwd=other, env=env)
-        sha = git_output("rev-parse", "HEAD", cwd=other, env=env)
-        result = self.run_gate(sha, [[_ci_run(10, "success")]])
+    def test_a_missing_ci_gate_stops_the_publication(self) -> None:
+        result = self._publish([_check_run(1, name="Static gates")])
         self.assertNotEqual(0, result.returncode)
-        self.assertIn("is not contained in main", result.stdout + result.stderr)
+        self.assertIn("nothing is published", result.stdout + result.stderr)
 
-    def test_the_current_run_is_the_one_that_decides(self) -> None:
-        sha = self.commit("feat: one")
-        # An old failure, and a newer run that is still going: the old failure
-        # must not end the wait, and the newer run's success is what releases.
-        directory = self.root / "gh"
-        result = self.run_gate(
-            sha,
-            [[_ci_run(10, "failure"), _ci_run(11, None)], [_ci_run(10, "failure"), _ci_run(11, "success")]],
-        )
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertGreaterEqual(self.calls(directory), 2, "the gate gave up before the current run concluded")
-
-    def test_an_old_success_does_not_prove_a_newer_failure(self) -> None:
-        sha = self.commit("feat: one")
-        result = self.run_gate(sha, [[_ci_run(10, "success"), _ci_run(11, "failure")]])
+    def test_an_unfinished_check_stops_the_publication(self) -> None:
+        result = self._publish([_check_run(1, status="in_progress", conclusion=None)])
         self.assertNotEqual(0, result.returncode)
-        self.assertIn("did not succeed", result.stdout + result.stderr)
+        self.assertIn("nothing is published", result.stdout + result.stderr)
 
-    def test_a_failing_current_run_stops_the_release(self) -> None:
-        sha = self.commit("feat: one")
-        result = self.run_gate(sha, [[_ci_run(11, "failure")]])
+    def test_a_check_that_ended_badly_stops_the_publication(self) -> None:
+        for conclusion in ("failure", "cancelled", "timed_out", "action_required"):
+            with self.subTest(conclusion=conclusion):
+                result = self._publish([_check_run(1, conclusion=conclusion)])
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn("nothing is published", result.stdout + result.stderr)
+
+    def test_an_api_that_cannot_answer_stops_the_publication(self) -> None:
+        result = self._publish([_check_run(1)], fail=True)
         self.assertNotEqual(0, result.returncode)
-        self.assertIn("no release is created", result.stdout + result.stderr)
+        self.assertIn("did not answer", result.stdout + result.stderr)
 
-    def test_a_run_of_another_workflow_does_not_release(self) -> None:
-        sha = self.commit("feat: one")
-        # Not the CI workflow: it says nothing about this commit, and the wait
-        # ends without a release rather than with one.
-        result = self.run_gate(sha, [[_ci_run(11, "success", name="Something else")]], poll="1", wait="2")
+    def test_a_green_check_of_another_commit_is_not_accepted(self) -> None:
+        result = self._publish([_check_run(1, head_sha="0" * 40)])
         self.assertNotEqual(0, result.returncode)
-        self.assertIn("no successful CI run for", result.stdout + result.stderr)
+        self.assertIn("nothing is published", result.stdout + result.stderr)
 
-    def test_a_run_of_another_branch_does_not_release(self) -> None:
-        sha = self.commit("feat: one")
-        result = self.run_gate(sha, [[_ci_run(11, "success", branch="dev")]], poll="1", wait="2")
+    def test_a_check_of_another_source_is_not_accepted(self) -> None:
+        result = self._publish([_check_run(1, slug="some-app")])
         self.assertNotEqual(0, result.returncode)
-        self.assertIn("no successful CI run for", result.stdout + result.stderr)
+        self.assertIn("nothing is published", result.stdout + result.stderr)
 
-    def test_an_api_that_cannot_answer_does_not_release(self) -> None:
-        sha = self.commit("feat: one")
-        result = self.run_gate(sha, [[_ci_run(11, "success")]], fail=True)
+    def test_two_checks_with_the_same_name_stop_the_publication(self) -> None:
+        result = self._publish([
+            _check_run(1, slug="github-actions"),
+            _check_run(2, slug="some-app"),
+        ])
         self.assertNotEqual(0, result.returncode)
-        self.assertIn("the GitHub API did not answer", result.stdout + result.stderr)
+        self.assertIn("nothing is published", result.stdout + result.stderr)
 
-    def test_the_freshness_is_checked_again_before_the_tag_is_pushed(self) -> None:
-        first = self.commit("feat: one")
-        self.commit("feat: two")
-        environment = dict(self.env)
-        environment["SHA"] = first
-        stale = subprocess.run(
-            ["bash", "-e", "-c", _freshness_script()],
-            cwd=str(self.repo),
-            capture_output=True,
-            text=True,
-            env=environment,
-            check=False,
-        )
-        self.assertNotEqual(0, stale.returncode)
-        self.assertIn("main moved to", stale.stdout + stale.stderr)
 
-        tip = git_output("rev-parse", "origin/main", cwd=self.repo, env=self.env)
-        environment["SHA"] = tip
-        current = subprocess.run(
-            ["bash", "-e", "-c", _freshness_script()],
-            cwd=str(self.repo),
-            capture_output=True,
-            text=True,
-            env=environment,
-            check=False,
-        )
-        self.assertEqual(0, current.returncode, current.stdout + current.stderr)
+class PublisherWorkflowTest(unittest.TestCase):
+    """The publisher asks for the permission it needs, and no more."""
+
+    maxDiff = None
+
+    def setUp(self) -> None:
+        self.workflow = _load(RELEASE_WORKFLOW)
+        self.text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+
+    def test_the_publisher_reads_check_runs_and_nothing_else(self) -> None:
+        permissions = self.workflow["jobs"]["meta"].get("permissions") or {}
+        self.assertEqual(permissions, {"checks": "read", "contents": "read"})
+        # The old query needed the permission to list workflow runs. It is
+        # gone, and so is the permission.
+        self.assertNotIn("gh run list", self.text)
+        self.assertNotIn("actions: read", str(permissions))
+
+    def test_the_publisher_never_creates_the_draft(self) -> None:
+        # The draft belongs to semantic-release: the publisher attaches its
+        # artifacts to THAT draft and publishes it. It never creates a
+        # release of its own for the tag, and it never deletes one.
+        creates = 'gh release create "' + '$' + '{GITHUB_REF_NAME}'
+        deletes = 'gh release delete "' + '$' + '{GITHUB_REF_NAME}'
+        self.assertFalse(creates in self.text, "the publisher creates a release of its own")
+        self.assertFalse(deletes in self.text, "the publisher deletes the draft")
+        # What it does do is publish the draft semantic-release created.
+        publishes = 'gh release edit "$GITHUB_REF_NAME" --draft=false'
+        self.assertTrue(publishes in self.text, "the publisher does not publish the draft")
 
 
 if __name__ == "__main__":  # pragma: no cover

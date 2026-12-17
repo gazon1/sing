@@ -3,24 +3,44 @@ name: Semantic release
 # semantic-release owns the version, the tag and the release notes. It is the
 # only thing that decides what the next release is called.
 #
-# It runs on `main` only, and only after CI has passed for the exact commit it
-# releases. It creates a DRAFT GitHub Release; `release.yml` attaches the built
-# artifacts to that draft and publishes it after every production check has
-# passed. Neither workflow creates a release on its own.
+# The workflow is REUSABLE, and production runs of it are started by
+# `.github/workflows/ci.yml`: a job that `needs: [ci-gate]` and that exists
+# only on a push to `main`. CI is therefore the single source of the "this
+# commit is green" verdict — the release workflow never asks GitHub whether
+# CI passed, never polls for a run, and never compares run ids. It has no
+# second opinion that could disagree with the first.
+#
+# The caller is the one that owns the SHA: inside a called workflow the
+# `github` context is the caller's, so `github.sha` is the commit the CI run
+# verified. The workflow checks out that commit — not the branch tip, not the
+# current `main` — so the release is computed from the state CI tested.
+#
+# `workflow_dispatch` is the manual path, and the manual path is a dry run: it
+# analyses the commits, prints the version and the notes, and writes nothing
+# — no tag, no release, no credential. There is no input that turns it into a
+# publication.
 #
 # The tag is pushed with a GitHub App installation token, not with
 # `GITHUB_TOKEN`: a tag pushed with `GITHUB_TOKEN` does NOT trigger another
 # workflow, so the release would never build itself.
+#
+# `release.yml` attaches the built artifacts to the draft this workflow
+# created and publishes it after every production check has passed. Neither
+# workflow creates a release on its own.
 
 on:
-  push:
-    branches: [main]
-  workflow_dispatch:
+  workflow_call:
     inputs:
-      dry_run:
-        description: "Validate the release without creating a tag or a release"
+      publish:
+        description: "Publish the release. Only the CI pipeline may set this."
         type: boolean
-        default: true
+        default: false
+    secrets:
+      RELEASE_APP_PRIVATE_KEY:
+        required: true
+  workflow_dispatch:
+    # A manual run is always a dry run. There is no input that turns it into
+    # a release: the production release is the CI pipeline's job alone.
 
 permissions:
   contents: read
@@ -37,8 +57,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
-      # Reading the workflow runs is how the release proves that CI passed.
-      actions: read
+      # The workflow reads the repository and nothing else. The only write in
+      # the file is the token of the GitHub App, which is not a permission of
+      # the workflow.
       contents: read
     steps:
       - uses: actions/checkout@v7
@@ -56,93 +77,54 @@ jobs:
       - name: Install the release toolchain
         run: npm ci
 
-      - name: The commit must be the tip of main and have a green CI run
+      # A publication may only come from the CI pipeline, on a push to main.
+      # The check fails the run instead of quietly doing nothing: a release
+      # that was asked for and did not happen is a failure, not a success that
+      # published nothing.
+      - name: Only a push to main may publish
+        if: inputs.publish == true
         env:
-          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          [ "$EVENT" = "push" ] \
+            || { echo "::error::a release may only be published from a push to main, not from $EVENT"; exit 1; }
+          [ "$REF" = "refs/heads/main" ] \
+            || { echo "::error::a release may only be published from main, not from $REF"; exit 1; }
+
+      # The commit has to be main's tip, and it has to be the commit CI
+      # verified — which is the commit this workflow was called for.
+      #
+      # "On main" means two things now, and both of them are checked.
+      #
+      # 1. Membership: the commit is CONTAINED IN main. The direction
+      #    matters: `git merge-base --is-ancestor origin/main "$SHA"`
+      #    asks whether main's tip is an ancestor of the commit, which is
+      #    true only for a commit main has not reached yet.
+      #
+      # 2. Freshness: main's tip IS the commit. Membership alone is not
+      #    enough. While CI was running, main could have advanced, and
+      #    releasing the commit then would publish a version for a branch that
+      #    has already moved past it. The check is repeated right before the
+      #    tag is pushed, to shrink the window.
+      #
+      # A stale run does not switch itself to the newer commit: it ends,
+      # without a tag and without a release. The next push to main runs this
+      # workflow again, and that run computes the version from the commits
+      # since the last tag — the stale commit included.
+      - name: The commit must be the tip of main
+        if: inputs.publish == true
+        env:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-
-          # "On main" means two things now, and both of them are checked.
-          #
-          # 1. Membership: the commit is CONTAINED IN main. The direction
-          #    matters: `git merge-base --is-ancestor origin/main "$SHA"`
-          #    asks whether main's tip is an ancestor of the commit, which is
-          #    true only for a commit main has not reached yet.
-          #
-          # 2. Freshness: main's tip IS the commit. Membership alone is not
-          #    enough. While this workflow waited for CI, main could have
-          #    advanced, and releasing the commit then would publish a version
-          #    for a branch that has already moved past it. The check is
-          #    repeated right before the tag is pushed, to shrink the window.
-          #
-          # A stale run does not switch itself to the newer commit: it ends,
-          # without a tag and without a release. The next push to main runs
-          # this workflow again, and that run computes the version from the
-          # commits since the last tag — the stale commit included.
           git fetch --prune --force origin +refs/heads/main:refs/remotes/origin/main
           git merge-base --is-ancestor "$SHA" origin/main \
             || { echo "::error::$SHA is not contained in main"; exit 1; }
           tip=$(git rev-parse origin/main)
           [ "$tip" = "$SHA" ] \
             || { echo "::error::main is at $tip, not at $SHA — releasing $SHA would publish a stale version; no release is created"; exit 1; }
-
-          # The CI run for THIS commit, on main, with a successful conclusion.
-          # The run is usually still going when this workflow starts, so the
-          # wait is bounded rather than instant: a release must not be decided
-          # before CI has spoken.
-          #
-          # "The CI run" means THE CURRENT one, and the definition is written
-          # down here so that it cannot drift: among the CI runs of this exact
-          # SHA on main, the current one is the run with the greatest id — the
-          # most recently created run, which is the rerun of a failed commit
-          # when there is one.
-          #
-          # That definition gives the two properties the wait needs. An old
-          # failure does not end the wait while the newer run is still going,
-          # and the success of an old run is never taken as the outcome of a
-          # newer one that failed.
-          #
-          # Only the runs the push to main started are counted. A nightly or a
-          # manually dispatched run of the same commit is a different check,
-          # and it must not decide the release of a commit the push started.
-          deadline=$((SECONDS + ${CI_WAIT_SECONDS:-3300}))
-          interval=${CI_POLL_INTERVAL:-30}
-          while :; do
-            # The API answering is part of the proof: a run that cannot be
-            # read is not a green run, and a failed API call must never turn
-            # into one. `if !` rather than `||` inside the substitution, so
-            # that the error message reaches the log instead of the captured
-            # output.
-            if ! runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$SHA&per_page=100" \
-              --jq '[.workflow_runs[]
-                     | select(.name == "CI" and .head_branch == "main" and .event == "push")
-                     | {id: .id, conclusion: (.conclusion // "in_progress")}]
-                     | sort_by(.id) | .[] | "\(.id) \(.conclusion)"'); then
-              echo "::error::the GitHub API did not answer with the CI runs of $SHA — no release is created"
-              exit 1
-            fi
-            current=""
-            while IFS= read -r line; do current="$line"; done <<< "$runs"
-            case "$current" in
-              *" success")
-                echo "CI passed for $SHA (run $current)"
-                break
-                ;;
-              *" failure" | *" cancelled" | *" timed_out" | *" action_required" | *" skipped" | *" stale")
-                echo "::error::the current CI run for $SHA did not succeed ($current) — no release is created"
-                exit 1
-                ;;
-              *)
-                echo "the current CI run for $SHA has not concluded yet${current:+ ($current)}"
-                ;;
-            esac
-            if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "::error::no successful CI run for $SHA within the timeout — no release is created"
-              exit 1
-            fi
-            sleep "$interval"
-          done
 
       # The commit was main's tip when the gate above ran; main may have moved
       # on since, while CI was running. The check is repeated here, right
@@ -153,7 +135,7 @@ jobs:
       # computes the version from the commits since the last tag, and this
       # commit is one of them.
       - name: main must still be at this commit
-        if: github.event_name == 'push'
+        if: inputs.publish == true
         env:
           SHA: ${{ github.sha }}
         run: |
@@ -169,16 +151,19 @@ jobs:
       # signing key and no repository credential.
       #
       # A missing App fails this step, and the step failing means no tag and no
-      # release: the pipeline fails closed.
+      # release: the pipeline fails closed. There is no fallback to
+      # `GITHUB_TOKEN`: a tag pushed with `GITHUB_TOKEN` does not trigger the
+      # release workflow, so the fallback would publish a version whose
+      # artifacts nobody ever builds.
       - id: app-token
-        if: github.event_name == 'push'
+        if: inputs.publish == true
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 
       - name: Create the release
-        if: github.event_name == 'push'
+        if: inputs.publish == true
         env:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
         run: npx semantic-release
@@ -188,7 +173,7 @@ jobs:
       # the branch check, so a validation run from a branch that is not main
       # reports that no release would be published.
       - name: Validate the release without publishing it
-        if: github.event_name != 'push'
+        if: inputs.publish != true
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: npx semantic-release --dry-run --no-ci

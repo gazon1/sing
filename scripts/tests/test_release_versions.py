@@ -29,11 +29,15 @@ from git_sandbox import assert_own_repository, git, git_output, sandbox_env  # n
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 SCRIPT = ROOT / "scripts" / "release" / "release-versions.sh"
 
-#: The version code of every release this repository has actually published.
-#: Read from the MANIFEST.txt of the published releases (v0.2.1, v0.2.1-rc.1,
-#: v0.2.2, v0.2.3-rc.1 .. v0.2.3-rc.7); the highest of them is the number a
-#: new release has to be above for an update to install over it.
-PUBLISHED_VERSION_CODES = (2001, 2002, 2003, 2008)
+#: The version code of every release this repository has actually issued.
+#: Read from the MANIFEST.txt of the real releases, not from a snapshot of
+#: them: v0.2.1-rc.1 and v0.2.1 carry 2001, v0.2.2 carries 2002, and the
+#: v0.2.3-rc.1 .. v0.2.3-rc.7 prereleases carry 2003 .. 2008. The published
+#: ones are v0.2.2 (2002) and v0.2.3-rc.7 (2008); the two APKs of those
+#: releases were read with aapt2 and carry the same codes. The highest of
+#: them is the number a new release has to be above for an update to install
+#: over it.
+PUBLISHED_VERSION_CODES = (2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008)
 
 #: Android's documented maximum version code.
 ANDROID_MAX_VERSION_CODE = 2_100_000_000

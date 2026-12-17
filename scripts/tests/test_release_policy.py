@@ -204,7 +204,12 @@ class ReleasePolicyTest(unittest.TestCase):
 
     @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
     def test_commits_that_are_not_releases_produce_no_release(self) -> None:
-        repo = self._fixture(["docs: describe the thing", "chore: tidy the tree"])
+        repo = self._fixture([
+            "docs: describe the thing",
+            "chore: tidy the tree",
+            "refactor(core): move the helper to where it belongs",
+            "test(core): cover the thing that was broken",
+        ])
         code, log = self._release(repo)
         self.assertEqual(code, 0, log)
         self.assertIsNone(self._version(log))
@@ -301,6 +306,25 @@ class ReleaseConfigurationTest(unittest.TestCase):
             self.assertNotIn("release:major", text)
             self.assertNotIn("release:minor", text)
             self.assertNotIn("release:patch", text)
+
+    def test_the_release_rules_have_one_home(self) -> None:
+        # The rules are in .releaserc.json and nowhere else. A workflow that
+        # spelled out a rule of its own would be a second authority over the
+        # version, and the two would drift.
+        for name in (
+            ".github/workflows/ci.yml",
+            ".github/workflows/release.yml",
+            ".github/workflows/semantic-release.yml",
+        ):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            self.assertNotIn("releaseRules", text)
+        # The workflows read the facts of a release from the one script that
+        # maps a tag to the strings the package formats want; they do not
+        # parse a version themselves.
+        self.assertIn(
+            "scripts/release/release-versions.sh",
+            (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"),
+        )
 
     def test_the_node_toolchain_is_pinned_where_every_other_tool_is(self) -> None:
         mise = (ROOT / "mise.toml").read_text()

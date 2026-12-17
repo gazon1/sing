@@ -39,6 +39,7 @@ from __future__ import annotations
 import os
 import pathlib
 import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -77,53 +78,71 @@ def _gate_run() -> str:
     return str((steps[0].get("run") or "") if steps else "")
 
 
-GATE_RESULT_ENV = (
-    "STATIC",
-    "TESTS",
-    "CONCURRENCY",
-    "ANDROID",
-    "CHANGES",
-    "QUICK",
-    "DETEKT",
-    "ALLURE",
-)
-GATE_DEFAULT_RESULTS = {
-    "STATIC": "skipped",
-    "TESTS": "skipped",
-    "CONCURRENCY": "skipped",
-    "ANDROID": "skipped",
-    "CHANGES": "success",
-    "QUICK": "success",
-    "DETEKT": "skipped",
-    "ALLURE": "skipped",
-}
+#: The environment the policy step reads the event from.
+POLICY_ENV = ("EVENT", "BASE", "REF")
+
+#: The action that aggregates the leaves, pinned to the commit of its release.
+AGGREGATOR = "re-actors/alls-green"
 
 
-def _run_gate_script(
+def _gate_steps() -> list[dict]:
+    return list(_gate_job().get("steps") or [])
+
+
+def _gate_step(step_id: str) -> dict:
+    for step in _gate_steps():
+        if step.get("id") == step_id:
+            return step
+    raise AssertionError(f"the gate has no step with the id {step_id!r}")
+
+
+def _policy_run() -> str:
+    return str(_gate_step("policy").get("run") or "")
+
+
+def _aggregation_step() -> dict:
+    for step in _gate_steps():
+        if str(step.get("uses") or "").startswith(f"{AGGREGATOR}@"):
+            return step
+    raise AssertionError(f"the gate does not aggregate with {AGGREGATOR}")
+
+
+def _run_policy(
     *,
-    omit: tuple[str, ...] = (),
-    **overrides: str,
-) -> subprocess.CompletedProcess[str]:
+    event: str = "pull_request",
+    base: str = "dev",
+    ref: str = "refs/pull/1/merge",
+) -> tuple[subprocess.CompletedProcess, str]:
+    """Run the policy step and read the skips it allows.
+
+    The step is a shell script, so it is run here with the event it reads:
+    a case that is closed with done instead of esac is a syntax error, and a
+    syntax error in the gate is a green repository and a red gate.
+    """
     environment = {
         key: value
         for key, value in os.environ.items()
-        if key not in GATE_RESULT_ENV
-        and key not in ("GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_BASE_REF")
+        if key not in POLICY_ENV and key != "GITHUB_OUTPUT"
     }
-    environment["GITHUB_EVENT_NAME"] = "pull_request"
-    environment["GITHUB_REF"] = "refs/pull/1/merge"
-    environment["GITHUB_BASE_REF"] = "dev"
-    environment.update(GATE_DEFAULT_RESULTS)
-    environment.update({key: str(value) for key, value in overrides.items()})
-    for name in omit:
-        environment.pop(name, None)
-    return subprocess.run(
-        ["bash", "-c", _gate_run()],
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    environment["EVENT"] = event
+    environment["BASE"] = base
+    environment["REF"] = ref
+    with tempfile.TemporaryDirectory() as directory:
+        output = pathlib.Path(directory) / "output"
+        output.write_text("", encoding="utf-8")
+        environment["GITHUB_OUTPUT"] = str(output)
+        result = subprocess.run(
+            ["bash", "-c", _policy_run()],
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        skips = ""
+        for line in output.read_text(encoding="utf-8").splitlines():
+            if line.startswith("allowed_skips="):
+                skips = line.split("=", 1)[1].strip()
+    return result, skips
 
 
 def _index_of(name: str) -> int:
@@ -390,23 +409,14 @@ class ReportBuildTest(unittest.TestCase):
             self.assertNotIn("sudo chown", str(step.get("run") or ""))
 
 
-class GateScriptTest(unittest.TestCase):
-    """The gate is a shell script, and a shell script can be wrong.
+class GatePolicyTest(unittest.TestCase):
+    """The gate says which jobs the event may leave out — and it says it by running.
 
-    The gate reads the results of the leaves from the environment and judges
-    them. The judgement lives in a `case`, and a `case` that is closed with
-    `done` instead of `esac` is a syntax error: the step fails, and the gate
-    fails with it — a green repository, a red gate. The script is therefore
-    parsed and executed here, with the results of the leaves as input.
+    The judgement of the leaves is done by the aggregation action; the policy
+    of the leaves is done by a shell script in the same job, and that script
+    is executed here with the event it reads. A script that answers the wrong
+    question is a gate that accepts a commit it should not.
     """
-
-    def _run_gate(
-        self,
-        *,
-        omit: tuple[str, ...] = (),
-        **overrides: str,
-    ) -> subprocess.CompletedProcess:
-        return _run_gate_script(omit=omit, **overrides)
 
     def _assert_passes(self, result: subprocess.CompletedProcess) -> None:
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
@@ -414,257 +424,174 @@ class GateScriptTest(unittest.TestCase):
     def _assert_fails(self, result: subprocess.CompletedProcess) -> None:
         self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
 
-    def test_the_gate_script_is_a_valid_shell_script(self):
+    def test_the_policy_script_is_a_valid_shell_script(self):
         result = subprocess.run(
-            ["bash", "-n", "-c", _gate_run()],
+            ["bash", "-n", "-c", _policy_run()],
             capture_output=True,
             text=True,
             check=False,
         )
         self.assertEqual(0, result.returncode, result.stderr)
 
-    def test_a_green_run_passes_the_gate(self):
-        result = self._run_gate(ALLURE="success")
+    def test_a_pull_request_to_dev_may_leave_out_the_slow_lanes(self):
+        result, skips = _run_policy(event="pull_request", base="dev")
         self._assert_passes(result)
+        self.assertEqual(
+            {"static", "tests", "concurrency", "android", "detekt"},
+            set(skips.split(",")) - {""},
+        )
 
-    def test_a_failed_publication_does_not_fail_the_gate(self):
-        result = self._run_gate(ALLURE="failure")
+    def test_a_pull_request_to_main_may_leave_out_the_fast_lane_only(self):
+        result, skips = _run_policy(event="pull_request", base="main")
         self._assert_passes(result)
-        self.assertIn("::warning::the Allure report was not published", result.stdout)
+        self.assertEqual({"quick"}, set(skips.split(",")) - {""})
 
-    def test_a_cancelled_publication_fails_the_gate(self):
-        result = self._run_gate(ALLURE="cancelled")
-        self._assert_fails(result)
-        self.assertIn("FAILED: the Allure publication was", result.stdout)
-
-    def test_a_failed_leaf_fails_the_gate(self):
-        result = self._run_gate(STATIC="failure", ALLURE="success")
-        self._assert_fails(result)
-        self.assertIn("FAILED: failure", result.stdout)
-
-    def test_fast_dev_pr_allows_heavy_and_path_filtered_jobs_to_skip(self):
-        for job in ("STATIC", "TESTS", "ANDROID", "DETEKT", "CONCURRENCY"):
-            with self.subTest(job=job):
-                self._assert_passes(self._run_gate(**{job: "skipped"}))
-                self._assert_fails(self._run_gate(**{job: "failure"}))
-                self._assert_fails(self._run_gate(**{job: "cancelled"}))
-
-    def test_fast_dev_pr_requires_quick_signal(self):
-        self._assert_fails(self._run_gate(QUICK="skipped"))
-        self._assert_fails(self._run_gate(QUICK="failure"))
-
-    def test_non_filtered_events_require_unconditional_leaves(self):
-        scenarios = (
-            {
-                "GITHUB_EVENT_NAME": "pull_request",
-                "GITHUB_REF": "refs/pull/1/merge",
-                "GITHUB_BASE_REF": "main",
-                "required": ("STATIC", "TESTS", "CONCURRENCY", "ANDROID", "DETEKT"),
-                "optional": ("QUICK",),
-            },
-            {
-                "GITHUB_EVENT_NAME": "push",
-                "GITHUB_REF": "refs/heads/dev",
-                "GITHUB_BASE_REF": "",
-                "required": ("STATIC", "TESTS", "CONCURRENCY", "ANDROID"),
-                "optional": ("QUICK", "DETEKT"),
-            },
-            {
-                "GITHUB_EVENT_NAME": "schedule",
-                "GITHUB_REF": "refs/heads/main",
-                "GITHUB_BASE_REF": "",
-                "required": ("STATIC", "TESTS", "CONCURRENCY", "ANDROID", "DETEKT"),
-                "optional": ("QUICK",),
-            },
-            {
-                "GITHUB_EVENT_NAME": "workflow_dispatch",
-                "GITHUB_REF": "refs/heads/dev",
-                "GITHUB_BASE_REF": "",
-                "required": ("STATIC", "TESTS", "CONCURRENCY", "ANDROID", "DETEKT"),
-                "optional": ("QUICK",),
-            },
-        )
-        for scenario in scenarios:
-            environment = {
-                key: "success"
-                for key in ("STATIC", "TESTS", "CONCURRENCY", "ANDROID", "DETEKT", "CHANGES")
-            }
-            environment["QUICK"] = "skipped"
-            environment["ALLURE"] = "skipped"
-            environment.update({key: value for key, value in scenario.items() if key not in ("required", "optional")})
-            with self.subTest(event=scenario["GITHUB_EVENT_NAME"]):
-                self._assert_passes(self._run_gate(**environment))
-                for job in scenario["required"]:
-                    with self.subTest(event=scenario["GITHUB_EVENT_NAME"], job=job):
-                        self._assert_fails(self._run_gate(**{**environment, job: "skipped"}))
-                for job in scenario["optional"]:
-                    with self.subTest(event=scenario["GITHUB_EVENT_NAME"], job=job):
-                        self._assert_passes(self._run_gate(**{**environment, job: "skipped"}))
-
-    def test_unexpected_event_or_branch_fails_the_gate(self):
-        for scenario in (
-            {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_BASE_REF": "release"},
-            {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/feature"},
-            {"GITHUB_EVENT_NAME": "issues"},
-        ):
-            with self.subTest(scenario=scenario):
-                self._assert_fails(self._run_gate(**scenario))
-
-    def test_fast_dev_pr_requires_changes_and_judges_skipped_concurrency(self):
-        for result in ("skipped", "failure", "cancelled"):
-            with self.subTest(job="CHANGES", result=result):
-                self._assert_fails(self._run_gate(CHANGES=result))
-        self._assert_fails(self._run_gate(omit=("CHANGES",)))
-
-        self._assert_passes(self._run_gate(CONCURRENCY="skipped"))
-        for result in ("failure", "cancelled"):
-            with self.subTest(job="CONCURRENCY", result=result):
-                self._assert_fails(self._run_gate(CONCURRENCY=result))
-        self._assert_fails(self._run_gate(omit=("CONCURRENCY",)))
-
-    def test_any_missing_job_result_fails_the_gate(self):
-        for job in GATE_RESULT_ENV:
-            with self.subTest(job=job):
-                self._assert_fails(self._run_gate(omit=(job,)))
-
-    def test_post_merge_requires_every_release_critical_leaf_to_succeed(self):
-        successful = {
-            "GITHUB_EVENT_NAME": "push",
-            "GITHUB_REF": "refs/heads/main",
-            "STATIC": "success",
-            "TESTS": "success",
-            "CONCURRENCY": "success",
-            "ANDROID": "success",
-            "CHANGES": "success",
-            "QUICK": "skipped",
-            "DETEKT": "skipped",
-            "ALLURE": "skipped",
-        }
-        for job in ("STATIC", "TESTS", "CONCURRENCY", "ANDROID", "CHANGES"):
-            for result in ("skipped", "failure", "cancelled"):
-                with self.subTest(job=job, result=result):
-                    outcome = self._run_gate(**{**successful, job: result})
-                    self._assert_fails(outcome)
-            with self.subTest(job=job, result="missing"):
-                outcome = self._run_gate(omit=(job,), **successful)
-                self._assert_fails(outcome)
-
-    def test_post_merge_requires_release_critical_leaves_to_succeed(self):
-        result = self._run_gate(
-            GITHUB_EVENT_NAME="push",
-            GITHUB_REF="refs/heads/main",
-            STATIC="success",
-            TESTS="skipped",
-            CONCURRENCY="success",
-            ANDROID="success",
-            CHANGES="success",
-            QUICK="skipped",
-            DETEKT="skipped",
-            ALLURE="skipped",
-        )
-        self._assert_fails(result)
-        self.assertIn(
-            "post-merge release gate expected success, got skipped",
-            result.stdout,
-        )
-
-    def test_post_merge_passes_with_release_critical_leaves_successful(self):
-        result = self._run_gate(
-            GITHUB_EVENT_NAME="push",
-            GITHUB_REF="refs/heads/main",
-            STATIC="success",
-            TESTS="success",
-            CONCURRENCY="success",
-            ANDROID="success",
-            CHANGES="success",
-            QUICK="skipped",
-            DETEKT="skipped",
-            ALLURE="skipped",
-        )
-        self._assert_passes(result)
-
-    def test_post_merge_accepts_skipped_quick_and_detekt_separately(self):
-        for job, other in (("QUICK", "DETEKT"), ("DETEKT", "QUICK")):
-            with self.subTest(job=job):
-                result = self._run_gate(
-                    GITHUB_EVENT_NAME="push",
-                    GITHUB_REF="refs/heads/main",
-                    STATIC="success",
-                    TESTS="success",
-                    CONCURRENCY="success",
-                    ANDROID="success",
-                    CHANGES="success",
-                    ALLURE="skipped",
-                    **{job: "skipped", other: "success"},
-                )
+    def test_a_push_may_leave_out_the_fast_lane_and_the_detekt_lane(self):
+        for ref in ("refs/heads/dev", "refs/heads/main"):
+            with self.subTest(ref=ref):
+                result, skips = _run_policy(event="push", base="", ref=ref)
                 self._assert_passes(result)
+                self.assertEqual({"quick", "detekt"}, set(skips.split(",")) - {""})
 
-    def test_post_merge_judges_allure_as_advisory_but_not_cancelled(self):
-        base = {
-            "GITHUB_EVENT_NAME": "push",
-            "GITHUB_REF": "refs/heads/main",
-            "STATIC": "success",
-            "TESTS": "success",
-            "CONCURRENCY": "success",
-            "ANDROID": "success",
-            "CHANGES": "success",
-            "QUICK": "skipped",
-            "DETEKT": "skipped",
-        }
-        failed = self._run_gate(ALLURE="failure", **base)
-        self._assert_passes(failed)
-        self.assertIn("::warning::the Allure report was not published", failed.stdout)
-        self._assert_fails(self._run_gate(ALLURE="cancelled", **base))
+    def test_a_schedule_or_a_manual_run_may_leave_out_the_fast_lane_only(self):
+        for event in ("schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                result, skips = _run_policy(event=event, base="", ref="refs/heads/main")
+                self._assert_passes(result)
+                self.assertEqual({"quick"}, set(skips.split(",")) - {""})
 
-    def test_post_merge_still_fails_on_a_failed_optional_leaf(self):
-        result = self._run_gate(
-            GITHUB_EVENT_NAME="push",
-            GITHUB_REF="refs/heads/main",
-            STATIC="success",
-            TESTS="success",
-            CONCURRENCY="success",
-            ANDROID="success",
-            CHANGES="success",
-            QUICK="skipped",
-            DETEKT="failure",
-            ALLURE="skipped",
-        )
+    def test_the_release_critical_lanes_of_a_push_to_main_are_never_skipped(self):
+        # The post-merge gate of a push to main is the release-critical one:
+        # static, tests, concurrency and android may not be skipped there.
+        result, skips = _run_policy(event="push", base="", ref="refs/heads/main")
+        self._assert_passes(result)
+        skipped = set(skips.split(",")) - {""}
+        for job in ("static", "tests", "concurrency", "android", "changes"):
+            with self.subTest(job=job):
+                self.assertNotIn(job, skipped)
+
+    def test_the_changes_decision_is_never_skippable(self):
+        for event, base, ref in (
+            ("pull_request", "dev", "refs/pull/1/merge"),
+            ("pull_request", "main", "refs/pull/1/merge"),
+            ("push", "", "refs/heads/dev"),
+            ("push", "", "refs/heads/main"),
+            ("schedule", "", "refs/heads/main"),
+            ("workflow_dispatch", "", "refs/heads/main"),
+        ):
+            with self.subTest(event=event, base=base, ref=ref):
+                result, skips = _run_policy(event=event, base=base, ref=ref)
+                self._assert_passes(result)
+                self.assertNotIn("changes", set(skips.split(",")) - {""})
+
+    def test_an_unexpected_event_fails_the_policy(self):
+        result, _ = _run_policy(event="issues", base="", ref="refs/heads/main")
         self._assert_fails(result)
-        self.assertIn("FAILED: failure", result.stdout)
+
+    def test_an_unexpected_pull_request_base_fails_the_policy(self):
+        result, _ = _run_policy(event="pull_request", base="release", ref="refs/pull/1/merge")
+        self._assert_fails(result)
+
+    def test_an_unexpected_push_ref_fails_the_policy(self):
+        result, _ = _run_policy(event="push", base="", ref="refs/heads/feature")
+        self._assert_fails(result)
+
+    def test_a_missing_event_fails_the_policy(self):
+        result, _ = _run_policy(event="", base="", ref="refs/heads/main")
+        self._assert_fails(result)
+
+
+class GateAggregationTest(unittest.TestCase):
+    """The gate aggregates the leaves with a maintained action, not by hand.
+
+    The aggregation is the rule that decides whether a commit is green, and
+    it is the one place where the difference between a failed job and a
+    skipped one is worth something. It is delegated to an action, so the
+    properties that matter are the shape of the call: which action, which
+    commit it is pinned to, which jobs it is given and which skips it may
+    forgive.
+    """
+
+    def test_the_gate_keeps_its_name_and_its_identifier(self):
+        # The name is a branch-protection context: a rename would make the
+        # required check disappear from the protected branches.
+        self.assertEqual("CI gate", str(_gate_job().get("name") or ""))
+        self.assertEqual("ci-gate", GATE_JOB)
+
+    def test_the_gate_runs_even_when_the_jobs_it_waits_for_failed(self):
+        condition = str(_gate_job().get("if") or "")
+        self.assertIn("always()", condition)
+
+    def test_the_gate_waits_for_every_decision_job(self):
+        needs = list(_gate_job().get("needs") or [])
+        for job in ("static", "tests", "concurrency", "android", "changes", "quick", "detekt"):
+            with self.subTest(job=job):
+                self.assertIn(job, needs)
+
+    def test_the_gate_aggregates_with_the_pinned_action(self):
+        uses = str(_aggregation_step().get("uses") or "")
+        self.assertTrue(uses.startswith(f"{AGGREGATOR}@"), uses)
+        pinned = uses.split("@", 1)[1]
+        self.assertRegex(pinned, r"^[0-9a-f]{40}$")
+
+    def test_the_aggregation_is_given_every_job_the_gate_needs(self):
+        with_ = (_aggregation_step().get("with") or {})
+        self.assertEqual("$" + "{{ toJSON(needs) }}", str(with_.get("jobs") or ""))
+
+    def test_the_aggregation_forbids_only_the_skips_the_policy_found(self):
+        with_ = (_aggregation_step().get("with") or {})
+        self.assertEqual(
+            "$" + "{{ steps.policy.outputs.allowed_skips }}",
+            str(with_.get("allowed-skips") or ""),
+        )
+        self.assertNotIn("allowed-failures", with_)
+
+    def test_the_policy_step_runs_before_the_aggregation(self):
+        steps = _gate_steps()
+        self.assertLess(
+            next(index for index, step in enumerate(steps) if step.get("id") == "policy"),
+            next(
+                index
+                for index, step in enumerate(steps)
+                if str(step.get("uses") or "").startswith(f"{AGGREGATOR}@")
+            ),
+        )
+
+    def test_the_policy_reads_the_event_of_the_run(self):
+        env = (_gate_step("policy").get("env") or {})
+        self.assertIn("github.event_name", str(env.get("EVENT") or ""))
+        self.assertIn("github.event.pull_request.base.ref", str(env.get("BASE") or ""))
+        self.assertIn("github.ref", str(env.get("REF") or ""))
 
 
 class AdvisoryPublicationTest(unittest.TestCase):
     """The publication does not block a merge or a release.
 
     A report that could not be published says nothing about the commit, and
-    the gate that blocks merges and releases must not fall for it.
+    the gate that blocks merges and releases must not fall for it. The
+    publication is therefore not a job the gate waits for at all: it runs,
+    its failure is visible in the run, and the verdict does not mention it.
     """
 
     def test_the_publication_does_not_fail_the_run(self):
         self.assertIs(True, _job().get("continue-on-error"))
 
-    def test_the_gate_judges_the_publication_apart(self):
-        env = (list(_gate_job().get("steps") or [])[0].get("env") or {})
-        self.assertIn("ALLURE", env)
-        self.assertIn("needs.publish-allure.result", str(env.get("ALLURE") or ""))
+    def test_the_gate_does_not_wait_for_the_publication(self):
+        self.assertNotIn("publish-allure", list(_gate_job().get("needs") or []))
 
-    def test_a_failed_publication_is_reported_and_does_not_fail_the_gate(self):
-        result = _run_gate_script(ALLURE="failure")
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertIn("::warning::the Allure report was not published", result.stdout)
+    def test_the_publication_still_runs(self):
+        self.assertIn(JOB, (_workflow().get("jobs") or {}))
 
-    def test_a_cancelled_publication_fails_the_gate(self):
-        result = _run_gate_script(ALLURE="cancelled")
-        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertIn("FAILED: the Allure publication was", result.stdout)
-
-    def test_the_gate_still_fails_on_a_failed_leaf(self):
-        result = _run_gate_script(STATIC="failure")
-        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertIn("FAILED: failure", result.stdout)
-
-    def test_the_gate_still_waits_for_the_publication(self):
-        self.assertIn("publish-allure", list(_gate_job().get("needs") or []))
+    def test_the_gate_still_judges_the_decision_jobs(self):
+        # The leaves the gate judges are the decision jobs, and a failure in
+        # one of them is a failure of the gate — the aggregation is given the
+        # results of the jobs the gate needs, and nothing forgives them.
+        needs = list(_gate_job().get("needs") or [])
+        self.assertIn("static", needs)
+        self.assertNotIn(
+            "static",
+            str((_aggregation_step().get("with") or {}).get("allowed-skips") or ""),
+        )
 
 
 if __name__ == "__main__":

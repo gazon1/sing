@@ -129,6 +129,7 @@ jobs:
               - 'mise.toml'
               - '.github/workflows/release.yml'
               - '.github/workflows/semantic-release.yml'
+              - '.github/workflows/ci.yml'
               - '.github/workflows/pr-title.yml'
               - 'scripts/tests/test_release_policy.py'
               - 'scripts/tests/test_semantic_release_workflow.py'
@@ -2048,109 +2049,115 @@ jobs:
   ci-gate:
     name: CI gate
     if: ${{ always() }}
-    needs: [static, tests, concurrency, android, changes, quick, detekt, publish-allure]
+    # The publication of the Allure report is advisory: it is not part of the
+    # verdict, so it is not a job the gate waits for. It still runs, and its
+    # failure is still visible in the run.
+    needs: [static, tests, concurrency, android, changes, quick, detekt]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - name: All required jobs succeeded
+      # Which jobs this event may leave out. The rule is written down once,
+      # here, and it depends on the event: a job the event's conditions make
+      # inapplicable is a skip the gate accepts, and a job the event requires
+      # is a job whose absence is a failure.
+      #
+      # `changes` is never in this list. It runs on every event and it decides
+      # which lanes are applicable, so a gate that could not read it could not
+      # say whether the other jobs should have run.
+      - name: The jobs this event may leave out
+        id: policy
         env:
-          STATIC: ${{ needs.static.result }}
-          TESTS: ${{ needs.tests.result }}
-          CONCURRENCY: ${{ needs.concurrency.result }}
-          ANDROID: ${{ needs.android.result }}
-          CHANGES: ${{ needs.changes.result }}
-          QUICK: ${{ needs.quick.result }}
-          DETEKT: ${{ needs.detekt.result }}
-          ALLURE: ${{ needs.publish-allure.result }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+          REF: ${{ github.ref }}
         run: |
-          echo "job results: $STATIC $TESTS $CONCURRENCY $ANDROID $CHANGES $QUICK $DETEKT"
-          echo "allure publication: $ALLURE"
-          # Check variables by name, not by expanding them into a word list:
-          # an unset variable disappears from `for r in $STATIC ...`, so a
-          # missing required result would otherwise look like a green gate.
-          require_allowed() {
-            local name result
-            for name in "$@"; do
-              result="${!name:-}"
-              case "$result" in
-                success|skipped) ;;
-                *) echo "FAILED: ${result:-<missing>} ($name)"; exit 1 ;;
-              esac
-            done
-          }
-          require_success() {
-            local reason="$1"
-            shift
-            local name result
-            for name in "$@"; do
-              result="${!name:-}"
-              if [ "$result" != "success" ]; then
-                echo "FAILED: $reason expected success, got ${result:-<missing>} ($name)"
-                exit 1
-              fi
-            done
-          }
-
-          # `changes` runs on every event. A skipped or missing result is never
-          # a valid answer.
-          require_success "mandatory job" CHANGES
-
-          # A skipped job is valid only where the event's job condition allows
-          # it. Everywhere else a missing, cancelled or failed verdict fails.
-          case "${GITHUB_EVENT_NAME:-}" in
+          set -euo pipefail
+          case "${EVENT:-}" in
             pull_request)
-              case "${GITHUB_BASE_REF:-}" in
+              case "${BASE:-}" in
                 dev)
-                  require_success "integration pull request" QUICK
-                  require_allowed STATIC TESTS CONCURRENCY ANDROID DETEKT
+                  # The integration pull request proves the fast lane; the
+                  # slow lanes are the ones this pull request may leave out.
+                  echo "allowed_skips=static,tests,concurrency,android,detekt" >> "$GITHUB_OUTPUT"
                   ;;
                 main)
-                  require_success "main pull request" STATIC TESTS CONCURRENCY ANDROID DETEKT
-                  require_allowed QUICK
+                  # The release pull request proves everything but the fast lane.
+                  echo "allowed_skips=quick" >> "$GITHUB_OUTPUT"
                   ;;
                 *)
-                  echo "FAILED: unexpected pull_request base '${GITHUB_BASE_REF:-<missing>}'"
+                  echo "::error::unexpected pull_request base '${BASE:-<missing>}'"
                   exit 1
                   ;;
               esac
               ;;
             push)
-              case "${GITHUB_REF:-}" in
+              case "${REF:-}" in
                 refs/heads/dev)
-                  require_success "integration push" STATIC TESTS CONCURRENCY ANDROID
-                  require_allowed QUICK DETEKT
+                  # The integration push: the four lanes below may not be skipped.
+                  echo "allowed_skips=quick,detekt" >> "$GITHUB_OUTPUT"
                   ;;
                 refs/heads/main)
-                  # This is the release-critical post-merge gate for the exact
-                  # final SHA: none of these leaves may be skipped.
-                  require_success "post-merge release gate" STATIC TESTS CONCURRENCY ANDROID
-                  require_allowed QUICK DETEKT
+                  # The release-critical post-merge gate for the exact final
+                  # SHA: none of static, tests, concurrency or android may be
+                  # skipped.
+                  echo "allowed_skips=quick,detekt" >> "$GITHUB_OUTPUT"
                   ;;
                 *)
-                  echo "FAILED: unexpected push ref '${GITHUB_REF:-<missing>}'"
+                  echo "::error::unexpected push ref '${REF:-<missing>}'"
                   exit 1
                   ;;
               esac
               ;;
             schedule|workflow_dispatch)
-              require_success "$GITHUB_EVENT_NAME" STATIC TESTS CONCURRENCY ANDROID DETEKT
-              require_allowed QUICK
+              echo "allowed_skips=quick" >> "$GITHUB_OUTPUT"
               ;;
             *)
-              echo "FAILED: unsupported event '${GITHUB_EVENT_NAME:-<missing>}'"
+              echo "::error::unsupported event '${EVENT:-<missing>}'"
               exit 1
               ;;
           esac
 
-          # The report publication is advisory: its failure is named here and
-          # does not fail the gate. A cancelled publication is not a failure
-          # of the report but of the run, and it is judged like any other.
-          allure_result="${ALLURE:-}"
-          case "$allure_result" in
-            success|skipped) ;;
-            failure) echo "::warning::the Allure report was not published" ;;
-            *) echo "FAILED: the Allure publication was ${allure_result:-<missing>}"; exit 1 ;;
-          esac
+      # The aggregation is `re-actors/alls-green`, pinned to the commit of its
+      # v1.3.0 release: the action reads the `needs` context, judges every job
+      # by the policy above — a job that had to succeed and did not fails the
+      # gate, a job that was allowed to be skipped and was skipped passes —
+      # and keeps a failure apart from a cancellation.
+      #
+      # The action is used because it is the maintained implementation of a
+      # rule that is easy to get wrong: a job that was skipped because a
+      # dependency failed looks like a success to a gate that only asks
+      # "did the job succeed?", and the gate has to run `always()` to see it.
+      - name: Every required job succeeded
+        uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35
+        with:
+          allowed-skips: ${{ steps.policy.outputs.allowed_skips }}
+          jobs: ${{ toJSON(needs) }}
+
+  # The production release. It exists here and nowhere else: CI is the single
+  # source of the "this commit is green" verdict, and the release workflow
+  # asks for nothing else.
+  #
+  # The job runs only for a push to `main` — never for a pull request, never
+  # for `dev`, never for a schedule, never for a manual run — and it runs
+  # only after `ci-gate` succeeded: `success()` is the implicit condition of
+  # every job with `needs`, and it is written down here so that the gate
+  # cannot be read as "the release happens, whatever the gate said".
+  #
+  # The called workflow is the one in THIS commit — `uses: ./.github/...` is
+  # the repository at the commit of the caller, never the current `main` — and
+  # it is called for the SHA of this run, so the released commit is the commit
+  # the gate verified.
+  release:
+    name: Semantic release
+    if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: [ci-gate]
+    uses: ./.github/workflows/semantic-release.yml
+    with:
+      publish: true
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+    permissions:
+      contents: read
 
   # GitHub Pages publication runs independently from the Gradle runner. It
   # consumes the merged Allure results uploaded by `tests`, never reruns tests,

@@ -109,7 +109,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
 
     def test_a_release_must_be_the_release_main_points_at(self):
         run = step_named(
-            self.jobs["meta"], "Tag must be the release main points at and have a green CI run"
+            self.jobs["meta"], "Tag must be the release main points at"
         )["run"]
         # The tagged commit has to be contained in main...
         self.assertIn('git merge-base --is-ancestor "$GITHUB_SHA" origin/main', run)
@@ -121,14 +121,30 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertIn('"$GITHUB_REF_NAME"', run)
         self.assertIn("origin/main", run)
 
-    def test_the_ci_run_the_release_relies_on_is_a_run_of_main(self):
-        run = step_named(
-            self.jobs["meta"], "Tag must be the release main points at and have a green CI run"
-        )["run"]
-        # The exact commit, the CI workflow, and the branch it ran on.
-        self.assertIn("--workflow ci.yml", run)
-        self.assertIn('--commit "$GITHUB_SHA"', run)
-        self.assertIn("--branch main", run)
+    def test_the_ci_verdict_of_the_release_is_read_from_the_check_runs(self):
+        # The publisher asks the Checks API about the exact commit, not the
+        # workflow runs: the run list has the wrong answer when an old
+        # success and a newer failure coexist.
+        step = step_named(self.jobs["meta"], "The CI gate of this exact commit must be green")
+        run = str(step["run"])
+        self.assertIn("commits/$GITHUB_SHA/check-runs", run)
+        self.assertIn("filter=latest", run)
+        self.assertIn('select(.name == "CI gate")', run)
+        self.assertIn('select(.head_sha == $sha)', run)
+        self.assertIn('select(.app.slug == "github-actions")', run)
+        self.assertIn('select(.status == "completed")', run)
+        self.assertIn('select(.conclusion == "success")', run)
+
+    def test_the_publisher_never_asks_for_a_successful_workflow_run(self):
+        # The old query filtered by success before it limited the sample, so
+        # an old success could vouch for a commit whose latest run failed.
+        for job in self.jobs.values():
+            for step in steps(job):
+                self.assertNotIn("gh run list", str(step.get("run") or ""))
+
+    def test_the_publisher_may_read_the_check_runs_and_nothing_else(self):
+        meta = self.jobs["meta"]
+        self.assertEqual({"checks": "read", "contents": "read"}, meta.get("permissions"))
 
     def test_publish_requires_an_available_rpm_signing_key(self):
         # The publish job does not read the key to decide whether it may run;

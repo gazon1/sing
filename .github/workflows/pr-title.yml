@@ -28,10 +28,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      # The check reads the pull request title out of the event payload and
+      # nothing else: it asks the GitHub API for nothing, so it asks for no
+      # permission to read anything either.
       contents: read
-      pull-requests: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The pull request comes from an untrusted author. The credentials of
+          # the checkout are not needed — the title is in the event payload and
+          # the linter is installed from the lockfile — so they are not kept:
+          # a token that outlives the step is a token a later step can use.
+          persist-credentials: false
 
       # The Node toolchain is pinned in mise.toml, the same file every other
       # tool version is written down in.
@@ -40,7 +48,10 @@ jobs:
           install: true
 
       - name: Install the commit linter
-        run: npm ci
+        # The lockfile is installed without lifecycle scripts: the packages
+        # come from the repository's own lockfile, and a `postinstall` of a
+        # dependency would be code that runs in a workflow a fork can start.
+        run: npm ci --ignore-scripts --no-audit --no-fund
 
       # commitlint reads the message from stdin when no range is given, which
       # is what makes the TITLE the thing being linted: the branch's own

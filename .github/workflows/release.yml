@@ -30,7 +30,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      actions: read
+      # The verdict of the CI gate is read from the check runs of the tagged
+      # commit, so the job needs to read check runs — and nothing else.
+      checks: read
       contents: read
     outputs:
       version: ${{ steps.v.outputs.version }}
@@ -60,7 +62,7 @@ jobs:
       # (the Windows job) or the job that signs with it (the publish job). A
       # job that only computes the version of a release has no business
       # holding a signing key.
-      - name: Tag must be the release main points at and have a green CI run
+      - name: Tag must be the release main points at
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -96,11 +98,11 @@ jobs:
             --check-latest-release "$GITHUB_REF_NAME" origin/main \
             || { echo "::error::$GITHUB_REF_NAME is not the release main points at"; exit 1; }
 
-          # The CI run of this exact commit, on main, that succeeded.
-          n=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --limit 1 \
-                --branch main \
-                --json databaseId --jq 'length')
-          [ "$n" = 1 ] || { echo "::error::no successful ci.yml run for $GITHUB_SHA on main"; exit 1; }
+          # The CI verdict of this exact commit is read from its CHECK
+          # RUNS, in the step below. The publisher does not ask "was there a
+          # successful CI run?" — that question has a wrong answer when an
+          # old success and a newer failure coexist — but "is the CI gate of
+          # THIS commit green?", which has one.
 
           # A published release is immutable. The DRAFT, on the other hand, belongs
           # to semantic-release: it carries the generated release notes, and this
@@ -114,6 +116,57 @@ jobs:
           if [ "$is_draft" = "true" ]; then
             echo "::notice::the semantic-release draft for $GITHUB_REF_NAME will be completed"
           fi
+
+      # The CI gate of THIS commit must be green, and the publisher proves it
+      # itself — independently of the release pipeline that produced the tag.
+      #
+      # The evidence is the check run named `CI gate` of the tagged commit,
+      # read through the Checks API:
+      #
+      # * the endpoint names the exact commit SHA, so the verdict can only be
+      #   the verdict of that commit;
+      # * `filter=latest` answers with the most recent attempt of the check, so
+      #   a rerun replaces the verdict instead of adding a second verdict to
+      #   choose from — an old success cannot stand next to a newer failure;
+      # * the check has to be the one GitHub Actions made (`app.slug`), so a
+      #   check of the same name from another source cannot vouch for CI;
+      # * the check has to have concluded, and to have concluded successfully.
+      #
+      # Everything else is a refusal: no such check, two such checks, a check
+      # of another commit, a check that has not concluded, a check that
+      # concluded badly, and an API that did not answer. A publisher that
+      # cannot read the verdict publishes nothing.
+      - name: The CI gate of this exact commit must be green
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          if ! payload=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?filter=latest&per_page=100"); then
+            echo "::error::the GitHub API did not answer with the check runs of $GITHUB_SHA — nothing is published"
+            exit 1
+          fi
+
+          count=$(jq '[.check_runs[] | select(.name == "CI gate")] | length' <<< "$payload")
+          if [ "$count" != 1 ]; then
+            echo "::error::expected exactly one CI gate check run for $GITHUB_SHA, found $count — nothing is published"
+            exit 1
+          fi
+
+          if ! jq -e --arg sha "$GITHUB_SHA" '
+                .check_runs[]
+                | select(.name == "CI gate")
+                | select(.head_sha == $sha)
+                | select(.app.slug == "github-actions")
+                | select(.status == "completed")
+                | select(.conclusion == "success")
+              ' <<< "$payload" > /dev/null; then
+            echo "::error::the CI gate of $GITHUB_SHA is not a successful GitHub Actions check — nothing is published"
+            exit 1
+          fi
+
+          echo "the CI gate of $GITHUB_SHA is green"
 
       - name: A new release cannot reuse or lower an Android versionCode
         if: github.event_name == 'push'
