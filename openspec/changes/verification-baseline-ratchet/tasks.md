@@ -3,9 +3,12 @@
 - [ ] Record the current detekt suppression count as a committed floor
       (`config/detekt/baseline-count.txt`, 413 today) with a header explaining
       that the number is a ceiling, not a target.
-- [ ] Extend `scripts/build-version-catalog-gate.py` or add a sibling gate that
-      compares the current `baseline-shared.xml` + `baseline-desktopApp.xml`
-      finding count against that floor and prints the delta (not just ok/fail).
+- [ ] Add a gate that compares the current `baseline-shared.xml` +
+      `baseline-desktopApp.xml` finding count against that floor and prints the
+      delta (not just ok/fail). (The version-catalog gate it could have been
+      folded into is gone — ADR
+      `docs/decisions/2026-12-17-one-version-one-place.md` — so this is a new
+      script, not an extension of an existing one.)
 - [ ] Add the gate to `check.sh` and to the lint CI job. It must be blocking.
 - [ ] Write a `--update-baseline-count` path that raises the floor only, and
       refuses to lower it.

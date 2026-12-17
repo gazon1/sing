@@ -7,7 +7,7 @@ plugins {
     // deferred-backlog.md, which nothing could verify. Kover turns it into a number CI
     // can defend. See ADR 2026-10-05-positive-tests-for-every-detekt-rule.
     //
-    // `id(...)` and NOT `alias(libs.plugins.kover)`. settings.gradle.kts applies
+    // `id(...)` and NOT an alias with a version. settings.gradle.kts applies
     // `org.jetbrains.kotlinx.kover.aggregation` (main, 7bba7678), which puts the Kover
     // plugin on the classpath with no resolvable version. Asking for it again with the
     // version attached fails configuration outright — "the plugin is already on the

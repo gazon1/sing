@@ -8,13 +8,13 @@ import java.time.Duration as JavaDuration
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
-    alias(libs.plugins.androidMultiplatformLibrary)
+    id("com.android.kotlin.multiplatform.library")
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.kotlinxSerialization)
     // Koin Compiler Plugin — validates classic DSL (single { ... }) at compile time.
     // No @Single/@Factory annotations needed; koin-annotations 4.x is incompatible (see AGENTS.md).
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     alias(libs.plugins.detekt)
 }
 

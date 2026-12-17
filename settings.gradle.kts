@@ -39,6 +39,39 @@ pluginManagement {
         mavenCentral()
         gradlePluginPortal()
     }
+    // The DEFAULT version of every plugin this build applies.
+    //
+    // A module applies a plugin by its id alone — `id("com.android.application")` —
+    // and the number comes from here. That is the whole point: the version of a
+    // plugin lives in exactly one place (gradle.properties, read through
+    // `providers.gradleProperty`), and no module repeats it.
+    //
+    // It cannot live in the version catalog: the catalog hands a version to the
+    // plugin ONLY through an alias, and an alias in a module's `plugins {}` block
+    // is the second copy of the number the user had to delete. The catalog stays
+    // the catalogue of libraries; this block is the catalogue of build plugins.
+    // ADR 2026-12-17-one-version-one-place.
+    plugins {
+        // The DOT form of `version(...)` is deliberate. Dependabot's Gradle
+        // parser reads a plugin's version out of a `plugins { }` block with the
+        // regex `version\s+<token>` — the infix form `version <expression>`
+        // matches it, and the expression it would capture here is
+        // `providers.gradleProperty(`, which is not a version. The dot form has
+        // no whitespace after `version`, so the parser sees no version at all
+        // and leaves the plugin alone: these four versions are the build's own,
+        // and a bump of them is a change of `gradle.properties`.
+        id("com.android.application").version(providers.gradleProperty("agpVersion").get()).apply(false)
+        id(
+            "com.android.kotlin.multiplatform.library",
+        ).version(providers.gradleProperty("agpVersion").get()).apply(false)
+        id("com.google.devtools.ksp").version(providers.gradleProperty("kspVersion").get()).apply(false)
+        id(
+            "io.insert-koin.compiler.plugin",
+        ).version(providers.gradleProperty("koinCompilerPluginVersion").get()).apply(false)
+        id(
+            "org.jetbrains.kotlinx.kover.aggregation",
+        ).version(providers.gradleProperty("koverVersion").get()).apply(false)
+    }
     // Map plugin id "koin" → module "io.insert-koin:koin-gradle-plugin".
     // Koin 4.x publishes the compiler as a plain Gradle plugin JAR without a
     // plugin-marker artifact, so the plugins DSL alone can't resolve it.
@@ -49,8 +82,19 @@ pluginManagement {
             }
             // The compiler plugin (io.insert-koin.compiler.plugin) also lacks a
             // plugin-marker artifact in some releases; resolve it explicitly.
+            //
+            // The version is read from the property, NOT from `requested.version`:
+            // a plugin whose version comes from the DEFAULT declared in
+            // `pluginManagement.plugins` arrives here with a null
+            // `requested.version` (the default is applied after this strategy
+            // runs), and the module coordinate would read
+            // "io.insert-koin:koin-compiler-gradle-plugin:null". One number, one
+            // place — gradle.properties — is read here and by the default above.
             if (requested.id.id == "io.insert-koin.compiler.plugin") {
-                useModule("io.insert-koin:koin-compiler-gradle-plugin:${requested.version}")
+                useModule(
+                    "io.insert-koin:koin-compiler-gradle-plugin:" +
+                        providers.gradleProperty("koinCompilerPluginVersion").get(),
+                )
             }
         }
     }
@@ -106,11 +150,30 @@ plugins {
     //
     // Every module in this build therefore asks for 21, and no build step
     // needs a JDK that only the portal could have provisioned.
-    // Settings-level Kover. The version must match `kover` in gradle/libs.versions.toml;
-    // `scripts/build-version-catalog-gate.py` fails the build if the two drift.
+    // Settings-level Kover.
+    //
+    // The version lives in gradle.properties (`koverVersion`) and reaches the
+    // build through `pluginManagement.plugins` above — nowhere else. Kover is
+    // not a dependency of the application — it is a dependency of the TESTING
+    // stage: it measures coverage of the app's classes, and the app never
+    // depends on it. The version catalog is the catalogue of what the app
+    // ships and consumes, so a tool that only the build uses does not belong
+    // in it.
+    //
+    // Before this, the version was in BOTH places: the catalog said 0.9.11 and
+    // the settings script said 0.9.11. That is two sources of truth about one
+    // number, and the worse half of it: a Dependabot bump of the catalog entry
+    // did NOT change the version this build applied — the bump was a no-op, and
+    // a Python gate existed only to tell the two apart.
+    //
+    // What Dependabot does NOT cover any more: it parses nothing out of
+    // `gradle.properties`, so a version that lives only there stops being
+    // proposed for a bump. Kover's bump is a change of that file now — and CI's
+    // `Toolchain build` lane compiles the project against it either way.
+    //
     // The `.aggregation` id is the settings-level variant: the plain id resolves to the
     // project plugin, which Gradle refuses to apply to a Settings object.
-    id("org.jetbrains.kotlinx.kover.aggregation") version "0.9.11"
+    id("org.jetbrains.kotlinx.kover.aggregation")
 }
 
 // Coverage is measured across every test JVM in the build, not per project.

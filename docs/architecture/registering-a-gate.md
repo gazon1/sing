@@ -113,6 +113,7 @@ gh api repos/gazon1/sing/branches/main/protection \
 | DI fixture sync | a Koin definition and the fixture table disagree | CI → `Static gates` → "DI fixture matches the definitions" | `CI gate` |
 | ktlint | the formatting of the Kotlin sources | CI → `detekt` → "ktlint (formatting)" | `CI gate` |
 | detekt | the semantics of the modules the change reaches | CI → `detekt` → "Gradle (detekt)" | `CI gate` |
+| the toolchain itself | the project compiles, and the analyser runs, with the pinned versions | CI → `Toolchain build` → "Compile every module" / "detekt" | `CI gate` — required when the pull request changes the build, skipped otherwise |
 | the gate suite's own tests | the tooling's tests | CI → `Static gates` → "the tooling's own tests" | `CI gate` |
 | the application tests | the JVM, Android and E2E lanes | CI → `JVM tests`, `Android (free|pro)`, `e2e.yml` | `CI gate` for the JVM and Android lanes; the E2E workflow is classified separately |
 | easement | the architecture boundaries | easement → `check` | `easement` |
