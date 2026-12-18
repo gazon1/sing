@@ -281,7 +281,6 @@ delete the rows, and only then soft-delete the task.
   calendar sync — can write a reminder for the task in the gap between them. A reminder
   written in that gap would belong to a task that has left the active lists, and its alarm
   would still fire for it.
-
 - An **unconfirmed** cancellation does not keep the rows: the row is what makes a leftover
   alarm harmless — an alarm that fires afterwards finds no row and shows nothing.
 - A **failed** row deletion keeps the task: the task stays where the user can see it and
