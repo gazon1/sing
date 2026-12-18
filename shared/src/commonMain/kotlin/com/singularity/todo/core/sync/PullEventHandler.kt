@@ -111,7 +111,7 @@ internal class PullEventHandler(
                                 corrupt = true,
                             )
                         }
-                applyRemote(writer.documentFromRow(event.entityId, obj))
+                applyRemote(writer.documentFromRow(event.entityType, event.entityId, obj))
                 log.d { "Pull event [${event.eventType}][lsn=${event.serverLsn}]: applied" }
                 ApplyOutcome.Applied
             }

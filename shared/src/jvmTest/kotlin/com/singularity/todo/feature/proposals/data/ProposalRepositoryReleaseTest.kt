@@ -14,6 +14,7 @@ import com.singularity.todo.feature.proposals.domain.model.ProposalSource
 import com.singularity.todo.feature.proposals.domain.model.ProposalTargetKind
 import com.singularity.todo.feature.proposals.domain.model.TaskValue
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
+import com.singularity.todo.test.fakes.FakeUnitOfWork
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.AfterTest
@@ -63,6 +64,7 @@ class ProposalRepositoryReleaseTest {
             items = db.proposalItemDao(),
             clock = Clock.System,
             currentUser = FakeProfileAwareCurrentUser(forUser),
+            unitOfWork = FakeUnitOfWork(),
         )
 
     @Test

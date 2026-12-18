@@ -10,6 +10,8 @@ import com.singularity.todo.core.error.toAppError
 import com.singularity.todo.core.serialization.StableJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.time.Clock
 
 /**
@@ -77,6 +79,17 @@ internal class PullPhase(
          */
         const val MAX_SHELVED_INBOUND_ROWS = 200
     }
+
+    /**
+     * The owner whose account-scoped profile snapshot is already reconciled in
+     * this pull phase. A process that just upgraded from a legacy client may hold
+     * a cursor past profile events it was never allowed to receive; the snapshot
+     * restores live profiles and tombstones regardless of the cursor. Tracking the
+     * owner rather than a boolean also covers signing into another account in the
+     * same process. A failed reconciliation is not marked done, so the next pull
+     * retries it.
+     */
+    private var profileSnapshotSynchronizedForOwner: String? = null
 
     /**
      * What one pulled event did, from the loop's point of view.
@@ -199,8 +212,16 @@ internal class PullPhase(
         scope: SyncScope,
     ): Boolean {
         val dao = shadowDao ?: return true
-        val data = event.data as? kotlinx.serialization.json.JsonObject ?: return true
+        val data = event.data as? JsonObject ?: return true
         if (event.eventType == SyncEventType.DELETED) return true
+        // A document of an account-scoped type — a profile — belongs to the account,
+        // not to the profile this device happens to be working in. Its shadow is
+        // written in the account scope, because that is the scope the local diff is
+        // taken against: a shadow written under the working profile would be a
+        // shadow of a row that was never queued there, and the next local edit would
+        // be diffed against nothing.
+        val shadowScope =
+            if (event.entityType.isAccountScoped) scope.accountScope() else scope
         val json =
             com.singularity.todo.core.serialization.StableJson.encodeToString(
                 kotlinx.serialization.json.JsonObject
@@ -210,9 +231,13 @@ internal class PullPhase(
         // One operation, and it says whether it happened: the shadow is what the
         // next push diffs against, and a shadow written under a profile that was
         // deleted while the pull was running is a row about a namespace nobody reads.
+        //
+        // The account scope has no profile row to ask about — it belongs to the
+        // account itself — so the liveness guard inside the operation answers it
+        // for the account scope and asks about the profile row for the rest.
         return dao.confirmPulledEntity(
-            ownerId = scope.ownerId,
-            profileId = scope.profileId,
+            ownerId = shadowScope.ownerId,
+            profileId = shadowScope.profileId,
             entityType = event.entityType.key,
             entityId = event.entityId,
             json = json,
@@ -250,6 +275,11 @@ internal class PullPhase(
         sinceLsn: Long,
     ): PhaseResult<PullSummary> =
         try {
+            val snapshotFailure = reconcileProfileSnapshot(scope)
+            if (snapshotFailure != null) {
+                phases.pullFailed(snapshotFailure, sinceLsn)
+                return PhaseResult.Failed(snapshotFailure)
+            }
             when (val result = pullPages(scope, sinceLsn)) {
                 is PageResult.Ok -> {
                     phases.setStatus(SyncEngineStatus.Idle)
@@ -276,6 +306,101 @@ internal class PullPhase(
         }
 
     /**
+     * Applies the server's account-scoped profile snapshot through the normal
+     * profile handler. Idempotent: live documents upsert the profile, tombstones
+     * remove it with its content. Runs before the feed so newer feed events apply
+     * after the snapshot.
+     */
+    private suspend fun reconcileProfileSnapshot(scope: SyncScope): AppError? {
+        if (profileSnapshotSynchronizedForOwner == scope.ownerId) return null
+        val documents =
+            fetchProfileSnapshot().getOrElse { failure ->
+                return failure as? AppError ?: failure.toAppError()
+            }
+        val error = applyProfileSnapshotDocuments(documents)
+        if (error == null) {
+            profileSnapshotSynchronizedForOwner = scope.ownerId
+        }
+        return error
+    }
+
+    private suspend fun fetchProfileSnapshot(): Result<List<JsonObject>> =
+        try {
+            Result.success(api.getProfileSnapshot())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e.toAppError())
+        }
+
+    private suspend fun applyProfileSnapshotDocuments(documents: List<JsonObject>): AppError? {
+        if (documents.isEmpty()) return null
+        val handler =
+            getHandlers()[DocType.Profile] ?: return AppError.Persistence(
+                "The profile snapshot cannot be applied: no profile handler is registered",
+                code = "sync.profile_snapshot_unavailable",
+            )
+        for (document in documents) {
+            val error = applyProfileSnapshotDocument(document, handler)
+            if (error != null) return error
+        }
+        return null
+    }
+
+    private suspend fun applyProfileSnapshotDocument(
+        document: JsonObject,
+        handler: EntityApply,
+    ): AppError? {
+        val entityId =
+            (document["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                ?: return AppError.Network(
+                    "A profile snapshot document has no string 'id'",
+                    code = "sync.malformed_response",
+                )
+        val event =
+            SyncEvent(
+                serverLsn = 0,
+                entityId = entityId,
+                entityType = DocType.Profile,
+                eventType = SyncEventType.UPDATED,
+                data = document,
+                createdAt = 0,
+                protocolVersion = SyncProtocol.CURRENT_PROTOCOL_VERSION,
+                profileId = "",
+            )
+        val outcome =
+            try {
+                handler.apply(event)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                return e.toAppError()
+            }
+        return when (outcome) {
+            ApplyOutcome.Applied -> {
+                null
+            }
+
+            is ApplyOutcome.Skipped -> {
+                val error =
+                    AppError.Network(
+                        "Profile snapshot document $entityId could not be applied: ${outcome.reason}",
+                        code = "sync.profile_snapshot_failed",
+                    )
+                phases.protocolViolation(error)
+                error
+            }
+
+            is ApplyOutcome.Failed -> {
+                AppError.Persistence(
+                    "Profile snapshot document $entityId could not be applied: ${outcome.reason}",
+                    code = "sync.profile_snapshot_failed",
+                )
+            }
+        }
+    }
+
+    /**
      * Executes the pagination loop and returns the pull outcome.
      * On a [PageResult.Stalled], records the failure and returns [PhaseResult.Failed].
      */
@@ -285,7 +410,6 @@ internal class PullPhase(
     ): PageResult {
         var maxLsn = sinceLsn
         var readFrom = sinceLsn
-        var lastPageFull = false
         var stalled: String? = null
         var received = 0
         var applied = 0
@@ -293,40 +417,85 @@ internal class PullPhase(
 
         var keepGoing = true
         while (keepGoing) {
-            val page = api.getEventsSince(readFrom, limit = PULL_PAGE_SIZE)
-            if (page.isEmpty()) {
+            val page =
+                api.getEventsSincePage(
+                    sinceLsn = readFrom,
+                    limit = PULL_PAGE_SIZE,
+                    capabilities = SyncContract.CURRENT_CAPABILITIES,
+                )
+            if (page.protocolViolations.isNotEmpty()) {
+                page.protocolViolations.forEach { violation ->
+                    dropped++
+                    phases.protocolViolation(
+                        AppError.Network(violation.reason, code = violation.code),
+                    )
+                }
+            }
+            if (page.events.isEmpty() && !page.hasMore && page.protocolViolations.isEmpty()) {
+                val next = maxOf(readFrom, page.nextLsn)
+                if (next > readFrom) maxLsn = maxOf(maxLsn, next)
                 keepGoing = false
             } else {
-                received += page.size
-                lastPageFull = page.size >= PULL_PAGE_SIZE
-
-                val outcome = applyPage(page, scope)
+                received += page.events.size
+                val outcome = applyPage(page.events, scope)
                 applied += outcome.applied
                 dropped += outcome.dropped
-                maxLsn = maxOf(maxLsn, outcome.maxLsn)
                 stalled = outcome.stalled
 
-                val next = page.maxOf { it.serverLsn }
-                if (next <= readFrom) {
+                val next =
+                    maxOf(
+                        readFrom,
+                        outcome.maxLsn,
+                        page.events.maxOfOrNull { it.serverLsn } ?: readFrom,
+                        page.nextLsn,
+                    )
+                if (stalled != null) {
+                    maxLsn = maxOf(maxLsn, outcome.maxLsn)
+                    keepGoing = false
+                } else if (next <= readFrom) {
                     log.w {
                         "The feed returned no position past lsn=$readFrom; " +
                             "stopping rather than asking again for the same page"
                     }
+                    maxLsn = maxOf(maxLsn, outcome.maxLsn)
                     keepGoing = false
                 } else {
                     readFrom = next
-                    keepGoing = stalled == null && lastPageFull
+                    maxLsn = maxOf(maxLsn, next)
+                    keepGoing = page.hasMore
                 }
             }
         }
 
-        if (lastPageFull && stalled == null) {
-            log.d {
-                "A page of exactly $PULL_PAGE_SIZE events arrived; the feed may hold " +
-                    "more, and a client-only loop cannot tell. The next cycle asks again."
-            }
-        }
+        return finishPull(scope, maxLsn, stalled, received, applied, dropped)
+    }
 
+    /**
+     * The end of a pull: the cursor, the mark, and what the pull reports.
+     *
+     * The three ways a pull stops are told apart here, and each of them says
+     * something different:
+     *
+     * - the scope is gone — the profile was deleted while the pull was running, so
+     *   nothing this pull writes can be kept;
+     * - the pull stalled — the device stopped before an event it could not handle,
+     *   and the account is not up to date;
+     * - the mark could not be written — the profile went away between the cursor
+     *   and the mark.
+     *
+     * A stalled pull is not a successful one, and the timestamp would say it was:
+     * the device stopped before the event. The cursor still moves to the position
+     * before the event — that is what makes the redelivery happen — but the success
+     * mark does not.
+     */
+    private suspend fun finishPull(
+        scope: SyncScope,
+        maxLsn: Long,
+        stalled: String?,
+        received: Int,
+        applied: Int,
+        dropped: Int,
+    ): PageResult {
         // Persist the server LSN so the next pull resumes from this point. On a
         // stalled pull this is the position *before* the event that could not be
         // handled: the events before it are done and need not be read again, and
@@ -341,53 +510,65 @@ internal class PullPhase(
         if (!cursorMoved) {
             // The scope is gone: nothing this pull writes can be kept, and the cycle
             // cannot be reported as a successful one for a profile that does not exist.
-            val error =
+            return stalledPull(
                 AppError.Persistence(
                     "Sync stopped: the profile this pull belongs to was deleted. Its cursor " +
                         "and its shelved events went with it, and nothing is written into a " +
                         "profile that is not there.",
                     code = "sync.pull_scope_gone",
-                )
-            phases.recordPullResult(Result.failure(error))
-            phases.setStatus(SyncEngineStatus.Failure(error))
-            return PageResult.Stalled(error, received, applied, dropped)
+                ),
+                received,
+                applied,
+                dropped,
+            )
         }
 
         if (stalled != null) {
-            // A stalled pull is not a successful one, and the timestamp would say it
-            // was: the device stopped before the event, and the account is not up to
-            // date. The cursor still moves to the position before the event — that
-            // is what makes the redelivery happen — but the success mark does not.
-
-            val error =
+            return stalledPull(
                 AppError.Persistence(
                     "Sync stopped: $stalled. The events after it will keep arriving, " +
                         "and this device will not apply them until that one can be.",
                     code = "sync.pull_stalled",
-                )
-            phases.recordPullResult(Result.failure(error))
-            phases.setStatus(SyncEngineStatus.Failure(error))
-            return PageResult.Stalled(error, received, applied, dropped)
+                ),
+                received,
+                applied,
+                dropped,
+            )
         }
 
         if (!stateRepository.recordSuccessfulSync(scope, clock.now().toEpochMilliseconds())) {
             // The profile went away between the cursor and the mark. The mark says
             // "this account is up to date", and it must not be stamped for a profile
             // that does not exist.
-            val error =
+            return stalledPull(
                 AppError.Persistence(
                     "Sync stopped: the profile this pull belongs to was deleted before the " +
                         "sync could be marked as done.",
                     code = "sync.pull_scope_gone",
-                )
-            phases.recordPullResult(Result.failure(error))
-            phases.setStatus(SyncEngineStatus.Failure(error))
-            return PageResult.Stalled(error, received, applied, dropped)
+                ),
+                received,
+                applied,
+                dropped,
+            )
         }
 
         val summary = PullSummary(received, applied, dropped)
         phases.recordPullResult(Result.success(summary))
         return PageResult.Ok(summary, maxLsn)
+    }
+
+    /**
+     * Reports a pull that stopped, and says so the same way every time.
+     */
+    private fun stalledPull(
+        error: AppError,
+        received: Int,
+        applied: Int,
+        dropped: Int,
+    ): PageResult.Stalled {
+        phases.recordPullResult(Result.failure(error))
+        phases.setStatus(SyncEngineStatus.Failure(error))
+        return PageResult.Stalled(error, received, applied, dropped)
     }
 
     /** Result of [pullPages]. */
@@ -465,7 +646,7 @@ internal class PullPhase(
                     dropped++
                     stalled = "an event this client cannot apply is at lsn=${event.serverLsn}"
                     log.w {
-                        "Dropping event at lsn=${event.serverLsn} for unknown type " +
+                        "Dropping event at lsn=${event.serverLsn} for type " +
                             "${event.entityType.key}; cursor stays at $maxLsn"
                     }
                     stop = true

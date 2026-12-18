@@ -5,6 +5,7 @@ import com.singularity.todo.core.ids.ProposalId
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
+import com.singularity.todo.test.fakes.FakeUnitOfWork
 import com.singularity.todo.test.fakes.RecordingCrashReportingPort
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -167,6 +168,7 @@ class ProposalRepositoryRefreshStatusTest {
         items = items,
         clock = clock,
         currentUser = FakeProfileAwareCurrentUser(),
+        unitOfWork = FakeUnitOfWork(),
         log = log,
         crashReporter = crashReporter,
     )

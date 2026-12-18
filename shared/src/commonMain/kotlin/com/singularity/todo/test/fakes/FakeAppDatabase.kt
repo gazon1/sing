@@ -2175,6 +2175,25 @@ private class FakeSyncOutboxDao(private val store: MutableStateFlow<Map<String, 
                 nextAttemptAt == null || nextAttemptAt <= now
             }.sortedBy { it.createdAt }
 
+    /**
+     * The account-scoped rows: the ones whose profile id is empty.
+     *
+     * The account scope holds the rows that belong to the account rather than to
+     * one of its profiles — the profile documents. They are offered beside the
+     * active profile's rows, and every patch says which scope its row lives in.
+     */
+    override suspend fun getPendingAccountScope(
+        now: Long,
+        ownerId: String,
+    ): List<SyncOutboxEntity> =
+        store.value.values
+            .filter { it.ownerId == ownerId && it.profileId.isEmpty() }
+            .filter { it.claimToken == null }
+            .filter {
+                val nextAttemptAt = it.nextAttemptAt
+                nextAttemptAt == null || nextAttemptAt <= now
+            }.sortedBy { it.createdAt }
+
     override suspend fun countPendingFor(ownerId: String): Int = store.value.values.count { it.ownerId == ownerId }
 
     override suspend fun insert(entity: SyncOutboxEntity) {

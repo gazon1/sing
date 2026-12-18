@@ -179,6 +179,11 @@ internal class SyncPatchBuilder(
                 // while losing against one it touched later. That is the hybrid part.
                 hlc = hlc,
                 timestampMs = nowMillis,
+                // The scope the row lives in, said by the patch. The server reads the
+                // scope from the patch, so a row of another scope — an account-scoped
+                // profile document — is applied where it belongs rather than under
+                // the scope of the request that carried it.
+                profileId = scope.profileId,
             )
 
         val shadowRow =

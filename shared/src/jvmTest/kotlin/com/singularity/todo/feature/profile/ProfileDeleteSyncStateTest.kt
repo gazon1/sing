@@ -6,6 +6,7 @@ import com.singularity.todo.core.database.NoteEntity
 import com.singularity.todo.core.database.ProfileEntity
 import com.singularity.todo.core.database.RoomUnitOfWork
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.sync.FakeSyncRepository
 import com.singularity.todo.core.sync.SyncDeadLetterEntity
 import com.singularity.todo.core.sync.SyncStateEntity
 import com.singularity.todo.core.wipe.ContentResetResult
@@ -285,6 +286,11 @@ class ProfileDeleteSyncStateTest {
                     },
                     syncOutboxDaoProvider = { db.syncOutboxDao() },
                     unitOfWorkProvider = { RoomUnitOfWork(db) },
+                    // The delete announces the profile's removal as a document in the
+                    // account scope, so it needs a queue to write it to. The queue is a
+                    // fake here: what this suite is about is the delete's own
+                    // statements, not the patch they carry.
+                    syncRepositoryProvider = { FakeSyncRepository() },
                 ),
         )
 

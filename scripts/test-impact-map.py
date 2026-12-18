@@ -415,6 +415,21 @@ GATE_AREAS: tuple[str, ...] = (
     'openspec/',
 )
 
+#: The configuration directories that are production INPUTS of a module.
+#:
+#: `config/app-config/` holds the Pkl modules of the application
+#: configuration: the build evaluates them, generates the Kotlin of them, and
+#: `commonMain` compiles the result. A change there can break the tests of
+#: `:shared` and of the modules that compile against it, so the map selects
+#: them — a map that selected nothing for a Pkl edit would report a change
+#: that breaks nothing.
+#:
+#: The rule is NARROW on purpose: the other files under `config/` are the
+#: tools' own configuration, and they keep the gate-only routing they have.
+PRODUCTION_CONFIG_AREAS: tuple[str, ...] = (
+    'config/app-config/',
+)
+
 #: The gradle task that runs the test classes of each SOURCE SET.
 #:
 #: The task belongs to the source set and not to the module: `shared` carries
@@ -947,6 +962,22 @@ def map_tests(paths: list[str], tests: list[TestClass]) -> tuple[list[str], list
     tree_wide = [test for test in tests if _is_tree_wide(test)]
 
     for path in paths:
+        if path.startswith(PRODUCTION_CONFIG_AREAS):
+            # The application configuration is a production input of `:shared`,
+            # so the tests that can break are the tests of `:shared` and of
+            # the modules that compile against it, plus every tree-wide gate.
+            reach = _reach_of('shared') or {test.module for test in tests}
+            reason = (
+                f'{path} — the application configuration is a production input of :shared, '
+                'so the tests of :shared and of the modules it reaches can break'
+            )
+            for test in tests:
+                if test.module in reach:
+                    selected.setdefault(test.qualified_name, reason)
+            for test in tree_wide:
+                selected.setdefault(test.qualified_name, reason)
+            continue
+
         if path.startswith(GATE_AREAS):
             reasons.append(f'{path} — a change to the gates, not to the app')
             continue

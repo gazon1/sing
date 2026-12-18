@@ -30,7 +30,35 @@ import kotlinx.coroutines.flow.Flow
 data class SyncScope(val ownerId: String, val profileId: String) {
     init {
         require(ownerId.isNotBlank()) { "ownerId must not be blank" }
-        require(profileId.isNotBlank()) { "profileId must not be blank" }
+        // The empty profile id is the **account scope**: the rows that belong to the
+        // account rather than to one of its profiles. A profile document lives there,
+        // because the profile list is one list per account — a device working in
+        // `work` still has to learn that `home` was deleted. See ADR
+        // `2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope`.
+        //
+        // A profile id of whitespace is still a mistake: it is neither a profile nor
+        // the account scope, and it would be a key nothing can be stored under.
+        require(profileId.isEmpty() || profileId.isNotBlank()) {
+            "profileId must name a profile or be empty — the empty one is the account scope"
+        }
+    }
+
+    /**
+     * Whether this scope is the **account scope** — the rows that belong to the
+     * account rather than to one of its profiles.
+     */
+    val isAccountScoped: Boolean get() = profileId.isEmpty()
+
+    /**
+     * The account scope of the same account: the same owner, and no profile.
+     */
+    fun accountScope(): SyncScope = SyncScope(ownerId = ownerId, profileId = "")
+
+    companion object {
+        /**
+         * The account scope of [ownerId] — the scope the profile documents live in.
+         */
+        fun account(ownerId: String): SyncScope = SyncScope(ownerId = ownerId, profileId = "")
     }
 }
 

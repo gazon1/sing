@@ -642,6 +642,69 @@ class TreeReadingTest(unittest.TestCase):
         self.assertIn(gate.qualified_name, selected)
 
 
+class AppConfigRoutingTest(unittest.TestCase):
+    """A Pkl change is a change to the application, not to the gates.
+
+    `config/app-config/` holds the modules the build evaluates into the
+    Kotlin that `commonMain` compiles. The map used to treat every file under
+    `config/` as gate configuration, so a Pkl edit selected no consumer test —
+    and a map that selects nothing is a map that says a broken build is fine.
+    """
+
+    def _tests(self) -> list[impact.TestClass]:
+        return [
+            test_class('com.singularity.todo.core.config.AppConfigValuesTest', 'core.config'),
+            test_class('com.singularity.todo.core.config.AppConfigSourceTest', 'core.config'),
+            test_class('com.singularity.todo.feature.tasks.TaskTest', 'feature.tasks'),
+        ]
+
+    def test_a_change_in_the_root_module_selects_the_tests_of_the_consumers(self):
+        selected, _ = impact.map_tests(['config/app-config/AppConfig.pkl'], self._tests())
+
+        self.assertIn('com.singularity.todo.core.config.AppConfigValuesTest', selected)
+        self.assertIn('com.singularity.todo.feature.tasks.TaskTest', selected)
+
+    def test_a_change_in_a_nested_module_selects_the_same_coverage(self):
+        selected, _ = impact.map_tests(['config/app-config/parts/Deep.pkl'], self._tests())
+
+        self.assertIn('com.singularity.todo.core.config.AppConfigValuesTest', selected)
+
+    def test_the_allowlist_of_the_evaluation_selects_the_same_coverage(self):
+        selected, _ = impact.map_tests(
+            ['config/app-config/approved-environment.tsv'], self._tests()
+        )
+
+        self.assertIn('com.singularity.todo.core.config.AppConfigValuesTest', selected)
+
+    def test_the_selection_is_never_empty_for_a_configuration_change(self):
+        for path in (
+            'config/app-config/AppConfig.pkl',
+            'config/app-config/parts/Deep.pkl',
+            'config/app-config/approved-environment.tsv',
+        ):
+            with self.subTest(path=path):
+                selected, _ = impact.map_tests([path], self._tests())
+
+                self.assertTrue(selected)
+
+    def test_an_unrelated_config_file_selects_no_app_test(self):
+        """The other files under `config/` are the tools' own — gate-only still holds."""
+        selected, _ = impact.map_tests(['config/detekt/detekt.yml'], self._tests())
+
+        self.assertEqual([], selected)
+
+    def test_a_tree_wide_gate_is_selected_for_a_configuration_change(self):
+        gate = test_class(
+            'com.singularity.todo.arch.UnnamedGate',
+            'arch',
+            source='class UnnamedGate { }',
+            task=':shared:archTest',
+        )
+        selected, _ = impact.map_tests(['config/app-config/AppConfig.pkl'], [gate])
+
+        self.assertIn(gate.qualified_name, selected)
+
+
 class ArchTaskTest(unittest.TestCase):
     """The architecture gates run in a task of their own."""
 

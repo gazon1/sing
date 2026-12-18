@@ -98,6 +98,10 @@ interface SyncShadowDao {
      *
      * The in-flight marker is left alone: only the confirmed state moves.
      *
+     * The account scope is exempt from the liveness check: it names no profile — it
+     * belongs to the account itself — so there is no profile row to ask about. The
+     * profile scopes ask about their row, and the default profile is always alive.
+     *
      * @return whether the shadow was written.
      */
     @Transaction
@@ -108,7 +112,9 @@ interface SyncShadowDao {
         entityId: String,
         json: String,
     ): Boolean {
-        if (profileId != DEFAULT_PROFILE_ID && !profileRowExists(profileId)) return false
+        if (profileId.isNotEmpty() && profileId != DEFAULT_PROFILE_ID && !profileRowExists(profileId)) {
+            return false
+        }
         val updated = updateConfirmed(ownerId, profileId, entityType, entityId, json)
         if (updated == 0) {
             // No shadow yet: this entity was never pushed by this device, and one is

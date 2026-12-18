@@ -242,6 +242,33 @@ class SyncProfileLivenessGuardTest {
         }
 
     /**
+     * The account scope is alive without a row.
+     *
+     * The account scope names no profile: it holds the rows that belong to the
+     * account itself — the profile documents among them — so there is no profile
+     * row to ask about. A guard that asked anyway would find nothing and refuse
+     * every write the pull makes for the account's own rows, and the pull would
+     * stop on the first profile document it received.
+     */
+    @Test
+    fun `the account scope is alive without a row`() =
+        runTest {
+            val dao = db.syncShadowDao()
+
+            val written =
+                dao.confirmPulledEntity(
+                    ownerId = OWNER,
+                    profileId = "",
+                    entityType = "profile",
+                    entityId = "p-1",
+                    json = "{}",
+                )
+
+            assertTrue(written, "the account scope has no profile row and is always alive")
+            assertNotNull(dao.get(OWNER, "", "profile", "p-1"), "and the shadow is written")
+        }
+
+    /**
      * The profile's owner does not decide whether it is alive.
      *
      * The guard asks one question: is the profile's row still there? It does not

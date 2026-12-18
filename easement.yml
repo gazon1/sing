@@ -32,13 +32,15 @@ components:
   mvi: { in: mvi }
   pro: { in: pro }
   shared: { in: shared }
+  shared-test-fixtures: { in: shared-test-fixtures }
 
 rules:
   adr-cli: { may_depend_on: [adr-core, core-base], because: "CLI sits on top of adr-core and core-base" }
   adr-core: { may_depend_on: [core-base], because: "adr-core builds on core-base primitives" }
   androidApp: { may_depend_on: [pro, shared], because: "Android app composes pro and shared" }
-  desktopApp: { may_depend_on: [shared], because: "desktop app composes shared" }
+  desktopApp: { may_depend_on: [shared, shared-test-fixtures], because: "desktop app composes shared, and its tests use the shared test fixtures" }
   pro: { may_depend_on: [shared], because: "pro builds on shared" }
   mvi: { may_depend_on: [], because: "the MVI runtime stands on coroutines and lifecycle alone — no project of the application's" }
   shared: { may_depend_on: [mvi, adr-core, core-base], because: "shared builds on the MVI runtime, adr-core and core-base" }
-  tests: { may_depend_on: [adr-cli, adr-core, androidApp, core-base, desktopApp, mvi, pro, shared], because: "tests may reach any component" }
+  shared-test-fixtures: { may_depend_on: [shared], because: "the fixtures are doubles of the application's own types - they speak the production sync contract" }
+  tests: { may_depend_on: [adr-cli, adr-core, androidApp, core-base, desktopApp, mvi, pro, shared, shared-test-fixtures], because: "tests may reach any component" }
