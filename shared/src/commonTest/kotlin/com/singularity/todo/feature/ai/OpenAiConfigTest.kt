@@ -2,6 +2,7 @@
 
 package com.singularity.todo.feature.ai
 
+import com.singularity.todo.core.config.AppConfigValues
 import com.singularity.todo.core.llm.ApiKey
 import com.singularity.todo.core.llm.LlmProvider
 import com.singularity.todo.core.llm.OpenAiConfig
@@ -124,20 +125,20 @@ class OpenAiConfigTest {
             val cfg = OpenAiConfig.resolve(secure, settings.asSettingsReader())
 
             assertEquals(LlmProvider.OLLAMA, cfg.provider)
-            assertEquals("http://localhost:11434/v1", cfg.baseUrl)
+            assertEquals(AppConfigValues.LLM_OLLAMA_BASE_URL, cfg.baseUrl)
         }
 
     // ─── resolveBaseUrl (pure) ─────────────────────────────────────────────────
 
     @Test fun resolveBaseUrlReturnsProviderDefaultWhenStoredIsBlank() {
-        assertEquals("https://api.openai.com/v1", OpenAiConfig.resolveBaseUrl("", LlmProvider.OPENAI))
-        assertEquals("http://localhost:11434/v1", OpenAiConfig.resolveBaseUrl("", LlmProvider.OLLAMA))
+        assertEquals(AppConfigValues.LLM_OPEN_AI_BASE_URL, OpenAiConfig.resolveBaseUrl("", LlmProvider.OPENAI))
+        assertEquals(AppConfigValues.LLM_OLLAMA_BASE_URL, OpenAiConfig.resolveBaseUrl("", LlmProvider.OLLAMA))
     }
 
     @Test fun resolveBaseUrlReplacesStoredUrlWhenItMatchesAnotherProviderDefault() {
         assertEquals(
-            "https://api.openai.com/v1",
-            OpenAiConfig.resolveBaseUrl("http://localhost:11434/v1", LlmProvider.OPENAI),
+            AppConfigValues.LLM_OPEN_AI_BASE_URL,
+            OpenAiConfig.resolveBaseUrl(AppConfigValues.LLM_OLLAMA_BASE_URL, LlmProvider.OPENAI),
         )
     }
 
@@ -150,8 +151,8 @@ class OpenAiConfigTest {
 
     @Test fun resolveBaseUrlKeepsCurrentProviderDefault() {
         assertEquals(
-            "https://api.openai.com/v1",
-            OpenAiConfig.resolveBaseUrl("https://api.openai.com/v1", LlmProvider.OPENAI),
+            AppConfigValues.LLM_OPEN_AI_BASE_URL,
+            OpenAiConfig.resolveBaseUrl(AppConfigValues.LLM_OPEN_AI_BASE_URL, LlmProvider.OPENAI),
         )
     }
 }

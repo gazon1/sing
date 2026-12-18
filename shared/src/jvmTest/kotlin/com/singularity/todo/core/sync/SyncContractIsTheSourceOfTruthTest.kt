@@ -5,6 +5,8 @@ import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.feature.notes.Note
 import com.singularity.todo.feature.notes.NoteId
+import com.singularity.todo.feature.profile.ProfileDocument
+import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.tags.TagId
@@ -88,6 +90,7 @@ class SyncContractIsTheSourceOfTruthTest {
                 DocType.Tag to SyncTagEntity::class.java,
                 DocType.TagGroup to TagGroup::class.java,
                 DocType.TimeEntry to TimeEntry::class.java,
+                DocType.Profile to ProfileDocument::class.java,
             )
         val missing = SyncContract.SYNCABLE_DOC_TYPES.filter { dt -> knownEntities.none { it.first == dt } }
         assertTrue(missing.isEmpty(), "DocTypes with no Kotlin entity: $missing")
@@ -123,6 +126,11 @@ class SyncContractIsTheSourceOfTruthTest {
     @Test
     fun `a time entry carries exactly the fields the contract derives`() {
         assertWireConformance(minimalTimeEntry().toJson(), DocType.TimeEntry)
+    }
+
+    @Test
+    fun `a profile carries exactly the fields the contract derives`() {
+        assertWireConformance(minimalProfile().toJson(), DocType.Profile)
     }
 
     @Test
@@ -364,5 +372,17 @@ class SyncContractIsTheSourceOfTruthTest {
             createdAt = FIXED_INSTANT,
             updatedAt = FIXED_INSTANT,
             deletedAt = null,
+        )
+
+    private fun minimalProfile(): ProfileDocument =
+        ProfileDocument(
+            id = ProfileId("01JQ8Z5R3K9W2XQ4M7N6P8T0VA"),
+            name = "Work",
+            emoji = "🏠",
+            colorIdx = 0,
+            isDefault = false,
+            createdAt = FIXED_INSTANT,
+            updatedAt = FIXED_INSTANT,
+            userId = UserId("test-user"),
         )
 }

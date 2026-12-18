@@ -275,6 +275,40 @@ hooks {
         check = "python3 scripts/check-compose-stability-config.py"
       }
 
+      // The application configuration. Three checks, and they answer three
+      // questions about the same build step:
+      //
+      //   the policy  — what the evaluation may read, proven against fixtures
+      //                 that must succeed and fixtures that must fail;
+      //   the fingerprint — that an approved value is an input of the
+      //                 evaluation, proven by real builds;
+      //   the runtime — the graphs that must not carry a Pkl artifact, read
+      //                 as the reports the build produces.
+      //
+      // Both need Gradle, so both are steps and not part of a script that
+      // resolves the build on its own.
+      ["gate: the application configuration policy holds"] {
+        exclusive = true
+        check = "./gw :shared:checkAppConfigPolicy --quiet"
+      }
+
+      // The fingerprint of the approved environment: a value that is approved
+      // is an INPUT of the evaluation, and a build that ran with another
+      // value must not reuse the result of the build before it.
+      //
+      // The check runs real builds, so it is not a step of the fast lane
+      // alone — it is the build that decides, and the build is what the
+      // contract is about.
+      ["gate: the fingerprint of the approved environment holds"] {
+        exclusive = true
+        check = "python3 scripts/check-app-config-env-fingerprint.py --gradle ./gw"
+      }
+
+      ["gate: no Pkl artifact reaches a runtime"] {
+        exclusive = true
+        check = "python3 scripts/check-app-config-runtime-deps.py"
+      }
+
       ["gate: the mobile build carries no external-agent code"] {
         exclusive = true
         check = "python3 scripts/check-mobile-isolation.py --check"

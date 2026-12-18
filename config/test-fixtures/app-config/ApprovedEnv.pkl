@@ -1,0 +1,5 @@
+// The positive case of the environment contract: a variable that IS on the
+// allowlist is readable, and its value reaches the evaluated output.
+module ApprovedEnv
+
+id: String = read("env:APPROVED_FIXTURE_ID")

@@ -39,7 +39,9 @@ import com.singularity.todo.core.observability.FileCrashReportingPort
 import com.singularity.todo.core.observability.ToolCallLog
 import com.singularity.todo.core.observability.ToolCallRecorder
 import com.singularity.todo.core.observability.crashReportingFailureHandler
+import com.singularity.todo.core.platform.AndroidDeviceMetadata
 import com.singularity.todo.core.platform.AndroidHostEnvironment
+import com.singularity.todo.core.platform.DeviceMetadata
 import com.singularity.todo.core.platform.HostEnvironmentPort
 import com.singularity.todo.core.platform.haptics.AndroidHaptic
 import com.singularity.todo.core.platform.haptics.Haptic
@@ -272,6 +274,8 @@ actual fun platformModule(): Module =
         single<FileSystem> { AndroidFileSystem(get()) }
 
         single<HostEnvironmentPort> { AndroidHostEnvironment(get()) }
+
+        single<DeviceMetadata> { AndroidDeviceMetadata(get()) }
 
         // The tool-call records, in the app's private storage. The platform already keeps
         // that directory away from other applications, so there is nothing to lock down

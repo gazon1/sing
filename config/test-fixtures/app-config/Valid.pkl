@@ -1,0 +1,12 @@
+// A production-like module: the shape of the application configuration, with
+// the defaults it declares. The policy check evaluates it and expects it to
+// succeed — the positive control every negative scenario is measured against.
+module Valid
+
+class Llm {
+  defaultModelId: String(length > 0) = "gpt-4o-mini"
+  openAiBaseUrl: String = "https://api.openai.com/v1"
+  customBaseUrl: String? = null
+}
+
+llm: Llm = new Llm {}

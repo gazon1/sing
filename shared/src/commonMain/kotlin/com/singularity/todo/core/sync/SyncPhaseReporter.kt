@@ -138,6 +138,18 @@ internal class SyncPhaseReporter(
     }
 
     /**
+     * Reports an event the server sent that this build cannot decode.
+     *
+     * A capabilities-aware server filters such events out; seeing one means the
+     * server or the response is wrong. It is logged and reported to diagnostics,
+     * but it does not fail the pull, so the other events on the page still apply.
+     */
+    fun protocolViolation(error: AppError) {
+        log.e(error.original()) { "Pull protocol violation [${error.code}]: ${error.message}" }
+        crashReporter.report(error.original(), error.code)
+    }
+
+    /**
      * Reports a failure that stopped the cycle before either phase ran.
      *
      * [SyncOutcome.CouldNotStart] rather than a [SyncOutcome.Completed] with the same

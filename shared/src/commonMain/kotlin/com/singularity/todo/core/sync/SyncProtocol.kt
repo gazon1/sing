@@ -49,6 +49,25 @@ data class DeltaPatch(
     /** Hybrid logical clock the server orders this patch by. */
     val hlc: Hlc? = null,
     val timestampMs: Long? = null,
+    /**
+     * The scope the row this patch is about lives in.
+     *
+     * The server reads the scope from the **patch**, not from the request: the
+     * request's profile id says which of the account's profiles the cycle belongs
+     * to, and a patch that is about a row of another scope carries that row's
+     * scope itself. That is what lets an account-scoped row — a profile document,
+     * which belongs to the account and not to one of its profiles — travel in the
+     * same request as the profile-scoped rows beside it.
+     *
+     * Null means "the request's scope": the patch does not say, and the request
+     * decides. Every patch the client builds says, so null is what a patch that
+     * was queued before this field existed carries.
+     *
+     * An empty string is the **account scope** — the scope whose profile id is
+     * empty — and it is not the same as null. See ADR
+     * `2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope`.
+     */
+    val profileId: String? = null,
 )
 
 /**
@@ -204,6 +223,36 @@ data class SyncEvent(
     /** Whether this event belongs to [scope]'s profile. */
     fun belongsTo(scope: SyncScope): Boolean = profileId.isEmpty() || profileId == scope.profileId
 }
+
+/**
+ * One event the server sent with a document or event type this build cannot decode.
+ *
+ * The server filters events by capabilities, so a violation means a server or a
+ * response is wrong. It is carried rather than thrown so the rest of the page can
+ * still be applied and the violation can be reported.
+ */
+data class SyncProtocolViolation(
+    val serverLsn: Long,
+    val entityTypeKey: String,
+    val entityId: String,
+    val reason: String,
+    val code: String = "sync.unknown_entity_type",
+)
+
+/**
+ * One page of the capabilities-aware feed.
+ *
+ * [nextLsn] is the position the cursor may advance to — it covers rows the server
+ * scanned and filtered out for this client, so unsupported events cannot pin a
+ * cursor forever. [hasMore] says whether any row (supported or not) remains after
+ * [nextLsn].
+ */
+data class SyncEventsPage(
+    val events: List<SyncEvent>,
+    val nextLsn: Long,
+    val hasMore: Boolean,
+    val protocolViolations: List<SyncProtocolViolation> = emptyList(),
+)
 
 object SyncProtocol {
     /** Current protocol version. Events with protocolVersion > CURRENT are dropped. */

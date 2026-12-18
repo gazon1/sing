@@ -522,6 +522,11 @@ kover {
         // the coverage denominator as uncovered application code, and the
         // floors are about the application.
         ":integration-tests",
+        // The test fixtures of `:shared` (#2686). A double is not application code,
+        // and the report would score it 0% while the reader assumes the app is
+        // measured. The fixtures are exercised by the tests of the modules that use
+        // them, not by a suite of their own.
+        ":shared-test-fixtures",
     )
     instrumentation {
         includedClasses.add("com.singularity.todo.*")
@@ -582,6 +587,12 @@ kover {
 include(":androidApp")
 include(":desktopApp")
 include(":shared")
+// The test fixtures of `:shared` — the doubles more than one test module needs
+// (#2686). A module and not a source set of `:shared`: the Kotlin Multiplatform
+// plugin does not publish a consumable test-fixtures variant out of an Android
+// Multiplatform library, so a cross-project consumer resolves the production
+// variant and never sees the fixture. See `shared-test-fixtures/build.gradle.kts`.
+include(":shared-test-fixtures")
 // The reusable MVI runtime (#3270). `:shared` depends on it; it depends on nothing of the
 // application's — no Compose, Koin, Room, Navigation or app error types.
 include(":mvi")

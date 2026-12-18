@@ -1,0 +1,29 @@
+# The environment variables the Pkl evaluation of the application
+# configuration may read.
+#
+# The file is the allowlist: a variable that is not named here is not
+# readable by a Pkl module, even if it is in the environment of whoever runs
+# the build. The evaluation runs with a sanitized environment — the approved
+# variables and nothing else — so this file is what decides what a module can
+# see.
+#
+# Format: the name, the classification, and what the value is. Tab-separated.
+#
+# The classifications:
+#
+#   public-identifier        an identifier that is meant to be read — a client
+#                            id, a project id;
+#   publishable-client-config a client-side configuration value that ships in
+#                            every copy of the application.
+#
+# A value classified as a secret is REFUSED by the evaluation: a secret has no
+# business in a generated source file, in a build cache entry or in a build
+# scan.
+#
+# The list is EMPTY today, and that is a decision, not an omission: the ADR
+# `2026-12-16-the-pkl-app-config-boundary` keeps the environment inputs — the
+# Supabase URL and anon key, the Google OAuth client id — out of the static
+# configuration. They are per-checkout and per-install values, and their
+# precedence is a security decision that a static default would only obscure.
+# The mechanism is here, and it is exercised, so that a later migration is a
+# line in this file and not a second policy.

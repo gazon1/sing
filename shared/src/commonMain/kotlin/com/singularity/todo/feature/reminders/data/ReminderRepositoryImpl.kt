@@ -22,6 +22,18 @@ import kotlin.time.Clock
 /**
  * Room-backed implementation of [ReminderRepository].
  * Delegates all persistence to [ReminderDao]; this class only maps entities → domain.
+ *
+ * ## The scope of every write
+ *
+ * [upsert] creates a row, so it checks the scope first: the guard and the row
+ * are one transaction, so a delete that commits in between cannot leave a
+ * reminder in a profile that is gone.
+ *
+ * The three deletes do not check it, and that is deliberate: a delete **removes**
+ * a row, so it cannot strand one. A row in a profile that is gone was already
+ * unreachable, and removing it leaves nothing behind. Refusing the delete would
+ * leave the row where it is — and the wipe of a deleted profile deletes rows on
+ * purpose, so a guard on the delete path would break the delete itself.
  */
 class ReminderRepositoryImpl(
     private val dao: ReminderDao,

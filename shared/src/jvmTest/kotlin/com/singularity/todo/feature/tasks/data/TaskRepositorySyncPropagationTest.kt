@@ -6,6 +6,7 @@ package com.singularity.todo.feature.tasks.data
 import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
+import com.singularity.todo.core.database.RoomUnitOfWork
 import com.singularity.todo.core.database.textIndex
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.sync.FakeSyncRepository
@@ -14,7 +15,6 @@ import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
-import com.singularity.todo.test.fakes.FakeUnitOfWork
 import io.qameta.allure.Epic
 import io.qameta.allure.Feature
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -74,7 +74,11 @@ class TaskRepositorySyncPropagationTest {
                     currentUser = currentUser,
                     syncRepository = sync,
                     dependencyValidator = DependencyValidatorImpl(db.taskDao(), currentUser),
-                    unitOfWork = FakeUnitOfWork(),
+                    // The real one: this file claims that the outgoing links and the
+                    // entity row are committed together, and a pass-through unit of
+                    // work cannot say that — it runs the block and opens no
+                    // transaction at all.
+                    unitOfWork = RoomUnitOfWork(db),
                 )
         }
 

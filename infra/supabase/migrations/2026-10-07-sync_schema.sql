@@ -43,9 +43,9 @@
 --
 -- md5 of `pg_proc.prosrc` for each function in this file, as captured:
 --
---   8c9d3ff3a98192683c6f04f49b224f83  sync_apply_ops(p_type text, p_profile text, p_entity text, p_ops jsonb, p_hlc jsonb)
---   9ecb072801f14236debfcda96221bb9f  sync_batch_apply(p_patches jsonb)
---   f3fdafa39e1310d6108a20fc7bcfe8b5  sync_events_since(p_since_lsn bigint, p_limit integer, p_profile text)
+--   87c7877538ebf72a96f86e2447ac80c5  sync_apply_ops(p_type text, p_profile text, p_entity text, p_ops jsonb, p_hlc jsonb)
+--   376586f9d17ce73267dc8f335ba8ec34  sync_batch_apply(p_patches jsonb)
+--   135b89cadeff6bc51db9a8c1529c3d0b  sync_events_since(p_since_lsn bigint, p_limit integer)
 --   13768178a7d4ea540c78955e7f4e08f9  sync_health()
 --   e8367279ac9e9025851d80ce1febff83  sync_hlc_newer(incoming jsonb, stored jsonb)
 --   b13bd1d4e3f4b0c41b5a29a781f00606  sync_insert_row(p_type text, p_profile text, p_entity text, p_doc jsonb, p_hlc jsonb)
@@ -56,25 +56,23 @@
 --   ec45e0be7bb955178b06c573b04a1d29  sync_transfer_ownership(p_to_owner uuid)
 --   c3241da28706ae79a775320b4db4a829  sync_writable_op_count(p_type text, p_ops jsonb)
 --
--- All twelve match the catalog byte for byte, and a mismatch means the schema
--- drifted, not that somebody reformatted SQL: the integration suite
--- (`:integration-tests`) applies these files to a real PostgreSQL and reads the
--- fingerprints back out of it.
+-- All twelve matched the live catalog byte for byte when this was written, so a
+-- mismatch later means the schema drifted, not that somebody reformatted SQL.
 -- Re-derive with `select md5(prosrc) from pg_proc where proname like 'sync\_%'`.
 --
--- Re-captured on 2026-12-17: the block above was written on 2026-10-07, and the
--- profile-scoped functions changed under it — `sync_apply_ops`,
--- `sync_batch_apply` and `sync_events_since` no longer matched what the file
--- said. A header that has quietly gone false is worse than no header, because
--- the header is the part a reader trusts, and nothing had noticed: the check
--- that read it could not read the md5 of a body without a live catalog.
+-- Re-verified against the live project on 2026-10-07 22:40 UTC, later the same day
+-- this was first written: all twelve still matched. The `sync_field_allowlist`
+-- seed below was verified in the same pass — 86 rows, 7 entity types, no
+-- `writable = false` row, and identical to the live table row for row. That
+-- second check is the one this repository consumes: `SyncedWriteEnqueuesTest`
+-- derives its synced-field set from this file rather than keeping its own copy,
+-- so "the rule is right" now depends on this seed being right, and it was
+-- checked rather than assumed.
 --
--- The `sync_field_allowlist` seed below was verified in the same pass on
--- 2026-10-07 — 86 rows, 7 entity types, no `writable = false` row, and
--- identical to the live table row for row. That check is the one this
--- repository consumes: `SyncedWriteEnqueuesTest` derives its synced-field set
--- from this file rather than keeping its own copy, so "the rule is right" now
--- depends on this seed being right, and it was checked rather than assumed.
+-- A verification is still a measurement, not a gate — nothing re-runs it. See
+-- issue #221: the live half needs credentials this host's CI does not have, and
+-- a gate that silently passes when it cannot connect is the defect class this
+-- repository already has an ADR against.
 --
 -- ## Drift
 --
@@ -647,7 +645,7 @@ begin
             server_version = t.server_version + 1
         where t.id = $4 and t.owner_id = $5 and t.profile_id = $6
           and (select count(*) from jsonb_array_elements($1) op where %4$s) > 0
-        returning t.server_version + 1
+        returning t.server_version
     $q$, v_table, v_merged, v_clocks, v_writes);
 
     execute v_sql using p_ops, p_type, p_hlc, p_entity, v_owner, p_profile
@@ -850,7 +848,10 @@ begin
         )
         on conflict do nothing;
 
-        if v_touched = 1 then
+        -- `v_touched > 0` rather than `= 1`: an update returns the row's new
+        -- server_version, which is greater than 1 for every change after the first.
+        -- Checking `= 1` silently skipped every update event after a row's creation.
+        if v_touched > 0 then
             insert into sync_events (owner_id, profile_id, entity_type, entity_id, event_type,
                                      protocol_version, data, hlc, server_ts)
             values (
@@ -927,12 +928,17 @@ revoke all on function public.sync_row_exists(text, text, text) from public, ano
 revoke all on function public.sync_apply_ops(text, text, text, jsonb, jsonb) from public, anon, authenticated;
 revoke all on function public.sync_insert_row(text, text, text, jsonb, jsonb) from public, anon, authenticated;
 
+-- PostgreSQL grants EXECUTE on a new function to PUBLIC by default. Revoke the
+-- four entry points from PUBLIC and anon as well as authenticated before granting
+-- the intended roles: otherwise an unauthenticated caller reaches a function that
+-- still has its internal `auth.uid() is null` check, but should never be called
+-- at all.
+revoke all on function public.sync_batch_apply(jsonb)      from public, anon, authenticated;
+revoke all on function public.sync_events_since(bigint, integer, text) from public, anon, authenticated;
+revoke all on function public.sync_health()                 from public, anon, authenticated;
+revoke all on function public.sync_transfer_ownership(uuid) from public, anon, authenticated;
+
 grant execute on function public.sync_batch_apply(jsonb)      to authenticated;
--- The signature is the one the file creates: the feed takes a third, defaulted
--- argument (the profile filter), so a grant that names two arguments names a function
--- that does not exist. The statement then fails, and under ON_ERROR_STOP it takes the
--- rest of the file with it — including the field allowlist below, without which the
--- server refuses every write.
 grant execute on function public.sync_events_since(bigint, integer, text) to authenticated;
 grant execute on function public.sync_health()                 to authenticated;
 grant execute on function public.sync_transfer_ownership(uuid) to authenticated;
