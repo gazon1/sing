@@ -534,14 +534,16 @@ class SyncDeadLetterDaoStatementsTest {
             dao.insertInbound(inboundRow("event-1", OWNER, failedAt = 100L))
             dao.insert(outboundRow("patch-1", OWNER))
 
-            assertEquals(0, dao.deleteOutbound(inboundKey(OWNER, "event-1")))
+            assertEquals(0, dao.deleteOutbound(inboundKey(OWNER, "event-1"), OWNER))
             assertEquals(
                 1,
                 dao.countInboundForOwner(OWNER),
                 "the inbound row is still on the shelf",
             )
 
-            assertEquals(1, dao.deleteOutbound("patch-1"), "an outbound patch is deleted")
+            assertEquals(0, dao.deleteOutbound("patch-1", OTHER_OWNER), "another owner cannot take the patch")
+            assertEquals(1, dao.countOutboundForOwner(OWNER))
+            assertEquals(1, dao.deleteOutbound("patch-1", OWNER), "an outbound patch is deleted")
             assertEquals(0, dao.countOutboundForOwner(OWNER))
         }
 

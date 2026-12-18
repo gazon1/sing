@@ -444,17 +444,20 @@ interface SyncDeadLetterDao {
     suspend fun delete(id: String): Int
 
     /**
-     * Removes an outbound patch — and refuses an inbound key.
+     * Removes an outbound patch of the specified owner and refuses an inbound key.
      *
      * The put-back path is the reason: an inbound row is a remote change this device
      * could not read, and putting it on the outbox would send somebody else's change
      * as this device's own work. The delete therefore reports nothing deleted rather
      * than doing it.
      *
-     * @return how many rows were removed — zero for an inbound key.
+     * @return how many rows were removed — zero for an inbound key or another owner.
      */
-    @Query("DELETE FROM sync_dead_letter WHERE patch_id = :id AND patch_id NOT LIKE 'pull:%'")
-    suspend fun deleteOutbound(id: String): Int
+    @Query("DELETE FROM sync_dead_letter WHERE patch_id = :id AND owner_id = :ownerId AND patch_id NOT LIKE 'pull:%'")
+    suspend fun deleteOutbound(
+        id: String,
+        ownerId: String,
+    ): Int
 
     /**
      * Drops every account's shelved patches.

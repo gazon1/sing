@@ -29,6 +29,8 @@ account's history had already been read.
   Existing state (cursor and settings) of the authenticated account is kept.
   A scope without state starts through the existing first-use path.
 - The deletion uses exact owner equality. Other owners' state is preserved.
+- The outbound-only shelf release requires the owning account as well as the
+  patch id. A caller cannot take a patch filed under another owner.
 
 The maintainer confirmed this choice on 2026-12-18 as part of T037.
 

@@ -47,7 +47,7 @@ class SyncDeadLetterProfileTest {
             assertEquals(PROFILE, row.profileId, "the shelf says which profile the patch came from")
 
             // The restore: the shelf gives up the row, the outbox takes it back.
-            assertEquals(1, shelf.deleteOutbound(row.patchId), "the shelf gives the patch up")
+            assertEquals(1, shelf.deleteOutbound(row.patchId, row.ownerId), "the shelf gives the patch up")
             outbox.insert(
                 SyncOutboxEntity(
                     patchId = row.patchId,

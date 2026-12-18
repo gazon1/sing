@@ -25,6 +25,7 @@ import com.singularity.todo.test.fakes.FakeTimeTrackingRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlin.time.Duration
 
@@ -519,12 +520,14 @@ class FakeSyncDeadLetterDao : SyncDeadLetterDao {
         ownerId: String,
     ): Int = store.value.count { it.patchId == id && it.ownerId == ownerId }
 
-    /** The outbound-only delete refuses an inbound key. */
-    override suspend fun deleteOutbound(id: String): Int {
+    /** The outbound-only delete refuses an inbound key or a row of another owner. */
+    override suspend fun deleteOutbound(
+        id: String,
+        ownerId: String,
+    ): Int {
         if (SyncDeadLetterEntity.isInboundKey(id)) return 0
-        val present = store.value.any { it.patchId == id }
-        store.value = store.value.filterNot { it.patchId == id }
-        return if (present) 1 else 0
+        val previous = store.getAndUpdate { rows -> rows.filterNot { it.patchId == id && it.ownerId == ownerId } }
+        return if (previous.any { it.patchId == id && it.ownerId == ownerId }) 1 else 0
     }
 
     /** The owner's outbound patches — the ones that could be put back. */
