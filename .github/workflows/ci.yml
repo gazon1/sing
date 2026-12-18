@@ -502,6 +502,11 @@ jobs:
         run: python3 scripts/check-sync-allowlist-regenerated.py
       - name: workflow steps keep their exit status
         run: python3 scripts/check-workflow-exit-status.py
+      # The evidence of a run names the commit of the tree that was tested.
+      # A workflow that names another commit produces an index about a tree
+      # nobody ran anything against.
+      - name: the evidence names the commit of the event
+        run: python3 scripts/check-evidence-commit.py
       # Release bookkeeping, not a source invariant. The check reads the
       # committed release snapshot and asks whether the releases recorded in it
       # describe themselves -- their assets, their manifest, their checksums.

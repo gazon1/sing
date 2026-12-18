@@ -50,6 +50,10 @@ jobs:
     steps:
       # The merge ref — the tree the merge would produce. The default checkout
       # of a pull request event is exactly that.
+      #
+      # The history comes with it: the suite reads the file as it was BEFORE
+      # the repair out of the history of the repository, and a checkout of one
+      # commit does not have the past.
       - uses: actions/checkout@v7
         id: checkout
         with:
@@ -90,11 +94,27 @@ jobs:
       - name: The slow classes of the suite ran
         run: python3 scripts/check-slow-tests-ran.py --lane merge
 
+      # The commit of the evidence is the commit of the tree that was tested.
+      # The checkout of a pull request event is the merge ref — the tree the
+      # merge would produce — and `github.sha` is the commit of that tree. A
+      # commit that names the head of the pull request instead describes a
+      # tree nobody applied a migration to, and the check is what turns that
+      # difference into a failed step instead of a green one.
+      - name: The evidence names the tree that was checked out
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        run: python3 scripts/check-evidence-commit.py --expected "${{ github.sha }}"
+
       # The evidence of the run: the index says which reports are there and
       # which are missing. It runs on `always()` — the evidence of a failed or
       # cancelled run is exactly the evidence a reader needs — and the guard is
       # the checkout, because a runner without a checkout has no reports to
       # index.
+      #
+      # The commit of the evidence is the commit of the tree that was TESTED.
+      # The checkout of a pull request event is the merge ref — the tree the
+      # merge would produce — and `github.sha` is the commit of that tree. The
+      # head of the pull request is a different commit, and an index that names
+      # it describes a tree nobody ran a migration against.
       - name: Index the evidence of this run
         if: ${{ always() && steps.checkout.outcome == 'success' }}
         run: |
@@ -109,7 +129,7 @@ jobs:
             --root . \
             --profile migrations \
             --task-outcome "$outcome" \
-            --commit "${{ github.event.pull_request.head.sha }}" \
+            --commit "${{ github.sha }}" \
             --run-id "${{ github.run_id }}" \
             --metadata "run_attempt=${{ github.run_attempt }}" \
             --metadata "os=${{ runner.os }}" \

@@ -185,6 +185,11 @@ hooks {
         check = "python3 scripts/check-workflow-exit-status.py"
       }
 
+      ["gate: the evidence names the commit of the event"] {
+        exclusive = true
+        check = "python3 scripts/check-evidence-commit.py"
+      }
+
       ["gate: releases describe themselves"] {
         exclusive = true
         check = "python3 scripts/check-release-tags.py"
