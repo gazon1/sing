@@ -6,11 +6,13 @@ import com.google.adk.kt.agents.Instruction
 import com.google.adk.kt.agents.LlmAgent
 import com.google.adk.kt.agents.RunConfig
 import com.google.adk.kt.agents.StreamingMode
+import com.google.adk.kt.callbacks.AfterModelCallback
 import com.google.adk.kt.callbacks.BeforeModelCallback
 import com.google.adk.kt.callbacks.CallbackChoice
 import com.google.adk.kt.models.LlmRequest
 import com.google.adk.kt.models.LlmResponse
 import com.google.adk.kt.runners.InMemoryRunner
+import com.google.adk.kt.sessions.SessionKey
 import com.google.adk.kt.types.Content
 import com.google.adk.kt.types.Role
 import com.singularity.todo.core.ai.AppTool
@@ -20,7 +22,6 @@ import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.llm.AgentEvent
 import com.singularity.todo.core.llm.LlmFailure
 import com.singularity.todo.core.llm.ModelCatalogPort
-import com.singularity.todo.core.llm.ModelResolver
 import com.singularity.todo.core.llm.OpenAiConfig
 import com.singularity.todo.core.llm.TextGenPort
 import com.singularity.todo.core.llm.contract.AgentSession
@@ -63,7 +64,6 @@ import java.util.UUID
  * absence of the completion event — the same contract the app's own runtime had.
  */
 internal class AdkTextGen(
-    private val models: ModelResolver,
     private val modelCatalog: ModelCatalogPort,
     private val provider: AdkProvider,
     private val settings: SettingsRepository,
@@ -71,6 +71,7 @@ internal class AdkTextGen(
     private val sessions: AdkSessionService,
     allTools: List<AppTool>,
     toolCallRecorder: ToolCallRecorder? = null,
+    private val conversationOwner: suspend () -> String = { AdkNames.USER },
 ) : TextGenPort {
     /**
      * The tools the agent may call, each wrapped so that its use is recorded.
@@ -112,10 +113,7 @@ internal class AdkTextGen(
             // An explicitly named model is still a model the remote config may have switched off:
             // the kill switch applies to every request, not only to the one the settings asked
             // for.
-            val resolved =
-                model?.let { requested ->
-                    resolveModelWithFlags(requested, remoteConfigPort.observe().value.modelFlags)
-                } ?: models.resolve()
+            val resolved = resolveModel(config, model)
 
             val effectiveSystemPrompt =
                 systemPrompt
@@ -140,7 +138,11 @@ internal class AdkTextGen(
         session: AgentSession?,
     ): Flow<AgentEvent> =
         flow {
+            val userId = if (session == null) AdkNames.USER else conversationOwner()
             val config = provider.config()
+            if (session != null && userId != conversationOwner()) {
+                throw CancellationException("The conversation's profile changed before the request started.")
+            }
             if (config.apiKey.value.isBlank()) {
                 // No completion event: the turn did not finish, it never started. A turn that ends
                 // without one is a failed turn, and a failed turn says so — a completed turn whose
@@ -159,9 +161,10 @@ internal class AdkTextGen(
             runTurn(
                 message = message,
                 systemPrompt = systemPrompt,
-                model = models.resolve(),
+                model = resolveModel(config),
                 config = config,
                 session = session,
+                userId = userId,
             ).collect { emit(it) }
         }
 
@@ -169,6 +172,16 @@ internal class AdkTextGen(
         baseUrl: String,
         apiKey: String,
     ): Result<List<String>> = runCatchingCancellable { modelCatalog.list(baseUrl, apiKey) }
+
+    private fun resolveModel(
+        config: OpenAiConfig,
+        requested: String? = null,
+    ): ModelId =
+        resolveModelWithFlags(
+            requested ?: config.defaultModelId,
+            remoteConfigPort.observe().value.modelFlags,
+            config.provider,
+        )
 
     /**
      * One turn of the agent: the model, the tools and the run.
@@ -185,12 +198,14 @@ internal class AdkTextGen(
         model: ModelId,
         config: OpenAiConfig,
         session: AgentSession?,
+        userId: String = AdkNames.USER,
     ): Flow<AgentEvent> =
         flow {
             // The retries the reader is told about. The channel is closed when the run is over,
             // so the flow of the retries ends with the run and not after it.
             val retries = Channel<AgentEvent>(Channel.UNLIMITED)
             try {
+                val roundBound = RoundBound(MAX_ROUNDS)
                 val agent =
                     LlmAgent(
                         name = AdkNames.AGENT,
@@ -206,28 +221,34 @@ internal class AdkTextGen(
                         // off is not offered to the model at all.
                         toolsets = listOf(toolSet),
                         maxSteps = MAX_ROUNDS + 1,
-                        beforeModelCallbacks = listOf(RoundBound(MAX_ROUNDS)),
+                        beforeModelCallbacks = listOf(roundBound),
+                        afterModelCallbacks = listOf(roundBound),
                         // What a failed tool call looks like to the model is ADK's callback.
                         onToolErrorCallbacks = listOf(AdkToolErrorHandler()),
                     )
 
+                val sessionId = session?.id ?: UUID.randomUUID().toString()
+                val sessionKey = SessionKey(AdkNames.APP, userId, sessionId)
+                // Unnamed turns have no conversation to return to. Their memory belongs to
+                // this run and can be collected as soon as it ends, on every exit path.
+                val runSessions = if (session == null) AdkSessionService() else sessions
+                session?.let { runSessions.seed(sessionKey, it.history) }
                 val runner =
                     InMemoryRunner(
                         agent = agent,
                         appName = AdkNames.APP,
                         // The conversation the turn belongs to: the runtime remembers it by name,
                         // and restores it from the app's transcript where its memory is empty.
-                        sessionService = sessions,
+                        sessionService = runSessions,
                     )
                 val bridge = AdkEventBridge()
 
-                session?.let { sessions.seed(it.id, it.history) }
                 logDisabledTools()
 
                 val run =
                     runner.runAsync(
-                        userId = AdkNames.USER,
-                        sessionId = session?.id ?: UUID.randomUUID().toString(),
+                        userId = userId,
+                        sessionId = sessionId,
                         newMessage = Content.fromText(Role.USER, message),
                         runConfig =
                             RunConfig(
@@ -271,6 +292,8 @@ internal class AdkTextGen(
                 // The transport's own failure, in the app's terms. The turn ends without the
                 // completion event, which is what tells the reader that it did not finish.
                 throw failure.toLlmFailure()
+            } finally {
+                retries.cancel()
             }
 
             // The run finished: the turn finished. A run that was cancelled never gets here.
@@ -310,7 +333,9 @@ internal class AdkTextGen(
      * [MAX_ROUNDS] + 1-st one, and it is the one that is sent without the tools: a model that
      * wants to keep calling tools at the bound is answered instead of being obeyed.
      */
-    private class RoundBound(private val maxToolRounds: Int) : BeforeModelCallback {
+    private class RoundBound(private val maxToolRounds: Int) :
+        BeforeModelCallback,
+        AfterModelCallback {
         private var calls = 0
 
         override suspend fun call(
@@ -323,6 +348,23 @@ internal class AdkTextGen(
             } else {
                 CallbackChoice.Continue(request)
             }
+        }
+
+        override suspend fun call(
+            context: CallbackContext,
+            response: LlmResponse,
+        ): LlmResponse {
+            // Removing the declarations does not remove ADK's execution catalogue. Reject a
+            // function call in the closing response before ADK can dispatch another tool round.
+            if (calls > maxToolRounds &&
+                response.content
+                    ?.parts
+                    .orEmpty()
+                    .any { it.functionCall != null }
+            ) {
+                throw LlmFailure(LlmFailure.Kind.PROVIDER, message = "The closing model response requested a tool.")
+            }
+            return response
         }
     }
 

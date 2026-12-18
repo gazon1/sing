@@ -42,7 +42,8 @@ can see.**
 
 **The catalogue.** `AdkModelCatalog` asks `GET {baseUrl}/models` with the bearer
 key of the profile, over the HTTP client the app already has, and reads the
-identifiers out of the OpenAI-shaped answer (`data[].id`, or `models[].id`). It
+identifiers out of the OpenAI-shaped answer (`data` or `models`, with `id` or
+`name`). Malformed entries are skipped. It
 sits in `core/adk`, next to the runtime, and it answers the same endpoint the
 agent answers - the endpoint of the profile, with the key of the profile. The old
 `OpenAiModelCatalog` and the `openai-client` dependency are gone.
@@ -75,7 +76,8 @@ The existing ADK transport handles questions and the app's existing HTTP
 client reads the catalogue. A per-attempt callback provides visibility into
 the existing retry mechanism and avoids replaying the model after streaming
 has started. The request configuration and bearer key are captured once
-for the turn, including retries.
+for the turn, including retries. The selected catalogue model id is retained;
+the built-in OpenAI list does not restrict identifiers offered by the endpoint.
 
 ## Consequences
 

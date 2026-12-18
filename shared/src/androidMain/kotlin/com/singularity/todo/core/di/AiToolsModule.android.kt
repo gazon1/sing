@@ -83,6 +83,7 @@ import com.singularity.todo.feature.projects.domain.usecase.DeleteProjectUseCase
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectsViewModel
 import com.singularity.todo.feature.proposals.domain.port.ProposalRepository
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
+import kotlinx.coroutines.flow.first
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.factoryOf
 import org.koin.core.module.dsl.singleOf
@@ -112,15 +113,16 @@ actual fun aiToolsModule(): Module =
         // ─── AI Service ───
 
         single<TextGenPort> {
+            val currentUser = get<ProfileAwareCurrentUser>()
             val delegate =
                 AdkTextGen(
-                    models = get(),
                     modelCatalog = get(),
                     provider = get(),
                     settings = get(),
                     allTools = get(),
                     remoteConfigPort = get(),
                     sessions = get(),
+                    conversationOwner = { currentUser.liveScopedUserId.first().value },
                     // The recorder is optional so that a graph without a platform module — the
                     // shared test harness — still resolves. In the application the platform
                     // module binds it, and the in-app agent records every tool it calls.
@@ -129,7 +131,7 @@ actual fun aiToolsModule(): Module =
             UsageRecordingTextGen(
                 delegate = delegate,
                 usageRecorder = get(),
-                currentUser = get<ProfileAwareCurrentUser>(),
+                currentUser = currentUser,
                 clock = get<Clock>(),
             )
         }
@@ -320,7 +322,7 @@ actual fun aiToolsModule(): Module =
         single<ModelCatalogPort> { AdkModelCatalog(get()) }
 
         // The runtime's memory of the conversations: one store for the whole app.
-        single { AdkSessionService() }
+        single { AdkSessionService(conversations = get(), scope = get()) }
 
         // ─── Android-specific bindings ───────────────────────────────────────────
     }

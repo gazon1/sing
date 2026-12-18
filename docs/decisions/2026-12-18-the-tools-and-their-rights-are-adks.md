@@ -38,7 +38,11 @@ wrong line in three places, all of them about the *call* rather than about the
 What stayed the app's: the tools themselves. Every tool is an `AppTool` — its
 name, its description, the schema of its arguments and its behaviour — and there
 is one implementation per tool. The toolset translates them and does nothing
-else.
+else. Its JSON argument bridge restores integral numbers within the safe integer
+range from ADK 2.1.0's Gson-decoded doubles before invoking the typed application
+decoder. Original integer precision beyond that range cannot be recovered from
+those doubles. The Chat Completions schema renderer in this ADK version omits
+`additionalProperties`; the application still decodes its own argument types.
 
 ## Idea
 

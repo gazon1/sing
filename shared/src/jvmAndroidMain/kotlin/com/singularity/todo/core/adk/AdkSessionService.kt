@@ -12,7 +12,13 @@ import com.google.adk.kt.types.Content
 import com.google.adk.kt.types.Part
 import com.google.adk.kt.types.Role
 import com.singularity.todo.core.llm.contract.ChatMessage
-import java.util.concurrent.ConcurrentHashMap
+import com.singularity.todo.feature.ai.chat.data.ChatConversationDao
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -39,79 +45,90 @@ import java.util.concurrent.CopyOnWriteArrayList
  * Live sessions retain ADK tool events; a textual seed cannot reconstruct those events.
  * The seed is used once per conversation.
  */
-internal class AdkSessionService : SessionService {
-    /** The sessions of this app, by the conversation's id. */
-    private val sessions = ConcurrentHashMap<String, Session>()
+internal class AdkSessionService(
+    private val conversations: ChatConversationDao? = null,
+    scope: CoroutineScope? = null,
+) : SessionService {
+    private val mutex = Mutex()
+    private val sessions = mutableMapOf<SessionKey, Session>()
 
-    /** The words of a conversation, waiting for the session that will hold them. */
-    private val seeds = ConcurrentHashMap<String, List<Event>>()
+    init {
+        // A named session lives as long as its local conversation does. Only the identities
+        // are observed; the transcript and ADK event history are still stored independently.
+        if (conversations != null) {
+            requireNotNull(scope).launch {
+                conversations.observeConversationOwners().distinctUntilChanged().collect { rows ->
+                    val owners = rows.associate { it.id to it.userId }
+                    mutex.withLock {
+                        val candidates = sessions.keys.filter { owners[it.roomId()] != it.userId }
+                        for (key in candidates) {
+                            // The observation may predate a newly created conversation. Confirm
+                            // its absence/changed owner against the current row before releasing it.
+                            if (conversations.ownerOfConversation(key.roomId()) != key.userId) sessions.remove(key)
+                        }
+                    }
+                }
+            }
+        }
+    }
 
-    /**
-     * The words of a conversation, for a runtime whose memory of it is empty.
-     *
-     * A conversation the runtime already remembers is left alone: the seed is a restoration, not
-     * a correction, and a conversation that has grown since the seed was taken must not be
-     * rolled back to it.
-     */
-    @Synchronized
-    fun seed(
-        sessionId: String,
+    /** Create the initial session and its text history atomically, unless it already exists. */
+    suspend fun seed(
+        key: SessionKey,
         history: List<ChatMessage>,
     ) {
-        if (sessions.containsKey(sessionId)) return
-        seeds.putIfAbsent(sessionId, history.map { it.toEvent() })
+        require(!key.id.isNullOrBlank())
+        mutex.withLock {
+            checkConversationOwner(key)
+            sessions.getOrPut(key) {
+                Session(key = key, events = CopyOnWriteArrayList(history.map { it.toEvent() }))
+            }
+        }
     }
 
     override suspend fun createSession(
         key: SessionKey,
         state: Map<String, Any>?,
     ): Session =
-        synchronized(this) {
-            sessions.getOrPut(key.conversationId()) {
-                Session(
-                    key = key,
-                    state = State(initialState = state.orEmpty()),
-                    events = CopyOnWriteArrayList(seeds.remove(key.conversationId()).orEmpty()),
-                )
+        mutex.withLock {
+            require(key.id == null || key.id?.isNotBlank() == true)
+            val resolved = key.copy(id = key.id ?: UUID.randomUUID().toString())
+            checkConversationOwner(resolved)
+            sessions.getOrPut(resolved) {
+                Session(key = resolved, state = State(initialState = state.orEmpty()), events = CopyOnWriteArrayList())
             }
         }
 
     override suspend fun getSession(
         key: SessionKey,
         config: GetSessionConfig?,
-    ): Session? = sessions[key.conversationId()]
+    ): Session? = mutex.withLock { sessions[key] }
 
     override suspend fun listSessions(
         appName: String,
         userId: String,
-    ): ListSessionsResponse = ListSessionsResponse(sessions.values.toList())
+    ): ListSessionsResponse =
+        mutex.withLock {
+            ListSessionsResponse(sessions.values.filter { it.key.appName == appName && it.key.userId == userId })
+        }
 
     override suspend fun deleteSession(key: SessionKey) {
-        synchronized(this) {
-            sessions.remove(key.conversationId())
-            seeds.remove(key.conversationId())
-        }
+        mutex.withLock { sessions.remove(key) }
     }
 
     override suspend fun listEvents(key: SessionKey): ListEventsResponse =
-        ListEventsResponse(events = sessions[key.conversationId()]?.events?.toList().orEmpty())
+        mutex.withLock { ListEventsResponse(events = sessions[key]?.events?.toList().orEmpty()) }
 
-    override suspend fun appendEvent(
-        session: Session,
-        event: Event,
-    ): Event = super.appendEvent(session, event)
+    /** A deletion or ownership change racing creation must not resurrect the old session. */
+    private suspend fun checkConversationOwner(key: SessionKey) {
+        if (conversations != null && conversations.ownerOfConversation(key.roomId()) != key.userId) {
+            sessions.remove(key)
+            error("The local conversation no longer belongs to this profile.")
+        }
+    }
 
-    /** The id of the conversation the session belongs to. */
-    fun sessionId(key: SessionKey): String = key.conversationId()
+    private fun SessionKey.roomId(): String = requireNotNull(id).removePrefix("chat-")
 }
-
-/**
- * The name of the conversation the session holds.
- *
- * ADK allows a session key without an id — it means "make one" — but the app always names the
- * conversation itself, so a key without an id is not a conversation and gets a name of its own.
- */
-private fun SessionKey.conversationId(): String = id.orEmpty()
 
 /**
  * A message of the app's transcript, as an event of the runtime's memory.

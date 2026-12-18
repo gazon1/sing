@@ -56,8 +56,9 @@ private fun Any?.toJsonValue(): JsonElement =
 
         is Boolean -> JsonPrimitive(this)
 
-        // A number keeps its kind: an integer that arrives as `7.0` cannot be decoded into an
-        // `Int` by the app's own tools.
+        // ADK 2.1.0 decodes untyped numbers through Gson as Double, even JSON integers.
+        is Double -> toJsonNumber()
+
         is Number -> JsonPrimitive(this)
 
         is Map<*, *> -> buildJsonObject { forEach { (key, value) -> put(key.toString(), value.toJsonValue()) } }
@@ -68,3 +69,15 @@ private fun Any?.toJsonValue(): JsonElement =
 
         else -> JsonPrimitive(toString())
     }
+
+/** Restore integral values only in the range where Double preserves distinct integer values. */
+private fun Double.toJsonNumber(): JsonPrimitive {
+    val integer = toLong()
+    return if (integer in -MAX_SAFE_INTEGER..MAX_SAFE_INTEGER && integer.toDouble() == this) {
+        JsonPrimitive(integer)
+    } else {
+        JsonPrimitive(this)
+    }
+}
+
+private const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L

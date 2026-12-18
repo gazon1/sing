@@ -4,9 +4,6 @@ import com.google.adk.kt.events.Event
 import com.singularity.todo.core.llm.AgentEvent
 import com.singularity.todo.core.llm.ToolCallStatus
 import com.singularity.todo.core.llm.toolCallSummary
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 
 /**
  * ADK's events, as the app's own [AgentEvent]s.
@@ -25,7 +22,7 @@ import kotlinx.serialization.json.buildJsonObject
  * separate events, and the app's contract asks for one call with a status that changes.
  */
 internal class AdkEventBridge {
-    private val calls = mutableMapOf<String, Call>()
+    private val calls = mutableMapOf<String, String>()
     private var streamedText = false
 
     /** The app's events for one ADK event. */
@@ -63,49 +60,31 @@ internal class AdkEventBridge {
         if (!event.partial) {
             for (call in parts.mapNotNull { it.functionCall }) {
                 val id = call.id.orEmpty()
-                calls[id] = Call(name = call.name, argumentsJson = call.args.toJson().toString())
+                val summary = toolCallSummary(call.name, call.args.toJsonElement().toString())
+                calls[id] = summary
                 events +=
                     AgentEvent.ToolCallUpdated(
                         id = id,
                         name = call.name,
                         status = ToolCallStatus.RUNNING,
-                        summary = toolCallSummary(call.name, call.args.toJson().toString()),
+                        summary = summary,
                     )
             }
         }
 
         for (response in parts.mapNotNull { it.functionResponse }) {
             val id = response.id.orEmpty()
-            val call = calls[id]
+            val summary = calls.remove(id)
             val failed = response.response.containsKey("error")
             events +=
                 AgentEvent.ToolCallUpdated(
                     id = id,
                     name = response.name,
                     status = if (failed) ToolCallStatus.FAILED else ToolCallStatus.COMPLETED,
-                    summary = call?.let { toolCallSummary(it.name, it.argumentsJson) },
+                    summary = summary,
                 )
         }
 
         return events
     }
-
-    private data class Call(val name: String, val argumentsJson: String)
 }
-
-/** The arguments of a call, as the JSON the app's own summary reads. */
-private fun Map<String, Any?>.toJson(): JsonObject =
-    buildJsonObject {
-        forEach { (name, value) ->
-            put(
-                name,
-                when (value) {
-                    null -> kotlinx.serialization.json.JsonNull
-                    is String -> JsonPrimitive(value)
-                    is Boolean -> JsonPrimitive(value)
-                    is Number -> JsonPrimitive(value)
-                    else -> JsonPrimitive(value.toString())
-                },
-            )
-        }
-    }

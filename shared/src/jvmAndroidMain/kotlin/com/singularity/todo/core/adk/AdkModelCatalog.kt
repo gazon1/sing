@@ -9,12 +9,12 @@ import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * The models an endpoint offers, asked of the endpoint itself.
@@ -55,25 +55,28 @@ internal class AdkModelCatalog(private val http: HttpClient) : ModelCatalogPort 
                 )
             }
             parse(response.bodyAsText())
-        }.getOrThrow()
+        }.getOrElse { throw it.toLlmFailure() }
 
     /** The identifiers the endpoint answered with. */
     private fun parse(body: String): List<String> {
         val root = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return emptyList()
         // The OpenAI shape is `data`; some endpoints answer `models` for the same thing.
-        val entries = root["data"]?.jsonArray ?: root["models"]?.jsonArray ?: return emptyList()
+        val entries = (root["data"] as? JsonArray) ?: (root["models"] as? JsonArray) ?: return emptyList()
         return entries.mapNotNull { entry ->
             val element = entry as? JsonObject ?: return@mapNotNull null
             // CommandCode publishes relative route names in supported_endpoints.
             // Other OpenAI-compatible catalogues may omit this optional metadata.
-            val endpoints = element["supported_endpoints"] as? JsonArray
-            if (endpoints != null &&
-                endpoints.none { it is JsonPrimitive && it.contentOrNull == "/chat/completions" }
+            val endpoints = element["supported_endpoints"]
+            if (endpoints != null && endpoints != JsonNull &&
+                (endpoints as? JsonArray)?.any { it is JsonPrimitive && it.contentOrNull == "/chat/completions" } !=
+                true
             ) {
                 return@mapNotNull null
             }
-            element["id"]?.jsonPrimitive?.contentOrNull
-                ?: element["name"]?.jsonPrimitive?.contentOrNull
+            element["id"].modelName() ?: element["name"].modelName()
         }
     }
+
+    private fun JsonElement?.modelName(): String? =
+        (this as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() }
 }

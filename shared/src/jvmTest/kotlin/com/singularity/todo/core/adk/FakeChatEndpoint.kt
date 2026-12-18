@@ -12,6 +12,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -75,6 +76,7 @@ internal class FakeChatEndpoint : AutoCloseable {
         val retryAfter: String? = null,
         val sent: CompletableDeferred<Unit>? = null,
         val beforeResponse: () -> Unit = {},
+        val peerClosed: CompletableDeferred<Unit>? = null,
     )
 
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -138,6 +140,17 @@ internal class FakeChatEndpoint : AutoCloseable {
         script.addLast(Reply("data: $chunk\n\n", 200, stream = true, disconnectAfter = disconnectAfter))
     }
 
+    /** Keep a response open until the test cancels it, then observe the socket write failure. */
+    fun streamUntilCancelled(
+        chunk: String,
+        afterCancellation: CountDownLatch,
+        peerClosed: CompletableDeferred<Unit>,
+    ) {
+        script.addLast(
+            Reply("data: $chunk\n\n", 200, stream = true, disconnectAfter = afterCancellation, peerClosed = peerClosed),
+        )
+    }
+
     /** The chunks of a streamed answer that answers with text. */
     fun streamText(vararg texts: String) {
         stream(*texts.map { textChunk(it) }.toTypedArray())
@@ -171,14 +184,28 @@ internal class FakeChatEndpoint : AutoCloseable {
             if (reply.stream) "text/event-stream" else "application/json",
         )
         reply.retryAfter?.let { exchange.responseHeaders.add("Retry-After", it) }
-        val length = bytes.size.toLong() + if (reply.disconnectAfter != null) 100L else 0L
+        val length =
+            if (reply.peerClosed != null) 0L else bytes.size.toLong() + if (reply.disconnectAfter != null) 100L else 0L
         try {
             reply.beforeResponse()
             exchange.sendResponseHeaders(reply.status, length)
-            exchange.responseBody.use {
-                it.write(bytes)
-                it.flush()
+            exchange.responseBody.use { output ->
+                output.write(bytes)
+                output.flush()
                 reply.disconnectAfter?.await(10, TimeUnit.SECONDS)
+                reply.peerClosed?.let { closed ->
+                    // More than a socket buffer, so a live peer must either read the bytes or
+                    // block this writer. Only a failed write proves that the peer disconnected.
+                    val probe = ByteArray(64 * 1024)
+                    try {
+                        repeat(128) {
+                            output.write(probe)
+                            output.flush()
+                        }
+                    } catch (_: IOException) {
+                        closed.complete(Unit)
+                    }
+                }
             }
         } finally {
             exchange.close()

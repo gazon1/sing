@@ -15,6 +15,10 @@ class AdkCancellationAndroidTest {
     fun closeEndpoint() = runtime.closeEndpoint()
 
     @Test
+    fun cancelling_an_open_stream_closes_the_http_response() =
+        cancellation.`cancelling an open stream closes the HTTP response`()
+
+    @Test
     fun stopping_a_suspended_tool() = cancellation.`stopping a suspended tool cancels the turn`()
 
     @Test

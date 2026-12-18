@@ -5,14 +5,20 @@ import com.singularity.todo.core.config.RemoteConfigPort
 import com.singularity.todo.core.config.RemoteConfigSnapshot
 import com.singularity.todo.core.llm.AgentEvent
 import com.singularity.todo.core.llm.LlmFailure
+import com.singularity.todo.core.llm.LlmProvider
 import com.singularity.todo.core.llm.ModelCatalogPort
-import com.singularity.todo.core.llm.ModelResolver
 import com.singularity.todo.core.llm.OpenAiConfig
+import com.singularity.todo.core.llm.SettingsModelResolver
 import com.singularity.todo.core.llm.ToolCallStatus
+import com.singularity.todo.core.llm.answer
 import com.singularity.todo.core.llm.contract.AgentSession
 import com.singularity.todo.core.llm.contract.ChatMessage
 import com.singularity.todo.core.llm.contract.ModelId
 import com.singularity.todo.core.llm.contract.ToolDefinition
+import com.singularity.todo.core.security.ProfileAwareSecureStorage
+import com.singularity.todo.core.security.SecureStoragePort
+import com.singularity.todo.feature.profile.ProfileId
+import com.singularity.todo.test.fakes.FakeProfileRepository
 import com.singularity.todo.test.fakes.FakeSecureStorage
 import com.singularity.todo.test.fakes.FakeSettingsRepository
 import io.ktor.client.HttpClient
@@ -28,10 +34,14 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Tag
@@ -115,11 +125,6 @@ class AdkRuntimeTest {
         remoteConfig.observe().value = remoteConfig.observe().value.copy(mcpToolFlags = mapOf(name to false))
     }
 
-    private val models =
-        object : ModelResolver {
-            override suspend fun resolve(): ModelId = ModelId(provider = "openai", model = "test-model")
-        }
-
     private val catalog =
         object : ModelCatalogPort {
             override suspend fun list(
@@ -145,11 +150,11 @@ class AdkRuntimeTest {
         tools: List<AppTool> = emptyList(),
         settings: FakeSettingsRepository,
         sessions: AdkSessionService = AdkSessionService(),
+        storage: SecureStoragePort = secure,
     ): AdkTextGen =
         AdkTextGen(
-            models = models,
             modelCatalog = catalog,
-            provider = AdkProvider(secure, settings),
+            provider = AdkProvider(storage, settings),
             settings = settings,
             remoteConfigPort = remoteConfig,
             sessions = sessions,
@@ -258,6 +263,37 @@ class AdkRuntimeTest {
     @Nested
     @Tag("fast")
     inner class Cancellation {
+        @Test
+        fun `cancelling an open stream closes the HTTP response`() =
+            runTest {
+                val partial = CompletableDeferred<Unit>()
+                val closed = CompletableDeferred<Unit>()
+                val release = CountDownLatch(1)
+                endpoint.streamUntilCancelled(endpoint.textChunk("Partial"), release, closed)
+                val events = mutableListOf<AgentEvent>()
+                val job =
+                    launch {
+                        overTheWire {
+                            textGen(settings = settings()).streamChat("Hi").collect { event ->
+                                events += event
+                                if (event is AgentEvent.TextDelta) partial.complete(Unit)
+                            }
+                        }
+                    }
+                try {
+                    overTheWire { withTimeout(10_000) { partial.await() } }
+                    job.cancelAndJoin()
+                    release.countDown()
+                    overTheWire { withTimeout(10_000) { closed.await() } }
+                } finally {
+                    release.countDown()
+                }
+                assertTrue(job.isCancelled)
+                assertEquals(1, endpoint.received.size)
+                assertTrue(events.none { it is AgentEvent.TurnCompleted || it is AgentEvent.Retry })
+                assertEquals("Partial", events.filterIsInstance<AgentEvent.TextDelta>().joinToString("") { it.text })
+            }
+
         @Test
         fun `stopping while the next model response is pending cancels the turn`() =
             runTest {
@@ -628,6 +664,13 @@ class AdkRuntimeTest {
     fun `each rate limit retry is reported once and keeps the request key`() =
         runTest {
             val settings = settings()
+            val profiles = FakeProfileRepository()
+            val storage = ProfileAwareSecureStorage(secure, profiles)
+            storage.write(OpenAiConfig.KEY_OPENAI, "sk-test")
+            val otherProfile = ProfileId.fromString("other")
+            profiles.setActiveProfile(otherProfile)
+            storage.write(OpenAiConfig.KEY_OPENAI, "sk-other")
+            profiles.setActiveProfile(ProfileId.default)
             val started = CompletableDeferred<Unit>()
             val release = CountDownLatch(1)
             endpoint.answer(
@@ -644,11 +687,18 @@ class AdkRuntimeTest {
             val events = mutableListOf<AgentEvent>()
             val job =
                 launch {
-                    overTheWire { textGen(settings = settings).streamChat("Hi").collect { events += it } }
+                    overTheWire {
+                        textGen(settings = settings, storage = storage).streamChat("Hi").collect {
+                            events +=
+                                it
+                        }
+                    }
                 }
             try {
                 overTheWire { withTimeout(10_000) { started.await() } }
-                secure.write(OpenAiConfig.KEY_OPENAI, "sk-other")
+                profiles.setActiveProfile(otherProfile)
+                settings.setAiModel("MiniMax-M2.1")
+                settings.setAiBaseUrl("http://127.0.0.1:1/other")
             } finally {
                 release.countDown()
             }
@@ -656,6 +706,7 @@ class AdkRuntimeTest {
 
             assertEquals(3, endpoint.received.size)
             assertTrue(endpoint.received.all { it.authorization == "Bearer sk-test" })
+            assertTrue(endpoint.received.all { it.model == "test-model" && it.path == "/v1/chat/completions" })
             assertEquals(
                 listOf(AgentEvent.Retry(1, 2), AgentEvent.Retry(2, 2)),
                 events.filterIsInstance<AgentEvent.Retry>(),
@@ -857,4 +908,303 @@ class AdkRuntimeTest {
 
             assertEquals(LlmFailure.Kind.RATE_LIMITED, failure.kind)
         }
+
+    @Nested
+    @Tag("fast")
+    inner class Audit {
+        @Test
+        fun `provider catalogue selections reach the real transport and completion port`() =
+            runTest {
+                for ((provider, id) in listOf(
+                    LlmProvider.MINIMAX to "MiniMax-M2.1",
+                    LlmProvider.COMMANDCODE to "provider/model",
+                )) {
+                    val settings = settings()
+                    settings.setAiProvider(provider.id)
+                    settings.setAiModel(id)
+                    val resolver = SettingsModelResolver(settings, remoteConfig)
+                    val adapter = AdkProvider(secure, settings)
+                    endpoint.streamText("Done")
+                    val agent =
+                        AdkTextGen(
+                            modelCatalog = catalog,
+                            provider = adapter,
+                            settings = settings,
+                            remoteConfigPort = remoteConfig,
+                            sessions = AdkSessionService(),
+                            allTools = emptyList(),
+                        )
+                    overTheWire { agent.streamChat("Hi").toList() }
+                    assertEquals(id, endpoint.received.last().model)
+                    assertEquals("Bearer sk-test", endpoint.received.last().authorization)
+                    assertEquals(ModelId(provider.id, id), resolver.resolve())
+                    endpoint.answer(
+                        """{"id":"1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"Done"},"finish_reason":"stop"}]}""",
+                    )
+                    assertEquals(
+                        "Done",
+                        overTheWire { AdkCompletionPort(adapter).answer("Persona", "Question", resolver) },
+                    )
+                    assertEquals(id, endpoint.received.last().model)
+                }
+            }
+
+        @Test
+        fun `a profile switch during request preparation prevents an old conversation request`() =
+            runTest {
+                val profiles = FakeProfileRepository()
+                val storage =
+                    object : SecureStoragePort by secure {
+                        override suspend fun read(key: String): String? {
+                            profiles.setActiveProfile(ProfileId.fromString("other"))
+                            return secure.read(key)
+                        }
+                    }
+                val settings = settings()
+                val agent =
+                    AdkTextGen(
+                        modelCatalog = catalog,
+                        provider = AdkProvider(storage, settings),
+                        settings = settings,
+                        remoteConfigPort = remoteConfig,
+                        sessions = AdkSessionService(),
+                        allTools = emptyList(),
+                        conversationOwner = { profiles.activeProfileId.value.value },
+                    )
+                assertFailsWith<CancellationException> {
+                    overTheWire { agent.streamChat("Hi", session = AgentSession("chat-1")).toList() }
+                }
+                assertTrue(endpoint.received.isEmpty())
+            }
+
+        @Test
+        fun `one shot requests leave no sessions in the conversation store`() =
+            runTest {
+                val sessions = AdkSessionService()
+                val agent = textGen(settings = settings(), sessions = sessions)
+                repeat(3) { endpoint.streamText("Done") }
+                repeat(3) { assertEquals("Done", overTheWire { agent.generate("Hi").getOrThrow() }) }
+                assertTrue(sessions.listSessions(AdkNames.APP, AdkNames.USER).sessions.isEmpty())
+            }
+
+        @Test
+        fun `catalogue skips malformed entries and handles wrong root shapes`() =
+            runTest {
+                endpoint.answer("""{"data":{}}""")
+                endpoint.answer(
+                    """{"models":[{"id":{}},{"name":"valid"},{"id":null},{"id":""},{"id":"bad-route","supported_endpoints":"/messages"},42]}""",
+                )
+                endpoint.answer("not json")
+                overTheWire {
+                    HttpClient().use { http ->
+                        val catalog = AdkModelCatalog(http)
+                        assertEquals(emptyList(), catalog.list(endpoint.baseUrl, "sk-test"))
+                        assertEquals(listOf("valid"), catalog.list(endpoint.baseUrl, "sk-test"))
+                        assertEquals(emptyList(), catalog.list(endpoint.baseUrl, "sk-test"))
+                    }
+                }
+            }
+
+        @Test
+        fun `catalogue reports HTTP failure codes without exposing provider text`() =
+            runTest {
+                overTheWire {
+                    HttpClient().use { http ->
+                        val catalog = AdkModelCatalog(http)
+                        for ((status, kind) in mapOf(
+                            401 to LlmFailure.Kind.UNAUTHORIZED,
+                            403 to LlmFailure.Kind.UNAUTHORIZED,
+                            429 to LlmFailure.Kind.RATE_LIMITED,
+                            503 to LlmFailure.Kind.PROVIDER,
+                        )) {
+                            endpoint.answer("""{"error":{"code":"sk-test"}}""", status = status)
+                            val failure = assertFailsWith<LlmFailure> { catalog.list(endpoint.baseUrl, "sk-test") }
+                            assertEquals(kind, failure.kind)
+                            assertEquals(status, failure.status)
+                            assertFalse("sk-test" in failure.stackTraceToString())
+                        }
+                    }
+                }
+                assertEquals(4, endpoint.received.size)
+            }
+
+        @Test
+        fun `provider error code cannot escape in a logged exception`() =
+            runTest {
+                val settings = settings()
+                endpoint.answer("""{"error":{"code":"sk-test","message":"private content"}}""", status = 401)
+                val failure =
+                    assertFailsWith<LlmFailure> {
+                        overTheWire { textGen(settings = settings).streamChat("Hi").toList() }
+                    }
+                assertEquals(LlmFailure.Kind.UNAUTHORIZED, failure.kind)
+                assertFalse("sk-test" in failure.stackTraceToString())
+                assertFalse("private content" in failure.stackTraceToString())
+            }
+
+        @Test
+        fun `completion preserves the ordered assistant messages in its input`() =
+            runTest {
+                val settings = settings()
+                endpoint.answer(
+                    """{"id":"1","object":"chat.completion","created":1,"model":"test-model","choices":[{"index":0,"message":{"role":"assistant","content":"Done"},"finish_reason":"stop"}]}""",
+                )
+                val response =
+                    overTheWire {
+                        AdkCompletionPort(AdkProvider(secure, settings)).complete(
+                            listOf(
+                                ChatMessage.System("Persona"),
+                                ChatMessage.User("Question"),
+                                ChatMessage.Assistant("Previous answer"),
+                                ChatMessage.User("Follow up"),
+                            ),
+                            ModelId(provider = "openai", model = "test-model"),
+                        )
+                    }
+                assertEquals("Done", response.text)
+                val messages = endpoint.received.single().messages
+                assertEquals(
+                    listOf("system", "user", "assistant", "user"),
+                    messages.map {
+                        it.jsonObject["role"]?.jsonPrimitive?.content
+                    },
+                )
+                assertTrue("Previous answer" in messages.toString())
+            }
+
+        @Test
+        fun `a tool call in the closing response cannot execute a fifth round`() =
+            runTest {
+                val tool = RecordingTool()
+                repeat(5) { round ->
+                    endpoint.stream(endpoint.toolChunk("call-$round", tool.name, """{"text":"hi"}"""))
+                }
+                val events = mutableListOf<AgentEvent>()
+                val failure =
+                    runCatching {
+                        overTheWire { textGen(listOf(tool), settings()).streamChat("Hi").collect { events += it } }
+                    }.exceptionOrNull()
+                assertEquals(4, tool.calls.size)
+                assertEquals(5, endpoint.received.size)
+                assertTrue(
+                    endpoint.received
+                        .last()
+                        .toolNames()
+                        .isEmpty(),
+                )
+                assertTrue(failure is LlmFailure)
+                assertTrue(events.none { it is AgentEvent.TurnCompleted })
+            }
+
+        @Test
+        fun `one model response can complete and fail independent tool calls`() =
+            runTest {
+                val tool = RecordingTool(name = "success")
+                val failing = FailingTool()
+                endpoint.stream(
+                    """{"id":"1","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[""" +
+                        """{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-ok","type":"function",""" +
+                        """"function":{"name":"success","arguments":"{\"text\":\"hi\"}"}},""" +
+                        """{"index":1,"id":"call-failed","type":"function",""" +
+                        """"function":{"name":"echo_task","arguments":"{\"text\":\"hi\"}"}}]},""" +
+                        """"finish_reason":"tool_calls"}]}""",
+                )
+                endpoint.streamText("Done.")
+                val events = overTheWire { textGen(listOf(tool, failing), settings()).streamChat("Hi").toList() }
+                val statuses =
+                    events.filterIsInstance<AgentEvent.ToolCallUpdated>().groupBy { it.id }.mapValues { (_, updates) ->
+                        updates.map { it.status }
+                    }
+                assertEquals(listOf(ToolCallStatus.RUNNING, ToolCallStatus.COMPLETED), statuses["call-ok"])
+                assertEquals(listOf(ToolCallStatus.RUNNING, ToolCallStatus.FAILED), statuses["call-failed"])
+                val results =
+                    endpoint.received[1]
+                        .messages
+                        .filter {
+                            it.jsonObject["role"]?.jsonPrimitive?.content ==
+                                "tool"
+                        }.associateBy { it.jsonObject["tool_call_id"]?.jsonPrimitive?.content }
+                assertTrue("echoed: hi" in results.getValue("call-ok").toString())
+                assertTrue("The tool failed" in results.getValue("call-failed").toString())
+                assertEquals(1, events.count { it is AgentEvent.TurnCompleted })
+            }
+
+        @Test
+        fun `integral JSON arguments still decode into typed integer fields`() =
+            runTest {
+                val received = CompletableDeferred<JsonElement>()
+                val tool =
+                    object : AppTool {
+                        override val name = "typed_tool"
+                        override val description = "Records typed arguments."
+                        override val definition =
+                            ToolDefinition(
+                                name,
+                                description,
+                                """{"type":"object","required":["count"],"minProperties":1,"properties":{"count":{"type":"integer","minimum":1,"maximum":10,"default":7},"nested":{"type":"object","properties":{"values":{"type":"array","minItems":1,"items":{"anyOf":[{"type":"null"},{"type":"number"},{"type":"boolean"},{"type":"string","minLength":1,"maxLength":8}]}}}},"title":{"type":"object"}}}""",
+                            )
+
+                        override suspend fun execute(arguments: JsonElement): String {
+                            received.complete(arguments)
+                            return "Done"
+                        }
+                    }
+                val settings = settings()
+                endpoint.stream(
+                    endpoint.toolChunk(
+                        "call-typed",
+                        tool.name,
+                        """{"count":7,"nested":{"values":[2,true,null,"text",1.25]},"title":{"secret":"private"},"large":9007199254740993}""",
+                    ),
+                )
+                endpoint.streamText("Done")
+                val events = overTheWire { textGen(listOf(tool), settings).streamChat("Hi").toList() }
+                val parameters =
+                    endpoint.received
+                        .first()
+                        .tools!!
+                        .single()
+                        .jsonObject["function"]!!
+                        .jsonObject["parameters"]!!
+                        .jsonObject
+                val properties = parameters["properties"]!!.jsonObject
+                val count = properties["count"]!!.jsonObject
+                assertEquals("integer", count["type"]!!.jsonPrimitive.content)
+                assertEquals(1.0, count["minimum"]!!.jsonPrimitive.content.toDouble())
+                assertEquals(10.0, count["maximum"]!!.jsonPrimitive.content.toDouble())
+                assertEquals("7", count["default"]!!.jsonPrimitive.content)
+                assertEquals("1", parameters["minProperties"]!!.jsonPrimitive.content)
+                assertEquals(listOf("count"), parameters["required"]!!.jsonArray.map { it.jsonPrimitive.content })
+                val values = properties["nested"]!!.jsonObject["properties"]!!.jsonObject["values"]!!.jsonObject
+                assertEquals("array", values["type"]!!.jsonPrimitive.content)
+                assertEquals("1", values["minItems"]!!.jsonPrimitive.content)
+                assertEquals(
+                    listOf(
+                        "null",
+                        "number",
+                        "boolean",
+                        "string",
+                    ),
+                    values["items"]!!.jsonObject["anyOf"]!!.jsonArray.map {
+                        it.jsonObject["type"]!!.jsonPrimitive.content
+                    },
+                )
+                assertTrue(
+                    events.filterIsInstance<AgentEvent.ToolCallUpdated>().all {
+                        "private" !in
+                            it.summary.orEmpty()
+                    },
+                )
+                assertTrue(received.isCompleted)
+                val expected =
+                    Json.parseToJsonElement(
+                        """{"count":7,"nested":{"values":[2,true,null,"text",1.25]},"title":{"secret":"private"}}""",
+                    )
+                val actual = received.await().jsonObject
+                assertEquals(expected, JsonObject(actual - "large"))
+                // ADK has already rounded this number to a Double. Do not make it look like an
+                // exact Long to a typed tool; it must be rejected by the integer decoder.
+                assertNull(actual.getValue("large").jsonPrimitive.longOrNull)
+            }
+    }
 }

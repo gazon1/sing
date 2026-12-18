@@ -77,9 +77,17 @@ The conversation is domain data. Room records it and lets the reader recover
 it after process death independently of the runtime. ADK's session provides
 the model with the context of a live conversation, including tool events.
 
-The seed allows the runtime to recover the available text without depending
-on the app's storage. A stable conversation id identifies the session, and an
-existing session retains its events when a later turn supplies a seed.
+The seed carries the available text from the app. The ADK session key includes
+its application, scoped conversation owner and stable conversation id. Session
+creation and seeding are serialized, so the first creation installs the seed
+once and later seeds leave the live session alone. There is no pending seed
+collection.
+
+A named session remains in memory for the life of its local conversation in the
+process. The store observes Room conversation identities and releases a session
+if its row disappears or changes owner. Creation also checks current ownership.
+One-shot agent requests use their own session store for the duration of the run.
+There is no time- or count-based eviction of live conversations.
 
 ## Consequences
 

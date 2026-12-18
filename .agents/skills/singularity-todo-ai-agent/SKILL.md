@@ -67,7 +67,8 @@ about them:
 - **The bound.** ADK's default budget is 500 model calls. The app's is four rounds and one
   closing call, so `maxSteps` and `RunConfig.maxLlmCalls` are both five, and
   `RoundBound` (a `BeforeModelCallback`) strips the tools from the fifth request: a model that
-  wants to keep calling tools at the bound is answered instead of obeyed.
+  returns a function call at the bound is rejected by `AfterModelCallback`
+  before ADK dispatches the call.
 - **The vocabulary.** `AdkEventBridge` turns ADK's events into the app's `AgentEvent`s:
   `TextDelta`, `ToolCallUpdated`, `TurnCompleted`.
 - **Retries.** ADK 2.1.0 owns two retries per model call. Use the public
@@ -78,7 +79,10 @@ about them:
   Room stores the local text transcript. Seed an absent session from at most
   12 recent messages (200 characters each), preserving the conversation id.
   Restoring a backup or restarting can restore text, without replaying tool
-  events. Chat history does not synchronize through the Sync Engine.
+  events. The session key includes the conversation's scoped owner. Room
+  conversation identity changes release deleted or reassigned sessions; a
+  one-shot turn owns its temporary store. Chat history does not synchronize
+  through the Sync Engine.
 
 ### How a turn ends
 
@@ -96,7 +100,7 @@ another model call or `TurnCompleted`.
 
 | What | Where |
 |---|---|
-| The endpoint and the model the settings ask for | `ModelResolver` / `SettingsModelResolver` |
+| The endpoint and the model the settings ask for | `OpenAiConfig` / `SettingsModelResolver` |
 | The key of the **active profile** | `ProfileAwareSecureStorage` |
 | The endpoint of each provider | `config/app-config/parts/Llm.pkl` |
 | Which providers exist | `core/llm/LlmProvider.kt` |
@@ -105,7 +109,9 @@ another model call or `TurnCompleted`.
 
 The configuration is resolved **per request**, not once at construction: the key belongs to the
 profile, and the profile changes while the app runs. A transport that captured the key at
-construction would keep talking to the profile the user has left.
+construction would keep talking to the profile the user has left. The chat
+turn resolves the model from the same captured config as its endpoint and key,
+using the chosen catalogue identifier unless a model kill switch applies.
 
 ### The providers and their routes
 

@@ -43,6 +43,7 @@ internal fun Throwable.toLlmFailure(): LlmFailure {
         kind = kind,
         status = (this as? ChatCompletionsApiException)?.statusCode,
         message = "The model endpoint refused the request.",
-        cause = this,
+        // A provider-controlled error type or a transport exception can contain request data.
+        // Keep the original kind and status, so logging this failure cannot expose that data.
     )
 }

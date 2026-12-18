@@ -208,7 +208,7 @@ contracts/ не создавались — см. plan.md, раздел «Что 
 ### Память диалога — сессия ADK
 
 - [x] T039 Создать контракт `AgentSession` (`shared/src/commonMain/kotlin/com/singularity/todo/core/llm/contract/AgentSession.kt`) — имя диалога и слова истории
-- [x] T040 Создать `AdkSessionService` (`.../core/adk/AdkSessionService.kt`) — `SessionService` в памяти, сессия засевается словами истории только когда она ещё не известна
+- [x] T040 Создать `AdkSessionService` (`.../core/adk/AdkSessionService.kt`) — `SessionService` в памяти, первое создание атомарно устанавливает историю; ключ учитывает владельца, удаление записи Room освобождает рабочую память, одноразовый заход держит временный store. Проверено в `AdkSessionServiceTest` и тесте наблюдения реальной Room `ChatConversationRepositoryImplTest`.
 - [x] T041 Перевести `ChatTurn` и `ChatViewModel` на сессию: убрать блок «Conversation so far», передавать `AgentSession` в `TextGenPort.streamChat`
 - [x] T042 Обновить ADR `docs/decisions/2026-12-18-the-conversation-memory-is-adks-session.md` и раздел «Память о диалоге» в `specs/017-ai-agent-architecture/spec.md`
 
@@ -222,8 +222,8 @@ contracts/ не создавались — см. plan.md, раздел «Что 
 
 ### Провайдеры и проверки
 
-- [x] T048 Обновить `config/app-config/parts/Llm.pkl` и `shared/src/commonMain/kotlin/com/singularity/todo/core/llm/LlmProvider.kt` на маршруты CommandCode (`/provider/v1`)
-- [x] T049 Дополнить `shared/src/jvmTest/kotlin/com/singularity/todo/core/adk/AdkRuntimeTest.kt`: фильтрация инструментов, слова ошибки инструмента, память сессии между двумя заходами, событие повтора, список моделей. Регрессионные проверки подтверждают отмену активного инструмента (Stop, отмена самой операции, обёрнутая отмена, timeout), отмену при обработке ошибки и ожидании следующего ответа модели, отсутствие повторного вызова инструмента и `TurnCompleted`, сохранение ключа при повторе. Через `AdkCancellationAndroidTest` те же шесть сценариев отмены и обычная ошибка инструмента проверены на Android-варианте ADK в Robolectric (`./gw :shared:testAndroidHostTest --tests '*AdkCancellationAndroidTest'`); запуск на устройстве этим тестом не покрыт.
+- [x] T048 Обновить `config/app-config/parts/Llm.pkl` и `shared/src/commonMain/kotlin/com/singularity/todo/core/llm/LlmProvider.kt` на маршруты CommandCode (`/provider/v1`); выбранный идентификатор модели MiniMax / CommandCode доходит до транспорта и `CompletionPort` через production `SettingsModelResolver`.
+- [x] T049 Дополнить `shared/src/jvmTest/kotlin/com/singularity/todo/core/adk/AdkRuntimeTest.kt`: фильтрация инструментов, слова ошибки инструмента, память сессии между двумя заходами, событие повтора, список моделей. Регрессионные проверки подтверждают отмену активного инструмента (Stop, отмена самой операции, обёрнутая отмена, timeout), отмену при обработке ошибки и ожидании следующего ответа модели, отсутствие повторного вызова инструмента и `TurnCompleted`, сохранение endpoint, модели и ключа при повторе. Проверены закрытие сокета при отмене SSE, несколько вызовов инструментов с независимыми статусами, отказ от пятого исполнения, числовые аргументы и ограничения схемы, корректность каталога и истории `CompletionPort`. Ограничения ADK 2.1.0 по `additionalProperties` и исходной точности целых сверх безопасного диапазона Double зафиксированы в ADR инструментов. Через `AdkCancellationAndroidTest` те же шесть сценариев отмены и обычная ошибка инструмента проверены на Android-варианте ADK в Robolectric (`./gw :shared:testAndroidHostTest --tests '*AdkCancellationAndroidTest'`); запуск на устройстве этим тестом не покрыт.
 - [x] T050 Прогнать `./gw :shared:jvmTest`, `singularity-adr validate`, `easement check`, `rumdl check` и `python3 scripts/refresh-decisions-digest.py`
 - [x] T051 Закоммитить и запушить в ветку `3777-3778` (PR #3781); проверки CI, pre-commit и pre-push пропускаются по указанию владельца задачи
 

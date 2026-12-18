@@ -42,8 +42,12 @@ internal class AdkCompletionPort(private val provider: AdkProvider) : Completion
                         LlmRequest(
                             model = adkModel,
                             contents =
-                                messages.filterIsInstance<ChatMessage.User>().map {
-                                    Content.fromText(Role.USER, it.content)
+                                messages.mapNotNull { message ->
+                                    when (message) {
+                                        is ChatMessage.User -> Content.fromText(Role.USER, message.content)
+                                        is ChatMessage.Assistant -> Content.fromText(Role.MODEL, message.text)
+                                        is ChatMessage.System -> null
+                                    }
                                 },
                             config =
                                 GenerateContentConfig(
@@ -59,7 +63,7 @@ internal class AdkCompletionPort(private val provider: AdkProvider) : Completion
                     ).first()
 
             // A refusal that came back as a successful response is still a refusal.
-            response.errorMessage?.let {
+            if (response.errorMessage != null || response.errorCode != null) {
                 throw LlmFailure(
                     kind = LlmFailure.Kind.PROVIDER,
                     message = "The model endpoint refused the request.",

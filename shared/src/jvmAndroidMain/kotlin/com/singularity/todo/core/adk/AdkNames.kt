@@ -15,6 +15,6 @@ internal object AdkNames {
     /** The name the runs are made under. */
     const val APP = "singularity-todo"
 
-    /** The user the runs belong to. The app has one user and many profiles. */
+    /** Default identity for one-shot runs. Named conversations use their scoped owner. */
     const val USER = "user"
 }

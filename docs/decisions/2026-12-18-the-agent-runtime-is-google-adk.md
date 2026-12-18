@@ -90,9 +90,10 @@ can change while the app runs. The two new endpoints are declared in
 **The app's own bound survives.** ADK's default budget is 500 model calls. The
 app's was four rounds of tool calls and one closing call that answers without
 tools. `AdkTextGen` sets both `maxSteps` and `RunConfig.maxLlmCalls` to
-five, and a `BeforeModelCallback` strips the tools from the fifth request: a
-model that wants to keep calling tools at the bound is answered instead of
-obeyed. The bound is the app's, not ADK's.
+five. The `BeforeModelCallback` strips the tools from the fifth request, and
+its paired `AfterModelCallback` rejects a tool call in the closing response
+before ADK can dispatch it. This keeps both the advertised tools and the
+actual execution within the application's bound.
 
 **What was deleted.** The app's own runtime: `core/ai/ToolCallLoop.kt`,
 `feature/ai/AiAgentService.kt`, `core/llm/OpenAiCompletionPort.kt`, and the

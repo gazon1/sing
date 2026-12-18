@@ -12,14 +12,19 @@ import com.singularity.todo.core.llm.AgentEvent
 import com.singularity.todo.core.llm.contract.AgentSession
 import com.singularity.todo.feature.ai.chat.ChatViewModel
 import com.singularity.todo.feature.ai.chat.data.ChatConversationEntity
+import com.singularity.todo.feature.ai.chat.data.ChatOwnerRow
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.SequenceIdGenerator
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
@@ -57,6 +62,26 @@ class ChatConversationRepositoryImplTest {
     fun setUp() {
         db = fixture.database()
     }
+
+    @Test
+    fun `conversation identities emit deletion without exposing transcript contents`() =
+        runTest {
+            val dao = db.chatConversationDao()
+            dao.upsertConversation(ChatConversationEntity("c1", "u1", 1L, 1L))
+            val initial = CompletableDeferred<Unit>()
+            val observations = mutableListOf<List<ChatOwnerRow>>()
+            val collector =
+                launch {
+                    dao.observeConversationOwners().take(2).collect { rows ->
+                        observations += rows
+                        initial.complete(Unit)
+                    }
+                }
+            withContext(Dispatchers.IO) { withTimeout(10_000) { initial.await() } }
+            dao.deleteForUser("c1", "u1")
+            withContext(Dispatchers.IO) { withTimeout(10_000) { collector.join() } }
+            assertEquals(listOf(listOf(ChatOwnerRow("c1", "u1")), emptyList()), observations)
+        }
 
     private fun repository(database: AppDatabase = db): ChatConversationRepositoryImpl =
         ChatConversationRepositoryImpl(
