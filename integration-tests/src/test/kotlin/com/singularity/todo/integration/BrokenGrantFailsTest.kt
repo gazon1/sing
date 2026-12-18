@@ -20,9 +20,11 @@ import kotlin.test.assertTrue
  * is applied to the same database and the database accepts it. Both
  * applications are the Supabase CLI's, on the image the project pins.
  *
- * The file as it was is the repository's file with the grant naming the
+ * The file as it was is the repository's file with the two grants naming the
  * two-argument signature — the difference between the two versions, and
- * nothing else.
+ * nothing else. Those two statements are read out of the repository's own
+ * history, so they are the statements the repository had: the file that
+ * fails here is the file that failed there.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Tag("slow")
@@ -41,9 +43,27 @@ class BrokenGrantFailsTest {
             "the file as it was applied — the grant named a signature that does not exist, " +
                 "and the server accepted it\n$failure",
         )
+
+        // The failure is about the GRANT, and about nothing else. A failure
+        // that merely mentions the feed proves nothing: the feed is named by
+        // half the file, and a file that fails anywhere else is a file that
+        // fails for a reason that has nothing to do with the repair.
+        //
+        // The statement that failed is the one that names the two-argument
+        // signature — the signature the file does not create — and the reason
+        // it failed is that no such signature exists.
         assertTrue(
-            failure.output.contains("sync_events_since"),
-            "the failure does not name the grant that failed:\n$failure",
+            failure.output.contains("grant execute on function public.sync_events_since"),
+            "the failure is not about the grant that named the wrong signature:\n$failure",
+        )
+        assertTrue(
+            failure.output.contains("sync_events_since(bigint, integer)"),
+            "the failure does not name the signature the grant named:\n$failure",
+        )
+        assertTrue(
+            failure.output.contains("does not exist"),
+            "the failure does not say that the signature does not exist — and a failure for " +
+                "any other reason is not the failure this test is about:\n$failure",
         )
 
         // The file as it was took nothing with it: the CLI applies a file in

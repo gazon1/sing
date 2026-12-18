@@ -90,7 +90,12 @@ architecture is ADR `2026-12-17-the-migrations-are-checked-by-postgresql.md`.
 signature nobody creates is a statement that fails at replay — and now the replay IS the
 check: the chain is applied to an empty database under the CLI, and a grant that does not
 resolve stops the file it is in. The pre-fix file is kept as a fixture of its former
-content, so the defect is proved by the defect and not only by a passing corpus.
+content, so the defect is proved by the defect and not only by a passing corpus. That
+content comes out of the repository's own history — the two statements the repair changed
+are the ones the repository had — so the file that fails is a file the repository HAD and
+not a file somebody wrote for a test. Only those two statements are taken: the revoke of
+the feed is not part of the repair, and a replacement of the signature would break it too,
+so the file that failed would be a file nobody ever had.
 
 **The order is the order of the replay.** A database is not the union of every migration:
 it is the result of running them, one after another. The suite therefore applies the

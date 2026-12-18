@@ -70,6 +70,15 @@ object Migrations {
         )
     }
 
+    /**
+     * The root of the repository the migrations come from.
+     *
+     * The history of a file is read with `git show`, and `git show` is a
+     * command of the repository — so the command runs in the repository, and
+     * the repository is the directory the migrations directory lives in.
+     */
+    val repositoryRoot: Path by lazy { directory.parent.parent.parent }
+
     /** The files that are migrations, in the order they are applied. */
     val files: List<Path> by lazy { migrationFilesOf(directory) }
 
@@ -220,7 +229,8 @@ object Migrations {
      *
      * The point of the upgrade test is that the previous version of the file
      * failed and the current one does not. Writing the previous version out
-     * — as the current file with one signature changed — keeps the test
+     * — as the current file with the two statements the repair changed
+     * replaced by the ones the repository had before it — keeps the test
      * honest: the bytes are the repository's bytes, and the difference is the
      * one the repair made.
      */
@@ -264,22 +274,107 @@ object Migrations {
     /**
      * The content of the sync file as it was BEFORE the repair.
      *
-     * It is the repository's own file with one thing changed: the grant names
-     * the two-argument signature the file does not create. That is the whole
-     * difference between the two versions, and the difference is what the
-     * repair was — so the file that fails is the file the repository had, not
-     * a file somebody wrote for a test.
+     * The repair was two statements: the grants named a signature the file
+     * does not create. The file as it was is therefore the file as it is with
+     * those two statements replaced by the ones the repository had before the
+     * repair — and those two statements are READ FROM THE HISTORY, so the
+     * file that fails is a file the repository HAD and not a file somebody
+     * wrote for a test.
+     *
+     * ONLY the two grants are replaced. The revoke of the feed is not part of
+     * the repair: it names the signature the file creates, and a replacement
+     * of the signature would break the revoke too. The file that failed would
+     * then be a file nobody ever had, and the failure it produced would not
+     * be the failure the repair was about.
+     *
+     * Every replacement is counted: a grant that was not replaced, or a
+     * statement that was replaced twice, is a file that is not the file this
+     * test claims it is — and the claim is the whole point of the test.
      */
-    fun previousSyncSchemaContent(): String =
-        fileNamed(SYNC_SCHEMA)
-            .readText()
-            .replace(
-                "sync_events_since(bigint, integer, text)",
-                "sync_events_since(bigint, integer)",
+    fun previousSyncSchemaContent(): String {
+        val current = fileNamed(SYNC_SCHEMA).readText()
+        val historical =
+            GitHistory.contentAt(
+                PRE_FIX_COMMIT,
+                "$MIGRATIONS_DIRECTORY/$SYNC_SCHEMA",
+                repositoryRoot,
             )
+        val brokenByRole = feedGrants(historical).associateBy { roleOf(it) }
+        val currentGrants = feedGrants(current)
+        require(currentGrants.size == 2 && brokenByRole.size == 2) {
+            "the feed is granted to ${currentGrants.size} roles now and to " +
+                "${brokenByRole.size} roles before the repair — the file as it was is not the " +
+                "file this test knows"
+        }
+        currentGrants.forEach { grant ->
+            require(current.lines().count { it == grant } == 1) {
+                "the grant of the feed to ${roleOf(grant)} is not in the file exactly once — " +
+                    "the file as it was cannot be told from the file as it is"
+            }
+        }
+        var replaced = 0
+        val lines =
+            current.lines().map { line ->
+                val role = roleOf(line)
+                if (role == null) {
+                    line
+                } else {
+                    val broken = brokenByRole[role]
+                    if (broken == null) {
+                        line
+                    } else {
+                        replaced++
+                        broken
+                    }
+                }
+            }
+        require(replaced == 2) {
+            "$replaced of the two grants of the feed were replaced — the file as it was is not " +
+                "the file with the two broken grants"
+        }
+        val previous = lines.joinToString("\n")
+        require(previous.contains(FEED_REVOKE)) {
+            "the file as it was lost the revoke of the feed — the repair was about the grants, " +
+                "and a file without the revoke is a file nobody ever had"
+        }
+        return previous
+    }
+
+    /** The grants of the feed, one line each. */
+    private fun feedGrants(content: String): List<String> =
+        content.lines().filter { line -> line.startsWith(FEED_GRANT) }
+
+    /** The role a grant of the feed names, when the line is such a grant. */
+    private fun roleOf(line: String): String? {
+        if (!line.startsWith(FEED_GRANT)) return null
+        val role = line.removePrefix(FEED_GRANT).substringAfterLast(" to ").removeSuffix(";")
+        return role.takeIf { it.isNotBlank() }
+    }
 
     /** The file that carries the sync schema. */
     const val SYNC_SCHEMA = "2026-10-07-sync_schema.sql"
+
+    /** Where the migrations live, in the repository. */
+    const val MIGRATIONS_DIRECTORY = "infra/supabase/migrations"
+
+    /**
+     * The commit whose parent held the file as it was before the repair.
+     *
+     * The repair is the commit that gave the grants the signature the file
+     * creates — and this is the commit BEFORE it, so the file at this commit
+     * is the file that failed. It is named by its hash because the history of
+     * a repository does not change: the commit that failed is a fact, and a
+     * fact can be named.
+     */
+    const val PRE_FIX_COMMIT = "d21db7a9a5d70bd99cbfdaecbcea94afe7544297"
+
+    /** The beginning of a grant of the feed. */
+    private const val FEED_GRANT = "grant execute on function public.sync_events_since("
+
+    /** The revoke of the feed, with the signature the file creates. */
+    private const val FEED_REVOKE =
+        "revoke all on function public.sync_events_since(bigint, integer, text) " +
+            "from public, anon, authenticated;"
 
     /** The file that carries the backup bucket and its policies. */
     const val BUCKET = "2026-10-24-backup_storage_bucket.sql"

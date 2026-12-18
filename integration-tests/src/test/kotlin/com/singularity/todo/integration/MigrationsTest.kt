@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -162,6 +163,53 @@ class MigrationsTest {
             onDisk,
             Migrations.files.map { it.fileName.toString() }.sorted(),
             "the suite does not apply every SQL file of the repository",
+        )
+    }
+
+    @Test
+    fun `the file as it was differs from the file as it is in the two grants only`() {
+        val current = Migrations.fileNamed(Migrations.SYNC_SCHEMA).readText()
+        val previous = Migrations.previousSyncSchemaContent()
+
+        val currentLines = current.lines()
+        val previousLines = previous.lines()
+        assertEquals(
+            currentLines.size,
+            previousLines.size,
+            "the file as it was has a different number of lines — it is not the file as it is " +
+                "with two statements changed",
+        )
+        val changed =
+            currentLines.zip(previousLines).filter { (now, before) -> now != before }
+        assertEquals(
+            2,
+            changed.size,
+            "the file as it was differs from the file as it is in ${changed.size} statement(s) " +
+                "and not in the two grants the repair changed",
+        )
+        changed.forEach { (now, before) ->
+            assertTrue(
+                now.startsWith("grant execute on function public.sync_events_since("),
+                "the statement that differs is not a grant of the feed:\n$now",
+            )
+            assertTrue(
+                before.endsWith("(bigint, integer) to ${now.substringAfterLast(" to ")}"),
+                "the statement as it was does not name the two-argument signature:\n$before",
+            )
+        }
+    }
+
+    @Test
+    fun `the file as it was keeps the revoke of the feed`() {
+        val previous = Migrations.previousSyncSchemaContent()
+
+        assertTrue(
+            previous.contains(
+                "revoke all on function public.sync_events_since(bigint, integer, text) " +
+                    "from public, anon, authenticated;",
+            ),
+            "the file as it was lost the revoke of the feed — the repair was about the grants, " +
+                "and a file without the revoke is a file nobody ever had",
         )
     }
 }

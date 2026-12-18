@@ -52,6 +52,8 @@ jobs:
       # of a pull request event is exactly that.
       - uses: actions/checkout@v7
         id: checkout
+        with:
+          fetch-depth: 0
 
       - uses: ./.github/actions/setup-jvm-gradle
         with:
