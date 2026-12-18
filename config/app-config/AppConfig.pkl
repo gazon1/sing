@@ -18,6 +18,12 @@
 module com.singularity.todo.core.config.AppConfig
 
 import "parts/Llm.pkl"
+import "parts/Sync.pkl"
 
 /// The defaults of the language-model client.
 llm: Llm = new Llm {}
+
+/// The budget of the background sync work: how long an exchange may take,
+/// how many times a refused change is tried, and how many unreadable remote
+/// events are kept.
+sync: Sync = new Sync {}

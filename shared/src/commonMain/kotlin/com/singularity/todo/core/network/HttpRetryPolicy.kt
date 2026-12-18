@@ -1,5 +1,6 @@
 package com.singularity.todo.core.network
 
+import com.singularity.todo.core.config.AppConfigValues
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.network.sockets.ConnectTimeoutException
 import io.ktor.client.network.sockets.SocketTimeoutException
@@ -75,19 +76,23 @@ enum class HttpRetryPolicy {
  * sleeps for an arbitrary number of seconds is a sync that holds a worker slot
  * for an arbitrary number of seconds, so the header is ignored and the
  * envelope above is what bounds the wait.
+ *
+ * The envelope itself is the application's budget and lives in the application
+ * configuration (`config/app-config/parts/Sync.pkl`); the constants below
+ * read it, so that the number has one owner.
  */
 internal object SafeReadRetry {
     /** Retries after the first attempt: three attempts in total. */
-    const val MAX_RETRIES = 2
+    val MAX_RETRIES: Int = AppConfigValues.SYNC_HTTP_READ_MAX_RETRIES.toInt()
 
     /** The first backoff, doubled for each further attempt. */
-    const val BASE_DELAY_MS = 500L
+    val BASE_DELAY_MS: Long = AppConfigValues.SYNC_HTTP_READ_BASE_DELAY_MILLIS
 
     /** The ceiling of a single backoff. */
-    const val MAX_DELAY_MS = 4_000L
+    val MAX_DELAY_MS: Long = AppConfigValues.SYNC_HTTP_READ_MAX_DELAY_MILLIS
 
     /** The jitter added to a backoff, so that two clients do not sync up. */
-    const val RANDOMIZATION_MS = 250L
+    val RANDOMIZATION_MS: Long = AppConfigValues.SYNC_HTTP_READ_RANDOMIZATION_MILLIS
 }
 
 /**

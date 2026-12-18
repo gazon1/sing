@@ -1,5 +1,6 @@
 package com.singularity.todo.core.network
 
+import com.singularity.todo.core.config.AppConfigValues
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.HttpTimeout
@@ -49,10 +50,16 @@ import io.ktor.client.plugins.HttpTimeout
  */
 expect fun createHttpClient(retry: HttpRetryPolicy = HttpRetryPolicy.None): HttpClient
 
-/** Timeouts shared by every client this project builds. */
+/**
+ * Timeouts shared by every client this project builds.
+ *
+ * The numbers are the application's budget and live in the application
+ * configuration (`config/app-config/parts/Sync.pkl`); they are read here
+ * through the generated constants, so that the budget has one owner.
+ */
 internal object NetworkTimeouts {
     /** How long to wait for the connection itself. */
-    const val CONNECT_MILLIS = 10_000L
+    val CONNECT_MILLIS: Long = AppConfigValues.SYNC_HTTP_CONNECT_TIMEOUT_MILLIS
 
     /**
      * An upper bound on the whole exchange, not just the socket read.
@@ -65,7 +72,7 @@ internal object NetworkTimeouts {
      * between them too. A read that is attempted three times is still one
      * thirty-second exchange, not three.
      */
-    const val REQUEST_MILLIS = 30_000L
+    val REQUEST_MILLIS: Long = AppConfigValues.SYNC_HTTP_REQUEST_TIMEOUT_MILLIS
 }
 
 /** Applies the shared timeout policy. Extracted so both actuals stay in step. */

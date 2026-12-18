@@ -291,12 +291,15 @@ interface SyncOutboxDao {
  *
  * The first attempt is retried after [baseDelay], not immediately. Retrying a
  * rejected patch straight away is how one bad row becomes a hot loop.
+ *
+ * The budget is the CALLER's: the constructor takes it, and it has no default
+ * of its own. A default here would be a second declaration of the same
+ * number — one in the persistence layer, one in the application configuration
+ * (`config/app-config/parts/Sync.pkl`) — and the two could disagree about how
+ * long a refused change is worth retrying. The application reads the budget
+ * from its configuration and hands it over.
  */
-open class PatchRetryPolicy(
-    private val baseDelayMs: Long = 30_000L,
-    private val maxDelayMs: Long = 60 * 60 * 1000L,
-    val maxAttempts: Int = 10,
-) {
+open class PatchRetryPolicy(private val baseDelayMs: Long, private val maxDelayMs: Long, val maxAttempts: Int) {
     init {
         // The policy is public and open, so its constructor values are an input
         // somebody can get wrong. An invalid configuration is rejected here rather

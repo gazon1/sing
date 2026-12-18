@@ -68,18 +68,6 @@ internal class PullPhase(
 ) {
     private val log = Logger.withTag("PullPhase")
 
-    private companion object {
-        /**
-         * How many unreadable events one account may have shelved.
-         *
-         * A cap, because the pull path writes a row per unreadable event and
-         * nothing ever removes one: without it the shelf would grow for as long as
-         * the account kept pulling. A few hundred is enough to find the change
-         * that was dropped, and small enough not to be a database of its own.
-         */
-        const val MAX_SHELVED_INBOUND_ROWS = 200
-    }
-
     /**
      * The owner whose account-scoped profile snapshot is already reconciled in
      * this pull phase. A process that just upgraded from a legacy client may hold
@@ -748,7 +736,7 @@ internal class PullPhase(
             runCatchingCancellable {
                 deadLetterDao.shelveInboundAndTrim(
                     row = row,
-                    keep = MAX_SHELVED_INBOUND_ROWS,
+                    keep = SyncWorkBudget.inboundShelfRows,
                 )
             }.getOrElse { return ShelfOutcome.Failed(it) }
         if (!shelved) {

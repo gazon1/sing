@@ -116,7 +116,7 @@ class SyncEngineTest {
                         monoNow = { clock.now().toEpochMilliseconds() },
                         phases = state.phases,
                         writerProvider = { fakeSyncDocumentWriter() },
-                        retryPolicy = PatchRetryPolicy(),
+                        retryPolicy = SyncWorkBudget.patchRetryPolicy,
                         scope = engineScope,
                     ),
                 pullPhase =

@@ -13,7 +13,6 @@ import com.singularity.todo.core.sync.DeviceRegistryRepository
 import com.singularity.todo.core.sync.HlcFactory
 import com.singularity.todo.core.sync.HlcStore
 import com.singularity.todo.core.sync.OutboxService
-import com.singularity.todo.core.sync.PatchRetryPolicy
 import com.singularity.todo.core.sync.PostgrestSyncRpc
 import com.singularity.todo.core.sync.PullEventHandler
 import com.singularity.todo.core.sync.PullPhase
@@ -40,6 +39,7 @@ import com.singularity.todo.core.sync.SyncRpc
 import com.singularity.todo.core.sync.SyncRunner
 import com.singularity.todo.core.sync.SyncScopeProvider
 import com.singularity.todo.core.sync.SyncStateRepository
+import com.singularity.todo.core.sync.SyncWorkBudget
 import com.singularity.todo.core.version.appVersion
 import com.singularity.todo.feature.notes.domain.port.NotesRepository
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
@@ -173,8 +173,9 @@ fun syncModule(): org.koin.core.module.Module =
         // Explicit lambda, not `singleOf(::PatchRetryPolicy)`: Koin resolves the constructor
         // reflectively and does NOT apply Kotlin default arguments, so `singleOf` demands a
         // `Long` in the graph for `baseDelayMs` and `maxDelayMs` and fails at resolution time
-        // with NoDefinitionFoundException. Constructing it here applies those defaults.
-        single { PatchRetryPolicy() }
+        // with NoDefinitionFoundException. Constructing it here reads the budget from the
+        // application configuration (`config/app-config/parts/Sync.pkl`).
+        single { SyncWorkBudget.patchRetryPolicy }
 
         // Per-scope sync state, in the database rather than in flat preferences — the
         // download cursor is meaningless without knowing whose cursor it is. The legacy

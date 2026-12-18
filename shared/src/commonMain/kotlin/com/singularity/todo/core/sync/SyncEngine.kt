@@ -288,7 +288,7 @@ internal class SyncEngine(
      */
     private val writerProvider: () -> SyncDocumentWriter,
     private val scheduler: SyncWorkScheduler,
-    private val retryPolicy: PatchRetryPolicy = PatchRetryPolicy(),
+    private val retryPolicy: PatchRetryPolicy = SyncWorkBudget.patchRetryPolicy,
     /**
      * Wall-clock time, injected.
      *

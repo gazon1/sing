@@ -61,7 +61,7 @@ class PushPhaseTest {
             FakeSyncScopeProvider(
                 SyncScope("owner-push", "profile-1"),
             ),
-        retryPolicy: PatchRetryPolicy = PatchRetryPolicy(),
+        retryPolicy: PatchRetryPolicy = SyncWorkBudget.patchRetryPolicy,
     ): Pair<PushPhase, AutoCloseableCoroutineScope> {
         val phaseScope = testScope(this)
         val phases = SyncEngineState(log, NoOpCrashReportingPort()).phases
@@ -237,7 +237,11 @@ class PushPhaseTest {
                 }
 
             val exhaustingPolicy =
-                object : PatchRetryPolicy() {
+                object : PatchRetryPolicy(
+                    baseDelayMs = SyncWorkBudget.patchRetryBaseDelayMillis,
+                    maxDelayMs = SyncWorkBudget.patchRetryMaxDelayMillis,
+                    maxAttempts = SyncWorkBudget.patchMaxAttempts,
+                ) {
                     override fun isExhausted(attempts: Int): Boolean = true
 
                     override fun delayFor(attempts: Int): Long = 0L
@@ -294,7 +298,11 @@ class PushPhaseTest {
                 }
 
             val exhaustingPolicy =
-                object : PatchRetryPolicy() {
+                object : PatchRetryPolicy(
+                    baseDelayMs = SyncWorkBudget.patchRetryBaseDelayMillis,
+                    maxDelayMs = SyncWorkBudget.patchRetryMaxDelayMillis,
+                    maxAttempts = SyncWorkBudget.patchMaxAttempts,
+                ) {
                     override fun isExhausted(attempts: Int): Boolean = true
 
                     override fun delayFor(attempts: Int): Long = 0L
@@ -401,7 +409,11 @@ class PushPhaseTest {
                     deadLetter = dead,
                     shadow = shadow,
                     retryPolicy =
-                        object : PatchRetryPolicy() {
+                        object : PatchRetryPolicy(
+                            baseDelayMs = SyncWorkBudget.patchRetryBaseDelayMillis,
+                            maxDelayMs = SyncWorkBudget.patchRetryMaxDelayMillis,
+                            maxAttempts = SyncWorkBudget.patchMaxAttempts,
+                        ) {
                             override fun isExhausted(attempts: Int): Boolean = true
 
                             override fun delayFor(attempts: Int): Long = 0L
@@ -439,7 +451,7 @@ class PushPhaseTest {
                     outbox = outbox,
                     deadLetter = dead,
                     shadow = shadow,
-                    retryPolicy = PatchRetryPolicy(),
+                    retryPolicy = SyncWorkBudget.patchRetryPolicy,
                 )
 
             outbox.insert(outboxRow("p1", attempts = 0))
@@ -643,7 +655,7 @@ class PushPhaseTest {
                     monoNow = { System.currentTimeMillis() },
                     phases = state.phases,
                     writerProvider = { fakeSyncDocumentWriter() },
-                    retryPolicy = PatchRetryPolicy(),
+                    retryPolicy = SyncWorkBudget.patchRetryPolicy,
                     scope = phaseScope,
                 )
 
@@ -686,7 +698,7 @@ class PushPhaseTest {
                     monoNow = { System.currentTimeMillis() },
                     phases = state.phases,
                     writerProvider = { fakeSyncDocumentWriter() },
-                    retryPolicy = PatchRetryPolicy(),
+                    retryPolicy = SyncWorkBudget.patchRetryPolicy,
                     scope = phaseScope,
                 )
 

@@ -1,5 +1,6 @@
 package com.singularity.todo.core.sync
 
+import com.singularity.todo.core.config.AppConfigValues
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -17,16 +18,24 @@ import kotlin.test.assertTrue
 @Tag("fast")
 class PatchRetryPolicyTest {
     @Test
-    fun `the defaults are the documented ones`() {
-        val policy = PatchRetryPolicy()
+    fun `the application's budget is the one the configuration declares`() {
+        val policy = SyncWorkBudget.patchRetryPolicy
 
-        assertEquals(30_000L, policy.delayFor(1), "the first retry waits the base delay")
-        assertEquals(10, policy.maxAttempts)
+        assertEquals(
+            AppConfigValues.SYNC_PATCH_RETRY_BASE_DELAY_MILLIS,
+            policy.delayFor(1),
+            "the first retry waits the base delay of the configuration",
+        )
+        assertEquals(
+            AppConfigValues.SYNC_PATCH_MAX_ATTEMPTS.toInt(),
+            policy.maxAttempts,
+            "and the attempt budget is the one of the configuration",
+        )
     }
 
     @Test
     fun `the delay grows exponentially and is capped`() {
-        val policy = PatchRetryPolicy(baseDelayMs = 1_000L, maxDelayMs = 10_000L)
+        val policy = policy(baseDelayMs = 1_000L, maxDelayMs = 10_000L)
 
         assertEquals(1_000L, policy.delayFor(1))
         assertEquals(2_000L, policy.delayFor(2))
@@ -38,7 +47,7 @@ class PatchRetryPolicyTest {
 
     @Test
     fun `the delay never shrinks and never exceeds the cap`() {
-        val policy = PatchRetryPolicy(baseDelayMs = 1_000L, maxDelayMs = 10_000L)
+        val policy = policy(baseDelayMs = 1_000L, maxDelayMs = 10_000L)
 
         var previous = 0L
         for (attempts in 1..200) {
@@ -52,7 +61,7 @@ class PatchRetryPolicyTest {
 
     @Test
     fun `a huge attempt count cannot overflow into a negative delay`() {
-        val policy = PatchRetryPolicy(baseDelayMs = 1_000L, maxDelayMs = Long.MAX_VALUE / 2)
+        val policy = policy(baseDelayMs = 1_000L, maxDelayMs = Long.MAX_VALUE / 2)
 
         val delay = policy.delayFor(Int.MAX_VALUE)
 
@@ -63,7 +72,7 @@ class PatchRetryPolicyTest {
 
     @Test
     fun `an attempt count below one is refused`() {
-        val policy = PatchRetryPolicy()
+        val policy = SyncWorkBudget.patchRetryPolicy
 
         assertFailsWith<IllegalArgumentException> { policy.delayFor(0) }
         assertFailsWith<IllegalArgumentException> { policy.delayFor(-1) }
@@ -71,22 +80,36 @@ class PatchRetryPolicyTest {
 
     @Test
     fun `an invalid configuration is refused at construction`() {
-        assertFailsWith<IllegalArgumentException> { PatchRetryPolicy(baseDelayMs = 0L) }
-        assertFailsWith<IllegalArgumentException> { PatchRetryPolicy(baseDelayMs = -1L) }
-        assertFailsWith<IllegalArgumentException> { PatchRetryPolicy(maxDelayMs = 0L) }
-        assertFailsWith<IllegalArgumentException> { PatchRetryPolicy(maxDelayMs = -1L) }
-        assertFailsWith<IllegalArgumentException> { PatchRetryPolicy(baseDelayMs = 10_000L, maxDelayMs = 9_999L) }
-        assertFailsWith<IllegalArgumentException> { PatchRetryPolicy(maxAttempts = 0) }
-        assertFailsWith<IllegalArgumentException> { PatchRetryPolicy(maxAttempts = -1) }
+        assertFailsWith<IllegalArgumentException> { policy(baseDelayMs = 0L) }
+        assertFailsWith<IllegalArgumentException> { policy(baseDelayMs = -1L) }
+        assertFailsWith<IllegalArgumentException> { policy(maxDelayMs = 0L) }
+        assertFailsWith<IllegalArgumentException> { policy(maxDelayMs = -1L) }
+        assertFailsWith<IllegalArgumentException> { policy(baseDelayMs = 10_000L, maxDelayMs = 9_999L) }
+        assertFailsWith<IllegalArgumentException> { policy(maxAttempts = 0) }
+        assertFailsWith<IllegalArgumentException> { policy(maxAttempts = -1) }
     }
 
     @Test
     fun `exhaustion is reached at the attempt limit and not before`() {
-        val policy = PatchRetryPolicy(maxAttempts = 3)
+        val policy = policy(maxAttempts = 3)
 
         assertFalse(policy.isExhausted(0))
         assertFalse(policy.isExhausted(2))
         assertTrue(policy.isExhausted(3))
         assertTrue(policy.isExhausted(4))
     }
+
+    /**
+     * A policy with the given budget, and the configured budget where the test does
+     * not name one.
+     *
+     * The policy has no defaults of its own — the budget belongs to the application
+     * configuration — so a test that wants a different schedule names the parts it
+     * changes and inherits the rest from the configuration.
+     */
+    private fun policy(
+        baseDelayMs: Long = SyncWorkBudget.patchRetryBaseDelayMillis,
+        maxDelayMs: Long = SyncWorkBudget.patchRetryMaxDelayMillis,
+        maxAttempts: Int = SyncWorkBudget.patchMaxAttempts,
+    ): PatchRetryPolicy = PatchRetryPolicy(baseDelayMs, maxDelayMs, maxAttempts)
 }
