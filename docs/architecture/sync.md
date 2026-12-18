@@ -303,6 +303,35 @@ protocol version:
 
 See ADR `2026-12-17-capabilities-device-registry-and-legacy-clients`.
 
+## The protocol version the server enforces
+
+The client sends a `protocolVersion` on every patch, and the server reads it
+before it applies anything: `sync_protocol_policy()` states the versions the
+server accepts (`minProtocolVersion`..`maxProtocolVersion`) and the version it
+emits (`currentProtocolVersion`).
+
+- The gate runs over the **whole batch** before any of it is applied. A batch
+  holding one incompatible patch is refused as a whole — the supported patches in
+  it are not applied either, so a cycle cannot be half-applied.
+- The refusal is machine-readable: `rejected`, `error`
+  (`unsupported_protocol_version`), the version the batch spoke, the accepted
+  range, and `updateRequired`. The client turns it into the app-level failure
+  `sync.protocol_unsupported`, which is not a transient one.
+- The client's queued work **stays queued** when the batch is refused. The edit
+  is the user's, the fix is a newer build rather than another attempt, and
+  deleting or dead-lettering the row would lose it or bury it.
+- A patch id that was **already applied** is answered from the idempotency table
+  and mutates nothing, so its version does not gate the batch: a client retrying
+  an old patch after the policy moved on gets its original answer.
+- The events the server emits carry the server's own protocol version. There is
+  one version, not two: `EVENT_SCHEMA_VERSION`, a second constant for the same
+  number, was never used and is gone.
+
+The device registry is **not** the gate: it is compatibility information for the
+settings screen, and a device that never registered can still push.
+
+See ADR `2026-12-18-the-server-enforces-the-protocol-version.md`.
+
 ## Sync columns as @Embedded (R6)
 
 Use the `@Embedded SyncColumns` pattern to avoid duplicating 6 fields across 4 entities:

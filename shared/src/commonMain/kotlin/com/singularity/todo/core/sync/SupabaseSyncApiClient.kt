@@ -55,10 +55,13 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
             callRpc("sync_batch_apply") { function ->
                 rpc.call(function, buildJsonObject { put("p_patches", request.buildPatches()) })
             }
+        val response = body.readObject("the batch push response")
+        // A refused batch is a failure, not an empty answer: nothing in it was
+        // applied, and the queued work is still queued.
+        response.rejectedBatchOrNull()?.let { throw it.toAppError() }
         return BatchPushResponse(
             results =
-                body
-                    .readObject("the batch push response")
+                response
                     .requiredArray("results", "the batch push response")
                     .map { it.jsonObject.toPatchResult() },
         )

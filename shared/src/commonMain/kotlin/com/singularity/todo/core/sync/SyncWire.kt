@@ -198,6 +198,26 @@ internal fun JsonObject.toPatchResult(): PatchResult =
         error = optionalString("error"),
     )
 
+/**
+ * Reads the server's refusal of a whole batch, if this response is one.
+ *
+ * The refusal is a field of the response rather than a shape of it: a refusal
+ * carries no `results`, and a response with an empty `results` is an ordinary
+ * answer to an empty batch. The flag is what tells the two apart — without it,
+ * a refused batch would read as a batch of zero results, and the client would
+ * believe it had pushed nothing successfully.
+ */
+internal fun JsonObject.rejectedBatchOrNull(): BatchRejection? {
+    if (optionalBoolean("rejected") != true) return null
+    return BatchRejection(
+        error = optionalString("error") ?: "rejected",
+        protocolVersion = optionalLong("protocolVersion")?.toInt(),
+        minProtocolVersion = optionalLong("minProtocolVersion")?.toInt(),
+        maxProtocolVersion = optionalLong("maxProtocolVersion")?.toInt(),
+        updateRequired = optionalBoolean("updateRequired") ?: false,
+    )
+}
+
 internal fun String.readJson(what: String): JsonElement =
     try {
         Json.parseToJsonElement(this)
