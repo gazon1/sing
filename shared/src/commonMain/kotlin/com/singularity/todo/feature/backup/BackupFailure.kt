@@ -71,6 +71,44 @@ fun backupFailure(
             BackupFailure(UNUSABLE_ARCHIVE, "That archive could not be read or written")
         }
 
+        is BackupPayloadError -> {
+            payloadFailure(error)
+        }
+
+        is BackupStorageError.FileNotFound -> {
+            BackupFailure(FILE_NOT_FOUND, "That backup is not on the device")
+        }
+
+        is BackupStorageError.DeviceNotAuthorized -> {
+            BackupFailure(DEVICE_NOT_AUTHORIZED, "This device is not allowed to back up on its own")
+        }
+
+        is BackupStorageError.DestinationNotEmpty -> {
+            BackupFailure(DESTINATION_NOT_EMPTY, "That destination already holds a file — save under a new name")
+        }
+
+        // A failure that is not one of the backup's own is still ours to phrase
+        // when it carries a database constraint: see [notOurFailure].
+        else -> {
+            notOurFailure(error, fallback)
+        }
+    }
+
+/**
+ * The failure for a refusal of the payload layer.
+ *
+ * The refusals of the payload are the ones a person can act on: the archive is
+ * from the future, the encoding is unknown, the bytes are damaged, the manifest
+ * does not match what the archive carries. Each of them has its own code — so
+ * that a report groups them apart — and its own sentence — so that the screen
+ * says what happened instead of saying "the import failed".
+ *
+ * They live in their own function because the layer has fifteen of them, and a
+ * function that reads every refusal of every layer at once is a function nobody
+ * reads twice.
+ */
+private fun payloadFailure(error: BackupPayloadError): BackupFailure =
+    when (error) {
         is BackupPayloadError.ChecksumMismatch -> {
             BackupFailure(CHECKSUM_MISMATCH, "That archive's contents do not match its manifest")
         }
@@ -102,22 +140,60 @@ fun backupFailure(
             )
         }
 
-        is BackupStorageError.FileNotFound -> {
-            BackupFailure(FILE_NOT_FOUND, "That backup is not on the device")
+        is BackupPayloadError.UnsupportedPayloadSchemaVersion -> {
+            BackupFailure(
+                UNSUPPORTED_PAYLOAD_SCHEMA_VERSION,
+                "That archive's data format is newer than this app",
+            )
         }
 
-        is BackupStorageError.DeviceNotAuthorized -> {
-            BackupFailure(DEVICE_NOT_AUTHORIZED, "This device is not allowed to back up on its own")
+        is BackupPayloadError.UnknownPayloadEncoding -> {
+            BackupFailure(
+                UNKNOWN_PAYLOAD_ENCODING,
+                "That archive says it is written in a format this app does not read",
+            )
         }
 
-        is BackupStorageError.DestinationNotEmpty -> {
-            BackupFailure(DESTINATION_NOT_EMPTY, "That destination already holds a file — save under a new name")
+        is BackupPayloadError.MalformedPayload -> {
+            BackupFailure(
+                MALFORMED_PAYLOAD,
+                "That archive's contents are damaged",
+            )
         }
 
-        // A failure that is not one of the backup's own is still ours to phrase
-        // when it carries a database constraint: see [notOurFailure].
-        else -> {
-            notOurFailure(error, fallback)
+        is BackupPayloadError.ForeignProfileOwnership -> {
+            BackupFailure(
+                FOREIGN_PROFILE_OWNERSHIP,
+                "That archive carries data that belongs to another profile — nothing was changed",
+            )
+        }
+
+        is BackupPayloadError.UnknownChatRole -> {
+            BackupFailure(
+                UNKNOWN_CHAT_ROLE,
+                "That archive's chat carries a speaker this app does not know",
+            )
+        }
+
+        is BackupPayloadError.UnknownChatStatus -> {
+            BackupFailure(
+                UNKNOWN_CHAT_STATUS,
+                "That archive's chat carries a message this app does not know how to read",
+            )
+        }
+
+        is BackupPayloadError.InvalidChatTranscript -> {
+            BackupFailure(
+                INVALID_CHAT_TRANSCRIPT,
+                "That archive's chat does not hold together — nothing was changed",
+            )
+        }
+
+        is BackupPayloadError.ManifestCountsMismatch -> {
+            BackupFailure(
+                MANIFEST_COUNTS_MISMATCH,
+                "That archive's manifest does not match what it carries — nothing was changed",
+            )
         }
     }
 
@@ -190,6 +266,30 @@ const val FOREIGN_ARCHIVE = "backup.foreign_archive"
 
 /** The account's data does not hold together, so the archive was refused. */
 const val INCONSISTENT_SNAPSHOT = "backup.inconsistent_snapshot"
+
+/** The payload is written in a version of the wire format this app does not read. */
+const val UNSUPPORTED_PAYLOAD_SCHEMA_VERSION = "backup.unsupported_payload_schema_version"
+
+/** The archive names an encoding this app does not know. */
+const val UNKNOWN_PAYLOAD_ENCODING = "backup.unknown_payload_encoding"
+
+/** The payload's bytes do not hold together. */
+const val MALFORMED_PAYLOAD = "backup.malformed_payload"
+
+/** The archive carries a row that belongs to another profile. */
+const val FOREIGN_PROFILE_OWNERSHIP = "backup.foreign_profile_ownership"
+
+/** The archive's chat names a speaker this app does not know. */
+const val UNKNOWN_CHAT_ROLE = "backup.unknown_chat_role"
+
+/** The archive's chat names a status this app does not know. */
+const val UNKNOWN_CHAT_STATUS = "backup.unknown_chat_status"
+
+/** The archive's chat contradicts itself. */
+const val INVALID_CHAT_TRANSCRIPT = "backup.invalid_chat_transcript"
+
+/** The manifest's counts and the payload's rows do not agree. */
+const val MANIFEST_COUNTS_MISMATCH = "backup.manifest_counts_mismatch"
 
 /** The file is not on the device. */
 const val FILE_NOT_FOUND = "backup.file_not_found"

@@ -284,7 +284,7 @@ class BackupAnnotationRoundTripTest {
                 StableJson
                     .encodeToString(
                         BackupPayload.serializer(),
-                        BackupPayload(schemaVersion = BackupFormat.SCHEMA_VERSION),
+                        BackupPayload(schemaVersion = BackupFormat.json_schema_version),
                     ).encodeToByteArray()
             val manifest =
                 StableJson
@@ -296,6 +296,7 @@ class BackupAnnotationRoundTripTest {
                             userId = user,
                             payloadBytes = payload,
                             counts = EntityCounts(),
+                            payloadEncoding = BackupPayloadEncoding.JSON,
                         ),
                     ).encodeToByteArray()
             codec.export(manifest, payload, emptyList(), zipPath("legacy.zip"), fs).getOrThrow()

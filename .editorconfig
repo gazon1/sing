@@ -84,6 +84,16 @@ ktlint_standard_property-naming = disabled
 [shared/src/commonMain/kotlin/com/singularity/todo/test/fakes/*.kt]
 ktlint_standard_function-naming = disabled
 
+# The two schema versions of the backup are named after the format they belong to:
+# `json_schema_version` (the shape of a row as JSON carries it) and
+# `protobuf_schema_version` (the shape of the Protobuf wire). The names are the
+# format's own words — the Protobuf schema itself carries `schema_version` and
+# `payload_schema_version` — and a constant that names a version of the wire belongs
+# to the wire's vocabulary, not to the SCREAMING_SNAKE_CASE of a Kotlin constant. The
+# rule would rename them into a different vocabulary from the thing they describe.
+[shared/src/commonMain/kotlin/com/singularity/todo/core/backup/BackupFormat.kt]
+ktlint_standard_property-naming = disabled
+
 
 [*.md]
 trim_trailing_whitespace = false

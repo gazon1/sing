@@ -15,15 +15,17 @@ package com.singularity.todo.core.backup
  */
 sealed class BackupPayloadError(message: String, cause: Throwable? = null) : BackupError(message, cause) {
     /** The archive's own format version is newer than this build's. */
-    class UnsupportedFormatVersion(val version: Int) : BackupPayloadError("formatVersion $version > current")
+    class UnsupportedFormatVersion(val version: Int, val supported: Int) :
+        BackupPayloadError("formatVersion $version > current $supported")
 
     /** The payload's schema version is newer than this build's. */
-    class UnsupportedSchemaVersion(val version: Int) : BackupPayloadError("schemaVersion $version > current")
+    class UnsupportedSchemaVersion(val version: Int, val supported: Int) :
+        BackupPayloadError("schemaVersion $version > current $supported")
 
     /** The payload's schema version is older than this build still reads. */
-    class SchemaTooOld(val version: Int) :
+    class SchemaTooOld(val version: Int, val supported: Int) :
         BackupPayloadError(
-            "schemaVersion $version < minimum supported ${BackupFormat.MIN_SUPPORTED_SCHEMA_VERSION}",
+            "schemaVersion $version < minimum supported $supported",
         )
 
     /**
@@ -43,7 +45,41 @@ sealed class BackupPayloadError(message: String, cause: Throwable? = null) : Bac
         )
 
     /** The manifest is not a manifest this build can read. */
-    class MalformedManifest(reason: String) : BackupPayloadError("malformed manifest: $reason")
+    class MalformedManifest(reason: String, cause: Throwable? = null) :
+        BackupPayloadError("malformed manifest: $reason", cause)
+
+    /**
+     * The manifest names an encoding this build does not know.
+     *
+     * The encoding is how the reader is routed, and the reader does not guess:
+     * an archive that names an encoding nobody knows is refused, because
+     * reading its bytes as one of the known ones would be a guess.
+     */
+    class UnknownPayloadEncoding(val encoding: String) :
+        BackupPayloadError("unknown payload encoding '$encoding'")
+
+    /**
+     * The payload's own schema version is not one this build reads.
+     *
+     * The payload says which version of the wire format it is written in, and
+     * the manifest says the same. A version from the future is refused: the
+     * rows it holds may mean something this build does not know, and reading
+     * them as if they meant what this build knows would restore a lie.
+     */
+    class UnsupportedPayloadSchemaVersion(val version: Int, val supported: Int) :
+        BackupPayloadError(
+            "payload schema version $version is not supported (this build reads $supported)",
+        )
+
+    /**
+     * The payload does not hold together.
+     *
+     * A row without its identity, a kind this build does not know, a time
+     * that is not a time: the bytes are there and they do not say what a row
+     * is. The archive is refused rather than restored with half a row in it.
+     */
+    class MalformedPayload(reason: String, cause: Throwable? = null) :
+        BackupPayloadError("malformed payload: $reason", cause)
 
     /**
      * The archive carries a row that another profile already owns.
@@ -136,4 +172,62 @@ sealed class BackupPayloadError(message: String, cause: Throwable? = null) : Bac
         BackupPayloadError(
             "the archive does not hold together: " + problems.joinToString("; "),
         )
+
+    /**
+     * The manifest's counts and the payload's own rows do not agree.
+     *
+     * The manifest says how many rows of each kind the archive carries, and the
+     * payload is the rows. A manifest that counts rows the payload does not
+     * hold — or that holds rows it does not count — is an archive that does
+     * not hold together, and the two cannot both be right.
+     *
+     * The refusal happens before the first row of the archive is written: a
+     * restore that writes half of what the archive says would leave the
+     * account with something nobody wrote and nobody asked for.
+     */
+    class ManifestCountsMismatch(val expected: EntityCounts, val actual: EntityCounts) :
+        BackupPayloadError(
+            "the manifest counts do not match the payload: " +
+                differences(expected, actual).joinToString("; "),
+        )
 }
+
+/**
+ * The kinds whose counts the manifest and the payload disagree about.
+ *
+ * Every kind that differs is named, with the number the manifest gives and the
+ * number the payload holds: a person reading the refusal has to be able to
+ * see which kind is out, and not only that something is.
+ */
+private fun differences(
+    expected: EntityCounts,
+    actual: EntityCounts,
+): List<String> =
+    listOf(
+        "tasks" to (expected.tasks to actual.tasks),
+        "notes" to (expected.notes to actual.notes),
+        "projects" to (expected.projects to actual.projects),
+        "tags" to (expected.tags to actual.tags),
+        "attachments" to (expected.attachments to actual.attachments),
+        "attachmentAnnotations" to (expected.attachmentAnnotations to actual.attachmentAnnotations),
+        "taskTags" to (expected.taskTags to actual.taskTags),
+        "taskDependencies" to (expected.taskDependencies to actual.taskDependencies),
+        "agendaViews" to (expected.agendaViews to actual.agendaViews),
+        "taskReminders" to (expected.taskReminders to actual.taskReminders),
+        "projectReminders" to (expected.projectReminders to actual.projectReminders),
+        "checklistItems" to (expected.checklistItems to actual.checklistItems),
+        "tagGroups" to (expected.tagGroups to actual.tagGroups),
+        "projectTagGroups" to (expected.projectTagGroups to actual.projectTagGroups),
+        "savedSearches" to (expected.savedSearches to actual.savedSearches),
+        "timeEntries" to (expected.timeEntries to actual.timeEntries),
+        "profiles" to (expected.profiles to actual.profiles),
+        "chatConversations" to (expected.chatConversations to actual.chatConversations),
+        "chatMessages" to (expected.chatMessages to actual.chatMessages),
+    ).mapNotNull { (kind, counts) ->
+        val (manifestCount, payloadCount) = counts
+        if (manifestCount == payloadCount) {
+            null
+        } else {
+            "$kind: the manifest says $manifestCount, the payload holds $payloadCount"
+        }
+    }

@@ -139,7 +139,7 @@ class BackupChatOwnershipTest {
                     owner = owner,
                     payload =
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             chatMessages =
                                 listOf(
                                     ChatMessageDto(
@@ -380,7 +380,7 @@ class BackupChatOwnershipTest {
             owner = owner,
             payload =
                 BackupPayload(
-                    schemaVersion = BackupFormat.SCHEMA_VERSION,
+                    schemaVersion = BackupFormat.json_schema_version,
                     chatConversations =
                         listOf(
                             ChatConversationDto(

@@ -636,6 +636,7 @@ class BackupRestoreTimestampTest {
                 userId = owner,
                 payloadBytes = payloadBytes,
                 counts = EntityCounts(tasks = 1),
+                payloadEncoding = BackupPayloadEncoding.JSON,
             )
         val manifestBytes =
             StableJson

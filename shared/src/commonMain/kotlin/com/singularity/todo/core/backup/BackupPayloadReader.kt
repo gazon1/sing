@@ -1,0 +1,119 @@
+package com.singularity.todo.core.backup
+
+import com.singularity.todo.core.serialization.StableJson
+
+/**
+ * The payload of an archive, read the way the manifest says it is written.
+ *
+ * ## Why the manifest decides
+ *
+ * The encoding is a fact about the archive, not a guess about the bytes: an
+ * archive that says "protobuf" is read as Protobuf, and an archive that says
+ * nothing is a legacy JSON payload. The reader never looks at the bytes to
+ * decide — an archive that says one thing and is another does not hold
+ * together, and it is refused rather than read as one of the two.
+ *
+ * ## Why it is here and not in the importer
+ *
+ * The routing is a question about the archive, and it is answered before the
+ * importer writes anything. Answering it here keeps the importer about the
+ * restore, and it lets the answer be asked on its own.
+ *
+ * ## Why the JSON reader stays
+ *
+ * New archives are written in Protobuf, but the JSON reader is what reads the
+ * archives that were written before that move, and an archive made by another
+ * build of the app comes as JSON too. It lives as long as those archives are
+ * readable — as long as [BackupFormat.MIN_SUPPORTED_SCHEMA_VERSION] still
+ * covers the version they were written in. Taking it away is a decision of its
+ * own, with its own reasons and its own note; it is not something that follows
+ * from writing new archives in Protobuf.
+ */
+internal object BackupPayloadReader {
+    private val json = StableJson
+
+    /** The payload of the archive, as the manifest says it is written. */
+    fun decode(
+        manifest: BackupManifest,
+        payloadBytes: ByteArray,
+    ): BackupPayload =
+        when (manifest.payloadEncoding) {
+            "", BackupPayloadEncoding.JSON.wireName -> decodeJsonPayload(manifest, payloadBytes)
+            BackupPayloadEncoding.PROTOBUF.wireName -> decodeProtobufPayload(manifest, payloadBytes)
+            else -> throw BackupPayloadError.UnknownPayloadEncoding(manifest.payloadEncoding)
+        }
+
+    /**
+     * The payload of a legacy archive: JSON, in the shape the manifest says.
+     *
+     * The shape of a JSON payload is the manifest's own schemaVersion — there
+     * is no second number for it. A manifest that declares one and disagrees
+     * with the other is an archive that does not hold together.
+     */
+    private fun decodeJsonPayload(
+        manifest: BackupManifest,
+        payloadBytes: ByteArray,
+    ): BackupPayload {
+        requireJsonShape(manifest)
+        return try {
+            json.decodeFromString(
+                BackupPayload.serializer(),
+                payloadBytes.decodeToString(),
+            )
+        } catch (failure: IllegalArgumentException) {
+            // The bytes are not the payload the manifest names. The refusal
+            // says so in the payload's own words, and not in the words of the
+            // JSON library: a person is told that the archive is damaged, and
+            // a report groups the failure under the backup's own code.
+            //
+            // `SerializationException` is an `IllegalArgumentException`, so
+            // this one catch holds the failure of the JSON library as well.
+            throw BackupPayloadError.MalformedPayload(
+                "the payload is not a JSON payload",
+                failure,
+            )
+        }
+    }
+
+    /**
+     * The shape of a JSON payload is the manifest's own schemaVersion.
+     *
+     * There is no second number for it: the version of the payload's schema is
+     * the version of the rows, and the manifest already says it. A manifest
+     * that declares a second one is an archive that does not hold together —
+     * either it says a shape the manifest does not, or it says a shape at all
+     * where there is none to say — and it is refused before a byte of the
+     * payload is looked at.
+     */
+    private fun requireJsonShape(manifest: BackupManifest) {
+        if (manifest.payloadSchemaVersion != 0) {
+            throw BackupPayloadError.MalformedManifest(
+                "the manifest says the payload is of shape ${manifest.payloadSchemaVersion}, " +
+                    "and a JSON payload has no shape of its own: its shape is the manifest's " +
+                    "schemaVersion (${manifest.schemaVersion})",
+            )
+        }
+    }
+
+    /**
+     * The payload of a Protobuf archive.
+     *
+     * The manifest names the version of the wire format the payload is in,
+     * and a version this build does not read is refused before a byte of it
+     * is looked at: the rows it holds may mean something this build does not
+     * know, and reading them as if they meant what this build knows would
+     * restore a lie.
+     */
+    private fun decodeProtobufPayload(
+        manifest: BackupManifest,
+        payloadBytes: ByteArray,
+    ): BackupPayload {
+        if (manifest.payloadSchemaVersion != BackupFormat.protobuf_schema_version) {
+            throw BackupPayloadError.UnsupportedPayloadSchemaVersion(
+                manifest.payloadSchemaVersion,
+                BackupFormat.protobuf_schema_version,
+            )
+        }
+        return BackupPayloadProtobuf.decode(payloadBytes)
+    }
+}

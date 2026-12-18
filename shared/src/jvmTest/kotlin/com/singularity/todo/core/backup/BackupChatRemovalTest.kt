@@ -91,7 +91,7 @@ class BackupChatRemovalTest {
                     owner = owner,
                     payload =
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             chatConversations =
                                 listOf(
                                     ChatConversationDto(id = "chat-1", createdAt = 1_000L, updatedAt = 2_000L),
@@ -106,7 +106,7 @@ class BackupChatRemovalTest {
                         listOf(
                             delta(
                                 BackupPayload(
-                                    schemaVersion = BackupFormat.SCHEMA_VERSION,
+                                    schemaVersion = BackupFormat.json_schema_version,
                                     removals = mapOf(BackupEntityKind.CHAT_CONVERSATIONS to listOf("chat-1")),
                                 ),
                             ),
@@ -146,6 +146,6 @@ class BackupChatRemovalTest {
         StableJson
             .encodeToString(
                 BackupDelta.serializer(),
-                BackupDelta(schemaVersion = BackupFormat.SCHEMA_VERSION, cursor = 0L, payload = payload),
+                BackupDelta(schemaVersion = BackupFormat.json_schema_version, cursor = 0L, payload = payload),
             ).encodeToByteArray()
 }

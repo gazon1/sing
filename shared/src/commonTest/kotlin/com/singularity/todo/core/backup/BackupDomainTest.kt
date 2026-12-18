@@ -44,10 +44,11 @@ class BackupDomainTest {
                 userId = userId,
                 payloadBytes = payloadBytes,
                 counts = counts,
+                payloadEncoding = BackupPayloadEncoding.JSON,
             )
 
         assertEquals(1, manifest.formatVersion)
-        assertEquals(BackupFormat.SCHEMA_VERSION, manifest.schemaVersion)
+        assertEquals(BackupFormat.json_schema_version, manifest.schemaVersion)
         assertEquals("singularity-todo", manifest.appName)
         assertEquals("1.0.0", manifest.appVersion)
         assertEquals(1000L, manifest.createdAtEpochMillis)
@@ -67,6 +68,7 @@ class BackupDomainTest {
                 userId,
                 payloadBytes,
                 EntityCounts(tasks = 0),
+                payloadEncoding = BackupPayloadEncoding.JSON,
             )
 
         val result = BackupDomain.validateManifest(manifest, payloadBytes)
@@ -143,7 +145,7 @@ class BackupDomainTest {
                 appVersion = "1.0",
                 createdAtEpochMillis = 0,
                 userIdHash = "hash",
-                schemaVersion = BackupFormat.SCHEMA_VERSION,
+                schemaVersion = BackupFormat.json_schema_version,
                 entityCounts = EntityCounts(),
                 payloadChecksum = BackupDomain.sha256Hex("{}".toByteArray()),
             )

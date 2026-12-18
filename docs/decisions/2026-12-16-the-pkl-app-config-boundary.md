@@ -112,7 +112,7 @@ the category, not by the directory, because the category is the decision.
 | 21 | `config/release/version-code.txt` | release metadata | `2008` | the release workflow | no | public | `scripts/release_version.py`, `androidApp` (`VERSION_CODE`) | `scripts/tests/test_release_version.py` |
 | 22 | `config/checkout-invariants.json`, `config/dependency-decisions.tsv`, `config/legal/provenance-registry.tsv`, `config/resource-bundles/untranslated-keys.txt` | tool-native | — | — | no | public | the gates that own them | the gates' own tests |
 | 23 | `core/database/AppDatabase.kt` — `SCHEMA_VERSION`, `OLDEST_SUPPORTED_SCHEMA_VERSION` | protocol / persistence contract | `59` / `5` | — | no | public | Room, the migrations | `MigrationRoundTripSupport` |
-| 24 | `core/backup/BackupFormat.kt` — `FORMAT_VERSION`, `SCHEMA_VERSION` | protocol / persistence contract | — | — | no | public | backup export/import | backup tests |
+| 24 | `core/backup/BackupFormat.kt` — `FORMAT_VERSION`, `json_schema_version`, `protobuf_schema_version` | protocol / persistence contract | — | — | no | public | backup export/import | backup tests |
 | 25 | `core/sync/SyncContract.kt` — `CURRENT_PROTOCOL_VERSION` | protocol / persistence contract | `1` | — | no | public | sync transport | `core/sync` tests |
 | 26 | `core/config/RemoteConfigSnapshot.kt` — `CURRENT_SCHEMA_VERSION` | protocol / persistence contract | `1` | — | no | public | the remote-config payload | `core/config` tests |
 | 27 | `core/settings/SettingsDefaults.kt` — `SCHEMA_VERSION` | protocol / persistence contract | `1` | — | no | public | the settings store and its migration | `core/settings` tests |

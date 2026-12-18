@@ -109,10 +109,12 @@ class BackupExporter(
             }
 
             // 3. Serialize payload
-            val payloadBytes =
-                json
-                    .encodeToString(BackupPayload.serializer(), payload)
-                    .encodeToByteArray()
+            //
+            // The payload is written in Protobuf: the bytes are the mirror of
+            // the rows in `backup.proto`, and the manifest says so, so the
+            // reader is routed by that name and never by what the bytes look
+            // like.
+            val payloadBytes = BackupPayloadProtobuf.encode(payload)
 
             // 4. Build manifest
             val manifest =
@@ -122,6 +124,7 @@ class BackupExporter(
                     userId = userId,
                     payloadBytes = payloadBytes,
                     counts = BackupDomain.countsOf(payload),
+                    payloadEncoding = BackupPayloadEncoding.PROTOBUF,
                 )
             val manifestBytes =
                 json
@@ -629,7 +632,7 @@ class BackupExporter(
 
         val payload =
             BackupPayload(
-                schemaVersion = BackupFormat.SCHEMA_VERSION,
+                schemaVersion = BackupFormat.json_schema_version,
                 tasks = tasks.map { it.toDto() },
                 notes = notes.map { it.toDto() },
                 projects = projects.map { it.toDto() },
@@ -731,7 +734,7 @@ class BackupExporter(
     ) {
         val delta =
             BackupDelta(
-                schemaVersion = BackupFormat.SCHEMA_VERSION,
+                schemaVersion = BackupFormat.json_schema_version,
                 cursor = now,
                 payload = payload,
             )

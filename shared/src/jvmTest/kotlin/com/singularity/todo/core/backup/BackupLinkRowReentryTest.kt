@@ -138,7 +138,7 @@ class BackupLinkRowReentryTest {
     /** The payload that carries the project, the tag group and the link between them. */
     private fun payloadWithTheLink(): BackupPayload =
         BackupPayload(
-            schemaVersion = BackupFormat.SCHEMA_VERSION,
+            schemaVersion = BackupFormat.json_schema_version,
             projects =
                 listOf(
                     ProjectDto(
@@ -178,6 +178,7 @@ class BackupLinkRowReentryTest {
                 userId = owner,
                 payloadBytes = payloadBytes,
                 counts = BackupDomain.countsOf(payload),
+                payloadEncoding = BackupPayloadEncoding.JSON,
             )
         val manifestBytes =
             StableJson
@@ -212,7 +213,7 @@ class BackupLinkRowReentryTest {
     private fun change(payload: BackupPayload): ByteArray {
         val delta =
             BackupDelta(
-                schemaVersion = BackupFormat.SCHEMA_VERSION,
+                schemaVersion = BackupFormat.json_schema_version,
                 cursor = now,
                 payload = payload,
             )

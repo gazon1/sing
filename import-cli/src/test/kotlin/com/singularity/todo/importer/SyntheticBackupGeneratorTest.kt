@@ -4,6 +4,7 @@ import com.singularity.todo.core.backup.ArchiveBudget
 import com.singularity.todo.core.backup.BackupDomain
 import com.singularity.todo.core.backup.BackupManifest
 import com.singularity.todo.core.backup.BackupPayload
+import com.singularity.todo.core.backup.BackupPayloadEncoding
 import com.singularity.todo.core.backup.JvmBackupCodec
 import com.singularity.todo.core.files.JvmFileSystem
 import com.singularity.todo.core.ids.UserId
@@ -428,6 +429,7 @@ class SyntheticBackupGeneratorTest {
                     userId = UserId.anonymous,
                     payloadBytes = payloadBytes,
                     counts = BackupDomain.countsOf(payload),
+                    payloadEncoding = BackupPayloadEncoding.JSON,
                 )
             val manifestBytes = StableJson.encodeToString(BackupManifest.serializer(), manifest).encodeToByteArray()
 

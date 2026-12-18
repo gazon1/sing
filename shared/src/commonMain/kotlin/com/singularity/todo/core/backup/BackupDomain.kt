@@ -14,6 +14,15 @@ object BackupDomain {
         userId: UserId,
         payloadBytes: ByteArray,
         counts: EntityCounts,
+        /**
+         * How the payload bytes are written.
+         *
+         * There is no default, because the manifest is a fact about the bytes
+         * and not a preference: the caller says what it wrote, and the reader
+         * is routed by that word. An archive whose manifest names an encoding
+         * its bytes are not in is refused.
+         */
+        payloadEncoding: BackupPayloadEncoding,
     ): BackupManifest =
         BackupManifest(
             formatVersion = BackupFormat.FORMAT_VERSION,
@@ -21,9 +30,19 @@ object BackupDomain {
             appVersion = appVersion,
             createdAtEpochMillis = nowEpochMillis,
             userIdHash = extractUserIdHash(userId),
-            schemaVersion = BackupFormat.SCHEMA_VERSION,
+            schemaVersion = BackupFormat.json_schema_version,
             entityCounts = counts,
             payloadChecksum = sha256Hex(payloadBytes),
+            payloadEncoding = payloadEncoding.wireName,
+            // A JSON payload's shape is the manifest's own schemaVersion, so it
+            // declares no separate one; a Protobuf payload declares the shape
+            // of the wire format it is written in.
+            payloadSchemaVersion =
+                if (payloadEncoding == BackupPayloadEncoding.PROTOBUF) {
+                    BackupFormat.protobuf_schema_version
+                } else {
+                    0
+                },
         )
 
     /**
@@ -62,13 +81,22 @@ object BackupDomain {
     ): Result<Unit> =
         runCatching {
             if (manifest.formatVersion > BackupFormat.FORMAT_VERSION) {
-                throw BackupPayloadError.UnsupportedFormatVersion(manifest.formatVersion)
+                throw BackupPayloadError.UnsupportedFormatVersion(
+                    manifest.formatVersion,
+                    BackupFormat.FORMAT_VERSION,
+                )
             }
-            if (manifest.schemaVersion > BackupFormat.SCHEMA_VERSION) {
-                throw BackupPayloadError.UnsupportedSchemaVersion(manifest.schemaVersion)
+            if (manifest.schemaVersion > BackupFormat.json_schema_version) {
+                throw BackupPayloadError.UnsupportedSchemaVersion(
+                    manifest.schemaVersion,
+                    BackupFormat.json_schema_version,
+                )
             }
             if (manifest.schemaVersion < BackupFormat.MIN_SUPPORTED_SCHEMA_VERSION) {
-                throw BackupPayloadError.SchemaTooOld(manifest.schemaVersion)
+                throw BackupPayloadError.SchemaTooOld(
+                    manifest.schemaVersion,
+                    BackupFormat.MIN_SUPPORTED_SCHEMA_VERSION,
+                )
             }
             // The versions above only mean something for our own rows: an archive
             // written by another app can carry a plausible-looking schemaVersion.
@@ -80,4 +108,28 @@ object BackupDomain {
                 throw BackupPayloadError.ChecksumMismatch(manifest.payloadChecksum, actualChecksum)
             }
         }
+
+    /**
+     * The manifest's counts against the payload's own rows.
+     *
+     * The manifest says how many rows of each kind the archive carries, and
+     * the payload is the rows. The two have to agree: an archive that counts
+     * rows it does not hold is an archive that does not hold together, and a
+     * restore that wrote it anyway would leave the account with rows the
+     * archive never said it had.
+     *
+     * The check needs the payload, so it happens after the payload is read and
+     * before anything is written — the same window as every other check, and
+     * the one place a wrong count can still be refused without a trace.
+     */
+    fun validateCounts(
+        manifest: BackupManifest,
+        payload: BackupPayload,
+    ) {
+        val expected = manifest.entityCounts
+        val actual = countsOf(payload)
+        if (expected != actual) {
+            throw BackupPayloadError.ManifestCountsMismatch(expected, actual)
+        }
+    }
 }

@@ -18,6 +18,7 @@ import com.singularity.todo.core.backup.BackupDomain
 import com.singularity.todo.core.backup.BackupFormat
 import com.singularity.todo.core.backup.BackupManifest
 import com.singularity.todo.core.backup.BackupPayload
+import com.singularity.todo.core.backup.BackupPayloadEncoding
 import com.singularity.todo.core.backup.JvmBackupCodec
 import com.singularity.todo.core.files.JvmFileSystem
 import com.singularity.todo.core.ids.UserId
@@ -66,6 +67,7 @@ class ConvertCommand : CliktCommand(name = "convert") {
                 userId = UserId.anonymous,
                 payloadBytes = payloadBytes,
                 counts = BackupDomain.countsOf(result.payload),
+                payloadEncoding = BackupPayloadEncoding.JSON,
             )
         val manifestBytes = StableJson.encodeToString(BackupManifest.serializer(), manifest).encodeToByteArray()
 
@@ -129,7 +131,7 @@ class VerifyCommand : CliktCommand(name = "verify") {
         println(
             "manifest appName=${manifest.appName} appVersion=${manifest.appVersion} " +
                 "formatVersion=${manifest.formatVersion} schemaVersion=${manifest.schemaVersion} " +
-                "(this build reads schema ${BackupFormat.MIN_SUPPORTED_SCHEMA_VERSION}..${BackupFormat.SCHEMA_VERSION})",
+                "(this build reads schema ${BackupFormat.MIN_SUPPORTED_SCHEMA_VERSION}..${BackupFormat.json_schema_version})",
         )
         println("payload schemaVersion=${payload.schemaVersion}")
         println(
