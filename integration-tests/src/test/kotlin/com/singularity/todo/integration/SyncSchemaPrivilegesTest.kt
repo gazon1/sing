@@ -1,7 +1,5 @@
 package com.singularity.todo.integration
 
-import org.junit.jupiter.api.AfterAll
-import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
@@ -25,24 +23,12 @@ import kotlin.test.assertEquals
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Tag("slow")
+@SupabaseIntegrationTest
 class SyncSchemaPrivilegesTest {
-    private val fixture = PostgresFixture()
-
-    @BeforeAll
-    fun installTheChain() {
-        fixture.start()
-        fixture.withWorkDirectory { root -> fixture.cli.reset(fixture.cliUrl, root) }
-    }
-
-    @AfterAll
-    fun stopTheDatabase() {
-        fixture.close()
-    }
-
     @Test
-    fun `the function has the signature the grant names`() {
+    fun `the function has the signature the grant names`(environment: SupabaseEnvironment) {
         val types =
-            fixture.database
+            environment.database
                 .rows(
                     """
                     select format_type(a.oid, null)
@@ -62,9 +48,9 @@ class SyncSchemaPrivilegesTest {
     }
 
     @Test
-    fun `the two argument overload does not exist`() {
+    fun `the two argument overload does not exist`(environment: SupabaseEnvironment) {
         val count =
-            fixture.database.scalarLong(
+            environment.database.scalarLong(
                 """
                 select count(*)
                 from pg_proc p
@@ -80,14 +66,14 @@ class SyncSchemaPrivilegesTest {
     }
 
     @Test
-    fun `the roles may execute the function`() {
+    fun `the roles may execute the function`(environment: SupabaseEnvironment) {
         // The privilege is asked with the SIGNATURE, not with the name: the
         // server resolves it the way a grant is resolved, and a function of a
         // different signature would make this query an error rather than a
         // false.
         for (role in listOf("authenticated", "service_role")) {
             val holds =
-                fixture.database.scalar(
+                environment.database.scalar(
                     "select has_function_privilege('$role', " +
                         "'public.sync_events_since(bigint, integer, text)', 'EXECUTE')",
                 )
@@ -100,7 +86,7 @@ class SyncSchemaPrivilegesTest {
     }
 
     @Test
-    fun `the other entry points are executable by the roles that call them`() {
+    fun `the other entry points are executable by the roles that call them`(environment: SupabaseEnvironment) {
         val entryPoints =
             mapOf(
                 "authenticated" to
@@ -127,7 +113,7 @@ class SyncSchemaPrivilegesTest {
         entryPoints.forEach { (role, functions) ->
             functions.forEach { function ->
                 val holds =
-                    fixture.database.scalar(
+                    environment.database.scalar(
                         "select has_function_privilege('$role', '$function', 'EXECUTE')",
                     )
                 assertEquals("t", holds, "$role cannot execute $function")
@@ -136,27 +122,27 @@ class SyncSchemaPrivilegesTest {
     }
 
     @Test
-    fun `the allowlist is readable by the client and writable by nobody`() {
+    fun `the allowlist is readable by the client and writable by nobody`(environment: SupabaseEnvironment) {
         // The allowlist is the one table the client reads directly, and the
         // one table it must not write: a client that could add a field to the
         // allowlist could write any field of any entity.
         assertEquals(
             "t",
-            fixture.database.scalar(
+            environment.database.scalar(
                 "select has_table_privilege('authenticated', 'public.sync_field_allowlist', 'SELECT')",
             ),
             "the client cannot read the allowlist",
         )
         assertEquals(
             "f",
-            fixture.database.scalar(
+            environment.database.scalar(
                 "select has_table_privilege('authenticated', 'public.sync_field_allowlist', 'INSERT')",
             ),
             "the client can write the allowlist",
         )
         assertEquals(
             "f",
-            fixture.database.scalar(
+            environment.database.scalar(
                 "select has_table_privilege('anon', 'public.sync_field_allowlist', 'SELECT')",
             ),
             "an anonymous caller can read the allowlist",

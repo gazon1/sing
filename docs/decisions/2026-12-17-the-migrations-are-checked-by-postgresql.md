@@ -235,23 +235,43 @@ The regression test runs a fake CLI that starts a child of its own, interrupts
 the thread that called it, and asserts that the call returns, that the CLI is
 gone, that the child is gone, and that the interruption was not lost.
 
-**The temporary directories belong to the fixture.** The work directory of a run is
-made by the fixture, held by it, and removed by it when the work is done — including
-when the work FAILED, which is the case that leaves the most behind. The removal
-walks the directory without following symbolic links, so the link the CLI reads a
-migration through is removed as a link and the repository's own file is not touched.
-JUnit's `@TempDir` does not fit the work directories: these tests are
-`@TestInstance(PER_CLASS)` and the chain is installed in `@BeforeAll`, and JUnit
-injects a `@TempDir` field after `@BeforeAll` has run. The tests that own their
-whole lifecycle DO use `@TempDir`.
+**The temporary directories belong to the environment.** The work directory of a
+run is made by the environment, held by it, and removed by it when the work is
+done — including when the work FAILED, which is the case that leaves the most
+behind. The removal walks the directory without following symbolic links, so the
+link the CLI reads a migration through is removed as a link and the repository's own
+file is not touched. JUnit's `@TempDir` does not fit the work directories: the chain
+is installed before the class runs, and JUnit injects a `@TempDir` field after that
+phase — a directory that does not exist yet cannot hold the work of the before-all
+phase. The tests that own their whole lifecycle DO use `@TempDir`.
 
-**The fixture stops its container whatever the directories did.** The fixture owns
-two things: the temporary directories it made, and the container it started. The
-container is the one that matters — a container that outlives the fixture keeps
-its port, its memory and its image layer, and the next run of the suite has to
+**The environment stops its container whatever the directories did.** The environment
+owns two things: the temporary directories it made, and the container it started.
+The container is the one that matters — a container that outlives the environment
+keeps its port, its memory and its image layer, and the next run of the suite has to
 live with it. So it is stopped even when the removal of a directory failed: a
 removal of a temporary directory that fails is a problem with a temporary
 directory, and it is not a reason to leave a database running.
+
+**The lifecycle belongs to an extension, not to the test classes.** A class that
+needs the environment says so — `@SupabaseIntegrationTest` — and a JUnit extension
+does the work: it starts the container and applies the chain before the first test
+of the class, it closes the environment after the last one, and it hands the
+environment to the tests that declare it as a parameter. The alternative — a field,
+a `@BeforeAll` and an `@AfterAll` in every class — is the same three lines written
+six times, and the six copies are the six places a lifecycle can go wrong: a class
+that forgets to stop its container leaves it running for the rest of the suite.
+
+The extension is the one place where ownership is decidable. It closes the
+environment even when the class fails, and it closes it even on the path that does
+not reach `@AfterAll` — the environment is held by the extension's store, and the
+store closes what it holds. Closing twice is closing once: the environment knows it
+is closed and does nothing the second time. A class that could not start leaves
+nothing behind either: the container it did start is stopped, and the failure of the
+stop is attached to the failure that caused it.
+
+The tag stays on the class, not on the annotation: the tag says how long a class
+takes, and the gate that reads the tags reads the declaration of the class.
 
 Every directory is attempted, the first failure is the one that is reported and
 the others are attached to it, and a failure of the cleanup never replaces the
@@ -320,6 +340,8 @@ tool happy, and a symlink in a temporary work directory costs nothing.
 ## Links
 
 - `integration-tests/`
+- `integration-tests/src/test/kotlin/com/singularity/todo/integration/SupabaseExtension.kt`
+- `integration-tests/src/test/kotlin/com/singularity/todo/integration/SupabaseEnvironment.kt`
 - `infra/supabase/migrations/2026-10-07-sync_schema.sql`
 - `infra/supabase/migrations/2026-10-24-backup_storage_bucket.sql`
 - `docs/decisions/2026-12-16-a-migration-file-is-repaired-where-it-lies.md`

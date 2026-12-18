@@ -12,39 +12,52 @@ import java.time.Duration
  * the schemas the migrations need — `auth`, `storage`, `auth.uid()` — and
  * not a plain PostgreSQL that would fail on the first foreign key.
  *
- * The fixture is closed by the test that owns it, and closing it stops the
- * container: a failed test leaves nothing running, which is the difference
- * between a suite that can be re-run and one that cannot.
+ * The environment is made by [SupabaseExtension] and closed by it, and
+ * closing it stops the container: a failed test leaves nothing running, which
+ * is the difference between a suite that can be re-run and one that cannot.
  *
  * ## The temporary directories
  *
- * The CLI reads the migrations from a work directory the fixture builds. The
- * fixture OWNS those directories: it creates them, it removes them when the
+ * The CLI reads the migrations from a work directory the environment builds. The
+ * environment OWNS those directories: it creates them, it removes them when the
  * work is done, and it removes the ones a failed run left behind when it is
  * closed. `deleteOnExit` does none of that — it deletes a file when the JVM
  * exits, it does not remove a directory that holds anything, and it runs at
  * the end of the JVM rather than at the end of the work, so every run of the
  * suite left its work directories behind.
  *
- * The work directories live under a root the fixture makes, and the fixture
+ * The work directories live under a root the environment makes, and the environment
  * owns that root too: it is removed with the same recursive walk when the
- * fixture is closed.
+ * environment is closed.
  *
  * JUnit's `@TempDir` does not fit here, and the reason is the lifecycle of
- * these tests: they are `@TestInstance(PER_CLASS)` and the chain is
- * installed in `@BeforeAll`, and JUnit injects a `@TempDir` field AFTER
- * `@BeforeAll` has run. A directory that does not exist yet cannot hold the
- * work of a `@BeforeAll` method. The tests that need a temporary directory
- * of their own DO use `@TempDir` — a test that owns its whole lifecycle can
- * have one.
+ * these tests: the chain is installed before the class runs, and JUnit
+ * injects a `@TempDir` field AFTER that phase. A directory that does not
+ * exist yet cannot hold the work of the before-all phase. The tests that
+ * need a temporary directory of their own DO use `@TempDir` — a test that
+ * owns its whole lifecycle can have one.
  */
-class PostgresFixture(private val addPublicBucketColumn: Boolean = false) : AutoCloseable {
+class SupabaseEnvironment(private val addPublicBucketColumn: Boolean = false) : AutoCloseable {
     private var containerOrNull: PostgresContainer? = null
 
+    /** Whether the environment has already been closed. */
+    private var closed = false
+
     /**
-     * The container the fixture owns.
+     * Whether the environment has been closed.
      *
-     * A test that is about the CLEANUP of the fixture replaces it with a
+     * It is visible to the tests of this module because the test that watches
+     * the LIFECYCLE of the environment needs to see that the extension closed
+     * it — the container of a closed environment is stopped, and that is the
+     * only thing the lifecycle has to be judged by.
+     */
+    internal val isClosed: Boolean
+        get() = closed
+
+    /**
+     * The container the environment owns.
+     *
+     * A test that is about the CLEANUP of the environment replaces it with a
      * fake. The cleanup of a temporary directory has to be able to fail, and
      * a test cannot make a removal fail on demand — and it cannot ask a
      * Docker daemon to fail on demand either.
@@ -62,7 +75,7 @@ class PostgresFixture(private val addPublicBucketColumn: Boolean = false) : Auto
     internal var started = false
 
     /**
-     * How a directory the fixture owns is removed.
+     * How a directory the environment owns is removed.
      *
      * The seam for the same reason as the container: a test has to be able
      * to make the removal FAIL, to see that the container is stopped anyway
@@ -70,7 +83,7 @@ class PostgresFixture(private val addPublicBucketColumn: Boolean = false) : Auto
      */
     internal var removeDirectory: (Path) -> Unit = { deleteRecursively(it) }
 
-    /** The roots this fixture created, and therefore has to remove. */
+    /** The roots this environment created, and therefore has to remove. */
     private val ownedRoots = mutableListOf<Path>()
 
     /** The work directories that are still there. */
@@ -131,6 +144,18 @@ class PostgresFixture(private val addPublicBucketColumn: Boolean = false) : Auto
     /** The URL the CLI takes. */
     val cliUrl: String
         get() = container.cliUrl()
+
+    /**
+     * Applies the whole chain, with the CLI, to the database.
+     *
+     * This is the clean install: the CLI drops what the migrations own and
+     * applies every file of the repository again. It is a separate step
+     * because a test may want a database WITHOUT the chain — the test that
+     * applies the broken file itself needs exactly that.
+     */
+    fun applyChain() {
+        withWorkDirectory { root -> cli.reset(cliUrl, root) }
+    }
 
     /**
      * A fresh work directory for the CLI, holding every migration — and the
@@ -206,6 +231,17 @@ class PostgresFixture(private val addPublicBucketColumn: Boolean = false) : Auto
     }
 
     override fun close() {
+        // Closing twice is closing once: the extension closes the
+        // environment when the class is over AND the store that holds it
+        // closes it again on the way out. A second cleanup would remove a
+        // directory that is not there any more and would stop a container
+        // that is already stopped — the second close reports both as
+        // failures that nobody can act on.
+        if (closed) {
+            return
+        }
+        closed = true
+
         val failures = mutableListOf<Throwable>()
 
         // The work directories are removed when the work is done; this is the
@@ -227,7 +263,7 @@ class PostgresFixture(private val addPublicBucketColumn: Boolean = false) : Auto
         }
 
         // The container is stopped even when the removal of a directory
-        // failed. A container that outlives the fixture outlives the test —
+        // failed. A container that outlives the environment outlives the test —
         // it keeps its port, its memory and its image layer — and a
         // temporary directory that cannot be removed has no say in that.
         // A container that was never started has nothing to stop.
@@ -257,11 +293,11 @@ class PostgresFixture(private val addPublicBucketColumn: Boolean = false) : Auto
     }
 
     /**
-     * A fresh work directory, owned by this fixture.
+     * A fresh work directory, owned by this environment.
      *
      * It is visible to the tests of this module because a test about the
-     * cleanup of the fixture needs a directory the fixture still owns — a
-     * directory that is still on the fixture's list when the fixture is
+     * cleanup of the environment needs a directory the environment still owns — a
+     * directory that is still on the environment's list when the environment is
      * closed.
      */
     internal fun newWorkDirectory(): Path {

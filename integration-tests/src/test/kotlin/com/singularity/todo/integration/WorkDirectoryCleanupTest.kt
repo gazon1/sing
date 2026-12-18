@@ -1,6 +1,5 @@
 package com.singularity.todo.integration
 
-import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
@@ -19,26 +18,18 @@ import kotlin.test.assertTrue
  * runs at the end of the JVM rather than at the end of the work. So every run
  * of the suite left a directory behind, holding a directory of symlinks.
  *
- * The fixture owns its work directories now, and the removal happens when
+ * The environment owns its work directories now, and the removal happens when
  * the work is done — including when the work FAILED, which is the case that
  * matters: a run that died is the run that leaves the most behind.
  */
 @Tag("slow")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@SupabaseIntegrationTest(withDatabase = false, applyChain = false)
 class WorkDirectoryCleanupTest {
-    private val fixture = PostgresFixture()
-
-    @AfterAll
-    fun removeWhatIsLeft() {
-        // The root the fixture made is removed with the fixture — the same
-        // recursive walk, and the same rule about symlinks.
-        fixture.close()
-    }
-
     @Test
-    fun `the work directory is gone when the work is done`() {
+    fun `the work directory is gone when the work is done`(environment: SupabaseEnvironment) {
         var work: Path? = null
-        fixture.withWorkDirectory { directory ->
+        environment.withWorkDirectory { directory ->
             work = directory
             assertTrue(
                 Files.exists(directory.resolve("supabase").resolve("migrations")),
@@ -53,11 +44,11 @@ class WorkDirectoryCleanupTest {
     }
 
     @Test
-    fun `the work directory is gone even when the work fails`() {
+    fun `the work directory is gone even when the work fails`(environment: SupabaseEnvironment) {
         var work: Path? = null
         val failure =
             assertFailsWith<IllegalStateException> {
-                fixture.withWorkDirectory<Unit> { directory ->
+                environment.withWorkDirectory<Unit> { directory ->
                     work = directory
                     error("the CLI failed")
                 }

@@ -1,7 +1,5 @@
 package com.singularity.todo.integration
 
-import org.junit.jupiter.api.AfterAll
-import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
@@ -23,24 +21,12 @@ import kotlin.test.assertTrue
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Tag("slow")
+@SupabaseIntegrationTest
 class CleanInstallTest {
-    private val fixture = PostgresFixture()
-
-    @BeforeAll
-    fun installTheChain() {
-        fixture.start()
-        fixture.withWorkDirectory { root -> fixture.cli.reset(fixture.cliUrl, root) }
-    }
-
-    @AfterAll
-    fun stopTheDatabase() {
-        fixture.close()
-    }
-
     @Test
-    fun `every migration in the repository was applied`() {
+    fun `every migration in the repository was applied`(environment: SupabaseEnvironment) {
         val applied =
-            fixture.database
+            environment.database
                 .rows(
                     "select version from supabase_migrations.schema_migrations order by version",
                 ).map { it.first() }
@@ -60,9 +46,9 @@ class CleanInstallTest {
     }
 
     @Test
-    fun `the sync schema is in place`() {
+    fun `the sync schema is in place`(environment: SupabaseEnvironment) {
         val tables =
-            fixture.database
+            environment.database
                 .rows(
                     """
                     select table_name from information_schema.tables
@@ -89,9 +75,9 @@ class CleanInstallTest {
     }
 
     @Test
-    fun `the sync functions exist`() {
+    fun `the sync functions exist`(environment: SupabaseEnvironment) {
         val functions =
-            fixture.database
+            environment.database
                 .rows(
                     """
                     select p.proname, pg_get_function_identity_arguments(p.oid)
@@ -122,8 +108,8 @@ class CleanInstallTest {
     }
 
     @Test
-    fun `the field allowlist is seeded`() {
-        val rows = fixture.database.scalarLong("select count(*) from sync_field_allowlist")
+    fun `the field allowlist is seeded`(environment: SupabaseEnvironment) {
+        val rows = environment.database.scalarLong("select count(*) from sync_field_allowlist")
         assertEquals(
             90L,
             rows,
@@ -131,7 +117,7 @@ class CleanInstallTest {
         )
 
         val entityTypes =
-            fixture.database
+            environment.database
                 .rows(
                     "select distinct entity_type from sync_field_allowlist order by entity_type",
                 ).map { it.first() }
@@ -143,16 +129,16 @@ class CleanInstallTest {
     }
 
     @Test
-    fun `the backup bucket and its policies are in place`() {
+    fun `the backup bucket and its policies are in place`(environment: SupabaseEnvironment) {
         val bucket =
-            fixture.database.scalar(
+            environment.database.scalar(
                 "select name from storage.buckets where id = 'backups'",
             )
         assertEquals("backups", bucket, "the backup bucket is missing")
 
         assertEquals(
             4,
-            storagePolicies().size,
+            storagePolicies(environment).size,
             "the backup bucket needs a policy for each command the app uses on it",
         )
     }
@@ -170,10 +156,10 @@ class CleanInstallTest {
      * catalog to read. There is a live catalog here.
      */
     @Test
-    fun `the fingerprints describe the functions the database holds`() {
+    fun `the fingerprints describe the functions the database holds`(environment: SupabaseEnvironment) {
         val claimed = claimedFingerprints()
         val live =
-            fixture.database
+            environment.database
                 .rows(
                     """
                     select p.proname,
@@ -229,8 +215,8 @@ class CleanInstallTest {
     private data class Fingerprint(val md5: String, val descriptor: String)
 
     /** The policies on `storage.objects`, as (name, command, roles). */
-    private fun storagePolicies(): List<Triple<String, String, String>> =
-        fixture.database
+    private fun storagePolicies(environment: SupabaseEnvironment): List<Triple<String, String, String>> =
+        environment.database
             .rows(
                 """
                 select policyname, cmd, roles::text

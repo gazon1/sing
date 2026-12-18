@@ -9,11 +9,11 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
- * The cleanup of the fixture, and the container it has to stop.
+ * The cleanup of the environment, and the container it has to stop.
  *
- * The fixture owns two things: the directories it made, and the container
+ * The environment owns two things: the directories it made, and the container
  * it started. The container is the one that matters — a container that
- * outlives the fixture keeps its port, its memory and its image layer, and
+ * outlives the environment keeps its port, its memory and its image layer, and
  * the next run of the suite has to live with it.
  *
  * So the cleanup stops the container whatever else happened. A removal of a
@@ -24,24 +24,24 @@ import kotlin.test.assertTrue
  * the others are attached to it, so that nothing is lost and nothing is
  * masked.
  */
-class PostgresFixtureCleanupTest {
+class SupabaseEnvironmentCleanupTest {
     @Test
     fun `the container is stopped even when the removal of a directory fails`() {
-        val fixture = PostgresFixture()
+        val environment = SupabaseEnvironment()
         val events = CopyOnWriteArrayList<String>()
-        fixture.container = RecordingContainer(events)
-        fixture.started = true
-        val workDirectory = fixture.newWorkDirectory()
+        environment.container = RecordingContainer(events)
+        environment.started = true
+        val workDirectory = environment.newWorkDirectory()
         val attempts = CopyOnWriteArrayList<Path>()
-        fixture.removeDirectory = { path ->
+        environment.removeDirectory = { path ->
             attempts.add(path)
             if (path == workDirectory) {
                 throw IOException("cannot remove $path")
             }
-            fixture.deleteRecursively(path)
+            environment.deleteRecursively(path)
         }
 
-        val failure = assertFailsWith<IOException> { fixture.close() }
+        val failure = assertFailsWith<IOException> { environment.close() }
 
         assertEquals(
             "cannot remove $workDirectory",
@@ -56,27 +56,27 @@ class PostgresFixtureCleanupTest {
         assertEquals(
             attempts.size,
             attempts.distinct().size,
-            "a directory was removed twice — the fixture removed a directory it does not own",
+            "a directory was removed twice — the environment removed a directory it does not own",
         )
     }
 
     @Test
     fun `the failures after the first are attached to it`() {
-        val fixture = PostgresFixture()
+        val environment = SupabaseEnvironment()
         val events = CopyOnWriteArrayList<String>()
-        fixture.container = RecordingContainer(events)
-        fixture.started = true
-        val workDirectory = fixture.newWorkDirectory()
+        environment.container = RecordingContainer(events)
+        environment.started = true
+        val workDirectory = environment.newWorkDirectory()
         val root = workDirectory.parent
-        fixture.removeDirectory = { path -> throw IOException("cannot remove $path") }
+        environment.removeDirectory = { path -> throw IOException("cannot remove $path") }
 
         val failure =
             try {
-                assertFailsWith<IOException> { fixture.close() }
+                assertFailsWith<IOException> { environment.close() }
             } finally {
                 // The removals failed on purpose, so the directories are
                 // still there — and the test does not leave them behind.
-                fixture.deleteRecursively(root)
+                environment.deleteRecursively(root)
             }
 
         assertEquals(
@@ -107,7 +107,7 @@ class PostgresFixtureCleanupTest {
 /**
  * A container that writes down what it was asked to do.
  *
- * The fixture has to be able to talk to a container that is not the pinned
+ * The environment has to be able to talk to a container that is not the pinned
  * image — a container that fails on demand, and a container that a test can
  * watch.
  */

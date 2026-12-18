@@ -1,7 +1,5 @@
 package com.singularity.todo.integration
 
-import org.junit.jupiter.api.AfterAll
-import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
@@ -28,24 +26,13 @@ import kotlin.test.assertTrue
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Tag("slow")
+@SupabaseIntegrationTest(applyChain = false)
 class BrokenGrantFailsTest {
-    private val fixture = PostgresFixture()
-
-    @BeforeAll
-    fun startTheDatabase() {
-        fixture.start()
-    }
-
-    @AfterAll
-    fun stopTheDatabase() {
-        fixture.close()
-    }
-
     @Test
-    fun `the grant as it was fails, and the repaired file applies`() {
+    fun `the grant as it was fails, and the repaired file applies`(environment: SupabaseEnvironment) {
         val failure =
-            fixture.withWorkDirectoryWithPreviousSyncFile { root ->
-                fixture.cli.migrationUpAllowingFailure(fixture.cliUrl, root)
+            environment.withWorkDirectoryWithPreviousSyncFile { root ->
+                environment.cli.migrationUpAllowingFailure(environment.cliUrl, root)
             }
 
         assertNotEquals(
@@ -63,23 +50,23 @@ class BrokenGrantFailsTest {
         // a transaction, so the database is as it was before the attempt.
         assertEquals(
             0L,
-            fixture.database.scalarLong(
+            environment.database.scalarLong(
                 "select count(*) from information_schema.tables " +
                     "where table_schema = 'public' and table_name = 'sync_tasks'",
             ),
             "the failed file left its tables behind — the failure was not the file's own rollback",
         )
 
-        fixture.withWorkDirectory { root -> fixture.cli.migrationUp(fixture.cliUrl, root) }
+        environment.withWorkDirectory { root -> environment.cli.migrationUp(environment.cliUrl, root) }
 
         assertEquals(
             90L,
-            fixture.database.scalarLong("select count(*) from sync_field_allowlist"),
+            environment.database.scalarLong("select count(*) from sync_field_allowlist"),
             "the repaired file did not land the seed",
         )
         assertEquals(
             "t",
-            fixture.database.scalar(
+            environment.database.scalar(
                 "select has_function_privilege('service_role', " +
                     "'public.sync_events_since(bigint, integer, text)', 'EXECUTE')",
             ),

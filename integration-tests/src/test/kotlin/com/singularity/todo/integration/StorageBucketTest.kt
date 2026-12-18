@@ -1,7 +1,5 @@
 package com.singularity.todo.integration
 
-import org.junit.jupiter.api.AfterAll
-import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
@@ -16,75 +14,63 @@ import kotlin.test.assertEquals
  * two branches, and the branch that decides whether an EXISTING bucket stays
  * public is the one that only runs where the column exists.
  *
- * So the column is added to the pinned image (see [PostgresFixture]) and the
+ * So the column is added to the pinned image (see [SupabaseEnvironment]) and the
  * branch is exercised for real: a missing bucket, an existing public bucket,
  * an existing private bucket.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Tag("slow")
+@SupabaseIntegrationTest(addPublicBucketColumn = true)
 class StorageBucketTest {
-    private val fixture = PostgresFixture(addPublicBucketColumn = true)
-
-    @BeforeAll
-    fun installTheChain() {
-        fixture.start()
-        fixture.withWorkDirectory { root -> fixture.cli.reset(fixture.cliUrl, root) }
-    }
-
-    @AfterAll
-    fun stopTheDatabase() {
-        fixture.close()
-    }
-
     @Test
-    fun `a missing bucket is created private`() {
+    fun `a missing bucket is created private`(environment: SupabaseEnvironment) {
         assertEquals(
             "f",
-            fixture.database.scalar("select public from storage.buckets where id = 'backups'"),
+            environment.database.scalar("select public from storage.buckets where id = 'backups'"),
             "the bucket the migration created is not private",
         )
     }
 
     @Test
-    fun `an existing public bucket becomes private`() {
-        fixture.database.execute("update storage.buckets set public = true where id = 'backups'")
+    fun `an existing public bucket becomes private`(environment: SupabaseEnvironment) {
+        environment.database.execute("update storage.buckets set public = true where id = 'backups'")
         assertEquals(
             "t",
-            fixture.database.scalar("select public from storage.buckets where id = 'backups'"),
+            environment.database.scalar("select public from storage.buckets where id = 'backups'"),
             "the bucket could not be made public — the test is not testing what it says it is",
         )
 
-        fixture.reapply(BUCKET_MIGRATION)
+        environment.reapply(BUCKET_MIGRATION)
 
         assertEquals(
             "f",
-            fixture.database.scalar("select public from storage.buckets where id = 'backups'"),
+            environment.database.scalar("select public from storage.buckets where id = 'backups'"),
             "the migration left an existing public bucket public — every account's archives " +
                 "would be served to anyone who guessed a path",
         )
     }
 
     @Test
-    fun `an existing private bucket stays private`() {
+    fun `an existing private bucket stays private`(environment: SupabaseEnvironment) {
         assertEquals(
             "f",
-            fixture.database.scalar("select public from storage.buckets where id = 'backups'"),
+            environment.database.scalar("select public from storage.buckets where id = 'backups'"),
             "the bucket is not private before the migration is applied again",
         )
 
-        fixture.reapply(BUCKET_MIGRATION)
+        environment.reapply(BUCKET_MIGRATION)
 
         assertEquals(
             "f",
-            fixture.database.scalar("select public from storage.buckets where id = 'backups'"),
+            environment.database.scalar("select public from storage.buckets where id = 'backups'"),
             "the migration made a private bucket public",
         )
     }
 
     @Test
-    fun `the four policies are attached to the role and the command the app uses`() {
+    fun `the four policies are attached to the role and the command the app uses`(environment: SupabaseEnvironment) {
         val policies =
-            fixture.database
+            environment.database
                 .rows(
                     """
                     select policyname, cmd, roles::text, coalesce(qual, ''), coalesce(with_check, '')
