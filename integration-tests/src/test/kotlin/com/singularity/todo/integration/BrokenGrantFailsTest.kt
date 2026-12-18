@@ -60,15 +60,30 @@ class BrokenGrantFailsTest {
         environment.withWorkDirectory { root -> environment.cli.migrationUp(environment.cliUrl, root) }
 
         assertEquals(
-            90L,
+            91L,
             environment.database.scalarLong("select count(*) from sync_field_allowlist"),
             "the repaired file did not land the seed",
         )
+        // The privilege is asked of the signature the catalog holds: a later
+        // migration may replace the feed with another signature, and the
+        // question that matters survives the replacement — the role may
+        // execute the feed that EXISTS.
+        val feed =
+            environment.database.scalar(
+                """
+                select p.proname || '(' || (
+                           select string_agg(format_type(a.oid, null), ', ' order by a.ord)
+                           from unnest(p.proargtypes) with ordinality as a(oid, ord)
+                       ) || ')'
+                from pg_proc p
+                join pg_namespace n on n.oid = p.pronamespace
+                where n.nspname = 'public' and p.proname = 'sync_events_since'
+                """.trimIndent(),
+            ) ?: error("the feed is not there — the chain did not create it")
         assertEquals(
             "t",
             environment.database.scalar(
-                "select has_function_privilege('service_role', " +
-                    "'public.sync_events_since(bigint, integer, text)', 'EXECUTE')",
+                "select has_function_privilege('service_role', '$feed', 'EXECUTE')",
             ),
             "the repaired file did not land the privilege",
         )

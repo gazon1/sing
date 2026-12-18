@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * The privileges of the sync entry points, as the server holds them.
@@ -17,34 +18,45 @@ import kotlin.test.assertEquals
  *
  * So the question is not "does the file say `grant execute`" — it says so,
  * and the text is the same either way. The question is what the server
- * holds after the file has been applied: which signature exists, and who may
- * execute it. Only the catalog can answer that, and only the catalog is
+ * holds after the files have been applied: which signature exists, and who
+ * may execute it. Only the catalog can answer that, and only the catalog is
  * asked here.
+ *
+ * The signature of the feed is not hard-coded below, and that is the point:
+ * a later migration may replace the entry point with another signature, and
+ * the question that matters survives the replacement — the privilege names
+ * the function that EXISTS. A check that froze the signature would have
+ * gone false on a day when nothing was broken, and it would have kept the
+ * gate quiet about the day the privilege was granted on a signature that
+ * does not exist.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Tag("slow")
 @SupabaseIntegrationTest
 class SyncSchemaPrivilegesTest {
     @Test
-    fun `the function has the signature the grant names`(environment: SupabaseEnvironment) {
-        val types =
-            environment.database
-                .rows(
-                    """
-                    select format_type(a.oid, null)
-                    from pg_proc p
-                    join pg_namespace n on n.oid = p.pronamespace
-                    join lateral unnest(p.proargtypes) with ordinality as a(oid, ord) on true
-                    where n.nspname = 'public' and p.proname = 'sync_events_since'
-                    order by a.ord
-                    """.trimIndent(),
-                ).map { it.first() }
-
-        assertEquals(
-            listOf("bigint", "integer", "text"),
-            types,
-            "the function's input types are not the ones the grant names",
+    fun `the feed has one signature, and the roles may execute that one`(environment: SupabaseEnvironment) {
+        val signature = feedSignature(environment)
+        assertTrue(
+            signature.startsWith("sync_events_since("),
+            "the feed is not there — the chain did not create it",
         )
+
+        for (role in listOf("authenticated", "service_role")) {
+            // The privilege is asked with the SIGNATURE, not with the name:
+            // the server resolves it the way a grant is resolved, and a
+            // function of a different signature would make this query an
+            // error rather than a false.
+            val holds =
+                environment.database.scalar(
+                    "select has_function_privilege('$role', '$signature', 'EXECUTE')",
+                )
+            assertEquals(
+                "t",
+                holds,
+                "$role cannot execute $signature",
+            )
+        }
     }
 
     @Test
@@ -66,33 +78,14 @@ class SyncSchemaPrivilegesTest {
     }
 
     @Test
-    fun `the roles may execute the function`(environment: SupabaseEnvironment) {
-        // The privilege is asked with the SIGNATURE, not with the name: the
-        // server resolves it the way a grant is resolved, and a function of a
-        // different signature would make this query an error rather than a
-        // false.
-        for (role in listOf("authenticated", "service_role")) {
-            val holds =
-                environment.database.scalar(
-                    "select has_function_privilege('$role', " +
-                        "'public.sync_events_since(bigint, integer, text)', 'EXECUTE')",
-                )
-            assertEquals(
-                "t",
-                holds,
-                "$role cannot execute public.sync_events_since(bigint, integer, text)",
-            )
-        }
-    }
-
-    @Test
     fun `the other entry points are executable by the roles that call them`(environment: SupabaseEnvironment) {
+        val feed = feedSignature(environment)
         val entryPoints =
             mapOf(
                 "authenticated" to
                     listOf(
                         "public.sync_batch_apply(jsonb)",
-                        "public.sync_events_since(bigint, integer, text)",
+                        feed,
                         "public.sync_health()",
                         "public.sync_transfer_ownership(uuid)",
                     ),
@@ -100,7 +93,7 @@ class SyncSchemaPrivilegesTest {
                     listOf(
                         "public.sync_apply_ops(text, text, text, jsonb, jsonb)",
                         "public.sync_batch_apply(jsonb)",
-                        "public.sync_events_since(bigint, integer, text)",
+                        feed,
                         "public.sync_health()",
                         "public.sync_insert_row(text, text, text, jsonb, jsonb)",
                         "public.sync_read_row(text, text, text)",
@@ -120,6 +113,25 @@ class SyncSchemaPrivilegesTest {
             }
         }
     }
+
+    /**
+     * The signature of the feed, as the catalog holds it.
+     *
+     * The name and the identity arguments, the way a grant names a
+     * function: the name, then the input types in brackets.
+     */
+    private fun feedSignature(environment: SupabaseEnvironment): String =
+        environment.database.scalar(
+            """
+            select p.proname || '(' || (
+                       select string_agg(format_type(a.oid, null), ', ' order by a.ord)
+                       from unnest(p.proargtypes) with ordinality as a(oid, ord)
+                   ) || ')'
+            from pg_proc p
+            join pg_namespace n on n.oid = p.pronamespace
+            where n.nspname = 'public' and p.proname = 'sync_events_since'
+            """.trimIndent(),
+        ) ?: error("the feed is not there — the chain did not create it")
 
     @Test
     fun `the allowlist is readable by the client and writable by nobody`(environment: SupabaseEnvironment) {

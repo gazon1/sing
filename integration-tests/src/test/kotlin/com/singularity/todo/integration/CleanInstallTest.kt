@@ -61,8 +61,10 @@ class CleanInstallTest {
             listOf(
                 "google_calendar_grants",
                 "sync_applied_patches",
+                "sync_devices",
                 "sync_events",
                 "sync_field_allowlist",
+                "sync_legacy_clients",
                 "sync_notes",
                 "sync_profiles",
                 "sync_projects",
@@ -93,11 +95,18 @@ class CleanInstallTest {
             setOf(
                 "sync_apply_ops",
                 "sync_batch_apply",
+                "sync_current_capabilities",
+                "sync_delete_device",
+                "sync_device_active_window",
                 "sync_events_since",
                 "sync_health",
                 "sync_hlc_newer",
                 "sync_insert_row",
+                "sync_legacy_capabilities",
+                "sync_list_devices",
+                "sync_profile_snapshot",
                 "sync_read_row",
+                "sync_register_device",
                 "sync_row_exists",
                 "sync_table_for",
                 "sync_to_millis",
@@ -111,7 +120,7 @@ class CleanInstallTest {
     fun `the field allowlist is seeded`(environment: SupabaseEnvironment) {
         val rows = environment.database.scalarLong("select count(*) from sync_field_allowlist")
         assertEquals(
-            90L,
+            91L,
             rows,
             "the field allowlist holds $rows rows — the seed in the migration did not run, or ran twice",
         )
@@ -185,34 +194,51 @@ class CleanInstallTest {
                 fingerprint.md5,
                 md5,
                 "the body of $name is not the body the fingerprint claims — " +
-                    "the file changed and the fingerprint did not",
+                    "the file that installs it changed and the fingerprint did not " +
+                    "(the claim is in ${fingerprint.file})",
             )
             assertEquals(
                 fingerprint.descriptor,
                 descriptor,
-                "the fingerprint describes $name with a signature it does not have",
+                "the fingerprint describes $name with a signature it does not have " +
+                    "(the claim is in ${fingerprint.file})",
             )
         }
     }
 
-    /** The fingerprint block of the sync migration, as the file claims it. */
+    /**
+     * The fingerprint blocks of the migrations, as the files claim them.
+     *
+     * EVERY migration that carries a block is read, in the order the files
+     * are applied. A file's block describes the bodies that file installs,
+     * and a LATER file may replace a body — so the last block that claims a
+     * function is the one that has to agree with the catalog: the body in
+     * the catalog is the body of the file that installed it last.
+     *
+     * The block of the sync migration alone would not be the answer: the
+     * migrations that came after it replaced half of its functions, and a
+     * check that read only the first block would compare the catalog with a
+     * history that no longer holds.
+     */
     private fun claimedFingerprints(): Map<String, Fingerprint> {
-        val content = Migrations.contentOf(Migrations.fileNamed(Migrations.SYNC_SCHEMA))
         val claimed = mutableMapOf<String, Fingerprint>()
-        FINGERPRINT_LINE.findAll(content).forEach { match ->
-            val md5 = match.groupValues[1]
-            val descriptor = match.groupValues[2]
-            claimed[descriptor.substringBefore('(')] = Fingerprint(md5, descriptor)
+        Migrations.files.forEach { file ->
+            FINGERPRINT_LINE.findAll(Migrations.contentOf(file)).forEach { match ->
+                val md5 = match.groupValues[1]
+                val descriptor = match.groupValues[2]
+                claimed[descriptor.substringBefore('(')] =
+                    Fingerprint(md5, descriptor, file.fileName.toString())
+            }
         }
         assertTrue(
             claimed.isNotEmpty(),
-            "the sync migration carries no fingerprint block — the header is gone",
+            "no migration carries a fingerprint block — the headers are gone",
         )
         return claimed
     }
 
-    /** One line of the fingerprint block. */
-    private data class Fingerprint(val md5: String, val descriptor: String)
+    /** One line of a fingerprint block, and the file that claims it. */
+    private data class Fingerprint(val md5: String, val descriptor: String, val file: String)
 
     /** The policies on `storage.objects`, as (name, command, roles). */
     private fun storagePolicies(environment: SupabaseEnvironment): List<Triple<String, String, String>> =

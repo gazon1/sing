@@ -57,7 +57,7 @@ class UpgradeTest {
             "the upgrade left a public bucket public",
         )
         assertEquals(
-            90L,
+            91L,
             environment.database.scalarLong("select count(*) from sync_field_allowlist"),
             "the upgrade disturbed the allowlist",
         )

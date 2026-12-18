@@ -117,9 +117,20 @@ class SupabaseCliCancellationTest {
         script.writeText(
             """
             #!/bin/sh
-            setsid sh -c 'echo ${'$'}${'$'} > "${'$'}1"; exec sleep 300' sh '$escapedPidFile' &
+            # The helper leaves the session of the CLI AND the tree of the
+            # CLI: it is re-parented to init, so the call does not own it —
+            # and it keeps the output open, so the reader waits for an EOF
+            # that is never going to come. The call is therefore in the
+            # middle of the wait for the reader when the interruption
+            # arrives, and the wait must not swallow it.
+            setsid sh -c 'sleep 300 & echo ${'$'}! > "${'$'}1"; exit 0' sh '$escapedPidFile' &
+            # The helper has to be re-parented before the CLI is gone: a
+            # helper that is still a child of the CLI is a child the call
+            # owns, and the call kills it — and then there is nothing left
+            # to hold the output open, and the call would end in a result
+            # instead of in the interruption the test is about.
+            while [ ! -s '$escapedPidFile' ]; do sleep 0.05; done
             echo ${'$'}${'$'} > '$cliPidFile'
-            exit 0
             """.trimIndent() + "\n",
         )
         script.toFile().setExecutable(true)
