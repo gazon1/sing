@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.serialization.TypeToken
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.core.ai.ToolOutputJson
 import com.singularity.todo.core.format.LocalTimeFormats
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
@@ -68,7 +67,7 @@ class UpdateTaskTool(
     private val taskRepository: TaskRepository,
     private val currentUser: ProfileAwareCurrentUser,
     private val clock: Clock,
-) : SimpleTool<UpdateTaskInput>(TypeToken.of(UpdateTaskInput::class.java), NAME, DESCRIPTION) {
+) : JsonTool<UpdateTaskInput>(UpdateTaskInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: UpdateTaskInput): String {
         val existing =
             taskRepository.observe(TaskId(args.taskId)).first()

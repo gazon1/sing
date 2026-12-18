@@ -83,7 +83,7 @@ class BudgetIsDeclaredOnceTest(unittest.TestCase):
         everything that does not scale with the corpus, and what one decision may
         add to it.
         """
-        self.assertEqual(mod.DIGEST_FULL_FIXED_LINES, 81)
+        self.assertEqual(mod.DIGEST_FULL_FIXED_LINES, 75)
         self.assertEqual(mod.DIGEST_FULL_LINES_PER_DECISION, 0.30)
 
     def test_the_budget_grows_with_the_corpus(self):

@@ -1,6 +1,5 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.prompt.message.MessagePart
 import com.singularity.todo.core.platform.TimeZoneProvider
 import com.singularity.todo.feature.notes.Note
 import com.singularity.todo.feature.notes.NoteId
@@ -105,14 +104,14 @@ class ProjectReviewToolTest {
         )
 
     private fun tool(
-        executor: FakePlanExecutor,
+        completion: FakeCompletionPort,
         tasks: FakeTaskRepository = FakeTaskRepository(),
         projects: FakeProjectsRepository = FakeProjectsRepository(),
         notes: FakeNotesRepository = FakeNotesRepository(),
         stalenessDays: Int = 21,
     ) = ProjectReviewTool(
-        promptExecutor = executor,
-        model = FakePlanExecutor.TEST_MODEL,
+        completionPort = completion,
+        models = FakeModelResolver(),
         taskRepository = tasks,
         projectsRepository = projects,
         notesRepository = notes,
@@ -121,10 +120,7 @@ class ProjectReviewToolTest {
         tasksSettingsRepository = FakeTasksSettingsRepository(stalenessDays),
     )
 
-    private fun textOf(executor: FakePlanExecutor): String =
-        executor.lastPrompt!!.messages.joinToString("\n") { message ->
-            message.parts.filterIsInstance<MessagePart.Text>().joinToString("") { it.text }
-        }
+    private fun textOf(completion: FakeCompletionPort): String = completion.lastText!!
 
     @Test
     fun `the brief carries the project's own tasks and their health`() =
@@ -148,11 +144,11 @@ class ProjectReviewToolTest {
             )
             val projects = FakeProjectsRepository()
             projects.add(project("launch"))
-            val executor = FakePlanExecutor("A short paragraph.")
+            val completion = FakeCompletionPort("A short paragraph.")
 
-            tool(executor, tasks, projects).execute(ProjectReviewInput(projectId = "launch"))
+            tool(completion, tasks, projects).execute(ProjectReviewInput(projectId = "launch"))
 
-            val text = textOf(executor)
+            val text = textOf(completion)
             listOf(
                 "Project: Launch (id: launch)",
                 "Goal: Ship the launch",
@@ -183,11 +179,11 @@ class ProjectReviewToolTest {
             )
             val projects = FakeProjectsRepository()
             projects.add(project("launch"))
-            val executor = FakePlanExecutor("A short paragraph.")
+            val completion = FakeCompletionPort("A short paragraph.")
 
-            tool(executor, tasks, projects).execute(ProjectReviewInput(projectId = "launch"))
+            tool(completion, tasks, projects).execute(ProjectReviewInput(projectId = "launch"))
 
-            val text = textOf(executor)
+            val text = textOf(completion)
             assertTrue(text.contains("\"blockedBy\":[{\"id\":\"prereq\",\"title\":\"Get sign-off\"}]"), text)
             assertTrue(text.contains("\"health\":\"blocked\""), text)
             assertEquals(1, Regex("\"projectId\":\"launch\"").findAll(text).count())
@@ -208,11 +204,11 @@ class ProjectReviewToolTest {
             }
             val projects = FakeProjectsRepository()
             projects.add(project("launch"))
-            val executor = FakePlanExecutor("A short paragraph.")
+            val completion = FakeCompletionPort("A short paragraph.")
 
-            tool(executor, tasks, projects).execute(ProjectReviewInput(projectId = "launch"))
+            tool(completion, tasks, projects).execute(ProjectReviewInput(projectId = "launch"))
 
-            val text = textOf(executor)
+            val text = textOf(completion)
             assertTrue(text.contains("Tasks: 55 in the project, 55 open, 0 completed."), text)
             assertTrue(text.contains("5 more open task(s) were left out"), text)
             assertEquals(50, Regex("\"id\":\"t-").findAll(text).count())
@@ -229,11 +225,11 @@ class ProjectReviewToolTest {
             val notes = FakeNotesRepository(projectOfTask = { id -> tasks.tasks.value[id.value]?.projectId })
             notes.add(note("n1", "Kickoff notes", "one"))
             notes.add(note("n2", "Second thoughts", "two"))
-            val executor = FakePlanExecutor("A short paragraph.")
+            val completion = FakeCompletionPort("A short paragraph.")
 
-            tool(executor, tasks, projects, notes).execute(ProjectReviewInput(projectId = "launch"))
+            tool(completion, tasks, projects, notes).execute(ProjectReviewInput(projectId = "launch"))
 
-            val text = textOf(executor)
+            val text = textOf(completion)
             assertTrue(text.contains("Kickoff notes"), text)
             assertTrue(text.contains("Some context about Kickoff notes"), text)
             assertEquals(
@@ -253,11 +249,11 @@ class ProjectReviewToolTest {
         runTest {
             val projects = FakeProjectsRepository()
             projects.add(project("empty", name = "Empty").copy(description = null))
-            val executor = FakePlanExecutor("A short paragraph.")
+            val completion = FakeCompletionPort("A short paragraph.")
 
-            tool(executor, projects = projects).execute(ProjectReviewInput(projectId = "empty"))
+            tool(completion, projects = projects).execute(ProjectReviewInput(projectId = "empty"))
 
-            val text = textOf(executor)
+            val text = textOf(completion)
             assertTrue(text.contains("Project: Empty (id: empty)"), text)
             assertTrue(text.contains("Tasks: 0 in the project, 0 open, 0 completed."), text)
             assertFalse(text.contains("Goal:"), "a project without a goal states none:\n$text")
@@ -275,11 +271,11 @@ class ProjectReviewToolTest {
             repeat(25) { index ->
                 notes.add(note("n" + index.toString().padStart(2, '0'), "Note $index", "one"))
             }
-            val executor = FakePlanExecutor("A short paragraph.")
+            val completion = FakeCompletionPort("A short paragraph.")
 
-            tool(executor, tasks, projects, notes).execute(ProjectReviewInput(projectId = "launch"))
+            tool(completion, tasks, projects, notes).execute(ProjectReviewInput(projectId = "launch"))
 
-            val text = textOf(executor)
+            val text = textOf(completion)
             assertTrue(text.contains("5 more note(s) attached to the project's tasks were left out"), text)
             assertEquals(20, Regex("\"taskId\":\"one\"").findAll(text).count())
         }
@@ -287,23 +283,23 @@ class ProjectReviewToolTest {
     @Test
     fun `a project id that names no project says so instead of reviewing a name`() =
         runTest {
-            val executor = FakePlanExecutor("A short paragraph.")
+            val completion = FakeCompletionPort("A short paragraph.")
 
             val answer =
-                tool(executor).execute(ProjectReviewInput(projectName = "Launch", projectId = "ghost"))
+                tool(completion).execute(ProjectReviewInput(projectName = "Launch", projectId = "ghost"))
 
             assertEquals("No project with id ghost exists.", answer)
-            assertNull(executor.lastPrompt)
+            assertNull(completion.lastMessages)
         }
 
     @Test
     fun `the old way in still reviews the titles the caller names`() =
         runTest {
-            val executor = FakePlanExecutor("A short paragraph.")
+            val completion = FakeCompletionPort("A short paragraph.")
 
-            tool(executor).execute(ProjectReviewInput(projectName = "Launch", tasks = listOf("Ship it")))
+            tool(completion).execute(ProjectReviewInput(projectName = "Launch", tasks = listOf("Ship it")))
 
-            val text = textOf(executor)
+            val text = textOf(completion)
             assertTrue(text.contains("Project: Launch"), text)
             assertTrue(text.contains("Ship it"), text)
         }

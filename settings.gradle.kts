@@ -118,8 +118,6 @@ dependencyResolutionManagement {
             url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
         }
         mavenCentral()
-        // JetBrains Koog AI agent framework
-        maven { url = uri("https://packages.jetbrains.team/maven/p/ij/intellij-dependencies") }
     }
 }
 
@@ -222,7 +220,7 @@ plugins {
 //
 // The `includedClasses` filter is the same one the per-project blocks used, and for the
 // same reason (ADR 2026-09-25-test-jvm-heap-default): the IntelliJ coverage runtime
-// keeps one ClassData entry per loaded class, and the Koog classpath alone contributes
+// keeps one ClassData entry per loaded class, and the model-client classpath alone contributes
 // 3000+ of them.
 //
 // ── The switch itself ─────────────────────────────────────────────────────────
@@ -597,7 +595,7 @@ include(":mvi")
 include(":mvi-consumer")
 // The ADR toolchain's dependency chain, innermost first. `:adr-cli` depends on
 // `:adr-core` and never on `:shared` — that edge is what made a markdown lister ship
-// Compose, Room, SQLite and Koog (#522 follow-up). See ADR
+// Compose, Room, SQLite and the model client (#522 follow-up). See ADR
 // 2026-10-11-adr-storage-outlives-the-application.
 include(":core-base")
 include(":core-domain")

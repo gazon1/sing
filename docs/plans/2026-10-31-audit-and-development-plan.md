@@ -631,7 +631,7 @@ findings above:
   compiler output, not by a local Gradle run; the working-tree fix was verified
   by reading the diff, not by compiling it.
 - **`core/sync`** was read in full for the push/pull/outbox/shadow paths and
-  the shadow, dead-letter and retry policies, but the Koog agent runtime, the
+  the shadow, dead-letter and retry policies, but the agent runtime, the
   Supabase Edge Functions and the RLS policies were not reviewed.
 - **`supabase/`** — the migrations, the bucket policies and the RLS rules were
   not reviewed; `docs/architecture/local-stack.md` describes how to run them

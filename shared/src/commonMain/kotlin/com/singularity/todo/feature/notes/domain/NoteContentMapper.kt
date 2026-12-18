@@ -31,7 +31,7 @@ import com.singularity.todo.feature.notes.domain.logic.extractOutgoingLinks
  * [toHtml] and [toMarkdown] need the editor's serialiser, which is available on
  * Android and Desktop Compose. For the AI tool path (JVM), the rich-editor
  * artifact is loaded via `rich-editor-compose` on Desktop and via the Compose
- * classpath on Android (tools are JVM-only in practice — Koog runs on the
+ * classpath on Android (tools are JVM-only in practice — the model transport runs on the
  * server/JVM, not on Android).
  */
 object NoteContentMapper {

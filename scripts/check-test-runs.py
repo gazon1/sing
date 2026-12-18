@@ -230,7 +230,7 @@ def parse_gradle_log_up_to_date(log_path: pathlib.Path) -> set[str]:
 #:
 #:   shared      `RecurrenceRuleMapperTest[jvm]`      — simple name, target suffix
 #:   desktopApp  `com.singularity.todo.core.ui.menu.MenuBarTest`
-#:   mcp-server  `com.singularity.todo.mcp.schema.KoogJsonSchemaBuilderTest`
+#:   mcp-server  `com.singularity.todo.mcp.schema.AppToolSchemaTest`
 #:
 #: Not a cosmetic difference: comparing a source class name against a
 #: fully-qualified report name reports every class as missing, and a check that

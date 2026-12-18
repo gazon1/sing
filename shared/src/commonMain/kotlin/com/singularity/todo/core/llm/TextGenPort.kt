@@ -5,8 +5,8 @@ import kotlinx.coroutines.flow.Flow
 /**
  * Port for text generation (LLM completion).
  *
- * Abstracts the underlying AI provider so tools are testable without mocking Koog internals.
- * Implementations: KoogAgentService (production), FakeTextGen (tests).
+ * Abstracts the underlying AI provider so tools are testable without a network.
+ * Implementations: AiAgentService (production), FakeTextGen (tests).
  */
 interface TextGenPort {
     /**

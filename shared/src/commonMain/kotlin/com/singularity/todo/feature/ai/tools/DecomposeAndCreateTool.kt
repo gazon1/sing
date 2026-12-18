@@ -1,15 +1,10 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.prompt.Prompt
-import ai.koog.prompt.dsl.prompt
-import ai.koog.prompt.executor.model.PromptExecutor
-import ai.koog.prompt.llm.LLModel
-import ai.koog.prompt.message.Message
-import ai.koog.prompt.message.MessagePart
-import ai.koog.serialization.TypeToken
-import ai.koog.utils.time.KoogClock
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.core.ai.ToolOutputJson
+import com.singularity.todo.core.llm.ModelResolver
+import com.singularity.todo.core.llm.answer
+import com.singularity.todo.core.llm.contract.CompletionPort
 import com.singularity.todo.feature.ai.prompts.Prompts
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.proposals.domain.model.ProposalItemKind
@@ -77,14 +72,10 @@ data class DecomposeAndCreateOutput(
 class DecomposeAndCreateTool(
     private val proposals: ProposalRepository,
     private val clock: Clock,
-    private val promptExecutor: PromptExecutor,
-    private val model: LLModel,
+    private val completionPort: CompletionPort,
+    private val models: ModelResolver,
     private val currentUser: ProfileAwareCurrentUser,
-) : SimpleTool<DecomposeAndCreateInput>(
-        TypeToken.of(DecomposeAndCreateInput::class.java),
-        NAME,
-        DESCRIPTION,
-    ) {
+) : JsonTool<DecomposeAndCreateInput>(DecomposeAndCreateInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: DecomposeAndCreateInput): String {
         val userId = currentUser.scopedUserId.value
 
@@ -190,12 +181,6 @@ class DecomposeAndCreateTool(
                 }
         }
 
-    private fun extractText(response: Message.Assistant): String =
-        response.parts
-            .filterIsInstance<MessagePart.Text>()
-            .joinToString("") { it.text }
-            .trim()
-
     companion object {
         const val NAME = "decompose_and_create"
         const val DESCRIPTION =
@@ -213,12 +198,12 @@ class DecomposeAndCreateTool(
      */
     private suspend fun planSubtitles(args: DecomposeAndCreateInput): Pair<List<String>, String> =
         try {
-            val p =
-                prompt(Prompt.Empty, KoogClock.System) {
-                    system(Prompts.decomposeTaskSystem)
-                    user(Prompts.decomposeTaskUser(args.title, args.description))
-                }
-            val text = extractText(promptExecutor.execute(p, model, emptyList()))
+            val text =
+                completionPort.answer(
+                    systemPrompt = Prompts.decomposeTaskSystem,
+                    userPrompt = Prompts.decomposeTaskUser(args.title, args.description),
+                    models = models,
+                )
             val parsed = parsePlan(text)
             parsed to if (parsed.isEmpty()) "empty" else "llm"
         } catch (e: CancellationException) {

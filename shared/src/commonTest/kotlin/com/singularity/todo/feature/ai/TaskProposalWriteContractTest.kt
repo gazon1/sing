@@ -8,7 +8,8 @@ import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.ai.tools.DecomposeAndCreateInput
 import com.singularity.todo.feature.ai.tools.DecomposeAndCreateOutput
 import com.singularity.todo.feature.ai.tools.DecomposeAndCreateTool
-import com.singularity.todo.feature.ai.tools.FakePlanExecutor
+import com.singularity.todo.feature.ai.tools.FakeCompletionPort
+import com.singularity.todo.feature.ai.tools.FakeModelResolver
 import com.singularity.todo.feature.ai.tools.UpdateTaskInput
 import com.singularity.todo.feature.ai.tools.UpdateTaskOutput
 import com.singularity.todo.feature.ai.tools.UpdateTaskTool
@@ -301,7 +302,7 @@ class TaskProposalWriteContractTest {
         runTest {
             val output =
                 decodeDecompose(
-                    decomposeTool(FakePlanExecutor(PLAN)).execute(DecomposeAndCreateInput(title = "Buy groceries")),
+                    decomposeTool(FakeCompletionPort(PLAN)).execute(DecomposeAndCreateInput(title = "Buy groceries")),
                 )
 
             assertTrue(output.proposalCreated, "the tool reported a proposal: ${output.error}")
@@ -324,7 +325,7 @@ class TaskProposalWriteContractTest {
         runTest {
             val output =
                 decodeDecompose(
-                    decomposeTool(FakePlanExecutor(PLAN)).execute(DecomposeAndCreateInput(title = "Buy groceries")),
+                    decomposeTool(FakeCompletionPort(PLAN)).execute(DecomposeAndCreateInput(title = "Buy groceries")),
                 )
 
             itemIds(output.proposalId).forEach { itemId ->
@@ -349,7 +350,7 @@ class TaskProposalWriteContractTest {
         runTest {
             val output =
                 decodeDecompose(
-                    decomposeTool(FakePlanExecutor(PLAN)).execute(DecomposeAndCreateInput(title = "Buy groceries")),
+                    decomposeTool(FakeCompletionPort(PLAN)).execute(DecomposeAndCreateInput(title = "Buy groceries")),
                 )
 
             val ids = itemIds(output.proposalId)
@@ -368,7 +369,7 @@ class TaskProposalWriteContractTest {
     @Test
     fun `decompose_and_create proposes nothing when the model cannot be reached`() =
         runTest {
-            val broken = FakePlanExecutor(answer = "", failure = IllegalStateException("no api key"))
+            val broken = FakeCompletionPort(answer = "", failure = IllegalStateException("no api key"))
 
             val output =
                 decodeDecompose(
@@ -383,9 +384,9 @@ class TaskProposalWriteContractTest {
 
     // ── Fixtures ────────────────────────────────────────────────────────────────
 
-    /** The tool under test, wired to the executor the test hands it. */
-    private fun decomposeTool(executor: FakePlanExecutor) =
-        DecomposeAndCreateTool(proposals, clock, executor, FakePlanExecutor.TEST_MODEL, currentUser)
+    /** The tool under test, wired to the completion the test hands it. */
+    private fun decomposeTool(completion: FakeCompletionPort) =
+        DecomposeAndCreateTool(proposals, clock, completion, FakeModelResolver(), currentUser)
 
     private fun seedTask(title: String): Task {
         val task =

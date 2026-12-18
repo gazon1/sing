@@ -1,14 +1,9 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.prompt.Prompt
-import ai.koog.prompt.dsl.prompt
-import ai.koog.prompt.executor.model.PromptExecutor
-import ai.koog.prompt.llm.LLModel
-import ai.koog.prompt.message.Message
-import ai.koog.prompt.message.MessagePart
-import ai.koog.serialization.TypeToken
-import ai.koog.utils.time.KoogClock
+import com.singularity.todo.core.ai.JsonTool
+import com.singularity.todo.core.llm.ModelResolver
+import com.singularity.todo.core.llm.answer
+import com.singularity.todo.core.llm.contract.CompletionPort
 import com.singularity.todo.core.platform.TimeZoneProvider
 import com.singularity.todo.core.tasks.TasksSettingsRepository
 import com.singularity.todo.feature.ai.prompts.Prompts
@@ -53,15 +48,15 @@ data class ProjectReviewInput(
  * a review of a name.
  */
 class ProjectReviewTool(
-    private val promptExecutor: PromptExecutor,
-    private val model: LLModel,
+    private val completionPort: CompletionPort,
+    private val models: ModelResolver,
     private val taskRepository: TaskRepository,
     private val projectsRepository: ProjectsRepository,
     private val notesRepository: NotesRepository,
     private val clock: Clock,
     private val timeZoneProvider: TimeZoneProvider,
     private val tasksSettingsRepository: TasksSettingsRepository,
-) : SimpleTool<ProjectReviewInput>(TypeToken.of(ProjectReviewInput::class.java), NAME, DESCRIPTION) {
+) : JsonTool<ProjectReviewInput>(ProjectReviewInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: ProjectReviewInput): String {
         val brief =
             args.projectId?.let { id ->
@@ -94,17 +89,16 @@ class ProjectReviewTool(
                         stalenessDays = tasksSettingsRepository.stalenessThresholdDays.first(),
                     )
                 } ?: args.tasks
-        val p =
-            prompt(Prompt.Empty, KoogClock.System) {
-                system(Prompts.projectReviewSystem)
-                user(
+        val text =
+            completionPort.answer(
+                systemPrompt = Prompts.projectReviewSystem,
+                userPrompt =
                     brief
                         ?.let { Prompts.projectBriefUser(it) }
                         ?: Prompts.projectReviewUser(args.projectName, tasks),
-                )
-            }
-        val response = promptExecutor.execute(p, model, emptyList())
-        return extractText(response)
+                models = models,
+            )
+        return text
     }
 
     companion object {
@@ -114,11 +108,5 @@ class ProjectReviewTool(
                 "the review is grounded in the project's own tasks, their health (fine, overdue, " +
                 "blocked or stagnant) and the notes attached to them; without one it reviews the " +
                 "task titles the caller names."
-
-        private fun extractText(response: Message.Assistant): String =
-            response.parts
-                .filterIsInstance<MessagePart.Text>()
-                .joinToString("") { it.text }
-                .trim()
     }
 }

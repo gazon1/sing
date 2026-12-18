@@ -16,11 +16,11 @@ private const val DEFAULT_SUCCESS =
  * standing in for a configured provider. Tests can override [success],
  * [failureMessage], or pass `trackGenerateCalls` = `true` to capture invocations.
  *
- * ## Why this file and not `feature/ai/KoogAgentService.kt`
+ * ## Why this file and not `feature/ai/AiAgentService.kt`
  *
  * It used to live in the same file as the production implementation, and only tests
  * ever constructed it: `AiToolsModule.android.kt` and `AiToolsModule.jvm.kt` both bind
- * `KoogAgentService`. `find-unwired-surfaces.py` reports exactly that shape — 5 test
+ * `AiAgentService`. `find-unwired-surfaces.py` reports exactly that shape — 5 test
  * references, no production caller — and says a double belongs in `test/fakes/`, where
  * the other 13 live.
  *
