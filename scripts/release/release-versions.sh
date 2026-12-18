@@ -98,7 +98,8 @@ readonly TILDE='~'
 # alphanumerics and hyphens, where a numeric identifier carries no leading
 # zero either.
 is_semver() {
-  local version="$1" core prerelease part
+  local version="$1" core prerelease part identifier
+  local -a identifiers=()
   case "$version" in
     *+*) return 1 ;;
   esac
@@ -119,9 +120,24 @@ is_semver() {
   prerelease="${version#*-}"
   # Every dot-separated identifier must be there and must not be empty.
   [[ "$prerelease" =~ ^[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*$ ]] || return 1
-  # A numeric prerelease identifier carries no leading zero: `rc.01` is not a
-  # version, `rc.1` is.
-  [[ ! "$prerelease" =~ (^|\.)0[0-9] ]] || return 1
+  # A NUMERIC identifier carries no leading zero: `rc.01` is not a version,
+  # `rc.1` is. The rule is about the identifier that is made of digits and
+  # of nothing else — `01a` and `01-alpha` are alphanumeric identifiers, and
+  # SemVer 2.0.0 says nothing about a leading zero in them. The check is
+  # therefore per identifier, not per prerelease: the old one looked at the
+  # whole string and refused `1.2.3-01a`, which is a version.
+  IFS='.' read -r -a identifiers <<< "$prerelease"
+  for identifier in "${identifiers[@]}"; do
+    case "$identifier" in
+      ''|*[!0-9A-Za-z-]*) return 1 ;;
+    esac
+    if [[ "$identifier" =~ ^[0-9]+$ ]]; then
+      case "$identifier" in
+        0) continue ;;
+        0*) return 1 ;;
+      esac
+    fi
+  done
   return 0
 }
 

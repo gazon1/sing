@@ -386,6 +386,38 @@ class StrictSemVerTest(unittest.TestCase):
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertIn("version=", result.stdout)
 
+    def test_a_prerelease_identifier_is_judged_on_its_own(self) -> None:
+        # The rule about leading zeros is about an identifier that is made of
+        # digits and of nothing else. `01a` and `01-alpha` are alphanumeric
+        # identifiers, and SemVer 2.0.0 says nothing about a leading zero in
+        # them: the check that refused them read the whole prerelease as one
+        # string and refused a version that every SemVer tool accepts.
+        for tag in (
+            "v1.2.3-01a",       # alphanumeric, with a leading zero
+            "v1.2.3-01-alpha",   # alphanumeric, with a leading zero
+            "v1.2.3-0",          # the one numeric identifier with no digits before it
+            "v1.2.3-rc.1",       # the version this pipeline publishes
+            "v1.2.3-rc.1.01a",   # an alphanumeric identifier after a numeric one
+        ):
+            with self.subTest(tag=tag):
+                result = run_script(tag, cwd=ROOT)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertIn("version=", result.stdout)
+
+    def test_a_numeric_prerelease_identifier_carries_no_leading_zero(self) -> None:
+        # The rule that was right: an identifier of digits only carries no
+        # leading zero, and `0` itself is the one that may be zero.
+        for tag in (
+            "v1.2.3-rc.01",     # a numeric identifier with a leading zero
+            "v1.2.3-01",        # a numeric identifier with a leading zero
+            "v1.2.3-0.01",      # a numeric identifier with a leading zero
+        ):
+            with self.subTest(tag=tag):
+                result = run_script(tag, cwd=ROOT)
+                self.assertNotEqual(0, result.returncode, f"{tag} was accepted")
+                self.assertNotIn("version=", result.stdout)
+                self.assertIn("::error::", result.stderr)
+
     def test_a_version_that_is_not_strict_semver_is_refused(self) -> None:
         for tag in (
             "v1.2.3-",          # an empty prerelease
