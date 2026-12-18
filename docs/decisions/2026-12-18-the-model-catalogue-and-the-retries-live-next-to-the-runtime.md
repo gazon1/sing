@@ -20,19 +20,19 @@ client to close, a second set of errors to map, and a second dependency in the
 graph. The endpoint was therefore reachable in two ways, one of them older than
 the agent.
 
-**The retries.** ADK's OpenAI-compatible transport retries on its own, and it does
-it silently: the model asked the endpoint, the endpoint was busy, the transport
-waited and asked again - and the reader watched a spinner that said nothing for
-as long as it took. The transport's internals are not public, so the attempt
-cannot be counted from inside it; but ADK's `Model` interface is public, and a
-model of the app's own can wrap another model and count the attempts.
+**The retries.** ADK 2.1.0's OpenAI-compatible transport owns two retries per
+model call. The initial application decorator also retried the model, which
+could multiply HTTP attempts and restart a partially delivered stream. The
+public `HttpOptions` has no retry configuration. The public
+`ChatCompletions.withHeadersProvider` callback runs before each HTTP attempt
+and allows the app to report the actual retry.
 
 ## Idea
 
 1. Leave the catalogue on the old client and the retries inside the transport: two
    transports, one silent retry.
 2. Move the catalogue next to the runtime, over the app's own HTTP client, and
-   count the retries in a model decorator, so that the chat can say what is
+   observe transport attempts in a model decorator, so that the chat can say what is
    happening.
 
 ## Decision
@@ -47,49 +47,46 @@ sits in `core/adk`, next to the runtime, and it answers the same endpoint the
 agent answers - the endpoint of the profile, with the key of the profile. The old
 `OpenAiModelCatalog` and the `openai-client` dependency are gone.
 
-**The retries.** `AdkRetryingModel` is a `Model` that wraps ADK's model. It
-retries what is worth retrying - a busy endpoint (429), a failed endpoint (5xx)
-and a request that did not arrive at all - up to five times, with a growing wait
-between the attempts, and it reports every attempt to the app as an
-`AgentEvent.Retry`. The chat shows one line: `retry 1/5`. A request the endpoint
-refused - a wrong key, a wrong request - is not retried at all.
+**The retries.** `AdkRetryingModel` counts the attempts via the per-attempt
+header callback. ADK alone decides when to retry and owns the backoff. The
+budget is two retries after the initial attempt per model call. Each actual
+retry emits `AgentEvent.Retry` and the chat shows `retry N/2`. An interrupted
+stream fails once it has delivered any SSE data. No outer retry repeats it.
 
-The retry is of the *model call*, never of the turn: a model call has no side
-effects, while a turn may have called tools that changed the user's data.
+ADK retries 429, 5xx, connection failures, 408 and 409. Ordinary 400, 401, 403
+and other permanent status responses fail immediately. Its response header
+`x-should-retry` can override the status policy. The pinned public API exposes
+neither that response header nor a way to disable transport retries. Strict
+application-controlled status rules require a separately agreed ADK change
+([#3791](https://github.com/gazon1/sing/issues/3791)).
+The transport's retry budget applies to the individual model call. Tool
+execution and the agent's five logical model calls retain their own bound.
+
+The catalogue uses `supported_endpoints` when provided by the endpoint:
+models that explicitly advertise routes without `/chat/completions` are
+excluded. Catalogues without that metadata remain supported. CommandCode's
+live catalogue includes models available exclusively through `/messages`.
+The [provider API documentation](https://commandcode.ai/docs/provider#models)
+describes this metadata.
 
 ## Rationale
 
-A provider is reached over one transport. The catalogue was the second door into
-the same endpoint, and a second door is a second place where the key, the timeout
-and the errors are handled - and a second dependency that has to be kept alive.
-Asking the same endpoint over the client the app already has removes the door
-without removing the question.
-
-The retry is worth saying out loud. A retry is not a failure and not a silence:
-the agent is still at work, and a reader who is told nothing is left watching a
-spinner that may never stop. One line - `retry 1/5` - is enough to say that,
-without turning the chat into a log. Counting the attempts in a decorator is the
-only way to count them: the transport's own retry is internal, and the app cannot
-wrap what it cannot see.
-
-Retrying only what is worth retrying matters more than the count. A refused
-request is refused again just the same, and three refusals are three times the
-wait for the same answer.
+The existing ADK transport handles questions and the app's existing HTTP
+client reads the catalogue. A per-attempt callback provides visibility into
+the existing retry mechanism and avoids replaying the model after streaming
+has started. The request configuration and bearer key are captured once
+for the turn, including retries.
 
 ## Consequences
 
-- The `openai-client` dependency and its `OpenAiModelCatalog`, `ModelListClient`
-  and `OpenAiTimeouts` are gone. The app has one HTTP client for its questions to
-  a provider.
-- The catalogue's failures are the app's own `LlmFailure` kinds, mapped from the
-  status the endpoint answered with.
-- A busy or failing endpoint produces `AgentEvent.Retry` events, and the chat shows
-  `retry N/5` while the turn runs. The notice is cleared when the turn ends.
-- ADK's own retry inside the transport is still there for the failures it can
-  retry; the app's decorator counts what it sees. The two do not add up to a
-  single number the user can rely on, and the notice says what the app counted.
-- The retry limit is the app's: five retries, with a wait that grows from half a
-  second to eight seconds.
+- The old `openai-client` dependency remains removed.
+- The retry notice represents a transport attempt after backoff and is cleared
+  when the turn ends.
+- The transport budget is verified by HTTP tests against 429 and 5xx
+  sequences, ordinary permanent errors, and a broken partial SSE response.
+- Cancellation propagates and provider failure prevents `TurnCompleted`.
+- The model picker excludes CommandCode models advertised as incompatible
+  with Chat Completions. Anthropic Messages remains an open question (#3788).
 
 ## Links
 

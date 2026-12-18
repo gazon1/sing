@@ -2,6 +2,7 @@ package com.singularity.todo.core.adk
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -13,7 +14,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * A local Chat Completions endpoint, spoken to by the ADK transport.
@@ -64,7 +67,14 @@ internal class FakeChatEndpoint : AutoCloseable {
     }
 
     /** One scripted answer. */
-    private class Reply(val body: String, val status: Int, val stream: Boolean)
+    private class Reply(
+        val body: String,
+        val status: Int,
+        val stream: Boolean,
+        val disconnectAfter: CountDownLatch? = null,
+        val retryAfter: String? = null,
+        val sent: CompletableDeferred<Unit>? = null,
+    )
 
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val script = ArrayDeque<Reply>()
@@ -95,14 +105,24 @@ internal class FakeChatEndpoint : AutoCloseable {
         body: String,
         status: Int = 200,
         times: Int = 1,
+        retryAfter: String? = null,
+        sent: CompletableDeferred<Unit>? = null,
     ) {
-        repeat(times) { script.addLast(Reply(body, status, stream = false)) }
+        repeat(times) { script.addLast(Reply(body, status, stream = false, retryAfter = retryAfter, sent = sent)) }
     }
 
     /** The chunks of a streamed answer, each one a Chat Completions chunk. */
     fun stream(vararg chunks: String) {
         val body = chunks.joinToString(separator = "") { "data: $it\n\n" } + "data: [DONE]\n\n"
         script.addLast(Reply(body, 200, stream = true))
+    }
+
+    /** Sends a chunk, then closes the connection before the declared body is complete. */
+    fun truncatedStream(
+        chunk: String,
+        disconnectAfter: CountDownLatch,
+    ) {
+        script.addLast(Reply("data: $chunk\n\n", 200, stream = true, disconnectAfter = disconnectAfter))
     }
 
     /** The chunks of a streamed answer that answers with text. */
@@ -137,8 +157,19 @@ internal class FakeChatEndpoint : AutoCloseable {
             "Content-Type",
             if (reply.stream) "text/event-stream" else "application/json",
         )
-        exchange.sendResponseHeaders(reply.status, bytes.size.toLong())
-        exchange.responseBody.use { it.write(bytes) }
+        reply.retryAfter?.let { exchange.responseHeaders.add("Retry-After", it) }
+        val length = bytes.size.toLong() + if (reply.disconnectAfter != null) 100L else 0L
+        exchange.sendResponseHeaders(reply.status, length)
+        try {
+            exchange.responseBody.use {
+                it.write(bytes)
+                it.flush()
+                reply.disconnectAfter?.await(10, TimeUnit.SECONDS)
+            }
+        } finally {
+            exchange.close()
+            reply.sent?.complete(Unit)
+        }
     }
 
     private fun defaultAnswer(): String = DEFAULT_ANSWER

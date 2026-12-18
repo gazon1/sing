@@ -193,7 +193,10 @@ internal class AdkTextGen(
                     LlmAgent(
                         name = AdkNames.AGENT,
                         model =
-                            AdkRetryingModel(provider.model(model, config)) { attempt: Int, total: Int ->
+                            AdkRetryingModel(
+                                name = model.model,
+                                model = { onAttempt -> provider.model(model, config, onAttempt) },
+                            ) { attempt, total ->
                                 retries.trySend(AgentEvent.Retry(attempt, total))
                             },
                         instruction = Instruction(systemPrompt),

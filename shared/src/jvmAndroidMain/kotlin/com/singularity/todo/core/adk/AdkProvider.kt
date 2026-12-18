@@ -42,6 +42,7 @@ internal class AdkProvider(private val secureStorage: SecureStoragePort, private
     fun model(
         model: ModelId,
         config: OpenAiConfig,
+        onAttempt: () -> Unit = {},
     ): ChatCompletions {
         if (config.baseUrl.isBlank()) {
             throw LlmFailure(
@@ -49,13 +50,13 @@ internal class AdkProvider(private val secureStorage: SecureStoragePort, private
                 message = "No model endpoint is configured.",
             )
         }
-        return ChatCompletions(
+        return ChatCompletions.withHeadersProvider(
             name = model.model,
-            // A blank key is no key: the header is left out, and the endpoint decides what to
-            // do with it. ADK's own default (the OPENAI_API_KEY of the environment) is not the
-            // app's default — the app's key is the profile's.
-            apiKey = config.apiKey.value.takeIf { it.isNotBlank() },
             httpOptions = HttpOptions(baseUrl = config.baseUrl),
-        )
+        ) {
+            onAttempt()
+            // The callback runs before every attempt, with the same request's captured key.
+            if (config.apiKey.value.isBlank()) emptyMap() else mapOf("Authorization" to "Bearer ${config.apiKey.value}")
+        }
     }
 }

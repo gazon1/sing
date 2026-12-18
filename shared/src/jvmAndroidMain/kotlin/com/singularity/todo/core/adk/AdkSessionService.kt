@@ -31,16 +31,13 @@ import java.util.concurrent.CopyOnWriteArrayList
  *
  * ## What is stored where
  *
- * The session is the runtime's working memory: it lives while the app lives. The conversation
- * itself — what the reader can read back, what syncs to another device, what survives a
- * restart — is the app's own transcript in Room, and the app's. This store holds neither a
- * second copy of the transcript nor a copy that syncs: it is the runtime's memory, and the
- * transcript is the record.
+ * The session is the runtime's working memory and lives in the process. Room holds the
+ * durable local transcript, independently of the session. Chat history can travel through a
+ * backup, and the Sync Engine does not synchronize it.
  *
- * That is why [seed] exists. When the runtime's memory is empty but the app has a transcript —
- * after a restart, or on another device — the app hands the words of the conversation over, and
- * the session starts from them. The seed is used once per conversation: after that the session
- * remembers the conversation itself.
+ * [seed] restores an absent session from the available text after restart or backup restore.
+ * Live sessions retain ADK tool events; a textual seed cannot reconstruct those events.
+ * The seed is used once per conversation.
  */
 internal class AdkSessionService : SessionService {
     /** The sessions of this app, by the conversation's id. */
@@ -56,6 +53,7 @@ internal class AdkSessionService : SessionService {
      * a correction, and a conversation that has grown since the seed was taken must not be
      * rolled back to it.
      */
+    @Synchronized
     fun seed(
         sessionId: String,
         history: List<ChatMessage>,
@@ -67,19 +65,16 @@ internal class AdkSessionService : SessionService {
     override suspend fun createSession(
         key: SessionKey,
         state: Map<String, Any>?,
-    ): Session {
-        val existing = sessions[key.conversationId()]
-        if (existing != null) return existing
-        val events = CopyOnWriteArrayList(seeds.remove(key.conversationId()).orEmpty())
-        val session =
-            Session(
-                key = key,
-                state = State(initialState = state.orEmpty()),
-                events = events,
-            )
-        sessions[key.conversationId()] = session
-        return session
-    }
+    ): Session =
+        synchronized(this) {
+            sessions.getOrPut(key.conversationId()) {
+                Session(
+                    key = key,
+                    state = State(initialState = state.orEmpty()),
+                    events = CopyOnWriteArrayList(seeds.remove(key.conversationId()).orEmpty()),
+                )
+            }
+        }
 
     override suspend fun getSession(
         key: SessionKey,
@@ -92,8 +87,10 @@ internal class AdkSessionService : SessionService {
     ): ListSessionsResponse = ListSessionsResponse(sessions.values.toList())
 
     override suspend fun deleteSession(key: SessionKey) {
-        sessions.remove(key.conversationId())
-        seeds.remove(key.conversationId())
+        synchronized(this) {
+            sessions.remove(key.conversationId())
+            seeds.remove(key.conversationId())
+        }
     }
 
     override suspend fun listEvents(key: SessionKey): ListEventsResponse =

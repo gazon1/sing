@@ -70,6 +70,15 @@ about them:
   wants to keep calling tools at the bound is answered instead of obeyed.
 - **The vocabulary.** `AdkEventBridge` turns ADK's events into the app's `AgentEvent`s:
   `TextDelta`, `ToolCallUpdated`, `TurnCompleted`.
+- **Retries.** ADK 2.1.0 owns two retries per model call. Use the public
+  `withHeadersProvider` callback via `AdkRetryingModel` to report actual retry
+  attempts as `AgentEvent.Retry`. ADK stops retrying when SSE data arrives.
+  Keep the request key fixed for its entire lifetime.
+- **Memory.** `AdkSessionService` retains live ADK events, including tool calls.
+  Room stores the local text transcript. Seed an absent session from at most
+  12 recent messages (200 characters each), preserving the conversation id.
+  Restoring a backup or restarting can restore text, without replaying tool
+  events. Chat history does not synchronize through the Sync Engine.
 
 ### How a turn ends
 

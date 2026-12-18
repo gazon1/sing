@@ -30,10 +30,10 @@ CommandCode's `/v1/chat/completions` is **not** a route: it answers 404, "not a
 registered API route". Its Chat Completions route lives under `/provider/v1`,
 beside an Anthropic Messages route (`/provider/v1/messages`), an OpenAI Responses
 route (`/provider/v1/responses`), a models route (`GET /provider/v1/models`) and
-a route of its own (`POST /provider/v1/systemone`). The catalogue of 19 models
-that answer on Chat Completions is what the app can reach over one transport;
-the models that speak Anthropic Messages cannot, because no OpenAI-shaped
-transport can carry them.
+a route of its own (`POST /provider/v1/systemone`). The catalogue advertises
+the routes supported by each model in `supported_endpoints`. The app offers
+models compatible with Chat Completions; models available exclusively through
+Anthropic Messages remain unsupported (#3788).
 
 Connecting a provider "through maintained provider integrations" and keeping a
 hand-written runtime are two different asks of the same change: the provider

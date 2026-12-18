@@ -8,7 +8,9 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -20,10 +22,9 @@ import kotlinx.serialization.json.jsonPrimitive
  * ## Why this sits next to the runtime
  *
  * The catalogue is the same conversation with the same endpoint that the agent has: the same
- * base URL, the same bearer key, the same OpenAI-shaped routes. It used to be a second
- * transport with its own client and its own exceptions, and the endpoint was therefore
- * reachable in two ways — one of them older than the agent. Now there is one transport, and
- * the settings screen asks the same endpoint the agent asks.
+ * base URL and bearer key. Listing uses the app's existing HTTP client; generation uses
+ * ADK's OpenAI-compatible transport. The settings screen has no separate provider-client
+ * dependency.
  *
  * The route is the OpenAI-shaped one: `GET {baseUrl}/models`. MiniMax, CommandCode and every
  * other OpenAI-compatible provider answer it.
@@ -63,6 +64,14 @@ internal class AdkModelCatalog(private val http: HttpClient) : ModelCatalogPort 
         val entries = root["data"]?.jsonArray ?: root["models"]?.jsonArray ?: return emptyList()
         return entries.mapNotNull { entry ->
             val element = entry as? JsonObject ?: return@mapNotNull null
+            // CommandCode publishes relative route names in supported_endpoints.
+            // Other OpenAI-compatible catalogues may omit this optional metadata.
+            val endpoints = element["supported_endpoints"] as? JsonArray
+            if (endpoints != null &&
+                endpoints.none { it is JsonPrimitive && it.contentOrNull == "/chat/completions" }
+            ) {
+                return@mapNotNull null
+            }
             element["id"]?.jsonPrimitive?.contentOrNull
                 ?: element["name"]?.jsonPrimitive?.contentOrNull
         }

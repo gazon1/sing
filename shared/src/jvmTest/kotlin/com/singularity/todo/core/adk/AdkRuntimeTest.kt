@@ -15,6 +15,8 @@ import com.singularity.todo.core.llm.contract.ModelId
 import com.singularity.todo.core.llm.contract.ToolDefinition
 import com.singularity.todo.test.fakes.FakeSecureStorage
 import com.singularity.todo.test.fakes.FakeSettingsRepository
+import io.ktor.client.HttpClient
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
@@ -23,16 +25,20 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Tag
+import java.util.concurrent.CountDownLatch
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -445,19 +451,194 @@ class AdkRuntimeTest {
         }
 
     @Test
-    fun `a busy endpoint is retried and the retry is reported`() =
+    fun `each rate limit retry is reported once`() =
         runTest {
             val settings = settings()
-            // The transport retries a rate-limited request on its own; the app's decorator
-            // sees the failure that survived it and asks again.
-            endpoint.answer("""{"error":{"message":"slow down"}}""", status = 429, times = 3)
+            endpoint.answer("""{"error":{"message":"slow down"}}""", status = 429, times = 2)
             endpoint.streamText("Hello.")
 
             val events = overTheWire { textGen(settings = settings).streamChat("Hi").toList() }
 
-            val retries = events.filterIsInstance<AgentEvent.Retry>()
-            assertTrue(retries.isNotEmpty(), "the retry was not reported: $events")
-            assertEquals(1, retries.first().attempt)
+            assertEquals(3, endpoint.received.size)
+            assertEquals(
+                listOf(AgentEvent.Retry(1, 2), AgentEvent.Retry(2, 2)),
+                events.filterIsInstance<AgentEvent.Retry>(),
+            )
+            assertTrue(AgentEvent.TurnCompleted in events)
+        }
+
+    @Test
+    fun `transient failures exhaust one HTTP retry budget`() =
+        runTest {
+            val settings = settings()
+            for (status in listOf(429, 503)) {
+                val before = endpoint.received.size
+                endpoint.answer("""{"error":{"message":"unavailable"}}""", status = status, times = 3)
+                val events = mutableListOf<AgentEvent>()
+
+                assertFailsWith<LlmFailure> {
+                    overTheWire { textGen(settings = settings).streamChat("Hi").collect { events += it } }
+                }
+
+                assertEquals(3, endpoint.received.size - before, "HTTP $status")
+                assertEquals(
+                    listOf(AgentEvent.Retry(1, 2), AgentEvent.Retry(2, 2)),
+                    events.filterIsInstance<AgentEvent.Retry>(),
+                )
+                assertFalse(AgentEvent.TurnCompleted in events)
+            }
+        }
+
+    @Test
+    fun `permanent failures are not retried`() =
+        runTest {
+            val settings = settings()
+            for (status in listOf(400, 401, 403, 404)) {
+                val before = endpoint.received.size
+                endpoint.answer("""{"error":{"message":"refused"}}""", status = status)
+                val events = mutableListOf<AgentEvent>()
+
+                assertFailsWith<LlmFailure> {
+                    overTheWire { textGen(settings = settings).streamChat("Hi").collect { events += it } }
+                }
+
+                assertEquals(1, endpoint.received.size - before, "HTTP $status")
+                assertTrue(events.none { it is AgentEvent.Retry || it is AgentEvent.TurnCompleted })
+            }
+        }
+
+    @Test
+    fun `a broken stream is not restarted after partial output`() =
+        runTest {
+            val settings = settings()
+            val partialReceived = CountDownLatch(1)
+            endpoint.truncatedStream(endpoint.textChunk("Partial"), partialReceived)
+            endpoint.streamText("Partial again.")
+            val events = mutableListOf<AgentEvent>()
+
+            assertFailsWith<LlmFailure> {
+                overTheWire {
+                    textGen(settings = settings).streamChat("Hi").collect {
+                        events += it
+                        if (it is AgentEvent.TextDelta) partialReceived.countDown()
+                    }
+                }
+            }
+
+            assertEquals(1, endpoint.received.size)
+            assertEquals("Partial", events.filterIsInstance<AgentEvent.TextDelta>().joinToString("") { it.text })
+            assertTrue(events.none { it is AgentEvent.Retry || it is AgentEvent.TurnCompleted })
+        }
+
+    @Test
+    fun `retrying the next model call does not execute the previous tool again`() =
+        runTest {
+            val settings = settings()
+            val tool = RecordingTool()
+            endpoint.stream(endpoint.toolChunk(id = "call-1", name = tool.name, arguments = """{"text":"hi"}"""))
+            endpoint.answer("""{"error":{"message":"unavailable"}}""", status = 503)
+            endpoint.streamText("Done.")
+
+            val events = overTheWire { textGen(listOf(tool), settings).streamChat("Echo hi").toList() }
+
+            assertEquals(3, endpoint.received.size)
+            assertEquals(listOf("hi"), tool.calls)
+            assertEquals(endpoint.received[1].messages, endpoint.received[2].messages)
+            assertEquals(listOf(AgentEvent.Retry(1, 2)), events.filterIsInstance<AgentEvent.Retry>())
+            assertTrue(AgentEvent.TurnCompleted in events)
+        }
+
+    @Test
+    fun `cancelling a request waiting to retry prevents another attempt`() =
+        runTest {
+            val settings = settings()
+            val sent = CompletableDeferred<Unit>()
+            endpoint.answer("""{"error":{"message":"slow down"}}""", status = 429, retryAfter = "60", sent = sent)
+            val events = mutableListOf<AgentEvent>()
+            val job =
+                launch {
+                    overTheWire { textGen(settings = settings).streamChat("Hi").collect { events += it } }
+                }
+
+            overTheWire { withTimeout(10_000) { sent.await() } }
+            // The response is already sent, and ADK is waiting for the 60-second Retry-After.
+            // A short real-time join proves that the turn remains suspended before cancellation.
+            assertNull(overTheWire { withTimeoutOrNull(1_000) { job.join() } })
+            job.cancelAndJoin()
+
+            assertTrue(job.isCancelled)
+            assertEquals(1, endpoint.received.size)
+            assertTrue(events.none { it is AgentEvent.Retry || it is AgentEvent.TurnCompleted })
+        }
+
+    @Test
+    fun `live tool history survives stale seed but restart restores text only`() =
+        runTest {
+            val settings = settings()
+            val tool = RecordingTool()
+            val sessions = AdkSessionService()
+            val session = AgentSession(id = "chat-1")
+            endpoint.stream(endpoint.toolChunk(id = "call-1", name = tool.name, arguments = """{"text":"hi"}"""))
+            endpoint.streamText("First answer.")
+            overTheWire {
+                textGen(
+                    listOf(tool),
+                    settings,
+                    sessions,
+                ).streamChat("First question", session = session).toList()
+            }
+
+            val stale = session.copy(history = listOf(ChatMessage.User("Stale text")))
+            endpoint.streamText("Second answer.")
+            overTheWire {
+                textGen(
+                    listOf(tool),
+                    settings,
+                    sessions,
+                ).streamChat("Second question", session = stale).toList()
+            }
+            val live = endpoint.received[2].messages.toString()
+            assertTrue("First question" in live && "First answer." in live && "call-1" in live)
+            assertFalse("Stale text" in live)
+
+            val restored =
+                session.copy(
+                    history = listOf(ChatMessage.User("First question"), ChatMessage.Assistant("First answer.")),
+                )
+            endpoint.streamText("After restart.")
+            val events =
+                overTheWire {
+                    textGen(
+                        listOf(tool),
+                        settings,
+                        AdkSessionService(),
+                    ).streamChat("Third question", session = restored).toList()
+                }
+            val restarted = endpoint.received[3].messages.toString()
+            assertTrue("First question" in restarted && "First answer." in restarted)
+            assertFalse("call-1" in restarted)
+            assertFalse("Second question" in restarted)
+            assertTrue(events.none { it is AgentEvent.ToolCallUpdated })
+            assertEquals(listOf("hi"), tool.calls)
+            assertEquals(4, endpoint.received.size)
+        }
+
+    @Test
+    fun `catalogue only offers models compatible with chat completions when routes are advertised`() =
+        runTest {
+            endpoint.answer(
+                """{"data":[{"id":"messages-only","supported_endpoints":["/messages"]},
+                    {"id":"chat-only","supported_endpoints":["/chat/completions"]},
+                    {"id":"both","supported_endpoints":["/messages","/chat/completions"]},
+                    {"id":"legacy"}]}""",
+            )
+            val models =
+                overTheWire {
+                    HttpClient().use { AdkModelCatalog(it).list(endpoint.baseUrl, "sk-test") }
+                }
+
+            assertEquals(listOf("chat-only", "both", "legacy"), models)
+            assertEquals("/v1/models", endpoint.received.single().path)
         }
 
     @Test

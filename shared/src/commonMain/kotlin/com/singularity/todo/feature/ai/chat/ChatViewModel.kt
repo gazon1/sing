@@ -373,16 +373,16 @@ class ChatViewModel(
      * The name is the conversation's own id, so the runtime remembers the conversation by it
      * and the second turn of a conversation is the second turn of *that* conversation. The words
      * are the app's own transcript: they are what the conversation is restored from when the
-     * runtime's memory is empty — after a restart, or on another device — and never a block of
-     * text pasted in front of the question.
+     * runtime's memory is empty, for example after a restart or a backup restore. The seed
+     * carries bounded text; the live session alone holds prior ADK tool events. Chat history
+     * is local to Room and does not travel through the Sync Engine.
      *
-     * A conversation without a transcript has no name and no memory, and the turn runs without
-     * a session: there is nothing for the runtime to remember it by.
+     * A conversation without a transcript has a stable id for the lifetime of this screen.
      */
     private fun session(): AgentSession? {
         // The name of the conversation the runtime remembers it by. The transcript names it
         // after the app's own conversation, so the same conversation is the same session after a
-        // restart and on another device. A chat that keeps no transcript still gets a name —
+        // restart or backup restore. A chat that keeps no transcript still gets a name —
         // its own — because a conversation the runtime cannot name is a conversation it cannot
         // remember.
         val conversation: String = transcript?.conversation?.value ?: localConversationId

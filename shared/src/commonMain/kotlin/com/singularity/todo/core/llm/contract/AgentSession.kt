@@ -11,7 +11,9 @@ package com.singularity.todo.core.llm.contract
  *   the second turn of a conversation is the same conversation and not a new one.
  * - [history] is what was said in it. It is the app's own transcript, and it is what the
  *   conversation is restored from when the runtime's memory is empty — after the app was
- *   restarted, for instance.
+ *   restarted, for instance. It contains text messages, without the previous ADK tool events.
+ *   Room persists the local transcript and can transfer it through a backup. Ordinary sync
+ *   does not transfer chat history.
  *
  * ## Why the history travels with the session
  *
