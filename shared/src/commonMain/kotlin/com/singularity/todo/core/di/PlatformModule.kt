@@ -10,7 +10,7 @@ import org.koin.core.module.Module
  * - [com.singularity.todo.core.files.FileSystem]
  * - [com.singularity.todo.core.backup.BackupCodec]
  * - [com.singularity.todo.core.observability.CrashReportingPort]
- * - [ai.koog.prompt.executor.model.PromptExecutor]
+ * - [com.singularity.todo.core.llm.contract.CompletionPort]
  * - [androidx.datastore.core.DataStore] — Android: Preferences DataStore; JVM: FileDataStore
  */
 expect fun platformModule(): Module

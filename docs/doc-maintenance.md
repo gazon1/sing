@@ -236,6 +236,7 @@ reading that ADR first.
 | `sync`, `notifications`, `mcp-server`, `kmp-platform-specific` | described code state, not a procedure — now documents | `2026-10-15-reference-skills-become-documents` |
 | `singularity-todo-tech-debt-refactor` | the epic it planned is finished — a plan that has been executed is a record, not a procedure | `2026-11-06-the-tech-debt-skill-is-retired` |
 | `singularity-todo-icon-registry` | the Material-icon registry it taught is deleted; project icons are emoji-only | `2026-11-14-project-icons-are-emoji-or-nothing` |
+| `singularity-todo-koog-agent` | the agent framework it taught is gone; replaced by `singularity-todo-ai-agent` | `2026-12-16-koog-removal-migration` |
 
 ---
 

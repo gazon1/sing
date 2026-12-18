@@ -347,7 +347,7 @@ and the compose stability configuration never listed it.
   in `commonTest`; never in production `commonMain`.
 - Nothing app-specific in core: no Compose, Koin, Room, Navigation, domain, or app-specific error
   types (`AppError`, `Either`, `toMessage`, `CrashReportingPort`, `reportingScope`), no
-  `com.singularity.todo.feature.*`, no Kermit/Koog/serialization/collections-immutable. `:adr-core`
+  `com.singularity.todo.feature.*`, no Kermit/agent-framework/serialization/collections-immutable. `:adr-core`
   and `:core-base` are also not dependencies — the module needs no clock, no platform facts, no ADR
   storage.
 

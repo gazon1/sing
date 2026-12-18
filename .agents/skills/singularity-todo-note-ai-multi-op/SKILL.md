@@ -1,6 +1,6 @@
 ---
 name: singularity-todo-note-ai-multi-op
-description: Note AI multi-operation implementation guide for Singularity Todo. Documents the 4 new AI operations (Summarize, ExtractActions, Rewrite, SuggestTags), their Koog tools, prompts, result types, and the complete wiring from NoteAiActionSheet to NoteEditor.runAiAction. Use when adding a new note AI action or debugging the existing implementation.
+description: Note AI multi-operation implementation guide for Singularity Todo. Documents the 4 new AI operations (Summarize, ExtractActions, Rewrite, SuggestTags), their app-owned AI tools, prompts, result types, and the complete wiring from NoteAiActionSheet to NoteEditor.runAiAction. Use when adding a new note AI action or debugging the existing implementation.
 ---
 
 # Note AI Multi-Op Implementation
@@ -24,7 +24,7 @@ RewriteNoteUseCase(tone) / SuggestTagsUseCase
            │
            ▼
 SummarizeNoteTool / ExtractActionsTool /
-RewriteNoteTool / SuggestTagsTool  [Koog SimpleTool]
+RewriteNoteTool / SuggestTagsTool  [AppTool / JsonTool<I>]
     └─ Prompts.kt  [system + user templates]
            │
            ▼
@@ -297,7 +297,7 @@ The following are **intentionally not implemented** in Phase F:
 |---|---|---|
 | `ExtractActions` → pre-fill `TaskCreateSheet` | Requires `CreateTaskFromDraftUseCase` integration | Phase F follow-up |
 | Template picker toolbar action in `NoteEditorScreen` | Toolbar space constrained; deferred to AI actions sheet expansion | Phase F follow-up |
-| `Tldr` / `Structured` tone as separate Koog tools | Single `RewriteNoteTool` with tone param is sufficient; separate tools add no value | When tone-specific prompts need divergent system instructions |
+| `Tldr` / `Structured` tone as separate tools | Single `RewriteNoteTool` with tone param is sufficient; separate tools add no value | When tone-specific prompts need divergent system instructions |
 
 ## Key Files
 
@@ -308,10 +308,10 @@ The following are **intentionally not implemented** in Phase F:
 | `feature/notes/presentation/viewmodel/NoteEditor.kt` | `runAiAction()` method, `improveNote()` legacy |
 | `feature/notes/presentation/components/NoteAiActionSheet.kt` | Bottom sheet with all 7 actions |
 | `feature/notes/presentation/screen/NoteEditorScreen.kt` | `showAiSheet` state, toolbar wiring, sheet rendering |
-| `feature/ai/tools/SummarizeNoteTool.kt` | Koog `SimpleTool` |
-| `feature/ai/tools/ExtractActionsTool.kt` | Koog `SimpleTool` |
-| `feature/ai/tools/RewriteNoteTool.kt` | Koog `SimpleTool` with tone |
-| `feature/ai/tools/SuggestTagsTool.kt` | Koog `SimpleTool` |
+| `feature/ai/tools/SummarizeNoteTool.kt` | `JsonTool<I>` |
+| `feature/ai/tools/ExtractActionsTool.kt` | `JsonTool<I>` |
+| `feature/ai/tools/RewriteNoteTool.kt` | `JsonTool<I>` with tone |
+| `feature/ai/tools/SuggestTagsTool.kt` | `JsonTool<I>` |
 | `feature/ai/use_cases/LlmUseCase.kt` | 4 use case subclasses |
 | `feature/ai/prompts/Prompts.kt` | System prompts + user templates |
 | `core/di/AiToolsModule.android.kt` / `.jvm.kt` | Tool + use case registration |

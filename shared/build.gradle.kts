@@ -972,7 +972,7 @@ kotlin {
             api(project(":mvi"))
 
             // ADR rules live in `:adr-core` so that `:adr-cli` can use them without
-            // depending on this module. `api` because the Koog adapters in
+            // depending on this module. `api` because the ADR tools in
             // `feature/ai/tools/AdrTools.kt` hand `AdrStorage.AdrFile` back to callers.
             api(project(":adr-core"))
 
@@ -1058,10 +1058,6 @@ kotlin {
             implementation(libs.rich.editor.compose)
 
             implementation(libs.openai.client)
-            implementation(libs.koog.agents)
-            implementation(libs.koog.prompt.executor.openai.client)
-            implementation(libs.koog.prompt.llm)
-            implementation(libs.koog.prompt.executor.model)
 
             // Vanniktech Emoji — the catalog, search and text analysis the project
             // icon picker reads (#2919).
@@ -1155,9 +1151,6 @@ kotlin {
             // WorkManager — background job scheduling for SyncEngine
             implementation(libs.androidx.work.runtime)
 
-            // Koog OkHttp HTTP backend — needed by Android actual of createKoogPromptExecutor
-            implementation(libs.koog.http.client.okhttp)
-
             // NO AppTracer here. The SDK is proprietary (© VK, "Tracer's License
             // Agreement", not OSI-approved) and this module is about to be published
             // under Apache-2.0. It lives in the source-available `pro` catalogue
@@ -1213,9 +1206,6 @@ kotlin {
 
             // Coil Ktor network
             implementation(libs.coil.network.ktor3)
-
-            // Koog OkHttp HTTP backend — JVM-only
-            implementation(libs.koog.http.client.okhttp)
 
             // Clikt — JVM CLI parsing (tool server / screen inspector / agent mode)
             implementation(libs.clikt)
@@ -1413,6 +1403,32 @@ val archTest =
         inputs
             .dir(layout.projectDirectory.dir("src/jvmTest/fixtures"))
             .withPropertyName("archFixtureRoot")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+        // The Koog-removal gate (#3569) reads the whole repository: every Kotlin
+        // source — production *and* tests — and every Gradle file that could name
+        // the dependency. Koog can come back in two ways, and a gate that watched
+        // only one of them would watch the easier one.
+        //
+        // Declared as a file collection rather than a directory: the build
+        // directories are excluded, so the task stays UP-TO-DATE when only build
+        // output changed, and a new module is picked up without a list to keep in
+        // sync. A root that is scanned but not an *input* leaves the task
+        // UP-TO-DATE and the gate reports the answer it gave yesterday — the stale
+        // green, which is the failure mode that costs the most to notice.
+        inputs
+            .files(
+                rootProject.fileTree(rootProject.projectDir) {
+                    exclude(
+                        "**/build/**",
+                        "**/.git/**",
+                        "**/.gradle/**",
+                        "**/node_modules/**",
+                        "**/out/**",
+                        "**/.idea/**",
+                    )
+                    include("**/*.kt", "**/*.gradle.kts", "**/*.gradle", "**/libs.versions.toml")
+                },
+            ).withPropertyName("koogScanFiles")
             .withPathSensitivity(PathSensitivity.RELATIVE)
         // The fork count is set in the `jvmTest`/`archTest` block below, where both
         // tasks are configured together: one fork for this one, four for the rest.
@@ -1746,6 +1762,15 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
         layout.projectDirectory
             .dir("src/commonMain/kotlin")
             .asFile.absolutePath,
+    )
+    // The repository root, for the gates that read the whole tree rather than one
+    // module — the Koog-removal gate (#3569) walks every Kotlin source and every
+    // Gradle file from here. A path rather than an assumption about where the JVM
+    // was started: the test task's working directory is the Allure output folder,
+    // so a relative path would resolve against the wrong place.
+    systemProperty(
+        "repo.root",
+        rootProject.layout.projectDirectory.asFile.absolutePath,
     )
     // The search grammar's rule and citations moved to :core-domain with core/search.
     systemProperty(
