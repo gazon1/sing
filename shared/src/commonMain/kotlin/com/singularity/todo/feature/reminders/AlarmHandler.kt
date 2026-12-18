@@ -43,6 +43,15 @@ class AlarmHandler(
     private val delivery: ReminderDelivery,
     private val notifier: Notifier,
     private val clock: Clock,
+    /**
+     * The one owner of every change to a reminder.
+     *
+     * The catch-up arms alarms, and an arm is a change to a reminder - the same kind of
+     * change the task detail screen makes when the user re-times a reminder. Both have to
+     * be serialized by the same owner, or the catch-up can arm a moment the row no longer
+     * names and the reminder is never delivered.
+     */
+    private val reminderMutationCoordinator: ReminderMutationCoordinator,
 ) {
     /**
      * A scheduled reminder reached its fire time.
@@ -124,59 +133,94 @@ class AlarmHandler(
         // future is left to its own arm path. Any other arm failure still propagates to the
         // receiver's CoroutineExceptionHandler or the catch-up worker, which respectively report
         // and retry; this catch does not swallow manager/IO failures or CancellationException.
+        //
+        // The arm is a change to a reminder, so it belongs to the one owner of changes — the
+        // coordinator — and it arms the row's CURRENT state, not the snapshot this loop
+        // enumerated. Two things follow from that, and both are defects when they are missing:
+        //
+        // - The snapshot is what the enumeration said. The user can re-time the reminder
+        //   between the enumeration and the arm, and that re-time is a change to the same
+        //   reminder. Arming the snapshot's moment then overwrites the alarm the re-time
+        //   armed, and the row names a moment no alarm names any more: the stale alarm is
+        //   refused by the delivery (it names a moment the row does not) and the new moment
+        //   never fires. The reminder is silently never delivered.
+        // - The re-read and the arm have to be in ONE critical section. A re-read outside the
+        //   lock would close the window only by luck: the re-time could land between the
+        //   re-read and the arm. Inside the coordinator, the re-time and the arm are two
+        //   changes to the same reminder and therefore serialized: one of them happens
+        //   entirely first, and the second one sees the first one's result.
         reminderRepo
             .observeAllProfiles()
             .first()
             .filter { it.fireAt > now }
             .forEach { reminder ->
-                try {
-                    reminderScheduler.schedule(reminder)
-                } catch (ce: CancellationException) {
-                    // Genuine coroutine cancellation must propagate before the narrow past-due
-                    // refusal catch below; the custom NoSwallowedCancellation rule requires the
-                    // explicit rethrow even though ReminderNotArmedException is not a CE subtype.
-                    throw ce
-                } catch (e: ReminderNotArmedException) {
-                    // The held `reminder` is the stale snapshot from the observeAllProfiles read
-                    // above; never deliver or re-arm from it. Re-read the row's current state via
-                    // the same cross-profile seam. observeAllProfiles is the one sanctioned
-                    // all-profiles read: get(id)/observe(id) are active-profile scoped and would
-                    // return null for another profile's row, and fire(id, userId) reads through
-                    // that same scoped get. The fresh row's own id/userId drive the decision and
-                    // the delivery, preserving profile isolation.
-                    val fresh =
-                        reminderRepo
-                            .observeAllProfiles()
-                            .first()
-                            .firstOrNull { it.id == reminder.id }
-                    val freshNow = clock.now().toEpochMilliseconds()
-                    if (fresh == null) {
-                        // Deleted between the snapshot and the arm. Do not deliver the ghost.
-                        alarmHandlerLog.w(e) {
-                            "Reminder ${reminder.id.value} was refused as past-due during catch-up " +
-                                "but no longer exists; skipping delivery."
+                // The delivery of a raced row happens OUTSIDE the critical section below:
+                // the delivery takes the same coordinator, and a coordinator is not
+                // reentrant.
+                var dueNow: Reminder? = null
+                reminderMutationCoordinator.mutate {
+                    // The row's current state, read under the same lock that arms it. The
+                    // read is owner-scoped, so it works for a profile that is not the active
+                    // one — arming at boot is a device-wide operation.
+                    val current = reminderRepo.get(reminder.id, reminder.userId)
+                    if (current == null) {
+                        // Deleted between the enumeration and the arm. There is nothing to
+                        // arm, and nothing to deliver: the row is the only record that the
+                        // reminder is still owed.
+                        alarmHandlerLog.w {
+                            "Reminder ${reminder.id.value} was deleted during the catch-up; " +
+                                "nothing was armed for it."
                         }
-                    } else if (fresh.fireAt > freshNow) {
-                        // Rescheduled to a time still ahead. Do not deliver the stale snapshot and
-                        // do not arm a stale timer; the new future time is owned by the reschedule
-                        // path or a later catch-up.
-                        alarmHandlerLog.w(e) {
-                            "Reminder ${reminder.id.value} was refused as past-due during catch-up " +
-                                "but its fresh row is still future (fireAt=${fresh.fireAt}, " +
-                                "now=$freshNow); skipping delivery."
-                        }
+                    } else if (current.fireAt <= now) {
+                        // Already past due by the time the arm would happen: this is a
+                        // delivery, not an arm.
+                        dueNow = current
                     } else {
-                        // Still present and now genuinely due. Deliver through the same path the
-                        // past-due queue uses: the post carries the profile-scoped tag, so a
-                        // re-post replaces rather than stacks, and a one-shot is retired only after
-                        // the post succeeds. fireKnown charges the fresh row's own owner.
-                        alarmHandlerLog.w(e) {
-                            "Reminder ${reminder.id.value} raced future→past during catch-up; " +
-                                "delivering its fresh row now."
+                        try {
+                            reminderScheduler.schedule(current)
+                        } catch (ce: CancellationException) {
+                            // Genuine coroutine cancellation must propagate before the narrow past-due
+                            // refusal catch below; the custom NoSwallowedCancellation rule requires the
+                            // explicit rethrow even though ReminderNotArmedException is not a CE subtype.
+                            throw ce
+                        } catch (e: ReminderNotArmedException) {
+                            // The row raced past its moment while the arm was in flight.
+                            // Re-read it — still under the lock — and decide from the fresh
+                            // state: a deleted row is skipped, a row rescheduled to the
+                            // future is left to its own arm path, and a row that is still
+                            // genuinely due is delivered from its fresh state.
+                            val fresh = reminderRepo.get(current.id, current.userId)
+                            val freshNow = clock.now().toEpochMilliseconds()
+                            if (fresh == null) {
+                                // Deleted between the snapshot and the arm. Do not deliver the ghost.
+                                alarmHandlerLog.w(e) {
+                                    "Reminder ${current.id.value} was refused as past-due during catch-up " +
+                                        "but no longer exists; skipping delivery."
+                                }
+                            } else if (fresh.fireAt > freshNow) {
+                                // Rescheduled to a time still ahead. Do not deliver the stale snapshot and
+                                // do not arm a stale timer; the new future time is owned by the reschedule
+                                // path or a later catch-up.
+                                alarmHandlerLog.w(e) {
+                                    "Reminder ${current.id.value} was refused as past-due during catch-up " +
+                                        "but its fresh row is still future (fireAt=${fresh.fireAt}, " +
+                                        "now=$freshNow); skipping delivery."
+                                }
+                            } else {
+                                // Still present and now genuinely due. Deliver through the same path the
+                                // past-due queue uses: the post carries the profile-scoped tag, so a
+                                // re-post replaces rather than stacks, and a one-shot is retired only after
+                                // the post succeeds. fireKnown charges the fresh row's own owner.
+                                alarmHandlerLog.w(e) {
+                                    "Reminder ${current.id.value} raced future→past during catch-up; " +
+                                        "delivering its fresh row now."
+                                }
+                                dueNow = fresh
+                            }
                         }
-                        delivery.fireKnown(fresh)
                     }
                 }
+                dueNow?.let { delivery.fireKnown(it) }
             }
     }
 

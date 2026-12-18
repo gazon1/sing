@@ -214,14 +214,25 @@ class AlarmExpectedFireAtContractTest {
         val lock = FinishedLock()
         val clock = FakeClock(Instant.fromEpochMilliseconds(now))
         val scheduler = AlarmManagerReminderScheduler(context, clock, reminderRepo)
+        // One coordinator for the whole graph, exactly as production has it: the handler's
+        // catch-up and the delivery take the same lock.
+        val coordinator = ReminderMutationCoordinator(crossProcessLock = lock)
         val delivery =
             ReminderDelivery(
                 reminderRepo = reminderRepo,
                 taskRepo = taskRepo,
                 notifier = notifier,
-                reminderMutationCoordinator = ReminderMutationCoordinator(crossProcessLock = lock),
+                reminderMutationCoordinator = coordinator,
             )
-        val handler = AlarmHandler(reminderRepo, scheduler, delivery, notifier, clock)
+        val handler =
+            AlarmHandler(
+                reminderRepo = reminderRepo,
+                reminderScheduler = scheduler,
+                delivery = delivery,
+                notifier = notifier,
+                clock = clock,
+                reminderMutationCoordinator = coordinator,
+            )
         startKoin {
             modules(
                 module {

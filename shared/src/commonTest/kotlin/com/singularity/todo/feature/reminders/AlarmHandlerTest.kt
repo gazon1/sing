@@ -93,6 +93,7 @@ class AlarmHandlerTest {
             delivery = ReminderDelivery(reminderRepo, FakeTaskRepository(), notifier, coordinator),
             notifier = notifier,
             clock = clock,
+            reminderMutationCoordinator = coordinator,
         )
 
     private fun reminder(
@@ -286,6 +287,7 @@ class AlarmHandlerTest {
                 delivery = ReminderDelivery(reminderRepo, FakeTaskRepository(), notifierPort, coordinator),
                 notifier = notifierPort,
                 clock = clock,
+                reminderMutationCoordinator = coordinator,
             ).reminderFired(r.id, r.userId)
 
             assertEquals(1, notifierPort.posts.size)
@@ -337,6 +339,7 @@ class AlarmHandlerTest {
                 delivery = ReminderDelivery(repo, FakeTaskRepository(), notifier, coordinator),
                 notifier = notifier,
                 clock = clock,
+                reminderMutationCoordinator = coordinator,
             ).catchUp()
 
             assertEquals(

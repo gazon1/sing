@@ -359,7 +359,18 @@ fun coreModule(): org.koin.core.module.Module =
         // Common code even though only Android raises alarms: the decisions live here so they
         // can be tested without a `BroadcastReceiver`, and the receiver is left with the
         // `Intent` parsing and `goAsync()` that are genuinely Android's.
-        single { AlarmHandler(get(), get(), get(), get(), get()) }
+        // The coordinator is the same instance every other reminder owner takes, so the
+        // catch-up's arm is serialized with the user's own re-time of a reminder.
+        single {
+            AlarmHandler(
+                reminderRepo = get(),
+                reminderScheduler = get(),
+                delivery = get(),
+                notifier = get(),
+                clock = get(),
+                reminderMutationCoordinator = get(),
+            )
+        }
         single<ProjectRemindersRepository> { ProjectRemindersRepositoryImpl(get(), get(), get(), get()) }
 
         // ─── Ports ───────────────────────────────────────────────────────────
