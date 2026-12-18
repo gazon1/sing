@@ -99,6 +99,47 @@ class SyncContractIsTheSourceOfTruthTest {
     // ── 3. The field lists are derived from the models ────────────────────────
 
     @Test
+    fun `every syncable document type has a catch-up strategy`() {
+        // The server filters the feed by capability, so a client that did not know a
+        // type never received that type's events and its cursor moved past them. The
+        // strategy for catching up is therefore part of the contract — and a type
+        // added without one is a type whose events no client can ever recover.
+        val missing = SyncContract.SYNCABLE_DOC_TYPES - SyncContract.CATCH_UP.keys
+        assertTrue(
+            missing.isEmpty(),
+            "Document types with no catch-up strategy: $missing — a type added without " +
+                "one is a type whose events a client that gained it late cannot recover.",
+        )
+        val extra = SyncContract.CATCH_UP.keys - SyncContract.SYNCABLE_DOC_TYPES
+        assertTrue(
+            extra.isEmpty(),
+            "The catch-up table names document types this client cannot sync: $extra",
+        )
+    }
+
+    @Test
+    fun `a type that existed before capabilities is always received, and the profile is a snapshot`() {
+        // The six types that existed before capabilities were introduced have been
+        // received by every build that understands them, from the beginning — a
+        // client cannot have a cursor past events of a type it has always had. The
+        // profile document joined the protocol later, and its catch-up is a snapshot
+        // of the account's profile documents.
+        for (docType in SyncContract.LEGACY_CAPABILITIES) {
+            assertEquals(
+                SyncContract.CatchUp.AlwaysReceived,
+                SyncContract.catchUp(docType),
+                "DocType.$docType existed before capabilities, so it is always received",
+            )
+        }
+        assertEquals(
+            SyncContract.CatchUp.ServerSnapshot,
+            SyncContract.catchUp(DocType.Profile),
+            "The profile document joined the protocol after capabilities, so its " +
+                "catch-up is a server snapshot",
+        )
+    }
+
+    @Test
     fun `the wire carries exactly the fields the contract derives`() {
         assertWireConformance(minimalTask().toJson(), DocType.Task)
     }

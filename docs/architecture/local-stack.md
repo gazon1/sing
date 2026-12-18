@@ -90,6 +90,8 @@ done
 | `2026-12-16-sync_profile_documents.sql` | профиль как документ; перенос старых колонок в `doc` |
 | `2026-12-17-sync-capabilities-devices.sql` | capabilities-фильтр pull, реестр устройств и legacy-наблюдение |
 | `2026-12-18-sync-profile-snapshot.sql` | server snapshot профильных документов (включая tombstones) для восстановления после обновления legacy-клиента |
+| `2026-12-18-sync-profile-snapshot2-boundary.sql` | тот же snapshot, но с `boundaryLsn` — границей, до которой snapshot перекрывает feed (имя `snapshot2` — чтобы файл применялся после `sync-profile-snapshot.sql`) |
+| `2026-12-18-sync-profile-snapshot3-owner-lock.sql` | advisory-lock по владельцу: `sync_batch_apply()` и `sync_profile_snapshot()` сериализуются, поэтому `boundaryLsn` — это commit watermark, а не `max(nextval)` (имя `snapshot3` — чтобы файл применялся после `sync-profile-snapshot2-boundary.sql`) |
 
 `infra/supabase/sync_field_allowlist_seed.sql` — описание, а не миграция: он
 перечисляет имена полей, которые сервер принимает в патче, и лежит вне
@@ -201,13 +203,34 @@ docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
   -f docs/sync-server-integration-test.sql
 docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
   -f infra/supabase/tests/2026-12-16-profile-migration-regression.sql
+docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  -f infra/supabase/tests/2026-12-18-sync-profile-snapshot-boundary-regression.sql
+docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  -f infra/supabase/tests/2026-12-18-sync-cursor-hold-replay-regression.sql
 ```
 
 Первый файл проверяет RPC синхронизации (включая capabilities и реестр устройств) на
 подготовленных пользователях из своего заголовка; второй создаёт legacy-строку
 `sync_profiles`, применяет миграцию документов и проверяет перенос данных, после чего
-откатывает транзакцию. Запускать их следует на базе без пользовательских данных или
-в обёртке `begin; … rollback;`.
+откатывает транзакцию; третий проверяет, что snapshot профилей называет границу
+(`boundaryLsn`) и что фильтр capabilities ничего не удаляет с сервера; четвёртый
+проверяет, что сервер отдаёт событие, которое клиент не может прочитать, и что отказ
+клиента его не расходует: следующий pull с той же позиции отдаёт его снова. Запускать
+их следует на базе без пользовательских данных или в обёртке `begin; … rollback;`.
+
+Третий файл (граница snapshot) — исключение из правила выше: он применяет миграции
+**закоммиченными** (другие соединения должны видеть схему) и проверяет гонку
+конкурентно — через `dblink`, независимыми соединениями и транзакциями. Соединение
+передаётся параметром `dblink_connstr`:
+
+```bash
+docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1   -v dblink_connstr='host=/var/run/postgresql dbname=postgres user=postgres password=postgres'   -f infra/supabase/tests/2026-12-18-sync-profile-snapshot-boundary-regression.sql
+```
+
+Проверяет он ровно то, что ломалось: snapshot ждёт начатую ранее запись, запись ждёт
+snapshot, разные владельцы не блокируют друг друга, граница покрывает только то, что
+snapshot действительно несёт, tombstone в snapshot есть, а фильтр capabilities ничего
+не теряет.
 
 ## Приложение — на этот стек
 
