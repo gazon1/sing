@@ -66,6 +66,16 @@ generated:
     adk-retrying-model: c7fb31f80d9938551164f0176eb5ce1044d649f6
     adk-model-catalog: 48d5fd3920c1f9bb103cd0452eda915a8f78d89d
   body_state: 36f75cf1c9266d11769911a3232ed7b19715c0c9df66c403a24b2c872b2bfb0c
+- by: agent
+  source_state:
+    adk-text-gen: d0f9ee6d4378757948e1306e2a866964faeb2e8d
+    adk-tool-bridge: 68c3d8d1ab8a3d19d95ad936cc31ea9547d4cdc6
+    adk-tool-error-handler: 1abc130923c91f8775a9079df944ac16c0386915
+    adk-tool-set: bd8a89807803ac3117d7273c1e466be7cc25128d
+    adk-session-service: da0b6afbdd1be6c8477007d20eff46e1712b9d2e
+    adk-retrying-model: c7fb31f80d9938551164f0176eb5ce1044d649f6
+    adk-model-catalog: 4b9d3145fbf66b94b1c236b86e033e18ed50b057
+  body_state: 14cba2963c919301414e097d0a203521b83078bd24f82616892013ac435bc7a1
 verified:
 - by: human:maintainer
   source_state:
@@ -90,12 +100,19 @@ whole is in specs/017-ai-agent-architecture/spec.md.
 
 ADK sessions retain live tool events in process memory. Room stores the local
 transcript, and a bounded text seed restores missing sessions after restart or
-backup restore. The Sync Engine does not synchronize chat history.
+backup restore. The session key includes the scoped conversation owner and
+stable conversation id; creation installs the initial seed atomically. Room
+identity changes release deleted or reassigned sessions. One-shot turns own
+their temporary stores. The Sync Engine does not synchronize chat history.
 
 ADK 2.1.0 owns the two retries per model call; AdkRetryingModel reports each
-actual retry through the public headers callback. AdkModelCatalog filters
-advertised routes to those compatible with Chat Completions.
+actual retry through the public headers callback. A turn uses one captured
+configuration, including the selected catalogue model identifier.
+AdkModelCatalog filters advertised routes to those compatible with Chat Completions.
 
 ADK asks AdkToolErrorHandler to describe ordinary tool failures to the model.
 Cancellation, including cancellation wrapped in a tool error, propagates through
 the runner and AdkTextGen to the caller without a diagnostic or TurnCompleted.
+
+The fifth model request offers no tools. If its response nevertheless asks for
+one, an ADK after-model callback rejects it before execution.
