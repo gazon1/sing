@@ -49,10 +49,7 @@ import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
  */
 internal object ReminderCoordinatorScan {
     /** One source the scan reads: the name it reports against, and its text. */
-    data class Source(
-        val file: String,
-        val text: String,
-    )
+    data class Source(val file: String, val text: String)
 
     /** The type the coordinator is known by. */
     const val COORDINATOR_TYPE = "ReminderMutationCoordinator"
@@ -100,7 +97,7 @@ internal object ReminderCoordinatorScan {
                 val outer = enclosingCoordinatorMutate(call, names) ?: return@forEach
                 findings +=
                     "${source.file}: '${call.text.abbreviate()}' is nested inside " +
-                        "'${outer.text.abbreviate()}'"
+                    "'${outer.text.abbreviate()}'"
             }
         }
         return findings
@@ -172,7 +169,10 @@ internal object ReminderCoordinatorScan {
                 else -> null
             } ?: return null
         if (qualified.selectorExpression != call) return null
-        return qualified.receiverExpression.text.trim().substringAfterLast('.').trim()
+        return qualified.receiverExpression.text
+            .trim()
+            .substringAfterLast('.')
+            .trim()
     }
 
     /**

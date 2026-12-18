@@ -245,8 +245,7 @@ class ReminderCoordinatorReentrancyTest {
             .filter { file ->
                 val path = file.path.replace('\\', '/')
                 scannedPackages.any { packageName -> path.contains("/$packageName/") }
-            }
-            .map { ReminderCoordinatorScan.Source(it.name, it.readText()) }
+            }.map { ReminderCoordinatorScan.Source(it.name, it.readText()) }
 
     private fun filesUnder(root: File): List<File> =
         if (!root.isDirectory) {
@@ -257,7 +256,8 @@ class ReminderCoordinatorReentrancyTest {
 
     /** The JVM half of the shared module; its path is declared by the build, not derived. */
     private fun jvmMainRoot(): File =
-        System.getProperty("jvmMain.root")
+        System
+            .getProperty("jvmMain.root")
             ?.let { File(it, "com/singularity/todo") }
             ?: error("jvmMain.root system property is not set - see the jvmTest task config")
 }
