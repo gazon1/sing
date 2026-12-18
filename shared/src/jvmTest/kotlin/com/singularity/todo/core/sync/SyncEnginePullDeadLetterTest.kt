@@ -840,6 +840,82 @@ class SyncEnginePullDeadLetterTest {
     private fun signedIn() = pullTestSession()
 }
 
+/** The pull's cursor and shelf are persisted by the actual Room statements. */
+@Tag("slow")
+@Tag("slow:data")
+class SyncEnginePullDeadLetterRoomTest {
+    private val clock = MutableClock()
+
+    @Test
+    fun `a failed shelf write leaves the cursor and a later delivery is counted under its owner`() =
+        runTest {
+            SyncReliabilityFixture().use { fixture ->
+                fixture.seed()
+                val first = SyncReliabilitySeed.defaultScope
+                val second = SyncReliabilitySeed.otherScope
+                val event =
+                    syncEvent {
+                        serverLsn = 10
+                        entityType = DocType.Task
+                        entityId = "e-10"
+                        data = JsonPrimitive("unreadable")
+                    }
+                val realShelf = fixture.db.syncDeadLetterDao()
+                val shelf = RecoverableShelf(realShelf)
+                val firstApi = FakeSyncApiClient(pullEvents = listOf(event), authenticatedAs = first.ownerId)
+                fixture.engine(this, firstApi, clock, first, shelf).use { engine ->
+                    engine.registerApplyingHandler(
+                        DocType.Task,
+                        PullEventHandler(writer = fakeSyncDocumentWriter()),
+                    ) { }
+                    assertTrue((engine.syncOnce() as SyncOutcome.Completed).pull.isFailure)
+                    assertEquals(
+                        0L,
+                        fixture.db
+                            .syncStateDao()
+                            .get(first.ownerId, first.profileId)
+                            ?.lastLsn,
+                    )
+                    assertTrue(realShelf.getAll().isEmpty())
+                    shelf.recover()
+                    assertEquals(1, (engine.syncOnce() as SyncOutcome.Completed).pull.getOrThrow().dropped)
+                    assertEquals(
+                        10L,
+                        fixture.db
+                            .syncStateDao()
+                            .get(first.ownerId, first.profileId)
+                            ?.lastLsn,
+                    )
+                }
+                val original = realShelf.getAll().single()
+                val secondApi =
+                    FakeSyncApiClient(pullEvents = listOf(event), authenticatedAs = second.ownerId).apply {
+                        ignoreSinceLsn = true
+                    }
+                fixture.engine(this, secondApi, clock, second).use { engine ->
+                    engine.registerApplyingHandler(
+                        DocType.Task,
+                        PullEventHandler(writer = fakeSyncDocumentWriter()),
+                    ) { }
+                    engine.syncOnce()
+                    clock.advanceBy(60_000L)
+                    engine.syncOnce()
+                }
+                val rows = realShelf.getAll()
+                assertEquals(2, rows.size)
+                assertEquals(original, rows.single { it.ownerId == first.ownerId })
+                assertEquals(2, rows.single { it.ownerId == second.ownerId }.attempts)
+                assertEquals(
+                    10L,
+                    fixture.db
+                        .syncStateDao()
+                        .get(second.ownerId, second.profileId)
+                        ?.lastLsn,
+                )
+            }
+        }
+}
+
 /**
  * A shelf whose write of an inbound row fails.
  *

@@ -590,17 +590,6 @@ class SyncEnginePullTest {
     // ones the outer boundary was written to let through.
 
     /**
-     * A fatal runtime failure standing in for `OutOfMemoryError` and friends.
-     *
-     * A real `OutOfMemoryError` is never thrown on purpose: the JVM may be in no
-     * state to build the assertion's own failure message, and the test would report
-     * a `StackOverflowError` as the cause of the failure instead of the thing under
-     * test. A named `Error` subclass carries the same contract — it is an `Error`,
-     * not an `Exception`, so the boundary under test treats it the same way.
-     */
-    private class FatalTestError(message: String) : Error(message)
-
-    /**
      * A transport whose account-scoped profile snapshot is scripted.
      *
      * The shared fake answers the snapshot with an empty list, so a test about the
@@ -624,11 +613,11 @@ class SyncEnginePullTest {
     @Test
     fun `a fatal error while fetching the profile snapshot escapes the pull`() =
         runTest {
-            val fatal = FatalTestError("the runtime ran out of memory")
+            val fatal = OutOfMemoryError("simulated heap exhaustion")
             val api = SnapshotApi(failure = fatal)
             val engine = engine(api, this)
 
-            val thrown = assertFailsWith<FatalTestError> { engine.syncOnce() }
+            val thrown = assertFailsWith<OutOfMemoryError> { engine.syncOnce() }
 
             assertSame(fatal, thrown, "a fatal error must reach the caller unchanged")
         }
@@ -636,12 +625,12 @@ class SyncEnginePullTest {
     @Test
     fun `a fatal error while applying the profile snapshot escapes the pull`() =
         runTest {
-            val fatal = FatalTestError("the runtime ran out of memory")
+            val fatal = OutOfMemoryError("simulated heap exhaustion")
             val api = SnapshotApi(snapshot = listOf(jsonObject("id" to "profile-1")))
             val engine = engine(api, this)
             engine.registerHandler(DocType.Profile) { throw fatal }
 
-            val thrown = assertFailsWith<FatalTestError> { engine.syncOnce() }
+            val thrown = assertFailsWith<OutOfMemoryError> { engine.syncOnce() }
 
             assertSame(fatal, thrown, "a fatal error must reach the caller unchanged")
         }

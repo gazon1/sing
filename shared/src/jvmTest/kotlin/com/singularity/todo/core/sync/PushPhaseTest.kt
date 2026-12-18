@@ -10,6 +10,10 @@ import com.singularity.todo.core.observability.NoOpCrashReportingPort
 import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.test.helpers.MutableClock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
@@ -785,6 +789,34 @@ class PushPhaseTest {
                 outbox.getPending(Long.MAX_VALUE, "owner-push", "profile-1").map { it.patchId },
                 "the claimed row goes back on the queue",
             )
+        }
+
+    @Test
+    fun `cancelling the running push releases its claim`() =
+        runTest {
+            val entered = CompletableDeferred<Unit>()
+            val api =
+                FakeSyncApiClient().apply {
+                    onPushInFlight = {
+                        entered.complete(Unit)
+                        awaitCancellation()
+                    }
+                }
+            val outbox = FakeSyncOutboxDao()
+            val dead = FakeSyncDeadLetterDao()
+            val (p, phaseScope) = phase(api = api, outbox = outbox, deadLetter = dead)
+            outbox.insert(outboxRow("p1"))
+
+            val pushing = async { p.push() }
+            entered.await()
+            assertTrue(outbox.getPending(Long.MAX_VALUE, "owner-push", "profile-1").isEmpty())
+            pushing.cancelAndJoin()
+
+            assertFailsWith<CancellationException> { pushing.await() }
+            assertNull(outbox.rows.single().claimToken)
+            assertEquals(0, outbox.rows.single().attempts)
+            assertTrue(dead.rows.isEmpty())
+            phaseScope.close()
         }
 
     /**
