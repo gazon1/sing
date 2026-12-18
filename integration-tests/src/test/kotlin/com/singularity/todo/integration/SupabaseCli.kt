@@ -126,14 +126,15 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
 
     private fun execute(arguments: List<String>): CliResult {
         val command = listOf(binary.toString()) + arguments
-        val process =
-            ProcessBuilder(command)
-                // One stream, one order: the CLI's progress and its error
-                // messages arrive in the order they were written, and a
-                // diagnosis that interleaves them wrongly is a diagnosis
-                // nobody can read.
-                .redirectErrorStream(true)
-                .start()
+        // The CLI is started as the leader of a session of its own, when the
+        // platform can do that. A session is what makes the ownership of the
+        // processes the CLI starts POSSIBLE: every process it starts carries
+        // that session, so the kill of the session reaches the children that
+        // were never seen — the child that started and whose parent was reaped
+        // between two questions is still a member of the session.
+        val cli = ProcessGroups.start(command)
+        val process = cli.process
+        val group = cli.group
 
         // The output is read on its OWN thread, and the wait for the process
         // does not depend on it.
@@ -148,16 +149,12 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
         // then can the timeout kill what it is there to kill.
         val collected = BoundedOutput()
         val pump = outputPump(process, collected)
-        // The children the CLI starts, remembered while the CLI is alive.
-        //
-        // A child that outlives its parent is a child the JVM has lost track
-        // of: the parent is reaped, the child is re-parented, and the
-        // descendants of a dead process are an empty list. So the only moment
-        // at which the JVM can learn about such a child is while its parent
-        // is still alive — and a child that outlives the CLI holds the CLI's
-        // output open, which is exactly the case the reader cannot survive.
+        // The children the CLI starts that the kill of the session cannot
+        // reach — the ones that detached themselves into a session of their
+        // own. They are remembered while the CLI is alive, because a reaped
+        // process has no children left to ask about.
         val descendants = Collections.synchronizedSet(mutableSetOf<ProcessHandle>())
-        val watcher = descendantWatcher(process, descendants)
+        val watcher = descendantWatcher(process, descendants, group)
         pump.start()
         watcher.start()
 
@@ -173,7 +170,7 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
         try {
             val finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)
             if (!finished) {
-                val cleanupFailure = terminate(process, descendants)
+                val cleanupFailure = terminate(process, descendants, group)
                 treeGone = true
                 val note = finishReading(pump)
                 val failure =
@@ -188,7 +185,7 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
             // The CLI is gone. Whatever it started and left behind is an
             // orphan, and an orphan that holds the output pipe keeps the
             // reader waiting for an EOF that is never going to come.
-            terminate(process, descendants)
+            terminate(process, descendants, group)
             treeGone = true
             val note = finishReading(pump)
             val exitCode = process.exitValue()
@@ -206,7 +203,7 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
             // not swallowed, and the interrupt status of the thread is left
             // as the platform left it — cleared, because the exception says
             // what happened.
-            terminate(process, descendants)?.let { failure ->
+            terminate(process, descendants, group)?.let { failure ->
                 interrupted.addSuppressed(failure)
             }
             treeGone = true
@@ -217,7 +214,7 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
                 // A failure that is not an interruption — a failure to read
                 // the output, a failure of the JVM itself — still leaves the
                 // CLI running unless it is killed here.
-                terminate(process, descendants)
+                terminate(process, descendants, group)
             }
         }
     }
@@ -266,20 +263,27 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
     /**
      * Watches what the CLI starts, while the CLI is alive.
      *
-     * The JVM can enumerate the descendants of a process only while that
-     * process is alive; once it is reaped, the list is empty and the children
-     * it left are orphans the JVM cannot name. So the list is taken while the
-     * CLI runs, and the handles are kept — a handle knows whether the process
-     * it names is still alive, and a handle that names a process that has
-     * died never names the process that took its number.
+     * With a session of its own, the kill of the session reaches everything
+     * inside it, and the only children that have to be remembered are the ones
+     * that LEFT it: a helper that detached itself into a session of its own is
+     * not a member of the CLI's session and the kill cannot reach it.
+     *
+     * Without a session — a platform that cannot give one — the JVM can be
+     * asked about the descendants of a process only while that process is
+     * alive; once it is reaped, the list is empty and the children it left are
+     * orphans the JVM cannot name. The list is taken while the CLI runs, and
+     * the handles are kept — a handle knows whether the process it names is
+     * still alive, and a handle that names a process that has died never
+     * names the process that took its number.
      */
     private fun descendantWatcher(
         process: Process,
         descendants: MutableSet<ProcessHandle>,
+        group: ProcessGroup?,
     ): Thread =
         Thread {
             while (!Thread.currentThread().isInterrupted) {
-                runCatching { process.descendants().forEach { descendants.add(it) } }
+                collectDescendants(process, descendants, group)
                 try {
                     Thread.sleep(WATCH_INTERVAL_MILLIS)
                 } catch (stopped: InterruptedException) {
@@ -292,6 +296,37 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
         }
 
     /**
+     * The children that have to be killed by name.
+     *
+     * With a session of its own, the CLI's children are in that session and
+     * the kill of the session reaches them. What the kill cannot reach is a
+     * child that carries a session of its own — a helper that detached
+     * itself — and those are the ones collected here: a direct child of the
+     * CLI whose session is not the CLI's session.
+     *
+     * Without a session, the question is the only way to the children, and
+     * the answer is the descendants the JVM can be asked about.
+     */
+    private fun collectDescendants(
+        process: Process,
+        descendants: MutableSet<ProcessHandle>,
+        group: ProcessGroup?,
+    ) {
+        runCatching {
+            if (group == null) {
+                process.descendants().forEach { descendant -> descendants.add(descendant) }
+                return@runCatching
+            }
+            process.children().forEach { child ->
+                val session = ProcessGroups.sessionOf(child.pid())
+                if (session != null && session != group.session) {
+                    descendants.add(child)
+                }
+            }
+        }
+    }
+
+    /**
      * Ends the reading, in a bounded time.
      *
      * The process is gone, but the reader can still be waiting: a child the
@@ -301,6 +336,7 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
      * blocked read is holding, which waits for the lock that read holds. The
      * reader is a daemon thread: it cannot keep the test JVM alive, and the
      * caller is told that the output was cut short.
+     *
      */
     private fun finishReading(pump: Thread): String {
         // The wait is bounded and it survives an interruption: the thread
@@ -318,20 +354,31 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
      *
      * The kill is a request, and the process may take a moment to honour it,
      * so the wait for the death is bounded as well: a process that refuses
-     * to die cannot hold the test either. The children are killed too — a
-     * child that outlives the process that spawned it is a process the test
-     * cannot account for.
+     * to die cannot hold the test either. The session the CLI owns is killed
+     * first — everything it started is in it, including the children that
+     * were never seen. The children that LEFT the session are killed too, by
+     * name: a child that detached itself is a process the test cannot account
+     * for.
      */
     private fun kill(
         process: Process,
         descendants: MutableSet<ProcessHandle>,
+        group: ProcessGroup?,
     ) {
         var interrupted = false
-        runCatching { process.descendants().forEach { descendants.add(it) } }
+        // The children that have to be killed by name are collected BEFORE
+        // the kill: after the kill the CLI is gone, and a gone process has no
+        // children left to ask about.
+        collectDescendants(process, descendants, group)
         // A snapshot: the watcher is still adding to the set, and iterating a
         // set that is being written to is a ConcurrentModificationException
         // waiting for the wrong moment.
         val known = synchronized(descendants) { descendants.toList() }
+        // The session of the CLI: every process the CLI started is in it, so
+        // one kill reaches the children that were never seen — the child that
+        // was born between two questions, and the child whose parent was
+        // reaped before the next one.
+        group?.let { owned -> ProcessGroups.killSession(owned.session, KILL_GRACE_SECONDS * 1000L) }
         known.filter { it.isAlive }.forEach { runCatching { it.destroyForcibly() } }
         runCatching { process.destroyForcibly() }
         try {
@@ -373,10 +420,11 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
     private fun terminate(
         process: Process,
         descendants: MutableSet<ProcessHandle>,
+        group: ProcessGroup?,
     ): Throwable? {
         val interrupted = Thread.interrupted()
         try {
-            return runCatching { kill(process, descendants) }.exceptionOrNull()
+            return runCatching { kill(process, descendants, group) }.exceptionOrNull()
         } finally {
             if (interrupted) {
                 Thread.currentThread().interrupt()

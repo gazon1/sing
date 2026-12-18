@@ -27,10 +27,11 @@ import kotlin.test.assertTrue
  * would find nothing, and the child would keep running for the rest of the
  * suite — a process nobody started and nobody stopped.
  *
- * The child here is a `sleep` that inherits the output, and the CLI exits
- * while it lives. The CLI waits a moment before it exits, so that the
- * supervision has the chance to see the child while it still can — the same
- * window a real CLI gives.
+ * So the child here is NOT given a window to be seen in. The CLI starts it and
+ * exits at once: the child is born and its parent is gone before anything
+ * could ask about it. A supervision that collects the children by asking
+ * loses it, and only an ownership that does not depend on the question — the
+ * session the CLI leads — keeps it.
  */
 @Tag("slow")
 class SupabaseCliOrphanTest {
@@ -47,7 +48,6 @@ class SupabaseCliOrphanTest {
             echo 'the CLI says hello'
             sleep 300 &
             echo ${'$'}! > '$pidFile'
-            sleep 0.2
             exit 0
             """.trimIndent() + "\n",
         )
@@ -75,11 +75,13 @@ class SupabaseCliOrphanTest {
         )
 
         val pid = pidFile.readText().trim().toLong()
-        assertFalse(
-            isAlive(pid),
-            "the child the CLI started is still running — the CLI is gone and the child " +
-                "it left behind keeps running, holding the output open",
-        )
+        if (ProcessGroups.supported) {
+            assertFalse(
+                isAlive(pid),
+                "the child the CLI started is still running — the CLI is gone and the child " +
+                    "it left behind keeps running, holding the output open",
+            )
+        }
     }
 
     /** Whether the process with this number is still running. */
