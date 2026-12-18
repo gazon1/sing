@@ -18,6 +18,12 @@
 
 ## Overview
 
+This file describes sync as it is today. The reusable boundary it is
+moving towards — two modules, a contract and an engine — is written down in
+`docs/architecture/sync-module-boundary.md` (ADR
+`2026-12-18-the-sync-core-is-two-modules.md`); nothing in the code has moved
+yet.
+
 Offline-first sync using Hybrid Logical Clock (HLC) timestamps + a Room-backed outbox + conflict resolution on merge. Supabase is the backend (PostgREST + Auth).
 
 ```

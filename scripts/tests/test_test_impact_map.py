@@ -429,6 +429,20 @@ class CommandTest(unittest.TestCase):
         self.assertNotEqual(0, code)
         self.assertIn('does not resolve', stderr.getvalue())
 
+    def test_the_zero_revision_falls_back_to_the_default_base_and_says_so(self):
+        """The first push of a branch has no previous revision.
+
+        The zero SHA names no commit: it is the absence of a baseline, not a
+        comparison that found nothing. The map says so and falls back to the
+        default base branch instead of reporting the zero SHA as a base it
+        could not resolve.
+        """
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            impact.main(['--command', '--base', '0' * 40])
+        self.assertIn('zero revision', stderr.getvalue())
+        self.assertNotIn('0' * 40, stderr.getvalue())
+
     def test_a_broken_populations_file_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

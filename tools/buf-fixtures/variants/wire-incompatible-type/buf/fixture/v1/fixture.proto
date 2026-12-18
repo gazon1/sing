@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package buf.fixture.v1;
+
+// Field 2 with another type and the same name: the change a reader cannot
+// survive, because the bytes on the wire now mean something else.
+message Fixture {
+  int64 lsn = 1;
+  int64 document_id = 2;
+  optional string summary = 3;
+  Kind kind = 4;
+}
+
+enum Kind {
+  KIND_UNSPECIFIED = 0;
+  KIND_TEXT = 1;
+  KIND_BLOB = 2;
+}
