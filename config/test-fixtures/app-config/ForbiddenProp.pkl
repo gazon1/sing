@@ -1,0 +1,6 @@
+// A system property is not an input of the configuration. `prop:` is refused
+// — with the single exception of the property Pkl's own renderer reads, which
+// the `AllowedProp` fixture covers.
+module ForbiddenProp
+
+name: String = read("prop:user.name")
