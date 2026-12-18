@@ -179,7 +179,7 @@ The output is kept up to a ceiling, and the fact that it was cut is part of the
 report — a silent truncation reads as a CLI that printed less than it did.
 
 The deadline is a kill, not a change of mind. When it passes, the CLI is destroyed
-forcibly together with the descendants the supervision knows about, the wait for
+forcibly together with everything the session it owns contains, the wait for
 their death is bounded, and the failure names the deadline that actually fired and
 prints what the CLI had printed until then. A timeout that only stopped the waiting
 would leave the CLI running on the machine for the rest of the run — and the test
@@ -197,22 +197,58 @@ pipe waits on that lock — and the wait is not bounded by anything. The reader 
 closed by the thread that reads it, the wait for that thread is bounded, and what
 it had collected is kept for the report.
 
-The children are watched. A child of the CLI that inherits its stdout keeps the
-pipe open after the CLI itself is gone, so the read does not end and the deadline
-alone would not end the wait for the reader. The descendants of the process are
-sampled while it runs — a reaped process has no descendants left to ask — and a
-child that is still alive is killed together with the process. The regression test
-runs a fake CLI that leaves a child behind and asserts that the call ends and that
-the child is gone.
+That bounded wait does not swallow an interruption. The wait for the reader is
+the last thing the call does, and a cancellation that arrives there is a
+cancellation of the whole call: the interruption travels on as it was received,
+the processes the call owns are cleaned up on the way out, and the caller learns
+that it was interrupted. A wait that swallowed the interruption would come back as
+a SUCCESSFUL call — a cancelled operation that reports that the CLI finished.
 
-The cleanup reaches the descendants it knows and it does so in bounded time —
+**The CLI owns a session, and the session owns the children.** A child of the CLI
+that inherits its stdout keeps the pipe open after the CLI itself is gone, so the
+read does not end and the deadline alone would not end the wait for the reader.
+Those children have to be found — and FINDING them by asking is not enough. The
+JVM can enumerate the descendants of a process only while that process is alive,
+only by asking, and a child that is born between two questions is a child nobody
+asked about. Once its parent is reaped the list of the descendants is empty, and
+the child is an orphan the JVM cannot name.
+
+So the CLI is started as the leader of a session of its own (Linux: `setsid`), and
+every process it starts carries that session. A session is not a list that has to
+be collected — it is a property every process carries — so the kill of the session
+reaches the children that were never seen: the kill enumerates the processes that
+carry the session and ends them, and a child that was born between two questions
+is one of them. The children that LEFT the session — a helper that detached itself
+into a session of its own — cannot be reached that way, and they are named while
+the CLI is alive, because a process that is gone has no children left to ask
+about.
+
+The number of the session is learned from the CLI itself: the launcher writes the
+number of the session leader and then BECOMES the CLI, so the number is known even
+when the CLI exits at once. It cannot be read from the outside — at the moment the
+JVM can look at the process of the CLI, the child has not called `setsid` yet, and
+the answer would be the session of the test JVM rather than a session of its own.
+The launcher is also checked once, by watching it EXECUTE what it is given: a
+`setsid` that forks would leave the JVM holding the handle of a program that is
+already gone while the CLI runs on as somebody else's child.
+
+The regression test runs a fake CLI that leaves a child behind and asserts that
+the call ends and that the child is gone — and it leaves the CLI NO window in
+which the child could be seen: the helper is born and the CLI is gone before
+anything could ask about it. A supervision that collects the children by asking
+loses that child; only the ownership of a session keeps it.
+
+**The limits of the contract are stated.** The kill of the session reaches
+everything the CLI started inside that session, and it does so in bounded time —
 thirty seconds for the death of what it killed. It does not reach everything: a
-process that left the tracked tree before the cleanup began — a helper that was
-re-parented to init, a process that detached itself — is no longer a descendant of
-the CLI, and the JVM cannot name it. Such a process is NOT guaranteed to be
-killed. The supervision knows a child only while the child is still a descendant of
-the process it watches, and the test that leaves a child behind keeps the CLI alive
-long enough for that window to exist — the same window a real CLI gives.
+process that left the session AND the tree of the CLI — a helper that detached
+itself twice over — is not a member of the session and is not a descendant of the
+CLI, and the JVM cannot name it. Such a process is NOT guaranteed to be killed.
+And where the platform cannot give the CLI a session of its own — no `setsid`, no
+`/proc` — the supervision is the older one: the descendants the JVM can be asked
+about, while the CLI is alive, with the race that the asking carries. The
+contract is the weaker one there, and it says so rather than pretending
+otherwise.
 
 **The call owns the processes it starts, on every way out.** The deadline is
 one way out of the call; an interruption is another — the Gradle worker is
@@ -233,7 +269,11 @@ because the exception says what happened.
 
 The regression test runs a fake CLI that starts a child of its own, interrupts
 the thread that called it, and asserts that the call returns, that the CLI is
-gone, that the child is gone, and that the interruption was not lost.
+gone, that the child is gone, and that the interruption was not lost. A second
+regression test interrupts the caller in the LAST moment — while the reader is
+still waiting for a pipe that a helper of the CLI holds open — and asserts that
+the call ends in the interruption and not in a result: a call that swallowed the
+cancellation would report that the CLI finished.
 
 **The temporary directories belong to the environment.** The work directory of a
 run is made by the environment, held by it, and removed by it when the work is
@@ -342,6 +382,8 @@ tool happy, and a symlink in a temporary work directory costs nothing.
 - `integration-tests/`
 - `integration-tests/src/test/kotlin/com/singularity/todo/integration/SupabaseExtension.kt`
 - `integration-tests/src/test/kotlin/com/singularity/todo/integration/SupabaseEnvironment.kt`
+- `integration-tests/src/test/kotlin/com/singularity/todo/integration/SupabaseCli.kt`
+- `integration-tests/src/test/kotlin/com/singularity/todo/integration/ProcessGroups.kt`
 - `infra/supabase/migrations/2026-10-07-sync_schema.sql`
 - `infra/supabase/migrations/2026-10-24-backup_storage_bucket.sql`
 - `docs/decisions/2026-12-16-a-migration-file-is-repaired-where-it-lies.md`
