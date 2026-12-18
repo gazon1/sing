@@ -1,0 +1,117 @@
+# offline-sync — the user sees what is stuck
+
+**capability:** `offline-sync` | **status:** proposed
+
+> **Three requirements are added.** The existing `offline-sync` requirements
+> describe the machinery: the queue, the retry budget, the cursor, the merge.
+> They describe what happens to a change, and they are silent about what the
+> user is told. The requirements added here close that silence: a document that
+> is not on the server says so where the work is, the two failures that look
+> alike are told apart, and a change that was set aside comes back on its own.
+
+**ADRs:** `2026-12-18-the-user-sees-what-is-stuck-and-it-returns-itself`
+
+---
+
+## ADDED Requirements
+
+### Requirement: REQ-OS-032 A document that is not on the server yet says so, where the work is
+
+A synchronised document whose latest change has not been accepted by the server
+SHALL be marked as waiting to be sent in the list the document is shown in.
+
+The marker SHALL be read from the change that is actually waiting, not from a
+remembered flag: a change that is queued and a change that was set aside after
+its retry budget ran out SHALL both be marked, and a change that the server has
+accepted SHALL NOT be marked.
+
+The marker SHALL disappear when the server accepts the change, and it SHALL
+survive a restart of the application.
+
+#### Scenario: A task edited without a connection
+
+- **Given** the device has no connection
+- **When** the user renames a task
+- **Then** the task is marked as waiting to be sent in the task list
+- **And** the change is still the user's, on the device
+
+#### Scenario: The change reaches the server
+
+- **Given** a task is marked as waiting to be sent
+- **When** the server accepts the change
+- **Then** the task is no longer marked
+
+#### Scenario: A change whose retry budget ran out
+
+- **Given** a change was not accepted after its whole retry budget
+- **When** the user opens the list the document is shown in
+- **Then** the document is marked as waiting to be sent
+- **And** the marker says the same thing as for a change that is still queued
+
+---
+
+### Requirement: REQ-OS-033 "No connection" and "the server did not accept my change" are different states
+
+The sync status SHALL distinguish a device that cannot reach the server from a
+server that did not accept a change, and SHALL report either of them as such
+rather than as a successful sync.
+
+The status SHALL NOT report a successful sync while a change of the user is
+waiting to be sent.
+
+#### Scenario: The device is offline
+
+- **Given** the device has no connection
+- **When** a sync cycle runs
+- **Then** the status reports that there is no connection
+- **And** the status does not report the sync as successful
+
+#### Scenario: The server did not accept a change
+
+- **Given** the device can reach the server and the server does not accept a
+  change
+- **When** the change is not accepted within the retry budget
+- **Then** the status reports that a change was not accepted
+- **And** the status does not report that there is no connection
+
+#### Scenario: Everything was accepted
+
+- **Given** every change of the user has been accepted by the server
+- **When** a sync cycle finishes
+- **Then** the status reports a successful sync
+
+---
+
+### Requirement: REQ-OS-034 A change that was set aside returns to the send queue by itself
+
+A change that was set aside after its retry budget ran out SHALL return to the
+send queue without any action by the user, when a sync cycle runs and the server
+can be reached.
+
+The return SHALL NOT duplicate a change that is already queued, and the returned
+change SHALL keep its owner and its profile.
+
+An incoming event that the device could not read SHALL NOT return to the send
+queue: the server sends the same bytes on every delivery, and the event is the
+server's change, not the device's work.
+
+#### Scenario: A set-aside change comes back
+
+- **Given** a change was set aside after its retry budget ran out
+- **When** a sync cycle runs and the server can be reached
+- **Then** the change is sent again without any action by the user
+- **And** it is sent once, not once per cycle
+
+#### Scenario: The device is still offline
+
+- **Given** a change was set aside after its retry budget ran out
+- **When** a sync cycle runs and the device cannot reach the server
+- **Then** the change stays set aside
+- **And** the change is not lost
+
+#### Scenario: An unreadable incoming event
+
+- **Given** an incoming event could not be read by this device
+- **When** a sync cycle runs
+- **Then** the event is not turned into the device's own outgoing work
+- **And** it stays where unreadable events are kept
