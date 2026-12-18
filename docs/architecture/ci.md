@@ -86,17 +86,23 @@ PR `dev -> main` уже прогнал полный набор на своём s
 path-фильтром: селектор затронутых тестов не находит для записи каталога
 тест-класс (ответ — пустая выборка), а Android-джоб не выбран. То есть bump
 версии — единственное изменение, которое доезжало до `dev` вообще без
-компиляции, а auto-merge (`dependabot-auto-merge.yml`) сливает dependabot PR
-по зелёному `CI gate`. Джоб `toolchain` закрывает эту дыру: он компилирует
+компиляции. Джоб `toolchain` закрывает эту дыру: он компилирует
 все модули (список задач читается из графа модулей сборки,
 `scripts/changed-modules.py --compile-tasks`), гоняет detekt (анализатор сам
 собран под конкретную версию Kotlin и отказывается работать против другой —
-это и есть проверка совместимости) и спрашивает гейт каталога, живут ли
-версии в одном месте. Джоб read-only: `detekt`-джоб правит код и пушит ветку,
-а dependabot PR выполняется с read-only токеном — пуш упал бы и унёс с собой
+это и есть проверка совместимости). Джоб read-only: `detekt`-джоб правит код и пушит ветку,
+а dependency-bump PR может выполняться с read-only токеном — пуш упал бы и унёс с собой
 вердикт. `ci-gate` требует успеха `toolchain` там, где сборка менялась, и
 разрешает skip там, где не менялась (ADR
 `docs/decisions/2026-12-17-a-version-bump-is-compiled-before-it-merges.md`).
+
+**Renovate — источник dependency PR.** `.github/renovate.json` обновляет
+Gradle catalog/wrapper, GitHub Actions и четыре plugin-version свойства в
+`gradle.properties` (AGP, KSP, Koin compiler plugin, Kover aggregation)
+через узкие `custom.regex` managers с явными Maven координатами. Это нужно
+потому, что встроенный Gradle manager Renovate не извлекает эти свойства из
+`settings.gradle.kts` `pluginManagement` defaults. Dependabot удалён, чтобы
+не создавать конкурирующие PR.
 
 **Релизная бухгалтерия — не инвариант приложения.** `scripts/check-release-tags.py`
 проверяет не исходники, а запись о релизах: снимок
