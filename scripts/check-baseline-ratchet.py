@@ -293,6 +293,11 @@ _BASE_CANDIDATES = (
     "refs/heads/main",
 )
 
+#: The revision a push event carries when the branch did not exist before the
+#: push: the all-zero SHA. It names no commit, so it is the absence of a
+#: baseline and not a comparison that found nothing wrong.
+_ZERO_REVISION = "0" * 40
+
 
 def _git(*args: str) -> subprocess.CompletedProcess[str]:
     try:
@@ -368,6 +373,18 @@ def resolve_comparison_ref(explicit: str | None) -> tuple[str, str]:
         return found, f"merge-base({explicit}, HEAD) = {found[:12]}"
 
     from_env = os.environ.get("SGATE_BASE_REF", "").strip()
+    if from_env and _is_zero_revision(from_env):
+        # The first push of a branch has no previous revision: the event
+        # carries the zero SHA. The ratchet falls back to the base branches
+        # below and says so out loud - the absence of a baseline is not a
+        # measurement.
+        print(
+            "SGATE_BASE_REF is the zero revision — this push has no previous "
+            "revision, so the baseline is compared against the default base "
+            "branch instead",
+            file=sys.stderr,
+        )
+        from_env = ""
     if from_env:
         if not ref_exists(from_env):
             raise UnmeasurableComparison(
@@ -389,6 +406,11 @@ def resolve_comparison_ref(explicit: str | None) -> tuple[str, str]:
         return found, f"merge-base({candidate}, HEAD) = {found[:12]}"
 
     return "HEAD", "HEAD (no base branch found — the branch's own growth is invisible)"
+
+
+def _is_zero_revision(ref: str) -> bool:
+    """Whether the ref is the all-zero revision — the absence of a commit."""
+    return ref == _ZERO_REVISION
 
 
 def rule_of_entry(entry: str) -> str:

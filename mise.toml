@@ -23,6 +23,12 @@ node = "26.15.0"
 betterleaks = "1.9.0"
 osv-scanner = "2.0.0"
 hk = "1.23.0"
+# Buf — the Protobuf contract's toolchain (#3753) and its structural gate
+# (#3754). The version is a pin, not a preference: the local run and the CI
+# run of the same command must compare the same schemas with the same rules,
+# and a Buf that changes its rules between the two would make the CI verdict a
+# verdict about a tool nobody ran locally.
+buf = "1.76.0"
 # The pin is a constraint, not a preference: at this version `hk install`
 # cannot install hooks into a linked worktree (there `.git` is a file, not a
 # directory), and Git 2.56 does not run config-based `hook.<name>.command`

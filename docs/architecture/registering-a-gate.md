@@ -112,6 +112,7 @@ gh api repos/gazon1/sing/branches/main/protection \
 | UI wait budgets | the instrumented and Maestro budgets disagree | CI → `Static gates` → "ui wait budgets are consistent" | `CI gate` |
 | maestro flow catalogue | the catalogue does not match the flows | CI → `Static gates` → "maestro flow catalogue is current" | `CI gate` |
 | DI fixture sync | a Koin definition and the fixture table disagree | CI → `Static gates` → "DI fixture matches the definitions" | `CI gate` |
+| the Protobuf schema | the contract breaks the base branch's contract | CI → `Static gates` → `the Protobuf contract breaks no schema` | `CI gate` |
 | ktlint | the formatting of the Kotlin sources | CI → `detekt` → "ktlint (formatting)" | `CI gate` |
 | detekt | the semantics of the modules the change reaches | CI → `detekt` → "Gradle (detekt)" | `CI gate` |
 | the toolchain itself | the project compiles, and the analyser runs, with the pinned versions | CI → `Toolchain build` → "Compile every module" / "detekt" | `CI gate` — required when the pull request changes the build, skipped otherwise |
