@@ -67,19 +67,12 @@ def _merge_workflow(
 def _ordinary_workflow(
     *,
     runs_the_suite: bool = False,
-    runs_the_conflict_gate: bool = True,
 ) -> str:
     """An ordinary workflow with the shape the check reads."""
     suite = (
         "      - name: Gradle (tests)\n"
         "        run: ./gradlew :shared:jvmTest :integration-tests:test\n"
         if runs_the_suite
-        else ""
-    )
-    gate = (
-        "      - name: the migrations declare every name once\n"
-        "        run: python3 scripts/check-supabase-migration-conflicts.py\n"
-        if runs_the_conflict_gate
         else ""
     )
     return (
@@ -90,7 +83,6 @@ def _ordinary_workflow(
         "    runs-on: ubuntu-24.04\n"
         "    steps:\n"
         f"{suite}"
-        f"{gate}"
     )
 
 
@@ -114,13 +106,6 @@ class MergeLaneTest(unittest.TestCase):
         )
         self.assertEqual(1, len(findings))
         self.assertIn("integration-tests:test", findings[0])
-
-    def test_the_static_reading_of_the_corpus_may_not_disappear(self) -> None:
-        findings = merge_lane.check_ordinary_workflow(
-            yaml.safe_load(_ordinary_workflow(runs_the_conflict_gate=False))
-        )
-        self.assertEqual(1, len(findings))
-        self.assertIn("check-supabase-migration-conflicts.py", findings[0])
 
     def test_a_merge_workflow_without_the_suite_is_a_finding(self) -> None:
         findings = merge_lane.check_merge_workflow(

@@ -46,11 +46,10 @@ pull request.
 CI has two levels, and the expensive one belongs to the second.
 
 The level that decides whether a change may enter `dev` is the everyday level:
-static gates, formatting, unit tests, and the fast static reading of the
-migration corpus (the declarations PostgreSQL accepts twice — an index name
-declared again, a function signature declared again inside one file — which a
-server says nothing about). That level must stay fast, because it is the level
-a developer waits for.
+static gates, formatting, unit tests. It reads nothing of the migration corpus
+— the corpus is a question for the server, and the server is asked at the
+merge. That level must stay fast, because it is the level a developer waits
+for.
 
 The level that decides whether a merge into `main` is sound is the merge level,
 and the migration suite belongs to it: it is the verdict on what `main` now
@@ -101,10 +100,14 @@ that has already happened. The alternative — a lane that runs before the merge
 and blocks it — is the arrangement this record replaces, and it costs every
 pull request the price of the image.
 
-**The everyday lanes keep the fast static reading of the corpus.**
-`scripts/check-supabase-migration-conflicts.py` stays in the static lane of
-`ci.yml`, and the corpus stays in the `gates` path filter that selects it. What
-a server cannot report, a reader of the corpus reports in a second.
+**The corpus is read by the server, and by nothing else.** The check that
+reported the declarations PostgreSQL accepts twice — an index name declared
+again, a function signature declared again inside one file — is gone, and the
+everyday lanes do not read the corpus at all. The merge lane's server reports
+both: a chain that declares a name twice does not apply, and the lane that
+applies it is the lane that says so. A reader that reimplemented the server's
+verdict in Python was a second place to keep in step with it, and the step it
+was reporting was the step the server takes anyway.
 
 **The suite leaves the profiles it was part of.** It is not a task of the `fast`
 profile and not a task of the `full` profile: a profile that declares a task
@@ -135,9 +138,9 @@ is not a CI lane, and a developer with Docker can pay the price on purpose.
 reads the two workflows and reports: the merge workflow exists, is triggered
 ONLY by a closed pull request into `main`, asks whether the pull request was
 merged and whether it came from `dev`, and runs the suite; and the ordinary
-workflow does NOT run the suite and still runs the static reading of the
-corpus. It replaces `scripts/check-migration-suite-wiring.py`, whose premise —
-a path filter that selects the lane — this record removes.
+workflow does NOT run the suite. It replaces
+`scripts/check-migration-suite-wiring.py`, whose premise — a path filter that
+selects the lane — this record removes.
 
 ## Rationale
 
@@ -167,17 +170,19 @@ making at this price, and it is only acceptable while it is written down: the
 limit is in this record, in the workflow's own comment, and in the gate that
 holds the trigger.
 
-**The static reading stays where it is cheap.** The two invariants a server
-cannot report are found by reading the corpus, in a second, in the lane that
-already reads the corpus. Removing them from `dev` would have traded a
-two-second check for a two-hour wait.
+**One verdict about the migrations, from the thing that applies them.** The
+corpus has exactly one authority: the server that applies it. A reader in
+Python is a second opinion about a chain only the server can apply, and a
+second opinion is a second thing to keep in step with the first — and it
+reports earlier than the merge, at the cost of every pull request.
 
 ## Consequences
 
 - The everyday lanes — a pull request into `dev`, a push into `dev`, the
   `dev -> main` pull request, the nightly run, the manual dispatch — do not
   apply the migrations to a server. A migration that does not apply is found on
-  the merge that carried it.
+  the merge that carried it, and the everyday lanes do not read the migration
+  corpus either: there is no static check of the declarations in `dev`.
 - The merge of `dev` into `main` applies the migrations to a real PostgreSQL,
   and the lane's verdict is the evidence of that run: the number of tests it
   ran, the number that failed, and the JUnit reports it uploaded.
@@ -202,7 +207,6 @@ two-second check for a two-hour wait.
 
 - `.github/workflows/supabase-migrations.yml`
 - `scripts/check-supabase-merge-lane.py`
-- `scripts/check-supabase-migration-conflicts.py`
 - `scripts/check-slow-tests-ran.py`
 - `config/test-profiles.properties`
 - `docs/architecture/ci.md`

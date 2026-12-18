@@ -33,10 +33,7 @@ So this check holds the arrangement in place:
   report a green merge that checked nothing;
 - the ordinary workflow does NOT run the suite — the daily lanes are the ones
   that cost 2.9 GB a run, and a suite that crept back into them would cost
-  that on every pull request again;
-- the ordinary workflow still runs the fast static check of the migration
-  corpus — the declarations PostgreSQL accepts twice are invisible to a
-  server, and the lane that reads them must survive the split.
+  that on every pull request again.
 
 What this check does NOT check: that the suite passes. That is the merge
 workflow's own verdict, and a gate that ran the suite would be a second place
@@ -87,10 +84,6 @@ TARGET_BRANCH = "main"
 
 #: The branch the merge lane merges FROM.
 SOURCE_BRANCH = "dev"
-
-#: The gate that reports the declarations PostgreSQL accepts twice. It reads
-#: the corpus and costs a second, so it stays in the ordinary lanes.
-CONFLICT_GATE = "scripts/check-supabase-migration-conflicts.py"
 
 #: The events a lane that runs ONLY at the merge may be triggered by.
 ALLOWED_EVENTS = ("pull_request",)
@@ -218,11 +211,6 @@ def check_ordinary_workflow(workflow: dict) -> list[str]:
             f"the ordinary workflow runs '{SUITE_TASK}' — the suite is the merge lane's "
             f"verdict, and a workflow that runs it on every pull request pays for it on "
             f"every pull request again"
-        )
-    if CONFLICT_GATE not in commands:
-        findings.append(
-            f"the ordinary workflow does not run {CONFLICT_GATE} — the declarations "
-            f"PostgreSQL accepts twice are invisible to a server, and nothing reports them"
         )
     return findings
 

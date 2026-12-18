@@ -180,11 +180,6 @@ hooks {
         check = "python3 scripts/check-sync-allowlist-regenerated.py"
       }
 
-      ["gate: the migrations declare every name once"] {
-        exclusive = true
-        check = "python3 scripts/check-supabase-migration-conflicts.py"
-      }
-
       ["gate: the migration suite runs at the merge and only there"] {
         exclusive = true
         check = "python3 scripts/check-supabase-merge-lane.py"

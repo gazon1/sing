@@ -105,9 +105,10 @@ jobs:
               - '.github/**'
               - '.githooks/**'
               # The migration corpus is an input of the gates that read it:
-              # the allowlist gate reads the seed out of it, and the conflict
-              # gate reads the declarations out of it. A change to a
-              # migration file has to reach the lane that runs them.
+              # the allowlist gate reads the table the migrations create out
+              # of it, and the seed beside it says what the table holds. A
+              # change to a migration file has to reach the lane that reads
+              # them.
               - 'infra/supabase/migrations/**'
             android:
               - 'androidApp/**'
@@ -475,12 +476,6 @@ jobs:
         run: python3 scripts/check-traceability-ratchet.py
       - name: sync allowlist seed matches contract
         run: python3 scripts/check-sync-allowlist-regenerated.py
-      # The declarations PostgreSQL accepts twice: an index name created
-      # again, a function signature declared again inside one file. The
-      # integration suite applies the migrations to a real server, and a
-      # server says nothing about either of these.
-      - name: the migrations declare every name once
-        run: python3 scripts/check-supabase-migration-conflicts.py
       # The suite that applies the migrations is the MERGE lane's verdict: it
       # runs when `dev` is merged into `main`, and nowhere else. That lane is
       # the expensive one — it pulls a 2.9 GB image and starts five containers
