@@ -44,6 +44,15 @@ generated:
     adk-retrying-model: 5208940b2cb9813b427ffdfcd43eaeaada81db8d
     adk-model-catalog: e65fd24f1c70295d7e8a5c255ecbe7dce213d9d7
   body_state: 4d41dc5c8e6eac8fe9420e36a1687c6509bc168f8dfd57ec1f301b8ce46c7581
+- by: agent
+  source_state:
+    adk-text-gen: add28920bcb6f945eea2423642db6197d4defc01
+    adk-tool-bridge: d33610a1eadc9e3b4def733bdeeace9a81ad7fc1
+    adk-tool-set: bd8a89807803ac3117d7273c1e466be7cc25128d
+    adk-session-service: 25ca72be14fbc9460d210b42d8fbfa1cb3dc57b8
+    adk-retrying-model: c7fb31f80d9938551164f0176eb5ce1044d649f6
+    adk-model-catalog: 48d5fd3920c1f9bb103cd0452eda915a8f78d89d
+  body_state: 1e1b936533112f290eb46619b2b1b4e0cb42b073c354e80b182bbaa427a0984c
 verified:
 - by: human:maintainer
   source_state:
@@ -65,3 +74,11 @@ ADK's (AdkToolSet), the memory of the conversation is an ADK session
 (AdkSessionService), and the provider's model list and the visible retries live
 next to the runtime (AdkModelCatalog, AdkRetryingModel). The architecture as a
 whole is in specs/017-ai-agent-architecture/spec.md.
+
+ADK sessions retain live tool events in process memory. Room stores the local
+transcript, and a bounded text seed restores missing sessions after restart or
+backup restore. The Sync Engine does not synchronize chat history.
+
+ADK 2.1.0 owns the two retries per model call; AdkRetryingModel reports each
+actual retry through the public headers callback. AdkModelCatalog filters
+advertised routes to those compatible with Chat Completions.

@@ -9,6 +9,8 @@ import com.singularity.todo.core.sync.FieldChange
 import com.singularity.todo.core.sync.FieldOp
 import com.singularity.todo.core.sync.Hlc
 import com.singularity.todo.core.sync.SyncApiClient
+import com.singularity.todo.core.sync.SyncScope
+import com.singularity.todo.core.sync.SyncStateRepository
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.feature.tasks.domain.model.Task
@@ -17,6 +19,7 @@ import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.test.helpers.TwoInstanceHarness
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -241,6 +244,103 @@ class TwoInstanceHarnessTest {
                 assertNull(
                     harness.instanceA.tasks.get(taskId),
                     "the pushing instance must not hold the row it pushed",
+                )
+            }
+        }
+
+    @Test
+    fun `conflicting patches converge on both instances and replay preserves the rows and cursor`() =
+        runTest {
+            TwoInstanceHarness.start().use { harness ->
+                val a = harness.instanceA
+                val b = harness.instanceB
+                val taskId = TaskId("conflicting-task")
+                val task =
+                    Task(
+                        id = taskId,
+                        title = "Original",
+                        description = null,
+                        userId = UserId(a.account),
+                        createdAt = Clock.System.now(),
+                        updatedAt = Clock.System.now(),
+                    )
+                val original = taskPatch(task)
+                val profileId = ProfileId.default.value
+                val created =
+                    a.syncClient.batchPush(
+                        BatchPushRequest(deviceId = "device-a", profileId = profileId, patches = listOf(original)),
+                    )
+                assertTrue(created.results.single().ok)
+                a.pull()
+                b.pull()
+                assertEquals("Original", a.tasks.get(taskId)?.title)
+                assertEquals("Original", b.tasks.get(taskId)?.title)
+
+                // Both edits start from the same version. The older title arrives last,
+                // while its description is newer than the original description.
+                val newer =
+                    original.copy(
+                        patchId = "newer-title",
+                        baseVersion = 1L,
+                        hlc = Hlc.of(3_000L, 0, "device-a"),
+                        ops = listOf(FieldChange("title", FieldOp.SET, JsonPrimitive("Newer title"))),
+                    )
+                val older =
+                    original.copy(
+                        patchId = "older-title-and-description",
+                        baseVersion = 1L,
+                        hlc = Hlc.of(2_000L, 0, "device-b"),
+                        ops =
+                            listOf(
+                                FieldChange("title", FieldOp.SET, JsonPrimitive("Older title")),
+                                FieldChange("description", FieldOp.SET, JsonPrimitive("Description from B")),
+                            ),
+                    )
+                assertTrue(
+                    a.syncClient
+                        .batchPush(
+                            BatchPushRequest(deviceId = "device-a", profileId = profileId, patches = listOf(newer)),
+                        ).results
+                        .single()
+                        .ok,
+                )
+                assertTrue(
+                    b.syncClient
+                        .batchPush(
+                            BatchPushRequest(deviceId = "device-b", profileId = profileId, patches = listOf(older)),
+                        ).results
+                        .single()
+                        .ok,
+                )
+                a.pull()
+                b.pull()
+
+                val onA = assertNotNull(a.tasks.get(taskId))
+                val onB = assertNotNull(b.tasks.get(taskId))
+                assertEquals("Newer title", onA.title)
+                assertEquals("Description from B", onA.description)
+                assertEquals(onA.title, onB.title)
+                assertEquals(onA.description, onB.description)
+
+                // Simulate process death after applying events but before committing the cursor.
+                // The existing server delivers the same events again through the normal pull path.
+                val state = b.koin.get<SyncStateRepository>()
+                val scope = SyncScope(b.account, profileId)
+                val cursor = state.get(scope).lastLsn
+                assertTrue(cursor > 0)
+                state.setLastLsn(scope, 0L)
+                b.pull()
+
+                assertEquals(cursor, state.get(scope).lastLsn)
+                val replayed = assertNotNull(b.tasks.get(taskId))
+                assertEquals(onB.title, replayed.title)
+                assertEquals(onB.description, replayed.description)
+                assertEquals(
+                    listOf(taskId),
+                    b.tasks
+                        .observeAll()
+                        .first()
+                        .map { it.id },
                 )
             }
         }
