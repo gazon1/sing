@@ -113,9 +113,9 @@ class BuildPatchDiffTest {
         runTest {
             val patch =
                 builder(FakeSyncShadowDao())
-                    .build(entity("title" to "Buy milk", "done" to "false"), scope, NOW)
+                    .build(entity("title" to "Buy milk", "someday" to "false"), scope, NOW)
 
-            assertEquals(setOf("title", "done"), patch.ops.map { it.field }.toSet())
+            assertEquals(setOf("title", "someday"), patch.ops.map { it.field }.toSet())
             assertTrue(
                 patch.ops.all { it.op == FieldOp.SET },
                 "a first upload is still a list of field operations, so the server merges it " +
@@ -156,10 +156,10 @@ class BuildPatchDiffTest {
             val shadowDao = FakeSyncShadowDao()
             val builder = builder(shadowDao)
 
-            builder.build(entity("title" to "Buy milk", "note" to "aisle 3"), scope, NOW)
-            val patch = builder.build(entity("title" to "Buy milk", "note" to null), scope, NOW)
+            builder.build(entity("title" to "Buy milk", "description" to "aisle 3"), scope, NOW)
+            val patch = builder.build(entity("title" to "Buy milk", "description" to null), scope, NOW)
 
-            val op = patch.ops.single { it.field == "note" }
+            val op = patch.ops.single { it.field == "description" }
             assertEquals(FieldOp.UNSET, op.op)
             assertEquals(null, op.value)
         }
@@ -170,14 +170,14 @@ class BuildPatchDiffTest {
             val shadowDao = FakeSyncShadowDao()
             val builder = builder(shadowDao)
 
-            val first = builder.build(entity("title" to "Buy milk", "legacy" to "x"), scope, NOW)
+            val first = builder.build(entity("title" to "Buy milk", "emoji" to "x"), scope, NOW)
             // The server holds the field now, so its removal has to be said out loud.
             confirmPending(shadowDao, first)
             val patch = builder.build(entity("title" to "Buy milk"), scope, NOW)
 
             // Silence would be indistinguishable from "this client never knew the field",
             // and the server would keep a value the user has removed.
-            assertEquals(FieldOp.UNSET, opsOf(patch)["legacy"])
+            assertEquals(FieldOp.UNSET, opsOf(patch)["emoji"])
         }
 
     @Test
@@ -202,14 +202,14 @@ class BuildPatchDiffTest {
             val shadowDao = FakeSyncShadowDao()
             val builder = builder(shadowDao)
 
-            builder.build(entity("title" to "A", "note" to "n"), scope, NOW) // patch 1, in flight
-            val patch2 = builder.build(entity("title" to "B", "note" to "n"), scope, NOW)
+            builder.build(entity("title" to "A", "description" to "n"), scope, NOW) // patch 1, in flight
+            val patch2 = builder.build(entity("title" to "B", "description" to "n"), scope, NOW)
 
             // Patch 1 has not been pushed, so the server holds nothing from this client
             // yet — and coalescing deletes the queued row before inserting the new one,
             // so the fields only patch 1 carried have to be carried by patch 2. A diff
-            // against the in-flight state would drop "note" along with the row it was in.
-            assertEquals(listOf("note", "title"), patch2.ops.map { it.field })
+            // against the in-flight state would drop "description" along with the row it was in.
+            assertEquals(listOf("description", "title"), patch2.ops.map { it.field })
             assertEquals(
                 null,
                 jsonTitle(shadowDao, "owner-1", "profile-a"),
@@ -223,7 +223,7 @@ class BuildPatchDiffTest {
             val shadowDao = FakeSyncShadowDao()
             val builder = builder(shadowDao)
 
-            val first = builder.build(entity("title" to "A", "note" to "n"), scope, NOW)
+            val first = builder.build(entity("title" to "A", "description" to "n"), scope, NOW)
             val inFlight =
                 assertNotNull(
                     shadowDao.state("owner-1", "profile-a", DocType.Task.key, "entity-1"),
@@ -233,9 +233,9 @@ class BuildPatchDiffTest {
                 shadowDao.confirm("owner-1", "profile-a", DocType.Task.key, "entity-1", first.patchId, inFlight!!),
             )
 
-            val second = builder.build(entity("title" to "A", "note" to "n2"), scope, NOW)
+            val second = builder.build(entity("title" to "A", "description" to "n2"), scope, NOW)
 
-            assertEquals(listOf("note"), second.ops.map { it.field })
+            assertEquals(listOf("description"), second.ops.map { it.field })
         }
 
     @Test
@@ -244,8 +244,8 @@ class BuildPatchDiffTest {
             val shadowDao = FakeSyncShadowDao()
             val builder = builder(shadowDao)
 
-            val first = builder.build(entity("title" to "A", "note" to "n"), scope, NOW)
-            builder.build(entity("title" to "B", "note" to "n"), scope, NOW) // supersedes `first`
+            val first = builder.build(entity("title" to "A", "description" to "n"), scope, NOW)
+            builder.build(entity("title" to "B", "description" to "n"), scope, NOW) // supersedes `first`
 
             val inFlight =
                 assertNotNull(
@@ -275,7 +275,7 @@ class BuildPatchDiffTest {
             val shadowDao = FakeSyncShadowDao()
             val builder = builder(shadowDao)
 
-            val first = builder.build(entity("title" to "A", "note" to "n"), scope, NOW)
+            val first = builder.build(entity("title" to "A", "description" to "n"), scope, NOW)
             assertEquals(1, shadowDao.release("owner-1", "profile-a", DocType.Task.key, "entity-1", first.patchId))
 
             val shadow = assertNotNull(shadowDao.state("owner-1", "profile-a", DocType.Task.key, "entity-1"))
@@ -310,16 +310,16 @@ class BuildPatchDiffTest {
             val shadowDao = FakeSyncShadowDao()
             val builder = builder(shadowDao)
 
-            builder.build(entity("title" to "A", "note" to "n"), scope, NOW)
+            builder.build(entity("title" to "A", "description" to "n"), scope, NOW)
             val other =
                 builder.build(
-                    entity("title" to "A", "note" to "n"),
+                    entity("title" to "A", "description" to "n"),
                     SyncScope("owner-1", "profile-b"),
                     NOW,
                 )
 
             assertEquals(
-                setOf("title", "note"),
+                setOf("title", "description"),
                 other.ops.map { it.field }.toSet(),
                 "profile B has never synced profile A's task; sending a diff would tell the " +
                     "server it already has it",
