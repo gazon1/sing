@@ -1,0 +1,344 @@
+package com.singularity.todo.core.adk
+
+import com.singularity.todo.core.ai.AppTool
+import com.singularity.todo.core.config.RemoteConfigPort
+import com.singularity.todo.core.config.RemoteConfigSnapshot
+import com.singularity.todo.core.llm.AgentEvent
+import com.singularity.todo.core.llm.LlmFailure
+import com.singularity.todo.core.llm.ModelCatalogPort
+import com.singularity.todo.core.llm.ModelResolver
+import com.singularity.todo.core.llm.OpenAiConfig
+import com.singularity.todo.core.llm.ToolCallStatus
+import com.singularity.todo.core.llm.contract.ChatMessage
+import com.singularity.todo.core.llm.contract.ModelId
+import com.singularity.todo.core.llm.contract.ToolDefinition
+import com.singularity.todo.test.fakes.FakeSecureStorage
+import com.singularity.todo.test.fakes.FakeSettingsRepository
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Tag
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * The agent runtime, spoken to by a local Chat Completions endpoint.
+ *
+ * The runtime is ADK's: the run loop, the tool-call sequencing, the streaming and the
+ * cancellation are ADK's own. What this test watches is the seam — the endpoint the transport
+ * talks to, what the transport sends, what the app's events say — because that is where the
+ * app's own behaviour lives now.
+ */
+@Tag("fast")
+class AdkRuntimeTest {
+    /** A tool the model may call: it records what it was called with. */
+    private class RecordingTool(
+        override val name: String = "echo_task",
+        override val description: String = "Echoes the text it is given.",
+    ) : AppTool {
+        override val definition: ToolDefinition =
+            ToolDefinition(
+                name = name,
+                description = description,
+                parametersJsonSchema =
+                    """{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}""",
+            )
+
+        val calls = mutableListOf<String>()
+
+        override suspend fun execute(arguments: JsonElement): String {
+            val text =
+                arguments.jsonObject["text"]
+                    ?.jsonPrimitive
+                    ?.contentOrNull
+                    .orEmpty()
+            calls += text
+            return "echoed: $text"
+        }
+    }
+
+    private val endpoint = FakeChatEndpoint()
+    private val secure = FakeSecureStorage(mutableMapOf(OpenAiConfig.KEY_OPENAI to "sk-test"))
+
+    private val remoteConfig =
+        object : RemoteConfigPort {
+            private val snapshot = MutableStateFlow(RemoteConfigSnapshot.defaults())
+
+            override suspend fun snapshot(): RemoteConfigSnapshot = snapshot.value
+
+            override suspend fun refresh(): Result<RemoteConfigSnapshot> = Result.success(snapshot.value)
+
+            override fun observe() = snapshot
+        }
+
+    private val models =
+        object : ModelResolver {
+            override suspend fun resolve(): ModelId = ModelId(provider = "openai", model = "test-model")
+        }
+
+    private val catalog =
+        object : ModelCatalogPort {
+            override suspend fun list(
+                baseUrl: String,
+                apiKey: String,
+            ): List<String> = emptyList()
+        }
+
+    @AfterEach
+    fun closeEndpoint() {
+        endpoint.close()
+    }
+
+    /** The settings the user made: the endpoint of the test, and the model of the test. */
+    private suspend fun settings(): FakeSettingsRepository {
+        val repository = FakeSettingsRepository()
+        repository.setAiBaseUrl(endpoint.baseUrl)
+        repository.setAiModel("test-model")
+        return repository
+    }
+
+    private fun textGen(
+        tools: List<AppTool> = emptyList(),
+        settings: FakeSettingsRepository,
+    ): AdkTextGen =
+        AdkTextGen(
+            models = models,
+            modelCatalog = catalog,
+            provider = AdkProvider(secure, settings),
+            settings = settings,
+            remoteConfigPort = remoteConfig,
+            allTools = tools,
+        )
+
+    /**
+     * The call that speaks to the endpoint, on a real dispatcher.
+     *
+     * The transport's own timeout is a delay, and a test's virtual clock makes a delay of ten
+     * minutes due at once: the request would be ended before the answer came back. On a real
+     * dispatcher a timeout is a timeout, and the socket is a socket. That is why the dispatcher
+     * is injected here and not taken from the test's scope.
+     */
+    @Suppress("InjectDispatcher")
+    private suspend fun <T> overTheWire(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
+
+    @Test
+    fun `the request reaches the configured endpoint with the configured model and key`() =
+        runTest {
+            val settings = settings()
+            endpoint.streamText("Hello.")
+
+            overTheWire { textGen(settings = settings).streamChat("Hi").toList() }
+
+            val request = endpoint.received.single()
+            assertEquals("/v1/chat/completions", request.path, "the transport spoke to another route")
+            assertEquals("test-model", request.model, "the request carried another model")
+            assertEquals("Bearer sk-test", request.authorization, "the request carried another key")
+            assertTrue(request.stream, "the turn did not ask for a stream")
+        }
+
+    @Test
+    fun `the answer arrives as it arrives`() =
+        runTest {
+            val settings = settings()
+            endpoint.streamText("Hello", ", world.")
+
+            val events = overTheWire { textGen(settings = settings).streamChat("Hi").toList() }
+
+            val text = events.filterIsInstance<AgentEvent.TextDelta>().joinToString("") { it.text }
+            assertEquals("Hello, world.", text)
+            assertTrue(
+                events.any { it is AgentEvent.TurnCompleted },
+                "the turn did not complete: $events",
+            )
+        }
+
+    @Test
+    fun `a tool the model asks for is declared, called and answered`() =
+        runTest {
+            val tool = RecordingTool()
+            val settings = settings()
+            endpoint.stream(endpoint.toolChunk(id = "call-1", name = tool.name, arguments = """{"text":"hi"}"""))
+            endpoint.streamText("I have echoed it.")
+
+            val events =
+                overTheWire { textGen(tools = listOf(tool), settings = settings).streamChat("Echo hi").toList() }
+
+            assertEquals(listOf("hi"), tool.calls, "the tool was not called with the arguments the model sent")
+            assertEquals(
+                listOf(tool.name),
+                endpoint.received.first().toolNames(),
+                "the tool was not offered to the model",
+            )
+
+            val updates = events.filterIsInstance<AgentEvent.ToolCallUpdated>()
+            assertEquals("call-1", updates.first().id, "the tool call lost its id")
+            assertEquals(ToolCallStatus.RUNNING, updates.first().status)
+            assertEquals(ToolCallStatus.COMPLETED, updates.last().status, "the tool call was never completed")
+
+            // The result of the tool goes back to the model, in the app's own vocabulary.
+            val second = endpoint.received[1]
+            val roles = second.messages.map { it.jsonObject["role"]?.jsonPrimitive?.contentOrNull }
+            assertTrue(roles.contains("tool"), "the result of the tool did not reach the model: $roles")
+        }
+
+    @Test
+    fun `the tool call id survives the round trip`() =
+        runTest {
+            val tool = RecordingTool()
+            val settings = settings()
+            endpoint.stream(endpoint.toolChunk(id = "call-42", name = tool.name, arguments = """{"text":"hi"}"""))
+            endpoint.streamText("Done.")
+
+            val events =
+                overTheWire { textGen(tools = listOf(tool), settings = settings).streamChat("Echo hi").toList() }
+
+            val ids = events.filterIsInstance<AgentEvent.ToolCallUpdated>().map { it.id }.distinct()
+            assertEquals(listOf("call-42"), ids, "the id of the tool call did not survive")
+        }
+
+    @Test
+    fun `a refused request fails the turn and does not complete it`() =
+        runTest {
+            val settings = settings()
+            endpoint.answer("""{"error":{"message":"Invalid 'Authorization' header or token."}}""", status = 401)
+
+            val failure =
+                assertFailsWith<LlmFailure> {
+                    overTheWire { textGen(settings = settings).streamChat("Hi").toList() }
+                }
+
+            assertEquals(LlmFailure.Kind.UNAUTHORIZED, failure.kind)
+        }
+
+    @Test
+    fun `a turn that was cancelled does not complete`() =
+        runTest {
+            val settings = settings()
+            endpoint.streamText("Hello.")
+
+            val events = mutableListOf<AgentEvent>()
+            val job =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    overTheWire { textGen(settings = settings).streamChat("Hi").collect { events += it } }
+                }
+            job.cancelAndJoin()
+
+            assertFalse(
+                events.any { it is AgentEvent.TurnCompleted },
+                "a cancelled turn was reported as a finished one: $events",
+            )
+        }
+
+    @Test
+    fun `the round bound is the app's and not ADK's`() =
+        runTest {
+            val tool = RecordingTool()
+            val settings = settings()
+            // A model that never stops asking for tools: the bound is what stops it.
+            repeat(4) { round ->
+                endpoint.stream(
+                    endpoint.toolChunk(id = "call-$round", name = tool.name, arguments = """{"text":"hi"}"""),
+                )
+            }
+            endpoint.streamText("I am done.")
+
+            overTheWire { textGen(tools = listOf(tool), settings = settings).streamChat("Echo hi").toList() }
+
+            val calls = endpoint.received.size
+            assertEquals(
+                5,
+                calls,
+                "the model was asked $calls times: the app's bound is four rounds and a closing answer",
+            )
+            assertTrue(
+                endpoint.received
+                    .last()
+                    .toolNames()
+                    .isEmpty(),
+                "the closing call was still offered the tools",
+            )
+        }
+
+    @Test
+    fun `the key of the profile is the key of the request`() =
+        runTest {
+            val settings = settings()
+            endpoint.streamText("Hello.")
+
+            overTheWire { textGen(settings = settings).streamChat("Hi").toList() }
+            assertEquals("Bearer sk-test", endpoint.received.last().authorization)
+
+            // The profile switched: the next request carries the new key, not the old one.
+            secure.write(OpenAiConfig.KEY_OPENAI, "sk-other")
+            endpoint.streamText("Hello again.")
+            overTheWire { textGen(settings = settings).streamChat("Hi").toList() }
+
+            assertEquals(
+                "Bearer sk-other",
+                endpoint.received.last().authorization,
+                "the request carried another profile's key",
+            )
+        }
+
+    @Test
+    fun `a question without tools is answered by the completion port`() =
+        runTest {
+            val settings = settings()
+            endpoint.answer(
+                """{"id":"1","object":"chat.completion","created":1,"model":"test-model","choices":[{"index":0,"message":{"role":"assistant","content":"A short paragraph."},"finish_reason":"stop"}]}""",
+            )
+
+            val answer =
+                overTheWire {
+                    AdkCompletionPort(AdkProvider(secure, settings)).complete(
+                        messages =
+                            listOf(
+                                ChatMessage.System("You are a persona."),
+                                ChatMessage.User("A question."),
+                            ),
+                        model = ModelId(provider = "openai", model = "test-model"),
+                    )
+                }.text
+
+            assertEquals("A short paragraph.", answer)
+            val request = endpoint.received.single()
+            assertEquals("/v1/chat/completions", request.path)
+            assertFalse(request.stream, "a question is not a stream")
+            val roles = request.messages.map { it.jsonObject["role"]?.jsonPrimitive?.contentOrNull }
+            assertEquals(listOf("system", "user"), roles, "the question did not reach the model as it was asked")
+        }
+
+    @Test
+    fun `a refused question fails with the kind the app acts on`() =
+        runTest {
+            val settings = settings()
+            // The transport retries a rate-limited request, so the refusal is scripted for
+            // every attempt the transport makes.
+            endpoint.answer("""{"error":{"message":"nope"}}""", status = 429, times = 3)
+
+            val failure =
+                assertFailsWith<LlmFailure> {
+                    overTheWire {
+                        AdkCompletionPort(AdkProvider(secure, settings)).complete(
+                            messages = listOf(ChatMessage.User("A question.")),
+                            model = ModelId(provider = "openai", model = "test-model"),
+                        )
+                    }
+                }
+
+            assertEquals(LlmFailure.Kind.RATE_LIMITED, failure.kind)
+        }
+}

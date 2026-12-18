@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.Flow
  * Port for text generation (LLM completion).
  *
  * Abstracts the underlying AI provider so tools are testable without a network.
- * Implementations: AiAgentService (production), FakeTextGen (tests).
+ * Implementations: AdkTextGen (production), FakeTextGen (tests).
  */
 interface TextGenPort {
     /**

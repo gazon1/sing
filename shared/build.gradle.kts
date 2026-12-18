@@ -961,6 +961,20 @@ kotlin {
             // connect-time DNS check needs to stay meaningful. The shared JVM client
             // stays on CIO (declared in jvmMain below).
             implementation(libs.ktor.client.okhttp)
+
+            // Google ADK — the agent runtime (#3777, #3778). It owns the run loop,
+            // the model/tool-call sequencing and the run lifecycle; the app keeps
+            // the tools, the policy and the persistence.
+            //
+            // The artifacts live in `jvmAndroidMain` and not in `commonMain`: ADK
+            // publishes JVM and Android variants (and a common metadata one), and
+            // the adapter that speaks ADK is JVM-and-Android bytecode. ADK's types
+            // therefore never reach a `commonMain` contract.
+            implementation(libs.google.adk.core)
+            // The maintained OpenAI-compatible provider integration: MiniMax and
+            // CommandCode both answer on Chat Completions, and this is ADK's own
+            // transport for them — the app keeps none.
+            implementation(libs.google.adk.integrations.openai)
         }
         jvmMain.get().dependsOn(jvmAndroidMain)
         androidMain.get().dependsOn(jvmAndroidMain)

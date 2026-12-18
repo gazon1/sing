@@ -337,7 +337,7 @@ class ChatTurnOutcomeTest {
     /**
      * A provider that is not configured ends the turn failed (REQ-CHTURN-006).
      *
-     * `AiAgentService.streamChat` emits exactly this when there is no API key: the
+     * `AdkTextGen.streamChat` emits exactly this when there is no API key: the
      * screen's own words, and then no completion event at all — the turn did not finish,
      * it never started. The test asserts the rule the turn relies on rather than
      * instantiating the service, which is wired to settings, tools and a remote config.

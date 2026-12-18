@@ -1,18 +1,18 @@
 package com.singularity.todo.core.di
 
 import co.touchlab.kermit.Logger
+import com.singularity.todo.core.adk.AdkCompletionPort
+import com.singularity.todo.core.adk.AdkProvider
+import com.singularity.todo.core.adk.AdkTextGen
 import com.singularity.todo.core.ai.AppTool
 import com.singularity.todo.core.llm.ModelCatalogPort
 import com.singularity.todo.core.llm.ModelResolver
-import com.singularity.todo.core.llm.OpenAiCompletionPort
-import com.singularity.todo.core.llm.OpenAiConfig
 import com.singularity.todo.core.llm.OpenAiModelCatalog
 import com.singularity.todo.core.llm.SettingsModelResolver
 import com.singularity.todo.core.llm.contract.CompletionPort
 import com.singularity.todo.core.observability.RoomUsageRecorder
 import com.singularity.todo.core.security.ProfileAwareSecureStorage
 import com.singularity.todo.core.settings.SettingsRepository
-import com.singularity.todo.feature.ai.AiAgentService
 import com.singularity.todo.feature.ai.TextGenPort
 import com.singularity.todo.feature.ai.chat.ChatViewModel
 import com.singularity.todo.feature.ai.chat.UsageRecordingTextGen
@@ -112,11 +112,10 @@ actual fun aiToolsModule(): Module =
 
         single<TextGenPort> {
             val delegate =
-                AiAgentService(
-                    completionPort = get(),
+                AdkTextGen(
                     models = get(),
                     modelCatalog = get(),
-                    secureStorage = get<ProfileAwareSecureStorage>(),
+                    provider = get(),
                     settings = get(),
                     allTools = get(),
                     remoteConfigPort = get(),
@@ -132,6 +131,21 @@ actual fun aiToolsModule(): Module =
                 clock = get<Clock>(),
             )
         }
+
+        // ─── Model transport ───────────────────────────────────────────────────────
+
+        // The transport is ADK's own OpenAI-compatible integration. The provider
+        // resolves its configuration per call: the API key belongs to the active
+        // profile, the URL and the model to the settings, and both change while the
+        // app runs.
+        single<AdkProvider> {
+            AdkProvider(
+                secureStorage = get<ProfileAwareSecureStorage>(),
+                settings = get<SettingsRepository>(),
+            )
+        }
+
+        single<CompletionPort> { AdkCompletionPort(provider = get()) }
 
         // ─── Token Usage Tracking ───
 
@@ -294,26 +308,6 @@ actual fun aiToolsModule(): Module =
                 deleteProject = get<DeleteProjectUseCase>(),
                 clock = get(),
                 crashReporter = get(),
-            )
-        }
-
-        // ─── Model transport ───────────────────────────────────────────────────────
-
-        // The transport resolves its configuration per call: the API key belongs to the
-        // active profile, the URL and the model to the settings, and both change while
-        // the app runs.
-        //
-        // No HTTP engine is injected: the client makes the engine of the platform and
-        // closes it together with the client. An injected engine would belong to
-        // whoever injected it, and nothing here would close it.
-        single<CompletionPort> {
-            OpenAiCompletionPort(
-                config = {
-                    OpenAiConfig.resolve(
-                        secureStorage = get<ProfileAwareSecureStorage>(),
-                        settings = get<SettingsRepository>(),
-                    )
-                },
             )
         }
 
