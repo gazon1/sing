@@ -6,19 +6,10 @@ tags: [sync, database, migrations, gates, ci]
 issue: "#3623"
 ---
 
-> **Superseded in part (2026-12-18):** the two gates this record named as readers
-> of the corpus are gone. `scripts/check-supabase-migration-conflicts.py` — the
-> reader of the two declarations PostgreSQL accepts twice — was removed, and so
-> was `scripts/check-migration-suite-wiring.py`, the holder of the CI lane's
-> inputs. The corpus is read by the server and by nothing else: see
+> **Superseded in part (2026-12-18):** the CI placement and removal of the
+> declaration and workflow-wiring gates are recorded in
 > [2026-12-18-the-migration-suite-guards-the-merge.md](2026-12-18-the-migration-suite-guards-the-merge.md).
->
-> The consequence is named here, because the paragraphs below do not name it: the
-> two declarations PostgreSQL applies silently — an index name declared again with
-> `if not exists`, and a function signature declared twice inside one file — are no
-> longer reported by any gate. The server applies such a chain without a word, and
-> the reader that used to say so is gone. Everything else in this record still
-> holds.
+> The decisions below reflect the current arrangement.
 
 # The migrations are checked by PostgreSQL, not by a model of PostgreSQL
 
@@ -76,30 +67,13 @@ asked of the database that resulted from applying the files.
 
 **The suite is a module of its own: `:integration-tests`.** It is a Kotlin/JVM module
 with one source set (`src/test/kotlin`), it needs Docker and the Supabase CLI, and it
-holds no application code — so it is neither in the application's coverage nor in its
-lint population. It runs in EVERY population, and it applies no tag filter: a
-migration check that the pull-request lane skips is a check that does not run. The
-classes carry the `slow` tag, which is what they cost.
+holds no application code for coverage. It applies no tag filter. The classes carry
+the `slow` tag, which is what they cost.
 
-**It runs in two lanes, because one lane does not see it.** The `JVM tests` job
-runs the suite together with the other JVM suites, and it runs it in every
-population. But a pull request into `dev` does not run that job at all: the fast
-lane (`Affected tests`) runs only the test classes the impact map names, and the
-map selects by Kotlin source — a suite that applies SQL files names none. So the
-fast lane runs the suite itself, in a step of its own, when the migrations or the
-suite changed (a path filter on `infra/supabase/migrations/**` and
-`integration-tests/**`). A change to a migration reaches CI and is applied to a
-server. The step prints the number of tests it ran and the number that failed,
-so the log says what was applied and not only that the step was green.
-
-The filter names the inputs the lane reads and not only the migrations: the suite
-is a Gradle module, so the version catalog, the wrapper and the settings decide
-which JVM it runs on and which dependencies it has, and the step itself lives in
-the workflow. A filter that lost one of them would run the lane on the wrong trees,
-and a workflow that stopped running it would report a green lane that checked
-nothing — so `scripts/check-migration-suite-wiring.py` holds the filter to that list
-of inputs, holds the step to the guard that selects it, and holds the workflow to
-running the suite at all.
+**The suite runs in a dedicated merge lane.** The original two everyday CI lanes
+and their workflow-wiring gate were replaced by the arrangement in the ADR
+`2026-12-18-the-migration-suite-guards-the-merge.md`. The `migrations` evidence
+profile belongs to that lane, and the local full check still runs the suite.
 
 **The environment is the image the project pins.** `supabase/postgres:15.8.1.085` —
 the database of the local stack (`infra/supabase/local-stack`) — started by
@@ -190,15 +164,13 @@ signature, so the check cannot go false on a day when nothing is broken, and can
 stay quiet on a day when the privilege was granted on a signature that does not
 exist.
 
-**Two declarations are still read from the files, because a server says nothing
-about them.** `create index if not exists` on a name that exists is a silent no-op,
-and `create or replace function` replaces a definition without an error. Neither
-is an application failure, so neither is anything the integration suite can see.
-`scripts/check-supabase-migration-conflicts.py` reads the corpus for exactly these
-two invariants — an index name declared twice in the corpus, a function signature
-declared twice inside one file — with `pglast`, the PostgreSQL parser this tooling
-already uses. It is not a second model of PostgreSQL: it models nothing, it reads
-the declarations PostgreSQL's own grammar resolved.
+**Repeated declarations accepted by PostgreSQL are outside the suite's guarantees.**
+`create index if not exists` on an existing name can succeed without creating an
+index, and `create or replace function` can replace a definition without an error.
+The declaration gate that detected these cases was removed on 2026-12-18. Detection
+of a repeated index name in the corpus or a repeated function signature inside a
+file that the server accepts is no longer guaranteed. The suite checks application
+of the chain and the resulting catalog using PostgreSQL.
 
 **The CLI is supervised, and it is given a deadline.** The CLI is a program that
 runs outside the test JVM, and a program that runs outside the test JVM hangs in
@@ -386,17 +358,13 @@ tool happy, and a symlink in a temporary work directory costs nothing.
   the pinned image (about 2.9 GB) and downloads the pinned CLI (about 50 MB); both
   are cached by the runner and by the Gradle build directory respectively.
 - The suite is slower than a script that reads files: five containers, and a
-  migration chain per container. It runs in the same CI job as the JVM suite, and
-  its report is part of the evidence index like every other suite's; the fast lane
-  runs it in a step of its own, where the image is pulled again.
-- `pglast` stays a dependency of the scripts project: `check-sync-allowlist-regenerated.py`
-  reads the seed with the PostgreSQL grammar, and
-  `check-supabase-migration-conflicts.py` reads the declarations with it. What is
-  gone is the SECOND grammar — the one that modelled the server's catalog.
-- Two gates read the files instead of the database, and both are narrow: the one
-  that reports the declarations PostgreSQL accepts twice, and the one that holds the
-  CI lane to the inputs it reads. They run in the static lane, which the migration
-  corpus selects — the corpus is an input of the gates that read it.
+  migration chain per container. It runs in the dedicated merge lane, with its
+  JUnit reports indexed by the `migrations` evidence profile.
+- `pglast` stays a dependency of the scripts project:
+  `check-sync-allowlist-regenerated.py` reads the seed with the PostgreSQL grammar
+  to check the application contract.
+- The removed declaration and CI-wiring gates no longer run. Successful replay
+  does not guarantee the absence of repeated declarations accepted by PostgreSQL.
 - The check no longer answers questions about a database nobody has: it answers them
   about a real PostgreSQL, with the real migrations, applied by the real tool.
 - The limits are honest and named. The suite does not run the Supabase stack — no

@@ -48,10 +48,9 @@ has already happened, and the only thing left to do about it is a rollback.
 CI has two levels, and the expensive one belongs to the second.
 
 The level that decides whether a change may enter `dev` is the everyday level:
-static gates, formatting, unit tests. It reads nothing of the migration corpus
-— the corpus is a question for the server, and the server is asked at the
-merge. That level must stay fast, because it is the level a developer waits
-for.
+static gates, formatting, unit tests. Migration application is a question for
+the server, and the server is asked at the merge. That level must stay fast,
+because it is the level a developer waits for.
 
 The level that decides whether a merge into `main` is sound is the merge level,
 and the migration suite belongs to it: it is the verdict on the tree the merge
@@ -98,14 +97,13 @@ is red. The checkout is the merge ref, the tree the merge would produce, so
 the lane judges the same tree the merge would land and not the tip of the
 pull request's head.
 
-**The corpus is read by the server, and by nothing else.** The check that
-reported the declarations PostgreSQL accepts twice — an index name declared
-again, a function signature declared again inside one file — is gone, and the
-everyday lanes do not read the corpus at all. The merge lane's server reports
-both: a chain that declares a name twice does not apply, and the lane that
-applies it is the lane that says so. A reader that reimplemented the server's
-verdict in Python was a second place to keep in step with it, and the step it
-was reporting was the step the server takes anyway.
+**PostgreSQL is the authority on the application of the corpus.** The check that
+reported repeated declarations is gone. PostgreSQL can accept an index name
+repeated with `if not exists` and a function signature repeated inside a file
+with `create or replace function`. Detecting such declarations when the server
+accepts them is no longer a guarantee of the merge lane. The suite checks the
+application of the chain and the resulting catalog. The separate reader of the
+SQL declarations stays removed.
 
 **The suite leaves the profiles it was part of.** It is not a task of the `fast`
 profile and not a task of the `full` profile: a profile that declares a task
@@ -177,8 +175,9 @@ reports earlier than the merge, at the cost of every pull request.
 
 - The everyday lanes — a pull request into `dev`, a push into `dev`, the
   nightly run, the manual dispatch — do not apply the migrations to a server.
-  The everyday lanes do not read the migration corpus either: there is no
-  static check of the declarations in `dev`.
+  The static migration declaration check is removed. Repeated declarations
+  accepted by PostgreSQL are outside the guarantees of the merge lane as well.
+  The existing sync allowlist contract check retains its own purpose.
 - The pull request that merges `dev` into `main` applies the migrations to a
   real PostgreSQL BEFORE the merge, and the lane's verdict is the evidence of
   that run: the number of tests it ran, the number that failed, and the JUnit
@@ -201,7 +200,8 @@ reports earlier than the merge, at the cost of every pull request.
 - The `2026-12-17` ADR stays in force: PostgreSQL checks the migrations, the
   model is gone, and the image, the CLI, the fingerprint headers and the
   supervision of the CLI are unchanged. What this record replaces is its
-  paragraph about the two lanes and the profile the suite was part of.
+  placement in the two lanes, the profile the suite was part of, and the
+  declaration and workflow-wiring gates.
 
 ## Links
 
