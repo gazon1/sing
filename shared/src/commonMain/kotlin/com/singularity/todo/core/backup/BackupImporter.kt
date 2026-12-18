@@ -1180,7 +1180,9 @@ private suspend fun ProfileDao.removeProfileRow(
     ownerId: UserId?,
 ) {
     val owner = ownerId ?: throw IllegalStateException("ownerId required to remove profile")
-    deleteForUser(key, owner.value)
+    if (deleteForUser(key, owner.value) > 0) {
+        eraseSyncHistory(owner.value, key)
+    }
 }
 
 /**

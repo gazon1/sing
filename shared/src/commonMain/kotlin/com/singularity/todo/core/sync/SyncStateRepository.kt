@@ -18,6 +18,8 @@ interface SyncStateRepository {
 
     suspend fun get(scope: SyncScope): SyncState
 
+    suspend fun capturePull(scope: SyncScope): PullStart = PullStart(get(scope).lastLsn, null)
+
     /**
      * Moves the download cursor of a scope.
      *
@@ -137,6 +139,8 @@ internal class RoomSyncStateRepository(
         dao.observe(scope.ownerId, scope.profileId).map { it?.let(SyncState::from) ?: SyncState() }
 
     override suspend fun get(scope: SyncScope): SyncState = ensureRow(scope)?.let(SyncState::from) ?: SyncState()
+
+    override suspend fun capturePull(scope: SyncScope): PullStart = dao.capturePull(scope, adoptedEntity(scope))
 
     override suspend fun setLastLsn(
         scope: SyncScope,

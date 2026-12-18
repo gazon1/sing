@@ -6,6 +6,8 @@ import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
 import androidx.room3.Transaction
 import androidx.room3.Upsert
+import com.singularity.todo.core.sync.SyncLifetimeQueries
+import com.singularity.todo.core.sync.SyncScope
 import com.singularity.todo.feature.notes.KnowledgeArticle
 import kotlinx.coroutines.flow.Flow
 
@@ -2496,7 +2498,7 @@ data class ModelUsageRow(val modelId: String, val totalTokens: Long, val totalCo
 // ─── Profile DAO ───────────────────────────────────────────────────────────────
 
 @Dao
-interface ProfileDao {
+interface ProfileDao : SyncLifetimeQueries {
     @Query("SELECT * FROM profiles ORDER BY created_at ASC")
     fun all(): Flow<List<ProfileEntity>>
 
@@ -2517,7 +2519,65 @@ interface ProfileDao {
     suspend fun findByName(name: String): ProfileEntity?
 
     @Upsert
-    suspend fun upsert(profile: ProfileEntity)
+    suspend fun upsertProfileRow(profile: ProfileEntity)
+
+    @Query(
+        "INSERT OR IGNORE INTO profile_incarnations(profile_id, token, legacy_cursor_allowed) " +
+            "VALUES(:id, lower(hex(randomblob(16))), 0)",
+    )
+    suspend fun createIncarnation(id: String)
+
+    @Transaction
+    suspend fun upsert(profile: ProfileEntity) {
+        upsertProfileRow(profile)
+        createIncarnation(profile.id)
+    }
+
+    @Transaction
+    suspend fun upsertInbound(
+        ownerId: String,
+        profile: ProfileEntity,
+    ): Boolean {
+        if (!acceptsInbound(SyncScope.account(ownerId))) return false
+        upsert(profile)
+        return true
+    }
+
+    @Query(
+        "SELECT COUNT(*) FROM sync_dead_letter WHERE owner_id = :ownerId AND profile_id = :profileId AND patch_id NOT LIKE 'pull:%'",
+    )
+    suspend fun countOutboundShelf(
+        ownerId: String,
+        profileId: String,
+    ): Int
+
+    @Query("DELETE FROM sync_state WHERE owner_id = :ownerId AND profile_id = :profileId")
+    suspend fun deleteScopedCursor(
+        ownerId: String,
+        profileId: String,
+    )
+
+    @Query("DELETE FROM sync_shadow WHERE owner_id = :ownerId AND profile_id = :profileId")
+    suspend fun deleteScopedShadow(
+        ownerId: String,
+        profileId: String,
+    )
+
+    @Query("DELETE FROM sync_dead_letter WHERE owner_id = :ownerId AND profile_id = :profileId")
+    suspend fun deleteScopedShelf(
+        ownerId: String,
+        profileId: String,
+    )
+
+    @Transaction
+    suspend fun eraseSyncHistory(
+        ownerId: String,
+        profileId: String,
+    ) {
+        deleteScopedCursor(ownerId, profileId)
+        deleteScopedShadow(ownerId, profileId)
+        deleteScopedShelf(ownerId, profileId)
+    }
 
     @Query("DELETE FROM profiles WHERE id = :id")
     suspend fun deleteById(id: String)

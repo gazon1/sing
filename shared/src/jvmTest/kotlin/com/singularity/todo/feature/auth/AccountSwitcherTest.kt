@@ -10,6 +10,7 @@ import com.singularity.todo.core.sync.PullSummary
 import com.singularity.todo.core.sync.PushSummary
 import com.singularity.todo.core.sync.SyncOutcome
 import com.singularity.todo.test.fakes.FakeAppDatabase
+import com.singularity.todo.test.fakes.FakeUnitOfWork
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,7 +79,7 @@ class AccountSwitcherTest {
         authRepository = auth,
         syncRepository = sync,
         resolver = OwnerRowIdResolver(db),
-        eraser = OwnerScopedEraser(db),
+        eraser = OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()),
         calculator = OwnerCountsCalculator(db),
     )
 

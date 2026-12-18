@@ -166,8 +166,11 @@ class TimeTrackingRepositoryImpl(
         runCatchingCancellable {
             val uid = currentUser.scopedUserId.value
             val now = clock.now().toEpochMilliseconds()
-            val rows = dao.softDelete(entryId.value, now, uid.value)
-            require(rows > 0) { "Entry $entryId not found or not owned" }
+            unitOfWork.write {
+                currentUser.assertScopeAlive(uid)
+                val rows = dao.softDelete(entryId.value, now, uid.value)
+                require(rows > 0) { "Entry $entryId not found or not owned" }
+            }
         }
 
     /**

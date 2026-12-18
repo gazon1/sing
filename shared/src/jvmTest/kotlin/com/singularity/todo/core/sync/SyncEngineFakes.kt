@@ -370,6 +370,10 @@ class FakeSyncDeadLetterDao : SyncDeadLetterDao {
      * `SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)` — the profile's row
      * is the truth about a profile's life.
      */
+    override suspend fun ownerIncarnation(ownerId: String): OwnerIncarnation? = null
+
+    override suspend fun profileIncarnation(profileId: String): ProfileIncarnation? = null
+
     override suspend fun profileRowExists(profileId: String): Boolean = profileId !in goneProfiles
 
     /**
@@ -739,6 +743,10 @@ open class FakeSyncShadowDao : SyncShadowDao {
     val goneProfiles: MutableSet<String> = mutableSetOf()
 
     /** `SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)`. */
+    override suspend fun ownerIncarnation(ownerId: String): OwnerIncarnation? = null
+
+    override suspend fun profileIncarnation(profileId: String): ProfileIncarnation? = null
+
     override suspend fun profileRowExists(profileId: String): Boolean = profileId !in goneProfiles
 
     fun state(

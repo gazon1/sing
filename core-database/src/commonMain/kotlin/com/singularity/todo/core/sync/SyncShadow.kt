@@ -73,7 +73,7 @@ data class SyncShadowEntity(
  * never be sent — a silent loss that no counter would show.
  */
 @Dao
-interface SyncShadowDao {
+interface SyncShadowDao : SyncLifetimeQueries {
     /**
      * Whether the profile a scope names is still there.
      *
@@ -112,6 +112,7 @@ interface SyncShadowDao {
         entityId: String,
         json: String,
     ): Boolean {
+        if (!acceptsInbound(SyncScope(ownerId, profileId))) return false
         if (profileId.isNotEmpty() && profileId != DEFAULT_PROFILE_ID && !profileRowExists(profileId)) {
             return false
         }

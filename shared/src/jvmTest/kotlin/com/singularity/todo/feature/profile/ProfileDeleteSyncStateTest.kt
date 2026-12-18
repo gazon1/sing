@@ -12,9 +12,12 @@ import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.ProfileScopeGoneException
 import com.singularity.todo.core.sync.FakeSyncRepository
 import com.singularity.todo.core.sync.SyncDeadLetterEntity
+import com.singularity.todo.core.sync.SyncScope
 import com.singularity.todo.core.sync.SyncStateEntity
 import com.singularity.todo.core.wipe.ContentResetResult
 import com.singularity.todo.core.wipe.ContentResetter
+import com.singularity.todo.feature.auth.OwnerRowIdResolver
+import com.singularity.todo.feature.auth.OwnerScopedEraser
 import com.singularity.todo.feature.notes.data.NotesRepositoryImpl
 import com.singularity.todo.feature.notes.toNote
 import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
@@ -24,12 +27,14 @@ import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -53,21 +58,9 @@ import kotlin.test.assertTrue
  *
  * ## What the delete really takes
  *
- * The delete is the profile's content plus the profile's row: the content reset
- * empties the profile (its documents go with it), and then the profile's row is
- * removed. The sync engine's bookkeeping is a different thing — the reset's own
- * inventory says so (`docs/architecture/wipe-inventory.md`): the cursor, the
- * shadow, the queue and the shelf are the engine's rows, not the profile's
- * content, and a reset must not touch them. The queue has to stay for a second
- * reason: the tombstones the wipe enqueues are how the server learns that the
- * rows are gone, and clearing the queue would throw them away.
- *
- * So the rows of the sync engine survive the delete of the profile they are
- * keyed by. They are inert: the guard refuses every write for a profile that is
- * not there, so nothing can move the cursor, shelve an event or stamp a
- * successful sync for a profile that has been deleted. What the cursor of a
- * deleted profile is worth, and who should take it, is the open half of #3713 -
- * this suite says what happens today, and does not decide it.
+ * The delete removes the profile documents, profile row, cursor, shadow and shelf.
+ * The account-scoped tombstone survives so the server learns of the removal.
+ * Restoring a profile with the same id does not restore the old incarnation.
  *
  * ## Why a real database
  *
@@ -118,7 +111,10 @@ class ProfileDeleteSyncStateTest {
                     syncRepository = FakeSyncRepository(),
                     unitOfWork = RoomUnitOfWork(writerDb),
                 )
-            notes.upsert(note().toNote())
+            val saved = assertNotNull(writerDb.profileDao().getById(WORK))
+            val captured = writerDb.syncStateDao().capturePull(SyncScope(OWNER, WORK), stateRow())
+            val lifetime = assertNotNull(captured.lifetime)
+            withContext(lifetime) { notes.upsert(note().toNote()) }
             assertEquals(1, db.noteDao().listAllForUser(SCOPED_USER).size)
 
             writeThePullsRows()
@@ -127,7 +123,80 @@ class ProfileDeleteSyncStateTest {
             assertThePullIsRefused()
             assertFailsWith<ProfileScopeGoneException> { notes.upsert(note().toNote()) }
             assertTheProfileAndItsContentAreGone()
+
+            db.profileDao().upsert(saved)
+            val fresh = writerDb.syncStateDao().capturePull(SyncScope(OWNER, WORK), stateRow())
+            val freshLifetime = assertNotNull(fresh.lifetime)
+            assertNotEquals(lifetime.profiles[WORK], freshLifetime.profiles[WORK])
+            assertEquals(0L, fresh.lastLsn)
+            withContext(lifetime) {
+                assertFailsWith<ProfileScopeGoneException> { notes.upsert(note().toNote()) }
+                assertThePullIsRefusedAfterRestore()
+            }
+            assertTrue(db.noteDao().listAllForUser(SCOPED_USER).isEmpty())
+            withContext(freshLifetime) { notes.upsert(note().toNote()) }
+            assertEquals(1, db.noteDao().listAllForUser(SCOPED_USER).size)
         }
+
+    @Test
+    fun `owner erase invalidates the default profile writes of a running pull`() =
+        runTest {
+            seedProfiles()
+            val writerDb = fixture.anotherInstance("profile-delete-sync")
+            val profiles =
+                ProfileRepositoryImpl(
+                    profileDao = writerDb.profileDao(),
+                    profileStateStore = null,
+                    clock = FakeClock(),
+                    scope = backgroundScope,
+                    fixedProfileId = ProfileId.default,
+                )
+            val identity =
+                ProfileAwareCurrentUser(
+                    CurrentUser(FakeAuthRepository(Session.Anonymous(UserId(OWNER))), backgroundScope),
+                    profiles,
+                    backgroundScope,
+                )
+            val notes =
+                NotesRepositoryImpl(
+                    noteDao = writerDb.noteDao(),
+                    textIndex = writerDb.textIndex(identity),
+                    clock = FakeClock(),
+                    currentUser = identity,
+                    syncRepository = FakeSyncRepository(),
+                    unitOfWork = RoomUnitOfWork(writerDb),
+                )
+            val scope = SyncScope(OWNER, DEFAULT_PROFILE)
+            val adopted = SyncStateEntity(OWNER, DEFAULT_PROFILE)
+            val old = assertNotNull(writerDb.syncStateDao().capturePull(scope, adopted).lifetime)
+            val note = note().copy(userId = OWNER).toNote()
+            withContext(old) { notes.upsert(note) }
+            OwnerScopedEraser(db).erase(OwnerRowIdResolver(db).resolve(UserId(OWNER)))
+            assertTrue(writerDb.noteDao().listAllForUser(OWNER).isEmpty())
+            withContext(old) {
+                assertFailsWith<ProfileScopeGoneException> { notes.upsert(note) }
+                assertFalse(writerDb.syncStateDao().setLastLsnForLiveProfile(OWNER, DEFAULT_PROFILE, 99, adopted))
+                assertFalse(
+                    writerDb.syncStateDao().recordSuccessfulSyncForLiveProfile(OWNER, DEFAULT_PROFILE, 99, adopted),
+                )
+            }
+            assertNull(writerDb.syncStateDao().get(OWNER, DEFAULT_PROFILE))
+            val fresh = assertNotNull(writerDb.syncStateDao().capturePull(scope, adopted).lifetime)
+            assertNotEquals(old.ownerToken, fresh.ownerToken)
+            withContext(fresh) { notes.upsert(note) }
+            assertEquals(1, writerDb.noteDao().listAllForUser(OWNER).size)
+        }
+
+    private suspend fun assertThePullIsRefusedAfterRestore() {
+        assertFalse(db.syncDeadLetterDao().shelveInboundAndTrim(inboundRow(), keep = 200))
+        assertFalse(db.syncShadowDao().confirmPulledEntity(OWNER, WORK, "task", "old", "{}"))
+        assertFalse(db.syncStateDao().setLastLsnForLiveProfile(OWNER, WORK, 99L, stateRow()))
+        assertFalse(db.syncStateDao().recordSuccessfulSyncForLiveProfile(OWNER, WORK, 1_000L, stateRow()))
+        assertEquals(0L, db.syncStateDao().get(OWNER, WORK)?.lastLsn)
+        assertNull(db.syncStateDao().get(OWNER, WORK)?.lastSuccessfulSyncAt)
+        assertNull(db.syncShadowDao().get(OWNER, WORK, "task", "old"))
+        assertTrue(db.syncDeadLetterDao().getAll().isEmpty())
+    }
 
     /**
      * The pull's writes, while the profile is still there.
@@ -218,80 +287,21 @@ class ProfileDeleteSyncStateTest {
             db.syncShadowDao().get(OWNER, WORK, "task", "e-2"),
             "and the refused shadow was not created",
         )
-        assertEquals(
-            42L,
-            assertNotNull(db.syncStateDao().get(OWNER, WORK)).lastLsn,
-            "and the cursor is where the pull left it",
-        )
-        assertNull(
-            db.syncStateDao().get(OWNER, WORK)?.lastSuccessfulSyncAt,
-            "and the successful-sync mark was not stamped",
-        )
-        assertEquals(
-            1,
-            db.syncDeadLetterDao().getAll().size,
-            "and the refused event was not shelved",
-        )
+        assertNull(db.syncStateDao().get(OWNER, WORK))
+        assertTrue(db.syncDeadLetterDao().getAll().isEmpty())
     }
 
-    /**
-     * What the delete leaves of the sync engine's rows.
-     *
-     * The delete empties the profile and removes its row. The sync engine's rows
-     * are the engine's, and the reset's inventory says a reset must not touch
-     * them — so they are still there after the delete, keyed by a profile that is
-     * gone.
-     *
-     * This is the row the open half of #3713 is about: the cursor of a deleted
-     * profile is a position in a history that has been erased, and the profile id
-     * is the only way back to it (a restore that brings the profile row back
-     * would find the old cursor waiting). Whether the delete should take it is a
-     * decision about what a profile delete removes, and it is not this PR's to
-     * make — so this suite says what happens today.
-     */
     @Test
-    fun `the delete leaves the sync engine's rows of the deleted profile`() =
+    fun `the delete removes the sync history of the deleted profile`() =
         runTest {
             seedProfiles()
             db.noteDao().upsert(note())
-            db.syncDeadLetterDao().shelveInboundAndTrim(inboundRow(), keep = 200)
-            db.syncShadowDao().confirmPulledEntity(
-                ownerId = OWNER,
-                profileId = WORK,
-                entityType = "task",
-                entityId = "e-1",
-                json = "{}",
-            )
-            db.syncStateDao().setLastLsnForLiveProfile(
-                ownerId = OWNER,
-                profileId = WORK,
-                lsn = 42L,
-                adopted = stateRow(),
-            )
-
-            val outcome = repository().deleteWithUnsentChanges(ProfileId.fromString(WORK), 0)
-
-            assertEquals(
-                ProfileDeleteOutcome.Deleted,
-                outcome.getOrThrow(),
-                "the delete goes through",
-            )
-
-            assertNull(db.profileDao().getById(WORK), "the profile's row is gone")
-            assertEquals(
-                1,
-                db.syncDeadLetterDao().getAll().size,
-                "the shelf's row is the engine's, and the delete does not take it",
-            )
-            assertNotNull(
-                db.syncShadowDao().get(OWNER, WORK, "task", "e-1"),
-                "the shadow's row is the engine's, and the delete does not take it",
-            )
-            assertEquals(
-                42L,
-                assertNotNull(db.syncStateDao().get(OWNER, WORK)).lastLsn,
-                "the cursor's row is the engine's, and the delete does not take it",
-            )
+            writeThePullsRows()
+            deleteTheProfile()
+            assertTheProfileAndItsContentAreGone()
+            assertNull(db.syncShadowDao().get(OWNER, WORK, "task", "e-1"))
+            assertNull(db.syncStateDao().get(OWNER, WORK))
+            assertTrue(db.syncDeadLetterDao().getAll().isEmpty())
         }
 
     // -- the helpers ---------------------------------------------------------

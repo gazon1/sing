@@ -114,6 +114,7 @@ class TagGroupRepositoryImpl(
         runCatchingCancellable {
             unitOfWork.write {
                 val uid = currentUser.scopedUserId.value
+                currentUser.assertScopeAlive(uid)
                 val ts = clock.now().toEpochMillis()
                 val rows = tagGroupDao.softDeleteForUser(id.value, ts, uid.value)
                 require(rows > 0) { "TagGroup $id not found or not owned by current user" }

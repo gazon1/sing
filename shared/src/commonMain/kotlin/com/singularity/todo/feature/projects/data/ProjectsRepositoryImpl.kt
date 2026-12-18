@@ -147,9 +147,10 @@ class ProjectsRepositoryImpl(
     override suspend fun delete(id: ProjectId): Result<Unit> =
         runCatchingCancellable {
             unitOfWork.write {
+                val uid = currentUser.scopedUserId.value
+                currentUser.assertScopeAlive(uid)
                 val ts = clock.now().toEpochMilliseconds()
-                val uid = currentUser.scopedUserId.value.value
-                val rows = projectDao.softDeleteForUser(id.value, ts, uid)
+                val rows = projectDao.softDeleteForUser(id.value, ts, uid.value)
                 require(rows > 0) { "Project $id not found or not owned by user" }
                 enqueueFresh(id)
             }

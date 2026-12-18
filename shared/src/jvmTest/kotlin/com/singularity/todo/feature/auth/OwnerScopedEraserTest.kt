@@ -5,8 +5,10 @@ import com.singularity.todo.core.database.DatabaseTestFixture
 import com.singularity.todo.core.database.NoteEntity
 import com.singularity.todo.core.database.ProfileEntity
 import com.singularity.todo.core.database.ProjectEntity
+import com.singularity.todo.core.database.RoomUnitOfWork
 import com.singularity.todo.core.database.TaskEntity
 import com.singularity.todo.core.database.TaskTagCrossRef
+import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.sync.FakeSyncPrefs
 import com.singularity.todo.core.sync.RoomSyncStateRepository
@@ -18,17 +20,120 @@ import com.singularity.todo.core.sync.SyncShadowEntity
 import com.singularity.todo.core.sync.SyncStateEntity
 import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
 import com.singularity.todo.test.fakes.FakeAppDatabase
+import com.singularity.todo.test.fakes.FakeUnitOfWork
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @Tag("slow")
 @Tag("slow:data")
 class OwnerScopedEraserRealDatabaseTest {
+    @Test
+    fun `a failed owner erase rolls back the outbox and cursor together`() =
+        runTest {
+            DatabaseTestFixture.onDisk().use { fixture ->
+                val db = fixture.database()
+                val owner = UserId("erased-owner")
+                val state = SyncStateEntity(owner.value, "default", lastLsn = 42)
+                val patch =
+                    SyncOutboxEntity(
+                        patchId = "pending",
+                        ownerId = owner.value,
+                        profileId = "default",
+                        entityId = "task",
+                        entityType = "task",
+                        payload = "{}",
+                        createdAt = 1,
+                    )
+                db.syncStateDao().insertIfAbsent(state)
+                db.syncStateDao().createOwnerIncarnation(owner.value)
+                val incarnation = db.syncStateDao().ownerIncarnation(owner.value)
+                db.syncOutboxDao().insert(patch)
+                fixture.connect().use { connection ->
+                    connection
+                        .prepare(
+                            "CREATE TRIGGER fail_owner_erase BEFORE DELETE ON sync_state " +
+                                "BEGIN SELECT RAISE(ABORT, 'erase failed'); END",
+                        ).use { it.step() }
+                }
+                assertFailsWith<Exception> {
+                    OwnerScopedEraser(db).erase(OwnerRowIdResolver(db).resolve(owner))
+                }
+                assertEquals(state, db.syncStateDao().get(owner.value, "default"))
+                assertEquals(incarnation, db.syncStateDao().ownerIncarnation(owner.value))
+                assertEquals(1, db.syncOutboxDao().countForOwner(owner.value))
+            }
+        }
+
+    @Test
+    fun `cancellation before erase commits restores the owner incarnation and cursor`() =
+        runTest {
+            DatabaseTestFixture.onDisk().use { fixture ->
+                val db = fixture.database()
+                val owner = UserId("erased-owner")
+                val state = SyncStateEntity(owner.value, "default", lastLsn = 42)
+                db.syncStateDao().insertIfAbsent(state)
+                db.syncStateDao().createOwnerIncarnation(owner.value)
+                val before = assertNotNull(db.syncStateDao().ownerIncarnation(owner.value))
+                val transaction = RoomUnitOfWork(db)
+                val cancelled =
+                    object : UnitOfWork by transaction {
+                        override suspend fun <R> write(block: suspend () -> R): R =
+                            transaction.write {
+                                block()
+                                throw CancellationException("cancel erase before commit")
+                            }
+                    }
+                val resolved = OwnerRowIdResolver(db).resolve(owner)
+                assertFailsWith<CancellationException> { OwnerScopedEraser(db, unitOfWork = cancelled).erase(resolved) }
+                val reader = fixture.anotherInstance()
+                assertEquals(state, reader.syncStateDao().get(owner.value, "default"))
+                assertEquals(before, reader.syncStateDao().ownerIncarnation(owner.value))
+                OwnerScopedEraser(db).erase(resolved)
+                assertNull(reader.syncStateDao().get(owner.value, "default"))
+                assertNotEquals(before.token, assertNotNull(reader.syncStateDao().ownerIncarnation(owner.value)).token)
+            }
+        }
+
+    @Test
+    fun `erase includes an owned profile created after the preview`() =
+        runTest {
+            DatabaseTestFixture.onDisk().use { fixture ->
+                val db = fixture.database()
+                val owner = UserId("erased-owner")
+                val resolved = OwnerRowIdResolver(db).resolve(owner)
+                val writer = fixture.anotherInstance()
+                writer.profileDao().upsert(
+                    ProfileEntity("new-profile", "Work", "", 0, false, 1, 1, owner.value),
+                )
+                val uid = "new-profile/${owner.value}"
+                writer.noteDao().upsert(
+                    NoteEntity(
+                        id = "note",
+                        userId = uid,
+                        bodyMarkdown = "unsent",
+                        bodyHtml = null,
+                        parentNoteId = null,
+                        createdAt = 1,
+                        updatedAt = 1,
+                        deletedAt = null,
+                        archivedAt = null,
+                    ),
+                )
+                assertEquals(1, db.noteDao().listAllForUser(uid).size)
+                OwnerScopedEraser(db).erase(resolved)
+                assertTrue(writer.noteDao().listAllForUser(uid).isEmpty())
+            }
+        }
+
     @Test
     fun `the erased account restarts with a fresh cursor and the other account keeps its state`() =
         runTest {
@@ -51,7 +156,11 @@ class OwnerScopedEraserRealDatabaseTest {
                 profiles.forEach { assertNull(reopened.syncStateDao().get(owner.value, it)) }
                 assertEquals(other, reopened.syncStateDao().get(other.ownerId, other.profileId))
                 val state =
-                    RoomSyncStateRepository(reopened.syncStateDao(), FakeSyncPrefs(), SequentialIdGenerator())
+                    RoomSyncStateRepository(
+                        reopened.syncStateDao(),
+                        FakeSyncPrefs().apply { setLastLsn(999) },
+                        SequentialIdGenerator(),
+                    )
                 val fresh = state.get(SyncScope(owner.value, "default"))
                 assertEquals(0L, fresh.lastLsn)
                 assertNull(fresh.lastSuccessfulSyncAt)
@@ -266,7 +375,7 @@ class OwnerScopedEraserTest {
             }
             state.insertIfAbsent(otherState)
 
-            OwnerScopedEraser(db).eraseOwner(db, owner)
+            OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()).eraseOwner(db, owner)
 
             profiles.forEach { profileId -> assertNull(state.get(owner.value, profileId)) }
             assertEquals(otherState, state.get(other.value, "default"))
@@ -288,7 +397,7 @@ class OwnerScopedEraserTest {
             val db = db()
             db.seedTasks(listOf(task("t1", owner.value)))
 
-            val counts = OwnerScopedEraser(db).eraseOwner(db, owner)
+            val counts = OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()).eraseOwner(db, owner)
 
             assertEquals(1, counts.tasks)
             assertTrue(
@@ -306,7 +415,7 @@ class OwnerScopedEraserTest {
             val db = db()
             db.seedTasks(listOf(task("mine", owner.value), task("theirs", other.value)))
 
-            OwnerScopedEraser(db).eraseOwner(db, owner)
+            OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()).eraseOwner(db, owner)
 
             assertEquals(
                 listOf("theirs"),
@@ -334,7 +443,7 @@ class OwnerScopedEraserTest {
                 ),
             )
 
-            val counts = OwnerScopedEraser(db).eraseOwner(db, owner)
+            val counts = OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()).eraseOwner(db, owner)
 
             assertEquals(1, counts.tagRefs, "the owner's tag reference survived its task")
             val left = db.taskDao().getTagIdsForTask("t1").first()
@@ -353,7 +462,7 @@ class OwnerScopedEraserTest {
                 ),
             )
 
-            OwnerScopedEraser(db).eraseOwner(db, owner)
+            OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()).eraseOwner(db, owner)
 
             assertEquals(listOf("tag2"), db.taskDao().getTagIdsForTask("t2").first())
         }
@@ -365,7 +474,7 @@ class OwnerScopedEraserTest {
             db.seedTasks(listOf(task("t1", owner.value), task("t2", other.value)))
             db.seedChecklist(listOf(checklist("c1", "t1"), checklist("c2", "t2")))
 
-            val counts = OwnerScopedEraser(db).eraseOwner(db, owner)
+            val counts = OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()).eraseOwner(db, owner)
 
             assertEquals(1, counts.checklists)
             assertTrue(
@@ -392,7 +501,7 @@ class OwnerScopedEraserTest {
             val db = db()
             db.seedNotes(listOf(note("n1", owner.value), note("n2", other.value)))
 
-            val counts = OwnerScopedEraser(db).eraseOwner(db, owner)
+            val counts = OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()).eraseOwner(db, owner)
 
             assertEquals(1, counts.notes)
             assertTrue(
@@ -418,7 +527,7 @@ class OwnerScopedEraserTest {
             val db = db()
             db.seedProjects(listOf(project("p1", owner.value), project("p2", other.value)))
 
-            val counts = OwnerScopedEraser(db).eraseOwner(db, owner)
+            val counts = OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()).eraseOwner(db, owner)
 
             assertEquals(1, counts.projects)
             assertTrue(
@@ -444,7 +553,7 @@ class OwnerScopedEraserTest {
             val db = db()
             db.seedTasks(listOf(task("theirs", other.value)))
 
-            val counts = OwnerScopedEraser(db).eraseOwner(db, owner)
+            val counts = OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()).eraseOwner(db, owner)
 
             assertTrue(counts.isEmpty, "an empty erase reported removing rows")
             assertEquals(
@@ -465,7 +574,10 @@ class OwnerScopedEraserTest {
 
             val failure =
                 runCatching {
-                    OwnerScopedEraser(db).erase(OwnerRowIds(owner.value, emptyList(), emptyList()))
+                    OwnerScopedEraser(
+                        db,
+                        unitOfWork = FakeUnitOfWork(),
+                    ).erase(OwnerRowIds(owner.value, emptyList(), emptyList()))
                 }.exceptionOrNull()
 
             assertTrue(failure is IllegalArgumentException, "an unscoped erase was allowed through")
@@ -497,7 +609,7 @@ class OwnerScopedEraserTest {
                 ),
             )
 
-            val counts = OwnerScopedEraser(db).eraseOwner(db, owner)
+            val counts = OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()).eraseOwner(db, owner)
 
             assertEquals(2, counts.timeEntries, "both of the owner's time entries were counted")
             assertTrue(
@@ -540,7 +652,7 @@ class OwnerScopedEraserTest {
             db.syncShadowDao().upsert(shadow(owner.value, "prof", "t1"))
             db.syncShadowDao().upsert(shadow(other.value, "prof", "t2"))
 
-            val counts = OwnerScopedEraser(db).eraseOwner(db, owner)
+            val counts = OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()).eraseOwner(db, owner)
 
             assertEquals(1, counts.outbox)
             assertEquals(1, counts.deadLetter)
@@ -569,7 +681,7 @@ class OwnerScopedEraserTest {
             db.seedTasks(listOf(task("t1", owner.value), task("t2", other.value)))
             db.seedNotes(listOf(note("n1", owner.value)))
 
-            val previewCounts = OwnerScopedEraser(db).previewOwner(db, owner)
+            val previewCounts = OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()).previewOwner(db, owner)
 
             assertEquals(1, previewCounts.tasks)
             assertEquals(1, previewCounts.notes)
@@ -604,8 +716,8 @@ class OwnerScopedEraserTest {
             db.syncDeadLetterDao().insert(shelvedPatch("s1", owner.value))
             db.syncShadowDao().upsert(shadow(owner.value, "prof", "t1"))
 
-            val preview = OwnerScopedEraser(db).previewOwner(db, owner)
-            val erased = OwnerScopedEraser(db).eraseOwner(db, owner)
+            val preview = OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()).previewOwner(db, owner)
+            val erased = OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()).eraseOwner(db, owner)
 
             assertEquals(preview.tasks, erased.tasks)
             assertEquals(preview.notes, erased.notes)
@@ -629,7 +741,7 @@ class OwnerScopedEraserTest {
             val db = db()
             db.seedTasks(listOf(task("t1", other.value)))
 
-            val counts = OwnerScopedEraser(db).previewOwner(db, owner)
+            val counts = OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()).previewOwner(db, owner)
 
             assertTrue(counts.isEmpty, "preview of an empty owner reported rows")
             assertEquals(
@@ -681,7 +793,7 @@ class OwnerScopedEraserTest {
                 "the two kinds add up to the total, so neither is counted twice",
             )
 
-            val preview = OwnerScopedEraser(db).preview(resolved)
+            val preview = OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()).preview(resolved)
             assertEquals(
                 computed.deadLetter,
                 preview.deadLetter,
@@ -690,7 +802,7 @@ class OwnerScopedEraserTest {
             assertEquals(computed.deadLetterInbound, preview.deadLetterInbound)
             assertEquals(computed.deadLetterOutbound, preview.deadLetterOutbound)
 
-            val erased = OwnerScopedEraser(db).erase(resolved)
+            val erased = OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()).erase(resolved)
 
             assertEquals(2, erased.deadLetter, "the erase took both of the owner's rows")
             assertEquals(1, erased.deadLetterInbound, "the unreadable remote change went with them")

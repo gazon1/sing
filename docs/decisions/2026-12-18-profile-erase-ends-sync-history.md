@@ -67,9 +67,21 @@ The incarnation token, deletion cleanup, restart semantics and deterministic
 both-order tests are a separate OpenSpec change. No schema or lifecycle
 protocol is changed by this decision document. The implementation must cover
 both local and remote profile deletion and backup profile restoration.
-Remaining account-erasure versus in-flight account-scope work is tracked
-with the same ordering investigation, with an owner-specific lifetime if
-session validation alone cannot prove the guarantee.
+The owner-erasure race was reproduced on independent Room instances in
+`SyncProfileLivenessGuardTest`: a held account pull recreated both its
+diagnostic row and its sync state after a completed erase with the same session.
+The maintainer accepted extending PR #3684 to this boundary on 2026-12-19.
+
+The owner has a separate durable incarnation. Capture it with the profile
+incarnations and cursor before network I/O. Every inbound write validates
+the owner as well as the named profile. Account scope and default profile
+require the owner's incarnation only. The owner erase executes in one Room
+write transaction, rotating the owner identity with its content and sync
+metadata removal. A rollback or cancellation before commit leaves both the
+data and the old identity intact. Retries use the committed owner identity.
+After removal, a fresh sync scope uses a zero cursor rather than the legacy
+flat cursor. This resolves the account erase ordering and failure boundary
+of #3743 within PR #3684.
 
 ## Links
 

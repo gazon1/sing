@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlin.coroutines.coroutineContext
 import kotlin.time.Clock
 
 /**
@@ -73,7 +74,7 @@ internal class PullPhase(
      * same process. A failed reconciliation is not marked done, so the next pull
      * retries it.
      */
-    private var profileSnapshotSynchronizedForOwner: String? = null
+    private var profileSnapshotSynchronizedForOwner: Pair<String, String?>? = null
 
     /**
      * The LSN each account's profile snapshot was taken at, per owner.
@@ -352,14 +353,16 @@ internal class PullPhase(
      * has them restored even when the feed itself stops.
      */
     private suspend fun reconcileProfileSnapshot(scope: SyncScope): AppError? {
-        if (profileSnapshotSynchronizedForOwner == scope.ownerId) return null
+        val identity = scope.ownerId to coroutineContext[InboundLifetime]?.ownerToken
+        if (profileSnapshotSynchronizedForOwner == identity) return null
+        profileSnapshotBoundaryLsn.remove(scope.ownerId)
         val snapshot =
             fetchProfileSnapshot().getOrElse { failure ->
                 return failure as? AppError ?: failure.toAppError()
             }
         val error = applyProfileSnapshotDocuments(snapshot.documents, scope)
         if (error == null) {
-            profileSnapshotSynchronizedForOwner = scope.ownerId
+            profileSnapshotSynchronizedForOwner = identity
             // The boundary is recorded only after the snapshot has been applied: a
             // snapshot that failed to apply has not superseded anything.
             profileSnapshotBoundaryLsn[scope.ownerId] = snapshot.boundaryLsn

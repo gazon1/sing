@@ -11,6 +11,7 @@ import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.sync.SyncStateEntity
 import com.singularity.todo.test.fakes.FakeAppDatabase
+import com.singularity.todo.test.fakes.FakeUnitOfWork
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.toList
@@ -344,7 +345,7 @@ class LocalAccountClaimerTest {
         authRepository = repository,
         resolver = OwnerRowIdResolver(db),
         reassigner = OwnerScopedReassigner(db),
-        eraser = OwnerScopedEraser(db),
+        eraser = OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()),
         calculator = OwnerCountsCalculator(db),
     )
 

@@ -185,7 +185,7 @@ data class SyncDeadLetterEntity(
  */
 @Dao
 @Suppress("TooManyFunctions")
-interface SyncDeadLetterDao {
+interface SyncDeadLetterDao : SyncLifetimeQueries {
     /**
      * Watch dead-lettered patches, newest first — for a settings screen.
      *
@@ -401,6 +401,7 @@ interface SyncDeadLetterDao {
         // the event is delivered again on every cycle. The default profile is exempt
         // for the same reason as elsewhere: it cannot be deleted, and its row may not
         // exist yet on a fresh install.
+        if (!acceptsInbound(SyncScope(row.ownerId, row.profileId))) return false
         if (row.profileId.isNotEmpty() &&
             row.profileId != DEFAULT_PROFILE_ID &&
             !profileRowExists(row.profileId)

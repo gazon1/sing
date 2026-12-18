@@ -745,6 +745,41 @@ private val SCENARIOS: List<Scenario> = listOf(
             ),
         ),
     ),
+    Scenario(
+        from = 60,
+        to = 61,
+        name = "live profiles acquire distinct incarnations and retain their identity",
+        seed = listOf(
+            MigrationSeed.Sql(
+                "INSERT INTO profiles (id,name,emoji,color_idx,is_default,created_at,updated_at,user_id) VALUES " +
+                    "('p1','Work','',0,0,1,1,'owner'), ('p2','Home','',0,0,1,1,'owner')",
+            ),
+            MigrationSeed.Sql(
+                "INSERT INTO sync_state " +
+                    "(owner_id,profile_id,last_lsn,auto_sync_enabled,scheduled_interval_minutes,enabled_triggers) " +
+                    "VALUES ('owner','p1',42,1,30,'')",
+            ),
+        ),
+        expect = listOf(
+            MigrationExpect(
+                sql = "SELECT COUNT(*) FROM profiles WHERE user_id = 'owner'",
+                equals = "2",
+            ),
+            MigrationExpect(
+                sql = "SELECT COUNT(DISTINCT token) FROM profile_incarnations WHERE profile_id IN ('p1','p2') AND " +
+                    "length(token) = 32 AND legacy_cursor_allowed = 1",
+                equals = "2",
+            ),
+            MigrationExpect(
+                sql = "SELECT last_lsn FROM sync_state WHERE owner_id = 'owner' AND profile_id = 'p1'",
+                equals = "42",
+            ),
+            MigrationExpect(
+                sql = "SELECT COUNT(*) FROM sync_owner_incarnations",
+                equals = "0",
+            ),
+        ),
+    ),
 )
 
 /**

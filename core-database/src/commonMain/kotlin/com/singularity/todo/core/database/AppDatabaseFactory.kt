@@ -87,6 +87,7 @@ object AppDatabaseFactory {
             // inside one calendar, so the old key could not hold two of them. See
             // Migration56To57.
             Migration56To57(),
+            Migration60To61(),
             // Creates the full-text indexes — virtual tables, which an
             // AutoMigrationSpec cannot describe. See Migration42To43.
             Migration42To43(),

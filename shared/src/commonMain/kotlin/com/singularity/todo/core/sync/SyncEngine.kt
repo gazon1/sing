@@ -12,6 +12,7 @@ import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.sync.work.SyncWorkScheduler
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 
 /**
@@ -568,16 +569,19 @@ internal class SyncEngine(
                 }.getOrElse { return state.phases.cycleFailed(it.toAppError()) }
                 ?: return SyncOutcome.NothingToDo
 
-        val cursor =
+        val start =
             state.phases
                 .localStorage("sync.cursor.read", "read the download cursor") {
-                    stateRepository.get(active).lastLsn
+                    stateRepository.capturePull(active)
                 }.getOrElse { return state.phases.cycleFailed(it.toAppError()) }
 
         registerDeviceIfDue()
 
         val pushResult = pushPhase.push()
-        val pullResult = pullPhase.pull(active, sinceLsn = cursor)
+        val pullResult =
+            start.lifetime?.let { lifetime ->
+                withContext(lifetime) { pullPhase.pull(active, sinceLsn = start.lastLsn) }
+            } ?: pullPhase.pull(active, sinceLsn = start.lastLsn)
         val push =
             when (pushResult) {
                 is PhaseResult.Ok -> {

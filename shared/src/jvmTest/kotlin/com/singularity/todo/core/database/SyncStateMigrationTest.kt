@@ -203,7 +203,15 @@ class SyncStateMigrationTest {
     @Test
     fun `the legacy flat values are adopted once, and a reset cursor is not written back`() =
         runTest {
-            val db = openMigrated()
+            fixture.connect().use { connection ->
+                applyExportedSchema(60, connection)
+                connection
+                    .prepare(
+                        "INSERT INTO profiles(id,name,emoji,color_idx,is_default,created_at,updated_at,user_id) " +
+                            "VALUES ('profile-1','profile-1','',0,0,1,1,'owner-legacy')",
+                    ).use { it.step() }
+            }
+            val db = fixture.database()
             try {
                 val legacy =
                     InMemorySyncPrefs(MutableClock()).apply {
@@ -218,8 +226,6 @@ class SyncStateMigrationTest {
                         idGenerator = SequenceIdGenerator("device"),
                     )
                 val scope = SyncScope("owner-legacy", "profile-1")
-
-                ensureProfile(db, scope.profileId)
 
                 // First use adopts the old values, so the device does not re-download
                 // its whole history on upgrade.

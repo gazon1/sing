@@ -120,11 +120,13 @@ class NotesRepositoryImpl(
     override suspend fun delete(id: NoteId): Result<Unit> =
         runCatchingCancellable {
             unitOfWork.write {
+                val uid = currentUser.scopedUserId.value
+                currentUser.assertScopeAlive(uid)
                 val rows =
                     noteDao.softDeleteForUser(
                         id.value,
                         clock.now().toEpochMilliseconds(),
-                        currentUser.scopedUserId.value.value,
+                        uid.value,
                     )
                 require(rows > 0) { "Note $id not found or not owned by current user" }
                 enqueueFresh(id)
