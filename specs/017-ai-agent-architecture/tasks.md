@@ -18,6 +18,11 @@ contracts/ не создавались — см. plan.md, раздел «Что 
 Этап 9 — исключение: там решения открытых вопросов реализуются в production-коде, и на каждое
 решение пишется тест.
 
+Этап 10 — тоже исключение в своём роде: он не создаёт новую функциональность, а сверяет
+архитектуру AI-интеграции с уже существующим локальным хранилищем и синхронизацией приложения.
+Задачи этапа 10 сгруппированы по направлениям проверки (аудит, границы, AI-данные,
+восстановление, интеграционные проверки).
+
 **Organization**: Задачи сгруппированы по историям пользователя из spec.md: каждая история —
 проверяемое утверждение спецификации, и закрытие задачи означает, что это утверждение
 подтверждено кодом и оформлено в документе.
@@ -41,10 +46,10 @@ contracts/ не создавались — см. plan.md, раздел «Что 
 
 **Purpose**: Привести артефакты Spec Kit в состояние, из которого задачи читаются агентом
 
-- [ ] T001 Убедиться, что каталог фичи существует и содержит `spec.md`, `plan.md`, `checklists/requirements.md` в `specs/017-ai-agent-architecture/`
-- [ ] T002 [P] Проверить, что `.specify/feature.json` содержит `"feature_directory": "specs/017-ai-agent-architecture"`
-- [ ] T003 [P] Прогнать `bash .specify/scripts/bash/check-prerequisites.sh --json --paths-only` и убедиться, что `FEATURE_SPEC` и `TASKS` указывают на файлы этой фичи
-- [ ] T004 [P] Прогнать `rumdl check specs/017-ai-agent-architecture/spec.md specs/017-ai-agent-architecture/plan.md specs/017-ai-agent-architecture/tasks.md specs/017-ai-agent-architecture/checklists/requirements.md` — ноль замечаний
+- [x] T001 Убедиться, что каталог фичи существует и содержит `spec.md`, `plan.md`, `checklists/requirements.md` в `specs/017-ai-agent-architecture/`
+- [x] T002 [P] Проверить, что `.specify/feature.json` содержит `"feature_directory": "specs/017-ai-agent-architecture"`
+- [x] T003 [P] Прогнать `bash .specify/scripts/bash/check-prerequisites.sh --json --paths-only` и убедиться, что `FEATURE_SPEC` и `TASKS` указывают на файлы этой фичи
+- [x] T004 [P] Прогнать `rumdl check specs/017-ai-agent-architecture/spec.md specs/017-ai-agent-architecture/plan.md specs/017-ai-agent-architecture/tasks.md specs/017-ai-agent-architecture/checklists/requirements.md` — ноль замечаний
 
 ---
 
@@ -56,10 +61,10 @@ contracts/ не создавались — см. plan.md, раздел «Что 
 **⚠️ CRITICAL**: Ни одна история не может быть закрыта, пока карта фактов не собрана — иначе
 закрытие истории означало бы «документ так написал», а не «документ верен».
 
-- [ ] T005 Составить карту «компонент → файл → статус» по `shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/`, `shared/src/commonMain/kotlin/com/singularity/todo/core/llm/`, `shared/src/commonMain/kotlin/com/singularity/todo/core/ai/`, `shared/src/commonMain/kotlin/com/singularity/todo/feature/ai/chat/` и сверить её с разделом «Из чего состоит система» в `specs/017-ai-agent-architecture/spec.md`
-- [ ] T006 Сверить границу «ADK против приложения» с `docs/decisions/2026-12-18-the-agent-runtime-is-google-adk.md` и убедиться, что ни один тип ADK не протёк в `shared/src/commonMain/kotlin/com/singularity/todo/core/llm/`, `shared/src/commonMain/kotlin/com/singularity/todo/core/ai/` и `shared/src/commonMain/kotlin/com/singularity/todo/feature/ai/chat/`
-- [ ] T007 [P] Проверить `specs/017-ai-agent-architecture/spec.md` на утверждения о несуществующих возможностях (сессия ADK между заходами, хранение данных в ADK, поддержка iOS) — перенести их в «Открытые вопросы», если они ещё не там
-- [ ] T008 Проверить, что каждое содержательное утверждение в `specs/017-ai-agent-architecture/spec.md` помечено статусом «Реализовано», «Решение», «Требование» или «Открытый вопрос», и что легенда статусов есть в начале документа
+- [x] T005 Составить карту «компонент → файл → статус» по `shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/`, `shared/src/commonMain/kotlin/com/singularity/todo/core/llm/`, `shared/src/commonMain/kotlin/com/singularity/todo/core/ai/`, `shared/src/commonMain/kotlin/com/singularity/todo/feature/ai/chat/` и сверить её с разделом «Из чего состоит система» в `specs/017-ai-agent-architecture/spec.md`
+- [x] T006 Сверить границу «ADK против приложения» с `docs/decisions/2026-12-18-the-agent-runtime-is-google-adk.md` и убедиться, что ни один тип ADK не протёк в `shared/src/commonMain/kotlin/com/singularity/todo/core/llm/`, `shared/src/commonMain/kotlin/com/singularity/todo/core/ai/` и `shared/src/commonMain/kotlin/com/singularity/todo/feature/ai/chat/`
+- [x] T007 [P] Проверить `specs/017-ai-agent-architecture/spec.md` на утверждения о несуществующих возможностях (сессия ADK между заходами, хранение данных в ADK, поддержка iOS) — перенести их в «Открытые вопросы», если они ещё не там
+- [x] T008 Проверить, что каждое содержательное утверждение в `specs/017-ai-agent-architecture/spec.md` помечено статусом «Реализовано», «Решение», «Требование» или «Открытый вопрос», и что легенда статусов есть в начале документа
 
 **Checkpoint**: Карта фактов собрана — утверждения спецификации можно проверять по историям
 
@@ -76,10 +81,10 @@ contracts/ не создавались — см. plan.md, раздел «Что 
 
 ### Documentation for User Story 1
 
-- [ ] T009 [P] [US1] Сверить описание цикла «модель → инструмент → модель» с `shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/AdkTextGen.kt` (метод `runTurn`) и исправить формулировки в `specs/017-ai-agent-architecture/spec.md`
-- [ ] T010 [P] [US1] Сверить примеры инструментов в таблице раздела «Как агент использует инструменты» с каталогом в `shared/src/jvmMain/kotlin/com/singularity/todo/core/di/AiToolsModule.jvm.kt` и `shared/src/androidMain/kotlin/com/singularity/todo/core/di/AiToolsModule.android.kt` — число и названия должны совпадать
-- [ ] T011 [US1] Проверить, что граница раундов (4 раунда инструментов + закрывающий вызов) и её реализация (`RoundBound`, `maxSteps`, `RunConfig.maxLlmCalls`) описаны в `specs/017-ai-agent-architecture/spec.md` верно
-- [ ] T012 [US1] Проверить, что формулировки об ошибках инструмента («arguments did not fit», «the tool failed») соответствуют `shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/AdkToolBridge.kt`
+- [x] T009 [P] [US1] Сверить описание цикла «модель → инструмент → модель» с `shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/AdkTextGen.kt` (метод `runTurn`) и исправить формулировки в `specs/017-ai-agent-architecture/spec.md`
+- [x] T010 [P] [US1] Сверить примеры инструментов в таблице раздела «Как агент использует инструменты» с каталогом в `shared/src/jvmMain/kotlin/com/singularity/todo/core/di/AiToolsModule.jvm.kt` и `shared/src/androidMain/kotlin/com/singularity/todo/core/di/AiToolsModule.android.kt` — число и названия должны совпадать
+- [x] T011 [US1] Проверить, что граница раундов (4 раунда инструментов + закрывающий вызов) и её реализация (`RoundBound`, `maxSteps`, `RunConfig.maxLlmCalls`) описаны в `specs/017-ai-agent-architecture/spec.md` верно
+- [x] T012 [US1] Проверить, что формулировки об ошибках инструмента («arguments did not fit», «the tool failed») соответствуют `shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/AdkToolBridge.kt`
 
 **Checkpoint**: История US1 подтверждена кодом, расхождений в спецификации нет
 
@@ -97,10 +102,10 @@ contracts/ не создавались — см. plan.md, раздел «Что 
 
 ### Documentation for User Story 2
 
-- [ ] T013 [P] [US2] Сверить маршруты MiniMax и CommandCode в таблице раздела «Как подключаются модели» с `config/app-config/parts/Llm.pkl` и `shared/src/commonMain/kotlin/com/singularity/todo/core/llm/LlmProvider.kt`
-- [ ] T014 [P] [US2] Сверить утверждение «ключ читается на каждый запрос» с `shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/AdkProvider.kt` и `shared/src/commonMain/kotlin/com/singularity/todo/core/security/ProfileAwareSecureStorage.kt`
-- [ ] T015 [US2] Проверить, что поведение при пустом ключе и резервная модель при выключенном флаге описаны верно (`shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/AdkTextGen.kt`, `shared/src/commonMain/kotlin/com/singularity/todo/core/llm/ModelResolver.kt`)
-- [ ] T016 [US2] Проверить по всему файлу `specs/017-ai-agent-architecture/spec.md`, что нигде не записано значение API-ключа — только сам факт его наличия и область его хранения
+- [x] T013 [P] [US2] Сверить маршруты MiniMax и CommandCode в таблице раздела «Как подключаются модели» с `config/app-config/parts/Llm.pkl` и `shared/src/commonMain/kotlin/com/singularity/todo/core/llm/LlmProvider.kt`
+- [x] T014 [P] [US2] Сверить утверждение «ключ читается на каждый запрос» с `shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/AdkProvider.kt` и `shared/src/commonMain/kotlin/com/singularity/todo/core/security/ProfileAwareSecureStorage.kt`
+- [x] T015 [US2] Проверить, что поведение при пустом ключе и резервная модель при выключенном флаге описаны верно (`shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/AdkTextGen.kt`, `shared/src/commonMain/kotlin/com/singularity/todo/core/llm/ModelResolver.kt`)
+- [x] T016 [US2] Проверить по всему файлу `specs/017-ai-agent-architecture/spec.md`, что нигде не записано значение API-ключа — только сам факт его наличия и область его хранения
 
 **Checkpoint**: История US2 подтверждена кодом, ключи в документе не раскрыты
 
@@ -118,10 +123,10 @@ contracts/ не создавались — см. plan.md, раздел «Что 
 
 ### Documentation for User Story 3
 
-- [ ] T017 [P] [US3] Сверить таблицу видов ошибок с `shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/AdkFailure.kt` и `shared/src/commonMain/kotlin/com/singularity/todo/core/llm/LlmFailure.kt`
-- [ ] T018 [P] [US3] Сверить семантику отмены (отмена пробрасывается, частичный текст сохраняется, статус «прерван», а не «ошибка») с `shared/src/commonMain/kotlin/com/singularity/todo/feature/ai/chat/ChatViewModel.kt` и `shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/AdkTextGen.kt`
-- [ ] T019 [US3] Проверить, что правило «поток без события завершения — незавершённый заход» совпадает с контрактом в `shared/src/commonMain/kotlin/com/singularity/todo/core/llm/TextGenPort.kt` и `.../core/llm/AgentEvent.kt`
-- [ ] T020 [US3] Проверить, что утверждение о трёх повторах запроса присутствует в `specs/017-ai-agent-architecture/spec.md` и помечено как следствие ADK, а не как решение приложения
+- [x] T017 [P] [US3] Сверить таблицу видов ошибок с `shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/AdkFailure.kt` и `shared/src/commonMain/kotlin/com/singularity/todo/core/llm/LlmFailure.kt`
+- [x] T018 [P] [US3] Сверить семантику отмены (отмена пробрасывается, частичный текст сохраняется, статус «прерван», а не «ошибка») с `shared/src/commonMain/kotlin/com/singularity/todo/feature/ai/chat/ChatViewModel.kt` и `shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/AdkTextGen.kt`
+- [x] T019 [US3] Проверить, что правило «поток без события завершения — незавершённый заход» совпадает с контрактом в `shared/src/commonMain/kotlin/com/singularity/todo/core/llm/TextGenPort.kt` и `.../core/llm/AgentEvent.kt`
+- [x] T020 [US3] Проверить, что утверждение о повторах запроса (до пяти) присутствует в `specs/017-ai-agent-architecture/spec.md` и помечено как поведение слоя адаптеров ADK (`AdkRetryingModel`), а не как следствие настроек ADK
 
 **Checkpoint**: История US3 подтверждена кодом, отмена и ошибки не смешаны
 
@@ -137,9 +142,10 @@ contracts/ не создавались — см. plan.md, раздел «Что 
 
 ### Documentation for User Story 4
 
-- [ ] T021 [P] [US4] Сверить утверждение «история общения живёт в Room» с `shared/src/commonMain/kotlin/com/singularity/todo/feature/ai/chat/persistence/`
-- [ ] T022 [US4] Проверить, что ограничения передаваемой истории (последние заходы, обрезка текста, «(showed a screen)») описаны в `specs/017-ai-agent-architecture/spec.md` верно (`shared/src/commonMain/kotlin/com/singularity/todo/feature/ai/chat/ChatTurn.kt`)
-- [ ] T023 [US4] Проверить, что «память между заходами не хранится в ADK» присутствует в разделе «Открытые вопросы» — сессия ADK создаётся заново на каждый прогон
+- [x] T021 [P] [US4] Сверить утверждение «история общения живёт в Room» с `shared/src/commonMain/kotlin/com/singularity/todo/feature/ai/chat/persistence/`
+- [x] T022 [US4] Проверить, что ограничения передаваемой истории (последние заходы, обрезка текста, «(showed a screen)») описаны в `specs/017-ai-agent-architecture/spec.md` верно (`shared/src/commonMain/kotlin/com/singularity/todo/feature/ai/chat/ChatTurn.kt`)
+- [x] T023 [US4] Проверить, что память между заходами описана как сессия ADK (FR-020), а расхождение
+  про перенос истории между устройствами вынесено в раздел «Конфликты» (FR-015, FR-029)
 
 **Checkpoint**: История US4 подтверждена кодом, источник истины по истории назван верно
 
@@ -150,11 +156,15 @@ contracts/ не создавались — см. plan.md, раздел «Что 
 **Purpose**: Вопрос из «Открытых вопросов» не должен остаться только строкой в документе: у него
 должен быть владелец и следующий шаг
 
-- [ ] T024 Оформить каждый открытый вопрос из раздела «Открытые вопросы» в `specs/017-ai-agent-architecture/spec.md` как issue трекера по `docs/agents/issue-tracker.md` (`gh issue create`) со ссылкой на спецификацию
+- [ ] T024 Оформить каждый открытый вопрос из раздела «Открытые вопросы» **и каждый конфликт из
+  раздела «Конфликты»** в `specs/017-ai-agent-architecture/spec.md` как issue трекера по
+  `docs/agents/issue-tracker.md` (`gh issue create`) со ссылкой на спецификацию. Конфликт про
+  историю диалога требует отдельного решения: синхронизировать её или зафиксировать перенос
+  резервной копией
 - [ ] T025 [P] Оценить вопрос о маршруте Anthropic Messages у CommandCode: если его решение меняет контракт или границу ADK — оформить ADR в `docs/decisions/`, иначе — оставить issue; ADR без необходимости не создаётся
 - [ ] T026 [P] Зафиксировать приблизительность учёта токенов как известное ограничение в issue, без ADR — это не архитектурное решение
-- [ ] T027 [P] Проверить статус концепта `knowledge/architecture/ai-core.md` командой `uv run --project scripts/src --group docs python scripts/documentation/check.py status ai-core`; при устаревании обновить по процедуре `stamp`
-- [ ] T028 [P] Добавить в `knowledge/architecture/ai-core.md` указатель на `specs/017-ai-agent-architecture/spec.md` — чтобы читатель концепта нашёл полную картину
+- [x] T027 [P] Проверить статус концепта `knowledge/architecture/ai-core.md` командой `uv run --project scripts/src --group docs python scripts/documentation/check.py status ai-core`; при устаревании обновить по процедуре `stamp`
+- [x] T028 [P] Добавить в `knowledge/architecture/ai-core.md` указатель на `specs/017-ai-agent-architecture/spec.md` — чтобы читатель концепта нашёл полную картину
 
 ---
 
@@ -162,12 +172,12 @@ contracts/ не создавались — см. plan.md, раздел «Что 
 
 **Purpose**: Проверки, которые относятся ко всей фиче
 
-- [ ] T029 [P] Прогнать `rumdl check` по всем изменённым `.md` фичи
-- [ ] T030 Прогнать `singularity-adr validate` — корпус решений не должен пострадать (хуки `after_tasks` и `before_implement` в `.specify/extensions.yml`)
-- [ ] T031 Прогнать `easement check` — 0 нарушений
-- [ ] T032 Прогнать `./gw :shared:jvmTest --tests '*AdkRuntimeTest'` — поведение, описанное в спецификации, подтверждается тестом против локального Chat Completions-сервера
-- [ ] T033 [P] Проверить `python3 scripts/refresh-decisions-digest.py` — запускать, только если затронут ADR из `docs/decisions/`
-- [ ] T034 Закоммитить и запушить результат в ветку PR (ветка `3777-3778`, PR #3781); проверки CI, pre-commit и pre-push пропускаются по указанию владельца задачи
+- [x] T029 [P] Прогнать `rumdl check` по всем изменённым `.md` фичи
+- [x] T030 Прогнать `singularity-adr validate` — корпус решений не должен пострадать (хуки `after_tasks` и `before_implement` в `.specify/extensions.yml`)
+- [x] T031 Прогнать `easement check` — 0 нарушений
+- [x] T032 Прогнать `./gw :shared:jvmTest --tests '*AdkRuntimeTest'` — поведение, описанное в спецификации, подтверждается тестом против локального Chat Completions-сервера
+- [x] T033 [P] Проверить `python3 scripts/refresh-decisions-digest.py` — запускать, только если затронут ADR из `docs/decisions/`
+- [x] T034 Закоммитить и запушить результат в ветку PR (ветка `3777-3778`, PR #3781); проверки CI, pre-commit и pre-push пропускаются по указанию владельца задачи
 
 ---
 
@@ -179,36 +189,150 @@ contracts/ не создавались — см. plan.md, раздел «Что 
 **⚠️ CRITICAL**: Этот этап меняет production-код. Этапы 1–8 были документационными; здесь
 реализуются принятые решения.
 
+**Состояние этапа**: выполнен коммитами `952d8e0df98` и `1935c5e6db4` — адаптеры ADK, сессия
+диалога, каталог моделей, видимые повторы и маршруты CommandCode в коде есть, тест
+`AdkRuntimeTest` их закрывает.
+
 ### Каталог инструментов, права и ошибки — ADK
 
-- [ ] T035 Создать `AdkToolSet` (`shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/AdkToolSet.kt`) — `Toolset` поверх прикладных `AppTool`: `getTools` отдаёт только то, что разрешено сейчас, `processLlmRequest` убирает объявления выключенных инструментов
-- [ ] T036 Создать `AdkToolErrorHandler` (`.../core/adk/AdkToolErrorHandler.kt`) — `OnToolErrorCallback`, который словами ADK отвечает модели: «arguments did not fit» и «the tool failed»
-- [ ] T037 Перевести `AdkTextGen` на `toolsets` и `onToolErrorCallbacks`; убрать перехват сбоев из `AdkToolBridge`
-- [ ] T038 Обновить ADR `docs/decisions/2026-12-18-the-tools-and-their-rights-are-adks.md` и раздел «Кто за что отвечает» в `specs/017-ai-agent-architecture/spec.md`
+- [x] T035 Создать `AdkToolSet` (`shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/AdkToolSet.kt`) — `Toolset` поверх прикладных `AppTool`: `getTools` отдаёт только то, что разрешено сейчас, `processLlmRequest` убирает объявления выключенных инструментов
+- [x] T036 Создать `AdkToolErrorHandler` (`.../core/adk/AdkToolErrorHandler.kt`) — `OnToolErrorCallback`, который словами ADK отвечает модели: «arguments did not fit» и «the tool failed»
+- [x] T037 Перевести `AdkTextGen` на `toolsets` и `onToolErrorCallbacks`; убрать перехват сбоев из `AdkToolBridge`
+- [x] T038 Обновить ADR `docs/decisions/2026-12-18-the-tools-and-their-rights-are-adks.md` и раздел «Кто за что отвечает» в `specs/017-ai-agent-architecture/spec.md`
 
 ### Память диалога — сессия ADK
 
-- [ ] T039 Создать контракт `AgentSession` (`shared/src/commonMain/kotlin/com/singularity/todo/core/llm/contract/AgentSession.kt`) — имя диалога и слова истории
-- [ ] T040 Создать `AdkSessionService` (`.../core/adk/AdkSessionService.kt`) — `SessionService` в памяти, сессия засевается словами истории только когда она ещё не известна
-- [ ] T041 Перевести `ChatTurn` и `ChatViewModel` на сессию: убрать блок «Conversation so far», передавать `AgentSession` в `TextGenPort.streamChat`
-- [ ] T042 Обновить ADR `docs/decisions/2026-12-18-the-conversation-memory-is-adks-session.md` и раздел «Память о диалоге» в `specs/017-ai-agent-architecture/spec.md`
+- [x] T039 Создать контракт `AgentSession` (`shared/src/commonMain/kotlin/com/singularity/todo/core/llm/contract/AgentSession.kt`) — имя диалога и слова истории
+- [x] T040 Создать `AdkSessionService` (`.../core/adk/AdkSessionService.kt`) — `SessionService` в памяти, сессия засевается словами истории только когда она ещё не известна
+- [x] T041 Перевести `ChatTurn` и `ChatViewModel` на сессию: убрать блок «Conversation so far», передавать `AgentSession` в `TextGenPort.streamChat`
+- [x] T042 Обновить ADR `docs/decisions/2026-12-18-the-conversation-memory-is-adks-session.md` и раздел «Память о диалоге» в `specs/017-ai-agent-architecture/spec.md`
 
 ### Список моделей и видимые повторы
 
-- [ ] T043 Создать `AdkModelCatalog` (`.../core/adk/AdkModelCatalog.kt`) — `GET {baseUrl}/models` тем же HTTP-клиентом, что и у приложения
-- [ ] T044 Удалить `OpenAiModelCatalog`, `ModelListClient`, `OpenAiTimeouts` и зависимость `openai-client`; перенастроить биндинги `ModelCatalogPort` в `AiToolsModule.jvm.kt` и `AiToolsModule.android.kt`
-- [ ] T045 Создать `AdkRetryingModel` (`.../core/adk/AdkRetryingModel.kt`) — повтор только 429/5xx/сети, до пяти раз, с событием `AgentEvent.Retry`
-- [ ] T046 Показать повтор в чате: `AgentEvent.Retry` → состояние `ChatViewModel.State.retryNotice` → строка `retry N/5` в `ChatScreen.kt`
-- [ ] T047 Обновить ADR `docs/decisions/2026-12-18-the-model-catalogue-and-the-retries-live-next-to-the-runtime.md`
+- [x] T043 Создать `AdkModelCatalog` (`.../core/adk/AdkModelCatalog.kt`) — `GET {baseUrl}/models` тем же HTTP-клиентом, что и у приложения
+- [x] T044 Удалить `OpenAiModelCatalog`, `ModelListClient`, `OpenAiTimeouts` и зависимость `openai-client`; перенастроить биндинги `ModelCatalogPort` в `AiToolsModule.jvm.kt` и `AiToolsModule.android.kt`
+- [x] T045 Создать `AdkRetryingModel` (`.../core/adk/AdkRetryingModel.kt`) — повтор только 429/5xx/сети, до пяти раз, с событием `AgentEvent.Retry`
+- [x] T046 Показать повтор в чате: `AgentEvent.Retry` → состояние `ChatViewModel.State.retryNotice` → строка `retry N/5` в `ChatScreen.kt`
+- [x] T047 Обновить ADR `docs/decisions/2026-12-18-the-model-catalogue-and-the-retries-live-next-to-the-runtime.md`
 
 ### Провайдеры и проверки
 
-- [ ] T048 Обновить `config/app-config/parts/Llm.pkl` и `shared/src/commonMain/kotlin/com/singularity/todo/core/llm/LlmProvider.kt` на маршруты CommandCode (`/provider/v1`)
-- [ ] T049 Дополнить `shared/src/jvmTest/kotlin/com/singularity/todo/core/adk/AdkRuntimeTest.kt`: фильтрация инструментов, слова ошибки инструмента, память сессии между двумя заходами, событие повтора, список моделей
-- [ ] T050 Прогнать `./gw :shared:jvmTest`, `singularity-adr validate`, `easement check`, `rumdl check` и `python3 scripts/refresh-decisions-digest.py`
-- [ ] T051 Закоммитить и запушить в ветку `3777-3778` (PR #3781); проверки CI, pre-commit и pre-push пропускаются по указанию владельца задачи
+- [x] T048 Обновить `config/app-config/parts/Llm.pkl` и `shared/src/commonMain/kotlin/com/singularity/todo/core/llm/LlmProvider.kt` на маршруты CommandCode (`/provider/v1`)
+- [x] T049 Дополнить `shared/src/jvmTest/kotlin/com/singularity/todo/core/adk/AdkRuntimeTest.kt`: фильтрация инструментов, слова ошибки инструмента, память сессии между двумя заходами, событие повтора, список моделей
+- [x] T050 Прогнать `./gw :shared:jvmTest`, `singularity-adr validate`, `easement check`, `rumdl check` и `python3 scripts/refresh-decisions-digest.py`
+- [x] T051 Закоммитить и запушить в ветку `3777-3778` (PR #3781); проверки CI, pre-commit и pre-push пропускаются по указанию владельца задачи
 
 ---
+
+---
+
+## Phase 10: Room + Offline-first Sync (актуализация архитектуры)
+
+**Purpose**: Согласовать архитектуру AI-интеграции с существующим локальным хранилищем и
+синхронизацией приложения.
+
+**⚠️ Важно про объём**: синхронизация в проекте **уже реализована** — Outbox, Shadow, HLC,
+field-level patches, Push/Pull, идемпотентность, Cursor, повторы, разрешение конфликтов,
+tombstones, dead-letter и снимок профиля существуют в коде. Поэтому здесь нет задач «создать
+механизм синхронизации»: есть проверка, что границы стоят на месте, сверка документа с
+кодом и оформление найденных расхождений.
+
+**Story**: US5 — данные одинаковы на двух устройствах.
+
+**Что вне scope PR #3781**: задачи, которым нужны правки production-кода или реальные
+устройства, помечены «вне scope». Архитектурное требование при этом остаётся в спецификации.
+
+### Группа A. Аудит и стабилизация
+
+- [ ] T052 [P] Сверить состав существующих механизмов синхронизации с кодом и зафиксировать
+  в `specs/017-ai-agent-architecture/spec.md` таблицу «Механизм → зачем → состояние → где в
+  коде». Проверка: каждая строка таблицы указывает на существующий файл.
+- [ ] T053 Проверить атомарность «данные + Outbox» в `core-database/.../core/database/UnitOfWork.kt`
+  и в местах записи задач, заметок и проектов. Результат: список мест, где патч пишется в
+  той же транзакции, что и данные, — или найденный дефект. Связь: FR-024.
+- [ ] T054 Проверить безопасность курсора: `PullPhase.kt` (`PullStep.Unappliable` не двигает
+  курсор) и `SyncStateEntity.kt` (`last_lsn` — последний **применённый** LSN). Результат:
+  подтверждение или дефект. Связь: FR-025, SC-010.
+- [ ] T055 Проверить идемпотентность в обе стороны: серверная таблица `sync_applied_patches`
+  (ключ `owner_id` + `patch_id`) и разбор `PullPhase`. Результат: подтверждение, что повтор
+  правки и повтор события безопасны. Связь: FR-026, SC-009.
+- [ ] T056 Проверить разрешение конфликтов и удаления: per-field LWW на сервере
+  (`sync_apply_ops`, `sync_hlc_newer`), `deleted_at` и мягкое удаление на клиенте. Связь:
+  FR-027.
+- [ ] T057 Исправить только те дефекты, что подтверждены кодом **и** попадают в scope PR
+  #3781. Всё, что выходит за scope, — отдельный follow-up, а не расширение этого PR.
+
+### Группа B. Архитектурные границы
+
+- [ ] T058 [P] Зафиксировать границы Sync Engine: он не управляет интерфейсом и не содержит
+  доменной логики функций (проверить `SyncEngine.kt`, `PushPhase.kt`, `PullPhase.kt`,
+  `SyncDocumentWriter.kt`). Связь: FR-023.
+- [ ] T059 [P] Зафиксировать границы Room-адаптера: `SyncDocumentWriter` плюс репозитории;
+  убедиться, что правила доступа применяются и на записи.
+- [ ] T060 [P] Зафиксировать границы транспортного адаптера: `SyncApi`, `SyncRpc`,
+  `SupabaseSyncApiClient`, `PostgrestSyncRpc` — протокол и набор вызовов не меняются.
+- [ ] T061 Проверить зависимости модулей: `core-domain` (контракты) → `core-database` (Room)
+  → `shared` (движок и интеграция). Результат: запись в спецификации, что модули
+  `:sync-contract` и `:sync-engine` не создаются — границы уже разделены по существу.
+  Связь: FR-023.
+- [ ] T062 [P] Проверить совместимость с текущим протоколом: `SyncProtocol.kt`
+  (`protocolVersion = 1`) и согласование capabilities (`2026-12-17-sync-capabilities-devices.sql`).
+  Новый транспорт не вводится.
+
+### Группа C. Интеграция AI-данных
+
+- [ ] T063 Определить и записать в спецификацию, какие AI-данные синхронизируются: история
+  диалога — нет, proposals — нет, расход токенов — нет, профиль — да (область аккаунта).
+  Результат: таблица «данные → где → едут ли → почему». Связь: FR-029.
+- [ ] T064 [P] Проверить, что `chat_conversations`, `chat_messages` и `llm_usage` остаются в
+  Room и не дублируются в ADK: `AdkSessionService` — только рабочая память. Связь: FR-029.
+- [ ] T065 [P] Зафиксировать изоляцию credentials: ключи не попадают в Outbox, shadow, журнал
+  событий и не уходят на сервер. Связь: FR-031, FR-006.
+- [ ] T066 [P] Зафиксировать, что ADK не является Sync Engine, а данные приложения для
+  AI-сервиса поступают через серверный слой, а не через прямой доступ к локальной Room.
+  Связь: FR-030.
+
+### Группа D. Восстановление и надёжность
+
+- [ ] T067 Проверить повторы и dead-letter: `PatchRetryPolicy` (откат между попытками, потолок
+  попыток) и `SyncDeadLetter.kt` — патч не теряется и не удаляется молча.
+- [ ] T068 Проверить сценарии «приложение закрылось после отправки» и «сервер применил пакет,
+  ответ не дошёл»: повтор той же правки возвращает прежний ответ и не создаёт дубликат.
+  Связь: SC-009.
+- [ ] T069 Проверить долгий офлайн: изменения копятся в Outbox и уходят после появления сети,
+  ничего не теряется.
+- [ ] T070 Проверить смену аккаунта: `owner_id` и `profile_id` в очереди, курсоре и shadow;
+  данные прошлого пользователя не выходят под новым. Связь: FR-028, SC-011.
+- [ ] T071 Проверить обработку события с неизвестной версией протокола и с неизвестным полем:
+  курсор не двигается, поле не пишется (`sync_field_allowlist`). Связь: FR-025.
+- [ ] T072 Проверить tombstones: удаление на одном устройстве не восстанавливается на другом.
+  Связь: FR-027.
+
+### Группа E. Интеграционные проверки
+
+Для проверок используется существующий двухэкземплярный desktop-харнесс
+(`desktopApp/.../test/helpers/TwoInstanceHarness.kt`, `shared-test-fixtures/.../SharedSyncServer.kt`,
+ADR `2026-10-29-two-instance-desktop-sync-harness.md`) — новый харнесс не создаётся.
+
+- [ ] T073 [P] Проверить сценарий «устройство без сети, потом сеть появилась» на существующем
+  харнессе: изменения доезжают до второго экземпляра. Связь: SC-008.
+- [ ] T074 [P] Проверить сценарий «событие пришло несколько раз»: данные не портятся, курсор
+  не откатывается. Связь: SC-009.
+- [ ] T075 [P] Проверить сценарий «два экземпляра меняют одну сущность»: побеждает правило
+  per-field LWW, результат одинаков на обоих. Связь: FR-027.
+- [ ] T076 [P] Проверить сценарий «удаление на одном экземпляре»: на втором сущность не
+  восстанавливается. Связь: FR-027.
+- [ ] T077 [P] Проверить сценарий «перезапуск приложения после неподтверждённого изменения»:
+  изменение не теряется. Связь: FR-024, SC-009.
+- [ ] T078 [P] Проверить сценарий «два пользователя на одном устройстве»: данные не смешиваются.
+  Связь: FR-028, SC-011.
+- [ ] T079 Проверить связку Android ↔ Desktop на реальных устройствах (**вне scope PR #3781** —
+  отдельный PR): в харнессе второй экземпляр — desktop, поэтому проверка «с Android на
+  Desktop» требует устройства и не выполняется в этом PR. Требование FR-023 и SC-008
+  остаётся в силе.
+- [ ] T080 [P] Прогнать проверки по изменённым документам: `rumdl check` по файлам фичи,
+  `bash .specify/scripts/bash/check-prerequisites.sh --json --paths-only`,
+  `singularity-adr validate`, `easement check`.
 
 ## Dependencies & Execution Order
 
@@ -220,6 +344,8 @@ contracts/ не создавались — см. plan.md, раздел «Что 
   - User stories can then proceed in parallel (if staffed)
   - Or sequentially in priority order (P1 → P1 → P1 → P2)
 - **Polish (Final Phase)**: Depends on all desired user stories being complete
+- **Phase 10 (Room + Offline-first Sync)**: зависит от Phase 2 (карта фактов) и не зависит от
+  остальных этапов; внутри этапа группы B → C → D идут по порядку, группа E — после них
 
 ### User Story Dependencies
 
@@ -294,6 +420,9 @@ Task: "T012 [P] [US1] Проверить, что формулировки об �
   покрыто существующим `shared/src/jvmTest/kotlin/com/singularity/todo/core/adk/AdkRuntimeTest.kt`
 - Этап 9 меняет production-код: он реализует решения, принятые в ходе Clarify, и требует тестов
   на каждое решение (T049)
+- Этап 10 не создаёт новую функциональность: синхронизация уже реализована, поэтому задачи
+  этапа — это сверка границ и оформление расхождений. Правки production-кода, которые из
+  сверки вытекут, оформляются как follow-up и не расширяют PR #3781
 - Коммит после каждой задачи или логической группы
 - Останавливаться на любом checkpoint, чтобы проверить историю отдельно
 - Избегать: расплывчатых задач, конфликтов по одному файлу, зависимостей между историями
