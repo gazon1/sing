@@ -53,9 +53,15 @@ GitHub Actions поверх Gradle/Compose Multiplatform.
 
 **Constraints**: не расширять `permissions`; production-секреты только в
 production-окружениях (`android-signing`, `windows-signing`, `production`);
+
 ручной запуск не получает production-доступ; существующие публичные форматы
 APK/MSI/DEB/RPM и каналы обновления не меняются; `package-lock.json` не
 меняется.
+
+> Обновление 2026-12-19 (задача T029): состав релиза изменён — MSI и
+> окружение `windows-signing` из конвейера убраны, публикуются APK/DEB/RPM
+> (ADR `docs/decisions/2026-12-19-the-release-ships-no-windows-installer.md`).
+> Остальные ограничения раздела остаются в силе.
 
 **Scale/Scope**: 12 исторических тегов (`v0.1.0` … `v0.2.3-rc.7`), 3 опубликованных
 релиза в снимке, 1 автоматический релиз как цель ближайшего шага.

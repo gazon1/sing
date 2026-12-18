@@ -31,7 +31,7 @@
 | FR-010 | Публикатор не создаёт, не удаляет и не переписывает черновик | `.github/workflows/release.yml` | `scripts/tests/test_semantic_release_workflow.py::test_the_publisher_still_never_creates_or_deletes_a_release` | действует |
 | FR-011 | Публикатор ждёт черновик с ограничением по времени; отсутствие — отказ | `scripts/release/wait-for-release-draft.sh` | `scripts/tests/test_semantic_release_workflow.py::test_a_draft_that_does_not_appear_stops_the_publication` | действует |
 | FR-012 | Неотличимая от отсутствия черновика ошибка API приводит к отказу | `scripts/release/wait-for-release-draft.sh` | `scripts/tests/test_semantic_release_workflow.py::test_an_api_that_cannot_answer_stops_the_publication` | действует |
-| FR-013 | Файл считается проверенным по полному списку признаков | `.github/workflows/release.yml` | `scripts/tests/test_release_update_channels.py::test_the_release_is_published_only_after_the_repository_deploy`; `scripts/tests/test_release_update_channels.py::test_android_identity_is_read_from_the_apk`; `scripts/tests/test_release_update_channels.py::test_the_signed_msi_is_verified_before_it_is_staged`; `scripts/tests/test_release_update_channels.py::test_the_publish_refuses_an_incomplete_or_unverified_file_set` | действует |
+| FR-013 | Файл считается проверенным по полному списку признаков | `.github/workflows/release.yml` | `scripts/tests/test_release_update_channels.py::test_the_release_is_published_only_after_the_repository_deploy`; `scripts/tests/test_release_update_channels.py::test_android_identity_is_read_from_the_apk`; `scripts/tests/test_release_update_channels.py::test_the_publish_refuses_an_incomplete_or_unverified_file_set` | действует |
 | FR-014 | Файл читается тем инструментом, который его создал | `.github/workflows/release.yml` | `scripts/tests/test_release_update_channels.py::test_android_identity_is_read_from_the_apk` | действует |
 | FR-015 | Набор прикреплённых файлов сверяется с собранными, суммы проверяются после загрузки | `.github/workflows/release.yml`; `scripts/check-release-tags.py` | `scripts/tests/test_check_release_tags.py::test_consistent_release_passes`; `scripts/tests/test_check_release_tags.py::test_artifact_without_a_checksum_is_a_finding` | действует |
 | FR-016 | Файл чужой версии не прикрепляется | `scripts/check-release-tags.py` | `scripts/tests/test_check_release_tags.py::test_manifest_with_wrong_version_is_a_finding` | действует |
@@ -49,7 +49,7 @@
 | FR-028 | Публикует только назначенный workflow, в окружении `production` | `.github/workflows/release.yml` | `scripts/tests/test_release_update_channels.py::test_only_the_job_that_signs_names_a_signing_environment`; `scripts/tests/test_release_update_channels.py::test_no_build_job_reaches_the_publishing_environment` | действует |
 | FR-029 | Ручной запуск ничего не публикует и не читает production-секреты | `.github/workflows/release.yml` | `scripts/tests/test_release_update_channels.py::test_a_manual_run_reads_no_signing_credential`; `scripts/tests/test_release_update_channels.py::test_a_manual_run_cannot_publish` | действует |
 | FR-030 | Право создавать тег принадлежит только автоматизации релиза | `docs/how-to/release.md` | `scripts/tests/test_release_policy.py::test_the_release_rules_have_one_home` | открыто |
-| FR-031 | Права в workflow — граница только вместе с тем, что шаг исполняет | `.github/workflows/release.yml` | `scripts/tests/test_release_update_channels.py::test_the_manual_android_build_never_receives_the_keystore`; `scripts/tests/test_release_update_channels.py::test_the_manual_windows_build_signs_nothing` | действует |
+| FR-031 | Права в workflow — граница только вместе с тем, что шаг исполняет | `.github/workflows/release.yml` | `scripts/tests/test_release_update_channels.py::test_the_manual_android_build_never_receives_the_keystore`; `scripts/tests/test_release_update_channels.py::test_a_manual_run_reads_no_signing_credential` | действует |
 | FR-032 | Повторный запуск не создаёт второй релиз и не публикует неполный набор | `.github/workflows/release.yml` | `scripts/tests/test_release_update_channels.py::test_the_release_is_published_only_after_the_repository_deploy`; `scripts/tests/test_semantic_release_workflow.py::test_a_retry_of_the_same_commit_does_not_release_twice` | действует |
 | FR-033 | Повторный запуск меняет только собственные файлы того же тега | `.github/workflows/release.yml` | `scripts/tests/test_release_update_channels.py::test_the_release_is_published_only_after_the_repository_deploy` | действует |
 | FR-034 | Ошибка оставляет релиз черновиком, репозиторий пакетов откатывается | `.github/workflows/release.yml` | `scripts/tests/test_release_update_channels.py::test_production_failure_restores_the_saved_tree_before_the_release_is_published`; `scripts/tests/test_release_update_channels.py::test_rollback_is_verified_over_https` | действует |
@@ -60,6 +60,7 @@
 | FR-039 | Неподтверждённый тег не становится базой молча | `scripts/check-release-tags.py`; `config/docs/releases-snapshot.json` | `scripts/tests/test_check_release_tags.py::test_a_tag_the_snapshot_does_not_describe_is_a_finding`; `scripts/tests/test_release_policy.py::test_the_snapshot_cannot_invent_history` | действует |
 | FR-040 | Существующие опубликованные теги и релизы неизменны | `scripts/check-release-tags.py` | `scripts/tests/test_release_policy.py::test_every_historical_tag_is_still_there`; `scripts/tests/test_release_policy.py::test_every_historical_tag_points_into_main` | действует |
 | FR-041 | Документированный способ отключить автоматический релиз | `docs/how-to/release.md` | `scripts/tests/test_release_update_channels.py::test_the_document_says_how_to_turn_the_automation_off` | действует |
+| FR-042 | Релиз не содержит артефакт, который нельзя подписать | `.github/workflows/release.yml` | `scripts/tests/test_release_update_channels.py::test_the_release_ships_no_windows_installer` | действует |
 
 ## Открытые требования
 
@@ -79,7 +80,7 @@
 | #3636, #3637, #3638, #3578 | работа по этим issue выполнена в PR #3674, но issue остаются открытыми: их чек-листы требуют внешних действий (правило тегов, release App, репетиция) | T028 в `specs/017-release-pipeline/tasks.md` |
 | #3639 | работа выполнена целиком и не требует внешних действий — issue закрыт комментарием с разбором чек-листа | T028 в `specs/017-release-pipeline/tasks.md` |
 | ~~`config/docs/releases-snapshot.json`~~ | закрыто: снимок описывает все двенадцать тегов истории с явным состоянием, гейт отказывает на неописанном теге | FR-037 — T016, T017, T018 |
-| ~~Сверка подписи MSI~~ | закрыто: шаг «Verify the MSI signature» проверяет подпись подписанного установщика до того, как он попадёт в набор файлов релиза | FR-013 — T008, T010, T011 |
+| ~~Сверка подписи MSI~~ | закрыто и снято: шаг «Verify the MSI signature» проверял подпись подписанного установщика до того, как он попадёт в набор файлов релиза; установщика в релизе нет, шаг и job удалены | FR-042 — T008, T010, T011 |
 | `docs/how-to/update-channels.md` (раздел о репетиции) | расхождения нет: требование «репетиция не выделяет версию на `main` и не становится вторым источником версии» совпадает с FR-036 | FR-036 — T015, T022 |
 | `docs/architecture/ci.md` (описание релизного гейта) | расхождение было: гейт описан как «R1/R2», а он теперь проверяет ещё и полноту инвентаризации тегов (R3/R4) | FR-037, FR-039 — T018, T022 |
 
@@ -91,6 +92,7 @@
 | Требование | Чем покрыто уже |
 |---|---|
 | FR-026, FR-028, FR-029 (границы прав и ручной запуск) | `scripts/tests/test_release_update_channels.py::test_no_build_job_reaches_the_publishing_environment`, `::test_only_the_job_that_signs_names_a_signing_environment`, `::test_the_manual_twins_name_no_environment_at_all`, `::test_a_manual_run_reads_no_signing_credential` |
+| FR-042 (в релизе нет неподписываемого артефакта) | `scripts/tests/test_release_update_channels.py::test_the_release_ships_no_windows_installer` |
 | FR-032, FR-033 (идемпотентность повторного запуска) | `scripts/tests/test_release_update_channels.py::test_the_release_is_published_only_after_the_repository_deploy` (`--clobber`, ни `gh release create`, ни `gh release delete`), `scripts/tests/test_semantic_release_workflow.py::test_a_published_release_stops_the_publication`, `::test_a_retry_of_the_same_commit_does_not_release_twice` |
 | FR-034, FR-035 (ошибка оставляет черновик, откат репозитория) | `scripts/tests/test_release_update_channels.py::test_production_failure_restores_the_saved_tree_before_the_release_is_published`, `::test_rollback_is_verified_over_https` |
 | FR-023, FR-024 (проверка заголовка) | `scripts/tests/test_pr_title_check.py::test_it_lints_the_title_and_not_the_commits`, `::test_the_title_is_linted_in_one_place_only` |
@@ -102,18 +104,20 @@
 
 | Команда | Код возврата | Что показала |
 |---|---|---|
-| `python3 -m unittest scripts.tests.test_release_policy scripts.tests.test_semantic_release_workflow scripts.tests.test_release_update_channels scripts.tests.test_release_versions scripts.tests.test_pr_title_check scripts.tests.test_check_release_tags scripts.tests.test_release_specification` | 0 | 260 тестов, `OK` (291.6 с) |
+| `python3 -m unittest scripts.tests.test_release_policy scripts.tests.test_semantic_release_workflow scripts.tests.test_release_update_channels scripts.tests.test_release_versions scripts.tests.test_pr_title_check scripts.tests.test_check_release_tags scripts.tests.test_release_specification` | 0 | 259 тестов, `OK` (120.8 с) |
 | `actionlint .github/workflows/release.yml .github/workflows/ci.yml .github/workflows/semantic-release.yml` | 0 | замечаний нет |
 | `python3 -c "yaml.safe_load(...)"` по трём изменённым workflow | 0 | YAML валиден |
-| `rumdl check specs/017-release-pipeline/ docs/how-to/release.md docs/architecture/ci.md` и по двум новым ADR | 0 | замечаний нет (9 файлов) |
+| `rumdl check` по 11 изменённым md (ADR, how-to, specs) | 0 | замечаний нет |
 | `python3 -m unittest scripts.tests.test_check_documentation scripts.tests.test_check_doc_dead_refs scripts.tests.test_check_adr_references` | 0 | 30 тестов, `OK` |
 | `python3 scripts/check-doc-dead-refs.py --strict` | 0 | 116 мёртвых ссылок — все в baseline; 0 path-drift |
 | `python3 scripts/check-release-tags.py` | 0 | «OK — 9 release(s), 12 tag(s) described» |
-| `easement check` | 0 | «0 violation(s), 0 stale, 0 legalized» |
-| `singularity-adr validate` | 0 | 1295 решений, словарь статусов в силе |
-| `python3 scripts/refresh-decisions-digest.py` | 0 | `DIGEST.md` 119 строк (бюджет 120), `DIGEST-full.md` 373 строки |
+| `bash -n scripts/release/release-versions.sh` | 0 | синтаксис в порядке; режим `100755` сохранён |
+| `git diff --check` | 0 | проблем с пробелами нет |
+| `easement check` | 0 | «0 violation(s), 0 stale, 0 legalized» (3713 файлов) |
+| `singularity-adr validate` | 0 | 1296 решений, словарь статусов в силе |
+| `python3 scripts/refresh-decisions-digest.py` | 0 | `DIGEST.md` 119 строк (бюджет 120), `DIGEST-full.md` 372 строки |
 
-Не выполнялось: сборка и публикация APK/MSI/DEB/RPM в релизном окружении,
+Не выполнялось: сборка и публикация APK/DEB/RPM в релизном окружении,
 production-репетиция восстановления (FR-036) и проверка события push тега
 на настоящем релизном App — для них нужны production-credentials и
 операторские действия, которые остаются открытыми (см. «Открытые требования»).

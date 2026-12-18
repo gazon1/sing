@@ -2503,6 +2503,7 @@ jobs:
       publish: true
     secrets:
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
     permissions:
       contents: read
 

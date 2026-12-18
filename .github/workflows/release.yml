@@ -1,14 +1,20 @@
 name: Release
 
 # Tag `v1.2.3` (or `v1.2.3-rc.1`) on a commit that already passed CI on main
-#   -> signed Android APK + Linux .deb/.rpm + Windows .msi -> verified GitHub Release
+#   -> signed Android APK + Linux .deb/.rpm -> verified GitHub Release
 #      plus the signed DNF repository. The repository and HTTPS smoke precede release.
 # workflow_dispatch = dry run: everything is built, only workflow artifacts are kept.
 #   The dry run is UNSIGNED and it holds no production credential: it names no
-#   environment at all, so the keystore, the Authenticode certificate and the
-#   RPM key are not readable by it. The signed build is a job of its own and
-#   runs for the tag push only — a manual run may target any ref, and the code
-#   of that ref is not trusted code.
+#   environment at all, so the keystore and the RPM key are not readable by it.
+#   The signed build is a job of its own and runs for the tag push only — a
+#   manual run may target any ref, and the code of that ref is not trusted code.
+#
+# There is no Windows job. This repository has no Authenticode certificate and
+# the release does not ship an MSI: an installer that cannot be signed is not
+# an artefact the release can vouch for, and a release that waits for a
+# certificate nobody has is a release that never happens. The Windows packaging
+# stays in the build (the Gradle task is still there); the release simply does
+# not claim it.
 
 on:
   push:
@@ -72,10 +78,10 @@ jobs:
           # version is rejected by the script before a build ever sees it.
           scripts/release/release-versions.sh "$RAW" "$GITHUB_SHA"
 
-      # This job reads NO secret. Whether a signing certificate is configured is
+      # This job reads NO secret. Whether a signing credential is configured is
       # a property of the environment, and the environments are where the
       # secrets live: the job that holds a secret is the job that looks at it
-      # (the Windows job) or the job that signs with it (the publish job). A
+      # (the Android job) or the job that signs with it (the publish job). A
       # job that only computes the version of a release has no business
       # holding a signing key.
       - name: Tag must be the release main points at
@@ -247,8 +253,8 @@ jobs:
     # The signing key lives in the `android-signing` environment, and the job
     # that uses it is the only one that gets it. This job builds and verifies an
     # APK; it does not release, tag or publish anything, and it cannot reach the
-    # key that signs the DNF repository — nor the Windows certificate, which
-    # lives in its own environment.
+    # key that signs the DNF repository — that key lives in the environment of
+    # the publish job, and this job names a different one.
     environment: android-signing
     permissions:
       contents: read
@@ -720,245 +726,14 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  # ─── D3: Windows MSI — built on windows-2025, signed with Authenticode ──────────
-  desktop-windows:
-    needs: meta
-    # The production build. It runs for a tag push and for nothing else: this
-    # job names the `windows-signing` environment, and naming it is the grant
-    # — the Authenticode certificate is readable by the job whatever its steps
-    # do. The manual path is a job of its own (`desktop-windows-dry-run`),
-    # which names no environment and signs nothing.
-    if: github.event_name == 'push'
-    # This repository has no Windows signing certificate: there is no
-    # `WINDOWS_CERT_BASE64` / `WINDOWS_CERT_PASSWORD` in the
-    # `windows-signing` environment. Without a guard the job ran, failed its
-    # "Validate signing secrets" step, and — because `publish` needed it — took
-    # the whole release with it. A tag push produced no release at all, which
-    # is why `v0.2.1` shipped without an MSI and why no release could be cut
-    # since.
-    #
-    # The guard is a step, not a job condition: the certificate is an
-    # environment secret, and the `secrets` context is not available in a
-    # job-level `if`. So the job looks at the certificate itself and says
-    # whether there is one, and the publish job reads that answer as an output.
-    #
-    # The dispatch path is a job of its own (`desktop-windows-dry-run`): it
-    # builds the same MSI without a certificate, so the packaging stays
-    # exercised even when the release cannot sign it — and the dry run never
-    # holds the certificate.
-    runs-on: windows-2025
-    timeout-minutes: 45
-    # The Authenticode certificate lives in the `windows-signing` environment,
-    # and only this job names it: the Android keystore is in another one, and
-    # this job cannot reach it.
-    environment: windows-signing
-    permissions:
-      contents: read
-    outputs:
-      # Whether this repository can SIGN a Windows installer. The publish job
-      # reads it: an MSI is required of the release only when there is a
-      # certificate to sign it with.
-      msi: ${{ steps.cert.outputs.present }}
-    env:
-      VERSION: ${{ needs.meta.outputs.version }}
-      VERSION_CODE: ${{ needs.meta.outputs.version_code }}
-      PKG_VERSION: ${{ needs.meta.outputs.package_version }}
-    steps:
-      - name: Look for the Windows signing certificate
-        id: cert
-        shell: bash
-        env:
-          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
-          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
-        run: |
-          if [ -n "${WINDOWS_CERT_BASE64:-}" ] && [ -n "${WINDOWS_CERT_PASSWORD:-}" ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No WINDOWS_CERT_BASE64/WINDOWS_CERT_PASSWORD — the Windows MSI is skipped and the release ships without one"
-          fi
-
-      - uses: actions/checkout@v7
-
-      - uses: ./.github/actions/setup-jvm-gradle
-
-      - name: Build MSI
-        if: steps.cert.outputs.present == 'true'
-        run: |
-          .\gradlew.bat :desktopApp:packageMsi `
-            -PpackageVersion="$env:PKG_VERSION" `
-            -PdesktopAppVersion="$env:VERSION" `
-            -PdesktopAppVersionCode="$env:VERSION_CODE"
-
-      - name: Locate MSI
-        if: steps.cert.outputs.present == 'true'
-        shell: bash
-        id: locate
-        run: |
-          shopt -s nullglob
-          matches=(desktopApp/build/compose/binaries/main/msi/*.msi)
-          if (( ! ${#matches[@]} )); then
-            echo "::error::No MSI was built" >&2
-            exit 1
-          fi
-          msi="${matches[0]}"
-          echo "msi=$msi" >> "$GITHUB_OUTPUT"
-
-      - name: Validate signing secrets
-        if: steps.cert.outputs.present == 'true'
-        shell: bash
-        env:
-          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
-          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
-        run: |
-          # Fail-closed: missing secrets must not silently produce an unsigned installer.
-          # GitHub Actions expands a missing secret to an empty string, so the check
-          # below is sufficient to detect both "secret not set" and "empty secret".
-          if [[ -z "${WINDOWS_CERT_BASE64:-}" || -z "${WINDOWS_CERT_PASSWORD:-}" ]]; then
-            echo "::error::WINDOWS_CERT_BASE64 or WINDOWS_CERT_PASSWORD is not set; signing will be skipped" >&2
-            exit 1
-          fi
-
-      - name: Sign MSI (Authenticode)
-        if: steps.cert.outputs.present == 'true'
-        env:
-          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
-          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
-        run: |
-          cert_path=/c/cert.pfx
-          echo "$WINDOWS_CERT_BASE64" | base64 -d > "$cert_path"
-          # signtool is on the PATH in windows-2025 runner when the SDK is present.
-          # Fall back to osslsigncode if signtool is not available.
-          if command -v signtool &>/dev/null; then
-            signtool sign /f "$cert_path" /p "$WINDOWS_CERT_PASSWORD" /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "${{ steps.locate.outputs.msi }}"
-          elif command -v osslsigncode &>/dev/null; then
-            osslsigncode sign -certs "$cert_path" -key "$cert_path" -pass "$WINDOWS_CERT_PASSWORD" -n "Singularity Todo" -i "https://singularity.todo" -t http://timestamp.digicert.com -h sha256 -in "${{ steps.locate.outputs.msi }}" -out "${{ steps.locate.outputs.msi }}.signed"
-            mv "${{ steps.locate.outputs.msi }}.signed" "${{ steps.locate.outputs.msi }}"
-          else
-            echo "::error::Neither signtool nor osslsigncode is available on this runner" >&2
-            exit 1
-          fi
-
-      # A signature is a claim; only a verification turns it into a fact. The
-      # step below checks the signature of the very file that is about to be
-      # staged, and it fails closed: an MSI whose signature cannot be verified
-      # is not published.
-      #
-      # It reads no secret. The certificate is not needed to check a
-      # signature, and a step that could read the password is a step that can
-      # leak it. The dry-run job has no such step: its MSI is unsigned, and
-      # there is nothing to verify.
-      - name: Verify the MSI signature
-        if: steps.cert.outputs.present == 'true'
-        shell: bash
-        run: |
-          msi="${{ steps.locate.outputs.msi }}"
-          # The same two tools the signing step may use, in the same order:
-          # signtool is the tool of the Windows SDK, osslsigncode the fallback
-          # for a runner that has no SDK. A runner with neither cannot verify
-          # anything, and that is a refusal rather than a pass.
-          if command -v signtool &>/dev/null; then
-            # /pa — verify against the Authenticode policy; /v — say what was
-            # verified, so the log carries the certificate that signed it.
-            signtool verify /pa /v "$msi"
-          elif command -v osslsigncode &>/dev/null; then
-            osslsigncode verify -in "$msi"
-          else
-            echo "::error::Neither signtool nor osslsigncode is available on this runner — the MSI signature cannot be verified" >&2
-            exit 1
-          fi
-
-      - name: Stage signed MSI
-        if: steps.cert.outputs.present == 'true'
-        run: |
-          mkdir -p dist
-          cp "${{ steps.locate.outputs.msi }}" "dist/singularity-$env:VERSION-windows-x64.msi"
-
-      - name: Install and smoke the packaged launcher
-        if: steps.cert.outputs.present == 'true'
-        run: |
-          # Smoke runs directly on the runner (a transient VM, not persistent).
-          # PowerShell is available on windows-2025 without any setup.
-          powershell -ExecutionPolicy Bypass -File "$GITHUB_WORKSPACE/scripts/release/install-and-smoke-msi.ps1" \
-            -MsiPath "${{ steps.locate.outputs.msi }}" \
-            -ExpectVersion "$env:VERSION"
-
-      - uses: actions/upload-artifact@v7
-        if: steps.cert.outputs.present == 'true'
-        with:
-          name: release-desktop-windows-x64-msi
-          path: dist/*.msi
-          if-no-files-found: error
-
-  # The manual twin of the job above: the same MSI, unsigned and without
-  # a credential.
-  #
-  # It names no environment, so the Authenticode certificate is not readable
-  # by it — the `secrets` context of a job is the union of the secrets of the
-  # environments it names, and this job names none. Nothing is signed and
-  # nothing is read: the packaging is exercised, the credential is not
-  # touched.
-  desktop-windows-dry-run:
-    needs: meta
-    if: github.event_name != 'push'
-    runs-on: windows-2025
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    env:
-      VERSION: ${{ needs.meta.outputs.version }}
-      VERSION_CODE: ${{ needs.meta.outputs.version_code }}
-      PKG_VERSION: ${{ needs.meta.outputs.package_version }}
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: ./.github/actions/setup-jvm-gradle
-
-      - name: Build MSI
-        run: |
-          .\gradlew.bat :desktopApp:packageMsi `
-            -PpackageVersion="$env:PKG_VERSION" `
-            -PdesktopAppVersion="$env:VERSION" `
-            -PdesktopAppVersionCode="$env:VERSION_CODE"
-
-      - name: Locate MSI
-        shell: bash
-        id: locate
-        run: |
-          shopt -s nullglob
-          matches=(desktopApp/build/compose/binaries/main/msi/*.msi)
-          if (( ! ${#matches[@]} )); then
-            echo "::error::No MSI was built" >&2
-            exit 1
-          fi
-          msi="${matches[0]}"
-          echo "msi=$msi" >> "$GITHUB_OUTPUT"
-
-      # The MSI is staged unsigned. The dry run publishes nothing, and an
-      # unsigned installer is the honest artefact of a build that had no
-      # certificate: a signed one would be a signature without a key.
-      - name: Stage the unsigned MSI
-        run: |
-          mkdir -p dist
-          cp "${{ steps.locate.outputs.msi }}" "dist/singularity-$env:VERSION-windows-x64.msi"
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release-desktop-windows-x64-msi-dry-run
-          path: dist/*.msi
-          if-no-files-found: error
-
   publish:
-    needs: [meta, android, desktop, desktop-windows]
+    needs: [meta, android, desktop]
     # `always()`, because a job that was skipped — a dependency that did not
     # run — skips the whole job that needs it, and the explicit result checks
-    # are what actually decide: Android and Linux are always required, and the
-    # MSI is required only when its signing certificate is configured.
+    # are what actually decide: Android and Linux are always required.
     #
     # The `desktop` job is a matrix; `needs.desktop.result` is `success` only
-    # when every matrix leg succeeded. The Windows job says whether there is a
-    # certificate to sign the MSI with; when there is, a Windows failure blocks
-    # the release.
+    # when every matrix leg succeeded.
     #
     # The RPM signing key is not checked here: it is an environment secret, and
     # this job is the only one that can see it. The check is the first step of
@@ -970,7 +745,6 @@ jobs:
       && needs.meta.result == 'success'
       && needs.android.result == 'success'
       && needs.desktop.result == 'success'
-      && (needs.desktop-windows.outputs.msi != 'true' || needs.desktop-windows.result == 'success')
     runs-on: ubuntu-24.04
     # Three full gh-pages publishes (staging, cleanup, production) each clone
     # and rewrite the report history, then the Fedora smoke runs twice. A
@@ -1061,7 +835,7 @@ jobs:
           PRERELEASE: ${{ needs.meta.outputs.prerelease }}
         run: |
           shopt -s nullglob
-          artifacts=(dist/*.apk dist/*.deb dist/*.rpm dist/*.msi dist/RPM-SCRIPTS.txt)
+          artifacts=(dist/*.apk dist/*.deb dist/*.rpm dist/RPM-SCRIPTS.txt)
           if (( ! ${#artifacts[@]} )); then
             echo "::error::no artifacts to describe — the release would ship a manifest naming nothing"
             exit 1

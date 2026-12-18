@@ -92,8 +92,12 @@ package or an unsigned `repomd.xml`.
 
 Linux prereleases use `~`, not a dropped dash: `v0.2.2-rc.1` ships as
 `0.2.2~rc.1`. RPM orders that below `0.2.2~rc.2` and `0.2.2`, so `dnf upgrade` moves
-an RC installation to the next RC and then to the final release. The MSI keeps the
-numeric `0.2.2`, which is the only form Windows Installer accepts.
+an RC installation to the next RC and then to the final release.
+
+The release ships no Windows installer. This repository has no Authenticode
+certificate, and an installer that cannot be signed is not an artefact the
+release can vouch for. The Windows packaging still exists in the build; the
+release simply does not claim it.
 
 The repository and key are served over HTTPS from the gh-pages branch through
 raw.githubusercontent.com. The release smoke rejects a redirect, so the first install
@@ -161,11 +165,10 @@ The key should be dedicated to release signing and must not be used for personal
 or code signing. The secret is the protection around the private key; keep the key
 unlocked for the non-interactive release job.
 
-The Android keystore lives in the `android-signing` environment, the Windows
-certificate in `windows-signing`, and the RPM key and the DNF repository
-credentials in `production`. A release job that cannot see the secret it needs
-fails closed with an explicit message. See `docs/how-to/release.md` for the
-whole matrix.
+The Android keystore lives in the `android-signing` environment, and the RPM key
+and the DNF repository credentials in `production`. A release job that cannot
+see the secret it needs fails closed with an explicit message. See
+`docs/how-to/release.md` for the whole matrix.
 
 The publication sequence is:
 

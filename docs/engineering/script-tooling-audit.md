@@ -321,7 +321,7 @@ one of:
 
 | Entry point | Purpose | I/O | Callers | Test | Disposition |
 |---|---|---|---|---|---|
-| `scripts/release/install-and-smoke-msi.ps1` | install-and-smoke-msi.ps1 — install an MSI-built Singularity and run it. | — | release.yml | no | KEEP |
+| `scripts/release/install-and-smoke-msi.ps1` | install-and-smoke-msi.ps1 — install an MSI-built Singularity and run it. | — | manual (the release workflow stopped building an MSI on 2026-12-19) | no | KEEP |
 | `scripts/release/install-and-smoke.py` | install-and-smoke.py — install a packaged Singularity build and run it. | — | release.yml; docs ×1 | yes | KEEP |
 | `scripts/release/rpm_repository.py` | rpm_repository.py - turn the release RPM into a signed DNF repository. | --dist, --key-id, --gnupg-home, --site, --base-url, --package-base-url, --allow-external-packages | release.yml; docs ×3 | yes | KEEP |
 | `scripts/release/release-versions.sh` | The version facts of a release, derived from its tag: the SemVer string, the Android version code, the MSI-safe base and the Debian/RPM `~` form. | --version-code | release.yml; docs ×2 | yes | KEEP |

@@ -8,6 +8,15 @@ issue: '#3578'
 
 # The release pipeline is scoped by environments and least-privilege permissions
 
+> **The `desktop-windows` row of the table below is historical** (decided on
+> 2026-12-19, issue 3674). The Windows job and the `windows-signing` environment are
+> deleted: the release ships no Windows installer, because there is no
+> Authenticode certificate to sign it with. The rule of this decision — one
+> credential per environment, one environment per credential, and the
+> environment assignment as the boundary — stands for the jobs that remain.
+> See
+> `docs/decisions/2026-12-19-the-release-ships-no-windows-installer.md`.
+
 ## Context
 
 The release workflow builds signed Android and Linux packages, optionally signs

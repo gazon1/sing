@@ -196,6 +196,7 @@ workflow, а ручной тег невозможен.
 - [X] T026 [P] Выполнить `easement check` (ожидаемый код возврата 0) и `singularity-adr validate` — убедиться, что добавленные файлы не нарушили архитектурные границы и корпус решений
 - [X] T027 Принять решение о базе расчёта версии и о способе отключения автоматического релиза (FR-041): если закрытие инвентаризации (#3640) меняет ранее записанное решение, создать новую ADR в `docs/decisions/` со ссылкой `supersedes` на прежнюю (принцип IV конституции: принятые ADR не редактируются), затем пересобрать `DIGEST.md` командой `python3 scripts/refresh-decisions-digest.py`
 - [X] T028 Закрыть issue, работа по которым фактически выполнена: #3578, #3636, #3637, #3638, #3639, #3648 — в комментарии указать, какие FR и какие задачи закрывают каждый пункт чек-листа; issue, требующие внешних действий (правило тегов, репетиция), оставить открытыми со ссылкой на оставшиеся задачи
+- [X] T029 Изменить состав релиза: удалить job `desktop-windows` и `desktop-windows-dry-run` из `.github/workflows/release.yml`, убрать `WINDOWS_CERT_*`, окружение `windows-signing` и MSI-клаузу из условия `publish`; добавить в `spec.md` требование **FR-042** (релиз не содержит артефакт, который нельзя подписать), обновить `traceability.md`, `docs/how-to/release.md`, `docs/how-to/update-channels.md` и `docs/how-to/rustore-release.md`; принять ADR `docs/decisions/2026-12-19-the-release-ships-no-windows-installer.md` с `supersedes` на `2026-11-19-a-release-without-a-windows-certificate-still-ships.md`
 
 ---
 

@@ -289,6 +289,25 @@ class SemanticReleaseWorkflowTest(unittest.TestCase):
         self.assertNotIn("secrets.GITHUB_TOKEN", str(app_step.get("with")))
         self.assertNotIn("secrets.GITHUB_TOKEN", self._run())
 
+    def test_the_app_id_is_read_from_either_storage(self) -> None:
+        # The App id is a number, and where the operator keeps it is their
+        # choice: a repository variable or a repository secret. The workflow
+        # reads the variable first and the secret second, so an operator who
+        # stored it either way gets a working App.
+        app_step = next(
+            step for step in _steps(self.job)
+            if str(step.get("uses", "")).startswith("actions/create-github-app-token")
+        )
+        app_id = str((app_step.get("with") or {}).get("app-id"))
+        self.assertIn("vars.RELEASE_APP_ID", app_id)
+        self.assertIn("secrets.RELEASE_APP_ID", app_id)
+        # The secret is declared to the reusable workflow, so the caller can
+        # hand it over explicitly.
+        call = self._triggers()["workflow_call"]
+        self.assertIn("RELEASE_APP_ID", call["secrets"])
+        # The key is a secret in both readings.
+        self.assertIn("secrets.RELEASE_APP_PRIVATE_KEY", str(app_step.get("with")))
+
     def test_the_app_token_is_minted_before_the_checkout(self) -> None:
         # `actions/checkout` saves the credential it was given in the local
         # Git configuration, and semantic-release pushes the tag to the remote
@@ -590,6 +609,15 @@ class CiWorkflowTest(unittest.TestCase):
         self.assertIs(job.get("with", {}).get("publish"), True)
         # The App key is handed over explicitly, not with secrets: inherit.
         self.assertIn("RELEASE_APP_PRIVATE_KEY", str(job.get("secrets")))
+        self.assertNotIn("inherit", str(job.get("secrets")))
+
+    def test_the_caller_hands_over_the_app_id_as_well(self) -> None:
+        # The App id may live in a repository secret instead of a variable,
+        # and a reusable workflow cannot read the caller's secrets on its
+        # own: the caller has to hand the id over explicitly, the same way
+        # it hands over the key.
+        job = self.jobs.get(RELEASE_JOB) or {}
+        self.assertIn("RELEASE_APP_ID", str(job.get("secrets")))
         self.assertNotIn("inherit", str(job.get("secrets")))
 
     def test_a_change_of_the_integration_runs_the_release_policy_tests(self) -> None:
@@ -1038,7 +1066,7 @@ class PublisherTagTriggerTest(unittest.TestCase):
 
     def test_every_build_and_publication_needs_the_version(self) -> None:
         jobs = self.workflow["jobs"]
-        for name in ("android", "desktop", "desktop-windows"):
+        for name in ("android", "desktop"):
             needs = jobs[name].get("needs") or []
             self.assertIn("meta", needs, f"{name} does not need the version")
         publish_needs = jobs["publish"].get("needs") or []

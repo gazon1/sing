@@ -38,6 +38,11 @@ on:
     secrets:
       RELEASE_APP_PRIVATE_KEY:
         required: true
+      RELEASE_APP_ID:
+        # The App id may live in the repository as a variable or as a secret.
+        # Both are read: the number identifies the App, and the key is the
+        # credential that speaks for it.
+        required: false
   workflow_dispatch:
     # A manual run is always a dry run. There is no input that turns it into
     # a release: the production release is the CI pipeline's job alone.
@@ -113,7 +118,12 @@ jobs:
         if: inputs.publish == true
         uses: actions/create-github-app-token@v2
         with:
-          app-id: ${{ vars.RELEASE_APP_ID }}
+          # The App id is read from the repository variable first and from the
+          # repository secret second. The App id is a number, not a credential
+          # — but a number that identifies the credential holder is still
+          # something worth keeping out of a public place, and both storages
+          # are read so that the App works whichever one holds it.
+          app-id: ${{ vars.RELEASE_APP_ID || secrets.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 
       # The credential of the checkout below is this token, and this step is

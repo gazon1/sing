@@ -8,6 +8,15 @@ issue: '#3674'
 
 # The dry run holds no signing credential — the boundary is the job environment
 
+> **The Windows half is historical (2026-12-19, #3674).** The
+> `desktop-windows` and `desktop-windows-dry-run` jobs are deleted: the
+> release ships no Windows installer, because there is no Authenticode
+> certificate to sign it with. The rule of this decision — a job that names an
+> environment holds its credential, and only the absence of the environment
+> creates the isolation — stands for the Android job, which is the one that
+> holds a signing key. See
+> `docs/decisions/2026-12-19-the-release-ships-no-windows-installer.md`.
+
 ## Context
 
 `release.yml` can be started by hand (`workflow_dispatch`) as well as by the tag

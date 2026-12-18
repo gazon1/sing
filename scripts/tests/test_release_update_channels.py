@@ -156,31 +156,27 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertEqual(publish.get("environment"), "production")
         self.assertEqual(publish.get("permissions"), {"contents": "write"})
 
-    def test_windows_is_required_only_when_its_certificate_is_configured(self):
-        condition = str(self.jobs["publish"].get("if"))
-        self.assertIn("needs.desktop-windows.outputs.msi != 'true'", condition)
-        self.assertIn("needs.desktop-windows.result == 'success'", condition)
-        # The certificate is an environment secret, so the job that holds it is
-        # the job that checks it; the answer travels as a job output, not as a
-        # secret read by the version computation.
-        windows = self.jobs["desktop-windows"]
-        self.assertEqual(windows.get("environment"), "windows-signing")
-        cert = step_named(windows, "Look for the Windows signing certificate")
-        self.assertIn("present", str(cert))
-        self.assertEqual(windows["outputs"]["msi"], "${{ steps.cert.outputs.present }}")
-        self.assertNotIn("windows_cert", self.jobs["meta"]["outputs"])
+    def test_the_release_ships_no_windows_installer(self):
+        # This repository has no Authenticode certificate, so the release does
+        # not ship an MSI. The Windows job is gone rather than disabled: a job
+        # that waits for a certificate nobody has is a release that never
+        # happens, and the environment that would have held that certificate
+        # goes with it.
+        self.assertNotIn("desktop-windows", self.jobs)
+        self.assertNotIn("desktop-windows-dry-run", self.jobs)
+        workflow = str(self.workflow)
+        self.assertNotIn("WINDOWS_CERT", workflow)
+        self.assertNotIn("windows-signing", workflow)
+        self.assertNotIn("*.msi", workflow)
 
     def test_each_signing_credential_has_an_environment_of_its_own(self):
         # One credential per environment. A shared environment would have given
-        # the Android job the Windows certificate and the Windows job the
-        # Android keystore.
+        # the Android job the key of the RPM repository.
         android = self.jobs["android"]
-        windows = self.jobs["desktop-windows"]
         publish = self.jobs["publish"]
         self.assertEqual("android-signing", android.get("environment"))
-        self.assertEqual("windows-signing", windows.get("environment"))
         self.assertEqual("production", publish.get("environment"))
-        self.assertNotEqual(android.get("environment"), windows.get("environment"))
+        self.assertNotEqual(android.get("environment"), publish.get("environment"))
 
     def test_only_the_job_that_signs_names_a_signing_environment(self):
         owners = {
@@ -188,17 +184,13 @@ class ReleaseWorkflowTest(unittest.TestCase):
             for name, job in self.jobs.items()
             if job.get("environment") in {"android-signing", "windows-signing"}
         }
-        self.assertEqual(
-            {"android-signing": "android", "windows-signing": "desktop-windows"},
-            owners,
-        )
+        self.assertEqual({"android-signing": "android"}, owners)
 
     def test_the_manual_twins_name_no_environment_at_all(self):
         # The manual twin of a signing job names no environment: naming one IS
         # the grant, so a twin that named one would hold the credential even
         # if none of its steps read it.
-        for name in ("android-dry-run", "desktop-windows-dry-run"):
-            self.assertIsNone(self.jobs[name].get("environment"), name)
+        self.assertIsNone(self.jobs["android-dry-run"].get("environment"))
 
     def test_no_build_job_reaches_the_publishing_environment(self):
         for name, job in self.jobs.items():
@@ -243,7 +235,6 @@ class ReleaseWorkflowTest(unittest.TestCase):
             "ANDROID_KEYSTORE",
             "ANDROID_KEY_ALIAS",
             "ANDROID_KEY_PASSWORD",
-            "WINDOWS_CERT",
         ):
             self.assertNotIn(secret, publish, f"the publish job can read {secret}")
 
@@ -528,8 +519,8 @@ class DryRunSecretBoundaryTest(unittest.TestCase):
     code of that ref — so a manual run is not trusted code, whatever started
     it. The boundary is therefore not a condition on a signing step: it is the
     environment of a job. A job that names `android-signing` holds the
-    production keystore, and a job that names `windows-signing` holds the
-    Authenticode certificate, whether or not any of its steps read them.
+    production keystore, and a job that names `production` holds the key of
+    the RPM repository, whether or not any of its steps read them.
 
     So the signed build and the unsigned build are two jobs, and only the
     signed one names an environment. These tests read the workflow and
@@ -543,12 +534,10 @@ class DryRunSecretBoundaryTest(unittest.TestCase):
         "ANDROID_KEYSTORE_PASSWORD",
         "ANDROID_KEY_ALIAS",
         "ANDROID_KEY_PASSWORD",
-        "WINDOWS_CERT_BASE64",
-        "WINDOWS_CERT_PASSWORD",
     )
 
     #: The environments that hold a credential of the release.
-    SIGNING_ENVIRONMENTS = {"android-signing", "windows-signing", "production"}
+    SIGNING_ENVIRONMENTS = {"android-signing", "production"}
 
     def setUp(self):
         self.workflow = load(RELEASE)
@@ -586,9 +575,8 @@ class DryRunSecretBoundaryTest(unittest.TestCase):
 
     def test_a_manual_run_starts_no_job_that_names_an_environment(self):
         manual = self._manual_jobs()
-        # The manual twins are there, and they are the only build jobs.
+        # The manual twin is there, and it is the only build job.
         self.assertIn("android-dry-run", manual)
-        self.assertIn("desktop-windows-dry-run", manual)
         for name, job in manual.items():
             self.assertIsNone(
                 job.get("environment"), f"{name} holds an environment on a manual run"
@@ -596,7 +584,7 @@ class DryRunSecretBoundaryTest(unittest.TestCase):
 
     def test_a_manual_run_starts_no_signed_build(self):
         manual = self._manual_jobs()
-        for name in ("android", "desktop-windows", "publish", "cleanup-staging"):
+        for name in ("android", "publish", "cleanup-staging"):
             self.assertNotIn(name, manual, f"a manual run starts {name}")
 
     def test_a_manual_run_reads_no_signing_credential(self):
@@ -654,58 +642,6 @@ class DryRunSecretBoundaryTest(unittest.TestCase):
         self.assertIn("ANDROID_KEYSTORE_BASE64", str(provision.get("env")))
         self.assertIn("exit 1", provision["run"])
 
-    def test_the_manual_windows_build_signs_nothing(self):
-        job = self.jobs["desktop-windows-dry-run"]
-        names = step_names(job)
-        self.assertNotIn("Sign MSI (Authenticode)", names)
-        self.assertNotIn("Validate signing secrets", names)
-        for step in steps(job):
-            self.assertNotIn("WINDOWS_CERT", str(step))
-        # The MSI is staged, and it is unsigned: there was no certificate.
-        stage = step_named(job, "Stage the unsigned MSI")
-        self.assertIn("windows-x64.msi", stage["run"])
-
-    def test_the_signed_msi_is_verified_before_it_is_staged(self):
-        # Signing is not verifying: the fact that a certificate was applied to
-        # the file says nothing about whether the file carries a valid
-        # signature. The step below is the check that turns the first into the
-        # second, and it has to happen before the installer is staged and
-        # uploaded.
-        job = self.jobs["desktop-windows"]
-        names = step_names(job)
-        self.assertIn("Verify the MSI signature", names)
-        signed = names.index("Sign MSI (Authenticode)")
-        verified = names.index("Verify the MSI signature")
-        staged = names.index("Stage signed MSI")
-        self.assertLess(signed, verified)
-        self.assertLess(verified, staged)
-
-        step = step_named(job, "Verify the MSI signature")
-        run = step["run"]
-        # The signature is verified with a tool that can verify it — the same
-        # two tools the signing step may use.
-        self.assertIn("signtool verify", run)
-        self.assertIn("osslsigncode verify", run)
-        # Fail-closed: a runner with no verification tool refuses instead of
-        # publishing an unverified installer.
-        self.assertIn("exit 1", run)
-        # The step reads no secret. The certificate is not needed to check a
-        # signature, and a step that can read the password is a step that can
-        # leak it.
-        self.assertNotIn("secrets.", str(step.get("env") or ""))
-        self.assertNotIn("WINDOWS_CERT", str(step))
-        # A failed verification must not be ignored: no `continue-on-error`,
-        # no `|| true`.
-        self.assertNotIn("continue-on-error", step)
-        self.assertNotIn("|| true", run)
-
-    def test_the_unsigned_msi_is_not_verified(self):
-        # The dry run has no certificate, so its MSI carries no signature, so
-        # there is nothing to verify: a verification step there would fail
-        # the dry run for the wrong reason.
-        job = self.jobs["desktop-windows-dry-run"]
-        self.assertNotIn("Verify the MSI signature", step_names(job))
-
     def test_the_publish_refuses_an_incomplete_or_unverified_file_set(self):
         publish = self.jobs["publish"]
         names = step_names(publish)
@@ -737,19 +673,14 @@ class DryRunSecretBoundaryTest(unittest.TestCase):
         )
 
         # The platform packages are required by the job conditions, not by
-        # luck: the Android and the desktop jobs must have succeeded, and the
-        # Windows one must have succeeded whenever there is a certificate to
-        # sign the MSI with.
+        # luck: the Android and the desktop jobs must have succeeded.
         condition = str(publish.get("if"))
         self.assertIn("needs.android.result == 'success'", condition)
         self.assertIn("needs.desktop.result == 'success'", condition)
-        self.assertIn("needs.desktop-windows.outputs.msi != 'true'", condition)
-        self.assertIn("needs.desktop-windows.result == 'success'", condition)
 
     def test_the_dry_run_artifacts_carry_a_name_of_their_own(self):
-        # The publisher downloads every artifact named `release-*`. An unsigned
-        # APK and an unsigned MSI must not answer to the names the publisher
-        # collects.
+        # The publisher downloads every artifact named `release-*`. An
+        # unsigned APK must not answer to the names the publisher collects.
         def artifact(name):
             for step in steps(self.jobs[name]):
                 value = (step.get("with") or {}).get("name")
@@ -759,13 +690,6 @@ class DryRunSecretBoundaryTest(unittest.TestCase):
 
         self.assertEqual("release-android", artifact("android"))
         self.assertEqual("release-android-dry-run", artifact("android-dry-run"))
-        self.assertEqual(
-            "release-desktop-windows-x64-msi", artifact("desktop-windows")
-        )
-        self.assertEqual(
-            "release-desktop-windows-x64-msi-dry-run",
-            artifact("desktop-windows-dry-run"),
-        )
 
     def test_a_manual_run_cannot_publish(self):
         publish = self.jobs["publish"]
@@ -773,10 +697,8 @@ class DryRunSecretBoundaryTest(unittest.TestCase):
         # The publisher needs the signed jobs: on a manual run they do not
         # run, so it cannot be reached even by accident.
         self.assertIn("android", publish.get("needs"))
-        self.assertIn("desktop-windows", publish.get("needs"))
+        self.assertIn("desktop", publish.get("needs"))
 
-
-class PagesConcurrencyTest(unittest.TestCase):
     def test_rpm_and_allure_publications_share_one_group(self):
         release = load(RELEASE)["jobs"]["publish"]["concurrency"]["group"]
         allure = load(CI)["jobs"]["publish-allure"]["concurrency"]["group"]
@@ -850,8 +772,8 @@ class ReleaseDocumentationTest(unittest.TestCase):
         )
         self.assertNotIn("gh secret set ANDROID_CERT_FINGERPRINT", self.doc)
 
-    def test_the_document_names_the_three_environments(self):
-        for environment in ("android-signing", "windows-signing", "production"):
+    def test_the_document_names_the_environments_of_the_release(self):
+        for environment in ("android-signing", "production"):
             self.assertIn(f"{BACKTICK}{environment}{BACKTICK}", self.doc)
         self.assertNotIn(f"{BACKTICK}production-signing{BACKTICK}", self.doc)
 
@@ -886,7 +808,7 @@ class ReleaseDocumentationTest(unittest.TestCase):
             / "decisions"
             / "2026-12-16-the-release-pipeline-is-scoped-by-environments.md"
         ).read_text(encoding="utf-8")
-        for environment in ("android-signing", "windows-signing", "production"):
+        for environment in ("android-signing", "production"):
             self.assertIn(f"{BACKTICK}{environment}{BACKTICK}", adr)
 
     def test_the_document_points_at_the_specification_of_the_release_system(self):

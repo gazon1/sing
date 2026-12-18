@@ -27,15 +27,14 @@ build.
   tag v1.2.3  +  DRAFT GitHub Release (with the generated notes)
         │
         ▼  (the tag push starts the publisher — see "The token" below)
-  release.yml ── meta ── android ── desktop (deb, rpm) ── desktop-windows
+  release.yml ── meta ── android ── desktop (deb, rpm)
         │              (production: tag push only — each signed job names
         │               its own signing environment)
         ▼
   publish: attach the artifacts to THAT draft → sign and stage the DNF
         repository → smoke it over HTTPS → publish the draft
 
-  workflow_dispatch (a manual run) ── meta ── android-dry-run ──
-        desktop-windows-dry-run
+  workflow_dispatch (a manual run) ── meta ── android-dry-run
         (no environment, no signing credential, unsigned artifacts,
          nothing published)
 ```
@@ -221,7 +220,7 @@ what the release is called.
 core is three numbers without leading zeros, a prerelease is a dot-separated
 list of non-empty identifiers, a numeric prerelease identifier has no leading
 zero either, and build metadata (`1.2.3+meta`) is refused outright — this
-pipeline publishes one version per release, and the formats it writes (MSI, Deb,
+pipeline publishes one version per release, and the formats it writes (APK, Deb,
 RPM) have no place for it. A tag that is not a strict SemVer version stops the
 release before a build ever sees it.
 
@@ -375,8 +374,6 @@ the default for everything that does not say otherwise.
 | `release.yml` | `android` | `contents: read` | `android-signing` | `ANDROID_KEYSTORE_*`, `GOOGLE_CLIENT_ID` | build and verify the APK, sign it — a tag push only |
 | `release.yml` | `android-dry-run` | `contents: read` | — | `GOOGLE_CLIENT_ID` | build the same APK and verify its identity, unsigned — a manual run only |
 | `release.yml` | `desktop` | `contents: read` | — | none | build, install and smoke-test the `.deb` and the `.rpm` |
-| `release.yml` | `desktop-windows` | `contents: read` | `windows-signing` | `WINDOWS_CERT_*` | build the MSI and sign it — a tag push only (the MSI is optional: without a certificate there is none) |
-| `release.yml` | `desktop-windows-dry-run` | `contents: read` | — | none | build the same MSI, unsigned — a manual run only |
 | `release.yml` | `publish` | `contents: write` | `production` | `RPM_GPG_*` | attach the artifacts, publish the draft, sign and publish the DNF repository |
 | `release.yml` | `cleanup-staging` | `contents: write` | — | none | remove this run's staging tree from `gh-pages` if the publish failed |
 | `ci.yml` | `pr-title` | `contents: read` | — | none | read the pull request title from the event payload and lint it |
@@ -388,16 +385,14 @@ Some things follow from the table:
 and no release environment. They cannot create a release, push a tag, attest an
   artifact or touch the package repository.
 - **A signing job cannot sign with another credential.** `android` names
-  `android-signing` and `desktop-windows` names `windows-signing`, so neither
-  job can read the other's key. `publish` names `production`, so no build job
-  can reach the RPM key, and the RPM key cannot be used to sign an APK.
+  `android-signing` and `publish` names `production`, so no build job can
+  read the RPM key, and the RPM key cannot be used to sign an APK.
 - **A dry run gets no production credential.** A manual run of `release.yml`
-  starts the two dry-run jobs only: `android-dry-run` and
-  `desktop-windows-dry-run`, which name **no** environment at all, so the
-  keystore, the certificate and the RPM key are not readable by them. They
-  build the same APK and the same MSI as the production jobs — and the artifacts
-  are unsigned, because there was no key to sign them with. The signed jobs
-  (`android`, `desktop-windows`) and the `publish` job run for a tag push and
+  starts the dry-run job only: `android-dry-run`, which names **no**
+  environment at all, so the keystore and the RPM key are not readable by it. It
+  builds the same APK as the production job — and the artifact is unsigned,
+  because there was no key to sign it with. The signed jobs
+  (`android`) and the `publish` job run for a tag push and
   for nothing else, so the credentials they hold are reachable only from the
   tag that `semantic-release` created. The dry run of `semantic-release.yml`
   runs `--dry-run --no-ci` with the read-only `GITHUB_TOKEN`, and it is the only
@@ -433,8 +428,8 @@ The pipeline runs code from the repository. The boundary is therefore:
    run is therefore untrusted code by another name, and it is given nothing
    that is worth stealing: the dry-run jobs hold no credential.
 3. **The signing steps** — each one holds exactly one credential, in its own
-   environment: the Android keystore in `android-signing`, the Authenticode
-   certificate in `windows-signing`. Neither job can reach the other's key.
+   environment: the Android keystore in `android-signing`, the RPM key in
+   `production`. Neither job can reach the other's key.
 4. **The publish step** — the one place where a credential can change something
    outside the repository. It is a separate job, in its own environment, with
    `contents: write`, and it runs last. It holds the RPM key and nothing else.
@@ -448,7 +443,6 @@ repository credential and no access to the environments.
 | Environment | Secrets | Jobs that name it |
 |---|---|---|
 | `android-signing` | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | `android` (a tag push only) |
-| `windows-signing` | `WINDOWS_CERT_BASE64`, `WINDOWS_CERT_PASSWORD` | `desktop-windows` (a tag push only) |
 | `production` | `RPM_GPG_PRIVATE_KEY_BASE64`, `RPM_GPG_KEY_ID` | `publish` |
 
 `ANDROID_CERT_FINGERPRINT` is a **variable**, not a secret: it is the fingerprint
@@ -459,13 +453,26 @@ shadows a repository variable of the same name, so the migration does not have
 to be atomic: until the environment variable exists, the repository variable is
 still read.
 
-The secrets are **environment** secrets, not repository secrets: a job that does
-not name the environment cannot read them, whatever it runs. One environment per
-credential is the point of the split: the Android job cannot read the Windows
-certificate, and the Windows job cannot read the Android keystore, because they
-do not name the same environment. An environment is a grant, not a label — a
-shared signing environment holding both keys would have given both jobs both
-keys, and the table above would have been a claim rather than a boundary.
+An environment is a grant, not a label. A job that does not name an environment
+cannot read that environment's secrets, whatever it runs, and each environment
+here is scoped to the tag `v*` — so a workflow that runs from a branch or from
+a pull request cannot deploy into it and does not see a key. One environment per
+credential is the point of the split: the Android job cannot read the RPM key,
+and the publisher cannot read the keystore, because they do not name the same
+environment.
+
+**Where the secrets live right now (2026-12-19).** The operator stored the
+signing secrets as **repository** secrets: `ANDROID_KEYSTORE_*`,
+`RPM_GPG_*`, `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY` are repository
+secrets, and the two environments (`android-signing`, `production`) exist and
+are scoped to the tag `v*`, but they hold no secrets yet. A repository secret
+is readable by *every* workflow of this repository — including a workflow file
+that a pull request from a branch of this repository changes — so the boundary
+above is, until the values are moved, a claim rather than a boundary. The
+migration is the setup recipe below, steps 1 to 6: the environments are
+created, the values are copied into them, the jobs are proved against them, and
+only then are the repository copies deleted. GitHub never gives a secret value
+back, so the values have to come from the operator's own store.
 
 The protection rules are deliberately light. This repository has one maintainer, and
 a required reviewer on `production` would mean nobody but that maintainer could
@@ -483,8 +490,14 @@ release would never build itself. The token is minted by
 
 | Name | Kind | Value |
 |---|---|---|
-| `RELEASE_APP_ID` | repository variable | the App's id |
+| `RELEASE_APP_ID` | repository variable **or** repository secret | the App's id |
 | `RELEASE_APP_PRIVATE_KEY` | repository secret | the App's private key (PEM) |
+
+Both storages of the App id are read: the variable first, the secret second,
+so an operator who keeps the id in either place gets a working App. The
+operator of this repository put it in a **secret** (2026-12-19), and the
+caller of the reusable workflow hands it over explicitly, because a reusable
+workflow cannot read the caller's secrets on its own.
 
 The token is minted **before** the checkout, and it is the credential of the
 checkout itself. `actions/checkout` saves the credential it was given in the
@@ -498,8 +511,8 @@ which writes nothing — checks out with the workflow's own read-only token.
 
 The App needs **contents: write** (to push the tag) and **pull requests: write**
 only if the success/failure comments are enabled — they are not, so it does not
-need it. It must not be given the Android, Windows or RPM credentials: those
-belong to the environments, which the App never names.
+need it. It must not be given the Android or RPM credentials: those belong to
+the environments, which the App never names.
 
 The private key reaches the release workflow as a **workflow secret of the
 caller**: the `release` job of `ci.yml` passes `RELEASE_APP_PRIVATE_KEY`
@@ -530,14 +543,15 @@ build starts.
 
 The ruleset is what closes it: a tag ruleset that refuses a `v*` tag whose
 actor is not the release automation. **It does not exist yet.** The state of the
-repository was read on 2026-12-17:
+repository was read on 2026-12-19:
 
 | What | State |
 |---|---|
 | `gh api repos/gazon1/sing/rulesets` | `[]` — there is no ruleset at all |
-| `RELEASE_APP_ID` (repository variable) | absent |
-| `RELEASE_APP_PRIVATE_KEY` (repository secret) | absent |
-| the App itself | not created — `gh api repos/gazon1/sing/installation` answers `401` |
+| `RELEASE_APP_ID` | **present** as a repository secret (not a variable) |
+| `RELEASE_APP_PRIVATE_KEY` | **present** as a repository secret |
+| the App itself | unknown — `gh api repos/gazon1/sing/installation` answers `401`, which is what the endpoint says to a credential that is not an App |
+| `android-signing`, `production` | the environments exist and are scoped to the tag `v*`; they hold no secrets yet |
 
 So the rule — only the release automation may create a `v*` tag — currently
 exists in this document and nowhere else. **The ruleset is a precondition for
@@ -614,10 +628,17 @@ halfway leaves the release working with the old secrets; a migration that
 deletes them first leaves it with nothing at all.
 
 ```bash
-# 1. The three environments.
-gh api --method PUT repos/gazon1/sing/environments/android-signing
-gh api --method PUT repos/gazon1/sing/environments/windows-signing
-gh api --method PUT repos/gazon1/sing/environments/production
+# 1. The two environments, each scoped to the tag that a release carries.
+#    Both already exist (created 2026-12-19) with a deployment branch policy
+#    of the tag `v*`; the commands are here for a repository that starts over.
+gh api --method PUT repos/gazon1/sing/environments/android-signing \
+  --input <(printf '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}')
+gh api --method PUT repos/gazon1/sing/environments/production \
+  --input <(printf '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}')
+gh api --method POST repos/gazon1/sing/environments/android-signing/deployment-branch-policies \
+  --input <(printf '{"name":"v*","type":"tag"}')
+gh api --method POST repos/gazon1/sing/environments/production/deployment-branch-policies \
+  --input <(printf '{"name":"v*","type":"tag"}')
 
 # 2. Put each secret into the environment of its own job. The value is read
 #    from the operator's store, one file per secret.
@@ -629,10 +650,6 @@ gh secret set ANDROID_KEY_ALIAS --env android-signing \
   --body "$(cat keystore-alias.txt)"
 gh secret set ANDROID_KEY_PASSWORD --env android-signing \
   --body "$(cat keystore-key-password.txt)"
-gh secret set WINDOWS_CERT_BASE64 --env windows-signing \
-  --body "$(cat authenticode.pfx.b64)"
-gh secret set WINDOWS_CERT_PASSWORD --env windows-signing \
-  --body "$(cat authenticode-password.txt)"
 gh secret set RPM_GPG_PRIVATE_KEY_BASE64 --env production \
   --body "$(cat rpm-gpg-private-key.b64)"
 gh secret set RPM_GPG_KEY_ID --env production \
@@ -645,30 +662,31 @@ gh variable set ANDROID_CERT_FINGERPRINT --env android-signing \
 
 # 4. Verify the names. These are all GitHub can show — the values stay hidden.
 gh secret list --env android-signing
-gh secret list --env windows-signing
 gh secret list --env production
 gh variable list --env android-signing
 
-# 5. Verify the jobs: a dry run of release.yml builds the signed APK and the
-#    signed MSI, and fails closed with 'secret … is not set' when a key is
-#    missing from the environment it belongs to.
+# 5. Verify the jobs: a dry run of release.yml builds the unsigned APK and
+#    fails closed with 'secret … is not set' when a key is missing from the
+#    environment it belongs to.
 
 # 6. ONLY NOW: delete the old repository secrets.
 gh secret delete ANDROID_KEYSTORE_BASE64
 gh secret delete ANDROID_KEYSTORE_PASSWORD
 gh secret delete ANDROID_KEY_ALIAS
 gh secret delete ANDROID_KEY_PASSWORD
-gh secret delete WINDOWS_CERT_BASE64
-gh secret delete WINDOWS_CERT_PASSWORD
 gh secret delete RPM_GPG_PRIVATE_KEY_BASE64
 gh secret delete RPM_GPG_KEY_ID
 
-# 7. The release App.
+# 7. The release App. The App id is read from the repository variable first
+#    and from the repository secret second, so either storage works; the key
+#    is a secret either way. Both are ALREADY SET as repository secrets
+#    (2026-12-19) — the commands are here for a repository that starts over.
 gh variable set RELEASE_APP_ID --body "$(cat release-app-id.txt)"
+gh secret set RELEASE_APP_ID --body "$(cat release-app-id.txt)"
 gh secret set RELEASE_APP_PRIVATE_KEY --body "$(cat release-app-private-key.pem)"
 
 # 8. The tag ruleset: only the release App may create a v* tag.
-#    It does not exist yet (2026-12-17: `gh api repos/gazon1/sing/rulesets` is
+#    It does not exist yet (2026-12-19: `gh api repos/gazon1/sing/rulesets` is
 #    empty), and it is created in the repository settings, against the real
 #    installation id of the App from step 7 — see "The tag ruleset".
 
@@ -697,11 +715,11 @@ title is not a Conventional Commit fails it. A third context would have been a
 second way to say the same thing, and the one nobody had put on the branch.
 
 Steps 1 to 6 have to happen **before** the first release cut with the new
-workflow: a secret that is still a repository secret is invisible to a job that
-names an environment, and the Android, Windows and RPM jobs fail closed when
+workflow: the environment secrets are what the signing jobs read once the
+repository copies are gone, and the Android and RPM jobs fail closed when
 their key is missing. Step 6 comes after step 5 for a reason: until the
 environment secrets are proven to work, the repository secrets are the only
-copy of the values that exists.
+copy of the values that exists — and GitHub will not give them back.
 
 ## Turning the automation off
 
@@ -719,10 +737,12 @@ history.
    the automation is off. Removing it would open the hole the automation was
    closing.
 3. **Empty the environments, if the credentials should not stay reachable.**
-   The secrets of `android-signing`, `windows-signing` and `production`
-   are read only by the jobs that name them, and those jobs do not run while
-   the caller is gone — but a key that is no longer needed should not be
-   waiting in an environment for the day the automation is switched on again.
+   The secrets of `android-signing` and `production` are read only by the
+   jobs that name them, and those jobs do not run while the caller is gone —
+   but a key that is no longer needed should not be waiting in an environment
+   for the day the automation is switched on again. The repository copies of
+   the same secrets are reachable by every workflow of the repository, so they
+   are the ones to empty first.
 4. **Leave the published releases and the package repository alone.**
    `gh-pages` keeps serving the last published repository and the releases
    page keeps the published releases. Switching the automation off does not
