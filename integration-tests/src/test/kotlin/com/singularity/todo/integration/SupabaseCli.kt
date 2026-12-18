@@ -118,10 +118,11 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
         if (result.exitCode != 0) {
             error(
                 "the Supabase CLI failed with exit code ${result.exitCode}:\n" +
-                    "${arguments.joinToString(" ")}\n${result.output}",
+                    "${arguments.joinToString(" ")}\n${result.output}" +
+                    result.note?.let { "\n$it" }.orEmpty(),
             )
         }
-        return CliOutput(result.output)
+        return CliOutput(result.output + result.note?.let { "\n$it" }.orEmpty())
     }
 
     private fun execute(arguments: List<String>): CliResult {
@@ -172,16 +173,35 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
             if (!finished) {
                 val cleanupFailure = terminate(process, descendants, group)
                 treeGone = true
-                throw timeoutFailure(command, collected, cleanupFailure, pump)
+                timeoutFailure(command, collected, cleanupFailure, pump)
             }
             // The CLI is gone. Whatever it started and left behind is an
             // orphan, and an orphan that holds the output pipe keeps the
             // reader waiting for an EOF that is never going to come.
-            terminate(process, descendants, group)
+            val cleanupFailure = terminate(process, descendants, group)
             treeGone = true
             val note = finishReading(pump)
             val exitCode = process.exitValue()
-            return CliResult(exitCode, collected.text, command.joinToString(" "), note)
+            if (cleanupFailure != null && exitCode == 0) {
+                // A CLI that succeeded and left its session behind is not a
+                // successful call: the processes it started are still
+                // running, and the next test runs on the same machine.
+                //
+                // The failure of the cleanup does NOT replace the verdict of
+                // the CLI: it is raised only where the CLI has no verdict of
+                // its own to report. A CLI that FAILED keeps its failure, and
+                // the failure of the cleanup travels in the note of the
+                // result — beside it and not over it.
+                throw cleanupFailure
+            }
+            val notes =
+                listOfNotNull(note, cleanupFailure?.message).joinToString("\n")
+            return CliResult(
+                exitCode,
+                collected.text,
+                command.joinToString(" "),
+                notes.ifEmpty { null },
+            )
         } catch (interrupted: InterruptedException) {
             // The caller was interrupted: the Gradle worker is going away,
             // the CI job was cancelled, the thread that ran the test was
@@ -226,7 +246,7 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
         collected: BoundedOutput,
         cleanupFailure: Throwable?,
         pump: Thread,
-    ): IllegalStateException {
+    ): Nothing {
         val header =
             "the Supabase CLI did not finish within ${describe(timeout)} " +
                 "(${timeout.toMillis()} ms):\n" +
@@ -243,7 +263,7 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
                 if (note.isEmpty()) header else "$header\n$note",
             )
         cleanupFailure?.let { failure.addSuppressed(it) }
-        return failure
+        throw failure
     }
 
     /**
@@ -389,6 +409,19 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
      * were never seen. The children that LEFT the session are killed too, by
      * name: a child that detached itself is a process the test cannot account
      * for.
+     *
+     * The kill of the session is a QUESTION, and the question has an answer:
+     * the kill either released the session or it did not. A session that was
+     * not released is a set of processes that are still running, and a caller
+     * that went on as if the session were gone would leave them behind for
+     * the next test on the same machine. So the answer is checked, and a
+     * session that survived is reported — with the number of the session in
+     * the report, because the number is what names the processes that are
+     * still there.
+     *
+     * The report is raised AFTER the rest of the cleanup: the processes that
+     * are still alive are killed first, and a failure of the cleanup that
+     * stopped the cleanup would be a worse leak than the one it reported.
      */
     private fun kill(
         process: Process,
@@ -408,7 +441,23 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
         // one kill reaches the children that were never seen — the child that
         // was born between two questions, and the child whose parent was
         // reaped before the next one.
-        group?.let { owned -> ProcessGroups.killSession(owned.session, KILL_GRACE_SECONDS * 1000L) }
+        val sessionFailure =
+            group?.let { owned ->
+                val released =
+                    ProcessGroups.killSession(owned.session, KILL_GRACE_SECONDS * 1000L)
+                if (released || Thread.currentThread().isInterrupted) {
+                    // A session that was not released because the cleanup was
+                    // cut short by a cancellation is not a leak: the
+                    // cancellation is the story, and it travels on.
+                    null
+                } else {
+                    IllegalStateException(
+                        "the session ${owned.session} of the Supabase CLI was not released: the " +
+                            "processes that carry it are still running after " +
+                            "$KILL_GRACE_SECONDS s",
+                    )
+                }
+            }
         known.filter { it.isAlive }.forEach { runCatching { it.destroyForcibly() } }
         runCatching { process.destroyForcibly() }
         try {
@@ -433,6 +482,7 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
         if (interrupted) {
             Thread.currentThread().interrupt()
         }
+        sessionFailure?.let { throw it }
     }
 
     /**
