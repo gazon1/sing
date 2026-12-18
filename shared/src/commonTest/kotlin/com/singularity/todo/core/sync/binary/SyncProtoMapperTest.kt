@@ -1,0 +1,290 @@
+package com.singularity.todo.core.sync.binary
+
+import com.singularity.todo.core.sync.BatchPushRequest
+import com.singularity.todo.core.sync.BatchPushResponse
+import com.singularity.todo.core.sync.BatchRejection
+import com.singularity.todo.core.sync.DeltaPatch
+import com.singularity.todo.core.sync.DocType
+import com.singularity.todo.core.sync.FieldChange
+import com.singularity.todo.core.sync.FieldOp
+import com.singularity.todo.core.sync.Hlc
+import com.singularity.todo.core.sync.ParsedEvent
+import com.singularity.todo.core.sync.PatchResult
+import com.singularity.todo.core.sync.SyncEvent
+import com.singularity.todo.core.sync.SyncEventType
+import com.singularity.todo.core.sync.SyncEventsPage
+import com.singularity.todo.core.sync.SyncProtocolViolation
+import com.singularity.todo.sync.proto.v1.toJsonOrNull
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.jupiter.api.Tag
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * The protocol's own model, and the contract's.
+ *
+ * The mapping is where a transport changes what a request means, and it does
+ * it silently: a field that is absent on one side and empty on the other is a
+ * request that says something different. So the tests here are about the
+ * states that must stay apart - absent, default, and explicit - and about the
+ * numbers that a JSON number cannot carry exactly.
+ *
+ * They live in `commonTest`, so they run on BOTH targets: the JVM and the
+ * Android host test. A mapping that only holds on one of them is a mapping the
+ * contract cannot claim.
+ */
+@Tag("fast")
+class SyncProtoMapperTest {
+    @Test
+    fun `a batch of patches survives the round trip`() {
+        val request =
+            BatchPushRequest(
+                protocolVersion = 1,
+                deviceId = "device-1",
+                profileId = "profile-1",
+                patches =
+                    listOf(
+                        DeltaPatch(
+                            patchId = "patch-1",
+                            entityId = "task-1",
+                            entityType = DocType.Task,
+                            baseVersion = 7,
+                            protocolVersion = 1,
+                            ops = listOf(FieldChange("title", FieldOp.SET, JsonPrimitive("Buy milk"))),
+                            hlc = Hlc("1700000000000:3:device-1"),
+                            timestampMs = 1_700_000_000_000,
+                            profileId = "profile-1",
+                        ),
+                    ),
+            )
+
+        val roundTripped = request.toProto().toBatchPushRequest()
+
+        assertEquals(request, roundTripped)
+    }
+
+    @Test
+    fun `the scope of a patch is absent, or named, or the account's`() {
+        // Three different statements, and the contract has to keep them apart:
+        // absent means the request's scope decides, the empty string is the
+        // account scope, and a name is that profile's scope.
+        val absent = patch(profileId = null)
+        val account = patch(profileId = "")
+        val named = patch(profileId = "profile-1")
+
+        assertNull(absent.profile_id, "a patch that says nothing about its scope says nothing")
+        assertEquals("", account.profile_id, "the account scope is the empty scope, not an absent one")
+        assertEquals("profile-1", named.profile_id)
+
+        assertNull(absent.toDeltaPatch().profileId)
+        assertEquals("", account.toDeltaPatch().profileId)
+        assertEquals("profile-1", named.toDeltaPatch().profileId)
+    }
+
+    @Test
+    fun `a field operation says which kind of operation it is`() {
+        val operations =
+            listOf(
+                FieldChange("title", FieldOp.SET, JsonPrimitive("Buy milk")),
+                FieldChange("title", FieldOp.UNSET),
+                FieldChange("tags", FieldOp.APPEND, JsonPrimitive("home")),
+                FieldChange("tags", FieldOp.REMOVE, JsonPrimitive("home")),
+            )
+
+        val roundTripped = operations.map { it.toProto().toFieldChange() }
+
+        assertEquals(operations, roundTripped)
+    }
+
+    @Test
+    fun `a set operation tells an absent value from a null one`() {
+        // The two are different statements about the row, and the JSON
+        // transport keeps them apart too - it writes a null for the second and
+        // leaves the key out for the first.
+        val absent = FieldChange("title", FieldOp.SET).toProto()
+        val nullValue = FieldChange("title", FieldOp.SET, JsonNull).toProto()
+
+        assertNull(absent.set_operation?.field_value, "a set operation that states no value states none")
+        assertTrue(
+            nullValue.set_operation?.field_value?.toJsonOrNull() == JsonNull,
+            "a set operation whose value is null says the field's value is null",
+        )
+
+        assertNull(absent.toFieldChange().value)
+        assertTrue(nullValue.toFieldChange().value == JsonNull)
+    }
+
+    @Test
+    fun `a clock survives the round trip`() {
+        val clock = Hlc("1700000000000:3:device-1")
+
+        assertEquals(clock, clock.toProto().toHlc())
+    }
+
+    @Test
+    fun `a log position survives over the whole range of the type it comes from`() {
+        // The server's log position is a signed 64-bit bigint. 2^53 + 1 is the
+        // first integer a JSON number cannot carry exactly, so a mapping that
+        // went through a double would answer a different position - and a
+        // client that resumes from a position the server never issued skips
+        // events.
+        val positions = listOf(0L, 1L, 9_007_199_254_740_993L, Long.MAX_VALUE, Long.MIN_VALUE)
+
+        positions.forEach { position ->
+            val event =
+                SyncEvent(
+                    serverLsn = position,
+                    entityId = "task-1",
+                    entityType = DocType.Task,
+                    eventType = SyncEventType.UPDATED,
+                    data = JsonObject(mapOf("id" to JsonPrimitive("task-1"))),
+                    createdAt = position,
+                    hlc = Hlc("$position:0:device-1"),
+                    protocolVersion = 1,
+                    profileId = "profile-1",
+                )
+
+            assertEquals(position, event.toProto().server_lsn)
+        }
+    }
+
+    @Test
+    fun `a page of the feed survives the round trip`() {
+        val page =
+            SyncEventsPage(
+                events =
+                    listOf(
+                        SyncEvent(
+                            serverLsn = 12,
+                            entityId = "task-1",
+                            entityType = DocType.Task,
+                            eventType = SyncEventType.CREATED,
+                            data = JsonObject(mapOf("id" to JsonPrimitive("task-1"))),
+                            createdAt = 1_700_000_000_000,
+                            hlc = Hlc("1700000000000:0:device-1"),
+                            protocolVersion = 1,
+                            profileId = "profile-1",
+                        ),
+                    ),
+                nextLsn = 12,
+                hasMore = true,
+                protocolViolations =
+                    listOf(
+                        SyncProtocolViolation(
+                            serverLsn = 13,
+                            entityTypeKey = "habit",
+                            entityId = "habit-1",
+                            reason = "this build does not know the type habit",
+                            code = "sync.unknown_entity_type",
+                        ),
+                    ),
+            )
+
+        val roundTripped = page.toProto().toSyncEventsPage(sinceLsn = 0)
+
+        assertEquals(page, roundTripped)
+    }
+
+    @Test
+    fun `an event of a type this build does not know is a violation, not a failure`() {
+        val proto =
+            SyncEvent(
+                serverLsn = 12,
+                entityId = "task-1",
+                entityType = DocType.Task,
+                eventType = SyncEventType.CREATED,
+                createdAt = 1,
+            ).toProto().copy(entity_type = "habit")
+
+        val parsed = proto.toSyncEventOrViolation()
+
+        assertIs<ParsedEvent.Violation>(parsed)
+        assertEquals("sync.unknown_entity_type", parsed.violation.code)
+    }
+
+    @Test
+    fun `the result of a patch survives the round trip`() {
+        val result =
+            PatchResult(
+                patchId = "patch-1",
+                ok = true,
+                cached = false,
+                conflict = false,
+                newVersion = 9,
+                newState = JsonObject(mapOf("id" to JsonPrimitive("task-1"))),
+                serverState = null,
+                error = null,
+                lost = false,
+            )
+
+        val roundTripped = result.toProto().toPatchResult()
+
+        assertEquals(result, roundTripped)
+    }
+
+    @Test
+    fun `a refused batch survives the round trip`() {
+        val rejection =
+            BatchRejection(
+                error = "unsupported_protocol_version",
+                protocolVersion = 2,
+                minProtocolVersion = 1,
+                maxProtocolVersion = 1,
+                updateRequired = true,
+            )
+
+        assertEquals(rejection, rejection.toProto().toBatchRejection())
+    }
+
+    @Test
+    fun `a snapshot of the account's documents survives the round trip`() {
+        val documents =
+            listOf(
+                JsonObject(
+                    mapOf(
+                        "id" to JsonPrimitive("profile-1"),
+                        "name" to JsonPrimitive("Home"),
+                        "colour" to JsonNull,
+                    ),
+                ),
+            )
+
+        val roundTripped = documents.toProtoSnapshot().toProfileSnapshot()
+
+        assertEquals(documents, roundTripped)
+    }
+
+    @Test
+    fun `the answer to a batch survives the round trip`() {
+        val response =
+            BatchPushResponse(
+                results =
+                    listOf(
+                        PatchResult(patchId = "patch-1", ok = true, newVersion = 1),
+                        PatchResult(patchId = "patch-2", ok = false, error = "too_old"),
+                    ),
+            )
+
+        val roundTripped = response.toProto()
+
+        assertEquals(response.results.size, roundTripped.results.size)
+        assertEquals(response.results[1].error, roundTripped.results[1].toPatchResult().error)
+        assertTrue(roundTripped.rejection == null, "an answer that is not a refusal carries no refusal")
+    }
+
+    private fun patch(profileId: String?): com.singularity.todo.sync.proto.v1.Patch =
+        DeltaPatch(
+            patchId = "patch-1",
+            entityId = "task-1",
+            entityType = DocType.Task,
+            baseVersion = 0,
+            ops = listOf(FieldChange("title", FieldOp.SET, JsonPrimitive("Buy milk"))),
+            hlc = Hlc("1700000000000:0:device-1"),
+            profileId = profileId,
+        ).toProto()
+}

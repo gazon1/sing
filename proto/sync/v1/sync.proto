@@ -2,13 +2,610 @@ syntax = "proto3";
 
 package sync.v1;
 
-// The sync contract's versioned home.
+// The Kotlin package the generated types live in.
 //
-// The messages of the contract arrive in #3755. What is here today is the
-// package and the directory it lives in, which the Buf workspace already
-// protects: a change to either is a change to what every client of this
-// contract is reading, and the breaking-change gate says so.
+// The Protobuf package (`sync.v1`) names the CONTRACT; the version of the
+// contract is in the path (`sync/v1/`) and in the package, never in a file
+// name - a file name cannot change without the change looking like a deletion.
+// The Kotlin package is a separate question, and it answers a different one:
+// where the generated types sit in this repository's namespace. Everything the
+// project generates lives under `com.singularity.todo`, and a generated type
+// outside that namespace would be the one import that does not look like the
+// rest of the tree - which is exactly the kind of import that teaches a reader
+// that a boundary does not exist.
+option java_package = "com.singularity.todo.sync.proto.v1";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The document value
+// ─────────────────────────────────────────────────────────────────────────────
+
+// A dynamic document value - one JSON value, of any shape.
 //
-// The contract is binary Protobuf. The legacy JSON transport keeps working
-// during the rollout window and is not described here: two wire formats for
-// one contract would be two contracts.
+// ## Why the schema carries a value type of its own
+//
+// The documents this contract carries are the user's own: a task, a note, a
+// project. Their shape is the application's business, not the transport's, and
+// the transport must carry a document the client has not heard of without
+// knowing its fields. So the value is dynamic by construction.
+//
+// ## Why this is not `google.protobuf.Struct`
+//
+// `Struct` is the usual answer, and it is not available here: the Wire runtime
+// this repository generates against (7.2.2) ships no `com.google.protobuf`
+// classes, so `Struct`, `Value` and `ListValue` cannot be referenced at all -
+// a schema that names them does not compile. The alternative is a schema of
+// its own, which is what this is.
+//
+// It is deliberately NOT a copy of `google.protobuf.Value`: the well-known type
+// uses a `NullValue` ENUM, whose zero value is also its only value, so "the
+// value is null" and "the value is not there" are told apart by the oneof case
+// rather than by the enum. Here the null is a MESSAGE, so a reader can tell an
+// absent value from a null one without knowing the enum's rules.
+//
+// ## Presence is the whole point
+//
+// The JSON transport carries a document value as JSON, where `null` is a value
+// and a missing key is the absence of one. A contract that lost that
+// distinction would let a Protobuf default change what a document means: a
+// `null` title is a different statement from a title that was never set. So:
+//
+//   * the oneof case that is SET says which kind of value this is;
+//   * an unset oneof says the value is ABSENT - no case is set at all;
+//   * the `null_value` case says the value is present AND null.
+//
+// The three are three different things and the wire keeps them apart.
+message Value {
+  oneof kind {
+    // The value is present and is null.
+    NullValue null_value = 1;
+
+    // The value is a boolean.
+    bool bool_value = 2;
+
+    // The value is a whole number.
+    //
+    // Signed, because JSON's whole numbers are signed and because a document
+    // may carry a negative count or an offset. The range is the range of a
+    // JSON number that is an integer, which is wider than 2^53 and narrower
+    // than 2^63 - a JSON number that is not an integer is carried by
+    // `double_value` instead.
+    int64 int_value = 3;
+
+    // The value is a number with a fraction, or a number too large for
+    // `int_value`.
+    //
+    // The last case is a documented loss of exactness: a whole number beyond
+    // 2^63 does not fit the integer field, and JSONB has no place to keep it
+    // either - PostgreSQL's `numeric` would keep it, and the application's
+    // documents do not use one. The contract says so here rather than letting a
+    // peer discover it as a changed number.
+    double double_value = 4;
+
+    // The value is a string.
+    string string_value = 5;
+
+    // The value is an array.
+    ValueList list_value = 6;
+
+    // The value is an object.
+    ValueObject object_value = 7;
+  }
+}
+
+// The null value.
+//
+// A message and not an enum, so that "the value is null" is a case of the
+// oneof that is PRESENT, and not a zero-valued enum that a reader has to know
+// the rules of.
+message NullValue {}
+
+// An array of values.
+message ValueList {
+  // The elements, in order. An empty list is a list of no elements, which is
+  // not the absence of a list: the oneof case is set.
+  repeated Value values = 1;
+}
+
+// An object of values, keyed by field name.
+message ValueObject {
+  // The fields, by name.
+  //
+  // A map, and not a repeated key/value pair, because a document's fields are
+  // a set: the same name twice would be two answers to one question, and the
+  // merge would have to pick one. A map says there is at most one.
+  map<string, Value> fields = 1;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The clock
+// ─────────────────────────────────────────────────────────────────────────────
+
+// A Hybrid Logical Clock.
+//
+// The clock a patch is ordered by, and the clock the server stores per field.
+// It travels as its three parts rather than as the string the JSON transport
+// carries, because the parts are numbers with a range: `physical` is a
+// millisecond timestamp and `counter` is a tie-breaker, and a string would
+// have to be parsed to be compared.
+message Hlc {
+  // The physical part: milliseconds since the Unix epoch.
+  //
+  // Signed 64-bit, the same range as the JSON transport's number and wider
+  // than any timestamp the app will produce.
+  int64 physical = 1;
+
+  // The counter part: the tie-breaker for two events in the same millisecond.
+  int32 counter = 2;
+
+  // The node part: the id of the device that produced the clock.
+  //
+  // A string and not a number: the node ids are not dense, and a peer must be
+  // able to carry one it does not recognise.
+  string node = 3;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Push
+// ─────────────────────────────────────────────────────────────────────────────
+
+// A batch of patches to apply.
+message PushRequest {
+  // The protocol version the batch speaks.
+  //
+  // Optional, so that "the batch did not say" is different from "the batch
+  // said a version": the first is a peer that predates the field, the second
+  // is a peer that is speaking a version the server does not accept. The
+  // server checks the version of the whole batch before it applies any of it
+  // (see `sync_batch_apply` and the protocol policy function).
+  optional int32 protocol_version = 1;
+
+  // The device the batch comes from.
+  //
+  // The server's own record of the device is what it trusts; this names the
+  // sender for the registry and for the logs. It is NOT an owner: the owner
+  // comes from the session, and no value here can widen that.
+  string device_id = 2;
+
+  // The profile this cycle belongs to.
+  //
+  // A routing dimension WITHIN the authenticated account, not an
+  // authorisation input. The account comes from the session; this says which
+  // of the account's profiles the cycle is for.
+  string profile_id = 3;
+
+  // The patches, in the order they were built.
+  //
+  // The order is the client's order and carries no meaning for the merge: the
+  // server orders the patches of one batch by their clocks, per field.
+  repeated Patch patches = 4;
+}
+
+// The answer to a batch of patches.
+message PushResponse {
+  // One result per patch, in the order of the request's patches.
+  repeated PatchResult results = 1;
+
+  // The batch was refused whole, and none of it was applied.
+  //
+  // Present only for a refusal. A refusal is not an empty result list: an
+  // empty list is the answer to an empty batch, and a client that read a
+  // refusal as one would believe it had pushed nothing successfully while its
+  // edits sat in the outbox.
+  optional BatchRejection rejection = 2;
+}
+
+// A patch: one document change.
+message Patch {
+  // The patch's id.
+  //
+  // The idempotency key. The server answers a patch id it has already applied
+  // for this account from its cache and does not apply it twice, so a client
+  // that resends after a timeout does not write twice.
+  string patch_id = 1;
+
+  // The id of the document the patch is about.
+  string entity_id = 2;
+
+  // The document's type, as a stable key: `task`, `note`, `project`, `tag`,
+  // `tag_group`, `time_entry`, `profile`.
+  //
+  // A STRING and not an enum, and this is a decision rather than a shortcut:
+  // an enum cannot carry a type the reader does not know, and the server's
+  // types are exactly what a client's capabilities negotiate. A key the reader
+  // does not know is a protocol violation it can report and step over; an enum
+  // value it does not know is a number that decodes into the wrong meaning.
+  string entity_type = 3;
+
+  // The version of the row the patch was built against.
+  //
+  // The client's own bookkeeping, not a condition: the merge is per field, and
+  // the server does not refuse a patch whose base has moved. Zero means the
+  // row did not exist when the patch was built.
+  int64 base_version = 4;
+
+  // The protocol version of this patch.
+  //
+  // Optional, for the same reason as the request's: absent is a peer that
+  // predates the field, and present is a version the server can check.
+  optional int32 protocol_version = 5;
+
+  // Whether the patch deletes the row.
+  //
+  // A deletion is a write: it is merged like any other, with the patch's
+  // clock, and it takes part in the per-field comparison.
+  bool is_delete = 6;
+
+  // The field operations the patch carries.
+  //
+  // Empty for a deletion, which writes the server's own tombstone rather than
+  // a field of the document.
+  repeated FieldOperation ops = 7;
+
+  // The clock the server orders this patch by.
+  //
+  // Optional, because a patch without a clock is a patch that cannot be
+  // merged: the server reads an absent clock as an older client sending a
+  // snapshot and refuses the patch. Saying so here means a peer cannot send
+  // one by accident.
+  optional Hlc hlc = 8;
+
+  // The wall-clock time of the patch, in milliseconds since the Unix epoch.
+  //
+  // Optional. The clock above is what the merge orders by; this is the
+  // timestamp the server records, and a patch that does not state it leaves
+  // the server to use the clock's own physical part.
+  optional int64 timestamp_ms = 9;
+
+  // The scope the row this patch is about lives in.
+  //
+  // Optional, and the presence is the meaning:
+  //
+  //   * ABSENT - the patch does not say, and the request's profile decides.
+  //     This is what a patch queued before the field existed carries.
+  //   * PRESENT and EMPTY - the ACCOUNT scope: the scope whose profile id is
+  //     empty. A profile document belongs to the account rather than to one of
+  //     its profiles, and it travels in the same request as the rows beside it.
+  //   * PRESENT and NOT EMPTY - that profile's scope.
+  //
+  // The empty string is not the same as absent, which is exactly why this is
+  // an `optional` and not a plain string.
+  optional string profile_id = 10;
+}
+
+// One field operation inside a patch.
+message FieldOperation {
+  // The name of the field the operation is about.
+  //
+  // The field's name on the wire, which is the model's own name - the name the
+  // encoder writes the document from. The server's allowlist says which of
+  // these names it accepts, and a name outside that list is refused whole.
+  string field_name = 1;
+
+  // What the operation does to the field.
+  //
+  // A oneof, so that the operation says which kind it is: the JSON transport
+  // says the same thing with a separate `op` string, and a reader that got the
+  // two out of step would apply an `unset` as a `set`.
+  oneof operation {
+    // The field takes the stated value.
+    SetOperation set_operation = 2;
+
+    // The field is cleared.
+    UnsetOperation unset_operation = 3;
+
+    // The field's list grows by the stated value.
+    AppendOperation append_operation = 4;
+
+    // The field's list loses the stated value.
+    RemoveOperation remove_operation = 5;
+  }
+}
+
+// The field takes the stated value.
+message SetOperation {
+  // The value the field takes.
+  //
+  // Optional, and the presence is the meaning: ABSENT is "the operation
+  // states no value", and a `Value` whose kind is `null_value` is "the field's
+  // value is null". The two are different statements about the row, and the
+  // JSON transport keeps them apart by writing `"value": null` for one of
+  // them.
+  optional Value field_value = 1;
+}
+
+// The field is cleared.
+//
+// A message with no fields, because the operation carries no value: it names
+// a field and says the field goes away. Sending a value with it would state
+// two things about the row at once.
+message UnsetOperation {}
+
+// The field's list grows by the stated value.
+message AppendOperation {
+  // The value appended to the field's list.
+  //
+  // Optional for the same reason as `SetOperation`'s value: absent and null
+  // are different statements.
+  optional Value field_value = 1;
+}
+
+// The field's list loses the stated value.
+message RemoveOperation {
+  // The value removed from the field's list.
+  //
+  // Optional for the same reason as `SetOperation`'s value.
+  optional Value field_value = 1;
+}
+
+// What the server did with one patch.
+message PatchResult {
+  // The id of the patch this result is about.
+  string patch_id = 1;
+
+  // Whether the patch was applied.
+  //
+  // False is the default and it is also the honest answer for a result that
+  // says nothing about it: a patch the server did not apply must not be
+  // confirmed to the client, or the client settles its outbox row for an edit
+  // that was never stored.
+  bool ok = 2;
+
+  // The patch was answered from the server's cache of already applied patch
+  // ids, and was not applied a second time.
+  bool cached = 3;
+
+  // The patch conflicted with the row's current state.
+  bool conflict = 4;
+
+  // The row's version after the patch.
+  //
+  // Optional: the row's number, not the patch's, and absent when the server
+  // has no row to number.
+  optional int64 new_version = 5;
+
+  // The row as it stands after the patch.
+  optional Value new_state = 6;
+
+  // The row as the server holds it, when the server sends it.
+  optional Value server_state = 7;
+
+  // The machine-readable reason the patch was refused.
+  //
+  // Optional. The codes are the server's vocabulary and are the same codes the
+  // JSON transport carries.
+  optional string error = 8;
+
+  // The server kept a newer value for every field this patch carried.
+  //
+  // Not an error: the request was understood and the server's own merge ran.
+  // The patch lost, and this says so, which is what stops the client from
+  // settling a shadow against a state the server never took.
+  bool lost = 9;
+}
+
+// The server refused a whole batch.
+message BatchRejection {
+  // The machine-readable reason, for example `unsupported_protocol_version`.
+  string error = 1;
+
+  // The protocol version the batch spoke.
+  optional int32 protocol_version = 2;
+
+  // The lowest protocol version the server accepts.
+  optional int32 min_protocol_version = 3;
+
+  // The highest protocol version the server accepts.
+  optional int32 max_protocol_version = 4;
+
+  // Whether a newer client can fix this by being updated.
+  bool update_required = 5;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Pull
+// ─────────────────────────────────────────────────────────────────────────────
+
+// A request for a page of the event feed.
+message PullRequest {
+  // The position to continue from.
+  //
+  // The server's log sequence number, which is a signed 64-bit `bigint`. The
+  // width matters: a JSON number cannot carry an integer past 2^53 exactly, and
+  // two positions that collapse into one would make the client resume from a
+  // position the server never issued.
+  int64 since_lsn = 1;
+
+  // The largest page the caller wants.
+  int32 limit = 2;
+
+  // The document types the caller understands, as stable keys.
+  //
+  // The same keys the entity types are written as, and the same list the JSON
+  // transport sends. The server filters the feed by them, so a caller that
+  // does not list a type is not sent that type's events.
+  repeated string capabilities = 3;
+}
+
+// A page of the event feed.
+message PullResponse {
+  // The events, oldest first.
+  repeated EventEnvelope events = 1;
+
+  // The position the cursor may advance to.
+  //
+  // It covers rows the server scanned and filtered out for this caller, so an
+  // event the caller cannot decode does not pin the cursor forever.
+  int64 next_lsn = 2;
+
+  // Whether any row remains after `next_lsn`.
+  bool has_more = 3;
+
+  // The rows the server sent that this caller could not decode.
+  //
+  // Carried rather than thrown, so that the rest of the page can still be
+  // applied and the violation can be reported.
+  repeated ProtocolViolation violations = 4;
+}
+
+// One event in the feed.
+message EventEnvelope {
+  // The event's position in the server's log.
+  int64 server_lsn = 1;
+
+  // The id of the document the event is about.
+  string entity_id = 2;
+
+  // The document's type, as a stable key. See `Patch.entity_type`.
+  string entity_type = 3;
+
+  // What happened to the document.
+  EventType event_type = 4;
+
+  // The document as it stands after the event.
+  //
+  // Optional. The whole row and not a diff: a device that pulls this feed
+  // writes the row, so two devices that both pull converge on the same
+  // document.
+  optional Value document = 5;
+
+  // When the event was recorded, in milliseconds since the Unix epoch.
+  int64 created_at = 6;
+
+  // The clock the server received from the client that pushed this event.
+  //
+  // The clock the pushing device had, not a server clock: the server stores
+  // the clock it was given. A device that receives it advances its own clock to
+  // meet it, which is what keeps a device whose wall clock is behind from
+  // losing every conflict afterwards.
+  optional Hlc hlc = 7;
+
+  // The protocol version of the event.
+  //
+  // Optional, for the same reason as everywhere else in this schema: absent
+  // is a peer that predates the field.
+  optional int32 protocol_version = 8;
+
+  // The profile the event belongs to.
+  //
+  // Empty means the event predates the profile dimension - an older server, or
+  // an older build's row - and such an event applies to whichever scope is
+  // pulling. That default is safe in one direction only: an event that NAMES a
+  // profile is never applied to a different one, so the worst a stale server
+  // causes is a missing profile dimension, not another profile's data.
+  string profile_id = 9;
+}
+
+// What happened to a document.
+enum EventType {
+  // The event says nothing about what happened.
+  //
+  // The zero value, and it is not a member of the vocabulary: a peer that
+  // sends it has said nothing, which is a different thing from saying
+  // "created".
+  EVENT_TYPE_UNSPECIFIED = 0;
+
+  // The document was created.
+  EVENT_TYPE_CREATED = 1;
+
+  // The document was changed.
+  EVENT_TYPE_UPDATED = 2;
+
+  // The document was deleted.
+  EVENT_TYPE_DELETED = 3;
+
+  // The document was restored after a deletion.
+  EVENT_TYPE_RESTORED = 4;
+}
+
+// A row the server sent that the caller could not decode.
+message ProtocolViolation {
+  // The position of the row in the server's log.
+  int64 server_lsn = 1;
+
+  // The type key the row carried.
+  string entity_type_key = 2;
+
+  // The id of the document the row was about.
+  string entity_id = 3;
+
+  // What the caller could not do with the row.
+  string reason = 4;
+
+  // The machine-readable code of the violation.
+  string code = 5;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Snapshot and recovery
+// ─────────────────────────────────────────────────────────────────────────────
+
+// A request for the account's documents, for a client that has lost its
+// cursor.
+//
+// The request carries NOTHING, and that is the truth rather than an
+// omission. The snapshot is account-scoped - the account's profile
+// documents, tombstones included - and the server's function takes no
+// parameters at all. A request that named a profile would name a dimension
+// the snapshot does not have, and one that named capabilities would promise a
+// filter the server does not apply.
+//
+// The message exists because the endpoint is a POST with a body, and a body
+// has a type. An empty body is this message's encoding.
+message SnapshotRequest {}
+
+// The account's documents.
+message SnapshotResponse {
+  // The documents, each one a whole row.
+  //
+  // A repeated object and not a repeated document: a document's fields are a
+  // set, and a map says there is at most one value for each of them.
+  repeated ValueObject profiles = 1;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Health
+// ─────────────────────────────────────────────────────────────────────────────
+
+// A request to ask whether the server is there.
+//
+// The message carries nothing, for the same reason [SnapshotRequest] does: the
+// question has no parameters, and a request that named one would name a
+// dimension the answer does not have.
+message HealthRequest {}
+
+// The server's answer to [HealthRequest].
+message HealthResponse {
+  // Whether the server considers the caller authenticated and the schema
+  // reachable.
+  //
+  // The server's own `sync_health()` refuses an unauthenticated caller rather
+  // than answering `false`, so a `false` here means the server answered and
+  // was not happy - not that it refused.
+  bool ok = 1;
+
+  // The account the server saw.
+  //
+  // The server's `auth.uid()`, and the point of the whole message: the caller
+  // can see WHICH account the server believes it is, and the Protobuf
+  // transport can prove that it is the same account the JSON transport would
+  // have reached.
+  string owner_id = 2;
+
+  // The server's clock, in milliseconds since the Unix epoch.
+  int64 server_ts = 3;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// What is NOT in this contract
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// Device registration is not here. It is a registry API rather than part of
+// the document contract, it keeps its own JSON RPC, and the Protobuf ingress
+// proxies the document contract only. The decision is written down in the
+// ingress ADR.
+//
+// A second protocol version is not here either. The contract's version is
+// `sync.v1` - the package and the path - and the protocol version a batch
+// carries is the ONE version the server accepts, checked before it applies
+// anything. There is no second "event schema version" constant next to it:
+// two constants for one number is a second answer to a question that has one.

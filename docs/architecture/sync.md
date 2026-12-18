@@ -257,6 +257,70 @@ data class PushResult(
 )
 ```
 
+## The two transports: JSON and Protobuf
+
+The sync protocol speaks **two wires** and **one application path**. The JSON
+wire is the one the app has always spoken (PostgREST, JSON in and JSON out);
+the Protobuf wire is the one the binary ingress speaks (bytes in and bytes
+out). Both reach the same SQL functions, so the merge, the idempotency cache,
+the validation and the row-level policies are the server's - once.
+
+The claim is the important part: the second wire is a second **wire**, not a
+second **implementation**. A second implementation would be a second merge, and
+two merges drift.
+
+### The pieces
+
+| Piece | Where | What it is |
+|---|---|---|
+| The contract | `proto/sync/v1/sync.proto`, module `:sync-proto` | The schema (one version, `sync.v1`), the Kotlin the Wire generator writes from it, and the mapping between the contract's value type and JSON. |
+| The shared arguments | `shared/src/commonMain/.../core/sync/SyncRpcPayload.kt` | The builders and readers of the RPC arguments. BOTH transports use them, so the server reads one request shape. |
+| The client | `shared/src/commonMain/.../core/sync/binary/ProtobufSyncApiClient.kt` | `SyncApiClient` over the Protobuf wire. Same protocol model, same refusals, same `toAppError()` as the JSON client. |
+| The ingress | module `:sync-ingress` | A small Ktor service that decodes the contract's bytes, calls the SAME Postgres functions, and answers with the contract's bytes. |
+| The proof | module `:sync-integration` | The PostgreSQL suite: the same patch over both wires, against a real database. |
+
+### The rules the second wire lives by
+
+- **One set of arguments.** The Protobuf request is decoded into the protocol's
+  own model (`BatchPushRequest`) and turned into JSON by the SAME builder the
+  JSON transport uses. The database receives byte-identical arguments on both
+  wires - that is what makes the merge, the idempotency cache and the policies
+  see what they have always seen.
+- **The caller's own credentials.** The ingress forwards the `Authorization`
+  header **verbatim** to PostgREST, together with the anon key. There is no
+  service-role key anywhere in it: `auth.uid()` stays the caller, the grants
+  stay the caller's, and the row-level policies keep their meaning. No ingress
+  API takes an owner id - a user id is a claim, and a claim is something the
+  caller can write.
+- **A refusal is an answer.** A refused batch is carried in the Protobuf answer
+  and turned into the very same `AppError` the JSON client throws. The queued
+  work stays queued on both wires.
+- **Nothing is logged.** The ingress logs no payload, no header and no token.
+  The transport counts operations (`transport/operation/outcome`) and nothing
+  else.
+- **The client is not switched on.** The JSON transport is still the default.
+  The Protobuf client exists, is tested and is not wired into the app: #3764
+  owns the usage metrics, the support window and the explicit retirement gate.
+  JSON retirement is NOT part of this work.
+
+### How it is proven
+
+- `:sync-ingress`'s `SyncTransportContractTest` is transport-NEUTRAL: it drives
+  the same scenario through the JSON client and through the Protobuf client (the
+  latter through the real ingress codec) and compares both the answers and the
+  arguments that reached the database.
+- `:sync-integration`'s `PostgresSyncTransportIntegrationTest` is the same claim
+  against a real PostgreSQL with this repository's sync schema applied: the same
+  document, the same event, the same cursor, ONE idempotency cache across the
+  wires, and the same owner isolation. The suite needs a DSN
+  (`-Psync.postgres.dsn=...`) and is NOT wired into `check`: it fails without a
+  database rather than skipping, because a silent green is the one thing it
+  must not be.
+
+See ADR `2026-12-18-the-sync-protobuf-contract-speaks-documents-as-values.md`,
+ADR `2026-12-18-the-binary-sync-ingress-is-a-kotlin-service.md` and ADR
+`2026-12-18-the-protobuf-transport-is-a-second-wire.md`.
+
 ## Capabilities-aware sync and the device registry
 
 The protocol grows document types over time, and devices of one account update

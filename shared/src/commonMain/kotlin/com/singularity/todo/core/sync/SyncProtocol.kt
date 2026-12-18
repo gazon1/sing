@@ -352,6 +352,29 @@ data class BatchRejection(
 )
 
 /**
+ * What the server did with a whole batch of patches.
+ *
+ * ## Why this is two arms and not a field
+ *
+ * A refusal carries no results, and an answer with no results is the answer
+ * to an empty batch. The two are told apart by a flag on the wire, and this
+ * type is what the flag becomes: the reader of a response says which of the
+ * two it is, rather than each transport re-deriving it from a shape.
+ *
+ * The JSON client turns a refusal into an [AppError]; the Protobuf ingress
+ * carries it in its answer so that the client can turn it into the very same
+ * error. Both read it from here, so the two transports cannot disagree about
+ * what a refusal is.
+ */
+sealed interface BatchPushOutcome {
+    /** The batch was applied, and this is what happened to each of its patches. */
+    data class Applied(val results: List<PatchResult>) : BatchPushOutcome
+
+    /** The batch was refused whole, and none of it was applied. */
+    data class Rejected(val rejection: BatchRejection) : BatchPushOutcome
+}
+
+/**
  * The failure this refusal becomes.
  *
  * ## Why it is a failure and not an empty answer

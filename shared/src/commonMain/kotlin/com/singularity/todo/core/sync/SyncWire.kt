@@ -91,7 +91,15 @@ internal fun JsonObject.toSyncEvent(): SyncEvent =
         is ParsedEvent.Violation -> throw AppError.Network(parsed.violation.reason, code = parsed.violation.code)
     }
 
-internal sealed interface ParsedEvent {
+/**
+ * An event the server sent, or the violation it is.
+ *
+ * Public because the Protobuf transport answers the same question: an event of
+ * a type this build does not know is a violation the page can step over, and
+ * the mapping between the two transports must be able to say so in the same
+ * words.
+ */
+sealed interface ParsedEvent {
     data class Known(val event: SyncEvent) : ParsedEvent
 
     data class Violation(val violation: SyncProtocolViolation) : ParsedEvent

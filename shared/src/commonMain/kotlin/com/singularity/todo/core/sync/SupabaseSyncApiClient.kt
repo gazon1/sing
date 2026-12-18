@@ -53,18 +53,14 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
     override suspend fun batchPush(request: BatchPushRequest): BatchPushResponse {
         val body =
             callRpc("sync_batch_apply") { function ->
-                rpc.call(function, buildJsonObject { put("p_patches", request.buildPatches()) })
+                rpc.call(function, request.toRpcPayload())
             }
-        val response = body.readObject("the batch push response")
         // A refused batch is a failure, not an empty answer: nothing in it was
         // applied, and the queued work is still queued.
-        response.rejectedBatchOrNull()?.let { throw it.toAppError() }
-        return BatchPushResponse(
-            results =
-                response
-                    .requiredArray("results", "the batch push response")
-                    .map { it.jsonObject.toPatchResult() },
-        )
+        return when (val outcome = readBatchPushOutcome(body.readObject("the batch push response"))) {
+            is BatchPushOutcome.Applied -> BatchPushResponse(results = outcome.results)
+            is BatchPushOutcome.Rejected -> throw outcome.rejection.toAppError()
+        }
     }
 
     override suspend fun getEventsSince(
@@ -73,13 +69,7 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
     ): List<SyncEvent> {
         val body =
             callRpc("sync_events_since") { function ->
-                rpc.call(
-                    function,
-                    buildJsonObject {
-                        put("p_since_lsn", JsonPrimitive(sinceLsn))
-                        put("p_limit", JsonPrimitive(limit))
-                    },
-                )
+                rpc.call(function, legacyEventsSincePayload(sinceLsn, limit))
             }
         val array =
             body.readJson("the event feed") as? JsonArray
@@ -94,67 +84,17 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
     ): SyncEventsPage {
         val body =
             callRpc("sync_events_since") { function ->
-                rpc.call(
-                    function,
-                    buildJsonObject {
-                        put("p_since_lsn", JsonPrimitive(sinceLsn))
-                        put("p_limit", JsonPrimitive(limit))
-                        put(
-                            "p_capabilities",
-                            buildJsonArray {
-                                SyncContract.wireCapabilityKeys(capabilities).forEach { key ->
-                                    add(JsonPrimitive(key))
-                                }
-                            },
-                        )
-                    },
-                )
+                rpc.call(function, eventsSincePayload(sinceLsn, limit, capabilities))
             }
-        return parseEventsPage(body, sinceLsn, limit)
+        return readEventsPage(body, sinceLsn, limit)
     }
 
     override suspend fun getProfileSnapshot(): List<JsonObject> {
         val body =
             callRpc("sync_profile_snapshot") { function ->
-                rpc.call(function, JsonObject(emptyMap()))
+                rpc.call(function, profileSnapshotPayload())
             }.readObject("the profile snapshot")
-        return body
-            .requiredArray("profiles", "the profile snapshot")
-            .map { it.asObjectOrMalformed("the profile snapshot contains a non-object document") }
-    }
-
-    private fun parseEventsPage(
-        body: String,
-        sinceLsn: Long,
-        limit: Int,
-    ): SyncEventsPage {
-        val parsed = body.readJson("the event page")
-        if (parsed is JsonArray) {
-            val events = parsed.map { it.jsonObject.toSyncEvent() }
-            return SyncEventsPage(
-                events = events,
-                nextLsn = events.maxOfOrNull { it.serverLsn } ?: sinceLsn,
-                hasMore = events.size >= limit,
-            )
-        }
-        val page = parsed.asObjectOrMalformed("the event page was not an object or a list")
-        val events = mutableListOf<SyncEvent>()
-        val violations = mutableListOf<SyncProtocolViolation>()
-        page.requiredArray("events", "the event page").forEach { element ->
-            val eventObject = element.asObjectOrMalformed("the event page contains a non-object event")
-            when (val event = eventObject.toSyncEventOrViolation()) {
-                is ParsedEvent.Known -> events += event.event
-                is ParsedEvent.Violation -> violations += event.violation
-            }
-        }
-        val nextLsn = page.requiredLong("nextLsn", "the event page")
-        val hasMore = page.requiredBoolean("hasMore", "the event page")
-        return SyncEventsPage(
-            events = events,
-            nextLsn = maxOf(sinceLsn, nextLsn),
-            hasMore = hasMore,
-            protocolViolations = violations,
-        )
+        return readProfileSnapshot(body)
     }
 
     override suspend fun registerDevice(registration: DeviceRegistration) {
@@ -273,70 +213,6 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
                 code = REJECTED_CODE,
                 cause = e,
             )
-        }
-
-    /**
-     * Builds the patch array the batch function consumes.
-     *
-     * Hand-built rather than serialised from [DeltaPatch], because two things on
-     * the wire are not the shape the domain model has them in.
-     *
-     * The profile is stamped per patch, and the request's own profile id is the
-     * fallback: the patch says which scope the row it is about lives in, and the
-     * request says which of the account's profiles this cycle belongs to. The two
-     * are the same for every row of the active profile, and they differ for the
-     * rows that belong to the account rather than to a profile — a profile
-     * document, which every device of the account has to learn about. The server
-     * reads the scope from the patch, so a patch that says nothing takes the
-     * request's scope, which is what a patch queued before the field existed
-     * means.
-     *
-     * The profile is *not* an authorisation input — the server derives the owner
-     * from the session, and no value here can widen that — which is why it does
-     * not trip `SyncTransportIdentityTest`, a rule about owner identity only.
-     *
-     * A missing clock is refused rather than sent. Omitting the key is not
-     * neutral: the server reads an absent `hlc` as an older client sending a full
-     * snapshot, expands the also-absent `doc` into zero operations, and rejects
-     * the patch as `field_not_writable`. That is a correct refusal of a patch that
-     * means nothing, and the server is right to make it — but the local cause was
-     * a builder that forgot a clock, and refusing here says so.
-     */
-    private fun BatchPushRequest.buildPatches(): JsonArray =
-        buildJsonArray {
-            patches.forEach { patch ->
-                val clock =
-                    patch.hlc
-                        ?: throw AppError.Validation(
-                            "Patch ${patch.patchId} carries no logical clock and cannot be merged.",
-                            code = "sync.patch_without_clock",
-                        )
-                add(
-                    buildJsonObject {
-                        put("patchId", JsonPrimitive(patch.patchId))
-                        put("entityId", JsonPrimitive(patch.entityId))
-                        put("entityType", JsonPrimitive(patch.entityType.key))
-                        put("profileId", JsonPrimitive(patch.profileId ?: profileId))
-                        put("protocolVersion", JsonPrimitive(patch.protocolVersion))
-                        put("isDelete", JsonPrimitive(patch.isDelete))
-                        put("ops", patch.buildOps())
-                        put("hlc", clock.toWire())
-                    },
-                )
-            }
-        }
-
-    private fun DeltaPatch.buildOps(): JsonArray =
-        buildJsonArray {
-            ops.forEach { op ->
-                add(
-                    buildJsonObject {
-                        put("field", JsonPrimitive(op.field))
-                        put("op", JsonPrimitive(op.op.wireName))
-                        if (op.op.carriesValue) put("value", op.value ?: JsonPrimitive(null))
-                    },
-                )
-            }
         }
 
     private companion object {
