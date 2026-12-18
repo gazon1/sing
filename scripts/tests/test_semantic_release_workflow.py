@@ -98,6 +98,35 @@ def _step_named(job: dict, name: str) -> dict:
     raise AssertionError(f"no step named {name!r}")
 
 
+#: A filter pattern of this repository may use the glob wildcard and the
+#: characters a tag is made of. Everything else — the vocabulary of a
+#: regular expression — is refused: a pattern that reads like a regular
+#: expression is a pattern whose meaning cannot be checked by reading it.
+FILTER_PATTERN = re.compile(r"^[A-Za-z0-9._*-]*$")
+
+
+def _matches_filter(pattern: str, name: str) -> bool:
+    """Does a GitHub filter pattern match a name?
+
+    GitHub matches the `tags:` of a push trigger with filter patterns, not
+    with regular expressions: `*` is a wildcard and `+` has no meaning in
+    the middle of a pattern the way it has in a regular expression. This
+    matcher is therefore deliberately limited to the patterns this
+    repository allows (see FILTER_PATTERN): the wildcard and literal
+    characters. It is exact for them, and a pattern outside that vocabulary
+    is refused rather than guessed at.
+    """
+    if not FILTER_PATTERN.match(pattern):
+        raise AssertionError(
+            f"the filter pattern {pattern!r} is not one this repository allows: "
+            "it uses characters that are not a glob"
+        )
+    expression = "".join(
+        ".*" if character == "*" else re.escape(character) for character in pattern
+    )
+    return re.fullmatch(expression, name) is not None
+
+
 class SemanticReleaseWorkflowTest(unittest.TestCase):
     """The reusable workflow that decides what a release is."""
 
@@ -822,6 +851,115 @@ class PublisherWorkflowTest(unittest.TestCase):
         # What it does do is publish the draft semantic-release created.
         publishes = 'gh release edit "$GITHUB_REF_NAME" --draft=false'
         self.assertTrue(publishes in self.text, "the publisher does not publish the draft")
+
+
+class PublisherTagTriggerTest(unittest.TestCase):
+    """The tag that starts the publisher — the contract of the trigger.
+
+    GitHub Actions matches the `tags:` of a push trigger with FILTER
+    PATTERNS, not with regular expressions. The pattern that used to be here
+    was written as if it were a regular expression
+    (`v[0-9]+.[0-9]+.[0-9]+*`), and a pattern that reads like a regular
+    expression is a pattern whose meaning cannot be checked by reading it:
+    GitHub gives `+` a meaning of its own, and nobody has to guess which
+    one it is.
+
+    The pattern is therefore a wide glob, and the shape of the version is
+    decided by the one script that owns it: `scripts/release/release-versions.sh`
+    refuses anything that is not a strict SemVer 2.0.0 version, and it does
+    so in the `meta` job — the job every build and every publication needs.
+    A tag that is not a version stops the run before a build starts.
+    """
+
+    maxDiff = None
+
+    def setUp(self) -> None:
+        self.workflow = _load(RELEASE_WORKFLOW)
+        self.triggers = _triggers(self.workflow)
+        self.patterns = list((self.triggers.get("push") or {}).get("tags") or [])
+
+    def test_a_pushed_tag_starts_the_publisher(self) -> None:
+        self.assertIn("push", self.triggers)
+        self.assertTrue(self.patterns, "the publisher has no tag trigger")
+
+    def test_the_pattern_covers_every_tag_semantic_release_creates(self) -> None:
+        # The tags of the pipeline are the tags of the release configuration:
+        # there is no second place where a version is spelled.
+        config = json.loads((ROOT / ".releaserc.json").read_text(encoding="utf-8"))
+        self.assertEqual(config["tagFormat"], "v${version}")
+        for version in ("1.2.3", "1.2.3-rc.1", "10.0.0", "0.2.3-rc.7"):
+            tag = "v" + version
+            for pattern in self.patterns:
+                self.assertTrue(
+                    _matches_filter(pattern, tag),
+                    f"the tag trigger {pattern!r} does not cover {tag!r}",
+                )
+
+    def test_the_pattern_is_a_glob_and_not_a_regular_expression(self) -> None:
+        for pattern in self.patterns:
+            self.assertIsNotNone(
+                FILTER_PATTERN.match(pattern),
+                f"the tag trigger {pattern!r} is not a glob of the allowed shape",
+            )
+
+    def test_the_pattern_that_used_to_be_here_is_refused(self) -> None:
+        # The regression this test exists for: the old pattern spelled a
+        # regular expression, and the rule that refuses it is the rule the
+        # trigger obeys.
+        old = "v[0-9]+.[0-9]+.[0-9]+*"
+        self.assertIsNone(FILTER_PATTERN.match(old))
+        for pattern in self.patterns:
+            self.assertNotEqual(pattern, old)
+
+    def _version_step(self) -> dict:
+        meta = self.workflow["jobs"]["meta"]
+        for step in _steps(meta):
+            if "release-versions.sh" in str(step.get("run", "")):
+                return step
+        raise AssertionError("the meta job does not ask the version script")
+
+    def test_a_tag_that_is_not_a_version_stops_the_run_before_a_build(self) -> None:
+        step = self._version_step()
+        script = str(step.get("run", ""))
+        self.assertIn("scripts/release/release-versions.sh", script)
+
+        # The script is the strict check, and it is run for real here.
+        with tempfile.TemporaryDirectory() as directory:
+            output = pathlib.Path(directory) / "output"
+
+            def run(tag: str) -> subprocess.CompletedProcess:
+                output.write_text("", encoding="utf-8")
+                environment = dict(os.environ)
+                environment["GITHUB_OUTPUT"] = str(output)
+                return subprocess.run(
+                    ["bash", "scripts/release/release-versions.sh", tag, "HEAD"],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    env=environment,
+                    check=False,
+                )
+
+            for tag in ("v1.2.3", "v1.2.3-rc.1"):
+                completed = run(tag)
+                self.assertEqual(
+                    0, completed.returncode, completed.stdout + completed.stderr
+                )
+            for tag in ("v1.2", "v1.2.3-", "v1.2.3+build", "vfoo", "v1.2.3.4"):
+                completed = run(tag)
+                self.assertNotEqual(
+                    0,
+                    completed.returncode,
+                    f"the tag {tag} was accepted as a release version",
+                )
+
+    def test_every_build_and_publication_needs_the_version(self) -> None:
+        jobs = self.workflow["jobs"]
+        for name in ("android", "desktop", "desktop-windows"):
+            needs = jobs[name].get("needs") or []
+            self.assertIn("meta", needs, f"{name} does not need the version")
+        publish_needs = jobs["publish"].get("needs") or []
+        self.assertIn("meta", publish_needs)
 
 
 if __name__ == "__main__":  # pragma: no cover

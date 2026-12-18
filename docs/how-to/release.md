@@ -432,11 +432,20 @@ called workflow holds.
 **A production tag is never created by hand.** The tag is the output of the
 release decision; a tag pushed by a person is a version the pipeline never
 allocated. The publisher listens for such a tag — its trigger is
-`on: push: tags: ["v[0-9]+.[0-9]+.[0-9]+*"]`, and a candidate such as
-`v0.2.3-rc.8` matches it as well — so without a ruleset a hand-pushed tag
-starts the whole publisher and ends in a public release of a version that no
-commit earned. The workflows cannot close this hole themselves: they only ever
-create the tags they were authorised to create.
+`on: push: tags: ["v*"]`, and a candidate such as `v0.2.3-rc.8` matches it
+as well — so without a ruleset a hand-pushed tag starts the whole publisher
+and ends in a public release of a version that no commit earned. The
+workflows cannot close this hole themselves: they only ever create the tags
+they were authorised to create.
+
+The trigger is a **glob**, not a regular expression: GitHub matches the tags
+of a push trigger with filter patterns, and a pattern written as a regular
+expression means something nobody can check by reading it. The trigger is
+therefore wide, and the shape of the version is decided by the one script that
+owns it — `scripts/release/release-versions.sh` refuses everything that is
+not a strict SemVer 2.0.0 version, in the `meta` job, which every build and
+every publication needs. A tag that is not a version stops the run before a
+build starts.
 
 The ruleset is what closes it: a tag ruleset that refuses a `v*` tag whose
 actor is not the release automation. **It does not exist yet.** The state of the

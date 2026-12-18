@@ -7,7 +7,18 @@ name: Release
 
 on:
   push:
-    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+    # A GLOB, not a regular expression. GitHub matches the tags of a push
+    # trigger with filter patterns, and a pattern that reads like a regular
+    # expression means something nobody can check by reading it: there `+`
+    # has a meaning of its own, and the version is not what decides it. The
+    # trigger is therefore wide — it covers every tag semantic-release
+    # creates, `v1.2.3` and `v1.2.3-rc.1` alike — and the shape of the
+    # version is decided by the one script that owns it:
+    # `scripts/release/release-versions.sh` refuses everything that is not
+    # a strict SemVer 2.0.0 version, and it does so in the `meta` job,
+    # which every build and every publication needs. A tag that is not a
+    # version stops the run before a build starts.
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       version:
