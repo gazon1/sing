@@ -47,6 +47,29 @@ trunk-путей, `concurrency` пропускается на `dev` PR, а `publ
 | nightly schedule | `full` | безусловные `static`/`tests`/`detekt`/`android`/`concurrency` + `changes`/`ci-gate`; slow-тесты, coverage и публикация Allure |
 | weekly schedule | `full` | тот же полный набор без Gradle/Robolectric-кэшей: холодный прогон проверяет свежий Gradle home |
 | `workflow_dispatch` | явно выбранный | те же безусловные jobs, `concurrency` и `publish-allure`; default `full`; `cold_cache=true` отключает Gradle/Robolectric-кэши; синтаксис имени и точное наличие ключа проверяются общим reader'ом `config/test-populations.properties` |
+| merge `dev` -> `main` | — | отдельный workflow `supabase-migrations.yml`: миграции, применённые к настоящему PostgreSQL. Тяжёлый лейн (2.9 GB образ, пять контейнеров) — единственное место, где он живёт |
+
+**Тяжёлый лейн миграций живёт отдельно.** Набор `:integration-tests:test`
+(применяет миграции репозитория к настоящему PostgreSQL в контейнере) — не
+часть ни одного из обычных лейнов: ни PR в `dev`, ни push в `dev`, ни PR
+`dev -> main`, ни nightly, ни ручной запуск его не запускают. Он живёт в
+отдельном workflow `supabase-migrations.yml` и запускается ровно на одном
+событии — закрытом PR в `main`, который был смержен и пришёл из `dev`.
+Проверка идёт ПОСЛЕ мержа, поэтому заблокировать сам мерж она не может: битая
+миграция обнаруживается на том мержа, который её принёс, и откат — решение
+человека. ADR
+`docs/decisions/2026-12-18-the-migration-suite-runs-at-the-merge.md`.
+
+Быстрое статическое чтение корпуса миграций остаётся в `dev`: шаг `the
+migrations declare every name once` (`check-supabase-migration-conflicts.py`)
+живёт в джобе `static` и ловит объявления, которые PostgreSQL принимает молча
+(имя индекса, объявленное дважды; сигнатура функции, объявленная дважды внутри
+одного файла). Стоит он секунду, в отличие от получаса с образом.
+
+Раскладку лейнов держит гейт `scripts/check-supabase-merge-lane.py`: merge-
+workflow существует, триггерится только закрытым PR в `main`, спрашивает
+`merged` и `head.ref == 'dev'` и запускает набор; обычный workflow набор не
+запускает и статическое чтение корпуса запускает.
 
 `TEST_POPULATION` выбирается один раз в джобе `changes`; каждый test-capable
 Gradle-вызов в `tests` читает его. `quick` — отдельный сигнал для PR в `dev`:
@@ -121,7 +144,8 @@ smoke-набора — когда изменился корпус Maestro (ил�
 **Что требуется для merge, а что — отдельные workflow.** `CI gate` объединяет
 продуктовые проверки: static gates, JVM-набор (fast/full по событию), concurrency,
 detekt, Android production/test compilation. Android instrumentation
-(`android-device-tests.yml`) и Maestro (`e2e.yml`) — отдельные workflow: их
+(`android-device-tests.yml`), Maestro (`e2e.yml`) и миграции к настоящему
+PostgreSQL (`supabase-migrations.yml`) — отдельные workflow: их
 результаты видны в Actions, но они не входят в `CI gate`; branch protection на
 `dev` и `main` требует только `CI gate` и `easement` (см. выше). Политику
 instrumented-тира (перевод на локальный physical-device

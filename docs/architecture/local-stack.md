@@ -121,6 +121,12 @@ CLI скачивается задачей Gradle в `integration-tests/build/sup
 лежит штамп этих трёх значений: смена любого из них означает повторное
 скачивание, а не использование оставшегося бинарника.
 
+В CI этот набор живёт в отдельном workflow `supabase-migrations.yml` и
+запускается ровно на одном событии — когда `dev` смержен в `main`. Ни PR в
+`dev`, ни push в `dev`, ни nightly его не запускают: образ весит 2.9 GB, и
+такой ценой платить за каждый PR нельзя. ADR
+`docs/decisions/2026-12-18-the-migration-suite-runs-at-the-merge.md`.
+
 Что набор проверяет: чистую установку всей цепочки, права
 `public.sync_events_since(bigint, integer, text)`, заполнение
 `sync_field_allowlist`, бакет `backups` и его четыре политики — на образе без
@@ -131,8 +137,9 @@ CLI скачивается задачей Gradle в `integration-tests/build/sup
 
 Два утверждения сервер не может сообщить — что имя индекса объявлено в корпусе
 дважды и что сигнатура функции объявлена дважды в одном файле — читаются из файлов
-отдельными узкими гейтами: `scripts/check-supabase-migration-conflicts.py` и
-`scripts/check-migration-suite-wiring.py`. Оба живут в статической полосе, которую
+отдельными узкими гейтами: `scripts/check-supabase-migration-conflicts.py` читает
+сам корпус, а `scripts/check-supabase-merge-lane.py` читает раскладку CI — где
+живёт набор миграций и где он не живёт. Оба живут в статической полосе, которую
 выбирает и корпус миграций.
 
 Диагностика при падении:
