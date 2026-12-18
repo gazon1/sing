@@ -1,6 +1,5 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.ToolParameterType
 import com.singularity.todo.core.ai.decodeTaskPageCursor
 import com.singularity.todo.core.platform.TimeZoneProvider
 import com.singularity.todo.core.serialization.StableJson
@@ -104,13 +103,14 @@ class TaskReadSurfaceTest {
 
     @Test
     fun `the tool tells the model which sets it can ask for`() {
-        val descriptor = tool(FakeTaskRepository()).descriptor
-        val selection = descriptor.optionalParameters.first { it.name == "selection" }
-        val type = selection.type as ToolParameterType.Enum
+        val definition = tool(FakeTaskRepository()).definition
+        val schema = Json.parseToJsonElement(definition.parametersJsonSchema).jsonObject
+        val selection = schema["properties"]!!.jsonObject["selection"]!!.jsonObject
+        val entries = selection["enum"]!!.jsonArray.map { it.jsonPrimitive.content }
 
         assertEquals(
             TaskSelection.entries.map { TaskSelection.serializer().descriptor.getElementName(it.ordinal) },
-            type.entries.toList(),
+            entries,
             "the schema must offer exactly the vocabulary the tool accepts",
         )
     }

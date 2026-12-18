@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.serialization.TypeToken
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.core.ai.ToolOutputJson
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.ids.ProposalId
@@ -79,7 +78,7 @@ class WriteTaskProposalTool(
     private val taskRepository: TaskRepository,
     private val currentUser: ProfileAwareCurrentUser,
     private val clock: Clock,
-) : SimpleTool<WriteTaskProposalInput>(TypeToken.of(WriteTaskProposalInput::class.java), NAME, DESCRIPTION) {
+) : JsonTool<WriteTaskProposalInput>(WriteTaskProposalInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: WriteTaskProposalInput): String {
         val operation = args.operation.trim().lowercase()
 

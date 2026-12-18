@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.serialization.TypeToken
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.proposals.domain.logic.ProposalBuilder
@@ -33,7 +32,7 @@ class DeleteTagTool(
     private val proposals: ProposalRepository,
     private val currentUser: ProfileAwareCurrentUser,
     private val clock: Clock,
-) : SimpleTool<DeleteTagInput>(TypeToken.of(DeleteTagInput::class.java), NAME, DESCRIPTION) {
+) : JsonTool<DeleteTagInput>(DeleteTagInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: DeleteTagInput): String {
         val result =
             runCatchingCancellable {

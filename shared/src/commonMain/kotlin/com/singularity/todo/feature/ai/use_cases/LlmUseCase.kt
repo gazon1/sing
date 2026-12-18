@@ -1,6 +1,6 @@
 package com.singularity.todo.feature.ai.use_cases
 
-import ai.koog.agents.core.tools.SimpleTool
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.feature.ai.tools.DecomposeTaskInput
 import com.singularity.todo.feature.ai.tools.DecomposeTaskOutput
@@ -44,7 +44,7 @@ import kotlinx.serialization.json.Json
  * @param I Input type (tool argument)
  * @param O Output type (decoded from tool's JSON response)
  */
-abstract class LlmUseCase<I, O>(protected val tool: SimpleTool<I>, protected val outputSerializer: KSerializer<O>) {
+abstract class LlmUseCase<I : Any, O>(protected val tool: JsonTool<I>, protected val outputSerializer: KSerializer<O>) {
     protected suspend fun execute(input: I): Result<O> =
         runCatchingCancellable {
             val json = tool.execute(input)

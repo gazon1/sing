@@ -655,11 +655,11 @@ class ByResultsEndToEndTest(unittest.TestCase):
         d = self.tmp / "results" / "jvmTest"
         d.mkdir(parents=True)
         (d / "TEST-x.xml").write_text(
-            '<testsuite name="com.singularity.todo.mcp.schema.KoogJsonSchemaBuilderTest"'
+            '<testsuite name="com.singularity.todo.mcp.schema.AppToolSchemaTest"'
             ' tests="7" skipped="0"></testsuite>',
             encoding="utf-8",
         )
-        self._stub_expected("KoogJsonSchemaBuilderTest")
+        self._stub_expected("AppToolSchemaTest")
         ctr.BASELINE.write_text("shared:jvmTest 1 7 0\n", encoding="utf-8")
         self.assertEqual(ctr.main(), 0)
 

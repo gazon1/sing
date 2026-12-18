@@ -1,15 +1,10 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.prompt.Prompt
-import ai.koog.prompt.dsl.prompt
-import ai.koog.prompt.executor.model.PromptExecutor
-import ai.koog.prompt.llm.LLModel
-import ai.koog.prompt.message.Message
-import ai.koog.prompt.message.MessagePart
-import ai.koog.serialization.TypeToken
-import ai.koog.utils.time.KoogClock
 import co.touchlab.kermit.Logger
+import com.singularity.todo.core.ai.JsonTool
+import com.singularity.todo.core.llm.ModelResolver
+import com.singularity.todo.core.llm.answer
+import com.singularity.todo.core.llm.contract.CompletionPort
 import com.singularity.todo.feature.ai.prompts.Prompts
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
@@ -21,18 +16,17 @@ data class GenerateChecklistInput(val title: String, val description: String? = 
 @Serializable
 data class GenerateChecklistOutput(val steps: List<String>)
 
-class GenerateChecklistTool(private val promptExecutor: PromptExecutor, private val model: LLModel) :
-    SimpleTool<GenerateChecklistInput>(TypeToken.of(GenerateChecklistInput::class.java), NAME, DESCRIPTION) {
+class GenerateChecklistTool(private val completionPort: CompletionPort, private val models: ModelResolver) :
+    JsonTool<GenerateChecklistInput>(GenerateChecklistInput.serializer(), NAME, DESCRIPTION) {
     private val logger = Logger.withTag("GenerateChecklist")
 
     override suspend fun execute(args: GenerateChecklistInput): String {
-        val p =
-            prompt(Prompt.Empty, KoogClock.System) {
-                system(Prompts.generateChecklistSystem)
-                user(Prompts.generateChecklistUser(args.title, args.description))
-            }
-        val response = promptExecutor.execute(p, model, emptyList())
-        val text = extractText(response)
+        val text =
+            completionPort.answer(
+                systemPrompt = Prompts.generateChecklistSystem,
+                userPrompt = Prompts.generateChecklistUser(args.title, args.description),
+                models = models,
+            )
         return try {
             val steps = Json.decodeFromString<GenerateChecklistOutput>(text).steps
             Json.encodeToString(GenerateChecklistOutput.serializer(), GenerateChecklistOutput(steps))
@@ -58,11 +52,5 @@ class GenerateChecklistTool(private val promptExecutor: PromptExecutor, private 
     companion object {
         const val NAME = "generate_checklist"
         const val DESCRIPTION = "Generate a checklist of steps to complete a task."
-
-        private fun extractText(response: Message.Assistant): String =
-            response.parts
-                .filterIsInstance<MessagePart.Text>()
-                .joinToString("") { it.text }
-                .trim()
     }
 }

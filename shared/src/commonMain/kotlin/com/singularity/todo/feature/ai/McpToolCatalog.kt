@@ -1,6 +1,6 @@
 package com.singularity.todo.feature.ai
 
-import ai.koog.agents.core.tools.Tool
+import com.singularity.todo.core.ai.AppTool
 import com.singularity.todo.feature.ai.tools.ClusterNotesTool
 import com.singularity.todo.feature.ai.tools.ClusterTasksTool
 import com.singularity.todo.feature.ai.tools.CreateNoteTool
@@ -81,7 +81,7 @@ enum class WriteBehavior {
  * Declarative registry of every MCP tool.
  *
  * Every tool that can be called by an MCP client is declared here with its
- * Koog [toolClass], the snake_case [name] the client uses, and the
+ * [toolClass], the snake_case [name] the client uses, and the
  * [ToolAnnotations] that describe its behaviour to the LLM.
  *
  * ## What this object owns — and what it does not
@@ -123,8 +123,7 @@ enum class WriteBehavior {
  * ## Tool naming convention
  *
  * Names are snake_case as exposed to the MCP client.  They must match the
- * [ai.koog.agents.core.tools.Tool.descriptor.name] of the corresponding
- * Koog tool class.
+ * [com.singularity.todo.core.ai.AppTool.name] of the corresponding tool class.
  */
 object McpToolCatalog {
     /**
@@ -151,7 +150,7 @@ object McpToolCatalog {
      * A single tool entry in the catalog.
      *
      * @param name       snake_case name as seen by the MCP client.
-     * @param toolClass  the Koog tool class itself. The class *is* the reference —
+     * @param toolClass  the tool class itself. The class *is* the reference —
      *                   a name in a string would be a second copy of a fact that
      *                   could drift, and the catalogue is the place the tools are
      *                   declared.
@@ -165,7 +164,7 @@ object McpToolCatalog {
      */
     data class ToolEntry(
         val name: String,
-        val toolClass: KClass<out Tool<*, *>>,
+        val toolClass: KClass<out AppTool>,
         val domain: String,
         val annotations: ToolAnnotations = ToolAnnotations(),
         val writeBehavior: WriteBehavior,

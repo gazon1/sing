@@ -108,7 +108,11 @@ Prose — no gate checks this section.
 
 `createSqlDriver()`, `createHttpClient()`, `createBackgroundScope()`
 (`Dispatchers.Default`), `initLogging()`, `platformModule()`, `aiToolsModule()`
-(32 Koog tools), `createKoogPromptExecutor()`, `onSecondaryClick()`.
+(32 app-owned AI tools), `onSecondaryClick()`.
+
+The model transport is not a factory function: it is `CompletionPort`, an app-owned
+port in `core/llm/contract`, with `OpenAiCompletionPort` as the implementation on both
+platforms.
 
 `isDesktop` was removed — determine the platform through a concrete actual, not a
 flag.
@@ -150,16 +154,23 @@ KMP seam today", and one document named after the seam is discoverable in a way 
 second file about the same subject is not. See
 `docs/decisions/2026-10-15-reference-skills-become-documents.md`.
 
-## Pattern 1: AI features are JVM-only → expect/actual
+## Pattern 1: the AI module is an `expect`/`actual` over app-owned contracts
 
-Koog AI stack depends on `MultiLLMPromptExecutor` which is JVM-only. Android cannot import it.
+The AI stack is written against `core/llm/contract` (`CompletionPort`, `ChatMessage`,
+`ToolDefinition`, `ModelId`) and `core/ai/AppTool`. Those contracts are common, so the
+*implementation* is where the platform difference lives: the JVM module wires the real
+transport and the full tool list, and the Android module wires the same contracts
+against the platform's own client.
+
+Koog is gone (ADR `2026-12-16-koog-removal-migration`); nothing in the AI stack is
+JVM-only because of a framework type any more.
 
 ### `shared/src/commonMain/.../core/di/Modules.kt`
 
 ```kotlin
 /**
  * Core domain: repositories, use cases, ViewModels, settings, sync.
- * Does NOT include AI tools (those require JVM-only Koog).
+ * Does NOT include AI tools (those live in `aiToolsModule()`).
  */
 fun coreDomainModule(): Module = module { ... }
 
@@ -174,19 +185,17 @@ expect fun aiToolsModule(): Module
 
 ### `shared/src/jvmMain/.../core/di/AiToolsModule.jvm.kt`
 
-Real Koog + 16 AI tools + GenUI + KoogAgentService + all the LLM use cases:
+The real transport + the AI tools + GenUI + `AiAgentService` + all the LLM use cases:
 
 ```kotlin
 actual fun aiToolsModule() = module {
-    single<LLModel> { OpenAIModels.Chat.GPT4oMini }
     factory { RefineTaskTool(get(), get()) }
     factory { SmartRewriteTool(get(), get()) }
-    // ... 16 tools ...
-    single<List<Tool<*, *>>> { listOf(/* all 16 */) }
-    single<TextGenPort> { KoogAgentService(get(), get(), get(), get(), get()) }
-    single<ai.koog.prompt.executor.model.PromptExecutor> {
-        (get<PromptExecutorPort>() as JvmPromptExecutorPort).executor
-    }
+    // ... the rest of the tools ...
+    single<List<AppTool>> { listOf(/* every tool */) }
+    single<TextGenPort> { AiAgentService(get(), get(), get(), get(), get(), get()) }
+    single<CompletionPort> { OpenAiCompletionPort(config = { /* settings + secure storage */ }) }
+    single<ModelResolver> { SettingsModelResolver(settings = get(), remoteConfig = get()) }
     // GenUI, AI ViewModels, etc.
 }
 ```
@@ -238,8 +247,8 @@ class TasksViewModel(
     private val createTask: CreateTaskUseCase,
     private val updateTask: UpdateTaskUseCase,
     private val settingsRepository: SettingsRepository,
-    // AI use cases are optional — Android doesn't ship with Koog/JVM AI stack,
-    // so VMs work with null AI dependencies (AI buttons become no-ops on Android)
+    // AI use cases are optional — a graph without the AI module still resolves,
+    // so VMs work with null AI dependencies (AI buttons become no-ops)
     private val refineTask: RefineTaskUseCase? = null,
     private val generateDescription: GenerateDescriptionUseCase? = null,
     private val generateChecklist: GenerateChecklistUseCase? = null,
@@ -266,17 +275,17 @@ When a UI screen calls `koinInject<X>()`, always prefer the abstraction. Concret
 
 ```kotlin
 // ChatScreen.kt
-val service: KoogAgentService = koinInject()  // crashes on Android — KoogAgentService isn't registered
+val service: AiAgentService = koinInject()  // crashes where the service isn't registered
 ```
 
 **Right** (works on both platforms):
 
 ```kotlin
 // ChatScreen.kt
-val service: TextGenPort = koinInject()  // FakeTextGen on Android, KoogAgentService on JVM
+val service: TextGenPort = koinInject()  // FakeTextGen in tests, AiAgentService in the app
 ```
 
-Add `streamChat()` to `TextGenPort` if you need it — don't add a `KoogAgentService`-specific method to the port.
+Add `streamChat()` to `TextGenPort` if you need it — don't add an `AiAgentService`-specific method to the port.
 
 ```kotlin
 interface TextGenPort {
@@ -285,28 +294,49 @@ interface TextGenPort {
 }
 ```
 
-## Pattern 4: `JvmPromptExecutorPort` exposes `val` not private
+## Pattern 4: the model transport is a port, and the port is app-owned
 
-`ai.koog.prompt.executor.model.PromptExecutor` (Koog) is JVM-only. Android only sees `PromptExecutorPort`. To give JVM AI tools access to the underlying executor without casting in commonMain:
+The model call goes through `CompletionPort` (`core/llm/contract`), not through a
+framework type. That is the whole reason the AI stack compiles on both platforms: the
+contract is in `commonMain`, and only the implementation differs.
 
 ```kotlin
-// shared/src/jvmMain/.../core/di/JvmPromptExecutorPort.kt
-class JvmPromptExecutorPort(
-    val executor: ai.koog.prompt.executor.model.PromptExecutor,  // <-- public val, not private
-) : PromptExecutorPort {
-    override suspend fun execute(...) = executor.execute(...)
-    override fun executeStreaming(...) = executor.executeStreaming(...)
+// shared/src/commonMain/.../core/llm/contract/CompletionPort.kt
+interface CompletionPort {
+    suspend fun complete(
+        messages: List<ChatMessage>,
+        model: ModelId,
+        tools: List<ToolDefinition>,
+    ): ChatMessage.Assistant
+
+    fun stream(
+        messages: List<ChatMessage>,
+        model: ModelId,
+        tools: List<ToolDefinition>,
+    ): Flow<ModelStreamFrame>
 }
 ```
 
 ```kotlin
-// shared/src/jvmMain/.../core/di/PlatformModule.jvm.kt
-single<ai.koog.prompt.executor.model.PromptExecutor> {
-    (get<PromptExecutorPort>() as JvmPromptExecutorPort).executor
+// shared/src/jvmMain/.../core/di/AiToolsModule.jvm.kt
+single<CompletionPort> {
+    OpenAiCompletionPort(
+        config = {
+            OpenAiConfig.resolve(
+                secureStorage = get<ProfileAwareSecureStorage>(),
+                settings = get<SettingsRepository>(),
+            )
+        },
+    )
 }
 ```
 
-This cast lives in `jvmMain` — not `commonMain` — so it doesn't break Android compilation.
+The configuration is a lambda rather than a value because it changes while the app
+runs: the API key belongs to the active profile, and the URL and the model to the
+settings. A transport that resolved them once at construction would answer with the
+profile the user was on when the app started.
+
+**See:** ADR `2026-12-16-koog-removal-migration`.
 
 ## Pattern 5: `platformModule()` actuals
 
@@ -370,24 +400,28 @@ not the same:
 **See:** `docs/decisions/2026-09-16-nav3-desktop-in-memory-no-savedstate.md`,
 `docs/architecture/state-restoration.md`
 
-### ❌ Don't cast JVM-only types in commonMain
+### ❌ Don't reach for a platform-only type from commonMain
 
 ```kotlin
 // commonMain/.../core/di/Modules.kt
-single<ai.koog.prompt.executor.model.PromptExecutor> {
-    (get<PromptExecutorPort>() as JvmPromptExecutorPort).executor
-}
+single<SomeJvmOnlyType> { (get<SomePort>() as JvmOnlyImplementation).impl }
 ```
 
-This breaks Android compilation: `JvmPromptExecutorPort` doesn't exist in androidMain source set.
+This breaks Android compilation: the JVM-only implementation does not exist in the
+`androidMain` source set. The way out is a port in `commonMain` — `CompletionPort` is
+the one the AI stack uses.
 
-### ❌ Don't register JVM-only tools unconditionally
+### ❌ Don't name a vendor type in a common contract
 
 ```kotlin
 // commonMain/.../core/di/Modules.kt — NEVER DO THIS
-single<TextGenPort> { KoogAgentService(get(), get(), get(), get(), get()) }
-// Koog imports break Android
+single<TextGenPort> { SomeVendorAgentService(get(), get(), get(), get(), get()) }
+// A vendor type in a common contract breaks the other platform's compilation
 ```
+
+A contract that names a framework is not a contract the app owns: it is a contract
+that a dependency update can break. Koog was in this position until #3569, and the
+gate that keeps it out is `KoogRemovalGateTest`.
 
 ### ❌ Don't make Android-stub `aiToolsModule()` truly empty
 

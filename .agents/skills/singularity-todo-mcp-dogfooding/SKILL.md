@@ -268,7 +268,7 @@ The contract the tools answer to:
 ## Files in this dogfooding surface
 
 - `mcp-server/.../Main.kt` — bootstrap, blocking lifecycle
-- `mcp-server/.../ToolRegistrar.kt` — Koog → MCP dispatch
+- `mcp-server/.../ToolRegistrar.kt` — AppTool → MCP dispatch
 - `mcp-server/.../ToolAnnotations.kt` — per-tool MCP annotations
 - `shared/.../feature/ai/tools/*Tool.kt` — every registered tool
 - `shared/.../feature/ai/tools/CreateTaskTool.kt` — primary task write

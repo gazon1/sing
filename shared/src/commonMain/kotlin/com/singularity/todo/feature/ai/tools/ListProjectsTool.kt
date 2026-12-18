@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.serialization.TypeToken
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
@@ -24,7 +23,7 @@ data class ProjectSummary(
 )
 
 class ListProjectsTool(private val projectsRepository: ProjectsRepository) :
-    SimpleTool<ListProjectsInput>(TypeToken.of(ListProjectsInput::class.java), NAME, DESCRIPTION) {
+    JsonTool<ListProjectsInput>(ListProjectsInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: ListProjectsInput): String {
         val rows =
             projectsRepository

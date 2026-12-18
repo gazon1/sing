@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.serialization.TypeToken
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.search.SearchMode
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
@@ -43,11 +42,7 @@ data class SearchTasksOutput(val tasks: List<TaskSummary>, val error: String? = 
  * says is a tool the model cannot reason about.
  */
 class SearchTasksTool(private val search: SearchUseCase, private val currentUser: ProfileAwareCurrentUser) :
-    SimpleTool<SearchTasksInput>(
-        TypeToken.of(SearchTasksInput::class.java),
-        NAME,
-        DESCRIPTION,
-    ) {
+    JsonTool<SearchTasksInput>(SearchTasksInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: SearchTasksInput): String {
         val query =
             runCatchingCancellable { SingularityQueryParser(args.query).parse() }

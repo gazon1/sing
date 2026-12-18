@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.serialization.TypeToken
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.feature.notes.NoteId
 import com.singularity.todo.feature.notes.domain.port.NotesRepository
 import kotlinx.serialization.Serializable
@@ -13,7 +12,7 @@ data class GetNoteInput(val noteId: String)
 data class GetNoteOutput(val id: String, val title: String, val bodyMarkdown: String?)
 
 class GetNoteTool(private val notesRepo: NotesRepository) :
-    SimpleTool<GetNoteInput>(TypeToken.of(GetNoteInput::class.java), NAME, DESCRIPTION) {
+    JsonTool<GetNoteInput>(GetNoteInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: GetNoteInput): String {
         val note = notesRepo.get(NoteId.fromString(args.noteId))
         val output =

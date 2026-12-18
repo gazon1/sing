@@ -1,15 +1,10 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.prompt.Prompt
-import ai.koog.prompt.dsl.prompt
-import ai.koog.prompt.executor.model.PromptExecutor
-import ai.koog.prompt.llm.LLModel
-import ai.koog.prompt.message.Message
-import ai.koog.prompt.message.MessagePart
-import ai.koog.serialization.TypeToken
-import ai.koog.utils.time.KoogClock
 import co.touchlab.kermit.Logger
+import com.singularity.todo.core.ai.JsonTool
+import com.singularity.todo.core.llm.ModelResolver
+import com.singularity.todo.core.llm.answer
+import com.singularity.todo.core.llm.contract.CompletionPort
 import com.singularity.todo.feature.ai.prompts.Prompts
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
@@ -26,13 +21,13 @@ data class RewriteNoteInput(val title: String, val body: String, val tone: Strin
 @Serializable
 data class RewriteNoteOutput(val title: String, val body: String)
 
-class RewriteNoteTool(private val promptExecutor: PromptExecutor, private val model: LLModel) :
-    SimpleTool<RewriteNoteInput>(TypeToken.of(RewriteNoteInput::class.java), NAME, DESCRIPTION),
+class RewriteNoteTool(private val completionPort: CompletionPort, private val models: ModelResolver) :
+    JsonTool<RewriteNoteInput>(RewriteNoteInput.serializer(), NAME, DESCRIPTION),
     TypedTool<RewriteNoteInput, RewriteNoteOutput> {
     private val logger = Logger.withTag("RewriteNote")
 
     /**
-     * Agent path: returns JSON string (used by Koog executor + encodeResultToString).
+     * Agent path: returns JSON string (used by the model executor + encodeResultToString).
      * The double-encode is intentional — the agent needs a JSON string, not a deserialized object.
      */
     override suspend fun execute(args: RewriteNoteInput): String {
@@ -58,13 +53,12 @@ class RewriteNoteTool(private val promptExecutor: PromptExecutor, private val mo
                     Prompts.rewriteNoteSystem + " Style: one concise paragraph."
                 }
             }
-        val p =
-            prompt(Prompt.Empty, KoogClock.System) {
-                system(systemPrompt)
-                user(Prompts.rewriteNoteUser(args.title, args.body, toneLabel))
-            }
-        val response = promptExecutor.execute(p, model, emptyList())
-        val text = extractText(response)
+        val text =
+            completionPort.answer(
+                systemPrompt = systemPrompt,
+                userPrompt = Prompts.rewriteNoteUser(args.title, args.body, toneLabel),
+                models = models,
+            )
         return try {
             kotlinx.serialization.json.Json.decodeFromString<RewriteNoteOutput>(text).let { out ->
                 kotlinx.serialization.json.Json
@@ -108,13 +102,12 @@ class RewriteNoteTool(private val promptExecutor: PromptExecutor, private val mo
                     Prompts.rewriteNoteSystem + " Style: one concise paragraph."
                 }
             }
-        val p =
-            prompt(Prompt.Empty, KoogClock.System) {
-                system(systemPrompt)
-                user(Prompts.rewriteNoteUser(args.title, args.body, toneLabel))
-            }
-        val response = promptExecutor.execute(p, model, emptyList())
-        val text = extractText(response)
+        val text =
+            completionPort.answer(
+                systemPrompt = systemPrompt,
+                userPrompt = Prompts.rewriteNoteUser(args.title, args.body, toneLabel),
+                models = models,
+            )
         return try {
             kotlinx.serialization.json.Json
                 .decodeFromString<RewriteNoteOutput>(text)
@@ -129,11 +122,5 @@ class RewriteNoteTool(private val promptExecutor: PromptExecutor, private val mo
     companion object {
         const val NAME = "rewrite_note"
         const val DESCRIPTION = "Rewrite a note in a different style (OneLiner, TLDR, or Structured)."
-
-        private fun extractText(response: Message.Assistant): String =
-            response.parts
-                .filterIsInstance<MessagePart.Text>()
-                .joinToString("") { it.text }
-                .trim()
     }
 }

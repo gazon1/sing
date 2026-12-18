@@ -397,4 +397,4 @@ val nextCursor = if (items.size > offset + PAGE_SIZE) Cursor(offset + PAGE_SIZE,
 - `singularity-todo-llm-usage-tracking` — `UsageRecorder` injection into tools.
 - `singularity-todo-multi-profile` — `currentUser.userId` and `profileId` for authorization.
 - `singularity-todo-room-multi-instance` — concurrent write safety.
-- ADR `2026-09-07-write-tools-in-koog-registry` — rationale for write-tools in the Koog registry.
+- ADR `2026-09-07-write-tools-in-koog-registry` — rationale for write tools in the tool registry.

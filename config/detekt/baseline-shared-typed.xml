@@ -930,6 +930,7 @@
     <ID>UseOrEmpty:AgendaViewModel.kt:AgendaViewModel$(currentState as? AgendaUiState.Loaded)?.selectedTaskIds ?: emptySet()</ID>
     <ID>UseOrEmpty:AgendaViewModel.kt:AgendaViewModel$sectionPrefill.title ?: ""</ID>
     <ID>UseOrEmpty:AndroidFileSystem.android.kt:AndroidFileSystem$f.listFiles()?.map { it.absolutePath } ?: emptyList()</ID>
+    <ID>UseOrEmpty:AppToolSchemaTest.kt:AppToolSchemaTest$built.required ?: emptyList()</ID>
     <ID>UseOrEmpty:AttachmentRepository.kt:AttachmentRepositoryImpl$title ?: ""</ID>
     <ID>UseOrEmpty:AttachmentUploadService.kt:StubAttachmentUploadService$attachment.localPath ?: ""</ID>
     <ID>UseOrEmpty:AttachmentsSheet.kt:attachment.url ?: ""</ID>
@@ -979,7 +980,6 @@
     <ID>UseOrEmpty:GoogleSyncEngineTest.kt:GoogleSyncEngineTest.FakeSource$event.title ?: ""</ID>
     <ID>UseOrEmpty:GoogleTokenClient.kt:GoogleTokenClient$error?.let { " ($it)" } ?: ""</ID>
     <ID>UseOrEmpty:JvmFileSystem.kt:JvmFileSystem$f.listFiles()?.map { it.absolutePath } ?: emptyList()</ID>
-    <ID>UseOrEmpty:KoogJsonSchemaBuilderTest.kt:KoogJsonSchemaBuilderTest$built.required ?: emptyList()</ID>
     <ID>UseOrEmpty:Nav3State.kt:Nav3State$decoratedEntries[it] ?: emptyList()</ID>
     <ID>UseOrEmpty:Nav3State.kt:Nav3State$decoratedEntries[startRoute] ?: emptyList()</ID>
     <ID>UseOrEmpty:NoteEditor.kt:NoteEditor$note.bodyHtml ?: note.bodyMarkdown?.let { NoteContentMapper.toHtml(it) } ?: ""</ID>

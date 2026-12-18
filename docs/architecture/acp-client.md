@@ -360,7 +360,7 @@ nothing else; the `usage` field on the same response is not read.
 
 This is a scope decision, not a protocol limitation, and it is recorded so it is not
 rediscovered later as an accident. The application's own LLM usage tracking
-(`llm_usage`, per-profile) covers the built-in Koog agent; the third-party agent bills
+(`llm_usage`, per-profile) covers the built-in agent; the third-party agent bills
 its own provider, and this application does not see that bill.
 
 ## Where the pieces are
