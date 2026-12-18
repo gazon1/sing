@@ -132,8 +132,8 @@ description: "Task list for the reliable-sync specification: make the documented
 
 ### Tests for User Story 5
 
-- [ ] T023 [P] [US5] Проверить, что ни один production entry point не обходит координатор, в `shared/src/jvmTest/kotlin/com/singularity/todo/arch/SyncSingleFlightEntryPointTest.kt`; если покрытие неполно — дополнить.
-- [ ] T024 [US5] Проверить, что `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncCoordinatorCoalescingTest.kt` проверяет настоящий координатор, а не его копию, и что `SyncRepositoryImpl.syncOnce()` ведёт через `SyncCoordinator.request()`; результат — вывод в `specs/017-reliable-calendar-sync/research.md`.
+- [x] T023 [P] [US5] Проверить, что ни один production entry point не обходит координатор, в `shared/src/jvmTest/kotlin/com/singularity/todo/arch/SyncSingleFlightEntryPointTest.kt`; если покрытие неполно — дополнить.
+- [x] T024 [US5] Проверить, что `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncCoordinatorCoalescingTest.kt` проверяет настоящий координатор, а не его копию, и что `SyncRepositoryImpl.syncOnce()` ведёт через `SyncCoordinator.request()`; результат — вывод в `specs/017-reliable-calendar-sync/research.md`.
 
 **Checkpoint**: история 5 доказана.
 
@@ -173,7 +173,7 @@ description: "Task list for the reliable-sync specification: make the documented
 
 - [x] T038 [US4] Падающий тест в новом файле `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncPullDeletedProfileApplyTest.kt` (заводится в T017): разбор применяет документ времени в профиль, удалённый посреди разбора, — запись обязана быть отклонена (сегодня проходит).
 - [x] T039 [US4] Фикс: путь записи проходит через тот же guard (`assertCanWrite` → `assertScopeAlive`) внутри своей транзакции; остальные пути из перечня #3626 закрываются либо каждый, либо явной записью в ADR с причиной.
-- [ ] T040 [P] [US4] Проверка, что незакрытых путей не осталось: сканирование production-путей записи синхронизации — `shared/src/jvmTest/kotlin/com/singularity/todo/arch/ScopedWriteQueryIsolationTest.kt` или новый тест рядом.
+- [x] T040 [P] [US4] Проверка, что незакрытых путей не осталось: сканирование production-путей записи синхронизации — `shared/src/jvmTest/kotlin/com/singularity/todo/arch/ScopedWriteQueryIsolationTest.kt` или новый тест рядом.
 
 ### B4–B6 — уже запланировано в другом месте
 
@@ -212,9 +212,9 @@ description: "Task list for the reliable-sync specification: make the documented
 **Purpose**: привести документы и гейты в состояние, соответствующее доказанному.
 
 - [x] T025 [P] Обновить `specs/017-reliable-calendar-sync/spec.md`: перевести формулировки разделов 9 и 10 по результатам задач (что подтверждено, что осталось недоказанным, что изменилось в границах защиты).
-- [ ] T026 [P] Прогнать гейты: `just lint-changed`, `LINT_BASE=origin/dev just mdcheck-changed`, `easement check`, `./gw :shared:jvmTest --tests com.singularity.todo.core.sync.SyncEnginePullDeadLetterTest --tests com.singularity.todo.core.sync.SyncProfileLivenessGuardTest --tests com.singularity.todo.core.sync.SyncDeadLetterDaoStatementsTest`.
+- [x] T026 [P] Прогнать гейты: `just lint-changed`, `LINT_BASE=origin/dev just mdcheck-changed`, `easement check`, `./gw :shared:jvmTest --tests com.singularity.todo.core.sync.SyncEnginePullDeadLetterTest --tests com.singularity.todo.core.sync.SyncProfileLivenessGuardTest --tests com.singularity.todo.core.sync.SyncDeadLetterDaoStatementsTest`.
 - [x] T027 [P] Обновить issue #3713 и, если появились новые, завести их на открытые вопросы из `specs/017-reliable-calendar-sync/spec.md` (раздел 10) со ссылкой на спецификацию.
-- [ ] T028 Собрать коммит (один коммит — одна мысль; задачи, меняющие production-код, — отдельными коммитами) и открыть PR на `dev`.
+- [x] T028 Собрать коммит (один коммит — одна мысль; задачи, меняющие production-код, — отдельными коммитами) и открыть PR на `dev`.
 
 ---
 

@@ -18,7 +18,7 @@
 | Счётчик доставок трогает только входящие записи | `SyncDeadLetterDao.bumpInboundDelivery` (`patch_id LIKE 'pull:%'`) | `SyncDeadLetterDaoStatementsTest` |
 | Запись, только что записанная, переживает сборочный проход по пределу | `SyncDeadLetterDao.trimInboundForOwnerRows` (`protectedPatchId`) | `SyncDeadLetterDaoStatementsTest` |
 | Предел входящих записей на аккаунт — 200 | `SyncWorkBudget.inboundShelfRows` | `SyncEnginePullDeadLetterTest` |
-| Входящая запись не может вернуться в очередь отправки | `SyncDeadLetterDao.delete`/`deleteOutbound` (`NOT LIKE 'pull:%'`) | `SyncDeadLetterDaoStatementsTest` |
+| Входящая запись не может вернуться в очередь отправки | `SyncDeadLetterDao.delete`/`deleteOutbound` (`NOT LIKE 'pull:%'`); выдача исходящего патча также требует его владельца | `SyncDeadLetterDaoStatementsTest` |
 | Удаление аккаунта забирает оба вида записей стеллажа | `SyncDeadLetterDao.deleteForOwner`, `OwnerScopedEraser.erase` | `OwnerScopedEraserTest` |
 | Уходящий локальный владелец теряет свои cursor и настройки, серверный сохраняет свои | `SyncStateDao.deleteForOwner`, `OwnerScopedEraser.erase`, `OwnerScopedReassigner.reassign` | `OwnerScopedEraserTest`, `OwnerScopedEraserRealDatabaseTest`, `LocalAccountClaimerTest`, `LocalAccountClaimerRealDatabaseTest`, `SyncStateMigrationTest` |
 | Служебные записи pull проверяют живость профиля в той же транзакции | `SyncStateDao.setLastLsnForLiveProfile`/`recordSuccessfulSyncForLiveProfile`/`ensureRowForLiveProfile`, `SyncDeadLetterDao.shelveInboundAndTrim`, `SyncShadowDao.confirmPulledEntity` | `SyncProfileLivenessGuardTest`, `SyncDaoGuardContractTest`, `SyncProfileLivenessGuardContractTest` |
@@ -92,7 +92,7 @@ Room открыт и прогрет до замера. Время — монот
   `ProfileDeleteSyncStateTest`, `SyncStateMigrationTest`, `feature.timetracking.*`,
   `TaskDocument*Test`: 84 класса, 679 тестов, 0 ошибок. Включает новые файловые
   Room-тесты, замер стеллажа и тесты фатальных ошибок/отмены.
-- Полный fast-прогон `./gw :shared:jvmTest :shared:archTest -Ptest.population=fast`: 744 класса и 6471 тест JVM, 81 класс и 486 тестов arch, 0 ошибок. Архитектурные сканеры и тест follow-up после этого прогона уточнены и проверяются отдельно.
+- Полный fast-прогон `./gw :shared:jvmTest :shared:archTest -Ptest.population=fast`: 744 класса и 6471 тест JVM, 81 класс и 486 тестов arch, 0 ошибок. После уточнения сканеров и follow-up: 193 класса, 1601 JVM-тест, 0 ошибок. Полный arch (92 класса, 551 тест) выявил один старый дефект SQL — `SyncDeadLetterDao.deleteOutbound` без владельца. Сканеры T023 и T040 прошли. Outbound delete получил `owner_id` и реальный тест отказа чужому владельцу; повторный прогон прошёл: 94 теста DAO/фейков, 37 архитектурных тестов, 0 ошибок.
 
 ## Аудит путей входящей записи (T019, T039–T040)
 
@@ -128,6 +128,8 @@ Room открыт и прогрет до замера. Время — монот
 [change](../../openspec/changes/2026-12-18-profile-erase-ends-sync-history/proposal.md).
 В рамках текущей спецификации исправлены B1–B3. B4–B5 переданы в
 `the-user-sees-what-is-stuck` (REQ-OS-032, 033, 034), B6 — в #3713. [Материал решения добавлен в issue](https://github.com/gazon1/sing/issues/3713#issuecomment-7849704841).
+
+Дополнительные проверки перед публикацией: `just lint-changed`, `LINT_BASE=origin/dev just mdcheck-changed`, `easement check` (0 нарушений), валидатор OpenSpec (107 из 107).
 
 ### Граница ошибок (T016)
 
@@ -172,3 +174,13 @@ Room открыт и прогрет до замера. Время — монот
 - Механику Kotlin, Room и корутин — кроме той, что несёт архитектурную гарантию (транзакционность проверки живости).
 - Схему базы и текст SQL — кроме случаев, где именно SQL является гарантией (например, фильтр по виду записи стеллажа).
 - Детали Google Calendar сверх транспортной границы: они живут в `openspec/specs/calendar-sync/spec.md`.
+
+## Согласование с dev
+
+PR #3783 уже ввёл в `dev` другой контракт: `Unsupported` оставляет cursor перед
+нечитаемым событием, включая повреждённый payload. Это зафиксировано в
+`specs/017-sync-recovery-and-consistent-snapshots/spec.md` и ADR
+`2026-12-18-the-pull-cursor-holds-at-an-event-this-build-cannot-read`. Локальные
+проверки выше выполнены для реализации данного PR до слияния с этим изменением.
+GitHub показывает конфликт PR #3684 с `dev`. Семантика записи диагностики и
+продвижения cursor на повреждённом событии требует согласования двух спецификаций.
