@@ -196,8 +196,9 @@ publisher makes at the end.
   restriction and the idempotency of a retry.
 - Contributors learn one convention. The commit types that trigger a release are
   documented in `docs/how-to/release.md`, and the PR-title check (#3639)
-  enforces the same grammar before merge, so a malformed title cannot silently
-  disappear from the notes.
+  enforces the same grammar before merge — inside the gate that blocks the
+  merge, so a malformed title cannot silently disappear from the notes (ADR
+  `docs/decisions/2026-12-18-the-pr-title-check-is-part-of-the-merge-gate.md`).
 - The two workflows are pinned by tests as well. `scripts/tests/test_semantic_release_workflow.py`
   asserts that the release workflow is reusable and has no CI polling of its
   own, that the production caller in `ci.yml` needs the `ci-gate` job and runs
@@ -207,7 +208,7 @@ publisher makes at the end.
   controlled `gh` answer: an old success does not pass for a newer failure, a
   missing, unfinished, cancelled or failed check does not pass, a check of
   another SHA does not pass, and an API that cannot answer does not release.
-  `scripts/tests/test_pr_title_workflow.py` runs the real linter over the
+  `scripts/tests/test_pr_title_check.py` runs the real linter over the
   examples the convention names — `feat`, `fix`, `perf`, `docs`, `chore` and a
   breaking change pass, a title that is not a Conventional Commit fails with a
   message that says why.
@@ -236,6 +237,6 @@ publisher makes at the end.
 - `.releaserc.json`, `package.json`, `package-lock.json`, `mise.toml`
 - `scripts/tests/test_release_policy.py`
 - `scripts/tests/test_semantic_release_workflow.py`
-- `scripts/tests/test_pr_title_workflow.py`
+- `scripts/tests/test_pr_title_check.py`
 - `docs/how-to/release.md`
 - `docs/decisions/2026-12-16-the-release-pipeline-is-scoped-by-environments.md`

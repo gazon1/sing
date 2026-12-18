@@ -40,8 +40,8 @@ trunk-путей, `concurrency` пропускается на `dev` PR, а `publ
 
 | событие | population | что запускается |
 |---|---|---|
-| PR в `dev` | `fast` | `quick`; path-filtered `static` для `scripts`/`gates` и отдельно для `release_policy` (корпус release-тулчейна: `package.json`, `package-lock.json`, `.releaserc.json`, `mise.toml` — он не входит в `scripts`/`gates`, а проверка release policy живёт внутри `static`); path-filtered компиляция Android (free leg) только для изменений Android/shared; `changes`/`ci-gate`; `tests`, `detekt`, `concurrency`, coverage и Allure пропущены. Исключение — PR, меняющий СБОРКУ (`gradle/**`, wrapper, build-скрипты): он дополнительно запускает `toolchain` (компиляция всех модулей + detekt) и fast `tests` |
-| PR `dev -> main` (и любой PR в `main`) | `full` | `static`, `tests` с slow-тестами и coverage floors, `detekt`, полный `android`, `concurrency`, `changes`, `ci-gate`; `quick` и `publish-allure` пропущены |
+| PR в `dev` | `fast` | `quick`; `pr-title` (заголовок PR должен быть Conventional Commit — squash-merge берёт subject коммита из заголовка); path-filtered `static` для `scripts`/`gates` и отдельно для `release_policy` (корпус release-тулчейна: `package.json`, `package-lock.json`, `.releaserc.json`, `mise.toml` — он не входит в `scripts`/`gates`, а проверка release policy живёт внутри `static`); path-filtered компиляция Android (free leg) только для изменений Android/shared; `changes`/`ci-gate`; `tests`, `detekt`, `concurrency`, coverage и Allure пропущены. Исключение — PR, меняющий СБОРКУ (`gradle/**`, wrapper, build-скрипты): он дополнительно запускает `toolchain` (компиляция всех модулей + detekt) и fast `tests` |
+| PR `dev -> main` (и любой PR в `main`) | `full` | `static`, `tests` с slow-тестами и coverage floors, `detekt`, полный `android`, `concurrency`, `pr-title`, `changes`, `ci-gate`; `quick` и `publish-allure` пропущены |
 | push в `dev` | `fast` | `static`, fast `tests` без coverage/slow, `android`, `concurrency`, `changes`, `ci-gate`; `detekt`, `quick` и `publish-allure` пропущены |
 | push в `main` | `fast` | минимальный exact-SHA post-merge gate: `static`, fast `tests` без coverage/slow, `android`, `concurrency`, `changes`; `CI gate` требует success всех пяти, `detekt`/`quick`/`publish-allure` пропущены |
 | nightly schedule | `full` | безусловные `static`/`tests`/`detekt`/`android`/`concurrency` + `changes`/`ci-gate`; slow-тесты, coverage и публикация Allure |
@@ -127,6 +127,17 @@ detekt, Android production/test compilation. Android instrumentation
 instrumented-тира (перевод на локальный physical-device
 запуск) ведёт #2834; пока hosted workflow активен, его нельзя описывать как
 покрытый `CI gate`.
+
+**Заголовок PR — часть вердикта, а не отдельный workflow.** Squash-merge берёт
+subject коммита из заголовка PR, и именно заголовок читает release-policy: title
+не Conventional Commit — это коммит, который не bumps версию. Проверка живёт
+джобом `pr-title` в `ci.yml`, и `ci-gate` ждёт её: заголовок роняет гейт, а гейт —
+то, что читает branch protection. Отдельный workflow «PR title» был отдельным
+check run, а обязательных контекстов на ветке всего два (`CI gate` и `easement`) —
+то есть зелёный или красный title-check ничего не говорил о возможности merge.
+Джоб read-only и без секретов, поэтому он работает и для PR из fork. Чтобы
+правка заголовка без push тоже пересматривалась, `ci.yml` слушает и `edited`
+(ADR `docs/decisions/2026-12-18-the-pr-title-check-is-part-of-the-merge-gate.md`).
 
 **Проверка слов на телефоне — блокирующая, а device-тир в целом — нет.** Пока
 hosted device-workflow активен, он на PR в `main` гоняет два класса:

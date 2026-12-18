@@ -203,7 +203,7 @@ is the control that does not need a second human to be meaningful.
 
 - Issue #3578; parent #3573; epic #3576; tracking #2836
 - `.github/workflows/release.yml`, `.github/workflows/semantic-release.yml`,
-  `.github/workflows/pr-title.yml`
+  `.github/workflows/ci.yml`
 - `docs/how-to/release.md`
 - `docs/architecture/registering-a-gate.md`
 - `docs/decisions/2026-12-16-semantic-release-owns-the-version-tag-and-notes.md`

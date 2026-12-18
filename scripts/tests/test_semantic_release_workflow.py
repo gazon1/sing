@@ -583,8 +583,12 @@ class CiGatePolicyTest(unittest.TestCase):
             self.assertNotIn(job, skips)
 
     def test_the_nightly_run_may_only_leave_the_fast_lane_out(self) -> None:
-        self.assertEqual(self._skips("schedule"), ["quick", "toolchain"])
-        self.assertEqual(self._skips("workflow_dispatch"), ["quick", "toolchain"])
+        # The title lane is skipped too: a schedule and a manual dispatch
+        # have no pull request, and therefore no title to lint.
+        self.assertEqual(self._skips("schedule"), ["quick", "toolchain", "pr-title"])
+        self.assertEqual(
+            self._skips("workflow_dispatch"), ["quick", "toolchain", "pr-title"]
+        )
 
     def test_the_decision_job_is_never_allowed_to_be_skipped(self) -> None:
         # changes decides which lanes are applicable. A gate that could not

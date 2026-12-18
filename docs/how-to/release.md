@@ -54,7 +54,8 @@ Neither workflow creates a release on its own: the publisher never creates a dra
 The repository merges pull requests with a **squash**, so the pull request title
 becomes the commit subject on `main` — and the commit subject is what the release
 notes and the version bump are computed from. The title is therefore part of the
-release contract, and the `PR title` workflow checks it before the merge.
+release contract, and the `Conventional Commit title` job of CI checks it
+before the merge — inside the gate that blocks the merge.
 
 The grammar is [Conventional Commits](https://www.conventionalcommits.org/):
 
@@ -319,7 +320,7 @@ the default for everything that does not say otherwise.
 | `release.yml` | `desktop-windows` | `contents: read` | `windows-signing` | `WINDOWS_CERT_*` | build the MSI and sign it (the MSI is optional: without a certificate there is none) |
 | `release.yml` | `publish` | `contents: write` | `production` | `RPM_GPG_*` | attach the artifacts, publish the draft, sign and publish the DNF repository |
 | `release.yml` | `cleanup-staging` | `contents: write` | — | none | remove this run's staging tree from `gh-pages` if the publish failed |
-| `pr-title.yml` | `conventional-commit` | `contents: read` | — | none | read the pull request title from the event payload and lint it |
+| `ci.yml` | `pr-title` | `contents: read` | — | none | read the pull request title from the event payload and lint it |
 | `ci.yml` | every job | declared per job | — | none (except where stated) | the ordinary gates |
 
 Three things follow from the table:
@@ -352,7 +353,8 @@ The pipeline runs code from the repository. The boundary is therefore:
 
 1. **Untrusted code** — a pull request, especially from a fork. It runs in the
    `CI` workflow, which holds no production secret and no write token. The
-   `PR title` workflow is the same: read-only, no secrets, so it runs for forks.
+   `pr-title` job of CI is the same: read-only, no secrets, so it runs for
+   forks.
 2. **Trusted code** — `main`, after review and after CI. The release workflows
    only ever run code from a tag on `main`, or from the commit of a push to
    `main` (the reusable workflow runs the file of that very commit). A pull
@@ -567,9 +569,13 @@ gh secret set RELEASE_APP_PRIVATE_KEY --body "$(cat release-app-private-key.pem)
 #    empty), and it is created in the repository settings, against the real
 #    installation id of the App from step 7 — see "The tag ruleset".
 
-# 9. The PR title check as a required status check on dev and main.
+# 9. Verify the required contexts on dev and main. The title check is a job
+#    of the CI gate, so the merge verdict is ONE context and not three: a
+#    title that is not a Conventional Commit fails `CI gate`, and the merge
+#    is blocked. The contexts are `CI gate` and `easement` — they are
+#    already there, and step 9 only reads them back.
 gh api repos/gazon1/sing/branches/main/protection \
-  -X PUT -F required_status_checks='{"contexts":["CI gate","easement","Conventional Commit title"]}'
+  --jq '.required_status_checks'
 ```
 
 Step 8 is what makes "a production tag is never created by hand" a property
@@ -580,6 +586,12 @@ release nobody planned — the one hole in the chain that the workflows
 themselves cannot close, because they only ever create the tags they were
 authorised to create. **It does not exist yet**, and the production automation
 stays off until it does: see **The tag ruleset**.
+
+Step 9 reads a rule back instead of writing one, because the title check does
+not need a rule of its own: it is a job of `ci.yml`, and `ci-gate` waits for
+it. The merge verdict is one context — `CI gate` — and a pull request whose
+title is not a Conventional Commit fails it. A third context would have been a
+second way to say the same thing, and the one nobody had put on the branch.
 
 Steps 1 to 6 have to happen **before** the first release cut with the new
 workflow: a secret that is still a repository secret is invisible to a job that
@@ -639,11 +651,11 @@ instead of working around it.
 | The version authority | `.github/workflows/semantic-release.yml` |
 | The CI verdict | `.github/workflows/ci.yml` — the `ci-gate` job, check name `CI gate` |
 | The publisher | `.github/workflows/release.yml` |
-| The title check | `.github/workflows/pr-title.yml` |
+| The title check | `.github/workflows/ci.yml` — the `pr-title` job, inside the `ci-gate` verdict |
 | The version facts of a tag | `scripts/release/release-versions.sh` |
 | The policy's own tests | `scripts/tests/test_release_policy.py` |
 | The version workflow's own tests | `scripts/tests/test_semantic_release_workflow.py` |
-| The title check's own tests | `scripts/tests/test_pr_title_workflow.py` |
+| The title check's own tests | `scripts/tests/test_pr_title_check.py` |
 | The version facts' own tests | `scripts/tests/test_release_versions.py` |
 | The publisher's own tests | `scripts/tests/test_release_update_channels.py` |
 | The decisions | `docs/decisions/2026-12-16-*.md`, `docs/decisions/2026-12-17-*.md` |

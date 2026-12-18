@@ -17,6 +17,14 @@ on:
     branches: [dev, main]
   pull_request:
     branches: [dev, main]
+    # `edited` is here because the pull request TITLE is part of the merge
+    # verdict: a squash merge takes its commit subject from the title, and
+    # the title can be fixed — or broken — without a single push. A pipeline
+    # that does not run on `edited` keeps the verdict of the title it had
+    # before the edit, and the check run of a commit is what the branch
+    # protection reads. The event also fires on a body edit and on a base
+    # change; the extra runs are the price of a verdict that cannot go stale.
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
     inputs:
       population:
@@ -149,10 +157,9 @@ jobs:
               - '.github/workflows/release.yml'
               - '.github/workflows/semantic-release.yml'
               - '.github/workflows/ci.yml'
-              - '.github/workflows/pr-title.yml'
               - 'scripts/tests/test_release_policy.py'
               - 'scripts/tests/test_semantic_release_workflow.py'
-              - 'scripts/tests/test_pr_title_workflow.py'
+              - 'scripts/tests/test_pr_title_check.py'
             openspec:
               - 'openspec/**'
               - '.specify/**'
@@ -605,7 +612,7 @@ jobs:
           PATH="$node_bin:$PATH" python3 -m unittest \
             scripts.tests.test_release_policy \
             scripts.tests.test_semantic_release_workflow \
-            scripts.tests.test_pr_title_workflow
+            scripts.tests.test_pr_title_check
 
       # No second checkout here. The one at the top of this job is already at
       # `github.sha`, and a second sparse checkout broke the job in two ways:
@@ -2133,12 +2140,73 @@ jobs:
             build.log
             detekt.log
 
+  # The title of a pull request IS the commit subject of a squash merge, so
+  # it is the text the release policy reads later. A malformed title does not
+  # fail at the merge — it fails silently in the release notes, as a commit
+  # that never bumps a version.
+  #
+  # The check lives HERE, inside the pipeline that blocks the merge, and not
+  # in a workflow of its own. A separate workflow is a separate check run, and
+  # a check run that is not a required status check blocks nothing: the
+  # branch protection of `dev` and `main` requires `CI gate` and `easement`,
+  # so a title that is not a Conventional Commit has to fail THIS job to fail
+  # the gate. The gate waits for it, and the gate is what a merge reads.
+  #
+  # It asks for no secret and no write permission, so it runs for pull
+  # requests from forks as well: it reads the title out of the event payload
+  # and installs the linter from the repository's own lockfile.
+  pr-title:
+    name: Conventional Commit title
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # There is no pull request outside a pull request event, so the job does
+    # not run on a push, on the schedule or on a manual dispatch. The policy
+    # of the gate allows exactly that skip, and nothing else: on a pull
+    # request the title check is never a skip the gate forgives.
+    if: ${{ github.event_name == 'pull_request' }}
+    permissions:
+      # The check reads the pull request title out of the event payload and
+      # nothing else: it asks the GitHub API for nothing, so it asks for no
+      # permission to read anything either.
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The pull request comes from an untrusted author. The credentials of
+          # the checkout are not needed — the title is in the event payload and
+          # the linter is installed from the lockfile — so they are not kept:
+          # a token that outlives the step is a token a later step can use.
+          persist-credentials: false
+
+      # The Node toolchain is pinned in mise.toml, the same file every other
+      # tool version is written down in.
+      - uses: jdx/mise-action@v2
+        with:
+          install: true
+
+      - name: Install the commit linter
+        # The lockfile is installed without lifecycle scripts: the packages
+        # come from the repository's own lockfile, and a `postinstall` of a
+        # dependency would be code that runs in a workflow a fork can start.
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # commitlint reads the message from stdin when no range is given, which
+      # is what makes the TITLE the thing being linted: the branch's own
+      # commits are deliberately not constrained (a feature branch may carry
+      # any history it likes; only the squashed subject ships).
+      - name: The pull request title must be a Conventional Commit
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          printf '%s\n' "$PR_TITLE" | npx commitlint --verbose
+
   # The only job branch protection should require. `if: always()` is load-bearing:
   # without it this job is skipped when a leaf fails, and a skipped job reads as
   # neutral. The assertion is load-bearing too: a failed leaf leaves its siblings
   # `skipped`, so checking only for "no failures" would pass on a skipped job.
   #
-  # Needs [static, tests, concurrency, android, changes, quick, detekt, toolchain].
+  # Needs [static, tests, concurrency, android, changes, quick, detekt, toolchain,
+  # pr-title].
   # `changes` runs on every event and must succeed. A dev PR is the fast path:
   # `quick` is required; `static`, `android`, `tests`, `concurrency` and detekt
   # may be skipped only where their event/path conditions allow it, and a
@@ -2170,6 +2238,13 @@ jobs:
   # does not wait for it at all, so a report that could not be published cannot
   # fail the check that blocks the merge (ADR
   # `docs/decisions/2026-12-17-the-ci-gate-is-the-only-verdict.md`).
+  #
+  # `pr-title` IS in the list. The title of a pull request is the commit
+  # subject of its squash merge, so a title that is not a Conventional Commit
+  # is a commit the release policy cannot read — and a check that is not a job
+  # the gate waits for is a check that blocks nothing. The lane runs for
+  # every pull request and is never a skip the gate forgives (ADR
+  # `docs/decisions/2026-12-18-the-pr-title-check-is-part-of-the-merge-gate.md`).
   ci-gate:
     name: CI gate
     if: ${{ always() }}
@@ -2181,7 +2256,7 @@ jobs:
     # the build has to be compiled before it merges, and the lane that
     # compiles it runs only where the build changed. The policy below is
     # what says so.
-    needs: [static, tests, concurrency, android, changes, quick, detekt, toolchain]
+    needs: [static, tests, concurrency, android, changes, quick, detekt, toolchain, pr-title]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -2208,6 +2283,9 @@ jobs:
                 dev)
                   # The integration pull request proves the fast lane; the
                   # slow lanes are the ones this pull request may leave out.
+                  # The title check is NOT one of them: it runs for every
+                  # pull request, and a title that is not a Conventional
+                  # Commit has to fail the gate, not be forgiven by it.
                   skips="static,tests,concurrency,android,detekt"
                   # The toolchain lane runs when the BUILD changed — and only
                   # then. A pull request that changes the build has to be
@@ -2223,6 +2301,7 @@ jobs:
                   ;;
                 main)
                   # The release pull request proves everything but the fast lane.
+                  # The title check runs here too, and is not a skip either.
                   echo "allowed_skips=quick,toolchain" >> "$GITHUB_OUTPUT"
                   ;;
                 *)
@@ -2235,13 +2314,15 @@ jobs:
               case "${REF:-}" in
                 refs/heads/dev)
                   # The integration push: the four lanes below may not be skipped.
-                  echo "allowed_skips=quick,detekt,toolchain" >> "$GITHUB_OUTPUT"
+                  # There is no pull request on a push, so there is no title
+                  # to lint: the title lane is skipped here, and only here.
+                  echo "allowed_skips=quick,detekt,toolchain,pr-title" >> "$GITHUB_OUTPUT"
                   ;;
                 refs/heads/main)
                   # The release-critical post-merge gate for the exact final
                   # SHA: none of static, tests, concurrency or android may be
                   # skipped.
-                  echo "allowed_skips=quick,detekt,toolchain" >> "$GITHUB_OUTPUT"
+                  echo "allowed_skips=quick,detekt,toolchain,pr-title" >> "$GITHUB_OUTPUT"
                   ;;
                 *)
                   echo "::error::unexpected push ref '${REF:-<missing>}'"
@@ -2250,7 +2331,8 @@ jobs:
               esac
               ;;
             schedule|workflow_dispatch)
-              echo "allowed_skips=quick,toolchain" >> "$GITHUB_OUTPUT"
+              # No pull request, no title: the title lane is skipped here too.
+              echo "allowed_skips=quick,toolchain,pr-title" >> "$GITHUB_OUTPUT"
               ;;
             *)
               echo "::error::unsupported event '${EVENT:-<missing>}'"

@@ -454,16 +454,21 @@ class GatePolicyTest(unittest.TestCase):
                 result, skips = _run_policy(event="push", base="", ref=ref)
                 self._assert_passes(result)
                 self.assertEqual(
-                    {"quick", "detekt", "toolchain"},
+                    {"quick", "detekt", "toolchain", "pr-title"},
                     set(skips.split(",")) - {""},
                 )
 
-    def test_a_schedule_or_a_manual_run_may_leave_out_the_fast_lane_only(self):
+    def test_a_schedule_or_a_manual_run_may_leave_out_the_fast_lane_and_the_title(self):
+        # There is no pull request on a schedule or on a manual run, so there
+        # is no title to lint: the title lane is skipped there.
         for event in ("schedule", "workflow_dispatch"):
             with self.subTest(event=event):
                 result, skips = _run_policy(event=event, base="", ref="refs/heads/main")
                 self._assert_passes(result)
-                self.assertEqual({"quick", "toolchain"}, set(skips.split(",")) - {""})
+                self.assertEqual(
+                    {"quick", "toolchain", "pr-title"},
+                    set(skips.split(",")) - {""},
+                )
 
     def test_a_pull_request_that_changes_the_build_may_not_leave_the_toolchain_out(self):
         # A version bump is the one change the affected-test selector cannot
@@ -552,6 +557,7 @@ class GateAggregationTest(unittest.TestCase):
             "quick",
             "detekt",
             "toolchain",
+            "pr-title",
         ):
             with self.subTest(job=job):
                 self.assertIn(job, needs)

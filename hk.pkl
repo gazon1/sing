@@ -207,7 +207,7 @@ hooks {
       ["gate: the release policy is the one semantic-release applies"] {
         exclusive = true
         profiles = List("!fast")
-        check = "mise install node && node_bin=\"$(mise where node)/bin\" && { test -d node_modules || PATH=\"$node_bin:$PATH\" npm ci --ignore-scripts --no-audit --no-fund; } && PATH=\"$node_bin:$PATH\" python3 -m unittest scripts.tests.test_release_policy scripts.tests.test_semantic_release_workflow scripts.tests.test_pr_title_workflow"
+        check = "mise install node && node_bin=\"$(mise where node)/bin\" && { test -d node_modules || PATH=\"$node_bin:$PATH\" npm ci --ignore-scripts --no-audit --no-fund; } && PATH=\"$node_bin:$PATH\" python3 -m unittest scripts.tests.test_release_policy scripts.tests.test_semantic_release_workflow scripts.tests.test_pr_title_check"
       }
 
       ["gate: maestro selectors valid"] {
