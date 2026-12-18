@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.io.path.readText
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -32,9 +34,21 @@ class ProcessGroupsTest {
 
     @Test
     fun `the CLI leads a session of its own`() {
-        val cli = ProcessGroups.start(listOf("/bin/sh", "-c", "sleep 30"))
+        val pidFile = tempDir.resolve("child.pid")
+        // The CLI leads the session AND starts a child in it: the child is
+        // what the cleanup has to reach, and the cleanup of the CLI alone does
+        // not reach it — the CLI is one process and the child is another.
+        val cli =
+            ProcessGroups.start(
+                listOf(
+                    "/bin/sh",
+                    "-c",
+                    "sleep 300 & echo \$! > $pidFile; sleep 300",
+                ),
+            )
+        val group = assertNotNull(cli.group, "the CLI was not given a session of its own")
+        val child = awaitPid(pidFile)
         try {
-            val group = assertNotNull(cli.group, "the CLI was not given a session of its own")
             assertEquals(
                 cli.process.pid(),
                 group.session,
@@ -46,9 +60,27 @@ class ProcessGroupsTest {
                 "the CLI was put in the session of the test JVM — a kill of that session " +
                     "would kill the test run with it",
             )
+            assertTrue(
+                isAlive(child),
+                "the child of the CLI is not running — the test proves nothing",
+            )
         } finally {
-            cli.process.destroyForcibly()
+            // The WHOLE session, and not the CLI alone: the child carries the
+            // session, and a test that kills the CLI and leaves the child is
+            // a test that leaves a process on the machine.
+            assertTrue(
+                ProcessGroups.killSession(group.session, KILL_GRACE_MILLIS),
+                "the session of the CLI did not die",
+            )
+            cli.process.waitFor(KILL_GRACE_MILLIS, TimeUnit.MILLISECONDS)
+            // The wait is a WAIT and not a nap: the process is asked when it
+            // is gone, and the ask is given a deadline.
+            awaitExit(child)
         }
+        assertFalse(
+            isAlive(child),
+            "the test left the child of the CLI running — the session it led was not released",
+        )
     }
 
     @Test
@@ -123,8 +155,35 @@ class ProcessGroupsTest {
             .map { it.isAlive }
             .orElse(false)
 
+    /** The number the CLI wrote into the file, once it wrote one. */
+    private fun awaitPid(pidFile: Path): Long {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(PID_WAIT_SECONDS)
+        while (System.nanoTime() < deadline) {
+            val written = runCatching { pidFile.readText().trim().toLongOrNull() }.getOrNull()
+            if (written != null) return written
+            Thread.sleep(10)
+        }
+        error("the CLI did not write the number of its child into $pidFile within $PID_WAIT_SECONDS s")
+    }
+
+    /** Waits for the process to be gone, within the timeout of the test. */
+    private fun awaitExit(pid: Long) {
+        val handle = ProcessHandle.of(pid).orElse(null) ?: return
+        try {
+            handle.onExit().get(KILL_GRACE_MILLIS, TimeUnit.MILLISECONDS)
+        } catch (timeout: TimeoutException) {
+            error(
+                "the process $pid was still running after $KILL_GRACE_MILLIS ms — the " +
+                    "session was not released: $timeout",
+            )
+        }
+    }
+
     private companion object {
         /** How long a session is given to die. */
         const val KILL_GRACE_MILLIS: Long = 10_000L
+
+        /** How long the CLI is given to write the number of its child. */
+        const val PID_WAIT_SECONDS: Long = 10L
     }
 }
