@@ -920,13 +920,13 @@ service — это «доставка идёт», её не останавлив
 | FR-001 – FR-003 | `shared/src/jvmTest/kotlin/com/singularity/todo/feature/reminders/JvmReminderSchedulerCapabilityTest.kt`, `JvmReminderSchedulerEnsureArmedTest.kt` |
 | FR-004, FR-014, FR-015 | `JvmReminderSchedulerCancelTest.kt`, `TaskReminderCleanupTest.kt` |
 | FR-005, FR-006 | `JvmReminderSchedulerCapabilityTest.kt`, `JvmNotifierTest.kt`, `TaskRemindersSlotTest.kt` |
-| FR-007 – FR-011 | `JvmCrossProcessReminderLockTest.kt`, `ReminderDeliveryCrossProcessTest.kt`, `TaskRemindersSlotConcurrencyTest.kt` |
+| FR-007 – FR-011 | `JvmCrossProcessReminderLockTest.kt`, `ReminderDeliveryCrossProcessTest.kt`, `TaskRemindersSlotConcurrencyTest.kt`, `ReminderCrossProcessLockOrderTest.kt`, `ReminderCoordinatorReentrancyTest.kt` |
 | FR-012, FR-013 | `TaskRemindersSlotCompensationTest.kt`, `ReminderMoverTest.kt` |
 | FR-016 – FR-019 | `GoogleTaskApplierReminderMoveTest.kt`, `ReminderMoverTest.kt` |
 | FR-020 – FR-024 | `TaskLifecycleSlotReminderCleanupTest.kt`, `TaskLifecycleSlotSeriesReminderCleanupTest.kt`, `AgendaTaskDeletionTest.kt`, `TaskReminderCleanupTest.kt` |
-| FR-025 – FR-029 | `ReminderDeliveryTest.kt`, `ReminderDeliveryCrossProcessTest.kt`, `AlarmHandlerTest.kt` |
+| FR-025 – FR-029 | `ReminderDeliveryTest.kt`, `ReminderDeliveryCrossProcessTest.kt`, `AlarmHandlerTest.kt`, `AlarmExpectedFireAtContractTest.kt`, `AlarmHandlerCatchUpCoordinationTest.kt` |
 | FR-030 – FR-033 | `JvmReminderSchedulerEnsureArmedTest.kt`, `JvmReminderRearmTest.kt` |
-| FR-034 – FR-036 | `SubprocessInterruptionTest.kt`, `ReminderMoverTest.kt` |
+| FR-034 – FR-036 | `SubprocessInterruptionTest.kt`, `ReminderMoverTest.kt`, `FireReminderResourcesTest.kt` |
 | INV-001 – INV-015 | перечисленные выше проверки; архитектурные границы — `shared/src/jvmTest/kotlin/com/singularity/todo/arch/` |
 
 **Как проверяется конкурентное поведение.** Через управляемые точки

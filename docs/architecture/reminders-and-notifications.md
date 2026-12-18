@@ -7,6 +7,11 @@
 >
 > Moved out of the skill `singularity-todo-notifications` on 2026-10-15; the reason is recorded in
 > `docs/decisions/2026-10-15-reference-skills-become-documents.md`.
+>
+> **The contract itself lives in `specs/018-reminders-architecture/spec.md`.** That specification is
+> the source of truth for what a reminder is, who serializes its changes, and what the two
+> platforms guarantee. This document describes the current shape of the code around it; where the
+> two disagree, the specification wins.
 
 ## Current Architecture
 

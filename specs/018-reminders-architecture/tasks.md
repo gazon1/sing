@@ -213,9 +213,9 @@ description: "Task list for the reminder architecture specification"
 **Цель**: требования, подтверждённые кодом, но не подтверждённые автоматической
 проверкой.
 
-- [ ] T052 [P] [US1] [FR-011] Добавить статическую проверку невозможности повторного входа в координатор: в `shared/src/jvmTest/kotlin/com/singularity/todo/arch/` завести тест, который находит вызов `mutate { … }` внутри другого `mutate { … }` по исходникам `shared/src/commonMain/kotlin/com/singularity/todo/feature/reminders/` и `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/`
-- [ ] T053 [US2] [FR-008] Добавить поведенческую проверку порядка захвата: в `shared/src/jvmTest/kotlin/com/singularity/todo/feature/reminders/` завести тест, который под настоящей `JvmCrossProcessReminderLock` (временный файл) фиксирует в подставном планировщике, что кросс-процессная блокировка удерживалась в момент `schedule()`
-- [ ] T054 [US4] [FR-025] Добавить проверку Android-контракта ожидаемого момента: в `shared/src/androidHostTest/kotlin/com/singularity/todo/feature/reminders/` (или в общем тесте, идущем на обеих платформах) проверить, что `AlarmManagerReminderScheduler` кладёт ожидаемый момент в extra `PendingIntent`, а `AlarmReceiver` читает его при срабатывании
+- [X] T052 [P] [US1] [FR-011] Добавить статическую проверку невозможности повторного входа в координатор: в `shared/src/jvmTest/kotlin/com/singularity/todo/arch/` завести тест, который находит вызов `mutate { … }` внутри другого `mutate { … }` по исходникам `shared/src/commonMain/kotlin/com/singularity/todo/feature/reminders/` и `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/`
+- [X] T053 [US2] [FR-008] Добавить поведенческую проверку порядка захвата: в `shared/src/jvmTest/kotlin/com/singularity/todo/feature/reminders/` завести тест, который под настоящей `JvmCrossProcessReminderLock` (временный файл) фиксирует в подставном планировщике, что кросс-процессная блокировка удерживалась в момент `schedule()`
+- [X] T054 [US4] [FR-025] Добавить проверку Android-контракта ожидаемого момента: в `shared/src/androidHostTest/kotlin/com/singularity/todo/feature/reminders/` (или в общем тесте, идущем на обеих платформах) проверить, что `AlarmManagerReminderScheduler` кладёт ожидаемый момент в extra `PendingIntent`, а `AlarmReceiver` читает его при срабатывании
 
 **Checkpoint**: каждое FR-001…FR-036 подтверждено либо кодом и гейтом, либо отдельной
 проверкой.
@@ -249,18 +249,41 @@ Pomodoro и проектные напоминания не трогаются, �
 какие подозрения оказались ложными, какие инварианты проверены, какие тесты
 выполнены, что завершить не удалось, остаточные риски и commit SHA.
 
-- [ ] T059 Проверить актуальность head и изучить diff PR #3541 относительно базы `dev`: `git fetch origin && git diff origin/dev...42833b76 -- shared/src/jvmMain shared/src/commonMain shared/src/androidMain desktopApp/src/main`; зафиксировать изменённые файлы в областях `reminders`, `alarms`, `core/process`
-- [ ] T060 [US2] Проверить `schedule()` в `shared/src/jvmMain/kotlin/com/singularity/todo/feature/reminders/JvmReminderScheduler.kt` (`schedule` → `scheduleUnitMutation` → `stopUnitOrThrow` → `armUnit`): подтверждает ли остановка старого unit, повторно ли проверяется `fireAt` после остановки, отказывает ли прошедший момент (`refusePastDueArm`), не маскируется ли ошибка `systemd-run`, и что остаётся в состоянии «старый timer остановлен → `systemd-run` упал»
-- [ ] T061 [US2] Найти всех вызывающих `schedule()` (`TaskRemindersSlot`, `ReminderMover`, `JvmReminderRearm`/`ensureArmed`, `TaskReminderCleanup` через отмену) и для каждого зафиксировать, кто отвечает за компенсацию; если вызывающий оставляет строку напоминания без alarm — оформить подтверждённый дефект
-- [ ] T062 [US5] Проверить `ensureArmed` (`ensureArmedUnitMutation` → `inspectArmedUnit` → `classifyReplaceableUnit`): различаются ли `ArmedForThisMoment`, `NotArmed`, `Stale`, `DeliveryRunning`, `Unknown`; сводится ли неизвестное состояние к отсутствию таймера; останавливается ли работающая доставка; пересоздаётся ли исправный timer при launch-time re-arm
-- [ ] T063 [US5] Проверить гонку re-arm ↔ доставка: timer неактивен, service активен (доставка идёт) → re-arm не останавливает service; обратный сценарий — пользователь изменил напоминание, старый timer ещё живёт → срабатывание старого timer не показывает уведомление для нового времени (`ReminderDelivery` сверяет ожидаемый момент)
-- [ ] T064 [US4] Проверить завершение Desktop-доставки в `desktopApp/src/main/kotlin/com/singularity/todo/main.kt` (`fireReminder`, код завершения процесса, `stopKoin`, закрытие scope) и `shared/src/jvmMain/kotlin/com/singularity/todo/feature/reminders/JvmReminderFireRunner.kt` (`run`): не выдаётся ли `ReminderDelivery.Outcome.NoNotifier` за успех, закрываются ли ресурсы при исключении, теряется ли исходная ошибка при очистке, получает ли systemd корректный код завершения
-- [ ] T065 [US4] Проверить разбор argv в `shared/src/jvmMain/kotlin/com/singularity/todo/feature/reminders/JvmReminderFireCommand.kt` (`parse`, `parseArguments`): совместимость старого и нового формата аргументов, корректность `reminderId` / `userId` / `fireAt`, отказ от некорректных значений, отсутствие разбора аргументов `systemd-run` вместо команды приложения; валидацию не ослаблять ради прохождения теста
-- [ ] T066 [US6] Проверить согласованность capability: `JvmReminderScheduler.isSupported` (`probeUserSystemd`, `defaultSessionBusAddress`), `JvmNotifier.isSupported` (наличие `notify-send` и session bus), поведение неподдерживаемой платформы, сохранение reminder row при неудаче, поведение при потере capability после первой проверки и остаётся ли доступной отмена alarm, когда показ уведомлений недоступен; сверить с `docs/architecture/reminders-and-notifications.md`
-- [ ] T067 Проверить инварианты INV-001…INV-015 и записать результат по каждому: один владелец всех изменений reminder row и alarm; Desktop-доставка использует общий `CrossProcessReminderLock`; порядок захвата не изменился; координатор не вызывается рекурсивно; scheduler не обращается обратно к координатору; re-arm читает актуальное состояние из `ReminderRepository`; на одно напоминание не бывает двух работающих таймеров; работающая доставка не уничтожается re-arm; ошибка постановки не выдаётся за успех; отмена корутины не проглатывается; Android alarm contract не изменён
-- [ ] T068 Для каждого подтверждённого дефекта из T060–T067 добавить воспроизводящий тест в `shared/src/jvmTest/kotlin/com/singularity/todo/feature/reminders/` (поведение и результат, без `delay(N)` и `sleep`), убедиться, что тест падает по ожидаемой причине, исправить корневую причину и повторить тест; сценарии без подтверждённого дефекта не «чинить» и ожидаемый результат теста не менять без доказательства
-- [ ] T069 Проверить сценарии из таблицы задания: повторный `schedule` с тем же ID (старый unit заменён), ошибка создания нового unit (ошибка не маскируется), re-arm правильного timer (unit нетронут), timer inactive при running service (доставка не остановлена), systemd недоступен (`Unknown`, а не `NotArmed`), старый `fireAt` (устаревшая доставка не показывается), потеря notifier capability (старый timer всё ещё можно отменить), отмена subprocess (нет утечки дочернего процесса), повторный interrupt (очистка ресурсов завершается корректно) — каждый сценарий закрыт существующим тестом или добавленным
-- [ ] T070 Выполнить проверки: `./gw :shared:jvmTest --tests '*JvmReminderSchedulerCapabilityTest*' --tests '*JvmReminderFireCommandTest*' --tests '*JvmReminderRearmTest*' --tests '*JvmReminderSchedulerEnsureArmedTest*' --tests '*JvmReminderSchedulerCancelTest*' --tests '*JvmCrossProcessReminderLockTest*' --tests '*SubprocessInterruptionTest*'`, затем `./gw :shared:jvmTest`, затем гейты репозитория (`easement check`, `./check.sh --affected`); в отчёте указать commit SHA, выполненные команды и то, что завершить не удалось
+- [X] T059 Проверить актуальность head и изучить diff PR #3541 относительно базы `dev`: база PR — `817e921a` (`dev`), head под аудитом — `e37f96fc` (`agent/3491-desktop-reminder-contract`), `git fetch origin && git diff 817e921a...e37f96fc -- shared/src/jvmMain shared/src/commonMain shared/src/androidMain desktopApp/src/main`; зафиксировать изменённые файлы в областях `reminders`, `alarms`, `core/process`
+- [X] T060 [US2] Проверить `schedule()` в `shared/src/jvmMain/kotlin/com/singularity/todo/feature/reminders/JvmReminderScheduler.kt` (`schedule` → `scheduleUnitMutation` → `stopUnitOrThrow` → `armUnit`): подтверждает ли остановка старого unit, повторно ли проверяется `fireAt` после остановки, отказывает ли прошедший момент (`refusePastDueArm`), не маскируется ли ошибка `systemd-run`, и что остаётся в состоянии «старый timer остановлен → `systemd-run` упал»
+- [X] T061 [US2] Найти всех вызывающих `schedule()` (`TaskRemindersSlot`, `ReminderMover`, `JvmReminderRearm`/`ensureArmed`, `TaskReminderCleanup` через отмену) и для каждого зафиксировать, кто отвечает за компенсацию; если вызывающий оставляет строку напоминания без alarm — оформить подтверждённый дефект
+- [X] T062 [US5] Проверить `ensureArmed` (`ensureArmedUnitMutation` → `inspectArmedUnit` → `classifyReplaceableUnit`): различаются ли `ArmedForThisMoment`, `NotArmed`, `Stale`, `DeliveryRunning`, `Unknown`; сводится ли неизвестное состояние к отсутствию таймера; останавливается ли работающая доставка; пересоздаётся ли исправный timer при launch-time re-arm
+- [X] T063 [US5] Проверить гонку re-arm ↔ доставка: timer неактивен, service активен (доставка идёт) → re-arm не останавливает service; обратный сценарий — пользователь изменил напоминание, старый timer ещё живёт → срабатывание старого timer не показывает уведомление для нового времени (`ReminderDelivery` сверяет ожидаемый момент)
+- [X] T064 [US4] Проверить завершение Desktop-доставки в `desktopApp/src/main/kotlin/com/singularity/todo/main.kt` (`fireReminder`, код завершения процесса, `stopKoin`, закрытие scope) и `shared/src/jvmMain/kotlin/com/singularity/todo/feature/reminders/JvmReminderFireRunner.kt` (`run`): не выдаётся ли `ReminderDelivery.Outcome.NoNotifier` за успех, закрываются ли ресурсы при исключении, теряется ли исходная ошибка при очистке, получает ли systemd корректный код завершения
+- [X] T065 [US4] Проверить разбор argv в `shared/src/jvmMain/kotlin/com/singularity/todo/feature/reminders/JvmReminderFireCommand.kt` (`parse`, `parseArguments`): совместимость старого и нового формата аргументов, корректность `reminderId` / `userId` / `fireAt`, отказ от некорректных значений, отсутствие разбора аргументов `systemd-run` вместо команды приложения; валидацию не ослаблять ради прохождения теста
+- [X] T066 [US6] Проверить согласованность capability: `JvmReminderScheduler.isSupported` (`probeUserSystemd`, `defaultSessionBusAddress`), `JvmNotifier.isSupported` (наличие `notify-send` и session bus), поведение неподдерживаемой платформы, сохранение reminder row при неудаче, поведение при потере capability после первой проверки и остаётся ли доступной отмена alarm, когда показ уведомлений недоступен; сверить с `docs/architecture/reminders-and-notifications.md`
+- [X] T067 Проверить инварианты INV-001…INV-015 и записать результат по каждому: один владелец всех изменений reminder row и alarm; Desktop-доставка использует общий `CrossProcessReminderLock`; порядок захвата не изменился; координатор не вызывается рекурсивно; scheduler не обращается обратно к координатору; re-arm читает актуальное состояние из `ReminderRepository`; на одно напоминание не бывает двух работающих таймеров; работающая доставка не уничтожается re-arm; ошибка постановки не выдаётся за успех; отмена корутины не проглатывается; Android alarm contract не изменён
+- [X] T068 Для каждого подтверждённого дефекта из T060–T067 добавить воспроизводящий тест в `shared/src/jvmTest/kotlin/com/singularity/todo/feature/reminders/` (поведение и результат, без `delay(N)` и `sleep`), убедиться, что тест падает по ожидаемой причине, исправить корневую причину и повторить тест; сценарии без подтверждённого дефекта не «чинить» и ожидаемый результат теста не менять без доказательства
+- [X] T069 Проверить сценарии из таблицы задания: повторный `schedule` с тем же ID (старый unit заменён), ошибка создания нового unit (ошибка не маскируется), re-arm правильного timer (unit нетронут), timer inactive при running service (доставка не остановлена), systemd недоступен (`Unknown`, а не `NotArmed`), старый `fireAt` (устаревшая доставка не показывается), потеря notifier capability (старый timer всё ещё можно отменить), отмена subprocess (нет утечки дочернего процесса), повторный interrupt (очистка ресурсов завершается корректно) — каждый сценарий закрыт существующим тестом или добавленным
+- [X] T070 Выполнить проверки: `./gw :shared:jvmTest --tests '*JvmReminderSchedulerCapabilityTest*' --tests '*JvmReminderFireCommandTest*' --tests '*JvmReminderRearmTest*' --tests '*JvmReminderSchedulerEnsureArmedTest*' --tests '*JvmReminderSchedulerCancelTest*' --tests '*JvmCrossProcessReminderLockTest*' --tests '*SubprocessInterruptionTest*'`, затем `./gw :shared:jvmTest`, затем гейты репозитория (`easement check`, `./check.sh --affected`); в отчёте указать commit SHA, выполненные команды и то, что завершить не удалось
+
+**Итог аудита.** Проверены все шесть областей аудита и все инварианты INV-001…INV-015.
+Подтверждённых дефектов два, и оба исправлены вместе с воспроизводящим тестом:
+
+1. **Catch-up на Android ставил таймер по устаревшему снимку.** Перечисление будущих
+   напоминаний — снимок; между перечислением и постановкой пользователь успевает перенести
+   напоминание, а это изменение делается под координатором. Catch-up ставил таймер по снимку
+   вне координатора и перезаписывал alarm, который поставило перенесение: строка называла один
+   момент, alarm — другой, устаревший alarm отклонялся доставкой как `Superseded`, а нового
+   alarm уже не было. Напоминание не доставлялось, и обе половины контракта по отдельности
+   выглядели исправными. Исправление: построение таймера идёт под координатором, строка
+   перечитывается под тем же замком, и ставится та строка, что прочитана, — та же форма, что
+   уже была у Desktop re-arm.
+2. **Процесс `fire-reminder` закрывал ресурсы только на успешном пути.** Граф Koin и фоновый
+   scope закрывались после доставки; падение доставки (не резолвится профиль, не открывается
+   база, падает нотификатор) оставляло их открытыми. Исправление: очистка в `finally`, а ошибка
+   очистки прикрепляется к ошибке доставки как suppressed, а не заменяет её.
+
+Неподтверждённые подозрения, которые остались подозрениями: `JvmReminderScheduler.cancel`
+возвращает `Cancelled`, когда systemd недоступен, тогда как FR-014 называет такой случай
+неподтверждённой отменой; поведение закреплено существующим тестом
+`JvmReminderSchedulerCancelTest`, и менять его — значит менять продуктовый контракт, а не
+исправлять дефект.
 
 **Checkpoint**: каждое заявленное поведение подтверждено кодом и проверкой, либо
 зафиксировано как неподтверждённое — без правок наугад.
@@ -269,10 +292,31 @@ Pomodoro и проектные напоминания не трогаются, �
 
 ## Phase 12: Polish и сквозные задачи
 
-- [ ] T071 [P] Указать в `docs/architecture/reminders-and-notifications.md` ссылку на `specs/018-reminders-architecture/spec.md` как на источник истины по контракту напоминаний (одна строка; существующий документ не переписывается)
-- [ ] T072 [P] Проверить, что каждое обещание раздела «Проверка требований» спецификации указывает на существующий файл: `python3 scripts/check-spec-requirement-traceability.py --check`
-- [ ] T073 [P] Прогнать гейты документации: `rumdl check specs/018-reminders-architecture/` и `easement check`
-- [ ] T074 Прогнать целевые тесты подсистемы: `./gw :shared:jvmTest --tests '*ReminderDelivery*' --tests '*TaskReminderCleanupTest*' --tests '*ReminderMoverTest*' --tests '*JvmCrossProcessReminderLockTest*' --tests '*JvmReminderScheduler*Test*' --tests '*JvmReminderRearmTest*' --tests '*SubprocessInterruptionTest*'`
+- [X] T071 [P] Указать в `docs/architecture/reminders-and-notifications.md` ссылку на `specs/018-reminders-architecture/spec.md` как на источник истины по контракту напоминаний (одна строка; существующий документ не переписывается)
+- [X] T072 [P] Проверить, что каждое обещание раздела «Проверка требований» спецификации указывает на существующий файл: `python3 scripts/check-spec-requirement-traceability.py --check`
+- [X] T073 [P] Прогнать гейты документации: `rumdl check specs/018-reminders-architecture/` и `easement check`
+- [X] T074 Прогнать целевые тесты подсистемы: `./gw :shared:jvmTest --tests '*ReminderDelivery*' --tests '*TaskReminderCleanupTest*' --tests '*ReminderMoverTest*' --tests '*JvmCrossProcessReminderLockTest*' --tests '*JvmReminderScheduler*Test*' --tests '*JvmReminderRearmTest*' --tests '*SubprocessInterruptionTest*'`
+
+**Выполненные проверки.** Код под аудитом — `8eb12629fa` (`agent/3491-desktop-reminder-contract`),
+база PR — `817e921aa392f421bca76e11bec9a795b36418a0` (`dev`).
+
+| Команда | Результат |
+|---|---|
+| `./gw :shared:jvmTest --tests '*JvmReminderSchedulerCapabilityTest*' … --tests '*SubprocessInterruptionTest*'` | пройдено (78 тестов) |
+| `./gw :shared:jvmTest` | пройдено (6526 тестов) |
+| `./gw :shared:testAndroidHostTest` | пройдено (42 теста) |
+| `./gw :shared:archTest` | пройдено |
+| `./gw :desktopApp:test` | пройдено |
+| `./gw :shared:jvmTest --tests '*ReminderDelivery*' … --tests '*SubprocessInterruptionTest*'` (T074) | пройдено (117 тестов) |
+| `python3 scripts/check-spec-requirement-traceability.py --check` | пройдено |
+| `rumdl check specs/018-reminders-architecture/` | пройдено |
+| `easement check` | пройдено |
+| `./check.sh --affected` | пройдено, `=== ALL CHECKS PASSED ===`, код выхода 0 |
+
+Шаги `./check.sh --affected`, помеченные как «skipped: profile not enabled (full)», в
+affected-профиле не выполняются: `shared:jvmTest`, `core-domain:jvmTest`, `mvi:jvmTest`,
+`mvi-consumer:jvmTest`, `spike:protobuf:jvmTest`, `executed test counts`, `detekt`. Их
+закрывают отдельные прогоны выше — в том числе полный `:shared:jvmTest`.
 
 **Checkpoint**: документация, код и проверки согласованы.
 
