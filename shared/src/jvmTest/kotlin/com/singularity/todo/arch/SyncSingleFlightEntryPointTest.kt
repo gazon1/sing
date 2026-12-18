@@ -27,6 +27,7 @@ import kotlin.test.fail
  * - no production file may call the engine's `push()` or `pull()` directly. Those are
  *   the phase halves of a cycle, and a caller that starts one of them runs a cycle
  *   outside the coordinator's single consumer;
+ * - the sole engine `syncOnce()` call is the coordinator's injected cycle in the DI module;
  * - the repository's own cycle entry point must be the coordinator's request.
  *
  * The identifiers are read from the files rather than listed: a file that renames its
@@ -40,14 +41,26 @@ class SyncSingleFlightEntryPointTest {
 
         for (file in productionSources()) {
             if (file.name == "SyncEngine.kt") continue
-            val text = file.readText()
+            val text = KotlinText.stripComments(file.readText())
             for (identifier in engineIdentifiers(text)) {
-                val pattern = Regex("\\b$identifier\\s*\\.\\s*(push|pull)\\s*\\(")
+                val pattern =
+                    Regex(
+                        "\\b$identifier\\s*(?:\\.\\s*(?:(?:pushPhase|pullPhase)\\s*\\.\\s*)?(push|pull|syncOnce)\\s*\\(|::\\s*(push|pull|syncOnce)\\b)",
+                    )
                 pattern.findAll(text).forEach { match ->
+                    if (file.name == "SyncDiModule.kt" &&
+                        match.value.contains("syncOnce") &&
+                        text.substring(0, match.range.first).trimEnd().endsWith("runCycle = {")
+                    ) {
+                        return@forEach
+                    }
                     offenders +=
                         "${file.name}:${match.range.first + 1}: ${match.value.trim()} starts a cycle outside the coordinator"
                 }
             }
+            Regex("""get<SyncEngine>\s*\(\s*\)\s*\.\s*(push|pull|syncOnce)\s*\(""")
+                .findAll(text)
+                .forEach { offenders += "${file.name}: ${it.value} bypasses the coordinator" }
         }
 
         if (offenders.isNotEmpty()) {
@@ -99,15 +112,27 @@ class SyncSingleFlightEntryPointTest {
         Regex("\\b(?:val|var)\\s+(\\w+)\\s*=\\s*SyncEngine\\s*\\(").findAll(text).forEach {
             identifiers += it.groupValues[1]
         }
+        Regex("\\b(?:val|var)\\s+(\\w+)\\s*=\\s*get<SyncEngine>\\s*\\(").findAll(text).forEach {
+            identifiers += it.groupValues[1]
+        }
         return identifiers
     }
 
     /** Every production Kotlin file of the modules the scan covers. */
-    private fun productionSources(): List<File> =
-        CommonMainKonsistScope.roots.flatMap { root ->
-            File(root)
+    private fun productionSources(): List<File> {
+        val sharedSources = requireNotNull(System.getProperty("commonMain.root")).let { File(it).parentFile.parentFile }
+        val platformRoots =
+            listOf(
+                "androidMain",
+                "jvmMain",
+                "jvmAndroidMain",
+            ).map { sharedSources.resolve("$it/kotlin") }
+        check(platformRoots.all { it.isDirectory }) { "a shared production source set is missing" }
+        return (CommonMainKonsistScope.roots.map(::File) + platformRoots).flatMap { root ->
+            root
                 .walkTopDown()
                 .filter { it.isFile && it.extension == "kt" }
                 .toList()
         }
+    }
 }
