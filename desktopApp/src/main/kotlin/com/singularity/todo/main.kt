@@ -54,6 +54,7 @@ import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import java.awt.event.WindowEvent
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 
@@ -414,18 +415,53 @@ internal suspend fun <T> withFireResources(
     scope: CoroutineScope,
     block: suspend () -> T,
 ): T {
-    var failure: Throwable? = null
+    val failure = AtomicReference<Throwable?>(null)
     try {
-        return block()
-    } catch (error: Throwable) {
-        failure = error
-        throw error
+        return record(failure) { block() }
     } finally {
-        try {
-            scope.cancel()
-            stopKoin()
-        } catch (cleanupError: Throwable) {
-            failure?.addSuppressed(cleanupError) ?: throw cleanupError
+        closeFireResources(scope, failure.get())
+    }
+}
+
+/**
+ * Runs the delivery and remembers how it ended.
+ *
+ * The helper is not a suspend function on purpose. A cancellation that reaches it is
+ * caught the way any other failure is caught - it is remembered, so a failure while
+ * closing can be attached to it - and it is thrown on unchanged, so the coroutine still
+ * ends cancelled rather than cancelled-and-reported-as-failed.
+ */
+private inline fun <T> record(
+    failure: AtomicReference<Throwable?>,
+    block: () -> T,
+): T =
+    try {
+        block()
+    } catch (error: RuntimeException) {
+        failure.set(error)
+        throw error
+    }
+
+/**
+ * Closes what the fire process opened.
+ *
+ * A failure while closing is the smaller fact: it is attached to the delivery's failure
+ * as a suppressed exception, so the delivery's own failure stays the one that reaches
+ * systemd. Only when there is no failure to attach it to - the delivery succeeded - does
+ * it become the failure of the process on its own.
+ */
+private fun closeFireResources(
+    scope: CoroutineScope,
+    failure: Throwable?,
+) {
+    try {
+        scope.cancel()
+        stopKoin()
+    } catch (cleanupError: RuntimeException) {
+        if (failure != null) {
+            failure.addSuppressed(cleanupError)
+        } else {
+            throw cleanupError
         }
     }
 }
