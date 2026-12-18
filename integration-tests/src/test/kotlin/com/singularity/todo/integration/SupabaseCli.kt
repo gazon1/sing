@@ -445,10 +445,7 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
             group?.let { owned ->
                 val released =
                     ProcessGroups.killSession(owned.session, KILL_GRACE_SECONDS * 1000L)
-                if (released || Thread.currentThread().isInterrupted) {
-                    // A session that was not released because the cleanup was
-                    // cut short by a cancellation is not a leak: the
-                    // cancellation is the story, and it travels on.
+                if (released) {
                     null
                 } else {
                     IllegalStateException(

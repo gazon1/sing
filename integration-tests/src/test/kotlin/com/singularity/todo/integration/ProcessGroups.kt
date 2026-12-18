@@ -58,36 +58,60 @@ internal object ProcessGroups {
             } else {
                 null
             }
+        return start(command, sessionLauncher, marker)
+    }
+
+    internal fun start(
+        command: List<String>,
+        sessionLauncher: Path?,
+        marker: Path?,
+        releaseSession: (Long, Long) -> Boolean = ::killSession,
+    ): CliProcess {
         if (sessionLauncher == null || marker == null) {
             return CliProcess(startProcess(command), null)
         }
-        try {
-            // The wrapper writes the number of the session leader and then
-            // BECOMES the CLI: `exec` keeps the number, so the number the
-            // wrapper wrote is the number of the CLI, and the session it
-            // leads is the session of that number.
-            //
-            // The wrapper exists because the session cannot be READ from the
-            // outside: the JVM can look at the process of the CLI as soon as
-            // the fork is over, and at that moment the session has not been
-            // created yet — the child has not called `setsid` yet. Asking
-            // then gives an answer that is not the truth, and a CLI that
-            // exits at once is gone before a later question would find it.
-            val process =
-                startProcess(
-                    listOf(
-                        sessionLauncher.toString(),
-                        "sh",
-                        "-c",
-                        WRAPPER,
-                        "sh",
-                        marker.toString(),
-                    ) + command,
-                )
-            return CliProcess(process, ownedSession(marker, process.pid()))
-        } finally {
-            deleteQuietly(marker)
-        }
+        val cli =
+            try {
+                // The wrapper writes the number of the session leader and then
+                // BECOMES the CLI: `exec` keeps the number, so the number the
+                // wrapper wrote is the number of the CLI, and the session it
+                // leads is the session of that number.
+                //
+                // The wrapper exists because the session cannot be READ from the
+                // outside: the JVM can look at the process of the CLI as soon as
+                // the fork is over, and at that moment the session has not been
+                // created yet — the child has not called `setsid` yet. Asking
+                // then gives an answer that is not the truth, and a CLI that
+                // exits at once is gone before a later question would find it.
+                val process =
+                    startProcess(
+                        listOf(
+                            sessionLauncher.toString(),
+                            "sh",
+                            "-c",
+                            WRAPPER,
+                            "sh",
+                            marker.toString(),
+                        ) + command,
+                    )
+                try {
+                    CliProcess(process, ownedSession(marker, process))
+                } catch (failure: Throwable) {
+                    runCatching {
+                        cleanupFailedStart(
+                            process,
+                            releaseSession,
+                            failure,
+                        )
+                    }.onFailure(failure::addSuppressed)
+                    throw failure
+                }
+            } catch (failure: Throwable) {
+                runCatching { Files.deleteIfExists(marker) }.onFailure(failure::addSuppressed)
+                throw failure
+            }
+        deleteQuietly(marker)
+        return cli
     }
 
     /** Starts a program, with its output and its errors in one stream. */
@@ -109,33 +133,95 @@ internal object ProcessGroups {
      */
     private fun ownedSession(
         marker: Path,
-        pid: Long,
-    ): ProcessGroup? {
+        process: Process,
+    ): ProcessGroup {
+        val pid = process.pid()
         val session = readSession(marker)
-        return when {
-            session == null -> null
-            session != pid -> null
-            session == ownSessionId() -> null
-            else -> ProcessGroup(pgid = session, session = session)
+        check(session == pid && session != ownSessionId()) {
+            "the Supabase CLI session could not be confirmed: marker $marker named $session, expected PID $pid"
         }
+        // The marker also covers a leader that already exited. If the leader
+        // is still present, the kernel must agree with the marker.
+        val actual = sessionOf(pid)
+        check(actual == null || actual == pid) {
+            "the Supabase CLI session could not be confirmed: PID $pid belongs to session $actual"
+        }
+        if (Thread.interrupted()) throw InterruptedException()
+        return ProcessGroup(pgid = pid, session = pid)
     }
 
     /** The number the wrapper wrote, when it wrote one. */
     private fun readSession(marker: Path): Long? {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SESSION_WAIT_SECONDS)
-        var written: Long? = null
-        while (written == null && System.nanoTime() < deadline) {
-            written = runCatching { Files.readString(marker).trim().toLongOrNull() }.getOrNull()
-            if (written == null) {
+        while (System.nanoTime() < deadline) {
+            if (Thread.interrupted()) throw InterruptedException()
+            // FileInputStream does not turn a thread interruption into a
+            // channel-close IOException. The explicit checks and sleep own
+            // cancellation of this short polling wait.
+            val written =
+                marker
+                    .toFile()
+                    .readText()
+                    .trim()
+                    .toLongOrNull()
+            if (written != null) return written
+            Thread.sleep(1)
+        }
+        if (Thread.interrupted()) throw InterruptedException()
+        return null
+    }
+
+    /** Releases a launch whose ownership was never confirmed. */
+    private fun cleanupFailedStart(
+        process: Process,
+        releaseSession: (Long, Long) -> Boolean,
+        failure: Throwable,
+    ) {
+        var interrupted = Thread.interrupted()
+        try {
+            val known =
+                runCatching { process.descendants().toList() }.getOrElse {
+                    failure.addSuppressed(it)
+                    emptyList()
+                }
+            // Stop the leader before scanning its possible session. It might
+            // have failed before setsid or before publishing the marker.
+            runCatching { process.destroyForcibly() }.onFailure(failure::addSuppressed)
+            known.forEach(::kill)
+            try {
+                check(process.waitFor(KILL_GRACE_MILLIS, TimeUnit.MILLISECONDS)) {
+                    "the Supabase CLI PID ${process.pid()} did not stop after failed session confirmation"
+                }
+            } catch (stopped: InterruptedException) {
+                interrupted = true
+                failure.addSuppressed(stopped)
+            } catch (cleanupFailure: Throwable) {
+                failure.addSuppressed(cleanupFailure)
+            }
+            // Only the PID of the process we started can identify its new
+            // session, even if its leader has already exited. The marker may
+            // name an entirely unrelated session, including the JVM's own.
+            runCatching {
+                val pid = process.pid()
+                check(pid != ownSessionId() && releaseSession(pid, KILL_GRACE_MILLIS)) {
+                    "the possible Supabase CLI session $pid was not released"
+                }
+            }.onFailure(failure::addSuppressed)
+            interrupted = Thread.interrupted() || interrupted
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(KILL_GRACE_MILLIS)
+            while (known.any { it.isAlive } && System.nanoTime() < deadline) {
                 try {
-                    Thread.sleep(1)
+                    Thread.sleep(50)
                 } catch (stopped: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    break
+                    interrupted = true
                 }
             }
+            if (known.any { it.isAlive }) {
+                failure.addSuppressed(IllegalStateException("descendants of failed CLI launch are still running"))
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
         }
-        return written
     }
 
     /**
@@ -152,19 +238,24 @@ internal object ProcessGroups {
         graceMillis: Long,
     ): Boolean {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(graceMillis)
-        var interrupted = false
-        while (!interrupted && System.nanoTime() < deadline) {
-            val members = membersOfSession(session)
-            if (members.none { it.isAlive }) break
-            members.forEach { member -> kill(member) }
-            try {
-                Thread.sleep(50)
-            } catch (stopped: InterruptedException) {
-                interrupted = true
-                Thread.currentThread().interrupt()
+        var interrupted = Thread.interrupted()
+        try {
+            val ownSession = checkNotNull(ownSessionId()) { "cannot identify the session of the test JVM" }
+            require(session != ownSession) { "refusing to kill the session of the test JVM" }
+            while (System.nanoTime() < deadline) {
+                val members = membersOfSession(session)
+                if (members.none { it.isAlive }) break
+                members.forEach { member -> kill(member) }
+                try {
+                    Thread.sleep(50)
+                } catch (stopped: InterruptedException) {
+                    interrupted = true
+                }
             }
+            return membersOfSession(session).none { it.isAlive }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
         }
-        return membersOfSession(session).none { it.isAlive }
     }
 
     /**
@@ -222,7 +313,11 @@ internal object ProcessGroups {
     /** The stat line of a process, when the platform has one. */
     private fun readStat(pid: Long): String? =
         try {
-            Files.readString(PROC_ROOT.resolve(pid.toString()).resolve("stat"))
+            PROC_ROOT
+                .resolve(pid.toString())
+                .resolve("stat")
+                .toFile()
+                .readText()
         } catch (ignored: IOException) {
             // A process that is gone has no stat line, and the questions the
             // caller asks about it have no answers.
@@ -249,6 +344,8 @@ internal object ProcessGroups {
         } catch (ignored: IOException) {
             // A file that cannot be removed is a file in the temporary
             // directory, and it must not fail the call that made it.
+        } catch (ignored: SecurityException) {
+            // The caller still owns the started process if deletion is denied.
         }
     }
 
@@ -358,7 +455,7 @@ internal object ProcessGroups {
      * The shell writes its own number — the number of the session leader —
      * and then hands its place to the program it was given.
      */
-    private const val WRAPPER = "echo \$\$ > \"\$1\"; shift; exec \"\$@\""
+    private const val WRAPPER = "echo \$\$ > \"\$1\" && shift && exec \"\$@\""
 
     /** The probe that writes the number of the process it runs in. */
     private const val PROBE = "echo \$\$ > \"\$1\""
@@ -368,6 +465,9 @@ internal object ProcessGroups {
 
     /** How long the wrapper is given to write the number of the session. */
     private const val SESSION_WAIT_SECONDS = 5L
+
+    /** How long a process from a failed launch is given to die. */
+    private const val KILL_GRACE_MILLIS = 30_000L
 }
 
 /**

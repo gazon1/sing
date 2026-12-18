@@ -6,11 +6,16 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.io.path.readText
+import kotlin.io.path.writeText
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -31,6 +36,144 @@ import kotlin.test.assertTrue
 class ProcessGroupsTest {
     @TempDir
     lateinit var tempDir: Path
+
+    @Test
+    fun `a missing launcher uses the platform fallback`() {
+        val cli = ProcessGroups.start(listOf("/bin/sh", "-c", "exit 0"), null, null)
+        assertNull(cli.group)
+        assertTrue(cli.process.waitFor(KILL_GRACE_MILLIS, TimeUnit.MILLISECONDS))
+        assertEquals(0, cli.process.exitValue())
+    }
+
+    @Test
+    fun `an unavailable marker uses the platform fallback`() {
+        val cli = ProcessGroups.start(listOf("/bin/sh", "-c", "exit 0"), launcher(true), null)
+        assertNull(cli.group)
+        assertTrue(cli.process.waitFor(KILL_GRACE_MILLIS, TimeUnit.MILLISECONDS))
+        assertEquals(0, cli.process.exitValue())
+    }
+
+    @Test
+    fun `an invalid marker rejects the launch and releases the orphan session`() {
+        withFailedLaunch("echo invalid > '\$marker'; exit 0") { command, marker ->
+            assertFailsWith<IllegalStateException> {
+                ProcessGroups.start(command, launcher(true), marker)
+            }
+            assertReleased()
+        }
+    }
+
+    @Test
+    fun `a marker naming the JVM session rejects the launch and releases only its own session`() {
+        val ownSession = assertNotNull(ProcessGroups.ownSessionId())
+        withFailedLaunch("echo $ownSession > '\$marker'; wait") { command, marker ->
+            assertFailsWith<IllegalStateException> {
+                ProcessGroups.start(command, launcher(true), marker)
+            }
+            assertReleased()
+            assertEquals(ownSession, ProcessGroups.ownSessionId())
+        }
+    }
+
+    @Test
+    fun `a marker matching the PID but a foreign session rejects the launch`() {
+        withFailedLaunch("echo \$\$ > '\$marker'; wait") { command, marker ->
+            assertFailsWith<IllegalStateException> {
+                ProcessGroups.start(command, launcher(false), marker)
+            }
+            assertReleased()
+        }
+    }
+
+    @Test
+    fun `interrupted session confirmation rejects the launch and releases the processes`() {
+        withFailedLaunch("wait") { command, marker ->
+            val failure = AtomicReference<Throwable>()
+            val interruptStatus = AtomicReference<Boolean>()
+            val caller =
+                Thread {
+                    try {
+                        ProcessGroups.start(command, launcher(true), marker)
+                    } catch (stopped: Throwable) {
+                        failure.set(stopped)
+                        interruptStatus.set(Thread.currentThread().isInterrupted)
+                    }
+                }
+            caller.start()
+            try {
+                awaitPid(tempDir.resolve("child.pid"))
+                caller.interrupt()
+                caller.join(KILL_GRACE_MILLIS * 2)
+                assertFalse(caller.isAlive)
+                assertIs<InterruptedException>(failure.get())
+                assertEquals(false, interruptStatus.get())
+                assertReleased()
+            } finally {
+                caller.interrupt()
+                caller.join(KILL_GRACE_MILLIS * 2)
+            }
+        }
+    }
+
+    @Test
+    fun `a cleanup failure is suppressed on the failed session confirmation`() {
+        withFailedLaunch("echo 0 > '\$marker'; wait") { command, marker ->
+            val failure =
+                assertFailsWith<IllegalStateException> {
+                    ProcessGroups.start(command, launcher(true), marker) { session, grace ->
+                        assertTrue(ProcessGroups.killSession(session, grace))
+                        error("cleanup failed")
+                    }
+                }
+            assertTrue(failure.message.orEmpty().contains("named 0, expected PID"))
+            assertEquals("cleanup failed", failure.suppressed.single().message)
+            assertReleased()
+        }
+    }
+
+    /** A launcher that bypasses the marker-writing wrapper for fault injection. */
+    private fun launcher(withSession: Boolean): Path =
+        tempDir.resolve("launcher.sh").also { script ->
+            val program = if (withSession) "/usr/bin/setsid " else ""
+            script.writeText("#!/bin/sh\nshift 5\nexec $program\"\$@\"\n")
+            check(script.toFile().setExecutable(true))
+        }
+
+    private fun withFailedLaunch(
+        body: String,
+        block: (List<String>, Path) -> Unit,
+    ) {
+        val marker = tempDir.resolve("session.pid")
+        marker.writeText("")
+        val script =
+            "echo \$\$ > '${tempDir.resolve("cli.pid")}'; " +
+                "sleep 300 & echo \$! > '${tempDir.resolve("child.pid")}'; " +
+                body.replace("\$marker", marker.toString())
+        try {
+            block(listOf("/bin/sh", "-c", script), marker)
+            assertFalse(marker.toFile().exists(), "the failed launch left its session marker")
+        } finally {
+            // Keep the regression test itself safe even against the broken implementation.
+            listOf("child.pid", "cli.pid").forEach { name ->
+                val pid =
+                    runCatching {
+                        tempDir
+                            .resolve(name)
+                            .readText()
+                            .trim()
+                            .toLong()
+                    }.getOrNull()
+                pid?.let { ProcessHandle.of(it).ifPresent { handle -> handle.destroyForcibly() } }
+            }
+        }
+    }
+
+    private fun assertReleased() {
+        listOf("cli.pid", "child.pid").forEach { name ->
+            val pid = awaitPid(tempDir.resolve(name))
+            assertFalse(isAlive(pid), "process $pid from $name survived the failed launch")
+        }
+    }
 
     @Test
     fun `the CLI leads a session of its own`() {
@@ -60,6 +203,8 @@ class ProcessGroupsTest {
                 "the CLI was put in the session of the test JVM — a kill of that session " +
                     "would kill the test run with it",
             )
+            assertEquals(group.session, ProcessGroups.sessionOf(cli.process.pid()))
+            assertEquals(group.session, ProcessGroups.sessionOf(child))
             assertTrue(
                 isAlive(child),
                 "the child of the CLI is not running — the test proves nothing",
