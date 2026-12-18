@@ -1,0 +1,138 @@
+name: Supabase migrations
+
+# The lane that applies the repository's migrations to a real PostgreSQL.
+#
+# It is the most expensive check in the repository — it needs Docker, it pulls
+# a 2.9 GB image and it starts five containers — so it runs at ONE event: the
+# merge of `dev` into `main`. Not on a pull request into `dev`, not on a push
+# into `dev`, not on the nightly run, not on a manual dispatch, and not on the
+# `dev -> main` pull request itself.
+#
+# The event that says "the merge happened" is a pull request that was CLOSED
+# after being merged: `pull_request` with `types: [closed]` and
+# `branches: [main]`. A push into `main` cannot be used instead — it does not
+# say whether the push was the merge of `dev` or a hotfix, and a hotfix into
+# `main` is not a merge this lane is for.
+#
+# The lane runs AFTER the merge, and that is deliberate: it is the verdict on
+# what was merged, not a gate in front of the merge. A migration that breaks
+# the chain is found here, on the merge that carried it, and not on the pull
+# request that proposed it — which is the whole point of the split. The
+# workflow that guards the merge itself is `ci.yml`, and it does not run this
+# suite.
+#
+# ADR: docs/decisions/2026-12-18-the-migration-suite-runs-at-the-merge.md
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  # One merge, one run. The group carries the merge commit, so two merges in
+  # a row do not cancel each other, and a re-run of the same merge replaces
+  # its own run instead of a different one's.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.merge_commit_sha }}
+  cancel-in-progress: false
+
+jobs:
+  migrations:
+    # The two questions that make this the merge lane: the pull request was
+    # MERGED (a pull request closed without merging is not a merge), and it
+    # came FROM `dev` (a hotfix into `main` is not this merge).
+    if: github.event.pull_request.merged == true && github.event.pull_request.head.ref == 'dev'
+    runs-on: ubuntu-24.04
+    # The suite starts five containers and applies the chain in each of them.
+    # The ceiling is the job's own timeout: a lane that hangs is a lane that
+    # says nothing, and the runner has to end it.
+    timeout-minutes: 60
+    steps:
+      # The merge commit, not the head of the pull request: the lane is the
+      # verdict on what `main` now holds.
+      - uses: actions/checkout@v7
+        id: checkout
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+
+      - uses: ./.github/actions/setup-jvm-gradle
+        with:
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+
+      # The gate tooling: the slow-test gate below imports `sgate`, and a
+      # gate that fails on an ImportError reports a tooling problem as a
+      # verdict about the migrations.
+      - uses: ./.github/actions/setup-python-tools
+
+      # The migrations, applied to a real PostgreSQL.
+      #
+      # The suite applies no tag filter — it is its own module and it is not
+      # a population of the JVM tier — so the task is named as it is.
+      #
+      # `-Pcoverage.enabled=false`: the suite holds no application code, so
+      # there is nothing to measure, and the Kover agent is the difference
+      # between a signal and a wait.
+      - name: The migrations, applied to a real PostgreSQL
+        run: |
+          set -o pipefail
+          ./gradlew :integration-tests:test \
+            -Pcoverage.enabled=false \
+            2>&1 | tee integration.log
+          # The evidence in the log: how many tests ran against the server,
+          # and how many of them failed. A green step that says nothing about
+          # what it ran is a step a reader has to take on trust.
+          python3 -c "import glob,xml.etree.ElementTree as ET;t=[ET.parse(f).getroot() for f in glob.glob('integration-tests/build/test-results/test/*.xml')];print('migration tests:',sum(int(r.get('tests')) for r in t),'failures:',sum(int(r.get('failures'))+int(r.get('errors')) for r in t))"
+
+      # The `slow` classes of the suite owe this lane a report. The lane that
+      # checks them is the lane that runs them: the ordinary lanes do not run
+      # the suite at all, so asking them for its reports would be asking for
+      # evidence nobody produced.
+      - name: The slow classes of the suite ran
+        run: python3 scripts/check-slow-tests-ran.py --lane merge
+
+      # The evidence of the run: the index says which reports are there and
+      # which are missing. It runs on `always()` — the evidence of a failed or
+      # cancelled run is exactly the evidence a reader needs — and the guard is
+      # the checkout, because a runner without a checkout has no reports to
+      # index.
+      - name: Index the evidence of this run
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        run: |
+          case "${{ steps.checkout.outcome }}" in
+            success) outcome=passed ;;
+            failure) outcome=failed ;;
+            cancelled) outcome=cancelled ;;
+            skipped) outcome=not_run ;;
+            *) outcome=unknown ;;
+          esac
+          python3 scripts/test-evidence.py \
+            --root . \
+            --profile migrations \
+            --task-outcome "$outcome" \
+            --commit "${{ github.event.pull_request.merge_commit_sha }}" \
+            --run-id "${{ github.run_id }}" \
+            --metadata "run_attempt=${{ github.run_attempt }}" \
+            --metadata "os=${{ runner.os }}" \
+            --metadata "merge_commit=${{ github.event.pull_request.merge_commit_sha }}" \
+            --summary \
+            --out-dir build/evidence
+
+      - name: Upload JUnit results
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: junit-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: "**/build/test-results/**/*.xml"
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload the evidence index
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/evidence/
+          if-no-files-found: warn
+          retention-days: 14

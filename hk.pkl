@@ -185,6 +185,11 @@ hooks {
         check = "python3 scripts/check-supabase-migration-conflicts.py"
       }
 
+      ["gate: the migration suite runs at the merge and only there"] {
+        exclusive = true
+        check = "python3 scripts/check-supabase-merge-lane.py"
+      }
+
       ["gate: workflow steps keep their exit status"] {
         exclusive = true
         check = "python3 scripts/check-workflow-exit-status.py"
@@ -469,6 +474,12 @@ hooks {
       // the full loop and not to the fast one. The impact map cannot select
       // it (it selects by Kotlin source, and this suite applies SQL files),
       // which is why the step is named here and not derived.
+      //
+      // In CI this suite is the MERGE lane: it runs when `dev` is merged into
+      // `main`, and nowhere else (ADR
+      // docs/decisions/2026-12-18-the-migration-suite-runs-at-the-merge.md).
+      // This step is the local rehearsal of that lane — the way to find out
+      // what the merge will find out, before the merge.
       ["integration-tests:test"] {
         exclusive = true
         profiles = List("full")

@@ -88,11 +88,6 @@ jobs:
       # timings. The smoke-suite bookkeeping reads exactly these, so a pull
       # request that touches none of them does not pay for it.
       maestro: ${{ steps.filter.outputs.maestro }}
-      # Whether the MIGRATIONS changed. The suite that applies them runs
-      # against a real PostgreSQL, and a change to a migration file is the
-      # change that can break it — so the pull-request lane that does not run
-      # the JVM suite still runs this one.
-      migrations: ${{ steps.filter.outputs.migrations }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v3
@@ -172,22 +167,6 @@ jobs:
               - 'scripts/src/emulator/**'
               - 'scripts/src/scanners/**'
               - 'scripts/src/sgate/**'
-            migrations:
-              - 'infra/supabase/migrations/**'
-              # The suite itself: a change to it is a change to the check that
-              # the migrations are correct.
-              - 'integration-tests/**'
-              # The suite is a Gradle module: the version catalog, the wrapper
-              # and the settings decide which JVM it runs on and which
-              # dependencies it has. A change to any of them can change what
-              # the suite does, so it has to reach the lane that runs it.
-              - 'gradle/libs.versions.toml'
-              - 'gradle/wrapper/**'
-              - 'settings.gradle.kts'
-              # The workflow itself: the step that applies the migrations
-              # lives here, and a workflow that stopped running it would
-              # otherwise report a green lane that checked nothing.
-              - '.github/workflows/ci.yml'
 
       # The population is decided HERE, in the one job that has nothing else to
       # do, and every job that runs tests reads the answer from this output.
@@ -502,12 +481,12 @@ jobs:
       # server says nothing about either of these.
       - name: the migrations declare every name once
         run: python3 scripts/check-supabase-migration-conflicts.py
-      # The lane that applies the migrations has to stay selected by the
-      # inputs it reads: a filter that loses one of them runs the lane on
-      # the wrong trees, and a workflow that stops running it reports a green
-      # lane that checked nothing.
-      - name: the migration lane is wired to its inputs
-        run: python3 scripts/check-migration-suite-wiring.py
+      # The suite that applies the migrations is the MERGE lane's verdict: it
+      # runs when `dev` is merged into `main`, and nowhere else. That lane is
+      # the expensive one — it pulls a 2.9 GB image and starts five containers
+      # — and a lane that carries it pays for it on every pull request.
+      - name: the migration suite runs at the merge and only there
+        run: python3 scripts/check-supabase-merge-lane.py
       - name: workflow steps keep their exit status
         run: python3 scripts/check-workflow-exit-status.py
       # Release bookkeeping, not a source invariant. The check reads the
@@ -870,11 +849,11 @@ jobs:
   quick:
     name: Affected tests
     runs-on: ubuntu-24.04
-    # The lane also runs the migration suite against a real PostgreSQL, and that
-    # suite pulls a 2.9 GB image and starts containers. The timeout covers the
-    # pull, not only the tests: a timeout that fires while the image is still
-    # downloading reports a failure that says nothing about the tests.
-    timeout-minutes: 40
+    # The lane is the affected tests and the checks that go with them. It does
+    # NOT run the migration suite: that suite is the merge lane's verdict (it
+    # needs Docker, it pulls a 2.9 GB image and it starts five containers), and
+    # a lane that carries it pays for it on every pull request.
+    timeout-minutes: 25
     needs: [changes]
     # The fast signal runs on dev PRs only. A dev -> main PR runs the full
     # suite, so repeating a subset of it as `quick` would buy no new evidence.
@@ -966,30 +945,6 @@ jobs:
             echo "running: $command -Pcoverage.enabled=false"
             eval "$command -Pcoverage.enabled=false"
           done < selection.txt
-
-      # The migrations, applied to a real PostgreSQL.
-      #
-      # The impact map picks test classes by the source they cover, and the
-      # suite that applies the migration files to a real PostgreSQL covers no
-      # Kotlin source at all — so the map names nothing, and a change to a
-      # migration file would reach CI without ever being applied to a server.
-      # That is exactly the change this suite exists for, so it runs here, on
-      # the lane that carries the fast signal, and only when the migrations or
-      # the suite itself moved.
-      #
-      # `-Pcoverage.enabled=false`: the fast lane is the signal, and the Kover
-      # agent is the difference between a signal and a wait.
-      - name: The migrations, applied to a real PostgreSQL
-        if: needs.changes.outputs.migrations == 'true'
-        run: |
-          set -o pipefail
-          ./gradlew :integration-tests:test \
-            -Pcoverage.enabled=false \
-            2>&1 | tee integration.log
-          # The evidence in the log: how many tests ran against the server,
-          # and how many of them failed. A green step that says nothing about
-          # what it ran is a step a reader has to take on trust.
-          python3 -c "import glob,xml.etree.ElementTree as ET;t=[ET.parse(f).getroot() for f in glob.glob('integration-tests/build/test-results/test/*.xml')];print('migration tests:',sum(int(r.get('tests')) for r in t),'failures:',sum(int(r.get('failures'))+int(r.get('errors')) for r in t))"
 
       # The policy of the application configuration evaluation, proven against
       # fixtures. The evaluation is the one place where the build reads the
@@ -1310,7 +1265,6 @@ jobs:
             :mvi-consumer:jvmTest \
             :mvi-consumer:testAndroidHostTest \
             :tools:unwritten-properties:test \
-            :integration-tests:test \
             -Ptest.population="$TEST_POPULATION" \
             -Pcoverage.enabled=false \
             -Dsingularity.test.steps=true -Dsingularity.test.a11y=fail \

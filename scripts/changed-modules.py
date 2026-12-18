@@ -769,9 +769,15 @@ TASKS: ModuleChecks = ModuleChecks({
     'tools:unwritten-properties': [':tools:unwritten-properties:test'],
     'import-cli': [':import-cli:test', ':import-cli:detekt'],
     # The migration suite: it applies the repository's own migrations to a
-    # real PostgreSQL, so its test task is the verdict on the SQL — and the
-    # detekt run is the same rules every other module gets.
-    'integration-tests': [':integration-tests:test', ':integration-tests:detekt'],
+    # real PostgreSQL. Its test task is NOT here — it is the MERGE lane's
+    # verdict, and it runs when `dev` is merged into `main` and nowhere else
+    # (ADR
+    # docs/decisions/2026-12-18-the-migration-suite-runs-at-the-merge.md). The
+    # affected lane is the everyday lane, and a lane that carries the suite
+    # pays for it — Docker, a 2.9 GB image, five containers — on every pull
+    # request that touches the suite. The detekt run is the same rules every
+    # other module gets, and it is cheap.
+    'integration-tests': [':integration-tests:detekt'],
     # The fixtures have no suite of their own: the modules that use them run the
     # tests. The detekt run is there because the module holds Kotlin, and a module
     # whose findings nobody reads is a module whose defects accumulate in silence.
