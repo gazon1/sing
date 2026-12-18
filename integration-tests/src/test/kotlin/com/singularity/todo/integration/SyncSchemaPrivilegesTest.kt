@@ -60,6 +60,22 @@ class SyncSchemaPrivilegesTest {
     }
 
     @Test
+    fun `the internal lock key is not callable by the clients`(environment: SupabaseEnvironment) {
+        // The key of the owner lock is computed by a function of its own: the
+        // clients call the entry points, and the entry points call this one.
+        // A client that could call it would know the key of the lock that
+        // serializes the writes of its account — and the lock is the thing
+        // that makes the boundary of the snapshot a commit watermark.
+        for (role in listOf("anon", "authenticated")) {
+            val holds =
+                environment.database.scalar(
+                    "select has_function_privilege('$role', 'public.sync_owner_lock_key(uuid)', 'EXECUTE')",
+                )
+            assertEquals("f", holds, "$role can call the internal lock key")
+        }
+    }
+
+    @Test
     fun `the two argument overload does not exist`(environment: SupabaseEnvironment) {
         val count =
             environment.database.scalarLong(
