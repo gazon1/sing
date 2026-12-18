@@ -203,3 +203,27 @@ SyncDaoGuardContractTest. Реальный SQLite trigger принудитель
 и транзакция откатывает как вставку диагностики, так и увеличение счётчика
 повторной доставки. Сценарий отсутствующего handler сохраняет прежний timestamp
 успешного sync и блокирует последующее событие.
+
+### Итоговая проверка согласованного PR (2026-12-19)
+
+| Проверка | Результат |
+|---|---|
+| Компиляция shared:compileKotlinJvm | Успех |
+| SyncEnginePullDeadLetterTest и SyncEnginePullDeadLetterRoomTest | 14 + 5 тестов, 0 ошибок |
+| PullPhaseProtocolViolationTest | 1 тест, 0 ошибок |
+| PullPhaseTest | 14 тестов, 0 ошибок |
+| SyncDeadLetterDaoStatementsTest | 19 тестов, 0 ошибок |
+| RoomSyncDaoGuardContractTest, SharedFakeSyncDaoGuardContractTest, JvmFakeSyncDaoGuardContractTest | 75 тестов, 0 ошибок |
+| Целевой прогон перечисленных классов, fast,slow | 128 тестов, 0 ошибок |
+| Весь пакет core.sync, fast,slow | 650 тестов, 0 ошибок |
+| shared:archTest, fast,slow | 551 тест, 0 ошибок (486 в стандартном профиле) |
+| just lint-changed, mdcheck-changed, easement check | Успех, архитектурных нарушений 0 |
+| OpenSpec strict validation и spec requirement traceability | 107/107 артефактов OpenSpec; проверка связей требований успешна |
+| Gate script tests | 4715 тестов, 12 пропусков, 0 ошибок; оба прогона внутри check.sh также успешны |
+| Полный check.sh | Exit 0, ALL CHECKS PASSED; shared:jvmTest 6443, desktopApp:test 341, Android host test 39, archTest 486, детект и сборка debug APK успешны |
+
+Первый полный прогон остановился на проверке повторного вычисления app-config
+при параллельной работе Gradle в том же worktree. Отдельный повтор
+fingerprint-гейта и второй, последовательный полный check.sh прошли.
+CI на коммите bae2a9ae113 успешно завершил второй attempt после сетевого
+отказа actions/checkout в первом. Merge-base с dev теперь 523422cdb67.

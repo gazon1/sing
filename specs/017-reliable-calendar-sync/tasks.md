@@ -306,4 +306,4 @@ Task: "Проверка «счётчик доставок не трогает с
 - [x] T044 Проверить HEAD, merge-base и решения dev, воспроизвести три регрессии cursor на реальной Room до исправления.
 - [x] T045 Выделить исходы Corrupt и Unsupported, сохранить остановку pull и диагностику при повторной доставке, проверить восстановление и изоляцию.
 - [x] T046 Согласовать FR-006/SC-002, ADR и capability-спеку с #3793.
-- [ ] T047 Выполнить целевые JVM/Room, компиляцию, archTest, lint, mdcheck, easement, полный check.sh, gate script tests и проверку OpenSpec.
+- [x] T047 Выполнить целевые JVM/Room, компиляцию, archTest, lint, mdcheck, easement, полный check.sh, gate script tests и проверку OpenSpec.
