@@ -74,6 +74,7 @@ internal class FakeChatEndpoint : AutoCloseable {
         val disconnectAfter: CountDownLatch? = null,
         val retryAfter: String? = null,
         val sent: CompletableDeferred<Unit>? = null,
+        val beforeResponse: () -> Unit = {},
     )
 
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -107,8 +108,20 @@ internal class FakeChatEndpoint : AutoCloseable {
         times: Int = 1,
         retryAfter: String? = null,
         sent: CompletableDeferred<Unit>? = null,
+        beforeResponse: () -> Unit = {},
     ) {
-        repeat(times) { script.addLast(Reply(body, status, stream = false, retryAfter = retryAfter, sent = sent)) }
+        repeat(times) {
+            script.addLast(
+                Reply(
+                    body,
+                    status,
+                    stream = false,
+                    retryAfter = retryAfter,
+                    sent = sent,
+                    beforeResponse = beforeResponse,
+                ),
+            )
+        }
     }
 
     /** The chunks of a streamed answer, each one a Chat Completions chunk. */
@@ -159,8 +172,9 @@ internal class FakeChatEndpoint : AutoCloseable {
         )
         reply.retryAfter?.let { exchange.responseHeaders.add("Retry-After", it) }
         val length = bytes.size.toLong() + if (reply.disconnectAfter != null) 100L else 0L
-        exchange.sendResponseHeaders(reply.status, length)
         try {
+            reply.beforeResponse()
+            exchange.sendResponseHeaders(reply.status, length)
             exchange.responseBody.use {
                 it.write(bytes)
                 it.flush()

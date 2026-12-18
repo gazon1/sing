@@ -122,11 +122,17 @@ class ChatTurnTest {
         runTest {
             val agent = ScriptedTextGen(answers(badSurface(), validSurface()))
             val screen = screen(surface)
+            val session = AgentSession(id = "chat-1")
 
-            turn(agent, screen).run("show my tasks").collect { }
+            turn(agent, screen, session).run("show my tasks").collect { }
 
             assertTrue(screen.rejections.isEmpty(), screen.readerFeedback())
             assertEquals(2, agent.requests.size, "Exactly one correction")
+            assertEquals(
+                listOf<AgentSession?>(session, session),
+                agent.sessions.toList(),
+                "The correction must retain the live conversation",
+            )
             assertTrue(
                 "UNKNOWN_COMPONENT" in agent.requests[1],
                 "The model is told what was wrong: ${agent.requests[1]}",

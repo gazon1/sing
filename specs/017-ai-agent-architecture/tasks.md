@@ -180,7 +180,7 @@ contracts/ не создавались — см. plan.md, раздел «Что 
 - [x] T029 [P] Прогнать `rumdl check` по всем изменённым `.md` фичи
 - [x] T030 Прогнать `singularity-adr validate` — корпус решений не должен пострадать (хуки `after_tasks` и `before_implement` в `.specify/extensions.yml`)
 - [x] T031 Прогнать `easement check` — 0 нарушений
-- [x] T032 Прогнать `./gw :shared:jvmTest --tests '*AdkRuntimeTest'` — поведение, описанное в спецификации, подтверждается тестом против локального Chat Completions-сервера
+- [x] T032 Прогнать `./gw :shared:jvmTest --tests '*AdkRuntimeTest*'` — поведение, описанное в спецификации, подтверждается тестом против локального Chat Completions-сервера
 - [x] T033 [P] Проверить `python3 scripts/refresh-decisions-digest.py` — запускать, только если затронут ADR из `docs/decisions/`
 - [x] T034 Закоммитить и запушить результат в ветку PR (ветка `3777-3778`, PR #3781); проверки CI, pre-commit и pre-push пропускаются по указанию владельца задачи
 
@@ -201,8 +201,8 @@ contracts/ не создавались — см. plan.md, раздел «Что 
 ### Каталог инструментов, права и ошибки — ADK
 
 - [x] T035 Создать `AdkToolSet` (`shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/AdkToolSet.kt`) — `Toolset` поверх прикладных `AppTool`: `getTools` отдаёт только то, что разрешено сейчас, `processLlmRequest` убирает объявления выключенных инструментов
-- [x] T036 Создать `AdkToolErrorHandler` (`.../core/adk/AdkToolErrorHandler.kt`) — `OnToolErrorCallback`, который словами ADK отвечает модели: «arguments did not fit» и «the tool failed»
-- [x] T037 Перевести `AdkTextGen` на `toolsets` и `onToolErrorCallbacks`; убрать перехват сбоев из `AdkToolBridge`
+- [x] T036 Создать `AdkToolErrorHandler` (`.../core/adk/AdkToolErrorHandler.kt`) — `OnToolErrorCallback`, который словами ADK отвечает модели: «arguments did not fit» и «the tool failed». Отмена, в том числе в цепочке причин ошибки или во время формирования диагностики, пробрасывается вызывающему коду.
+- [x] T037 Перевести `AdkTextGen` на `toolsets` и `onToolErrorCallbacks`; убрать перехват сбоев из `AdkToolBridge`. Отмена потока событий ADK отменяет заход целиком, включая объединение событий с уведомлениями о повторах.
 - [x] T038 Обновить ADR `docs/decisions/2026-12-18-the-tools-and-their-rights-are-adks.md` и раздел «Кто за что отвечает» в `specs/017-ai-agent-architecture/spec.md`
 
 ### Память диалога — сессия ADK
@@ -223,7 +223,7 @@ contracts/ не создавались — см. plan.md, раздел «Что 
 ### Провайдеры и проверки
 
 - [x] T048 Обновить `config/app-config/parts/Llm.pkl` и `shared/src/commonMain/kotlin/com/singularity/todo/core/llm/LlmProvider.kt` на маршруты CommandCode (`/provider/v1`)
-- [x] T049 Дополнить `shared/src/jvmTest/kotlin/com/singularity/todo/core/adk/AdkRuntimeTest.kt`: фильтрация инструментов, слова ошибки инструмента, память сессии между двумя заходами, событие повтора, список моделей
+- [x] T049 Дополнить `shared/src/jvmTest/kotlin/com/singularity/todo/core/adk/AdkRuntimeTest.kt`: фильтрация инструментов, слова ошибки инструмента, память сессии между двумя заходами, событие повтора, список моделей. Регрессионные проверки подтверждают отмену активного инструмента (Stop, отмена самой операции, обёрнутая отмена, timeout), отмену при обработке ошибки и ожидании следующего ответа модели, отсутствие повторного вызова инструмента и `TurnCompleted`, сохранение ключа при повторе.
 - [x] T050 Прогнать `./gw :shared:jvmTest`, `singularity-adr validate`, `easement check`, `rumdl check` и `python3 scripts/refresh-decisions-digest.py`
 - [x] T051 Закоммитить и запушить в ветку `3777-3778` (PR #3781); проверки CI, pre-commit и pre-push пропускаются по указанию владельца задачи
 

@@ -31,7 +31,9 @@ import com.singularity.todo.core.observability.ToolCallSource
 import com.singularity.todo.core.settings.SettingsRepository
 import com.singularity.todo.feature.ai.prompts.Prompts
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.consumeAsFlow
 import kotlinx.coroutines.flow.first
@@ -237,23 +239,31 @@ internal class AdkTextGen(
 
                 // The run's events and the retries are one stream: a retry is reported while the
                 // run waits for the answer, not after it.
-                val events: Flow<AgentEvent> =
-                    merge(
-                        run
-                            .transform { event: com.google.adk.kt.events.Event ->
-                                if (event.errorCode != null || event.errorMessage != null) {
-                                    // A provider error is not an event of the turn: the turn failed, and
-                                    // the reader is told so by the absence of the completion event.
-                                    throw LlmFailure(
-                                        kind = LlmFailure.Kind.PROVIDER,
-                                        message = "The model endpoint refused the request.",
-                                    )
-                                }
-                                bridge.map(event).forEach { emit(it) }
-                            }.onCompletion { retries.close() },
-                        retries.consumeAsFlow(),
-                    )
-                events.collect { emit(it) }
+                coroutineScope {
+                    val turn = this
+                    val events: Flow<AgentEvent> =
+                        merge(
+                            run
+                                .transform { event: com.google.adk.kt.events.Event ->
+                                    if (event.errorCode != null || event.errorMessage != null) {
+                                        // A provider error is not an event of the turn: the turn failed, and
+                                        // the reader is told so by the absence of the completion event.
+                                        throw LlmFailure(
+                                            kind = LlmFailure.Kind.PROVIDER,
+                                            message = "The model endpoint refused the request.",
+                                        )
+                                    }
+                                    bridge.map(event).forEach { emit(it) }
+                                }.onCompletion { cause ->
+                                    retries.close()
+                                    // merge collects each source in a child. Its cancelled child
+                                    // would otherwise look like a normally completed turn.
+                                    if (cause is CancellationException) turn.cancel(cause)
+                                },
+                            retries.consumeAsFlow(),
+                        )
+                    events.collect { emit(it) }
+                }
             } catch (cancellation: CancellationException) {
                 // A cancelled turn is not a failed turn: the reader cancelled it.
                 throw cancellation

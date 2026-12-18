@@ -86,8 +86,11 @@ The run decides, not the caller. A run that ends normally emits `TurnCompleted`;
 failed or was cancelled does not. A provider error is therefore **not** an event — it is the
 absence of the completion event, and the failure itself is thrown as an `LlmFailure`.
 
-A tool's failure is not the turn's failure: `AdkToolBridge` catches it and hands the model a
-failure as text (under `FunctionTool.ERROR_KEY`), so a broken tool does not end the turn.
+ADK asks `AdkToolErrorHandler` to word ordinary tool failures under
+`FunctionTool.ERROR_KEY`, so the model can continue. A cancellation in the
+cause chain is rethrown. `AdkTextGen` propagates cancellation from the runner
+through the merged event flow to the turn, without a tool failure result,
+another model call or `TurnCompleted`.
 
 ## The provider — `core/adk/AdkProvider.kt`
 
@@ -97,7 +100,7 @@ failure as text (under `FunctionTool.ERROR_KEY`), so a broken tool does not end 
 | The key of the **active profile** | `ProfileAwareSecureStorage` |
 | The endpoint of each provider | `config/app-config/parts/Llm.pkl` |
 | Which providers exist | `core/llm/LlmProvider.kt` |
-| The endpoint's model list | `ModelCatalogPort` / `OpenAiModelCatalog` |
+| The endpoint's model list | `ModelCatalogPort` / `AdkModelCatalog` |
 | A request that failed | `LlmFailure` (kind + status; never the key or the request body) |
 
 The configuration is resolved **per request**, not once at construction: the key belongs to the

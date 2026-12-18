@@ -5,6 +5,9 @@ import com.google.adk.kt.callbacks.OnToolErrorCallback
 import com.google.adk.kt.tools.BaseTool
 import com.google.adk.kt.tools.FunctionTool
 import com.google.adk.kt.tools.ToolContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.SerializationException
 
 /**
@@ -32,8 +35,15 @@ internal class AdkToolErrorHandler : OnToolErrorCallback {
         tool: BaseTool,
         args: Map<String, Any?>,
         error: Throwable,
-    ): CallbackChoice<Unit, Map<String, Any?>> =
-        CallbackChoice.Break(mapOf(FunctionTool.ERROR_KEY to message(tool.name, error)))
+    ): CallbackChoice<Unit, Map<String, Any?>> {
+        // ADK already rethrows direct cancellation, but a wrapped cancellation or a timeout
+        // from inside a tool can reach the error callback.
+        generateSequence(error) { it.cause }.filterIsInstance<CancellationException>().firstOrNull()?.let { throw it }
+        currentCoroutineContext().ensureActive()
+        val diagnostic = message(tool.name, error)
+        currentCoroutineContext().ensureActive()
+        return CallbackChoice.Break(mapOf(FunctionTool.ERROR_KEY to diagnostic))
+    }
 
     private fun message(
         toolName: String,

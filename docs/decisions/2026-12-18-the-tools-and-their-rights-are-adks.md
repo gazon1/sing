@@ -63,6 +63,14 @@ tool cannot read, "the tool failed" for a call whose tool broke — and returns 
 through `CallbackChoice.Break`, which makes that wording the result of the call.
 The model sees it and can try again.
 
+Cancellation propagates through the coroutine hierarchy. ADK 2.1.0 already
+rethrows a direct cancellation from a tool; a wrapped cancellation or a
+tool-local timeout can reach its error callback. `AdkToolErrorHandler` rethrows
+the cancellation from the cause chain and checks the coroutine's active state
+before returning a diagnostic. `AdkTextGen` propagates cancellation of the
+runner's merged flow to the enclosing turn scope. A cancelled tool produces
+no diagnostic response, further model call or `TurnCompleted`.
+
 The app's own `AppTool` contract is unchanged, and there is still exactly one
 catalogue in the app: the DI module lists the tools, and the toolset wraps them.
 

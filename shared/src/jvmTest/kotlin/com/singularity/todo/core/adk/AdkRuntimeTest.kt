@@ -16,10 +16,11 @@ import com.singularity.todo.core.llm.contract.ToolDefinition
 import com.singularity.todo.test.fakes.FakeSecureStorage
 import com.singularity.todo.test.fakes.FakeSettingsRepository
 import io.ktor.client.HttpClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -32,8 +33,10 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Tag
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -55,6 +58,7 @@ class AdkRuntimeTest {
     private class RecordingTool(
         override val name: String = "echo_task",
         override val description: String = "Echoes the text it is given.",
+        private val answer: suspend (String) -> String = { "echoed: $it" },
     ) : AppTool {
         override val definition: ToolDefinition =
             ToolDefinition(
@@ -73,7 +77,7 @@ class AdkRuntimeTest {
                     ?.contentOrNull
                     .orEmpty()
             calls += text
-            return "echoed: $text"
+            return answer(text)
         }
     }
 
@@ -188,10 +192,7 @@ class AdkRuntimeTest {
 
             val text = events.filterIsInstance<AgentEvent.TextDelta>().joinToString("") { it.text }
             assertEquals("Hello, world.", text)
-            assertTrue(
-                events.any { it is AgentEvent.TurnCompleted },
-                "the turn did not complete: $events",
-            )
+            assertEquals(1, events.count { it is AgentEvent.TurnCompleted }, "the turn must complete exactly once")
         }
 
     @Test
@@ -221,6 +222,8 @@ class AdkRuntimeTest {
             val second = endpoint.received[1]
             val roles = second.messages.map { it.jsonObject["role"]?.jsonPrimitive?.contentOrNull }
             assertTrue(roles.contains("tool"), "the result of the tool did not reach the model: $roles")
+            assertTrue("echoed: hi" in second.messages.toString())
+            assertEquals(1, events.count { it is AgentEvent.TurnCompleted })
         }
 
     @Test
@@ -252,24 +255,194 @@ class AdkRuntimeTest {
             assertEquals(LlmFailure.Kind.UNAUTHORIZED, failure.kind)
         }
 
-    @Test
-    fun `a turn that was cancelled does not complete`() =
-        runTest {
-            val settings = settings()
-            endpoint.streamText("Hello.")
-
-            val events = mutableListOf<AgentEvent>()
-            val job =
-                launch(start = CoroutineStart.UNDISPATCHED) {
-                    overTheWire { textGen(settings = settings).streamChat("Hi").collect { events += it } }
+    @Nested
+    @Tag("fast")
+    inner class Cancellation {
+        @Test
+        fun `stopping while the next model response is pending cancels the turn`() =
+            runTest {
+                val started = CompletableDeferred<Unit>()
+                val release = CountDownLatch(1)
+                val tool = RecordingTool()
+                val settings = settings()
+                endpoint.stream(endpoint.toolChunk(id = "call-1", name = tool.name, arguments = """{"text":"hi"}"""))
+                endpoint.answer(
+                    "{}",
+                    beforeResponse = {
+                        started.complete(Unit)
+                        check(release.await(10, TimeUnit.SECONDS))
+                    },
+                )
+                val events = mutableListOf<AgentEvent>()
+                val job =
+                    launch {
+                        overTheWire { textGen(listOf(tool), settings).streamChat("Echo hi").collect { events += it } }
+                    }
+                try {
+                    overTheWire { withTimeout(10_000) { started.await() } }
+                    job.cancel()
+                } finally {
+                    release.countDown()
                 }
-            job.cancelAndJoin()
+                job.join()
 
-            assertFalse(
-                events.any { it is AgentEvent.TurnCompleted },
-                "a cancelled turn was reported as a finished one: $events",
+                assertTrue(job.isCancelled)
+                assertEquals(listOf("hi"), tool.calls)
+                assertEquals(2, endpoint.received.size)
+                assertTrue("echoed: hi" in endpoint.received[1].messages.toString())
+                assertTrue(events.none { it is AgentEvent.TurnCompleted })
+            }
+
+        @Test
+        fun `stopping a suspended tool cancels the turn`() =
+            runTest {
+                val started = CompletableDeferred<Unit>()
+                val operation = CompletableDeferred<String>()
+                val cancelled = CompletableDeferred<Unit>()
+                val tool =
+                    RecordingTool {
+                        started.complete(Unit)
+                        try {
+                            operation.await()
+                        } catch (cancellation: CancellationException) {
+                            cancelled.complete(Unit)
+                            throw cancellation
+                        }
+                    }
+                val settings = settings()
+                endpoint.stream(endpoint.toolChunk(id = "call-1", name = tool.name, arguments = """{"text":"hi"}"""))
+                endpoint.streamText("Unexpected continuation.")
+                val events = mutableListOf<AgentEvent>()
+                val job =
+                    launch {
+                        overTheWire { textGen(listOf(tool), settings).streamChat("Echo hi").collect { events += it } }
+                    }
+
+                overTheWire { withTimeout(10_000) { started.await() } }
+                job.cancelAndJoin()
+
+                assertTrue(job.isCancelled)
+                assertTrue(cancelled.isCompleted)
+                assertCancelledToolTurn(tool, events)
+            }
+
+        @Test
+        fun `a cancellation originating in the tool cancels the turn`() =
+            runTest {
+                assertToolOperationCancellation { operation -> operation.await() }
+            }
+
+        @Test
+        fun `a wrapped tool cancellation reaches the caller without a diagnostic result`() =
+            runTest {
+                assertToolOperationCancellation { operation ->
+                    try {
+                        operation.await()
+                    } catch (cancellation: CancellationException) {
+                        throw IllegalStateException("Tool operation interrupted", cancellation)
+                    }
+                }
+            }
+
+        @Test
+        fun `stopping while an error is being worded does not return a diagnostic result`() =
+            runTest {
+                val handling = CompletableDeferred<Unit>()
+                val release = CountDownLatch(1)
+                val tool =
+                    RecordingTool {
+                        throw object : IllegalStateException() {
+                            override val message: String
+                                get() {
+                                    handling.complete(Unit)
+                                    check(release.await(10, TimeUnit.SECONDS))
+                                    return "The tool failed"
+                                }
+                        }
+                    }
+                val settings = settings()
+                endpoint.stream(endpoint.toolChunk(id = "call-1", name = tool.name, arguments = """{"text":"hi"}"""))
+                endpoint.streamText("Unexpected continuation.")
+                val events = mutableListOf<AgentEvent>()
+                val job =
+                    launch {
+                        overTheWire { textGen(listOf(tool), settings).streamChat("Echo hi").collect { events += it } }
+                    }
+                try {
+                    overTheWire { withTimeout(10_000) { handling.await() } }
+                    job.cancel()
+                } finally {
+                    release.countDown()
+                }
+                job.join()
+
+                assertTrue(job.isCancelled)
+                assertCancelledToolTurn(tool, events)
+            }
+
+        @Test
+        fun `a tool timeout arriving at the error callback remains cancellation`() =
+            runTest {
+                val tool = RecordingTool { withTimeout(0) { error("Never executed") } }
+                val settings = settings()
+                endpoint.stream(endpoint.toolChunk(id = "call-1", name = tool.name, arguments = """{"text":"hi"}"""))
+                endpoint.streamText("Unexpected continuation.")
+                val events = mutableListOf<AgentEvent>()
+
+                assertFailsWith<CancellationException> {
+                    overTheWire { textGen(listOf(tool), settings).streamChat("Echo hi").collect { events += it } }
+                }
+                assertCancelledToolTurn(tool, events)
+            }
+
+        private suspend fun assertToolOperationCancellation(await: suspend (CompletableDeferred<String>) -> String) {
+            val started = CompletableDeferred<Unit>()
+            val operation = CompletableDeferred<String>()
+            val tool =
+                RecordingTool {
+                    started.complete(Unit)
+                    await(operation)
+                }
+            val settings = settings()
+            endpoint.stream(endpoint.toolChunk(id = "call-1", name = tool.name, arguments = """{"text":"hi"}"""))
+            endpoint.streamText("Unexpected continuation.")
+            val events = mutableListOf<AgentEvent>()
+            val cause = CompletableDeferred<Throwable?>()
+            overTheWire {
+                coroutineScope {
+                    val job =
+                        launch {
+                            textGen(listOf(tool), settings).streamChat("Echo hi").collect { events += it }
+                        }
+                    job.invokeOnCompletion { cause.complete(it) }
+                    withTimeout(10_000) { started.await() }
+                    operation.cancel(CancellationException("Tool operation cancelled"))
+                    withTimeout(10_000) { job.join() }
+                    assertTrue(job.isCancelled, "The cancelled operation completed the turn normally: $events")
+                    assertTrue(
+                        cause.await() is CancellationException,
+                        "Cancellation must reach the caller: ${cause.await()}",
+                    )
+                }
+            }
+            assertCancelledToolTurn(tool, events)
+        }
+
+        private fun assertCancelledToolTurn(
+            tool: RecordingTool,
+            events: List<AgentEvent>,
+        ) {
+            assertEquals(listOf("hi"), tool.calls)
+            assertEquals(1, endpoint.received.size, "The model must not receive a tool error or start another request")
+            assertTrue(events.none { it is AgentEvent.TurnCompleted })
+            assertTrue(
+                events.filterIsInstance<AgentEvent.ToolCallUpdated>().none {
+                    it.status == ToolCallStatus.FAILED ||
+                        it.status == ToolCallStatus.COMPLETED
+                },
             )
         }
+    }
 
     @Test
     fun `the round bound is the app's and not ADK's`() =
@@ -386,6 +559,7 @@ class AdkRuntimeTest {
             val second = endpoint.received[1]
             val said = second.messages.joinToString(" ") { it.jsonObject["content"].toString() }
             assertTrue("The tool failed" in said, "the model was not told what went wrong: $said")
+            assertEquals(1, events.count { it is AgentEvent.TurnCompleted })
         }
 
     @Test
@@ -451,15 +625,37 @@ class AdkRuntimeTest {
         }
 
     @Test
-    fun `each rate limit retry is reported once`() =
+    fun `each rate limit retry is reported once and keeps the request key`() =
         runTest {
             val settings = settings()
-            endpoint.answer("""{"error":{"message":"slow down"}}""", status = 429, times = 2)
+            val started = CompletableDeferred<Unit>()
+            val release = CountDownLatch(1)
+            endpoint.answer(
+                """{"error":{"message":"slow down"}}""",
+                status = 429,
+                beforeResponse = {
+                    started.complete(Unit)
+                    check(release.await(10, TimeUnit.SECONDS))
+                },
+            )
+            endpoint.answer("""{"error":{"message":"slow down"}}""", status = 429)
             endpoint.streamText("Hello.")
 
-            val events = overTheWire { textGen(settings = settings).streamChat("Hi").toList() }
+            val events = mutableListOf<AgentEvent>()
+            val job =
+                launch {
+                    overTheWire { textGen(settings = settings).streamChat("Hi").collect { events += it } }
+                }
+            try {
+                overTheWire { withTimeout(10_000) { started.await() } }
+                secure.write(OpenAiConfig.KEY_OPENAI, "sk-other")
+            } finally {
+                release.countDown()
+            }
+            job.join()
 
             assertEquals(3, endpoint.received.size)
+            assertTrue(endpoint.received.all { it.authorization == "Bearer sk-test" })
             assertEquals(
                 listOf(AgentEvent.Retry(1, 2), AgentEvent.Retry(2, 2)),
                 events.filterIsInstance<AgentEvent.Retry>(),
