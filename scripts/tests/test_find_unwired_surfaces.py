@@ -632,7 +632,11 @@ class TestSourceRootsCoverProduction(unittest.TestCase):
         # fake's own call sites — the server answering a fake client — and every one
         # of them is noise. The source-roots selector excludes the module for the
         # same reason (`config/source-roots-excluded.tsv`).
-        excluded = {"detekt-rules", "build-logic", "shared-test-fixtures"}
+        # `:spike:protobuf` is not covered for the same kind of reason: it holds no
+        # production Kotlin at all. Its schema is a `.proto` file and its Kotlin is
+        # generated into `build/`, so a call-site scan would read nothing and report
+        # nothing — the gate has nothing to judge there.
+        excluded = {"detekt-rules", "build-logic", "shared-test-fixtures", "spike:protobuf"}
         missing = sorted(
             name for name in listed
             if name.lstrip(":").replace(":", "/") not in covered
