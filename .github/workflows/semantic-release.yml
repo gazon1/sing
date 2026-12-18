@@ -62,25 +62,14 @@ jobs:
       # the workflow.
       contents: read
     steps:
-      - uses: actions/checkout@v7
-        with:
-          # The whole history: the release is calculated from the commits since
-          # the previous tag, and the commit has to be provably ON main.
-          fetch-depth: 0
-
-      # The Node toolchain is pinned in mise.toml — the same file every other
-      # tool version of this repository is written down in.
-      - uses: jdx/mise-action@v2
-        with:
-          install: true
-
-      - name: Install the release toolchain
-        run: npm ci
-
       # A publication may only come from the CI pipeline, on a push to main.
       # The check fails the run instead of quietly doing nothing: a release
       # that was asked for and did not happen is a failure, not a success that
       # published nothing.
+      #
+      # It needs nothing but the event, so it runs BEFORE the checkout and
+      # before the token is minted: a run that may not publish never gets a
+      # credential at all.
       - name: Only a push to main may publish
         if: inputs.publish == true
         env:
@@ -98,7 +87,18 @@ jobs:
       # contents (write) for the tag, and the releases it owns. It carries no
       # signing key and no repository credential.
       #
-      # The token is minted BEFORE the two checks below, not after them.
+      # The token is minted BEFORE the checkout, not after it, and that order
+      # is the point of this step. `actions/checkout` saves the credential it
+      # was given in the local Git configuration, and semantic-release pushes
+      # the tag to the remote of that checkout: a checkout that happened
+      # first would leave the credential of the WORKFLOW's own token in that
+      # configuration, and the tag would be pushed with it. The workflow's
+      # token has `contents: read` — it cannot create a tag at all, and a tag
+      # pushed with it does not trigger the release workflow. So the
+      # credential handed to the checkout has to be the App token, and the App
+      # token has to exist before the checkout runs.
+      #
+      # The token is also minted BEFORE the two checks below, not after them.
       # Those checks are the last thing that happens before the release
       # starts, and every step between the last check and the tag push is a
       # step in which main can move on. A run that fails a check throws the
@@ -115,6 +115,43 @@ jobs:
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+      # The credential of the checkout below is this token, and this step is
+      # what makes that a promise instead of a hope: an empty token would
+      # make the checkout fall back to the workflow's own read-only token, and
+      # a tag pushed with that token is a tag nobody ever builds. So the
+      # empty token stops the run HERE — before the checkout, before the tag
+      # and before the release.
+      - name: A publication holds no other credential
+        if: inputs.publish == true
+        env:
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          [ -n "$APP_TOKEN" ] \
+            || { echo "::error::the GitHub App token is empty — no tag is pushed and no release is created"; exit 1; }
+
+      - uses: actions/checkout@v7
+        with:
+          # The whole history: the release is calculated from the commits since
+          # the previous tag, and the commit has to be provably ON main.
+          fetch-depth: 0
+          # The App token for a publication, the workflow's own read-only
+          # token for the dry run. A dry run writes nothing, so it needs
+          # nothing to write with; a publication pushes a tag, and the only
+          # credential that may push it is the App token. The step above
+          # refuses to let a publication continue with an empty App token, so
+          # the `github.token` branch is reachable only by the dry run.
+          token: ${{ inputs.publish == true && steps.app-token.outputs.token || github.token }}
+
+      # The Node toolchain is pinned in mise.toml — the same file every other
+      # tool version of this repository is written down in.
+      - uses: jdx/mise-action@v2
+        with:
+          install: true
+
+      - name: Install the release toolchain
+        run: npm ci
 
       # The commit has to be main's tip, and it has to be the commit CI
       # verified — which is the commit this workflow was called for.

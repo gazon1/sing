@@ -327,7 +327,7 @@ the default for everything that does not say otherwise.
 | Workflow | Job | `permissions` | Environment | Secrets it can read | What it may do |
 |---|---|---|---|---|---|
 | `ci.yml` | `release` | `contents: read` | — | the App key, passed to the called workflow | call the release workflow after the gate |
-| `semantic-release.yml` | `release` | `contents: read` | — | none (the App token is minted in the step that needs it) | read the history, push the tag, create the draft |
+| `semantic-release.yml` | `release` | `contents: read` | — | none (the App token is minted before the checkout and IS the credential of the checkout) | read the history, push the tag, create the draft |
 | `release.yml` | `meta` | `checks: read`, `contents: read` | — | **none** | read the tag, compute the version facts, check that the tag is on `main` and that the `CI gate` of this SHA is green |
 | `release.yml` | `android` | `contents: read` | `android-signing` | `ANDROID_KEYSTORE_*`, `GOOGLE_CLIENT_ID` | build and verify the APK, sign it — a tag push only |
 | `release.yml` | `android-dry-run` | `contents: read` | — | `GOOGLE_CLIENT_ID` | build the same APK and verify its identity, unsigned — a manual run only |
@@ -442,6 +442,16 @@ release would never build itself. The token is minted by
 |---|---|---|
 | `RELEASE_APP_ID` | repository variable | the App's id |
 | `RELEASE_APP_PRIVATE_KEY` | repository secret | the App's private key (PEM) |
+
+The token is minted **before** the checkout, and it is the credential of the
+checkout itself. `actions/checkout` saves the credential it was given in the
+local Git configuration, and semantic-release pushes the tag to the remote of
+that checkout: a checkout that happened first would leave the credential of
+the workflow's own token there, and that token has `contents: read` — it cannot
+create a tag at all, and a tag pushed with it does not trigger the release
+workflow. So the checkout of a publication is given the App token, a
+publication refuses to continue when the App token is empty, and the dry run —
+which writes nothing — checks out with the workflow's own read-only token.
 
 The App needs **contents: write** (to push the tag) and **pull requests: write**
 only if the success/failure comments are enabled — they are not, so it does not
@@ -695,7 +705,7 @@ instead of working around it.
 | The title check's own tests | `scripts/tests/test_pr_title_check.py` |
 | The version facts' own tests | `scripts/tests/test_release_versions.py` |
 | The publisher's own tests | `scripts/tests/test_release_update_channels.py` |
-| The decisions | `docs/decisions/2026-12-16-*.md`, `docs/decisions/2026-12-17-*.md` |
+| The decisions | `docs/decisions/2026-12-16-*.md`, `docs/decisions/2026-12-17-*.md`, `docs/decisions/2026-12-18-*.md` |
 
 ## What is still open
 

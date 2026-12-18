@@ -289,6 +289,89 @@ class SemanticReleaseWorkflowTest(unittest.TestCase):
         self.assertNotIn("secrets.GITHUB_TOKEN", str(app_step.get("with")))
         self.assertNotIn("secrets.GITHUB_TOKEN", self._run())
 
+    def test_the_app_token_is_minted_before_the_checkout(self) -> None:
+        # `actions/checkout` saves the credential it was given in the local
+        # Git configuration, and semantic-release pushes the tag to the remote
+        # of that checkout. The App token therefore has to exist BEFORE the
+        # checkout runs: a checkout that happened first would leave the
+        # credential of the workflow's own token behind, and that token has
+        # `contents: read` — it cannot create a tag, and a tag pushed with it
+        # does not trigger the release workflow.
+        steps = _steps(self.job)
+        token = next(
+            index for index, step in enumerate(steps)
+            if str(step.get("uses", "")).startswith("actions/create-github-app-token")
+        )
+        checkout = next(
+            index for index, step in enumerate(steps)
+            if str(step.get("uses", "")).startswith("actions/checkout")
+        )
+        self.assertLess(token, checkout, "the checkout happens before the App token exists")
+
+    def test_the_checkout_pushes_with_the_app_token(self) -> None:
+        checkout = next(
+            step for step in _steps(self.job)
+            if str(step.get("uses", "")).startswith("actions/checkout")
+        )
+        token = str(checkout["with"]["token"])
+        # The App token for a publication...
+        self.assertIn("steps.app-token.outputs.token", token)
+        self.assertIn("inputs.publish == true", token)
+        # ...and the read-only token of the workflow on the dry-run branch of
+        # the same expression.
+        self.assertIn("github.token", token)
+        # The whole history: the release is calculated from the commits since
+        # the previous tag.
+        self.assertEqual(0, int(checkout["with"]["fetch-depth"]))
+
+    def test_a_publication_without_the_app_token_stops_before_the_checkout(self) -> None:
+        # The expression of the checkout falls back to `github.token` when the
+        # App token is EMPTY — and a tag pushed with `github.token` is a tag
+        # nobody ever builds. The step that refuses the empty token is
+        # therefore part of the publication, and it runs before the checkout.
+        steps = _steps(self.job)
+        guard = next(
+            index for index, step in enumerate(steps)
+            if step.get("name") == "A publication holds no other credential"
+        )
+        checkout = next(
+            index for index, step in enumerate(steps)
+            if str(step.get("uses", "")).startswith("actions/checkout")
+        )
+        self.assertLess(guard, checkout, "the checkout happens before the empty token is refused")
+        self.assertEqual(steps[guard].get("if"), "inputs.publish == true")
+
+        # And it really refuses: the step is run here, with and without a
+        # token. The answer is the answer the workflow gets.
+        script = steps[guard]["run"]
+        empty = subprocess.run(
+            ["bash", "-c", script],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "APP_TOKEN": ""},
+            check=False,
+        )
+        self.assertNotEqual(0, empty.returncode, "an empty App token does not stop the publication")
+        self.assertIn("::error::", empty.stdout + empty.stderr)
+        present = subprocess.run(
+            ["bash", "-c", script],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "APP_TOKEN": "ghs_pretend"},
+            check=False,
+        )
+        self.assertEqual(0, present.returncode, present.stdout + present.stderr)
+
+    def test_the_dry_run_holds_no_write_credential(self) -> None:
+        # The dry run reads the repository and writes nothing: the App token
+        # is not even minted for it, and the checkout gets the workflow's own
+        # read-only token.
+        app_step = next(
+            step for step in _steps(self.job)
+            if str(step.get("uses", "")).startswith("actions/create-github-app-token")
+        )
+        self.assertEqual(app_step.get("if"), "inputs.publish == true")
+
     def test_a_retry_of_the_same_commit_does_not_release_twice(self) -> None:
         concurrency = self.workflow.get("concurrency") or {}
         # Serialised on the branch: two runs must not calculate a version for
