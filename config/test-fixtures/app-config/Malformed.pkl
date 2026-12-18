@@ -1,0 +1,5 @@
+// A module that does not parse. The evaluation fails, and the diagnostics
+// name the file that does not parse.
+module Malformed
+
+value: String = "unterminated

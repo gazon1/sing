@@ -1,0 +1,10 @@
+// The module of the FIRST generation of the sequence scenario.
+//
+// The package is a package of its own, so the scenario can tell a renamed
+// package from a renamed class: the Kotlin of the removed module is not
+// only gone, the directory it lived in is gone too.
+
+module com.example.first.First
+
+/// A value the module carries.
+value: String = "first"

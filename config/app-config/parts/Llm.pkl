@@ -1,0 +1,32 @@
+// The defaults of the language-model client (#3666).
+//
+// The module lives under `parts/` and is IMPORTED by the root module
+// `AppConfig.pkl`: a configuration that grows a second section grows a
+// second module here, and the root module composes them. The import is
+// resolved inside the configuration root — the policy refuses a module from
+// outside it — and the generator writes one Kotlin file per module, so the
+// generated tree holds a class per module.
+//
+// The properties are the module's own: a Pkl module with properties IS a
+// type, and the type is what the root module declares its section with.
+//
+// The scope is the static application defaults of the language-model client,
+// which the ADR `2026-12-16-the-pkl-app-config-boundary` names as the first
+// migration slice. A user setting always wins over these values: they are
+// the fallback for a user who has expressed no preference, and nothing else.
+
+module com.singularity.todo.core.config.Llm
+
+/// The model the client uses when the user has no preference. The value is
+/// constrained here, so an empty model fails the evaluation instead of
+/// reaching the application.
+defaultModelId: String(length > 0) = "gpt-4o-mini"
+
+/// The endpoint of the OpenAI provider.
+openAiBaseUrl: String(length > 0) = "https://api.openai.com/v1"
+
+/// The endpoint of the Anthropic-compatible provider.
+anthropicBaseUrl: String(length > 0) = "https://api.anthropic.com/v1"
+
+/// The endpoint of the Ollama provider.
+ollamaBaseUrl: String(length > 0) = "http://localhost:11434/v1"

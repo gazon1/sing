@@ -1,5 +1,7 @@
 package com.singularity.todo.core.llm
 
+import com.singularity.todo.core.config.AppConfigValues
+
 /**
  * Known LLM providers the app can target.
  *
@@ -7,12 +9,20 @@ package com.singularity.todo.core.llm
  * the endpoint the [LlmProvider] points at when the user has not entered a custom URL.
  * Switching providers in Settings auto-fills the URL only when the current value is
  * blank or matches the previous provider's default — see [OpenAiConfig.resolveBaseUrl].
+ *
+ * The endpoints are the ones the Pkl configuration declares
+ * (`config/app-config/AppConfig.pkl`), evaluated at build time.
  */
 enum class LlmProvider(val id: String, val defaultBaseUrl: String) {
-    OPENAI("openai", "https://api.openai.com/v1"),
-    OPENAI_COMPATIBLE("openai-compatible", "https://api.openai.com/v1"),
-    ANTHROPIC_COMPATIBLE("anthropic-compatible", "https://api.anthropic.com/v1"),
-    OLLAMA("ollama", "http://localhost:11434/v1"),
+    OPENAI("openai", AppConfigValues.LLM_OPEN_AI_BASE_URL),
+    OPENAI_COMPATIBLE("openai-compatible", AppConfigValues.LLM_OPEN_AI_BASE_URL),
+    ANTHROPIC_COMPATIBLE("anthropic-compatible", AppConfigValues.LLM_ANTHROPIC_BASE_URL),
+    OLLAMA("ollama", AppConfigValues.LLM_OLLAMA_BASE_URL),
+
+    // A custom provider has no default endpoint, and the empty string is what
+    // this contract has always meant by "the user's own endpoint": the
+    // endpoint of a custom provider is the USER's value, not a static
+    // default, so the configuration does not declare one.
     CUSTOM("custom", ""),
     ;
 
