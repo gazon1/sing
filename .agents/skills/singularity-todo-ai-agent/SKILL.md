@@ -193,8 +193,8 @@ No test needs the internet, an API key, or a provider.
 
 ## What came before
 
-- The hand-written runtime — `core/ai/ToolCallLoop.kt`, `feature/ai/AiAgentService.kt` and
-  `core/llm/OpenAiCompletionPort.kt` — is gone. The ADR is
+- The former hand-written runtime (`ToolCallLoop`, `AiAgentService` and
+  `OpenAiCompletionPort`) was removed in the ADK migration. The ADR is
   `docs/decisions/2026-12-18-the-agent-runtime-is-google-adk.md`.
 - The framework that sat before that (Koog) is gone too: the ADR is
   `docs/decisions/2026-12-16-koog-removal-migration.md`, the earlier decision

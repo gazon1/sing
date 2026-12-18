@@ -262,14 +262,14 @@ AI-модель → Google ADK → инструмент приложения →
 
 | Механизм | Зачем он | Состояние | Где в коде |
 |---|---|---|---|
-| HLC (гибридные часы) | порядок изменений между устройствами, когда системные часы не совпадают | Реализовано | `core-domain/core/sync/Hlc.kt`, `shared/core/sync/HlcFactory.kt`, `HlcStore.kt` |
-| Outbox | очередь неотправленных изменений | Реализовано | `core-database/core/sync/SyncOutbox.kt`, `shared/core/sync/OutboxService.kt` |
+| HLC (гибридные часы) | порядок изменений между устройствами, когда системные часы не совпадают | Реализовано | `core-domain/src/commonMain/kotlin/com/singularity/todo/core/sync/Hlc.kt`, `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/HlcFactory.kt`, `HlcStore.kt` |
+| Outbox | очередь неотправленных изменений | Реализовано | `core-database/src/commonMain/kotlin/com/singularity/todo/core/sync/SyncOutbox.kt`, `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/OutboxService.kt` |
 | Повторы и откат | пауза между неудачными попытками, чтобы не долбить сервер | Реализовано | `PatchRetryPolicy` в `SyncOutbox.kt` |
-| Dead-letter | запись, которую не удалось отправить, откладывается в сторону и не удаляется | Реализовано | `core-database/core/sync/SyncDeadLetter.kt` |
-| Shadow | «что сервер уже видел» и «что сейчас в полёте» — база для расчёта патча | Реализовано | `core-database/core/sync/SyncShadow.kt` |
-| Field-level patches | в патче только изменившиеся поля, а не весь документ | Реализовано | `shared/core/sync/SyncPatchBuilder.kt`, серверный `sync_field_allowlist` |
+| Dead-letter | запись, которую не удалось отправить, откладывается в сторону и не удаляется | Реализовано | `core-database/src/commonMain/kotlin/com/singularity/todo/core/sync/SyncDeadLetter.kt` |
+| Shadow | «что сервер уже видел» и «что сейчас в полёте» — база для расчёта патча | Реализовано | `core-database/src/commonMain/kotlin/com/singularity/todo/core/sync/SyncShadow.kt` |
+| Field-level patches | в патче только изменившиеся поля, а не весь документ | Реализовано | `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/SyncPatchBuilder.kt`, серверный `sync_field_allowlist` |
 | Push / Pull | отправка своих изменений и забор чужих | Реализовано | `PushPhase.kt`, `PullPhase.kt`, `SupabaseSyncApiClient.kt` |
-| Cursor | позиция в журнале событий: «до какого места мы дочитали» | Реализовано | `core-database/core/sync/SyncStateEntity.kt` (`last_lsn`) |
+| Cursor | позиция в журнале событий: «до какого места мы дочитали» | Реализовано | `core-database/src/commonMain/kotlin/com/singularity/todo/core/sync/SyncStateEntity.kt` (`last_lsn`) |
 | Идемпотентность приёма | повторная доставка сохраняет результат применения документа | Реализовано | `PullPhase.kt`, `PullEventHandler.kt`, `SyncDocumentWriter.kt` |
 | Идемпотентность отправки | повтор той же правки возвращает прежний ответ | Реализовано | серверная `sync_applied_patches` (ключ `owner_id` + `patch_id`) |
 | Разрешение конфликтов | «кто моложе» решается по полям, на сервере | Реализовано | серверные `sync_apply_ops`, `sync_hlc_newer`; ADR `2026-12-03-the-sync-conflict-policy-is-per-field-and-the-server-arbitrates.md` |
@@ -341,7 +341,7 @@ ADK не является Sync Engine. Его `SessionService`, `MemoryService` 
 
 | Целевая роль | Где она живёт сейчас |
 |---|---|
-| Контракты и протокол | `core-domain/core/sync` (`DocType`, `Hlc`, `SyncableEntity`), `shared/core/sync/SyncProtocol.kt`, `SyncContract.kt` |
+| Контракты и протокол | `core-domain/core/sync` (`DocType`, `Hlc`, `SyncableEntity`), `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/SyncProtocol.kt`, `SyncContract.kt` |
 | Оркестрация синхронизации | `shared/core/sync` (`SyncEngine`, `PushPhase`, `PullPhase`, `SyncRunner`, `SyncCoordinator`) |
 | Room, Outbox, Shadow, Cursor | `core-database/core/sync` |
 | Интеграция с приложением | `shared`: репозитории, DI, `SyncAuthBridge` |
