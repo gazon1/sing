@@ -7,11 +7,15 @@ that cannot fail is a gate that certifies a checkout it never looked at.
 """
 
 import importlib.util
+import json
+import os
 import pathlib
 import subprocess
 import sys
 import tempfile
 import unittest
+
+import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 MODULE_PATH = ROOT / 'scripts' / 'check-evidence-commit.py'
@@ -70,7 +74,9 @@ class HeadCommitTest(unittest.TestCase):
     """The runtime comparison: the commit of the checkout."""
 
     def _repository(self) -> tuple[pathlib.Path, str]:
-        directory = pathlib.Path(tempfile.mkdtemp())
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        directory = pathlib.Path(temporary.name)
         subprocess.run(['git', 'init', '--quiet'], cwd=directory, check=True)
         (directory / 'file.txt').write_text('content\n', encoding='utf-8')
         subprocess.run(['git', 'add', 'file.txt'], cwd=directory, check=True)
@@ -95,6 +101,66 @@ class HeadCommitTest(unittest.TestCase):
     def test_a_directory_that_is_not_a_repository_has_no_commit(self):
         with tempfile.TemporaryDirectory() as directory:
             self.assertIsNone(cec.head_commit(pathlib.Path(directory)))
+
+    def test_the_runtime_check_rejects_a_different_merge_commit(self):
+        directory, head = self._repository()
+        subprocess.run(
+            ['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '--allow-empty', '-m', 'merge tree'],
+            cwd=directory,
+            check=True,
+        )
+        result = subprocess.run(
+            [sys.executable, str(MODULE_PATH), '--repository', str(directory), '--expected', head],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn('the evidence would describe a tree that was never tested', result.stderr)
+
+
+class MigrationEvidenceTest(unittest.TestCase):
+    """Execute the workflow's actual evidence step with simulated step outcomes."""
+
+    def test_evidence_reports_the_migration_outcome(self):
+        workflow = yaml.safe_load((ROOT / '.github/workflows/supabase-migrations.yml').read_text())
+        steps = workflow['jobs']['migrations']['steps']
+        migrations = next(step for step in steps if step.get('name') == 'The migrations, applied to a real PostgreSQL')
+        index = next(step for step in steps if step.get('name') == 'Index the evidence of this run')
+        commit = 'a' * 40
+        for outcome, expected in (
+            ('success', 'passed'),
+            ('failure', 'failed'),
+            ('cancelled', 'cancelled'),
+            ('skipped', 'not_run'),  # Setup failed before Gradle could start.
+            ('', 'unknown'),
+        ):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                (root / 'scripts').symlink_to(ROOT / 'scripts', target_is_directory=True)
+                contexts = {
+                    'steps.checkout.outcome': 'success',
+                    'github.sha': commit,
+                    'github.run_id': '123',
+                    'github.run_attempt': '1',
+                    'runner.os': 'Linux',
+                    'github.event.pull_request.number': '3690',
+                }
+                if 'id' in migrations:
+                    contexts[f"steps.{migrations['id']}.outcome"] = outcome
+                command = index['run']
+                for expression, value in contexts.items():
+                    command = command.replace('${{ ' + expression + ' }}', value)
+                result = subprocess.run(
+                    ['bash', '-e', '-c', command],
+                    cwd=root,
+                    env={**os.environ, 'GITHUB_STEP_SUMMARY': str(root / 'summary.md')},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                manifest = json.loads((root / 'build/evidence/manifest.json').read_text())
+                self.assertEqual(expected, manifest['task_outcome'])
+                self.assertEqual(commit, manifest['commit'])
 
 
 if __name__ == '__main__':

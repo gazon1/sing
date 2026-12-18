@@ -77,6 +77,7 @@ jobs:
       # there is nothing to measure, and the Kover agent is the difference
       # between a signal and a wait.
       - name: The migrations, applied to a real PostgreSQL
+        id: migrations
         run: |
           set -o pipefail
           ./gradlew :integration-tests:test \
@@ -118,7 +119,7 @@ jobs:
       - name: Index the evidence of this run
         if: ${{ always() && steps.checkout.outcome == 'success' }}
         run: |
-          case "${{ steps.checkout.outcome }}" in
+          case "${{ steps.migrations.outcome }}" in
             success) outcome=passed ;;
             failure) outcome=failed ;;
             cancelled) outcome=cancelled ;;
