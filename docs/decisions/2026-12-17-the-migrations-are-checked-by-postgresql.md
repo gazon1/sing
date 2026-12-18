@@ -6,6 +6,20 @@ tags: [sync, database, migrations, gates, ci]
 issue: "#3623"
 ---
 
+> **Superseded in part (2026-12-18):** the two gates this record named as readers
+> of the corpus are gone. `scripts/check-supabase-migration-conflicts.py` — the
+> reader of the two declarations PostgreSQL accepts twice — was removed, and so
+> was `scripts/check-migration-suite-wiring.py`, the holder of the CI lane's
+> inputs. The corpus is read by the server and by nothing else: see
+> [2026-12-18-the-migration-suite-guards-the-merge.md](2026-12-18-the-migration-suite-guards-the-merge.md).
+>
+> The consequence is named here, because the paragraphs below do not name it: the
+> two declarations PostgreSQL applies silently — an index name declared again with
+> `if not exists`, and a function signature declared twice inside one file — are no
+> longer reported by any gate. The server applies such a chain without a word, and
+> the reader that used to say so is gone. Everything else in this record still
+> holds.
+
 # The migrations are checked by PostgreSQL, not by a model of PostgreSQL
 
 ## Context
