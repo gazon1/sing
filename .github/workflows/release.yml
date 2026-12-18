@@ -4,6 +4,11 @@ name: Release
 #   -> signed Android APK + Linux .deb/.rpm + Windows .msi -> verified GitHub Release
 #      plus the signed DNF repository. The repository and HTTPS smoke precede release.
 # workflow_dispatch = dry run: everything is built, only workflow artifacts are kept.
+#   The dry run is UNSIGNED and it holds no production credential: it names no
+#   environment at all, so the keystore, the Authenticode certificate and the
+#   RPM key are not readable by it. The signed build is a job of its own and
+#   runs for the tag push only — a manual run may target any ref, and the code
+#   of that ref is not trusted code.
 
 on:
   push:
@@ -205,6 +210,14 @@ jobs:
 
   android:
     needs: meta
+    # The production build. It runs for a tag push and for nothing else: this
+    # job names the `android-signing` environment, and a job that names it
+    # holds the production keystore whatever its steps do — so the manual
+    # path is a job of its own (`android-dry-run`), not a condition on this
+    # one. `workflow_dispatch` can be started for any ref, and the Gradle
+    # build runs the code of that ref: a manual run is not trusted code, and
+    # it never gets a signing credential.
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # The signing key lives in the `android-signing` environment, and the job
@@ -389,6 +402,140 @@ jobs:
           path: dist/*.apk
           if-no-files-found: error
 
+  # The manual twin of the job above: the same APK, without a signature
+  # and without a credential.
+  #
+  # It names no environment at all, so there is nothing to read: the
+  # keystore, its passwords and the certificate fingerprint are in the
+  # `android-signing` environment, and a job that does not name an
+  # environment cannot read them — whatever code it runs. The passwords are
+  # never written to GITHUB_ENV either, so Gradle never receives them and the
+  # release build has no signing configuration: it produces an unsigned APK.
+  #
+  # What survives is the check that matters without a key: the identity of
+  # the APK — its package, its version code and its version name — is read
+  # from the APK itself with the tool that produced it, and the release
+  # manifest is checked for the test scaffolding it must not carry. The
+  # signature check is the one thing that cannot survive, because there is no
+  # certificate to read.
+  android-dry-run:
+    needs: meta
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      VERSION_CODE: ${{ needs.meta.outputs.version_code }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-jvm-gradle
+
+      # The release APK compiles the Android target, so the declared platform
+      # must exist before the first Gradle invocation.
+      - uses: ./.github/actions/setup-android-sdk
+
+      # The Google OAuth client id, when the project has one.
+      #
+      # A client id is not a secret — it ships inside every copy of the app that
+      # uses it — but it is a per-project value, so it lives in a repository
+      # secret rather than in the tree. It is optional on purpose: a build
+      # without one still works, and the app asks the user to paste their own
+      # id in the Calendar settings.
+      - name: Write the Google client id into local.properties
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+        run: |
+          if [ -z "${GOOGLE_CLIENT_ID}" ]; then
+            echo "No GOOGLE_CLIENT_ID secret — the app will ask the user for one."
+            exit 0
+          fi
+          # Appended, not written over: `local.properties` may already carry
+          # other keys, and a later key wins in a properties file, so the id
+          # here is the one the build reads.
+          printf 'google.client.id=%s\n' "$GOOGLE_CLIENT_ID" >> local.properties
+          echo "Wrote google.client.id to local.properties"
+
+      - name: Build release APK (unsigned)
+        run: |
+          ./gradlew :androidApp:assembleRelease \
+            -PVERSION_NAME="$VERSION" \
+            -PVERSION_CODE="$VERSION_CODE"
+
+      - name: Stage and verify the embedded version
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          # Shopt nullglob + an explicit preference order, rather than `ls … | head -n1`:
+          # parsing `ls` breaks on any filename with a space or a dash, and `head`
+          # picks by directory order, so which APK got released was not a decision
+          # anyone wrote down. An unsigned build wins; otherwise the first match in
+          # a sorted, expanded list does.
+          shopt -s nullglob
+          unsigned=(androidApp/build/outputs/apk/release/*unsigned*.apk)
+          signed=(androidApp/build/outputs/apk/release/*.apk)
+          if (( ${#unsigned[@]} )); then
+            apk="${unsigned[0]}"
+          elif (( ${#signed[@]} )); then
+            apk="${signed[0]}"
+          else
+            echo "::error::No APK found under androidApp/build/outputs/apk/release"
+            exit 1
+          fi
+          # Exact match: a release tagged 1.2.3 must ship 1.2.3, not 1.2.30 or 1.2.3-rc.1.
+          # The build-tools version is a glob, so it is expanded into an array and
+          # the highest one chosen explicitly: passing the glob straight to the
+          # command name is exactly what SC2211 flags, and "whatever the shell
+          # picked" is not a version decision anyone reviewed.
+          shopt -s nullglob
+          aapt2_candidates=("$ANDROID_HOME"/build-tools/*/aapt2)
+          if (( ! ${#aapt2_candidates[@]} )); then
+            echo "::error::No aapt2 under $ANDROID_HOME/build-tools — is ANDROID_HOME set?"
+            exit 1
+          fi
+          aapt2="${aapt2_candidates[${#aapt2_candidates[@]} - 1]}"
+          "$aapt2" dump badging "$apk" > apk-badging.txt
+
+          # The identity line aapt2 prints — the package name, the version code
+          # and the version name — read with the tool that produced it. The
+          # three of them decide whether Android treats this file as an update
+          # of the app the user already has, so each one is checked against the
+          # version this release was given.
+          read -r apk_package apk_code apk_name <<<"$(sed -n \
+            "s/^package: name='\([^']*\)' versionCode='\([0-9]*\)' versionName='\([^']*\)'.*/\1 \2 \3/p" \
+            apk-badging.txt)"
+          [ -n "$apk_package" ] \
+            || { echo "::error::aapt2 printed no package line for $apk"; exit 1; }
+          [ "$apk_package" = "com.singularity.todo" ] \
+            || { echo "::error::APK package is $apk_package, expected com.singularity.todo"; exit 1; }
+          [ "$apk_name" = "$VERSION" ] \
+            || { echo "::error::APK versionName is $apk_name, expected $VERSION"; exit 1; }
+          [ "$apk_code" = "$VERSION_CODE" ] \
+            || { echo "::error::APK versionCode is $apk_code, expected $VERSION_CODE"; exit 1; }
+          echo "APK identity: $apk_package versionCode=$apk_code versionName=$apk_name"
+
+          # The instrumented-test host is declared in src/debug so that
+          # createAndroidComposeRule can launch it in the app-under-test process.
+          # A release APK must not carry that declaration: the host is test
+          # scaffolding, and shipping it would put an unexported activity in the
+          # production manifest for no user-facing reason.
+          if "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" \
+            | grep -q 'androidx.activity.ComponentActivity'; then
+            echo "::error::the release APK declares the instrumented-test host ComponentActivity"
+            exit 1
+          fi
+
+          mkdir -p dist
+          cp "$apk" "dist/$APP_NAME-$VERSION-android.apk"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-android-dry-run
+          path: dist/*.apk
+          if-no-files-found: error
+
   desktop:
     name: desktop (${{ matrix.label }}-${{ matrix.fmt }})
     needs: meta
@@ -552,6 +699,12 @@ jobs:
   # ─── D3: Windows MSI — built on windows-2025, signed with Authenticode ──────────
   desktop-windows:
     needs: meta
+    # The production build. It runs for a tag push and for nothing else: this
+    # job names the `windows-signing` environment, and naming it is the grant
+    # — the Authenticode certificate is readable by the job whatever its steps
+    # do. The manual path is a job of its own (`desktop-windows-dry-run`),
+    # which names no environment and signs nothing.
+    if: github.event_name == 'push'
     # This repository has no Windows signing certificate: there is no
     # `WINDOWS_CERT_BASE64` / `WINDOWS_CERT_PASSWORD` in the
     # `windows-signing` environment. Without a guard the job ran, failed its
@@ -565,8 +718,10 @@ jobs:
     # job-level `if`. So the job looks at the certificate itself and says
     # whether there is one, and the publish job reads that answer as an output.
     #
-    # The dispatch path is unchanged: a dry run still builds the MSI, so the
-    # packaging stays exercised even when the release cannot sign it.
+    # The dispatch path is a job of its own (`desktop-windows-dry-run`): it
+    # builds the same MSI without a certificate, so the packaging stays
+    # exercised even when the release cannot sign it — and the dry run never
+    # holds the certificate.
     runs-on: windows-2025
     timeout-minutes: 45
     # The Authenticode certificate lives in the `windows-signing` environment,
@@ -604,7 +759,7 @@ jobs:
       - uses: ./.github/actions/setup-jvm-gradle
 
       - name: Build MSI
-        if: steps.cert.outputs.present == 'true' || github.event_name != 'push'
+        if: steps.cert.outputs.present == 'true'
         run: |
           .\gradlew.bat :desktopApp:packageMsi `
             -PpackageVersion="$env:PKG_VERSION" `
@@ -612,7 +767,7 @@ jobs:
             -PdesktopAppVersionCode="$env:VERSION_CODE"
 
       - name: Locate MSI
-        if: steps.cert.outputs.present == 'true' || github.event_name != 'push'
+        if: steps.cert.outputs.present == 'true'
         shell: bash
         id: locate
         run: |
@@ -626,7 +781,7 @@ jobs:
           echo "msi=$msi" >> "$GITHUB_OUTPUT"
 
       - name: Validate signing secrets
-        if: steps.cert.outputs.present == 'true' && github.event_name == 'push'
+        if: steps.cert.outputs.present == 'true'
         shell: bash
         env:
           WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
@@ -641,7 +796,7 @@ jobs:
           fi
 
       - name: Sign MSI (Authenticode)
-        if: steps.cert.outputs.present == 'true' && github.event_name == 'push'
+        if: steps.cert.outputs.present == 'true'
         env:
           WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
@@ -661,13 +816,13 @@ jobs:
           fi
 
       - name: Stage signed MSI
-        if: steps.cert.outputs.present == 'true' || github.event_name != 'push'
+        if: steps.cert.outputs.present == 'true'
         run: |
           mkdir -p dist
           cp "${{ steps.locate.outputs.msi }}" "dist/singularity-$env:VERSION-windows-x64.msi"
 
       - name: Install and smoke the packaged launcher
-        if: steps.cert.outputs.present == 'true' && github.event_name == 'push'
+        if: steps.cert.outputs.present == 'true'
         run: |
           # Smoke runs directly on the runner (a transient VM, not persistent).
           # PowerShell is available on windows-2025 without any setup.
@@ -676,9 +831,67 @@ jobs:
             -ExpectVersion "$env:VERSION"
 
       - uses: actions/upload-artifact@v7
-        if: steps.cert.outputs.present == 'true' || github.event_name != 'push'
+        if: steps.cert.outputs.present == 'true'
         with:
           name: release-desktop-windows-x64-msi
+          path: dist/*.msi
+          if-no-files-found: error
+
+  # The manual twin of the job above: the same MSI, unsigned and without
+  # a credential.
+  #
+  # It names no environment, so the Authenticode certificate is not readable
+  # by it — the `secrets` context of a job is the union of the secrets of the
+  # environments it names, and this job names none. Nothing is signed and
+  # nothing is read: the packaging is exercised, the credential is not
+  # touched.
+  desktop-windows-dry-run:
+    needs: meta
+    if: github.event_name != 'push'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      VERSION_CODE: ${{ needs.meta.outputs.version_code }}
+      PKG_VERSION: ${{ needs.meta.outputs.package_version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-jvm-gradle
+
+      - name: Build MSI
+        run: |
+          .\gradlew.bat :desktopApp:packageMsi `
+            -PpackageVersion="$env:PKG_VERSION" `
+            -PdesktopAppVersion="$env:VERSION" `
+            -PdesktopAppVersionCode="$env:VERSION_CODE"
+
+      - name: Locate MSI
+        shell: bash
+        id: locate
+        run: |
+          shopt -s nullglob
+          matches=(desktopApp/build/compose/binaries/main/msi/*.msi)
+          if (( ! ${#matches[@]} )); then
+            echo "::error::No MSI was built" >&2
+            exit 1
+          fi
+          msi="${matches[0]}"
+          echo "msi=$msi" >> "$GITHUB_OUTPUT"
+
+      # The MSI is staged unsigned. The dry run publishes nothing, and an
+      # unsigned installer is the honest artefact of a build that had no
+      # certificate: a signed one would be a signature without a key.
+      - name: Stage the unsigned MSI
+        run: |
+          mkdir -p dist
+          cp "${{ steps.locate.outputs.msi }}" "dist/singularity-$env:VERSION-windows-x64.msi"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-desktop-windows-x64-msi-dry-run
           path: dist/*.msi
           if-no-files-found: error
 

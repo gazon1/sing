@@ -7,6 +7,7 @@ concurrency group as the Allure publication.
 """
 
 import pathlib
+import re
 import unittest
 
 import yaml
@@ -191,6 +192,13 @@ class ReleaseWorkflowTest(unittest.TestCase):
             {"android-signing": "android", "windows-signing": "desktop-windows"},
             owners,
         )
+
+    def test_the_manual_twins_name_no_environment_at_all(self):
+        # The manual twin of a signing job names no environment: naming one IS
+        # the grant, so a twin that named one would hold the credential even
+        # if none of its steps read it.
+        for name in ("android-dry-run", "desktop-windows-dry-run"):
+            self.assertIsNone(self.jobs[name].get("environment"), name)
 
     def test_no_build_job_reaches_the_publishing_environment(self):
         for name, job in self.jobs.items():
@@ -512,6 +520,180 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertIn("needs.meta.outputs.version", str(step["run"]))
 
 
+class DryRunSecretBoundaryTest(unittest.TestCase):
+    """The manual run holds no production credential.
+
+    `workflow_dispatch` can be started for any ref, and the workflow runs the
+    code of that ref — so a manual run is not trusted code, whatever started
+    it. The boundary is therefore not a condition on a signing step: it is the
+    environment of a job. A job that names `android-signing` holds the
+    production keystore, and a job that names `windows-signing` holds the
+    Authenticode certificate, whether or not any of its steps read them.
+
+    So the signed build and the unsigned build are two jobs, and only the
+    signed one names an environment. These tests read the workflow and
+    evaluate its job conditions for the two events, so the claim is about
+    which jobs a manual run starts — not about a word in a comment.
+    """
+
+    #: The credentials that must not reach a manual run.
+    SIGNING_SECRETS = (
+        "ANDROID_KEYSTORE_BASE64",
+        "ANDROID_KEYSTORE_PASSWORD",
+        "ANDROID_KEY_ALIAS",
+        "ANDROID_KEY_PASSWORD",
+        "WINDOWS_CERT_BASE64",
+        "WINDOWS_CERT_PASSWORD",
+    )
+
+    #: The environments that hold a credential of the release.
+    SIGNING_ENVIRONMENTS = {"android-signing", "windows-signing", "production"}
+
+    def setUp(self):
+        self.workflow = load(RELEASE)
+        self.jobs = self.workflow["jobs"]
+
+    def _runs_on(self, job, event):
+        """Would this job start for this event?
+
+        The conditions of this workflow are about the event and about nothing
+        else, so they can be evaluated here. A condition this test cannot
+        evaluate is a failure and not a guess: the answer would be a guess.
+        """
+        condition = str(job.get("if") or "")
+        if not condition:
+            return True
+        if "github.event_name != 'push'" in condition:
+            return event != "push"
+        if "github.event_name == 'push'" in condition:
+            return event == "push"
+        raise AssertionError(f"a job condition this test cannot evaluate: {condition!r}")
+
+    def _manual_jobs(self):
+        return {
+            name: job
+            for name, job in self.jobs.items()
+            if self._runs_on(job, "workflow_dispatch")
+        }
+
+    def _push_jobs(self):
+        return {
+            name: job
+            for name, job in self.jobs.items()
+            if self._runs_on(job, "push")
+        }
+
+    def test_a_manual_run_starts_no_job_that_names_an_environment(self):
+        manual = self._manual_jobs()
+        # The manual twins are there, and they are the only build jobs.
+        self.assertIn("android-dry-run", manual)
+        self.assertIn("desktop-windows-dry-run", manual)
+        for name, job in manual.items():
+            self.assertIsNone(
+                job.get("environment"), f"{name} holds an environment on a manual run"
+            )
+
+    def test_a_manual_run_starts_no_signed_build(self):
+        manual = self._manual_jobs()
+        for name in ("android", "desktop-windows", "publish", "cleanup-staging"):
+            self.assertNotIn(name, manual, f"a manual run starts {name}")
+
+    def test_a_manual_run_reads_no_signing_credential(self):
+        for name, job in self._manual_jobs().items():
+            text = str(job)
+            for secret in self.SIGNING_SECRETS:
+                self.assertNotIn(secret, text, f"{name} can read {secret}")
+
+    def test_the_only_secret_a_manual_run_can_read_is_not_a_credential(self):
+        # The Google client id is not a credential: it ships inside every copy
+        # of the app that uses it, and it is a repository secret, so it needs
+        # no environment. It is the only secret a manual run may read.
+        for name, job in self._manual_jobs().items():
+            for step in steps(job):
+                for value in (step.get("env") or {}).values():
+                    for secret in re.findall(r"secrets\.([A-Z_]+)", str(value)):
+                        self.assertEqual(
+                            "GOOGLE_CLIENT_ID", secret, f"{name} reads {secret}"
+                        )
+
+    def test_every_job_that_holds_a_credential_runs_only_for_a_tag_push(self):
+        for name, job in self.jobs.items():
+            if job.get("environment") in self.SIGNING_ENVIRONMENTS:
+                self.assertIn(
+                    "github.event_name == 'push'",
+                    str(job.get("if")),
+                    f"{name} holds a credential and is not push-only",
+                )
+
+    def test_the_manual_android_build_never_receives_the_keystore(self):
+        job = self.jobs["android-dry-run"]
+        # There is no step that provisions a key, and no step that writes a
+        # signing configuration into the environment of the build: Gradle
+        # never sees a production password.
+        self.assertNotIn("Provision signing key", step_names(job))
+        for step in steps(job):
+            self.assertNotIn("SIGNING_KEY", str(step.get("run", "")))
+
+    def test_the_manual_android_build_still_verifies_the_apk(self):
+        # What can be checked without a key survives: the identity of the APK
+        # is read from the APK itself, and the release manifest is checked for
+        # the test scaffolding it must not carry.
+        stage = step_named(self.jobs["android-dry-run"], "Stage and verify the embedded version")
+        run = stage["run"]
+        self.assertIn('[ "$apk_package" = "com.singularity.todo" ]', run)
+        self.assertIn('[ "$apk_name" = "$VERSION" ]', run)
+        self.assertIn('[ "$apk_code" = "$VERSION_CODE" ]', run)
+        self.assertIn("androidx.activity.ComponentActivity", run)
+        # The signature check cannot survive: there is no certificate.
+        self.assertNotIn("apksigner", run)
+        self.assertNotIn("EXPECTED_CERT_SHA256", str(stage))
+
+    def test_the_signed_android_build_still_fails_closed(self):
+        provision = step_named(self.jobs["android"], "Provision signing key")
+        self.assertIn("ANDROID_KEYSTORE_BASE64", str(provision.get("env")))
+        self.assertIn("exit 1", provision["run"])
+
+    def test_the_manual_windows_build_signs_nothing(self):
+        job = self.jobs["desktop-windows-dry-run"]
+        names = step_names(job)
+        self.assertNotIn("Sign MSI (Authenticode)", names)
+        self.assertNotIn("Validate signing secrets", names)
+        for step in steps(job):
+            self.assertNotIn("WINDOWS_CERT", str(step))
+        # The MSI is staged, and it is unsigned: there was no certificate.
+        stage = step_named(job, "Stage the unsigned MSI")
+        self.assertIn("windows-x64.msi", stage["run"])
+
+    def test_the_dry_run_artifacts_carry_a_name_of_their_own(self):
+        # The publisher downloads every artifact named `release-*`. An unsigned
+        # APK and an unsigned MSI must not answer to the names the publisher
+        # collects.
+        def artifact(name):
+            for step in steps(self.jobs[name]):
+                value = (step.get("with") or {}).get("name")
+                if value:
+                    return value
+            raise AssertionError(f"{name} uploads nothing")
+
+        self.assertEqual("release-android", artifact("android"))
+        self.assertEqual("release-android-dry-run", artifact("android-dry-run"))
+        self.assertEqual(
+            "release-desktop-windows-x64-msi", artifact("desktop-windows")
+        )
+        self.assertEqual(
+            "release-desktop-windows-x64-msi-dry-run",
+            artifact("desktop-windows-dry-run"),
+        )
+
+    def test_a_manual_run_cannot_publish(self):
+        publish = self.jobs["publish"]
+        self.assertIn("github.event_name == 'push'", str(publish.get("if")))
+        # The publisher needs the signed jobs: on a manual run they do not
+        # run, so it cannot be reached even by accident.
+        self.assertIn("android", publish.get("needs"))
+        self.assertIn("desktop-windows", publish.get("needs"))
+
+
 class PagesConcurrencyTest(unittest.TestCase):
     def test_rpm_and_allure_publications_share_one_group(self):
         release = load(RELEASE)["jobs"]["publish"]["concurrency"]["group"]
@@ -602,11 +784,12 @@ class ReleaseDocumentationTest(unittest.TestCase):
             if len(cells) < 4 or cells[0] != f"{BACKTICK}release.yml{BACKTICK}":
                 continue
             documented[cells[1].strip(BACKTICK)] = cells[3].strip(BACKTICK)
-        self.assertEqual(
-            {"meta", "android", "desktop", "desktop-windows", "publish", "cleanup-staging"},
-            set(documented),
-        )
         release = load(RELEASE)["jobs"]
+        self.assertEqual(
+            set(release),
+            set(documented),
+            "the document and the workflow disagree about the jobs of the release",
+        )
         for job, environment in documented.items():
             self.assertEqual(
                 release[job].get("environment") or "—",

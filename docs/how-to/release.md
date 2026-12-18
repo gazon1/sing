@@ -28,10 +28,16 @@ build.
         │
         ▼  (the tag push starts the publisher — see "The token" below)
   release.yml ── meta ── android ── desktop (deb, rpm) ── desktop-windows
-        │
+        │              (production: tag push only — each signed job names
+        │               its own signing environment)
         ▼
   publish: attach the artifacts to THAT draft → sign and stage the DNF
         repository → smoke it over HTTPS → publish the draft
+
+  workflow_dispatch (a manual run) ── meta ── android-dry-run ──
+        desktop-windows-dry-run
+        (no environment, no signing credential, unsigned artifacts,
+         nothing published)
 ```
 
 There is one chain and one chain only. The push to `main` starts `ci.yml`; the
@@ -323,15 +329,17 @@ the default for everything that does not say otherwise.
 | `ci.yml` | `release` | `contents: read` | — | the App key, passed to the called workflow | call the release workflow after the gate |
 | `semantic-release.yml` | `release` | `contents: read` | — | none (the App token is minted in the step that needs it) | read the history, push the tag, create the draft |
 | `release.yml` | `meta` | `checks: read`, `contents: read` | — | **none** | read the tag, compute the version facts, check that the tag is on `main` and that the `CI gate` of this SHA is green |
-| `release.yml` | `android` | `contents: read` | `android-signing` | `ANDROID_KEYSTORE_*`, `GOOGLE_CLIENT_ID` | build and verify the APK, sign it |
+| `release.yml` | `android` | `contents: read` | `android-signing` | `ANDROID_KEYSTORE_*`, `GOOGLE_CLIENT_ID` | build and verify the APK, sign it — a tag push only |
+| `release.yml` | `android-dry-run` | `contents: read` | — | `GOOGLE_CLIENT_ID` | build the same APK and verify its identity, unsigned — a manual run only |
 | `release.yml` | `desktop` | `contents: read` | — | none | build, install and smoke-test the `.deb` and the `.rpm` |
-| `release.yml` | `desktop-windows` | `contents: read` | `windows-signing` | `WINDOWS_CERT_*` | build the MSI and sign it (the MSI is optional: without a certificate there is none) |
+| `release.yml` | `desktop-windows` | `contents: read` | `windows-signing` | `WINDOWS_CERT_*` | build the MSI and sign it — a tag push only (the MSI is optional: without a certificate there is none) |
+| `release.yml` | `desktop-windows-dry-run` | `contents: read` | — | none | build the same MSI, unsigned — a manual run only |
 | `release.yml` | `publish` | `contents: write` | `production` | `RPM_GPG_*` | attach the artifacts, publish the draft, sign and publish the DNF repository |
 | `release.yml` | `cleanup-staging` | `contents: write` | — | none | remove this run's staging tree from `gh-pages` if the publish failed |
 | `ci.yml` | `pr-title` | `contents: read` | — | none | read the pull request title from the event payload and lint it |
 | `ci.yml` | every job | declared per job | — | none (except where stated) | the ordinary gates |
 
-Three things follow from the table:
+Some things follow from the table:
 
 - **A build job cannot publish.** `android` and `desktop` have `contents: read`
 and no release environment. They cannot create a release, push a tag, attest an
@@ -340,15 +348,24 @@ and no release environment. They cannot create a release, push a tag, attest an
   `android-signing` and `desktop-windows` names `windows-signing`, so neither
   job can read the other's key. `publish` names `production`, so no build job
   can reach the RPM key, and the RPM key cannot be used to sign an APK.
-- **A dry run gets no production credential.** The dry-run path of `release.yml`
-  never reaches the `publish` job (it is gated on `github.event_name == 'push'`),
-  so it never names the `production` environment and never sees the RPM key. It
-  does reach the two signing environments — it builds a signed APK and a signed
-  MSI, and it fails closed when a key is missing. The dry run of
-  `semantic-release.yml` runs `--dry-run --no-ci` with the read-only
-  `GITHUB_TOKEN`, and it is the only mode a manual run can reach: the manual
-  dispatch has no input that turns it into a publication, so it never holds
-  the App token at all.
+- **A dry run gets no production credential.** A manual run of `release.yml`
+  starts the two dry-run jobs only: `android-dry-run` and
+  `desktop-windows-dry-run`, which name **no** environment at all, so the
+  keystore, the certificate and the RPM key are not readable by them. They
+  build the same APK and the same MSI as the production jobs — and the artifacts
+  are unsigned, because there was no key to sign them with. The signed jobs
+  (`android`, `desktop-windows`) and the `publish` job run for a tag push and
+  for nothing else, so the credentials they hold are reachable only from the
+  tag that `semantic-release` created. The dry run of `semantic-release.yml`
+  runs `--dry-run --no-ci` with the read-only `GITHUB_TOKEN`, and it is the only
+  mode a manual run can reach: the manual dispatch has no input that turns it
+  into a publication, so it never holds the App token at all.
+- **Naming an environment is the grant.** The boundary between the signed build
+  and the dry run is the `environment:` of a job, not a condition on a signing
+  step: a job that names `android-signing` holds the production keystore even
+  if none of its steps reads it. That is why the signed build and the unsigned
+  build are two jobs and not one job with a conditional step, and why the
+  dry-run twins name no environment at all.
 - **The release waits for the gate instead of asking for a verdict.** The
   `release` job of `ci.yml` holds `contents: read` and nothing else, and it
   starts the reusable workflow only after `ci-gate` succeeded. The release
@@ -367,8 +384,11 @@ The pipeline runs code from the repository. The boundary is therefore:
    only ever run code from a tag on `main`, or from the commit of a push to
    `main` (the reusable workflow runs the file of that very commit). A pull
    request cannot start them: the tag trigger needs a tag, the release job
-   needs a push to `main`, and `workflow_dispatch` always runs the workflow
-   file of the default branch.
+   needs a push to `main`, and the manual dispatch is not a source of trust
+   either — `workflow_dispatch` can be started for **any ref**, and the run
+   then executes the workflow file and the build scripts of that ref. A manual
+   run is therefore untrusted code by another name, and it is given nothing
+   that is worth stealing: the dry-run jobs hold no credential.
 3. **The signing steps** — each one holds exactly one credential, in its own
    environment: the Android keystore in `android-signing`, the Authenticode
    certificate in `windows-signing`. Neither job can reach the other's key.
@@ -384,8 +404,8 @@ repository credential and no access to the environments.
 
 | Environment | Secrets | Jobs that name it |
 |---|---|---|
-| `android-signing` | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | `android` |
-| `windows-signing` | `WINDOWS_CERT_BASE64`, `WINDOWS_CERT_PASSWORD` | `desktop-windows` |
+| `android-signing` | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | `android` (a tag push only) |
+| `windows-signing` | `WINDOWS_CERT_BASE64`, `WINDOWS_CERT_PASSWORD` | `desktop-windows` (a tag push only) |
 | `production` | `RPM_GPG_PRIVATE_KEY_BASE64`, `RPM_GPG_KEY_ID` | `publish` |
 
 `ANDROID_CERT_FINGERPRINT` is a **variable**, not a secret: it is the fingerprint
