@@ -38,11 +38,11 @@ import kotlin.test.assertTrue
  *
  * | Branch | Trigger | Expected outcome |
  * |---|---|---|
- * | Protocol version guard | protocolVersion > CURRENT | Skipped |
- * | Null payload | data == null | Skipped |
- * | JsonNull payload | data == JsonNull | Skipped |
- * | Non-object payload | data is not JsonObject | Skipped |
- * | applyRemote throws SerializationException | — | Skipped |
+ * | Protocol version guard | protocolVersion > CURRENT | Unsupported |
+ * | Null payload | data == null | Unsupported |
+ * | JsonNull payload | data == JsonNull | Unsupported |
+ * | Non-object payload | data is not JsonObject | Unsupported |
+ * | applyRemote throws SerializationException | — | Unsupported |
  * | applyRemote throws other exception | — | Failed |
  * | corrupt document via writer.upsert leaves repo untouched | — | (regression test) |
  * | DELETED → deleteDocument() → success | — | Applied |
@@ -105,7 +105,7 @@ class PullEventHandlerTest {
     // ─── Protocol version guard ─────────────────────────────────────────
 
     @Test
-    fun `protocol version newer than current → Skipped`() =
+    fun `protocol version newer than current → Unsupported`() =
         runTest {
             val h = handler()
             val outcome =
@@ -113,7 +113,7 @@ class PullEventHandlerTest {
                     event(SyncEventType.CREATED, protocolVersion = SyncProtocol.CURRENT_PROTOCOL_VERSION + 1),
                 ) { }
 
-            assertIs<ApplyOutcome.Skipped>(outcome)
+            assertIs<ApplyOutcome.Unsupported>(outcome)
             assertEquals(
                 "protocol version ${SyncProtocol.CURRENT_PROTOCOL_VERSION + 1} is newer than ${SyncProtocol.CURRENT_PROTOCOL_VERSION}",
                 outcome.reason,
@@ -132,7 +132,7 @@ class PullEventHandlerTest {
     // ─── Payload validation ───────────────────────────────────────────
 
     @Test
-    fun `null data → Skipped`() =
+    fun `null data → Unsupported`() =
         runTest {
             val h = handler()
             val e =
@@ -148,12 +148,12 @@ class PullEventHandlerTest {
                 )
             val outcome = h.handleEvent(e) { }
 
-            assertIs<ApplyOutcome.Skipped>(outcome)
+            assertIs<ApplyOutcome.Unsupported>(outcome)
             assertEquals("the event carries no document", outcome.reason)
         }
 
     @Test
-    fun `JsonNull data → Skipped`() =
+    fun `JsonNull data → Unsupported`() =
         runTest {
             val h = handler()
             val outcome =
@@ -161,12 +161,12 @@ class PullEventHandlerTest {
                     event(SyncEventType.CREATED, data = JsonNull),
                 ) { }
 
-            assertIs<ApplyOutcome.Skipped>(outcome)
+            assertIs<ApplyOutcome.Unsupported>(outcome)
             assertEquals("the event carries no document", outcome.reason)
         }
 
     @Test
-    fun `non-object data → Skipped`() =
+    fun `non-object data → Unsupported`() =
         runTest {
             val h = handler()
             val outcome =
@@ -174,20 +174,20 @@ class PullEventHandlerTest {
                     event(SyncEventType.CREATED, data = JsonPrimitive("string")),
                 ) { }
 
-            assertIs<ApplyOutcome.Skipped>(outcome)
+            assertIs<ApplyOutcome.Unsupported>(outcome)
             assertEquals("the event payload is not a document", outcome.reason)
         }
 
     // ─── applyRemote outcomes ──────────────────────────────────────────
 
     @Test
-    fun `applyRemote SerializationException → Skipped`() =
+    fun `applyRemote SerializationException → Unsupported`() =
         runTest {
             val h = handler()
             val ex = SerializationException("Unrecognisable format")
             val outcome = h.handleEvent(event(SyncEventType.CREATED)) { throw ex }
 
-            assertIs<ApplyOutcome.Skipped>(outcome)
+            assertIs<ApplyOutcome.Unsupported>(outcome)
             assertEquals("the event payload does not decode: Unrecognisable format", outcome.reason)
         }
 
@@ -258,7 +258,7 @@ class PullEventHandlerTest {
                     throw ex
                 }
 
-            assertIs<ApplyOutcome.Skipped>(outcome)
+            assertIs<ApplyOutcome.Unsupported>(outcome)
             val after = tasks.observeAll().first()
             assertEquals(before, after, "local repository must remain untouched")
         }

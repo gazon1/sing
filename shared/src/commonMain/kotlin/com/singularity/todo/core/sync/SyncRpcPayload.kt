@@ -184,10 +184,16 @@ fun profileSnapshotPayload(): JsonObject = JsonObject(emptyMap())
 /**
  * The answer of `sync_profile_snapshot`: the account's profile documents.
  */
-fun readProfileSnapshot(body: JsonObject): List<JsonObject> =
-    body
-        .requiredArray("profiles", "the profile snapshot")
-        .map { it.asObjectOrMalformed("the profile snapshot contains a non-object document") }
+fun readProfileSnapshot(body: JsonObject): ProfileSnapshot {
+    val documents =
+        body
+            .requiredArray("profiles", "the profile snapshot")
+            .map { it.asObjectOrMalformed("the profile snapshot contains a non-object document") }
+    // A server that does not state a boundary states none: nothing is superseded,
+    // and the feed's events apply exactly as they did before the boundary existed.
+    val boundaryLsn = body.optionalLong("boundaryLsn") ?: 0L
+    return ProfileSnapshot(documents = documents, boundaryLsn = boundaryLsn)
+}
 
 /**
  * A page of the event feed, in the shape the server's function returns.

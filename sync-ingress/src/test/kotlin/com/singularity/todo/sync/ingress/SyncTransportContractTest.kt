@@ -105,7 +105,11 @@ class SyncTransportContractTest {
     @Test
     fun `the profile snapshot answers the same on both wires`() = runTest {
         assertEquals(json.getProfileSnapshot(), protobuf.getProfileSnapshot())
-        assertEquals(1, json.getProfileSnapshot().size)
+        assertEquals(1, json.getProfileSnapshot().documents.size)
+        // The boundary is what tells a superseded event from a live one, so a
+        // wire that drops it is a wire that can put an old document back on
+        // top of a new one.
+        assertEquals(42L, protobuf.getProfileSnapshot().boundaryLsn)
     }
 
     @Test
@@ -194,7 +198,7 @@ class SyncTransportContractTest {
 
                 "sync_profile_snapshot" ->
                     """
-                    {"profiles":[{"id":"profile-1","name":"Home"}]}
+                    {"profiles":[{"id":"profile-1","name":"Home"}],"boundaryLsn":42}
                     """.trimIndent()
 
                 "sync_health" ->

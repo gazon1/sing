@@ -5,7 +5,7 @@ description: "Task list for the Protobuf sync transport feature"
 
 # Tasks: Бинарный (Protobuf) транспорт синхронизации
 
-**Input**: Design documents from `specs/017-protobuf-sync-transport/`
+**Input**: Design documents from `specs/018-protobuf-sync-transport/`
 
 **Prerequisites**: plan.md (обязателен), spec.md (обязателен для историй), research.md,
 data-model.md, contracts/, quickstart.md
@@ -182,7 +182,7 @@ Protobuf, а ответы сравниваются. В модуле входно
 - [x] T043 [P] Пересобрать digest решений — `scripts/refresh-decisions-digest.py` — критерий: digest включает новые ADR.
 - [x] T044 [P] Зафиксировать неподключённый бинарный клиент в baseline неподключённых поверхностей — `scripts/find-unwired-surfaces-baseline.txt` — критерий: `python3 scripts/find-unwired-surfaces.py` не даёт блокирующих замечаний.
 - [x] T045 Проверить, что локальное хранилище, формат backup и набор платформ не изменились: Room не зависит от Protobuf, iOS не добавлен — `shared/src/commonMain/kotlin/com/singularity/todo/core/database/` — критерий: ни один файл хранилища не импортирует Protobuf-типы, модулей iOS в `settings.gradle.kts` нет (FR-013, FR-014).
-- [x] T046 Проверить, что потеря точности целого за пределами 64-битного диапазона явна и задокументирована в контракте, а не молчалива — `specs/017-protobuf-sync-transport/contracts/sync-v1.md` — критерий: контракт описывает поведение моста для таких чисел; конкретное исправление вынесено в отдельную работу по ревью (FR-010).
+- [x] T046 Проверить, что потеря точности целого за пределами 64-битного диапазона явна и задокументирована в контракте, а не молчалива — `specs/018-protobuf-sync-transport/contracts/sync-v1.md` — критерий: контракт описывает поведение моста для таких чисел; конкретное исправление вынесено в отдельную работу по ревью (FR-010).
 
 ---
 

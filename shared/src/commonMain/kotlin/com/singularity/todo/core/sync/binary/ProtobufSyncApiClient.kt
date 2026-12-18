@@ -5,6 +5,7 @@ import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.sync.BatchPushRequest
 import com.singularity.todo.core.sync.BatchPushResponse
 import com.singularity.todo.core.sync.DocType
+import com.singularity.todo.core.sync.ProfileSnapshot
 import com.singularity.todo.core.sync.SyncApiClient
 import com.singularity.todo.core.sync.SyncContract
 import com.singularity.todo.core.sync.SyncEvent
@@ -94,7 +95,7 @@ class ProtobufSyncApiClient(
         return ProtoPullResponse.ADAPTER.decode(answer).toSyncEventsPage(sinceLsn)
     }
 
-    override suspend fun getProfileSnapshot(): List<JsonObject> {
+    override suspend fun getProfileSnapshot(): ProfileSnapshot {
         val body = ProtoSnapshotRequest.ADAPTER.encode(ProtoSnapshotRequest())
         val answer = call(SyncBinaryPaths.SNAPSHOT, "snapshot", body)
         return ProtoSnapshotResponse.ADAPTER.decode(answer).toProfileSnapshot()

@@ -89,7 +89,7 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
         return readEventsPage(body, sinceLsn, limit)
     }
 
-    override suspend fun getProfileSnapshot(): List<JsonObject> {
+    override suspend fun getProfileSnapshot(): ProfileSnapshot {
         val body =
             callRpc("sync_profile_snapshot") { function ->
                 rpc.call(function, profileSnapshotPayload())

@@ -4,6 +4,7 @@ import com.singularity.todo.core.error.AppError
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 
 /**
  * Batch push request — sent to the `sync_batch_apply` RPC.
@@ -241,6 +242,28 @@ data class SyncProtocolViolation(
 )
 
 /**
+ * The account's current profile documents, and the position the snapshot was taken at.
+ *
+ * ## Why the snapshot carries an LSN
+ *
+ * A snapshot is the account's state *now*, and the feed is a stream of events *since the
+ * client's cursor*. The two overlap: an event the feed delivers may be older than the
+ * state the snapshot holds, and applying it after the snapshot would put the older
+ * document back on top of the newer one — a regression the cursor would then make
+ * permanent.
+ *
+ * The boundary is what tells the two apart. Every event at or below [boundaryLsn] was
+ * committed before the snapshot was read, so the snapshot already carries it and the
+ * event is superseded; every event above it was committed after, so the snapshot does
+ * not carry it and the event applies.
+ *
+ * The server states the boundary as the LSN of the account's newest event at the moment
+ * it read the snapshot. A server that does not state it answers zero, which means
+ * "nothing is superseded" — the old behaviour, and the safe one to fall back to.
+ */
+data class ProfileSnapshot(val documents: List<JsonObject>, val boundaryLsn: Long)
+
+/**
  * One page of the capabilities-aware feed.
  *
  * [nextLsn] is the position the cursor may advance to — it covers rows the server
@@ -256,7 +279,11 @@ data class SyncEventsPage(
 )
 
 object SyncProtocol {
-    /** Current protocol version. Events with protocolVersion > CURRENT are dropped. */
+    /**
+     * Current protocol version. An event with protocolVersion > CURRENT is not
+     * applied by this build, and the cursor holds at it rather than dropping it
+     * (see [ApplyOutcome.Unsupported]).
+     */
     const val CURRENT_PROTOCOL_VERSION = SyncContract.CURRENT_PROTOCOL_VERSION
 
     // ── The server's error vocabulary ────────────────────────────────────────

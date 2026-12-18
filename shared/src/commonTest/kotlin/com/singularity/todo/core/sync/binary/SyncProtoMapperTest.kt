@@ -10,6 +10,7 @@ import com.singularity.todo.core.sync.FieldOp
 import com.singularity.todo.core.sync.Hlc
 import com.singularity.todo.core.sync.ParsedEvent
 import com.singularity.todo.core.sync.PatchResult
+import com.singularity.todo.core.sync.ProfileSnapshot
 import com.singularity.todo.core.sync.SyncEvent
 import com.singularity.todo.core.sync.SyncEventType
 import com.singularity.todo.core.sync.SyncEventsPage
@@ -254,9 +255,10 @@ class SyncProtoMapperTest {
                 ),
             )
 
-        val roundTripped = documents.toProtoSnapshot().toProfileSnapshot()
+        val roundTripped = ProfileSnapshot(documents = documents, boundaryLsn = 42L).toProtoSnapshot().toProfileSnapshot()
 
-        assertEquals(documents, roundTripped)
+        assertEquals(documents, roundTripped.documents)
+        assertEquals(42L, roundTripped.boundaryLsn)
     }
 
     @Test

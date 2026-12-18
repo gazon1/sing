@@ -102,6 +102,60 @@ object SyncContract {
     val SYNCABLE_DOC_TYPES: Set<DocType> = CURRENT_CAPABILITIES
 
     /**
+     * How a client that gained a capability catches up on the events it never received.
+     *
+     * ## Why the matrix is in code and not only in a document
+     *
+     * The server filters the feed by capability, so a client that did not know a type
+     * never received that type's events, and its cursor moved past them. What the
+     * client does about that depends on the type — and a rule that lives only in a
+     * document is a rule the next document type ships without. So the strategy is
+     * declared per type here, and the contract's own test says every syncable type has
+     * one.
+     *
+     * This is a table and not a framework: there is one snapshot shape today (the
+     * account's profile documents), and a second type that needs a snapshot of its own
+     * is what would make a shared mechanism worth building. Until then the type says
+     * which snapshot it is and the pull applies it.
+     */
+    enum class CatchUp {
+        /**
+         * The type was in the protocol before capabilities existed, so every build that
+         * understands it has received its events from the beginning. A client cannot
+         * have a cursor past events of a type it has always understood.
+         */
+        AlwaysReceived,
+
+        /**
+         * The type joined the protocol after capabilities existed. A client that was
+         * upgraded past its events asks the server for the current state of the type
+         * and applies it, tombstones included.
+         */
+        ServerSnapshot,
+    }
+
+    /**
+     * The catch-up strategy of every syncable document type.
+     *
+     * The six types that existed before capabilities are [CatchUp.AlwaysReceived]; the
+     * profile document, which joined with them, is [CatchUp.ServerSnapshot]. A type
+     * added from now on is [CatchUp.ServerSnapshot] unless it existed before
+     * capabilities — the profile snapshot is not a general mechanism, and a new type
+     * has to bring its own recovery rather than count on this one.
+     */
+    val CATCH_UP: Map<DocType, CatchUp> =
+        LEGACY_CAPABILITIES.associateWith { CatchUp.AlwaysReceived } +
+            mapOf(DocType.Profile to CatchUp.ServerSnapshot)
+
+    /**
+     * The catch-up strategy of [docType].
+     *
+     * Every syncable type is in [CATCH_UP] — the contract's own test says so — so this
+     * never has to answer for a type it does not know.
+     */
+    fun catchUp(docType: DocType): CatchUp = CATCH_UP.getValue(docType)
+
+    /**
      * The wire form of a capability set: the entity type keys the server understands
      * as a JSON array of strings, sorted so the request bytes are deterministic.
      */

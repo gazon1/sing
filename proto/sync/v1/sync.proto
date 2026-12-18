@@ -560,6 +560,22 @@ message SnapshotResponse {
   // A repeated object and not a repeated document: a document's fields are a
   // set, and a map says there is at most one value for each of them.
   repeated ValueObject profiles = 1;
+
+  // The position the snapshot was taken at - the LSN of the account's newest
+  // event at the moment the server read the snapshot.
+  //
+  // A snapshot is the account's state *now*, and the feed is a stream of events
+  // *since the client's cursor*. The two overlap: an event the feed delivers
+  // may be older than the state the snapshot holds, and applying it after the
+  // snapshot would put the older document back on top of the newer one. The
+  // boundary tells the two apart: every event at or below it was committed
+  // before the snapshot was read, so the snapshot already carries it and the
+  // event is superseded.
+  //
+  // A server that states no boundary states none - nothing is superseded, and
+  // the feed's events apply exactly as they did before the boundary existed.
+  // Zero is that answer, and it is the safe one to fall back to.
+  int64 boundary_lsn = 2;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

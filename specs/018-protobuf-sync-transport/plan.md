@@ -2,7 +2,7 @@
 
 **Branch**: `3755-3756-3757-3759` | **Date**: 2026-12-18 | **Spec**: `spec.md`
 
-**Input**: Feature specification from `specs/017-protobuf-sync-transport/spec.md`
+**Input**: Feature specification from `specs/018-protobuf-sync-transport/spec.md`
 
 ## Summary
 
@@ -204,7 +204,7 @@ Buf-гейт — `python3 scripts/check-buf-breaking.py`
 ### Документация (эта функциональность)
 
 ```text
-specs/017-protobuf-sync-transport/
+specs/018-protobuf-sync-transport/
 ├── spec.md              # требования и целевая архитектура
 ├── plan.md              # этот файл
 ├── research.md          # решения, взятые из ADR, и почему они приняты

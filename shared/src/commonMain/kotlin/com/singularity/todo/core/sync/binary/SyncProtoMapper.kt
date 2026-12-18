@@ -11,6 +11,7 @@ import com.singularity.todo.core.sync.FieldOp
 import com.singularity.todo.core.sync.Hlc
 import com.singularity.todo.core.sync.ParsedEvent
 import com.singularity.todo.core.sync.PatchResult
+import com.singularity.todo.core.sync.ProfileSnapshot
 import com.singularity.todo.core.sync.SyncContract
 import com.singularity.todo.core.sync.SyncEvent
 import com.singularity.todo.core.sync.SyncEventType
@@ -434,10 +435,10 @@ fun ProtoViolation.toSyncProtocolViolation(): SyncProtocolViolation =
 /**
  * The contract's form of a snapshot of the account's documents.
  */
-fun List<JsonObject>.toProtoSnapshot(): ProtoSnapshotResponse =
+fun ProfileSnapshot.toProtoSnapshot(): ProtoSnapshotResponse =
     ProtoSnapshotResponse(
         profiles =
-            map { document ->
+            documents.map { document ->
                 ProtoValueObject(
                     fields =
                         document.mapValues { (_, value) ->
@@ -446,13 +447,17 @@ fun List<JsonObject>.toProtoSnapshot(): ProtoSnapshotResponse =
                         },
                 )
             },
+        boundary_lsn = boundaryLsn,
     )
 
 /**
  * The protocol's form of a snapshot of the account's documents.
  */
-fun ProtoSnapshotResponse.toProfileSnapshot(): List<JsonObject> =
-    profiles.mapNotNull { it.toJsonOrNull() }
+fun ProtoSnapshotResponse.toProfileSnapshot(): ProfileSnapshot =
+    ProfileSnapshot(
+        documents = profiles.mapNotNull { it.toJsonOrNull() },
+        boundaryLsn = boundary_lsn,
+    )
 
 // ── The vocabulary ───────────────────────────────────────────────────────────
 

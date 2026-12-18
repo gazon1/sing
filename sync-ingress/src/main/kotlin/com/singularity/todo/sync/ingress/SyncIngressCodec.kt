@@ -114,8 +114,8 @@ class SyncIngressCodec(private val rpc: AuthenticatedSyncRpc) {
     ): ByteArray {
         decode(body) { ProtoSnapshotRequest.ADAPTER.decode(it) }
         val answer = rpc.call("sync_profile_snapshot", profileSnapshotPayload(), authorization)
-        val profiles = readProfileSnapshot(answer.asObject("the profile snapshot"))
-        return ProtoSnapshotResponse.ADAPTER.encode(profiles.toProtoSnapshot())
+        val snapshot = readProfileSnapshot(answer.asObject("the profile snapshot"))
+        return ProtoSnapshotResponse.ADAPTER.encode(snapshot.toProtoSnapshot())
     }
 
     /**
