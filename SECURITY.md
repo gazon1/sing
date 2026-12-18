@@ -59,7 +59,7 @@ will gain one if that changes.
 
 ## What is out of scope
 
-- Vulnerabilities in Supabase, JetBrains Koog, or any third-party dependency.
+- Vulnerabilities in Supabase, the OpenAI-compatible model client, or any third-party dependency.
   Report those upstream; we will upgrade.
 - Findings that require a user to have already handed over their own credentials
   or run attacker-supplied code.

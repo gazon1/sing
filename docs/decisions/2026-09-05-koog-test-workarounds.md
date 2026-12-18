@@ -2,8 +2,16 @@
 title: "Avoid OpenAIModels.Chat.* — use KnownModels; explicit get<>() for SimpleTool<T>"
 date: 2026-09-05
 tags: [koog, koin, testing]
-status: accepted
+status: superseded
+superseded-by: 2026-12-16-koog-removal-migration
 ---
+
+> **Superseded (2026-12-16).** The framework these workarounds were about is gone from
+> the project: there is no `OpenAIModels`, no `LLModel`, no `SimpleTool`, and the
+> classpath problem that needed the workaround no longer exists. The decision is kept
+> as history — it records what the JVM test classpath used to do to a static
+> initialiser — and it is not a description of the code any more. The replacement is
+> ADR `2026-12-16-koog-removal-migration`.
 
 ## Context
 

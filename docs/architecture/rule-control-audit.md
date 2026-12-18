@@ -113,7 +113,7 @@ Konsist is used in 9 files under `shared/src/jvmTest/kotlin/com/singularity/todo
 | `ArchitectureTest.kt:366` | colour literals live in theme files | 7 files contain `Color(0x`; in `feature/` only `notes/Ids.kt` (allowlisted) and `tasks/presentation/theme/TaskSemanticColors.kt` (`/theme/`, excluded) | a feature file with `Color(0x…)` outside `/theme/` |
 | `ArchitectureTest.kt:390` | a preview uses the app theme, not a bare `MaterialTheme` | **zero** `MaterialTheme {` in commonMain (`grep` = 0) | a `@Preview` file containing `MaterialTheme {` |
 | `ArchitectureTest.kt:434` | only the theme itself reads `isSystemInDarkTheme` | exactly 1 file in commonMain calls it, and that file *is* the allowlist entry (`:146`) | a second file calling `isSystemInDarkTheme(` |
-| `ArchitectureTest.kt:459` | koog imports confined to ai packages | 47 files import `ai.koog`; 0 sit outside `KOOG_ALLOWED_PACKAGES` (`:302`) | a `ai.koog` import from `feature/tasks/…` |
+| `ArchitectureTest.kt:651` | no file imports `ai.koog` | 0 files import `ai.koog`; the allowlist it replaced is gone with the framework (#3569) | a `ai.koog` import from `feature/tasks/…` |
 | `ArchitectureTest.kt:470` | commonMain does not use JVM file APIs | zero `java.*`/`kotlin.io.path` imports in commonMain | a commonMain file importing `java.io.File` |
 | `ArchitectureTest.kt:502` | repository impls imported only from di modules | 10 files import a `*RepositoryImpl`; all 10 are in `core/di` or a `*DiModule.kt` | a screen importing `…RepositoryImpl` |
 | `ArchitectureTest.kt:519` | repository interfaces declare no `Blocking` methods | no `*Blocking` methods exist | an interface with `fun xBlocking()` |

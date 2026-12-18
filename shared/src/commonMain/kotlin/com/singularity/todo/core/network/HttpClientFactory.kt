@@ -12,7 +12,7 @@ import io.ktor.client.plugins.HttpTimeout
  * `docs/PLATFORM-REFERENCE.md` has documented a `createHttpClient()` for some time, and
  * `core/database/contract/SqlDriverFactory.kt` even references
  * `com.singularity.todo.core.network.createHttpClient` — but no such thing existed. The
- * only `HttpClient` in `shared` was a `by lazy` local inside `KoogAgentService`, built for
+ * only `HttpClient` in `shared` was a `by lazy` local inside the AI service, built for
  * one caller with one caller's timeouts.
  *
  * That combination is a trap: the next network caller copies the `by lazy` block, invents

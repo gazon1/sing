@@ -6,8 +6,8 @@ import kotlinx.coroutines.runBlocking
  * Synchronous bridge from a `suspend` block into a non-suspend Koin factory.
  *
  * Koin's factory DSL is synchronous; some of our bindings need to call
- * suspend code (e.g. [createKoogPromptExecutor] reads Flow-backed
- * settings). [koinBridge] wraps that call in a one-shot `runBlocking`,
+ * suspend code (e.g. the AI transport reads Flow-backed settings). [koinBridge]
+ * wraps that call in a one-shot `runBlocking`,
  * scoped to the binding's first construction.
  *
  * Prefer this helper over a raw [runBlocking] so the bridge is greppable

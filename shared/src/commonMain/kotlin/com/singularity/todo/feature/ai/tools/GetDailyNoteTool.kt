@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.serialization.TypeToken
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.feature.notes.domain.port.NotesRepository
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import kotlinx.serialization.Serializable
@@ -13,7 +12,7 @@ data class GetDailyNoteInput(val dateKey: String, val projectId: String? = null)
 data class GetDailyNoteOutput(val id: String?, val title: String?, val bodyMarkdown: String?)
 
 class GetDailyNoteTool(private val notesRepo: NotesRepository) :
-    SimpleTool<GetDailyNoteInput>(TypeToken.of(GetDailyNoteInput::class.java), NAME, DESCRIPTION) {
+    JsonTool<GetDailyNoteInput>(GetDailyNoteInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: GetDailyNoteInput): String {
         val pid =
             args.projectId?.let {

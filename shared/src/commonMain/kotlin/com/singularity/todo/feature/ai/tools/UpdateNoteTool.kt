@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.serialization.TypeToken
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.core.ai.ToolOutputJson
 import com.singularity.todo.feature.notes.KnowledgeArticle
 import com.singularity.todo.feature.notes.Note
@@ -60,7 +59,7 @@ class UpdateNoteTool(
     private val notesRepository: NotesRepository,
     private val currentUser: ProfileAwareCurrentUser,
     private val clock: Clock,
-) : SimpleTool<UpdateNoteInput>(TypeToken.of(UpdateNoteInput::class.java), NAME, DESCRIPTION) {
+) : JsonTool<UpdateNoteInput>(UpdateNoteInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: UpdateNoteInput): String {
         val existing =
             notesRepository.get(NoteId(args.noteId))

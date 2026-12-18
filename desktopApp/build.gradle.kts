@@ -162,9 +162,6 @@ sourceSets {
             // itself cannot see (#3433).
             implementation(libs.junit.platform.launcher)
             testImplementation(libs.kotlinx.coroutines.debug)
-            // The toolbox-wiring test resolves the real Koin tool list, whose type
-            // is Koog's. Without it the test cannot name what it is checking.
-            testImplementation(libs.koog.agents)
             // Allure test reporting — generates JSON results for CI integration
             implementation(libs.allure.kotlin.junit5)
             // The database classes moved out of :shared into :core-database, which

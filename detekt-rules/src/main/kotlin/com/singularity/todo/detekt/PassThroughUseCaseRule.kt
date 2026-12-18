@@ -31,7 +31,7 @@ import org.jetbrains.kotlin.psi.KtProperty
  * Legitimate use cases (not flagged):
  * - Methods whose body is a `KtBlockExpression` (even short — that's real logic)
  * - Methods that call `clock.xxx()` — domain timestamp injection is legitimate
- * - Methods whose call receiver is `tool.*` — LLM use cases call Koog tool facades
+ * - Methods whose call receiver is `tool.*` — LLM use cases call the agent tool facades
  * - The abstract `LlmUseCase<I,O>` base class
  *
  * Note: test-source exemption is not implemented via path filters in this rule.
@@ -75,7 +75,7 @@ class PassThroughUseCaseRule(config: Config) : Rule(config, "", null) {
 
         // Skip clock.* — domain timestamp injection is legitimate domain logic
         if (receiver.getReferencedName() == "clock") return
-        // Skip tool.* — LLM use cases call Koog SimpleTool facade methods
+        // Skip tool.* — LLM use cases call the agent tool facade methods
         if (receiver.getReferencedName() == "tool") return
 
         // Resolve the receiver property and check its type ends in Repository
