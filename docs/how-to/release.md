@@ -55,6 +55,16 @@ no second opinion that could disagree with the first.
 Neither workflow creates a release on its own: the publisher never creates a draft
 (it would race the notes) and never deletes one.
 
+**The publisher waits for that draft.** semantic-release creates the tag first
+and the draft second, so the tag-triggered run can arrive before the draft
+exists. The wait is bounded, and a draft that does not appear is a failure —
+not a reason to create a second release. The wait is asked with a credential
+that can *see* a draft: GitHub shows a draft release only to a credential with
+push access, so the read-only `meta` job cannot see it at all and asks once
+(`--check`) instead of waiting for it. The question has one implementation —
+`scripts/release/wait-for-release-draft.sh` — and both jobs ask it in the way
+their credentials allow.
+
 ## The commit convention
 
 The repository merges pull requests with a **squash**, so the pull request title
@@ -328,7 +338,7 @@ the default for everything that does not say otherwise.
 |---|---|---|---|---|---|
 | `ci.yml` | `release` | `contents: read` | — | the App key, passed to the called workflow | call the release workflow after the gate |
 | `semantic-release.yml` | `release` | `contents: read` | — | none (the App token is minted before the checkout and IS the credential of the checkout) | read the history, push the tag, create the draft |
-| `release.yml` | `meta` | `checks: read`, `contents: read` | — | **none** | read the tag, compute the version facts, check that the tag is on `main` and that the `CI gate` of this SHA is green |
+| `release.yml` | `meta` | `checks: read`, `contents: read` | — | **none** | read the tag, compute the version facts, check that the tag is on `main` and that the `CI gate` of this SHA is green, and ask once what the release of the tag is |
 | `release.yml` | `android` | `contents: read` | `android-signing` | `ANDROID_KEYSTORE_*`, `GOOGLE_CLIENT_ID` | build and verify the APK, sign it — a tag push only |
 | `release.yml` | `android-dry-run` | `contents: read` | — | `GOOGLE_CLIENT_ID` | build the same APK and verify its identity, unsigned — a manual run only |
 | `release.yml` | `desktop` | `contents: read` | — | none | build, install and smoke-test the `.deb` and the `.rpm` |
@@ -700,6 +710,7 @@ instead of working around it.
 | The publisher | `.github/workflows/release.yml` |
 | The title check | `.github/workflows/ci.yml` — the `pr-title` job, inside the `ci-gate` verdict |
 | The version facts of a tag | `scripts/release/release-versions.sh` |
+| The wait for the release draft | `scripts/release/wait-for-release-draft.sh` |
 | The policy's own tests | `scripts/tests/test_release_policy.py` |
 | The version workflow's own tests | `scripts/tests/test_semantic_release_workflow.py` |
 | The title check's own tests | `scripts/tests/test_pr_title_check.py` |

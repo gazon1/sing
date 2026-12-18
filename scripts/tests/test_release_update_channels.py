@@ -310,10 +310,11 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertNotIn("gh release delete", draft_run)
         self.assertNotIn("gh release create", draft_run)
         self.assertIn("gh release upload", draft_run)
-        self.assertIn("isDraft", draft_run)
         self.assertIn("--clobber", draft_run)
-        self.assertIn('git rev-parse "$GITHUB_REF_NAME^{}"', draft_run)
-        self.assertIn('"$actual" = "$GITHUB_SHA"', draft_run)
+        # The wait for the draft is one script, and the script is the one that
+        # checks that the draft is a draft of THIS tag at THIS commit.
+        self.assertIn("scripts/release/wait-for-release-draft.sh", draft_run)
+        self.assertIn('"$GITHUB_REF_NAME" "$GITHUB_SHA"', draft_run)
         assets_run = step_named(self.jobs["publish"], "Verify the draft release assets")["run"]
         self.assertIn("sha256sum -c SHA256SUMS.txt", assets_run)
         final_run = step_named(self.jobs["publish"], "Publish the verified release")["run"]

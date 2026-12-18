@@ -1045,5 +1045,240 @@ class PublisherTagTriggerTest(unittest.TestCase):
         self.assertIn("meta", publish_needs)
 
 
+class DraftWaitTest(unittest.TestCase):
+    """The wait for the semantic-release draft, run for real.
+
+    The wait is a script, and this repository runs it: it is executed here
+    against a real git repository with a real tag, and against a `gh` that
+    answers with the responses this test dictates. Nothing is fetched from
+    the network and nothing sleeps — the deadline and the interval are
+    arguments of the script, so the test says exactly what it means.
+
+    What is proved here is the contract of the wait: it continues only for a
+    DRAFT of THIS tag at THIS commit, and it refuses — rather than passes —
+    when the draft does not come, when the API cannot answer, when the
+    release is already published, when the release belongs to another tag and
+    when the tag points at another commit.
+    """
+
+    maxDiff = None
+
+    SCRIPT = ROOT / "scripts" / "release" / "wait-for-release-draft.sh"
+
+    #: The stub answers with what STUB_MODE says, and counts its answers in
+    #: STUB_COUNTER — the number of attempts is part of the contract.
+    STUB = """#!/usr/bin/env bash
+count=0
+if [ -f "$STUB_COUNTER" ]; then count=$(cat "$STUB_COUNTER"); fi
+count=$((count + 1))
+printf '%s' "$count" > "$STUB_COUNTER"
+case "$STUB_MODE" in
+  present)
+    printf '%s %s\\n' true "$STUB_TAG"
+    ;;
+  published)
+    printf '%s %s\\n' false "$STUB_TAG"
+    ;;
+  other-tag)
+    printf '%s %s\\n' true v9.9.9
+    ;;
+  error)
+    echo "gh: API rate limit exceeded" >&2
+    exit 1
+    ;;
+  missing)
+    if [ "$count" -le "$STUB_MISSING_TIMES" ]; then
+      echo "gh: Not Found (HTTP 404)" >&2
+      exit 1
+    fi
+    printf '%s %s\\n' true "$STUB_TAG"
+    ;;
+  *)
+    echo "the stub does not know the mode $STUB_MODE" >&2
+    exit 1
+    ;;
+esac
+"""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory(prefix="draft-wait-")
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        self._git("init", "-q", "-b", "main")
+        self._git("config", "user.email", "draft@example.invalid")
+        self._git("config", "user.name", "Draft")
+        (self.repo / "file.txt").write_text("one\n", encoding="utf-8")
+        self._git("add", "-A")
+        self._git("commit", "-q", "-m", "chore: the first commit")
+        # The tag of the release points at this commit...
+        self.released = self._head()
+        self._git("tag", "v1.2.3")
+        # ...and this commit is not it.
+        (self.repo / "file.txt").write_text("two\n", encoding="utf-8")
+        self._git("commit", "-q", "-am", "fix: the second commit")
+        self.other = self._head()
+
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.stub = self.bin / "gh"
+        self.stub.write_text(self.STUB, encoding="utf-8")
+        self.stub.chmod(0o755)
+        self.counter = self.root / "counter"
+
+    def _git(self, *args: str) -> None:
+        subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True)
+
+    def _head(self) -> str:
+        completed = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.repo, check=True, capture_output=True, text=True
+        )
+        return completed.stdout.strip()
+
+    def _wait(
+        self,
+        *args: str,
+        mode: str = "present",
+        missing_times: int = 0,
+        env: dict | None = None,
+    ) -> subprocess.CompletedProcess:
+        environment = dict(os.environ)
+        environment["PATH"] = f"{self.bin}:{environment.get('PATH', '')}"
+        environment["GH_REPO"] = "gazon1/sing"
+        environment["GH_TOKEN"] = "ghs_stub"
+        environment["STUB_MODE"] = mode
+        environment["STUB_TAG"] = "v1.2.3"
+        environment["STUB_COUNTER"] = str(self.counter)
+        environment["STUB_MISSING_TIMES"] = str(missing_times)
+        if env:
+            environment.update(env)
+        return subprocess.run(
+            [str(self.SCRIPT), *args],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            env=environment,
+            check=False,
+        )
+
+    def test_the_draft_that_is_there_lets_the_publication_continue(self) -> None:
+        completed = self._wait("v1.2.3", self.released)
+        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+        self.assertIn("is ready", completed.stdout)
+
+    def test_a_draft_that_appears_later_is_waited_for(self) -> None:
+        # The tag push is what starts the workflow, so the workflow can arrive
+        # before semantic-release has created the draft. The wait is the
+        # answer to that — and it waits as long as it is told to.
+        completed = self._wait("v1.2.3", self.released, "60", "0", mode="missing", missing_times=3)
+        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+        self.assertIn("waiting for the semantic-release draft", completed.stdout)
+        # Three refusals, and the fourth answer is the draft.
+        self.assertEqual(4, int(self.counter.read_text(encoding="utf-8")))
+
+    def test_a_draft_that_does_not_appear_stops_the_publication(self) -> None:
+        completed = self._wait("v1.2.3", self.released, "0", "0", mode="missing", missing_times=1000)
+        self.assertNotEqual(0, completed.returncode, "the publication continued without a draft")
+        self.assertIn("no semantic-release draft appeared", completed.stdout + completed.stderr)
+
+    def test_an_api_that_cannot_answer_stops_the_publication(self) -> None:
+        # An API that could not answer is not an API that said "no draft": it
+        # is a question that was not answered, and the publication refuses.
+        completed = self._wait("v1.2.3", self.released, "60", "0", mode="error")
+        self.assertNotEqual(0, completed.returncode)
+        self.assertIn("could not answer", completed.stdout + completed.stderr)
+
+    def test_a_published_release_stops_the_publication(self) -> None:
+        completed = self._wait("v1.2.3", self.released, "60", "0", mode="published")
+        self.assertNotEqual(0, completed.returncode)
+        self.assertIn("published, not a draft", completed.stdout + completed.stderr)
+
+    def test_a_release_of_another_tag_stops_the_publication(self) -> None:
+        completed = self._wait("v1.2.3", self.released, "60", "0", mode="other-tag")
+        self.assertNotEqual(0, completed.returncode)
+        self.assertIn("carries the tag", completed.stdout + completed.stderr)
+
+    def test_a_tag_that_points_at_another_commit_stops_the_publication(self) -> None:
+        completed = self._wait("v1.2.3", self.other, "60", "0")
+        self.assertNotEqual(0, completed.returncode)
+        self.assertIn("points at", completed.stdout + completed.stderr)
+
+    def test_a_release_of_an_unknown_repository_stops_the_wait(self) -> None:
+        completed = self._wait("v1.2.3", self.released, env={"GH_REPO": ""})
+        self.assertNotEqual(0, completed.returncode)
+        self.assertIn("GH_REPO", completed.stdout + completed.stderr)
+
+    def test_the_check_answers_whether_the_draft_is_there(self) -> None:
+        # The read-only job asks the same question once: the draft is there
+        # (exit 0), it is not there (exit 3), and anything else is a refusal
+        # (exit 1). It never waits, because a draft is invisible to a
+        # read-only credential.
+        there = self._wait("--check", "v1.2.3")
+        self.assertEqual(0, there.returncode, there.stdout + there.stderr)
+        absent = self._wait("--check", "v1.2.3", mode="missing", missing_times=1000)
+        self.assertEqual(3, absent.returncode, absent.stdout + absent.stderr)
+        published = self._wait("--check", "v1.2.3", mode="published")
+        self.assertEqual(1, published.returncode, published.stdout + published.stderr)
+        broken = self._wait("--check", "v1.2.3", mode="error")
+        self.assertEqual(1, broken.returncode, broken.stdout + broken.stderr)
+
+    def test_the_wait_never_creates_or_deletes_a_release(self) -> None:
+        # The draft belongs to semantic-release: the wait reads it and waits
+        # for it. It never creates a release of its own and never deletes one.
+        text = self.SCRIPT.read_text(encoding="utf-8")
+        self.assertNotIn("gh release create", text)
+        self.assertNotIn("gh release delete", text)
+
+
+class PublisherDraftWaitTest(unittest.TestCase):
+    """The wait for the draft: one script, asked by the two jobs.
+
+    The publisher holds `contents: write` and can see a draft; the read-only
+    job cannot. The question — what is the release of this tag — therefore
+    has ONE implementation, and the two jobs ask it in the two ways their
+    credentials allow.
+    """
+
+    maxDiff = None
+
+    def setUp(self) -> None:
+        self.workflow = _load(RELEASE_WORKFLOW)
+        self.text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+        self.script = ROOT / "scripts" / "release" / "wait-for-release-draft.sh"
+
+    def test_the_publisher_waits_for_the_draft_with_the_script(self) -> None:
+        publish = self.workflow["jobs"]["publish"]
+        step = _step_named(publish, "Attach the artifacts to the semantic-release draft")
+        self.assertIn(str(self.script.name), step["run"])
+        # The wait is the script's business: the step does not keep a loop of
+        # its own, and it does not sleep on its own.
+        self.assertNotIn("sleep ", step["run"])
+        self.assertNotIn("deadline=", step["run"])
+        # And the script is the one that checks the commit of the tag.
+        self.assertIn('"$GITHUB_SHA"', step["run"])
+
+    def test_the_read_only_job_asks_the_same_script(self) -> None:
+        meta = self.workflow["jobs"]["meta"]
+        step = _step_named(meta, "Tag must be the release main points at")
+        self.assertIn(str(self.script.name), step["run"])
+        self.assertIn("--check", step["run"])
+        # A read-only job cannot see a draft, so it must not wait for one and
+        # must not read the answer of the API as a verdict.
+        self.assertNotIn("|| true", step["run"])
+        self.assertNotIn("sleep ", step["run"])
+
+    def test_the_draft_is_asked_of_one_implementation(self) -> None:
+        # One script, two callers: a second copy of the rule would be a second
+        # opinion about the same release.
+        self.assertEqual(2, self.text.count("scripts/release/wait-for-release-draft.sh"))
+
+    def test_the_publisher_still_never_creates_or_deletes_a_release(self) -> None:
+        creates = 'gh release create "' + '$' + '{GITHUB_REF_NAME}'
+        deletes = 'gh release delete "' + '$' + '{GITHUB_REF_NAME}'
+        self.assertNotIn(creates, self.text)
+        self.assertNotIn(deletes, self.text)
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

@@ -82,6 +82,7 @@ jobs:
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
 
@@ -124,14 +125,37 @@ jobs:
           # to semantic-release: it carries the generated release notes, and this
           # workflow attaches its artifacts to that draft and publishes it. It is
           # never deleted and never recreated here.
-          is_draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq '.isDraft' 2>/dev/null || true)
-          if [ -n "$is_draft" ] && [ "$is_draft" != "true" ]; then
-            echo "::error::a published release already exists for $GITHUB_REF_NAME"
-            exit 1
-          fi
-          if [ "$is_draft" = "true" ]; then
-            echo "::notice::the semantic-release draft for $GITHUB_REF_NAME will be completed"
-          fi
+          #
+          # What this job can know is decided by what it may do: it reads and
+          # writes nothing, and GitHub shows a DRAFT release only to a
+          # credential with push access. A draft that exists therefore looks
+          # like "no release" from here, and this job must not pretend
+          # otherwise: the publisher — the job that holds `contents: write` —
+          # waits for the draft, and the wait is the one place that decides
+          # whether the draft is there.
+          #
+          # What this job CAN see is a PUBLISHED release, and a published
+          # release for this tag is a refusal: the tag was released already.
+          # And an API that cannot answer is a refusal as well — a check that
+          # could not run is not a check that passed.
+          #
+          # The question is asked through the same script the publisher waits
+          # with, so the answer is one answer: the script knows what a draft
+          # is, and this job does not keep a second opinion about it.
+          state=0
+          scripts/release/wait-for-release-draft.sh --check "$GITHUB_REF_NAME" || state=$?
+          case "$state" in
+            0)
+              echo "::notice::the semantic-release draft for $GITHUB_REF_NAME will be completed"
+              ;;
+            3)
+              echo "::notice::the release of $GITHUB_REF_NAME is not visible to a read-only job — the publisher waits for the draft"
+              ;;
+            *)
+              echo "::error::the release of $GITHUB_REF_NAME cannot be used — nothing is published"
+              exit 1
+              ;;
+          esac
 
       # The CI gate of THIS commit must be green, and the publisher proves it
       # itself — independently of the release pipeline that produced the tag.
@@ -1133,15 +1157,13 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --tags --force origin
-          actual=$(git rev-parse "$GITHUB_REF_NAME^{}")
-          [ "$actual" = "$GITHUB_SHA" ] \
-            || { echo "::error::tag $GITHUB_REF_NAME moved from $GITHUB_SHA to $actual"; exit 1; }
 
           # This is the check that the draft points at THIS commit. A GitHub
           # release is attached to its tag, so the tag's commit IS the
           # release's commit — and the draft's own `targetCommitish` is the
           # branch name semantic-release passed (`main`), which says nothing
-          # about which commit was released. The tag does.
+          # about which commit was released. The tag does, and the script
+          # below is what checks it.
 
           # The draft belongs to semantic-release: it carries the generated
           # release notes. This workflow attaches artifacts to THAT draft and
@@ -1149,30 +1171,24 @@ jobs:
           # and never rewrites the notes.
           #
           # The tag is pushed before the draft is created, so the tag-triggered
-          # run can arrive first. The wait is bounded: a draft that does not
-          # appear is a failure, not something to work around by creating a
-          # second release.
-          deadline=$((SECONDS + 600))
-          while :; do
-            draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft,tagName \
-              --jq '[.isDraft, .tagName] | join(" ")' 2>/dev/null || true)
-            if [ -n "$draft" ]; then
-              is_draft=${draft%% *}
-              [ "$is_draft" = "true" ] \
-                || { echo "::error::the release for $GITHUB_REF_NAME is published, not a draft"; exit 1; }
-              echo "the semantic-release draft for $GITHUB_REF_NAME is ready"
-              break
-            fi
-            [ "$SECONDS" -lt "$deadline" ] \
-              || { echo "::error::no semantic-release draft appeared for $GITHUB_REF_NAME"; exit 1; }
-            echo "waiting for the semantic-release draft of $GITHUB_REF_NAME"
-            sleep 15
-          done
+          # run can arrive first. The wait is bounded and it is a REFUSAL when
+          # the draft does not come: a draft that does not appear is a
+          # failure, not something to work around by creating a second
+          # release.
+          #
+          # The wait lives in one script, and the script is the one that owns
+          # the whole question: that the release of this tag exists, that it
+          # is a DRAFT (a published release is immutable), that it is the
+          # release of THIS tag, and that the tag of the checkout still points
+          # at the commit CI verified. It never creates a release, never
+          # deletes one and never touches the notes.
+          scripts/release/wait-for-release-draft.sh "$GITHUB_REF_NAME" "$GITHUB_SHA"
 
           # `--clobber` replaces an asset of the same name with the file that
           # was just built and verified. A retry of the same tag replaces its
           # own artifact; it can never put a different version's artifact under
-          # an existing tag, because the tag's commit is checked above.
+          # an existing tag, because the tag's commit is checked by the script
+          # above.
           gh release upload "$GITHUB_REF_NAME" dist/* --clobber
 
       - name: Verify the draft release assets
