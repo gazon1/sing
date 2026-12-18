@@ -603,10 +603,10 @@ class SyncEnginePullTest {
         /** How many times the snapshot was fetched — the retry evidence. */
         var snapshotCalls = 0
 
-        override suspend fun getProfileSnapshot(): List<JsonObject> {
+        override suspend fun getProfileSnapshot(): ProfileSnapshot {
             snapshotCalls++
             failure?.let { throw it }
-            return snapshot
+            return ProfileSnapshot(snapshot, 0L)
         }
     }
 

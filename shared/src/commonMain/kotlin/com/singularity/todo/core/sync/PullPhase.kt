@@ -45,17 +45,13 @@ internal class PullPhase(
      *
      * Used by the pull path for one case only: an event whose payload arrived
      * and could not be read. The event is recorded here, so a remote change this
-     * device dropped is a row somebody can find rather than a log line nobody
-     * reads — and the cursor advances past it only once the row is written.
+     * device could not apply is available for diagnosis. The cursor stays before
+     * that event even after a successful shelf write.
      *
-     * The order matters: a row that was not written is a change that was lost,
-     * and a cursor that moved past it would hide the loss from every later pull.
-     * So a failed write stalls the pull at that event, and the event is delivered
-     * again once the database can hold it.
+     * The write and trim form one diagnostic transaction. A failure is reported
+     * separately, and the event is delivered again on the next pull.
      *
-     * Required, and not nullable: a pull without a shelf would drop every event
-     * it could not read and move the cursor past it, so the loss would leave no
-     * trace. A missing shelf is a wiring mistake, and it has to be a mistake the
+     * Required, and not nullable: a pull without a shelf would leave no diagnostic record of the malformed event. A missing shelf is a wiring mistake, and it has to be a mistake the
      * compiler refuses rather than a default nobody notices.
      */
     private val deadLetterDao: SyncDeadLetterDao,
@@ -80,6 +76,21 @@ internal class PullPhase(
     private var profileSnapshotSynchronizedForOwner: String? = null
 
     /**
+     * The LSN each account's profile snapshot was taken at, per owner.
+     *
+     * The snapshot is the account's state as of the moment it was read, and the feed
+     * is a stream of documents as they were when their events were committed. An event
+     * at or below the boundary was committed before the snapshot was read, so the
+     * snapshot already carries it; applying the event afterwards would put the older
+     * document back on top of the newer one — a regression the cursor would then make
+     * permanent.
+     *
+     * Per owner, because the snapshot is account-scoped: one account's boundary says
+     * nothing about another's events.
+     */
+    private val profileSnapshotBoundaryLsn = mutableMapOf<String, Long>()
+
+    /**
      * What one pulled event did, from the loop's point of view.
      */
     private sealed interface PullStep {
@@ -90,30 +101,35 @@ internal class PullPhase(
         data object Skipped : PullStep
 
         /**
-         * Applied by no means, and never will be: the payload was absent or was not a
-         * document. The cursor advances — the same bytes will arrive again, and blocking
-         * here would end the account's sync over one unusable row — but the event is
-         * counted as dropped and the reason is logged.
+         * The snapshot already carries this event: the event was committed before the
+         * snapshot was read, so the snapshot holds the newer document. The cursor
+         * advances — the change is in the local store, courtesy of the snapshot.
+         */
+        data object Superseded : PullStep
+
+        /**
+         * Applied by no means, and never will be by this build — but the sender will
+         * send it again (a document that predates the series model). The cursor
+         * advances, the event is counted as dropped, and the reason is logged.
          */
         data class AppliedButUnusable(val reason: String) : PullStep
 
         /**
-         * The payload was there and could not be read: it is not a document, or it
-         * does not decode into one.
-         *
-         * The event is recorded in the dead-letter store. The recording is the
-         * difference: a corrupt payload is a remote change this device dropped,
-         * and a dropped remote change is a divergence between the server's state
-         * and this device's.
-         *
-         * The cursor advances once the row is written and kept — the server sends the
-         * same bytes on every delivery, so waiting cannot make the bytes readable —
-         * but it does not advance when the row could not be written, or when the trim
-         * that follows the write failed: an event that was neither applied nor
-         * recorded is a change nobody can find again, and the next pull must deliver
-         * it once more.
+         * An absent or malformed document. Record the diagnostic, then stop before
+         * this event whether the shelf write succeeds or fails.
          */
         data class Corrupt(val reason: String) : PullStep
+
+        /**
+         * Applied by no means, and never will be by this build: the protocol version is
+         * above the one this build speaks. The cursor
+         * holds — the event is not consumed and not discarded, and the server offers it
+         * again on the next pull, where a build that can read it applies it (#3760).
+         *
+         * The pull stops here. The events after it are newer than it, and applying them
+         * over a hole would leave a state no ordering of the feed could explain.
+         */
+        data class Unsupported(val reason: String) : PullStep
 
         /**
          * Not applied, and a later attempt might succeed. The cursor stays here, so the
@@ -146,6 +162,9 @@ internal class PullPhase(
         scope: SyncScope,
     ): PullStep {
         if (!event.belongsTo(scope)) return PullStep.Skipped
+        if (event.protocolVersion <= SyncProtocol.CURRENT_PROTOCOL_VERSION && isSupersededBySnapshot(event, scope)) {
+            return PullStep.Superseded
+        }
         // Merge the received HLC into the local clock so the local device advances to
         // meet the remote clock. Without this, a device behind a day never catches up
         // and loses every field conflict silently (#179).
@@ -165,17 +184,39 @@ internal class PullPhase(
             }
 
             is ApplyOutcome.Skipped -> {
-                if (outcome.corrupt) {
-                    PullStep.Corrupt(outcome.reason)
-                } else {
-                    PullStep.AppliedButUnusable(outcome.reason)
-                }
+                // The sender will send it again, so the cursor may move past it.
+                PullStep.AppliedButUnusable(outcome.reason)
+            }
+
+            is ApplyOutcome.Corrupt -> {
+                PullStep.Corrupt(outcome.reason)
             }
 
             is ApplyOutcome.Failed -> {
                 PullStep.Unappliable
             }
+
+            is ApplyOutcome.Unsupported -> {
+                PullStep.Unsupported(outcome.reason)
+            }
         }
+    }
+
+    /**
+     * Whether the account's snapshot already carries this event.
+     *
+     * Only the types whose catch-up is a snapshot take part: the snapshot says nothing
+     * about a task or a note, so a task event is never superseded by it however old it
+     * is. The rule is the matrix's, read from [SyncContract.catchUp], so a type that
+     * joins the protocol with a snapshot of its own is covered by the same rule.
+     */
+    private fun isSupersededBySnapshot(
+        event: SyncEvent,
+        scope: SyncScope,
+    ): Boolean {
+        if (SyncContract.catchUp(event.entityType) != SyncContract.CatchUp.ServerSnapshot) return false
+        val boundary = profileSnapshotBoundaryLsn[scope.ownerId] ?: return false
+        return event.serverLsn <= boundary
     }
 
     /**
@@ -296,18 +337,32 @@ internal class PullPhase(
     /**
      * Applies the server's account-scoped profile snapshot through the normal
      * profile handler. Idempotent: live documents upsert the profile, tombstones
-     * remove it with its content. Runs before the feed so newer feed events apply
-     * after the snapshot.
+     * remove it with its content.
+     *
+     * ## How the snapshot and the feed are ordered
+     *
+     * The snapshot is the account's state *now*; the feed's events are documents as they
+     * were when they were committed. The two overlap, and the older one must not land
+     * on top of the newer one — so the snapshot states the LSN it was taken at, and the
+     * events at or below that LSN are skipped (see [isSupersededBySnapshot]). The
+     * ordering therefore does not depend on which of the two is read first: the
+     * boundary decides.
+     *
+     * The snapshot runs before the feed, so a client that upgraded past profile events
+     * has them restored even when the feed itself stops.
      */
     private suspend fun reconcileProfileSnapshot(scope: SyncScope): AppError? {
         if (profileSnapshotSynchronizedForOwner == scope.ownerId) return null
-        val documents =
+        val snapshot =
             fetchProfileSnapshot().getOrElse { failure ->
                 return failure as? AppError ?: failure.toAppError()
             }
-        val error = applyProfileSnapshotDocuments(documents)
+        val error = applyProfileSnapshotDocuments(snapshot.documents, scope)
         if (error == null) {
             profileSnapshotSynchronizedForOwner = scope.ownerId
+            // The boundary is recorded only after the snapshot has been applied: a
+            // snapshot that failed to apply has not superseded anything.
+            profileSnapshotBoundaryLsn[scope.ownerId] = snapshot.boundaryLsn
         }
         return error
     }
@@ -321,7 +376,7 @@ internal class PullPhase(
      * rule the pull's own boundary follows.
      */
     @Suppress("TooGenericExceptionCaught") // a transport fails in many ways; the fatal ones must escape
-    private suspend fun fetchProfileSnapshot(): Result<List<JsonObject>> =
+    private suspend fun fetchProfileSnapshot(): Result<ProfileSnapshot> =
         try {
             Result.success(api.getProfileSnapshot())
         } catch (e: CancellationException) {
@@ -330,7 +385,10 @@ internal class PullPhase(
             Result.failure(e.toAppError())
         }
 
-    private suspend fun applyProfileSnapshotDocuments(documents: List<JsonObject>): AppError? {
+    private suspend fun applyProfileSnapshotDocuments(
+        documents: List<JsonObject>,
+        scope: SyncScope,
+    ): AppError? {
         if (documents.isEmpty()) return null
         val handler =
             getHandlers()[DocType.Profile] ?: return AppError.Persistence(
@@ -338,7 +396,7 @@ internal class PullPhase(
                 code = "sync.profile_snapshot_unavailable",
             )
         for (document in documents) {
-            val error = applyProfileSnapshotDocument(document, handler)
+            val error = applyProfileSnapshotDocument(document, handler, scope)
             if (error != null) return error
         }
         return null
@@ -354,6 +412,7 @@ internal class PullPhase(
     private suspend fun applyProfileSnapshotDocument(
         document: JsonObject,
         handler: EntityApply,
+        scope: SyncScope,
     ): AppError? {
         val entityId =
             (document["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -382,6 +441,10 @@ internal class PullPhase(
             }
         return when (outcome) {
             ApplyOutcome.Applied -> {
+                // The shadow is the base the next local diff is taken against, so a
+                // snapshot that does not update it leaves the next local edit diffing
+                // against a state the server has already moved past.
+                refreshShadow(event, scope)
                 null
             }
 
@@ -401,6 +464,29 @@ internal class PullPhase(
                     code = "sync.profile_snapshot_failed",
                 )
             }
+
+            is ApplyOutcome.Corrupt -> {
+                val error =
+                    AppError.Network(
+                        "Profile snapshot document $entityId could not be read: ${outcome.reason}",
+                        code = UNSUPPORTED_EVENT_CODE,
+                    )
+                phases.protocolViolation(error)
+                error
+            }
+
+            is ApplyOutcome.Unsupported -> {
+                // The snapshot is the account's current profile documents; a document
+                // this build cannot read is the same standing condition as an
+                // unreadable event in the feed — this app is too old for the server.
+                val error =
+                    AppError.Network(
+                        "Profile snapshot document $entityId could not be read: ${outcome.reason}",
+                        code = UNSUPPORTED_EVENT_CODE,
+                    )
+                phases.protocolViolation(error)
+                error
+            }
         }
     }
 
@@ -414,7 +500,7 @@ internal class PullPhase(
     ): PageResult {
         var maxLsn = sinceLsn
         var readFrom = sinceLsn
-        var stalled: String? = null
+        var stalled: Stalled? = null
         var received = 0
         var applied = 0
         var dropped = 0
@@ -427,24 +513,22 @@ internal class PullPhase(
                     limit = PULL_PAGE_SIZE,
                     capabilities = SyncContract.CURRENT_CAPABILITIES,
                 )
-            if (page.protocolViolations.isNotEmpty()) {
-                page.protocolViolations.forEach { violation ->
-                    dropped++
-                    phases.protocolViolation(
-                        AppError.Network(violation.reason, code = violation.code),
-                    )
-                }
-            }
+            val violation = page.protocolViolations.minByOrNull { it.serverLsn }
             if (page.events.isEmpty() && !page.hasMore && page.protocolViolations.isEmpty()) {
                 val next = maxOf(readFrom, page.nextLsn)
                 if (next > readFrom) maxLsn = maxOf(maxLsn, next)
                 keepGoing = false
             } else {
                 received += page.events.size
-                val outcome = applyPage(page.events, scope)
+                val readablePrefix =
+                    if (violation == null) page.events else page.events.filter { it.serverLsn < violation.serverLsn }
+                val outcome = applyPage(readablePrefix, scope)
                 applied += outcome.applied
                 dropped += outcome.dropped
-                stalled = outcome.stalled
+                stalled = outcome.stalled ?: violation?.let {
+                    phases.protocolViolation(AppError.Network(it.reason, code = it.code))
+                    unreadableEvent(it.serverLsn, it.reason)
+                }
 
                 val next =
                     maxOf(
@@ -495,7 +579,7 @@ internal class PullPhase(
     private suspend fun finishPull(
         scope: SyncScope,
         maxLsn: Long,
-        stalled: String?,
+        stalled: Stalled?,
         received: Int,
         applied: Int,
         dropped: Int,
@@ -528,16 +612,7 @@ internal class PullPhase(
         }
 
         if (stalled != null) {
-            return stalledPull(
-                AppError.Persistence(
-                    "Sync stopped: $stalled. The events after it will keep arriving, " +
-                        "and this device will not apply them until that one can be.",
-                    code = "sync.pull_stalled",
-                ),
-                received,
-                applied,
-                dropped,
-            )
+            return stalledPull(stalled.error, received, applied, dropped)
         }
 
         if (!stateRepository.recordSuccessfulSync(scope, clock.now().toEpochMilliseconds())) {
@@ -592,13 +667,12 @@ internal class PullPhase(
         var applied = 0
         var dropped = 0
         var maxLsn = 0L
-        var stalled: String? = null
+        var stalled: Stalled? = null
 
         for (event in page) {
             // One exit for the loop. A step that stops the page says so here,
             // and the loop leaves once — two breaks in one loop are two places
             // to forget one of them.
-            var stop = false
             when (val step = applyEvent(event, scope)) {
                 PullStep.Done -> {
                     applied++
@@ -607,6 +681,15 @@ internal class PullPhase(
 
                 PullStep.Skipped -> {
                     dropped++
+                    maxLsn = maxOf(maxLsn, event.serverLsn)
+                }
+
+                PullStep.Superseded -> {
+                    // Counted as applied: the change is in the local store, courtesy of
+                    // the snapshot that superseded the event. The cursor advances —
+                    // the event is not needed any more, and re-delivering it would put
+                    // an older document on top of the snapshot's newer one.
+                    applied++
                     maxLsn = maxOf(maxLsn, event.serverLsn)
                 }
 
@@ -620,55 +703,82 @@ internal class PullPhase(
                 }
 
                 is PullStep.Corrupt -> {
-                    dropped++
-                    when (val shelved = recordCorruptEvent(event, scope, step.reason)) {
-                        is ShelfOutcome.Shelved -> {
-                            maxLsn = maxOf(maxLsn, event.serverLsn)
-                            log.w {
-                                "Skipping an undecodable event at lsn=${event.serverLsn}: ${step.reason}; " +
-                                    "cursor advances, the change is not applied, the event is shelved"
-                            }
-                        }
+                    stalled = stallCorruptEvent(event, scope, step.reason)
+                }
 
-                        is ShelfOutcome.Failed -> {
-                            // The event is neither applied nor recorded. Moving the cursor
-                            // past it would drop the change for good and hide the loss, so
-                            // the pull stops here: the event is delivered again on the next
-                            // cycle, and is shelved once the database can hold it.
-                            stalled =
-                                "an undecodable event at lsn=${event.serverLsn} could not be shelved"
-                            log.e(shelved.error) {
-                                "The undecodable event at lsn=${event.serverLsn} could not be shelved: " +
-                                    "cursor stays at $maxLsn, the event will be delivered again"
-                            }
-                            stop = true
-                        }
-                    }
+                is PullStep.Unsupported -> {
+                    stalled = unreadableEvent(event.serverLsn, step.reason)
                 }
 
                 PullStep.Unappliable -> {
                     dropped++
-                    stalled = "an event this client cannot apply is at lsn=${event.serverLsn}"
+                    stalled =
+                        Stalled(
+                            AppError.Persistence(
+                                "Sync stopped: an event this client cannot apply is at " +
+                                    "lsn=${event.serverLsn}. $STALL_TAIL",
+                                code = "sync.pull_stalled",
+                            ),
+                        )
                     log.w {
                         "Dropping event at lsn=${event.serverLsn} for type " +
                             "${event.entityType.key}; cursor stays at $maxLsn"
                     }
-                    stop = true
                 }
 
                 PullStep.ScopeGone -> {
-                    dropped++
-                    stalled = "the profile this pull belongs to was deleted"
-                    log.w {
-                        "The profile of this pull was deleted while it was running; " +
-                            "cursor stays at $maxLsn, nothing is written into the deleted profile"
-                    }
-                    stop = true
+                    stalled =
+                        Stalled(
+                            AppError.Persistence(
+                                "Sync stopped: the profile this pull belongs to was deleted.",
+                                code = "sync.pull_scope_gone",
+                            ),
+                        )
                 }
             }
-            if (stop) break
+            if (stalled != null) break
         }
         return PageOutcome(applied, dropped, maxLsn, stalled)
+    }
+
+    private suspend fun stallCorruptEvent(
+        event: SyncEvent,
+        scope: SyncScope,
+        reason: String,
+    ): Stalled =
+        when (val shelved = recordCorruptEvent(event, scope, reason)) {
+            ShelfOutcome.Shelved -> {
+                log.w { "Corrupt event at lsn=${event.serverLsn} is shelved; cursor holds before it" }
+                unreadableEvent(event.serverLsn, reason)
+            }
+
+            is ShelfOutcome.Failed -> {
+                log.e(shelved.error) {
+                    "The undecodable event at lsn=${event.serverLsn} could not be shelved; cursor holds before it"
+                }
+                Stalled(
+                    AppError.Persistence(
+                        "Sync stopped: an undecodable event at lsn=${event.serverLsn} " +
+                            "could not be shelved. $STALL_TAIL",
+                        code = "sync.pull_stalled",
+                        cause = shelved.error,
+                    ),
+                )
+            }
+        }
+
+    private fun unreadableEvent(
+        lsn: Long,
+        reason: String,
+    ): Stalled {
+        val error =
+            AppError.Network(
+                "Sync stopped: an event this app cannot read is at lsn=$lsn ($reason). $STALL_TAIL",
+                code = UNSUPPORTED_EVENT_CODE,
+            )
+        log.w { error.message.orEmpty() }
+        phases.protocolViolation(error)
+        return Stalled(error)
     }
 
     /**
@@ -684,11 +794,9 @@ internal class PullPhase(
      *
      * ## What a failed write means
      *
-     * The row is the only trace of the change this device dropped. A write that
-     * failed leaves no trace, so the caller must not treat the event as handled:
-     * the outcome says whether the row was written, and a failure is handed to the
-     * caller so the cursor can stay before the event and the event can be
-     * delivered again once the database can hold it.
+     * The outcome reports whether the diagnostic was recorded. A failure is handed
+     * to the caller, while either outcome holds the cursor before the event and
+     * allows redelivery from the server.
      *
      * The write and the trim that follows it are one operation on the shelf's side
      * (see `SyncDeadLetterDao.shelveInboundAndTrim`): a trim that failed means the
@@ -759,10 +867,9 @@ internal class PullPhase(
      * What became of an event that could not be read.
      *
      * Two answers, because there are two situations and they mean different
-     * things to the cursor:
+     * things to diagnostics. Both hold the cursor:
      *
-     * - [Shelved] — the row is written, so the change is on record and the cursor
-     *   may move past the event.
+     * - [Shelved] — the diagnostic row is written, and the cursor stays before the event.
      * - [Failed] — the row could not be written, or the shelf could not be trimmed
      *   around it, so the change is not on record anywhere; the cursor must stay
      *   before the event.
@@ -774,5 +881,32 @@ internal class PullPhase(
     }
 
     /** What one page of the feed cost, and whether it stopped early. */
-    private data class PageOutcome(val applied: Int, val dropped: Int, val maxLsn: Long, val stalled: String?)
+    private data class PageOutcome(val applied: Int, val dropped: Int, val maxLsn: Long, val stalled: Stalled?)
+
+    /**
+     * Why the pull stopped, and what the failure is called.
+     *
+     * The two stalls are different facts, and they are reported under different codes
+     * so a dashboard can tell them apart: an event this build cannot read is a
+     * standing condition about the server (this app is too old, and an update is what
+     * ends it), while an event this client cannot apply is a per-event failure.
+     */
+    private data class Stalled(val error: AppError)
+
+    private companion object {
+        /**
+         * The code for a standing condition: the server holds an event (or a snapshot
+         * document) this build cannot read.
+         *
+         * Separate from `sync.pull_stalled`, which is the per-event failure. This one
+         * says the same thing every cycle until the app is updated, so it is grouped on
+         * its own.
+         */
+        const val UNSUPPORTED_EVENT_CODE = "sync.unsupported_event"
+
+        /** The tail every stall message ends with, so the two stalls read alike. */
+        const val STALL_TAIL =
+            "The events after it will keep arriving, and this device will not apply them " +
+                "until that one can be."
+    }
 }

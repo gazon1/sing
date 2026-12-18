@@ -196,9 +196,28 @@ class SyncCapabilitiesTest {
                         .getValue("p_device_id") as JsonPrimitive
                 ).content,
             )
-            assertEquals(1, profiles.size)
-            assertEquals("p1", (profiles.single().getValue("id") as JsonPrimitive).content)
+            assertEquals(1, profiles.documents.size)
+            assertEquals("p1", (profiles.documents.single().getValue("id") as JsonPrimitive).content)
+            assertEquals(0L, profiles.boundaryLsn, "a server that states no boundary supersedes nothing")
             assertEquals("sync_profile_snapshot", rpc.calls.last().first)
+        }
+
+    @Test
+    fun `the profile snapshot reads the boundary the server states`() =
+        runTest {
+            // The boundary is what tells the client which of the feed's events the
+            // snapshot already carries. A server that states it is the case that
+            // matters; the one that does not is answered with zero, which supersedes
+            // nothing (the old behaviour).
+            val rpc =
+                RecordingRpc { _, _ ->
+                    """{"profiles":[{"id":"p1"}],"boundaryLsn":42}"""
+                }
+
+            val snapshot = SupabaseSyncApiClient(rpc).getProfileSnapshot()
+
+            assertEquals(42L, snapshot.boundaryLsn)
+            assertEquals(1, snapshot.documents.size)
         }
 
     private fun docTypesExceptProfile(): Set<DocType> =

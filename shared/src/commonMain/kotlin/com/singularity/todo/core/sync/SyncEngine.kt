@@ -172,29 +172,29 @@ sealed interface SyncEngineStatus {
  * makes that possible lives on the push side. If a version comparison is ever added
  * here, the arm comes back with it — and `ApplyOutcomeArmsTest` fails until someone
  * explains why.
+ *
+ * ## Unreadable events
+ *
+ * [Unsupported] describes an event written with a protocol this build cannot read.
+ * [Corrupt] describes an absent or malformed document in a supported protocol.
+ * Both hold the cursor and are redelivered on the next pull. Corrupt additionally
+ * records a diagnostic on the shelf. The shelf result reports diagnostic storage
+ * and does not acknowledge the event (#3760, #3793).
  */
 sealed interface ApplyOutcome {
     data object Applied : ApplyOutcome
 
     /**
-     * Whether the event was *there* and could not be read.
+     * This event cannot be applied, and the sender will send it again — a document that
+     * predates the series model, whose sender repairs and re-pushes it. Retrying
+     * re-delivers the same bytes, so the cursor advances past it and the event is counted
+     * as dropped.
      *
-     * A payload that is present but is not a document, or that does not decode
-     * into one, is corrupt: the bytes arrived and this device cannot make sense
-     * of them. A payload that is absent, or an event written by a newer client,
-     * is not corrupt — there is nothing broken to record.
-     *
-     * The difference decides whether the event is shelved as a record of a remote
-     * change this device dropped, or merely counted as dropped. #2493.
-     *
-     * An event that cannot be applied and never will be — a payload that is absent, or
-     * written by a newer client — is not corrupt: there is nothing broken to record.
-     * Retrying re-delivers the same bytes, so the cursor advances past it and the event
-     * is counted as dropped. Advancing is the whole point: a permanently unusable event
-     * that blocked the cursor would stop the account syncing anything else, forever,
-     * over one bad row.
+     * Advancing is safe here and only here: the change is not lost, because the device
+     * that made it is going to make it again. A permanently unusable event whose sender
+     * will *not* repeat it is [Unsupported], not this.
      */
-    data class Skipped(val reason: String, val corrupt: Boolean = false) : ApplyOutcome
+    data class Skipped(val reason: String) : ApplyOutcome
 
     /**
      * This event could not be applied but a later attempt might succeed — a delete
@@ -202,6 +202,28 @@ sealed interface ApplyOutcome {
      * event is delivered again on the next cycle.
      */
     data class Failed(val reason: String) : ApplyOutcome
+
+    /**
+     * This event was delivered and this build cannot read it — a protocol version
+     * above the one this build speaks.
+     *
+     * The cursor stays where it is. The event is not consumed and not discarded: the
+     * server still holds it, the next pull is offered it again, and a build that can
+     * read it applies it then. Nothing re-sends it in the meantime — the client that
+     * wrote it believes it succeeded — so advancing past it would lose the change for
+     * this device for good.
+     *
+     * The pull stops here rather than skipping the event and carrying on: the events
+     * after it are newer than it, and applying them while this one is missing would
+     * put the device in a state that no ordering of the feed could explain.
+     */
+    data class Unsupported(val reason: String) : ApplyOutcome
+
+    /**
+     * A document is absent or malformed. The pull records it on the diagnostic shelf
+     * and holds the cursor before the event, independently of the shelf write result.
+     */
+    data class Corrupt(val reason: String) : ApplyOutcome
 }
 
 /**

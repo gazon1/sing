@@ -8,6 +8,34 @@ issue: '#2493'
 
 # The pull cursor moves only over an event that was shelved
 
+## Reconciliation with dev (2026-12-18, PR #3684, #3793)
+
+The cursor-advancement decision below is historical. It is superseded by
+the agreed contract from #3760 and #3793 for Unsupported and Corrupt events,
+including advancement after a successful shelf transaction. The transactional
+shelf, row protection, scope guards and delivery counter decisions remain accepted.
+
+A supported-protocol event whose document is absent, malformed or cannot be
+decoded is Corrupt. The pull attempts its diagnostic shelf transaction. On
+success it reports sync.unsupported_event; on write or trim failure it reports
+sync.pull_stalled. In either case the cursor holds before the event, later events
+are not applied, and the successful-sync mark stays unchanged.
+
+An unknown type or future protocol is Unsupported and holds the cursor without
+a corrupt shelf entry. An unappliable event holds the cursor on a recoverable
+failure; ScopeGone retains its liveness protection. Applied events, intentional
+skips and server capability filtering follow the existing contract. Redelivery
+of Corrupt retains the original payload, identity and first-sighting timestamps,
+and increments the delivery counter in the receiving scope. Once the event can
+be applied, the pull continues; the diagnostic record remains subject to normal
+shelf retention.
+
+The implementation of #3760 arrived in dev via #3772. #3783 addressed
+preservation of unknown document fields. See the two specifications under
+specs/017-reliable-calendar-sync and specs/017-sync-recovery-and-consistent-snapshots.
+
+## Original decision (historical)
+
 ## Context
 
 The pull reads a page of events, applies what it can, and moves the cursor

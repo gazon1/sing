@@ -50,9 +50,7 @@ class SyncEnginePullDeadLetterTest {
      * A payload that is there and is not a document is shelved as an inbound row.
      *
      * The bytes arrived and this device cannot make sense of them, so the event is
-     * corrupt: the cursor moves past it (the server sends the same bytes on every
-     * delivery, so waiting cannot help and blocking here would end the account's sync
-     * over one bad row), the event is counted as dropped, and it is written to the
+     * corrupt: the cursor holds before it, the pull fails, and the event is written to the
      * shelf — with everything that identifies it, because a row nobody can place is a
      * row nobody can act on.
      */
@@ -76,15 +74,10 @@ class SyncEnginePullDeadLetterTest {
                 )
             engine.registerApplyingHandler(DocType.Task, PullEventHandler(writer = fakeSyncDocumentWriter())) { }
 
-            val pull = (engine.syncOnce() as SyncOutcome.Completed).pull.getOrThrow()
+            val pull = (engine.syncOnce() as SyncOutcome.Completed).pull
 
-            assertEquals(0, pull.applied, "an unreadable payload is not applied")
-            assertEquals(1, pull.dropped, "and it is counted as dropped")
-            assertEquals(
-                10L,
-                state.lastLsn(syncScope),
-                "the cursor advances past it: the same bytes will arrive again, and blocking here ends the sync",
-            )
+            assertEquals("sync.unsupported_event", assertIs<AppError.Network>(pull.exceptionOrNull()).code)
+            assertEquals(0L, state.lastLsn(syncScope), "the cursor holds before the corrupt event")
 
             val row = assertNotNull(shelf.rows.singleOrNull(), "the event is on the shelf")
             assertTrue(
@@ -98,9 +91,9 @@ class SyncEnginePullDeadLetterTest {
             assertTrue(row.payload.contains("not a document"), "the payload as it arrived is the evidence")
             assertNotNull(row.lastError, "and the reason it could not be read is kept with it")
             assertEquals(1, row.attempts, "the first sighting is one delivery")
-            assertNotNull(
+            assertNull(
                 state.get(syncScope).lastSuccessfulSyncAt,
-                "a pull that got through the event stamps a successful sync",
+                "a stalled pull does not stamp a successful sync",
             )
         }
 
@@ -110,7 +103,7 @@ class SyncEnginePullDeadLetterTest {
      *
      * The same class of failure as a payload that is not a document at all — the bytes
      * are there and this device cannot read them — and it gets the same treatment: the
-     * cursor moves, the event is dropped, and the event is shelved. The decode happens
+     * cursor holds and the event is shelved. The decode happens
      * in the apply, so the test throws from the apply: the writer's `upsert` is where a
      * real document fails to decode, and that is the failure this path exists for.
      */
@@ -139,10 +132,10 @@ class SyncEnginePullDeadLetterTest {
                 throw SerializationException("the document does not decode")
             }
 
-            val pull = (engine.syncOnce() as SyncOutcome.Completed).pull.getOrThrow()
+            val pull = (engine.syncOnce() as SyncOutcome.Completed).pull
 
-            assertEquals(1, pull.dropped, "an event that could not be read is dropped")
-            assertEquals(10L, state.lastLsn(syncScope), "and the cursor advances past it")
+            assertEquals("sync.unsupported_event", assertIs<AppError.Network>(pull.exceptionOrNull()).code)
+            assertEquals(0L, state.lastLsn(syncScope), "the cursor holds before the corrupt event")
 
             val row = assertNotNull(shelf.rows.singleOrNull(), "the event is on the shelf")
             assertTrue(row.patchId.startsWith(SyncDeadLetterEntity.INBOUND_PREFIX))
@@ -156,6 +149,7 @@ class SyncEnginePullDeadLetterTest {
             engine.syncOnce()
 
             assertEquals(1, shelf.rows.size, "one logical event is one row")
+            assertEquals(row.copy(attempts = 2), shelf.rows.single())
         }
 
     /**
@@ -168,7 +162,7 @@ class SyncEnginePullDeadLetterTest {
      * every cycle, so the account's sync would be wedged on one unreadable event of
      * its own.
      *
-     * The cursor moves past the event because the event is on record — and the row is
+     * The cursor holds before the event even when it is on record — and the row is
      * filed in the account namespace, because an account-scoped event belongs to the
      * account rather than to one of its profiles. A profile-scoped event is shelved in
      * the profile scope, as the test above shows.
@@ -197,14 +191,10 @@ class SyncEnginePullDeadLetterTest {
                 )
             engine.registerApplyingHandler(DocType.Profile, PullEventHandler(writer = fakeSyncDocumentWriter())) { }
 
-            val pull = (engine.syncOnce() as SyncOutcome.Completed).pull.getOrThrow()
+            val pull = (engine.syncOnce() as SyncOutcome.Completed).pull
 
-            assertEquals(1, pull.dropped, "the unreadable event is dropped")
-            assertEquals(
-                10L,
-                state.lastLsn(accountScope),
-                "and the cursor advances past it: the event is on the shelf",
-            )
+            assertEquals("sync.unsupported_event", assertIs<AppError.Network>(pull.exceptionOrNull()).code)
+            assertEquals(0L, state.lastLsn(accountScope), "the cursor holds before the corrupt event")
 
             val row = assertNotNull(shelf.rows.singleOrNull(), "the event is on the shelf")
             assertEquals("", row.profileId, "in the account namespace")
@@ -426,7 +416,7 @@ class SyncEnginePullDeadLetterTest {
      * The stall is only half of the contract: the other half is that the pull recovers.
      * The cursor stayed before the event, so the next pull asks from there, receives the
      * same event again, and shelves it now that the database can hold it — and then the
-     * cursor moves past it. Without this the stall would be a permanent loss that only
+     * cursor still holds. Without the diagnostic the failure would be one that only
      * looked like a pause.
      */
     @Test
@@ -457,10 +447,10 @@ class SyncEnginePullDeadLetterTest {
             // The database comes back.
             shelf.recover()
 
-            val pull = (engine.syncOnce() as SyncOutcome.Completed).pull.getOrThrow()
+            val pull = (engine.syncOnce() as SyncOutcome.Completed).pull
 
-            assertEquals(1, pull.dropped, "the event was delivered again and dropped again")
-            assertEquals(10L, state.lastLsn(syncScope), "and now the cursor moves past it")
+            assertEquals("sync.unsupported_event", assertIs<AppError.Network>(pull.exceptionOrNull()).code)
+            assertEquals(0L, state.lastLsn(syncScope), "the cursor still holds after the shelf recovers")
             val row = assertNotNull(backing.rows.singleOrNull(), "the event is on the shelf")
             assertTrue(row.patchId.startsWith(SyncDeadLetterEntity.INBOUND_PREFIX))
             assertEquals(1, row.attempts, "and this is its first delivery that was kept")
@@ -500,7 +490,7 @@ class SyncEnginePullDeadLetterTest {
      *
      * The pull writes the row and trims the shelf in one breath, and the trim is what
      * keeps the shelf at its cap. If the trim could drop the row the pull has just
-     * written, the pull would report the event as shelved and move the cursor past it —
+     * written, the pull would report a diagnostic that is missing —
      * while the row is gone, and the event is lost with nothing to say so.
      *
      * Every row on the shelf here carries the same timestamp, which is what the pull
@@ -530,14 +520,10 @@ class SyncEnginePullDeadLetterTest {
                 )
             engine.registerApplyingHandler(DocType.Task, PullEventHandler(writer = fakeSyncDocumentWriter())) { }
 
-            val pull = (engine.syncOnce() as SyncOutcome.Completed).pull.getOrThrow()
+            val pull = (engine.syncOnce() as SyncOutcome.Completed).pull
 
-            assertEquals(1, pull.dropped, "the event was dropped, as an unreadable event is")
-            assertEquals(
-                10L,
-                state.lastLsn(syncScope),
-                "the cursor moves past it: the event is on the shelf",
-            )
+            assertEquals("sync.unsupported_event", assertIs<AppError.Network>(pull.exceptionOrNull()).code)
+            assertEquals(0L, state.lastLsn(syncScope), "the cursor holds even with the diagnostic on the shelf")
             val shelved =
                 assertNotNull(
                     shelf.rows.firstOrNull { it.entityId == "e-10" },
@@ -847,6 +833,208 @@ class SyncEnginePullDeadLetterRoomTest {
     private val clock = MutableClock()
 
     @Test
+    fun `a newer protocol version holds the cursor without shelving the document`() =
+        runTest {
+            SyncReliabilityFixture().use { fixture ->
+                fixture.seed()
+                val active = SyncReliabilitySeed.liveScope
+                val futureEvent =
+                    syncEvent {
+                        serverLsn = 10
+                        profileId = active.profileId
+                        data = jsonObject("title" to "future")
+                    }.copy(protocolVersion = SyncProtocol.CURRENT_PROTOCOL_VERSION + 1)
+                val api = FakeSyncApiClient(pullEvents = listOf(futureEvent), authenticatedAs = active.ownerId)
+                fixture.engine(this, api, clock, active).use { engine ->
+                    engine.registerApplyingHandler(
+                        DocType.Task,
+                        PullEventHandler(writer = fakeSyncDocumentWriter()),
+                    ) { error("unsupported protocol must not dispatch a document") }
+                    val outcome = (engine.syncOnce() as SyncOutcome.Completed).pull
+                    val state = fixture.db.syncStateDao().get(active.ownerId, active.profileId)
+                    assertEquals(0L, state?.lastLsn)
+                    assertTrue(outcome.isFailure)
+                    assertNull(state?.lastSuccessfulSyncAt)
+                    assertTrue(
+                        fixture.db
+                            .syncDeadLetterDao()
+                            .getAll()
+                            .isEmpty(),
+                    )
+                }
+            }
+        }
+
+    @Test
+    fun `an unknown type reported by the feed holds the cursor before later known events`() =
+        runTest {
+            SyncReliabilityFixture().use { fixture ->
+                fixture.seed()
+                val active = SyncReliabilitySeed.liveScope
+                val page =
+                    SyncEventsPage(
+                        events =
+                            listOf(
+                                syncEvent {
+                                    serverLsn = 5
+                                    entityId = "first"
+                                    profileId = active.profileId
+                                    data = jsonObject("title" to "first")
+                                },
+                                syncEvent {
+                                    serverLsn = 15
+                                    entityId = "later"
+                                    profileId = active.profileId
+                                    data = jsonObject("title" to "later")
+                                },
+                            ),
+                        nextLsn = 15,
+                        hasMore = false,
+                        protocolViolations =
+                            listOf(
+                                SyncProtocolViolation(10, "future_type", "unknown", "unknown type"),
+                            ),
+                    )
+                val api =
+                    object : FakeSyncApiClient(authenticatedAs = active.ownerId) {
+                        override suspend fun getEventsSincePage(
+                            sinceLsn: Long,
+                            limit: Int,
+                            capabilities: Set<DocType>,
+                        ): SyncEventsPage = page
+                    }
+                val applied = mutableListOf<String>()
+                fixture.engine(this, api, clock, active).use { engine ->
+                    engine.registerApplyingHandler(
+                        DocType.Task,
+                        PullEventHandler(writer = fakeSyncDocumentWriter()),
+                    ) { document -> applied += (document.getValue("id") as JsonPrimitive).content }
+                    val outcome = (engine.syncOnce() as SyncOutcome.Completed).pull
+                    val state = fixture.db.syncStateDao().get(active.ownerId, active.profileId)
+                    assertEquals(5L, state?.lastLsn)
+                    assertTrue(outcome.isFailure)
+                    assertEquals(listOf("first"), applied)
+                    assertNull(state?.lastSuccessfulSyncAt)
+                    assertTrue(
+                        fixture.db
+                            .syncDeadLetterDao()
+                            .getAll()
+                            .isEmpty(),
+                    )
+                }
+            }
+        }
+
+    @Test
+    fun `a recorded corrupt event blocks the cursor until the document can be applied`() =
+        runTest {
+            SyncReliabilityFixture().use { fixture ->
+                fixture.seed()
+                val active = SyncReliabilitySeed.liveScope
+                val events =
+                    mutableListOf(
+                        syncEvent {
+                            serverLsn = 5
+                            entityId = "first"
+                            profileId = active.profileId
+                            data = jsonObject("title" to "first")
+                        },
+                        syncEvent {
+                            serverLsn = 10
+                            entityId = "blocked"
+                            profileId = active.profileId
+                            data = JsonPrimitive("broken")
+                        },
+                        syncEvent {
+                            serverLsn = 15
+                            entityId = "later"
+                            profileId = active.profileId
+                            data = jsonObject("title" to "later")
+                        },
+                    )
+                val api = FakeSyncApiClient(pullEvents = events, authenticatedAs = active.ownerId)
+                val applied = mutableListOf<String>()
+                val state = fixture.db.syncStateDao()
+                val shelf = fixture.db.syncDeadLetterDao()
+                fixture.engine(this, api, clock, active).use { engine ->
+                    engine.registerApplyingHandler(
+                        DocType.Task,
+                        PullEventHandler(writer = fakeSyncDocumentWriter()),
+                    ) { document -> applied += (document.getValue("id") as JsonPrimitive).content }
+
+                    val first = (engine.syncOnce() as SyncOutcome.Completed).pull
+                    val original = shelf.getAll().single()
+                    assertEquals(5L, state.get(active.ownerId, active.profileId)?.lastLsn)
+                    assertTrue(first.isFailure)
+                    assertNull(state.get(active.ownerId, active.profileId)?.lastSuccessfulSyncAt)
+                    assertEquals(listOf("first"), applied)
+
+                    clock.advanceBy(60_000L)
+                    assertTrue((engine.syncOnce() as SyncOutcome.Completed).pull.isFailure)
+                    val redelivery = shelf.getAll().single()
+                    assertEquals(original.copy(attempts = 2), redelivery)
+                    assertEquals(5L, state.get(active.ownerId, active.profileId)?.lastLsn)
+                    assertEquals(listOf("first"), applied)
+                    assertNull(state.get(active.ownerId, active.profileId)?.lastSuccessfulSyncAt)
+
+                    events[1] = events[1].copy(data = jsonObject("title" to "repaired"))
+                    assertEquals(2, (engine.syncOnce() as SyncOutcome.Completed).pull.getOrThrow().applied)
+                    assertEquals(listOf("first", "blocked", "later"), applied)
+                    assertEquals(15L, state.get(active.ownerId, active.profileId)?.lastLsn)
+                    assertNotNull(state.get(active.ownerId, active.profileId)?.lastSuccessfulSyncAt)
+                    assertEquals(redelivery, shelf.getAll().single())
+                }
+            }
+        }
+
+    @Test
+    fun `a missing handler prevents later events and preserves the last successful sync`() =
+        runTest {
+            SyncReliabilityFixture().use { fixture ->
+                fixture.seed()
+                val active = SyncReliabilitySeed.liveScope
+                val events = mutableListOf<SyncEvent>()
+                val api = FakeSyncApiClient(pullEvents = events, authenticatedAs = active.ownerId)
+                val state = fixture.db.syncStateDao()
+                fixture.engine(this, api, clock, active).use { engine ->
+                    val applied = mutableListOf<String>()
+                    engine.registerApplyingHandler(
+                        DocType.Task,
+                        PullEventHandler(writer = fakeSyncDocumentWriter()),
+                    ) { document -> applied += (document.getValue("id") as JsonPrimitive).content }
+                    assertTrue((engine.syncOnce() as SyncOutcome.Completed).pull.isSuccess)
+                    val successfulAt = assertNotNull(state.get(active.ownerId, active.profileId)?.lastSuccessfulSyncAt)
+                    clock.advanceBy(60_000L)
+                    events +=
+                        syncEvent {
+                            serverLsn = 10
+                            entityType = DocType.Note
+                            profileId = active.profileId
+                            data = jsonObject("title" to "missing handler")
+                        }
+                    events +=
+                        syncEvent {
+                            serverLsn = 15
+                            entityType = DocType.Task
+                            profileId = active.profileId
+                            data = jsonObject("title" to "later")
+                        }
+                    val failed = (engine.syncOnce() as SyncOutcome.Completed).pull
+                    assertEquals("sync.pull_stalled", assertIs<AppError.Persistence>(failed.exceptionOrNull()).code)
+                    assertEquals(0L, state.get(active.ownerId, active.profileId)?.lastLsn)
+                    assertEquals(successfulAt, state.get(active.ownerId, active.profileId)?.lastSuccessfulSyncAt)
+                    assertTrue(applied.isEmpty())
+                    assertTrue(
+                        fixture.db
+                            .syncDeadLetterDao()
+                            .getAll()
+                            .isEmpty(),
+                    )
+                }
+            }
+        }
+
+    @Test
     fun `a failed shelf write leaves the cursor and a later delivery is counted under its owner`() =
         runTest {
             SyncReliabilityFixture().use { fixture ->
@@ -878,9 +1066,9 @@ class SyncEnginePullDeadLetterRoomTest {
                     )
                     assertTrue(realShelf.getAll().isEmpty())
                     shelf.recover()
-                    assertEquals(1, (engine.syncOnce() as SyncOutcome.Completed).pull.getOrThrow().dropped)
+                    assertTrue((engine.syncOnce() as SyncOutcome.Completed).pull.isFailure)
                     assertEquals(
-                        10L,
+                        0L,
                         fixture.db
                             .syncStateDao()
                             .get(first.ownerId, first.profileId)
@@ -906,7 +1094,7 @@ class SyncEnginePullDeadLetterRoomTest {
                 assertEquals(original, rows.single { it.ownerId == first.ownerId })
                 assertEquals(2, rows.single { it.ownerId == second.ownerId }.attempts)
                 assertEquals(
-                    10L,
+                    0L,
                     fixture.db
                         .syncStateDao()
                         .get(second.ownerId, second.profileId)

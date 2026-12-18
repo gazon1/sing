@@ -131,7 +131,7 @@ class ProfileRecoveryAfterLegacyUpgradeTest {
         runTest {
             val api =
                 object : FakeSyncApiClient() {
-                    override suspend fun getProfileSnapshot(): List<JsonObject> =
+                    override suspend fun getProfileSnapshot(): ProfileSnapshot =
                         throw AppError.Network("snapshot unavailable", code = "sync.profile_snapshot_unavailable")
                 }
             val profiles = mutableMapOf<String, ProfileDocument>()

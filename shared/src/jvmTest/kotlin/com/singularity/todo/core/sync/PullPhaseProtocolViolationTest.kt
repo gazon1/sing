@@ -29,7 +29,7 @@ class PullPhaseProtocolViolationTest {
     }
 
     @Test
-    fun `an unknown event is reported while the known events on the same page still apply`() =
+    fun `an unknown event is reported and blocks later events on the same page`() =
         runTest {
             val applied = mutableListOf<Long>()
             val event =
@@ -41,14 +41,14 @@ class PullPhaseProtocolViolationTest {
                 }
             val violation =
                 SyncProtocolViolation(
-                    serverLsn = 1,
+                    serverLsn = 3,
                     entityTypeKey = "future_type",
                     entityId = "future-1",
                     reason = "unknown type future_type",
                 )
             val page =
                 SyncEventsPage(
-                    events = listOf(event),
+                    events = listOf(event, event.copy(serverLsn = 4)),
                     nextLsn = 5,
                     hasMore = false,
                     protocolViolations = listOf(violation),
@@ -80,11 +80,14 @@ class PullPhaseProtocolViolationTest {
                     deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
-            val result = assertIs<PhaseResult.Ok<PullSummary>>(phase.pull(scope, sinceLsn = 0))
+            val result = assertIs<PhaseResult.Failed<PullSummary>>(phase.pull(scope, sinceLsn = 0))
 
             assertEquals(listOf(2L), applied, "known event on the page is still applied")
-            assertEquals(5L, stateRepo.lastLsn(scope), "the cursor advances to the page's nextLsn")
-            assertEquals(1, result.value.dropped)
+            assertEquals(2L, stateRepo.lastLsn(scope), "the cursor holds before the unknown event")
+            assertEquals(
+                "sync.unsupported_event",
+                assertIs<com.singularity.todo.core.error.AppError.Network>(result.error).code,
+            )
             assertTrue(
                 reporter.reports.any { it.second == "sync.unknown_entity_type" },
                 "the protocol violation is visible in diagnostics",

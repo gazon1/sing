@@ -270,9 +270,8 @@ interface SyncDeadLetterDao {
      * events can carry the same timestamp, and SQLite does not promise an order
      * among rows that tie. A row written at the cap could therefore fall outside
      * the limit and be deleted by the very trim that followed its insert — and
-     * the caller, which saw the insert succeed, would move the cursor past an
-     * event that is no longer on record. The event would be lost, and nothing
-     * would say so.
+     * the caller, which saw the insert succeed, would report a diagnostic row that
+     * is no longer on record. The cursor remains blocked independently of the shelf.
      *
      * So the protected row sorts first and the rest are the newest of what is
      * left, with `patch_id` as the tie-break so the choice is deterministic and
@@ -355,8 +354,7 @@ interface SyncDeadLetterDao {
      * change in between: an erase of the account (a switch of user) can delete
      * the row between the write and the trim, and the trim of a row that is no
      * longer there is not an error - it deletes nothing and reports success. The
-     * pull would then report the event as shelved and move the cursor past it,
-     * while the row is gone. The same hole is open on the redelivery path: the
+     * pull would then report the event as shelved while the row is gone. The same hole is open on the redelivery path: the
      * insert is ignored because the row is already there, the delivery count is
      * bumped, and a bump that reaches nothing says nothing about the row.
      *
@@ -388,8 +386,7 @@ interface SyncDeadLetterDao {
         // The profile has to be alive for the row to mean anything. A profile that
         // was deleted while the pull was running takes its shelf rows with it, and a
         // row written after that would be a row about a profile nobody holds: the
-        // pull would report the event as shelved and move the cursor past it, while
-        // the change it dropped is on record nowhere.
+        // pull would report a successful diagnostic write for a deleted namespace.
         //
         // The check and the write are one transaction, so the delete and this write
         // are two writes to one database and the database serializes them: either the
@@ -421,7 +418,7 @@ interface SyncDeadLetterDao {
         }
         // The write succeeded, but the shelf is shared with everything else that
         // touches it. The row has to be there when this transaction ends, or the
-        // event is not on record and the cursor must not move past it.
+        // event is not on record and the caller must report the diagnostic failure.
         if (countShelvedRow(row.patchId, row.ownerId) == 0) return false
         trimInboundForOwnerRows(row.ownerId, keep, row.patchId)
         return true

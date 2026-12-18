@@ -192,7 +192,7 @@ class SyncDeadLetterDaoStatementsTest {
      *
      * The trim is what keeps the shelf at its cap, and the pull writes the row and
      * trims in one breath. If the trim could drop the row the pull has just written,
-     * the pull would report the event as shelved and move the cursor past it — while
+     * the pull would report a successful diagnostic write — while
      * the row is gone, and the event is lost with nothing to say so.
      *
      * The timestamps here all tie: `failed_at` has millisecond resolution, so several
@@ -355,7 +355,7 @@ class SyncDeadLetterDaoStatementsTest {
      * it wrote to. Written as two statements, the shelf could change in between — an
      * erase of the account can take the row — and the trim of a row that is no longer
      * there is not an error: it deletes nothing and reports success. The pull would
-     * then report the event as shelved and move the cursor past it, while the row is
+     * then report the event as shelved, while the row is
      * gone.
      *
      * So the operation says whether the event is on record, and it says so by looking
@@ -406,6 +406,38 @@ class SyncDeadLetterDaoStatementsTest {
                 )
             }
             assertTrue(dao.getAll().isEmpty(), "a refused write leaves nothing on the shelf")
+        }
+
+    @Test
+    fun `a failed trim rolls back both a new diagnostic and a delivery increment`() =
+        runTest {
+            DatabaseTestFixture.onDisk().use { disk ->
+                val shelf = disk.database().syncDeadLetterDao()
+                val first = inboundRow("event-1", OWNER, failedAt = 100L, profileId = "")
+                val second = inboundRow("event-2", OWNER, failedAt = 200L, profileId = "")
+                assertTrue(shelf.shelveInboundAndTrim(first, keep = 2))
+                assertTrue(shelf.shelveInboundAndTrim(second, keep = 2))
+                val before = shelf.getAll().toSet()
+                disk.connect().use { connection ->
+                    connection
+                        .prepare(
+                            "CREATE TRIGGER fail_shelf_trim BEFORE DELETE ON sync_dead_letter " +
+                                "BEGIN SELECT RAISE(ABORT, 'trim failed'); END",
+                        ).use { it.step() }
+                }
+
+                assertFailsWith<Exception> {
+                    shelf.shelveInboundAndTrim(
+                        inboundRow("event-3", OWNER, failedAt = 300L, profileId = ""),
+                        keep = 2,
+                    )
+                }
+                assertEquals(before, shelf.getAll().toSet())
+                assertFailsWith<Exception> {
+                    shelf.shelveInboundAndTrim(second.copy(failedAt = 300L), keep = 1)
+                }
+                assertEquals(before, shelf.getAll().toSet())
+            }
         }
 
     // ─── the account scope ───────────────────────────────────────────────────
