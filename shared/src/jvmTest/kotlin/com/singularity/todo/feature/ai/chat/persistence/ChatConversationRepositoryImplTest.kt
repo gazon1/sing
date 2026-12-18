@@ -63,6 +63,7 @@ class ChatConversationRepositoryImplTest {
         db = fixture.database()
     }
 
+    @Suppress("InjectDispatcher") // Room's invalidation dispatcher uses real time, outside runTest.
     @Test
     fun `conversation identities emit deletion without exposing transcript contents`() =
         runTest {

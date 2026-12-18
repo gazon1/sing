@@ -70,7 +70,7 @@ internal object AdkSchemaBridge {
                 when (val additional = this["additionalProperties"]) {
                     is JsonObject -> additional.toAdkSchema()
                     is JsonPrimitive -> additional.booleanOrNull
-                    else -> null
+                    is JsonArray, null -> null
                 },
         )
 

@@ -67,10 +67,11 @@ internal class AdkModelCatalog(private val http: HttpClient) : ModelCatalogPort 
             // CommandCode publishes relative route names in supported_endpoints.
             // Other OpenAI-compatible catalogues may omit this optional metadata.
             val endpoints = element["supported_endpoints"]
-            if (endpoints != null && endpoints != JsonNull &&
-                (endpoints as? JsonArray)?.any { it is JsonPrimitive && it.contentOrNull == "/chat/completions" } !=
-                true
-            ) {
+            val routesAdvertised = endpoints != null && endpoints != JsonNull
+            val supportsChat =
+                (endpoints as? JsonArray)?.any { it is JsonPrimitive && it.contentOrNull == "/chat/completions" } ==
+                    true
+            if (routesAdvertised && !supportsChat) {
                 return@mapNotNull null
             }
             element["id"].modelName() ?: element["name"].modelName()
