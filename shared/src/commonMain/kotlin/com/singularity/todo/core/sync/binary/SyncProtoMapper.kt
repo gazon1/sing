@@ -18,6 +18,8 @@ import com.singularity.todo.core.sync.SyncEventType
 import com.singularity.todo.core.sync.SyncEventsPage
 import com.singularity.todo.core.sync.SyncProtocolViolation
 import com.singularity.todo.core.sync.docTypeOrNull
+import com.singularity.todo.sync.proto.v1.toJsonOrNull
+import com.singularity.todo.sync.proto.v1.toValueOrNull
 import com.singularity.todo.sync.proto.v1.AppendOperation as ProtoAppendOperation
 import com.singularity.todo.sync.proto.v1.BatchRejection as ProtoRejection
 import com.singularity.todo.sync.proto.v1.EventEnvelope as ProtoEvent
@@ -38,11 +40,8 @@ import com.singularity.todo.sync.proto.v1.SnapshotResponse as ProtoSnapshotRespo
 import com.singularity.todo.sync.proto.v1.UnsetOperation as ProtoUnsetOperation
 import com.singularity.todo.sync.proto.v1.Value as ProtoValue
 import com.singularity.todo.sync.proto.v1.ValueObject as ProtoValueObject
-import com.singularity.todo.sync.proto.v1.toJsonOrNull
-import com.singularity.todo.sync.proto.v1.toValueOrNull
-import kotlinx.serialization.json.JsonObject
 
-/**
+/*
  * The sync protocol's own model, and the contract's.
  *
  * ## What this file is
@@ -106,8 +105,7 @@ fun ProtoPushRequest.toBatchPushRequest(): BatchPushRequest =
 /**
  * The contract's form of the answer to a batch of patches.
  */
-fun BatchPushResponse.toProto(): ProtoPushResponse =
-    ProtoPushResponse(results = results.map { it.toProto() })
+fun BatchPushResponse.toProto(): ProtoPushResponse = ProtoPushResponse(results = results.map { it.toProto() })
 
 /**
  * The contract's form of a refused batch.
@@ -216,29 +214,33 @@ fun ProtoPatch.toDeltaPatch(): DeltaPatch =
  */
 fun FieldChange.toProto(): ProtoFieldOperation =
     when (op) {
-        FieldOp.SET ->
+        FieldOp.SET -> {
             ProtoFieldOperation(
                 field_name = field,
                 set_operation = ProtoSetOperation(field_value = value.toValueOrNull()),
             )
+        }
 
-        FieldOp.UNSET ->
+        FieldOp.UNSET -> {
             ProtoFieldOperation(
                 field_name = field,
                 unset_operation = ProtoUnsetOperation(),
             )
+        }
 
-        FieldOp.APPEND ->
+        FieldOp.APPEND -> {
             ProtoFieldOperation(
                 field_name = field,
                 append_operation = ProtoAppendOperation(field_value = value.toValueOrNull()),
             )
+        }
 
-        FieldOp.REMOVE ->
+        FieldOp.REMOVE -> {
             ProtoFieldOperation(
                 field_name = field,
                 remove_operation = ProtoRemoveOperation(field_value = value.toValueOrNull()),
             )
+        }
     }
 
 /**
@@ -254,15 +256,28 @@ fun ProtoFieldOperation.toFieldChange(): FieldChange {
     val remove = remove_operation
     val operation =
         when {
-            set != null -> FieldOp.SET to set.field_value.toJsonOrNull()
-            unset_operation != null -> FieldOp.UNSET to null
-            append != null -> FieldOp.APPEND to append.field_value.toJsonOrNull()
-            remove != null -> FieldOp.REMOVE to remove.field_value.toJsonOrNull()
-            else ->
+            set != null -> {
+                FieldOp.SET to set.field_value.toJsonOrNull()
+            }
+
+            unset_operation != null -> {
+                FieldOp.UNSET to null
+            }
+
+            append != null -> {
+                FieldOp.APPEND to append.field_value.toJsonOrNull()
+            }
+
+            remove != null -> {
+                FieldOp.REMOVE to remove.field_value.toJsonOrNull()
+            }
+
+            else -> {
                 throw AppError.Validation(
                     "The patch names the field '$field_name' but says no operation for it.",
                     code = "sync.malformed_operation",
                 )
+            }
         }
     return FieldChange(field = field_name, op = operation.first, value = operation.second)
 }

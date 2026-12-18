@@ -67,4 +67,3 @@ class PostgrestAuthenticatedSyncRpc(
         return response.body()
     }
 }
-

@@ -4,6 +4,7 @@ import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.error.TransportException
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.error.transportError
+import com.singularity.todo.core.sync.binary.SyncTransportMetrics
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -41,8 +42,17 @@ import kotlinx.serialization.json.jsonObject
  * means and which function to call; the other file decides what a field is called
  * and what an absent one defaults to.
  */
-class SupabaseSyncApiClient(private val rpc: SyncRpc) :
-    SyncApiClient,
+class SupabaseSyncApiClient(
+    private val rpc: SyncRpc,
+    /**
+     * The counters the rollout is measured by.
+     *
+     * The JSON wire counts itself the same way the binary wire does, so that
+     * "how much of the traffic is binary" is a question two counters answer
+     * and not a question about two different measurement systems.
+     */
+    private val metrics: SyncTransportMetrics = SyncTransportMetrics(),
+) : SyncApiClient,
     SyncDeviceApi {
     // No-op: production has no use for a post-batchPush callback.
     override var onBeforeResponseLoop: (
@@ -58,8 +68,15 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
         // A refused batch is a failure, not an empty answer: nothing in it was
         // applied, and the queued work is still queued.
         return when (val outcome = readBatchPushOutcome(body.readObject("the batch push response"))) {
-            is BatchPushOutcome.Applied -> BatchPushResponse(results = outcome.results)
-            is BatchPushOutcome.Rejected -> throw outcome.rejection.toAppError()
+            is BatchPushOutcome.Applied -> {
+                metrics.record(JSON_WIRE, PUSH, OK)
+                BatchPushResponse(results = outcome.results)
+            }
+
+            is BatchPushOutcome.Rejected -> {
+                metrics.record(JSON_WIRE, PUSH, REJECTED)
+                throw outcome.rejection.toAppError()
+            }
         }
     }
 
@@ -74,7 +91,9 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
         val array =
             body.readJson("the event feed") as? JsonArray
                 ?: throw malformed("the event feed was not a list; the cursor cannot advance past it")
-        return array.map { it.jsonObject.toSyncEvent() }
+        val events = array.map { it.jsonObject.toSyncEvent() }
+        metrics.record(JSON_WIRE, PULL, OK)
+        return events
     }
 
     override suspend fun getEventsSincePage(
@@ -94,7 +113,9 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
             callRpc("sync_profile_snapshot") { function ->
                 rpc.call(function, profileSnapshotPayload())
             }.readObject("the profile snapshot")
-        return readProfileSnapshot(body)
+        val snapshot = readProfileSnapshot(body)
+        metrics.record(JSON_WIRE, SNAPSHOT, OK)
+        return snapshot
     }
 
     override suspend fun registerDevice(registration: DeviceRegistration) {
@@ -200,6 +221,7 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
         } catch (e: AppError) {
             throw e
         } catch (e: TransportException) {
+            metrics.record(JSON_WIRE, operationOf(function), FAILED)
             throw transportError(
                 area = "sync",
                 failure = e.failure,
@@ -208,6 +230,7 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
                 rejectedCode = REJECTED_CODE,
             )
         } catch (e: Exception) {
+            metrics.record(JSON_WIRE, operationOf(function), FAILED)
             throw AppError.Network(
                 "$function failed: ${e.message ?: e::class.simpleName}",
                 code = REJECTED_CODE,
@@ -215,7 +238,35 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
             )
         }
 
+    /**
+     * The counter's name for a server function.
+     *
+     * The counters speak about operations - push, pull, snapshot - and not
+     * about server functions: the function names are the server's vocabulary
+     * and may change, while the operations are the ones a person reads a
+     * dashboard by.
+     */
+    private fun operationOf(function: String): String =
+        when (function) {
+            "sync_batch_apply" -> PUSH
+            "sync_events_since" -> PULL
+            "sync_profile_snapshot" -> SNAPSHOT
+            else -> HEALTH
+        }
+
     private companion object {
+        /** The name this transport counts itself under. */
+        const val JSON_WIRE = "json"
+
+        const val PUSH = "push"
+        const val PULL = "pull"
+        const val SNAPSHOT = "snapshot"
+        const val HEALTH = "health"
+
+        const val OK = "ok"
+        const val REJECTED = "rejected"
+        const val FAILED = "failed"
+
         /**
          * The code for the class that means "something else went wrong".
          *

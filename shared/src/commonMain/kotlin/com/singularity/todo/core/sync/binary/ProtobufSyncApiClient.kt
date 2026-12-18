@@ -81,8 +81,7 @@ class ProtobufSyncApiClient(
     override suspend fun getEventsSince(
         sinceLsn: Long,
         limit: Int,
-    ): List<SyncEvent> =
-        getEventsSincePage(sinceLsn, limit, SyncContract.CURRENT_CAPABILITIES).events
+    ): List<SyncEvent> = getEventsSincePage(sinceLsn, limit, SyncContract.CURRENT_CAPABILITIES).events
 
     override suspend fun getEventsSincePage(
         sinceLsn: Long,
@@ -136,6 +135,7 @@ class ProtobufSyncApiClient(
      * spurious failure into the crash reporter every time a sync is
      * superseded.
      */
+    @Suppress("TooGenericExceptionCaught") // the transport fails in more ways than one, and the cause is kept
     private suspend fun call(
         path: String,
         operation: String,

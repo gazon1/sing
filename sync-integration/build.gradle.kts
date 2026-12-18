@@ -24,6 +24,12 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
  *     ./gw :sync-integration:integrationTest \
  *         -Psync.postgres.dsn=jdbc:postgresql://localhost:5432/postgres
  *
+ * The class therefore carries no CI tag: `fast` and `slow` both name a CI
+ * population, and this suite is in neither one. The class says so in its own
+ * documentation, and the gap - a suite that proves the Protobuf wire against
+ * a real PostgreSQL and is run by hand - is written down in
+ * `specs/018-protobuf-sync-transport/spec.md`.
+ *
  * ## What it depends on
  *
  * The very same modules the transport uses: `:shared` for the protocol model
@@ -65,29 +71,6 @@ dependencies {
     detektPlugins(project(":detekt-rules"))
 }
 
-// The module's suite needs a database, so it does not belong to `check`: the
-// task below runs it, and only when somebody asks for it by name.
-tasks.named<Test>("test") {
-    enabled = false
-}
-
-tasks.register<Test>("integrationTest") {
-        group = "verification"
-        description = "The PostgreSQL proof for the Protobuf transport (needs a DSN)."
-        testClassesDirs = sourceSets["test"].output.classesDirs
-        classpath = sourceSets["test"].runtimeClasspath
-        useJUnitPlatform()
-        // Discovering nothing is a configuration error, not a pass.
-        failOnNoDiscoveredTests = true
-        // The DSN comes from the command line, so that the database a run
-        // touches is named by the person who started it and not by a file
-        // somebody forgot to delete.
-        systemProperty(
-            "sync.postgres.dsn",
-            providers.gradleProperty("sync.postgres.dsn").getOrElse(""),
-        )
-}
-
 detekt {
     // The minimal configuration, not the application's: this module is a
     // measurement harness, not application code.
@@ -95,4 +78,27 @@ detekt {
     buildUponDefaultConfig = true
     ignoreFailures = false
     source.setFrom("src/test/kotlin")
+}
+
+// The module's suite needs a database, so it does not belong to `check`: the
+// task below runs it, and only when somebody asks for it by name.
+tasks.named<Test>("test") {
+    enabled = false
+}
+
+tasks.register<Test>("integrationTest") {
+    group = "verification"
+    description = "The PostgreSQL proof for the Protobuf transport (needs a DSN)."
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform()
+    // Discovering nothing is a configuration error, not a pass.
+    failOnNoDiscoveredTests = true
+    // The DSN comes from the command line, so that the database a run
+    // touches is named by the person who started it and not by a file
+    // somebody forgot to delete.
+    systemProperty(
+        "sync.postgres.dsn",
+        providers.gradleProperty("sync.postgres.dsn").getOrElse(""),
+    )
 }

@@ -37,4 +37,3 @@ fun main() {
         syncIngressRoutes(SyncIngressCodec(PostgrestAuthenticatedSyncRpc(restUrl, anonKey, client)))
     }.start(wait = true)
 }
-

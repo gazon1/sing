@@ -8,7 +8,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
 
-/**
+/*
  * The contract's value type, and JSON — the format the documents are stored in.
  *
  * ## Why the mapping lives in the contract module
@@ -46,19 +46,40 @@ import kotlinx.serialization.json.longOrNull
 fun Value?.toJsonOrNull(): JsonElement? {
     val value = this ?: return null
     return when {
-        value.null_value != null -> JsonNull
-        value.bool_value != null -> JsonPrimitive(value.bool_value)
-        value.int_value != null -> JsonPrimitive(value.int_value)
-        value.double_value != null -> JsonPrimitive(value.double_value)
-        value.string_value != null -> JsonPrimitive(value.string_value)
-        value.list_value != null -> JsonArray(value.list_value.values.map { it.toJsonOrNull() ?: JsonNull })
-        value.object_value != null ->
+        value.null_value != null -> {
+            JsonNull
+        }
+
+        value.bool_value != null -> {
+            JsonPrimitive(value.bool_value)
+        }
+
+        value.int_value != null -> {
+            JsonPrimitive(value.int_value)
+        }
+
+        value.double_value != null -> {
+            JsonPrimitive(value.double_value)
+        }
+
+        value.string_value != null -> {
+            JsonPrimitive(value.string_value)
+        }
+
+        value.list_value != null -> {
+            JsonArray(value.list_value.values.map { it.toJsonOrNull() ?: JsonNull })
+        }
+
+        value.object_value != null -> {
             JsonObject(
                 value.object_value.fields.mapValues { (_, field) -> field.toJsonOrNull() ?: JsonNull },
             )
+        }
 
         // No case is set: the value is ABSENT.
-        else -> null
+        else -> {
+            null
+        }
     }
 }
 
@@ -70,18 +91,28 @@ fun Value?.toJsonOrNull(): JsonElement? {
  */
 fun JsonElement?.toValueOrNull(): Value? =
     when (this) {
-        null -> null
-        JsonNull -> Value(null_value = NullValue())
-        is JsonPrimitive -> toValue()
-        is JsonArray ->
+        null -> {
+            null
+        }
+
+        JsonNull -> {
+            Value(null_value = NullValue())
+        }
+
+        is JsonPrimitive -> {
+            toValue()
+        }
+
+        is JsonArray -> {
             Value(
                 list_value =
                     ValueList(
                         values = map { it.toValueOrNull() ?: Value(null_value = NullValue()) },
                     ),
             )
+        }
 
-        is JsonObject ->
+        is JsonObject -> {
             Value(
                 object_value =
                     ValueObject(
@@ -91,6 +122,7 @@ fun JsonElement?.toValueOrNull(): Value? =
                             },
                     ),
             )
+        }
     }
 
 /**

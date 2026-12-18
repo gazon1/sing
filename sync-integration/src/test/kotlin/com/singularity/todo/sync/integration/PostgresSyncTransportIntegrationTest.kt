@@ -15,8 +15,6 @@ import com.singularity.todo.core.sync.binary.SyncBinaryTransport
 import com.singularity.todo.sync.ingress.AuthenticatedSyncRpc
 import com.singularity.todo.sync.ingress.SyncIngressCodec
 import com.singularity.todo.sync.ingress.syncIngressRoutes
-import com.singularity.todo.sync.proto.v1.HealthRequest as ProtoHealthRequest
-import com.singularity.todo.sync.proto.v1.HealthResponse as ProtoHealthResponse
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -28,9 +26,9 @@ import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -42,6 +40,8 @@ import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.singularity.todo.sync.proto.v1.HealthRequest as ProtoHealthRequest
+import com.singularity.todo.sync.proto.v1.HealthResponse as ProtoHealthResponse
 
 /**
  * The Protobuf transport against a real PostgreSQL (#3757).
@@ -82,6 +82,25 @@ import kotlin.test.assertTrue
  * `set_config('request.jwt.claim.sub', ...)`, which is what `auth.uid()` reads.
  * A stand-in for the token is deliberate: a real JWT would make this suite
  * depend on the auth server's signing keys, which are not what is under test.
+ *
+ * ## Why this class carries no CI tag
+ *
+ * The tag vocabulary of this repository is `fast` and `slow`, and both of them
+ * name a CI POPULATION: `fast` is what the default run executes, `slow` is what
+ * the full population executes. This suite is in neither one: the module's
+ * `test` task is switched off and the suite is run by name, with a database
+ * (see `sync-integration/build.gradle.kts`). A tag here would claim a run that
+ * does not happen - `slow` would promise the full population a report that
+ * nobody produces, and the gate that holds every slow class to its report
+ * (`scripts/check-slow-tests-ran.py`) would then hold this one to a report
+ * that cannot exist.
+ *
+ * So the class states the truth instead: no tag, no population, no CI run.
+ * The gap that leaves - a suite that proves the Protobuf wire against a real
+ * PostgreSQL and is run by hand - is declared, not hidden: it is written down
+ * in `specs/018-protobuf-sync-transport/spec.md` (the row about the opt-in
+ * suite) and in the module's build file, and it is closed when the CI job
+ * grows a database to run it against.
  */
 class PostgresSyncTransportIntegrationTest {
     /** The database. The run fails without it - it never skips. */
@@ -195,6 +214,10 @@ class PostgresSyncTransportIntegrationTest {
             val strangerProtobuf = protobufClient(JdbcSyncBackend(dsn, null), otherOwner)
 
             json.batchPush(patch("patch-1", "task-json"))
+            // The first account writes on the binary wire too, so "both
+            // wires" means both wires and not "the JSON one and the JSON
+            // one again".
+            protobuf.batchPush(patch("patch-1b", "task-protobuf"))
 
             // The stranger sees nothing on either wire.
             assertTrue(
@@ -209,6 +232,7 @@ class PostgresSyncTransportIntegrationTest {
             strangerProtobuf.batchPush(patch("patch-2", "task-stranger"))
             assertEquals(otherOwner, ownerOf("task-stranger"))
             assertEquals(1L, eventCount("task-json", jsonOwner))
+            assertEquals(1L, eventCount("task-protobuf", jsonOwner))
             assertEquals(1L, eventCount("task-stranger", otherOwner))
         }
 
@@ -327,25 +351,27 @@ class PostgresSyncTransportIntegrationTest {
     // The database, read directly -----------------------------------------------
 
     private fun account(owner: String) {
-        observer.prepareStatement(
-            """
-            insert into auth.users (id, aud, role, email, raw_app_meta_data, raw_user_meta_data,
-                                    created_at, updated_at, instance_id)
-            values (?::uuid, 'authenticated', 'authenticated', ?, '{}'::jsonb, '{}'::jsonb,
-                    now(), now(), '00000000-0000-0000-0000-000000000000'::uuid)
-            """.trimIndent(),
-        ).use {
-            it.setString(1, owner)
-            it.setString(2, "$owner@sync.test")
-            it.executeUpdate()
-        }
+        observer
+            .prepareStatement(
+                """
+                insert into auth.users (id, aud, role, email, raw_app_meta_data, raw_user_meta_data,
+                                        created_at, updated_at, instance_id)
+                values (?::uuid, 'authenticated', 'authenticated', ?, '{}'::jsonb, '{}'::jsonb,
+                        now(), now(), '00000000-0000-0000-0000-000000000000'::uuid)
+                """.trimIndent(),
+            ).use {
+                it.setString(1, owner)
+                it.setString(2, "$owner@sync.test")
+                it.executeUpdate()
+            }
     }
 
     /** The stored document of a task. */
     private fun document(entityId: String): String? = query("select doc::text from sync_tasks where id = ?", entityId)
 
     /** The account a task belongs to. */
-    private fun ownerOf(entityId: String): String? = query("select owner_id::text from sync_tasks where id = ?", entityId)
+    private fun ownerOf(entityId: String): String? =
+        query("select owner_id::text from sync_tasks where id = ?", entityId)
 
     /** The version of a task. */
     private fun version(entityId: String): Long? =
@@ -402,10 +428,9 @@ class PostgresSyncTransportIntegrationTest {
  * `Authorization` header, and the header is what this backend reads - which is
  * the point: the header is the ONLY thing that says who the caller is.
  */
-private class JdbcSyncBackend(
-    private val dsn: String,
-    private val sessionOwner: String?,
-) : SyncRpc, AuthenticatedSyncRpc {
+private class JdbcSyncBackend(dsn: String, private val sessionOwner: String?) :
+    SyncRpc,
+    AuthenticatedSyncRpc {
     private val connection: Connection = DriverManager.getConnection(dsn)
 
     override suspend fun call(
@@ -442,14 +467,25 @@ private class JdbcSyncBackend(
 
     private fun sqlFor(function: String): String =
         when (function) {
-            "sync_batch_apply" -> "select public.sync_batch_apply(?::jsonb)"
+            "sync_batch_apply" -> {
+                "select public.sync_batch_apply(?::jsonb)"
+            }
 
-            "sync_events_since" ->
+            "sync_events_since" -> {
                 "select public.sync_events_since(?::bigint, ?::integer, ?::text, ?::jsonb)"
+            }
 
-            "sync_profile_snapshot" -> "select public.sync_profile_snapshot()"
-            "sync_health" -> "select public.sync_health()"
-            else -> error("The integration suite does not know the function $function.")
+            "sync_profile_snapshot" -> {
+                "select public.sync_profile_snapshot()"
+            }
+
+            "sync_health" -> {
+                "select public.sync_health()"
+            }
+
+            else -> {
+                error("The integration suite does not know the function $function.")
+            }
         }
 
     private fun bind(
@@ -458,12 +494,14 @@ private class JdbcSyncBackend(
         params: JsonObject,
     ) {
         when (function) {
-            "sync_batch_apply" -> statement.setString(1, params["p_patches"].toString())
+            "sync_batch_apply" -> {
+                statement.setString(1, params["p_patches"].toString())
+            }
 
             "sync_events_since" -> {
                 statement.setString(1, params["p_since_lsn"].toString().trim('"'))
                 statement.setString(2, params["p_limit"].toString().trim('"'))
-                statement.setString(3, params["p_profile"]?.toString()?.trim('"') ?: "")
+                statement.setString(3, params["p_profile"]?.toString()?.trim('"').orEmpty())
                 val capabilities = params["p_capabilities"]
                 if (capabilities == null) {
                     statement.setNull(4, Types.OTHER)
@@ -472,7 +510,9 @@ private class JdbcSyncBackend(
                 }
             }
 
-            else -> Unit
+            else -> {
+                Unit
+            }
         }
     }
 }

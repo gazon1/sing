@@ -7,7 +7,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 
-/**
+/*
  * The payloads the sync RPCs take, and the answers they give.
  *
  * ## Why these live in one file

@@ -3,14 +3,15 @@ package com.singularity.todo.sync.ingress
 import com.singularity.todo.core.sync.binary.SyncBinaryPaths
 import com.singularity.todo.sync.proto.v1.HealthResponse
 import com.singularity.todo.sync.proto.v1.PushResponse
-import io.ktor.client.request.post
 import io.ktor.client.request.header
+import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsBytes
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import kotlinx.serialization.json.JsonObject
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -28,6 +29,7 @@ import kotlin.test.assertTrue
  * here is the part that only exists at this layer - the status codes and the
  * content type.
  */
+@Tag("fast")
 class SyncIngressRoutesTest {
     @Test
     fun `a request without credentials is refused`() =
@@ -89,17 +91,21 @@ class SyncIngressRoutesTest {
         ): String {
             calls += function
             return when (function) {
-                "sync_batch_apply" ->
+                "sync_batch_apply" -> {
                     """
                     {"results":[{"patchId":"patch-1","ok":true,"newVersion":7}]}
                     """.trimIndent()
+                }
 
-                "sync_health" ->
+                "sync_health" -> {
                     """
                     {"ok":true,"ownerId":"$OWNER","serverTs":1700000000000}
                     """.trimIndent()
+                }
 
-                else -> error("The backend has no answer for " + function)
+                else -> {
+                    error("The backend has no answer for " + function)
+                }
             }
         }
     }
@@ -109,4 +115,3 @@ class SyncIngressRoutesTest {
         const val OWNER = "11111111-1111-1111-1111-111111111111"
     }
 }
-

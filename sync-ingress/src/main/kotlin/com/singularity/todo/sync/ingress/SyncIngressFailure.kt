@@ -11,9 +11,4 @@ package com.singularity.todo.sync.ingress
  * credential is (401). Deciding that here means the routes do not have to
  * know, and the codec does not have to return a status of its own.
  */
-class SyncIngressFailure(
-    val status: Int,
-    message: String,
-    cause: Throwable? = null,
-) : RuntimeException(message, cause)
-
+class SyncIngressFailure(val status: Int, message: String, cause: Throwable? = null) : RuntimeException(message, cause)

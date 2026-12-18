@@ -2,16 +2,20 @@ package com.singularity.todo.sync.ingress
 
 import com.singularity.todo.core.sync.BatchPushOutcome
 import com.singularity.todo.core.sync.SyncContract
+import com.singularity.todo.core.sync.binary.toBatchPushRequest
+import com.singularity.todo.core.sync.binary.toProto
+import com.singularity.todo.core.sync.binary.toProtoSnapshot
 import com.singularity.todo.core.sync.eventsSincePayload
 import com.singularity.todo.core.sync.profileSnapshotPayload
 import com.singularity.todo.core.sync.readBatchPushOutcome
 import com.singularity.todo.core.sync.readEventsPage
 import com.singularity.todo.core.sync.readProfileSnapshot
 import com.singularity.todo.core.sync.toRpcPayload
-import com.singularity.todo.core.sync.binary.toBatchPushRequest
-import com.singularity.todo.core.sync.binary.toProfileSnapshot
-import com.singularity.todo.core.sync.binary.toProto
-import com.singularity.todo.core.sync.binary.toProtoSnapshot
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.longOrNull
 import com.singularity.todo.sync.proto.v1.HealthRequest as ProtoHealthRequest
 import com.singularity.todo.sync.proto.v1.HealthResponse as ProtoHealthResponse
 import com.singularity.todo.sync.proto.v1.PullRequest as ProtoPullRequest
@@ -20,11 +24,6 @@ import com.singularity.todo.sync.proto.v1.PushRequest as ProtoPushRequest
 import com.singularity.todo.sync.proto.v1.PushResponse as ProtoPushResponse
 import com.singularity.todo.sync.proto.v1.SnapshotRequest as ProtoSnapshotRequest
 import com.singularity.todo.sync.proto.v1.SnapshotResponse as ProtoSnapshotResponse
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.longOrNull
 
 /**
  * The ingress's whole job: bytes in, bytes out.
@@ -68,15 +67,17 @@ class SyncIngressCodec(private val rpc: AuthenticatedSyncRpc) {
         val answer = rpc.call("sync_batch_apply", request.toBatchPushRequest().toRpcPayload(), authorization)
         val outcome = readBatchPushOutcome(answer.asObject("the batch push response"))
         return when (outcome) {
-            is BatchPushOutcome.Applied ->
+            is BatchPushOutcome.Applied -> {
                 ProtoPushResponse.ADAPTER.encode(
                     ProtoPushResponse(results = outcome.results.map { it.toProto() }),
                 )
+            }
 
-            is BatchPushOutcome.Rejected ->
+            is BatchPushOutcome.Rejected -> {
                 ProtoPushResponse.ADAPTER.encode(
                     ProtoPushResponse(rejection = outcome.rejection.toProto()),
                 )
+            }
         }
     }
 
@@ -144,6 +145,7 @@ class SyncIngressCodec(private val rpc: AuthenticatedSyncRpc) {
      * A body that does not decode is the CALLER's mistake, not the server's:
      * the answer is 400, and it says so.
      */
+    @Suppress("TooGenericExceptionCaught") // the decoder fails in more ways than one, and the cause is kept
     private fun <T> decode(
         body: ByteArray,
         decode: (ByteArray) -> T,
@@ -164,6 +166,7 @@ class SyncIngressCodec(private val rpc: AuthenticatedSyncRpc) {
      * An answer that is not an object is the BACKEND's mistake, so the status
      * is 502: the ingress did its job and the thing behind it did not.
      */
+    @Suppress("TooGenericExceptionCaught") // the parser fails in more ways than one, and the cause is kept
     private fun String.asObject(what: String): JsonObject {
         val element =
             try {
@@ -182,4 +185,3 @@ class SyncIngressCodec(private val rpc: AuthenticatedSyncRpc) {
             )
     }
 }
-

@@ -13,9 +13,10 @@ import com.singularity.todo.core.sync.binary.ProtobufSyncApiClient
 import com.singularity.todo.core.sync.binary.SyncBinaryPaths
 import com.singularity.todo.core.sync.binary.SyncBinaryResponse
 import com.singularity.todo.core.sync.binary.SyncBinaryTransport
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -46,6 +47,7 @@ import kotlin.test.assertTrue
  * decoding the contract's bytes and calling the database the way the
  * production service does.
  */
+@Tag("fast")
 class SyncTransportContractTest {
     private val backend = ScriptedBackend()
 
@@ -55,76 +57,83 @@ class SyncTransportContractTest {
         ProtobufSyncApiClient(IngressTransport(SyncIngressCodec(backend)))
 
     @Test
-    fun `a batch push answers the same on both wires`() = runTest {
-        val request = batchRequest()
+    fun `a batch push answers the same on both wires`() =
+        runTest {
+            val request = batchRequest()
 
-        val jsonAnswer = json.batchPush(request)
-        val protobufAnswer = protobuf.batchPush(request)
+            val jsonAnswer = json.batchPush(request)
+            val protobufAnswer = protobuf.batchPush(request)
 
-        assertEquals(jsonAnswer, protobufAnswer)
-        assertEquals(1, jsonAnswer.results.size)
-        assertTrue(jsonAnswer.results.single().ok)
-    }
-
-    @Test
-    fun `a batch push asks the database the same on both wires`() = runTest {
-        val request = batchRequest()
-
-        json.batchPush(request)
-        protobuf.batchPush(request)
-
-        val calls = backend.calls
-        assertEquals(2, calls.size)
-        assertEquals(calls[0].function, calls[1].function)
-        assertEquals("sync_batch_apply", calls[0].function)
-        // The arguments, byte for byte. Not "the same fields" - the same
-        // JSON, because the server reads the JSON.
-        assertEquals(calls[0].params.toString(), calls[1].params.toString())
-    }
+            assertEquals(jsonAnswer, protobufAnswer)
+            assertEquals(1, jsonAnswer.results.size)
+            assertTrue(jsonAnswer.results.single().ok)
+        }
 
     @Test
-    fun `a pull page answers the same on both wires`() = runTest {
-        val jsonPage = json.getEventsSincePage(40, 50)
-        val protobufPage = protobuf.getEventsSincePage(40, 50)
+    fun `a batch push asks the database the same on both wires`() =
+        runTest {
+            val request = batchRequest()
 
-        assertEquals(jsonPage, protobufPage)
-        assertEquals(1, jsonPage.events.size)
-        assertEquals(42L, jsonPage.nextLsn)
-    }
+            json.batchPush(request)
+            protobuf.batchPush(request)
 
-    @Test
-    fun `a pull page asks the database the same on both wires`() = runTest {
-        json.getEventsSincePage(40, 50)
-        protobuf.getEventsSincePage(40, 50)
-
-        val calls = backend.calls
-        assertEquals(2, calls.size)
-        assertEquals(calls[0].params.toString(), calls[1].params.toString())
-    }
+            val calls = backend.calls
+            assertEquals(2, calls.size)
+            assertEquals(calls[0].function, calls[1].function)
+            assertEquals("sync_batch_apply", calls[0].function)
+            // The arguments, byte for byte. Not "the same fields" - the same
+            // JSON, because the server reads the JSON.
+            assertEquals(calls[0].params.toString(), calls[1].params.toString())
+        }
 
     @Test
-    fun `the profile snapshot answers the same on both wires`() = runTest {
-        assertEquals(json.getProfileSnapshot(), protobuf.getProfileSnapshot())
-        assertEquals(1, json.getProfileSnapshot().documents.size)
-        // The boundary is what tells a superseded event from a live one, so a
-        // wire that drops it is a wire that can put an old document back on
-        // top of a new one.
-        assertEquals(42L, protobuf.getProfileSnapshot().boundaryLsn)
-    }
+    fun `a pull page answers the same on both wires`() =
+        runTest {
+            val jsonPage = json.getEventsSincePage(40, 50)
+            val protobufPage = protobuf.getEventsSincePage(40, 50)
+
+            assertEquals(jsonPage, protobufPage)
+            assertEquals(1, jsonPage.events.size)
+            assertEquals(42L, jsonPage.nextLsn)
+        }
 
     @Test
-    fun `the health check answers the same on both wires`() = runTest {
-        assertTrue(json.testConnection().isSuccess)
-        assertTrue(protobuf.testConnection().isSuccess)
-    }
+    fun `a pull page asks the database the same on both wires`() =
+        runTest {
+            json.getEventsSincePage(40, 50)
+            protobuf.getEventsSincePage(40, 50)
+
+            val calls = backend.calls
+            assertEquals(2, calls.size)
+            assertEquals(calls[0].params.toString(), calls[1].params.toString())
+        }
 
     @Test
-    fun `the Protobuf wire carries the caller's own credentials`() = runTest {
-        protobuf.batchPush(batchRequest())
+    fun `the profile snapshot answers the same on both wires`() =
+        runTest {
+            assertEquals(json.getProfileSnapshot(), protobuf.getProfileSnapshot())
+            assertEquals(1, json.getProfileSnapshot().documents.size)
+            // The boundary is what tells a superseded event from a live one, so a
+            // wire that drops it is a wire that can put an old document back on
+            // top of a new one.
+            assertEquals(42L, protobuf.getProfileSnapshot().boundaryLsn)
+        }
 
-        val call = backend.calls.single()
-        assertEquals(AUTHORIZATION, call.authorization)
-    }
+    @Test
+    fun `the health check answers the same on both wires`() =
+        runTest {
+            assertTrue(json.testConnection().isSuccess)
+            assertTrue(protobuf.testConnection().isSuccess)
+        }
+
+    @Test
+    fun `the Protobuf wire carries the caller's own credentials`() =
+        runTest {
+            protobuf.batchPush(batchRequest())
+
+            val call = backend.calls.single()
+            assertEquals(AUTHORIZATION, call.authorization)
+        }
 
     private fun batchRequest(): BatchPushRequest =
         BatchPushRequest(
@@ -154,12 +163,10 @@ class SyncTransportContractTest {
     /**
      * The database, and the record of what it was asked.
      */
-    private class ScriptedBackend : SyncRpc, AuthenticatedSyncRpc {
-        data class Call(
-            val function: String,
-            val params: JsonObject,
-            val authorization: String?,
-        )
+    private class ScriptedBackend :
+        SyncRpc,
+        AuthenticatedSyncRpc {
+        data class Call(val function: String, val params: JsonObject, val authorization: String?)
 
         val calls = mutableListOf<Call>()
 
@@ -182,32 +189,38 @@ class SyncTransportContractTest {
 
         private fun answer(function: String): String =
             when (function) {
-                "sync_batch_apply" ->
+                "sync_batch_apply" -> {
                     """
                     {"results":[{"patchId":"patch-1","ok":true,"cached":false,
                     "conflict":false,"newVersion":7}]}
                     """.trimIndent()
+                }
 
-                "sync_events_since" ->
+                "sync_events_since" -> {
                     """
                     {"events":[{"serverLsn":41,"entityId":"task-1","entityType":"task",
                     "eventType":"updated","data":{"title":"Buy milk"},
                     "serverTs":1700000000000,"protocolVersion":1,"profileId":""}],
                     "nextLsn":42,"hasMore":false}
                     """.trimIndent()
+                }
 
-                "sync_profile_snapshot" ->
+                "sync_profile_snapshot" -> {
                     """
                     {"profiles":[{"id":"profile-1","name":"Home"}],"boundaryLsn":42}
                     """.trimIndent()
+                }
 
-                "sync_health" ->
+                "sync_health" -> {
                     """
                     {"ok":true,"ownerId":"11111111-1111-1111-1111-111111111111",
                     "serverTs":1700000000000}
                     """.trimIndent()
+                }
 
-                else -> error("The backend has no answer for " + function)
+                else -> {
+                    error("The backend has no answer for " + function)
+                }
             }
     }
 
@@ -239,4 +252,3 @@ class SyncTransportContractTest {
         const val AUTHORIZATION = "Bearer the-callers-own-token"
     }
 }
-

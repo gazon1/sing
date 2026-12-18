@@ -38,7 +38,19 @@ import io.ktor.http.contentType
  * client should be the one deciding to ask again.
  */
 class KtorSyncBinaryTransport(
-    private val baseUrl: String,
+    /**
+     * The address of the ingress, asked for at the moment of the request.
+     *
+     * A function rather than a value, for the same reason the token is one: the
+     * address belongs to the project's configuration, and a project can be
+     * reconfigured while the app is running. A transport that captured the
+     * address once would keep talking to a service that is no longer there.
+     *
+     * Null means the project has no ingress: the honest answer then is that
+     * there is nowhere to send the bytes, and the transport says so instead of
+     * building a URL out of nothing.
+     */
+    private val baseUrl: suspend () -> String?,
     private val httpClient: HttpClient,
     private val accessToken: suspend () -> String?,
 ) : SyncBinaryTransport {
@@ -46,9 +58,14 @@ class KtorSyncBinaryTransport(
         path: String,
         body: ByteArray,
     ): SyncBinaryResponse {
+        val base =
+            baseUrl()?.trim()?.takeIf { it.isNotEmpty() }
+                ?: error(
+                    "The sync ingress is not configured: this project has no binary wire to send bytes to.",
+                )
         val token = accessToken()
         val response =
-            httpClient.post(baseUrl.trimEnd('/') + "/" + path) {
+            httpClient.post(base.trimEnd('/') + "/" + path) {
                 contentType(PROTOBUF)
                 setBody(body)
                 if (token != null) {

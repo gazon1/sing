@@ -6,7 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * No generated Protobuf type reaches a feature (ADR `2026-12-18-the-sync-protobuf-contract-is-a-value`).
+ * No generated Protobuf type reaches a feature (ADR `2026-12-18-the-protobuf-transport-is-a-second-wire`).
  *
  * ## The failure this exists to prevent
  *

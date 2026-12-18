@@ -9,16 +9,17 @@ import com.singularity.todo.core.sync.FieldOp
 import com.singularity.todo.core.sync.Hlc
 import com.singularity.todo.core.sync.SupabaseSyncApiClient
 import com.singularity.todo.core.sync.SyncRpc
-import com.singularity.todo.sync.proto.v1.BatchRejection as ProtoBatchRejection
-import com.singularity.todo.sync.proto.v1.PushResponse as ProtoPushResponse
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import com.singularity.todo.sync.proto.v1.BatchRejection as ProtoBatchRejection
+import com.singularity.todo.sync.proto.v1.PushResponse as ProtoPushResponse
 
 /**
  * The Protobuf client, on its own.
@@ -35,55 +36,60 @@ import kotlin.test.assertTrue
  * code, and a refusal that arrived under two different codes would split one
  * group into two.
  */
+@Tag("fast")
 class ProtobufSyncApiClientTest {
     @Test
-    fun `a refusal becomes the same error the JSON client throws`() = runTest {
-        val jsonError =
-            assertFailsWith<AppError> {
-                SupabaseSyncApiClient(RefusingRpc()).batchPush(request())
-            }
-        val protobufError =
-            assertFailsWith<AppError> {
-                ProtobufSyncApiClient(RefusingTransport()).batchPush(request())
-            }
+    fun `a refusal becomes the same error the JSON client throws`() =
+        runTest {
+            val jsonError =
+                assertFailsWith<AppError> {
+                    SupabaseSyncApiClient(RefusingRpc()).batchPush(request())
+                }
+            val protobufError =
+                assertFailsWith<AppError> {
+                    ProtobufSyncApiClient(RefusingTransport()).batchPush(request())
+                }
 
-        assertIs<AppError.Rejected>(jsonError)
-        assertIs<AppError.Rejected>(protobufError)
-        assertEquals(jsonError.code, protobufError.code)
-    }
-
-    @Test
-    fun `an answer the server refused is not an empty answer`() = runTest {
-        val error =
-            assertFailsWith<AppError> {
-                ProtobufSyncApiClient(RefusingTransport()).batchPush(request())
-            }
-
-        // A refusal carries no results, and an answer with no results is the
-        // answer to an empty batch. The two must not be confused.
-        assertTrue(error.message!!.contains("protocol"))
-    }
+            assertIs<AppError.Rejected>(jsonError)
+            assertIs<AppError.Rejected>(protobufError)
+            assertEquals(jsonError.code, protobufError.code)
+        }
 
     @Test
-    fun `a server that is not there fails the push`() = runTest {
-        val error =
-            assertFailsWith<AppError> {
-                ProtobufSyncApiClient(UnreachableTransport()).batchPush(request())
-            }
+    fun `an answer the server refused is not an empty answer`() =
+        runTest {
+            val error =
+                assertFailsWith<AppError> {
+                    ProtobufSyncApiClient(RefusingTransport()).batchPush(request())
+                }
 
-        assertIs<AppError.Network>(error)
-    }
+            // A refusal carries no results, and an answer with no results is the
+            // answer to an empty batch. The two must not be confused.
+            assertTrue(error.message!!.contains("protocol"))
+        }
 
     @Test
-    fun `the metrics count the transport, and nothing else`() = runTest {
-        val metrics = SyncTransportMetrics()
-        val client = ProtobufSyncApiClient(AnsweringTransport(), metrics)
+    fun `a server that is not there fails the push`() =
+        runTest {
+            val error =
+                assertFailsWith<AppError> {
+                    ProtobufSyncApiClient(UnreachableTransport()).batchPush(request())
+                }
 
-        client.batchPush(request())
+            assertIs<AppError.Network>(error)
+        }
 
-        assertEquals(1L, metrics.count("protobuf", "push", "ok"))
-        assertEquals(0L, metrics.count("protobuf", "push", "failed"))
-    }
+    @Test
+    fun `the metrics count the transport, and nothing else`() =
+        runTest {
+            val metrics = SyncTransportMetrics()
+            val client = ProtobufSyncApiClient(AnsweringTransport(), metrics)
+
+            client.batchPush(request())
+
+            assertEquals(1L, metrics.count("protobuf", "push", "ok"))
+            assertEquals(0L, metrics.count("protobuf", "push", "failed"))
+        }
 
     private fun request(): BatchPushRequest =
         BatchPushRequest(
@@ -179,7 +185,6 @@ class ProtobufSyncApiClientTest {
         override suspend fun post(
             path: String,
             body: ByteArray,
-        ): SyncBinaryResponse = throw IllegalStateException("The host is unreachable.")
+        ): SyncBinaryResponse = error("The host is unreachable.")
     }
 }
-

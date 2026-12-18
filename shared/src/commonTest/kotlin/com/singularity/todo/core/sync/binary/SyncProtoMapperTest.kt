@@ -255,7 +255,11 @@ class SyncProtoMapperTest {
                 ),
             )
 
-        val roundTripped = ProfileSnapshot(documents = documents, boundaryLsn = 42L).toProtoSnapshot().toProfileSnapshot()
+        val roundTripped =
+            ProfileSnapshot(
+                documents = documents,
+                boundaryLsn = 42L,
+            ).toProtoSnapshot().toProfileSnapshot()
 
         assertEquals(documents, roundTripped.documents)
         assertEquals(42L, roundTripped.boundaryLsn)

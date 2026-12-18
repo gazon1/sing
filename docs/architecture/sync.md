@@ -38,6 +38,10 @@ UI/UseCase → SyncableEntity.mutate() → HLC timestamp → SyncOutbox.enqueue(
                                     ConflictResolver.checksumEquals() → applyRemoteWins (LWW) → Room upsert
 ```
 
+The two `SyncApi` calls go over one of two wires — JSON to PostgREST, or
+Protobuf to the binary ingress, which then calls the same Postgres functions.
+The wire is picked per request; see "The two transports" below.
+
 ## Hybrid Logical Clock (HLC)
 
 Located: `shared/src/commonMain/.../core/sync/Hlc.kt`, `HlcFactory.kt`.
@@ -306,10 +310,39 @@ two merges drift.
 - **Nothing is logged.** The ingress logs no payload, no header and no token.
   The transport counts operations (`transport/operation/outcome`) and nothing
   else.
-- **The client is not switched on.** The JSON transport is still the default.
-  The Protobuf client exists, is tested and is not wired into the app: #3764
-  owns the usage metrics, the support window and the explicit retirement gate.
-  JSON retirement is NOT part of this work.
+- **The wire is chosen per request.** The app asks, before every sync call,
+  whether the current project has a binary ingress. It has one: the ingress
+  address sits beside the project URL and the anon key in the project's own
+  configuration. An address means Protobuf; no address means JSON, exactly as
+  before. Nothing else in the app knows which wire was used.
+- **The address is the rollback.** There is no second switch next to it:
+  clearing the ingress address puts the project back on JSON immediately. See
+  ADR `2026-12-18-the-app-syncs-over-the-binary-wire.md`.
+- **The device registry stays on JSON.** It is a registry API with its own
+  contract, and the ingress proxies the document contract only.
+- **The server is not touched.** The ingress calls the same Postgres
+  functions with the same arguments as the JSON transport. The merge, the
+  idempotency cache and the policies stay in the database, once.
+
+### What is left to do
+
+The end state of this feature is ONE wire: the JSON client is deleted and the
+app speaks Protobuf only. That step is not taken yet, and the reason is not
+caution but arithmetic - the binary ingress is not deployed anywhere yet, so
+deleting the JSON client would leave every user without sync.
+
+Instead of a checklist, the removal has a gate: `scripts/check-sync-json-removal.py`
+reads `config/sync-rollout-state.json` and fails the build if the JSON sync
+client is gone while the Protobuf traffic share is below 0.99, the Protobuf
+failure rate is above 0.01, or the support window for the old clients has not
+ended. A missing number is a failed number. The gate runs in CI and in the
+local check suite, so the removal happens when the numbers say so, and not
+when somebody remembers.
+
+The transport metrics (`SyncTransportMetrics`) record which wire was used and
+how it ended, so those numbers can be collected at all. #3764 owns the usage
+metrics and the support window; the gate above only holds the removal until
+they are measured.
 
 ### How it is proven
 
@@ -547,6 +580,9 @@ and cleans up its own accounts. The commands are in
 | `core/sync/SyncApi.kt` | Transport interface — no method takes an owner id |
 | `core/sync/SyncRpc.kt` | One-method port the transport is built over |
 | `core/sync/SyncWire.kt` | Wire names and the refusals a malformed response gets |
+| `core/sync/binary/RoutingSyncApiClient.kt` | Picks the wire per request: Protobuf when the project has an ingress, JSON otherwise |
+| `core/sync/binary/SyncIngressProvider.kt` | Where the project's ingress address comes from |
+| `scripts/check-sync-json-removal.py` | The gate: the JSON client may go only with measured numbers behind it |
 | `core/refresh/RefreshCoordinator.kt` | The one owner of a refresh: archive first, then one sync cycle |
 | `core/refresh/RefreshableContent.kt` | The gesture every screen wraps its content in |
 | `core/database/Entities.kt` | TaskEntity, NoteEntity, ProjectEntity, TagEntity (with sync columns) |

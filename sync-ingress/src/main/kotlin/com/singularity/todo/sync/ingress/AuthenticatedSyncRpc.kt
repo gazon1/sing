@@ -41,4 +41,3 @@ interface AuthenticatedSyncRpc {
         authorization: String,
     ): String
 }
-

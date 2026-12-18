@@ -11,6 +11,7 @@ import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import kotlinx.coroutines.CancellationException
 
 /**
  * The ingress's routes.
@@ -47,6 +48,7 @@ fun Application.syncIngressRoutes(codec: SyncIngressCodec) {
 /**
  * The one handler: the caller's credentials, the body, the codec's answer.
  */
+@Suppress("TooGenericExceptionCaught", "SwallowedException")
 private suspend fun ApplicationCall.answer(action: suspend (ByteArray, String) -> ByteArray) {
     val authorization = request.headers[HttpHeaders.Authorization]
     if (authorization.isNullOrBlank()) {
@@ -59,12 +61,18 @@ private suspend fun ApplicationCall.answer(action: suspend (ByteArray, String) -
     val body =
         try {
             receive<ByteArray>()
+        } catch (e: CancellationException) {
+            // A cancelled request is not a bad request: the caller is gone,
+            // and the coroutine must end the way it was told to end.
+            throw e
         } catch (e: Exception) {
             respond(HttpStatusCode.BadRequest, "The request body could not be read.")
             return
         }
     try {
         respondBytes(action(body, authorization), PROTOBUF)
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: SyncIngressFailure) {
         respond(HttpStatusCode.fromValue(e.status), e.message ?: "The request failed.")
     } catch (e: Exception) {
@@ -82,4 +90,3 @@ private suspend fun ApplicationCall.answer(action: suspend (ByteArray, String) -
  * agree on what a Protobuf body is.
  */
 private val PROTOBUF: ContentType = ContentType.parse("application/x-protobuf")
-
