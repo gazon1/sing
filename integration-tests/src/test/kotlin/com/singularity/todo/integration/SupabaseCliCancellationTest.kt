@@ -103,6 +103,70 @@ class SupabaseCliCancellationTest {
         )
     }
 
+    @Test
+    fun `an interruption while the output is being read is not swallowed`() {
+        val cliPidFile = tempDir.resolve("done-cli.pid")
+        val escapedPidFile = tempDir.resolve("escaped.pid")
+        val script = tempDir.resolve("detaching-cli.sh")
+        // The helper leaves the session of the CLI and keeps the output pipe
+        // open: the reader waits for an EOF that is never going to come, and
+        // the call is therefore in the middle of the wait for the reader when
+        // the interruption arrives. The wait for the reader is bounded, and
+        // the bound must not be the end of the story: a cancellation that the
+        // wait swallows comes back as a successful call.
+        script.writeText(
+            """
+            #!/bin/sh
+            setsid sh -c 'echo ${'$'}${'$'} > "${'$'}1"; exec sleep 300' sh '$escapedPidFile' &
+            echo ${'$'}${'$'} > '$cliPidFile'
+            exit 0
+            """.trimIndent() + "\n",
+        )
+        script.toFile().setExecutable(true)
+
+        val cli = SupabaseCli(script, timeout = Duration.ofMinutes(5))
+        val thrown = CopyOnWriteArrayList<Throwable>()
+        val caller =
+            Thread({
+                try {
+                    cli.migrationUpAllowingFailure("postgresql://nobody@localhost:1/none", tempDir)
+                } catch (failure: Throwable) {
+                    thrown.add(failure)
+                }
+            }, "cli-caller-reading")
+        caller.start()
+
+        awaitFile(cliPidFile)
+        awaitFile(escapedPidFile)
+        val cliPid = cliPidFile.readText().trim().toLong()
+        val escapedPid = escapedPidFile.readText().trim().toLong()
+        try {
+            // The CLI has to be GONE before the interruption: the wait for the
+            // reader is where the interruption has to land, and a wait that
+            // is still a wait for the process proves nothing about the read.
+            awaitDeath(cliPid)
+            Thread.sleep(200)
+
+            caller.interrupt()
+            caller.join(CALLER_GRACE_MILLIS)
+
+            assertFalse(
+                caller.isAlive,
+                "the interrupted call did not return — it is still waiting for the reader",
+            )
+            assertTrue(
+                thrown.singleOrNull() is InterruptedException,
+                "the interruption was swallowed by the wait for the reader — the call ended " +
+                    "with ${thrown.singleOrNull()}, and a cancelled call must not report success",
+            )
+        } finally {
+            // The helper left the session of the CLI and the tree of the CLI,
+            // so the call does not own it — that is the documented limit of
+            // the contract. The test cleans up after it itself.
+            ProcessHandle.of(escapedPid).ifPresent { handle -> handle.destroyForcibly() }
+        }
+    }
+
     /** Waits for the file to appear, and fails the test when it does not. */
     private fun awaitFile(file: Path) {
         val deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos()
@@ -110,6 +174,15 @@ class SupabaseCliCancellationTest {
             Thread.sleep(20)
         }
         assertTrue(Files.exists(file), "the fake CLI never wrote $file — it did not start")
+    }
+
+    /** Waits for the process to be gone, and fails the test when it is not. */
+    private fun awaitDeath(pid: Long) {
+        val deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos()
+        while (System.nanoTime() < deadline && isAlive(pid)) {
+            Thread.sleep(20)
+        }
+        assertFalse(isAlive(pid), "the fake CLI is still running — it was supposed to exit at once")
     }
 
     /** Whether the process with this number is still running. */

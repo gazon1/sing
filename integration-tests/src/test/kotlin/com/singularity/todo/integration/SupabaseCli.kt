@@ -172,15 +172,7 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
             if (!finished) {
                 val cleanupFailure = terminate(process, descendants, group)
                 treeGone = true
-                val note = finishReading(pump)
-                val failure =
-                    IllegalStateException(
-                        "the Supabase CLI did not finish within ${describe(timeout)} " +
-                            "(${timeout.toMillis()} ms):\n" +
-                            "${command.joinToString(" ")}\n${collected.text}\n$note",
-                    )
-                cleanupFailure?.let { failure.addSuppressed(it) }
-                throw failure
+                throw timeoutFailure(command, collected, cleanupFailure, pump)
             }
             // The CLI is gone. Whatever it started and left behind is an
             // orphan, and an orphan that holds the output pipe keeps the
@@ -217,6 +209,41 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
                 terminate(process, descendants, group)
             }
         }
+    }
+
+    /**
+     * The failure of a CLI that did not finish in time.
+     *
+     * The failure names the deadline that actually fired and prints what the
+     * CLI had printed until then. The reader is finished first — the output
+     * that came after the deadline is part of the report — and a caller that
+     * is interrupted while the reader finishes is interrupted in fact: the
+     * cancellation travels on as it was received, and the timeout is kept as
+     * its context.
+     */
+    private fun timeoutFailure(
+        command: List<String>,
+        collected: BoundedOutput,
+        cleanupFailure: Throwable?,
+        pump: Thread,
+    ): IllegalStateException {
+        val header =
+            "the Supabase CLI did not finish within ${describe(timeout)} " +
+                "(${timeout.toMillis()} ms):\n" +
+                "${command.joinToString(" ")}\n${collected.text}"
+        val note =
+            try {
+                finishReading(pump)
+            } catch (stopped: InterruptedException) {
+                stopped.addSuppressed(IllegalStateException(header))
+                throw stopped
+            }
+        val failure =
+            IllegalStateException(
+                if (note.isEmpty()) header else "$header\n$note",
+            )
+        cleanupFailure?.let { failure.addSuppressed(it) }
+        return failure
     }
 
     /**
@@ -337,12 +364,15 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
      * reader is a daemon thread: it cannot keep the test JVM alive, and the
      * caller is told that the output was cut short.
      *
+     * The wait is NOT allowed to swallow an interruption. The caller that is
+     * interrupted here was cancelled, and a cancellation that is swallowed
+     * here comes back as a successful result — the call would report that the
+     * CLI finished while the operation that started it was being cancelled.
+     * The interruption travels on, and the cleanup of the processes the call
+     * owns happens on the way out.
      */
     private fun finishReading(pump: Thread): String {
-        // The wait is bounded and it survives an interruption: the thread
-        // that is interrupted has already been told, and a wait that threw
-        // would replace that with a failure of the cleanup.
-        runCatching { pump.join(READ_GRACE_MILLIS) }
+        pump.join(READ_GRACE_MILLIS)
         if (!pump.isAlive) return ""
         return "the CLI's output reader did not finish within $READ_GRACE_MILLIS ms — " +
             "something the CLI started is still holding its output open, and the " +
