@@ -33,6 +33,8 @@ build.
         ▼
   publish: attach the artifacts to THAT draft → sign and stage the DNF
         repository → smoke it over HTTPS → publish the draft
+        (twice on the way: before the production promotion and before the
+         draft is published, it asks whether this release is still current)
 
   workflow_dispatch (a manual run) ── meta ── android-dry-run
         (no environment, no signing credential, unsigned artifacts,
@@ -63,6 +65,20 @@ push access, so the read-only `meta` job cannot see it at all and asks once
 (`--check`) instead of waiting for it. The question has one implementation —
 `scripts/release/wait-for-release-draft.sh` — and both jobs ask it in the way
 their credentials allow.
+
+**The publisher asks twice whether this release is still the current one.** The
+tag is checked in `meta`, in the first minutes of the run. The builds, the
+staging tree, the smoke and the production publish take long enough for a newer
+release tag to appear on `main` in the meantime, and a release that a newer
+release has superseded must not be published. So the publisher asks again at
+two control points: right before the tested repository is promoted to
+production, and right before the draft is published. Both questions are asked
+of `scripts/release/release-versions.sh --check-latest-release`, against `main`
+and the tags fetched from the remote at that moment — the state of the
+checkout is not evidence, and a state that cannot be read is a refusal, not a
+pass. If the last question is refused, the production repository is rolled back
+to the tree it had before this run, the rollback is confirmed over HTTPS, and
+the release stays a draft.
 
 ## The commit convention
 

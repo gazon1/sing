@@ -779,9 +779,14 @@ jobs:
             [ -n "${!var:-}" ] || { echo "::error::secret $var is not set in the production environment"; exit 1; }
           done
 
+      # The whole history and every tag: the currency checks below compare the
+      # tag of this release with the tags that are on main, and a checkout of
+      # one commit cannot answer that question. The checks fetch the remote
+      # state again at every checkpoint, but a fetch cannot invent the history
+      # that the checkout does not have.
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 1
+          fetch-depth: 0
 
       - uses: actions/download-artifact@v7
         with:
@@ -1087,6 +1092,29 @@ jobs:
           fi
           echo "staging repository removed from gh-pages: rpm-staging/${GITHUB_RUN_ID}"
 
+      # The release must still be the release main points at WHEN it is
+      # promoted, and not only when it started. The job in `meta` proved that
+      # in the first minutes of the run; the Android build, the Linux build,
+      # the staging tree, the smoke and the upload of the draft take long
+      # enough for a newer release tag to appear on main in the meantime. A
+      # release that a newer release has superseded must not be promoted to
+      # production and must not be published.
+      #
+      # The state that proves it is fetched here, not taken from the checkout:
+      # the publisher checks out the tagged commit, and the history of that
+      # commit says nothing about the tags that appeared after it. A fetch
+      # that fails is a refusal and not a pass - `set -e` makes it one, and
+      # the question is asked of the one script that owns it.
+      - name: The release is still the release main points at
+        id: latest-release
+        run: |
+          set -euo pipefail
+          git fetch --prune --force --tags origin \
+            +refs/heads/main:refs/remotes/origin/main
+          scripts/release/release-versions.sh \
+            --check-latest-release "$GITHUB_REF_NAME" origin/main \
+            || { echo "::error::$GITHUB_REF_NAME was superseded by a newer release; the production repository is not touched"; exit 1; }
+
       # Promote exactly the files the staging smoke installed from. Only the
       # unsigned .repo file is rewritten to the production base URL; the signed
       # RPM and signed repomd.xml are copied unchanged, so production serves the
@@ -1138,6 +1166,26 @@ jobs:
           REPO_ROOT: https://raw.githubusercontent.com/gazon1/sing/gh-pages/rpm
         run: bash scripts/release/smoke-rpm-repository.sh "$REPO_ROOT"
 
+      # The last checkpoint before the draft is published. Everything between
+      # the check in `meta` and this step was slow: two builds, a staging tree,
+      # a smoke and a production publish. A newer release may have appeared in
+      # the meantime, and then this release is no longer the release main
+      # points at.
+      #
+      # The check is a step of its own, and not a line inside the publishing
+      # step, because the rollback below has to react to it: a release that is
+      # not published must not leave the production repository serving the
+      # files of a release that was never published.
+      - name: The release is still the release main points at before publication
+        id: latest-release-final
+        run: |
+          set -euo pipefail
+          git fetch --prune --force --tags origin \
+            +refs/heads/main:refs/remotes/origin/main
+          scripts/release/release-versions.sh \
+            --check-latest-release "$GITHUB_REF_NAME" origin/main \
+            || { echo "::error::$GITHUB_REF_NAME was superseded by a newer release; the release stays a draft and the production repository is restored"; exit 1; }
+
       # Promotion and its smoke are one publish attempt. If either fails, put
       # back the exact production tree saved before promotion and prove over
       # HTTPS that it is live. A failed rollback is a hard failure and leaves
@@ -1148,7 +1196,8 @@ jobs:
           always()
           && steps.promote.outcome == 'success'
           && (steps.publish-production.outcome != 'success'
-              || steps.production-smoke.outcome != 'success')
+              || steps.production-smoke.outcome != 'success'
+              || steps.latest-release-final.outcome == 'failure')
         continue-on-error: true
         env:
           PRODUCTION_BASE: https://raw.githubusercontent.com/gazon1/sing/gh-pages/rpm
@@ -1209,6 +1258,26 @@ jobs:
       - name: Report production publication outcome
         if: always()
         run: |
+          # A release that a newer release superseded is not published, and the
+          # production repository has to be the one it was before this run.
+          # The rollback above is the step that restores it, and its
+          # confirmation over HTTPS is the step that proves it.
+          if [ "${{ steps.latest-release-final.outcome }}" = "failure" ]; then
+            if [ "${{ steps.rollback-production.outcome }}" != "success" ]; then
+              echo "::error::the release was superseded by a newer release and the production repository could not be restored"
+              exit 1
+            fi
+            if [ "${{ steps.publish-rollback.outcome }}" != "success" ]; then
+              echo "::error::the release was superseded by a newer release and the rollback of the production repository was not published"
+              exit 1
+            fi
+            if [ "${{ steps.verify-rollback.outcome }}" != "success" ]; then
+              echo "::error::the release was superseded by a newer release and the rollback of the production repository was not confirmed over HTTPS"
+              exit 1
+            fi
+            echo "::error::the release was superseded by a newer release; the previous repository was restored over HTTPS and the release stays a draft"
+            exit 1
+          fi
           if [ "${{ steps.production-smoke.outcome }}" = "success" ] \
             && [ "${{ steps.publish-production.outcome }}" = "success" ]; then
             exit 0

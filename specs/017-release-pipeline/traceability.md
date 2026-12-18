@@ -61,6 +61,7 @@
 | FR-040 | Существующие опубликованные теги и релизы неизменны | `scripts/check-release-tags.py` | `scripts/tests/test_release_policy.py::test_every_historical_tag_is_still_there`; `scripts/tests/test_release_policy.py::test_every_historical_tag_points_into_main` | действует |
 | FR-041 | Документированный способ отключить автоматический релиз | `docs/how-to/release.md` | `scripts/tests/test_release_update_channels.py::test_the_document_says_how_to_turn_the_automation_off` | действует |
 | FR-042 | Релиз не содержит артефакт, который нельзя подписать | `.github/workflows/release.yml` | `scripts/tests/test_release_update_channels.py::test_the_release_ships_no_windows_installer` | действует |
+| FR-043 | Устаревший релиз не публикуется; актуальность переспрашивается на контрольных точках, отказ после promotion откатывает production | `.github/workflows/release.yml` | `scripts/tests/test_release_update_channels.py::test_a_release_that_a_newer_release_superseded_is_refused`; `scripts/tests/test_release_update_channels.py::test_a_superseded_release_rolls_the_production_repository_back`; `scripts/tests/test_release_update_channels.py::test_both_checkpoints_ask_the_question_and_both_refuse` | действует |
 
 ## Открытые требования
 
@@ -104,7 +105,7 @@
 
 | Команда | Код возврата | Что показала |
 |---|---|---|
-| `python3 -m unittest scripts.tests.test_release_policy scripts.tests.test_semantic_release_workflow scripts.tests.test_release_update_channels scripts.tests.test_release_versions scripts.tests.test_pr_title_check scripts.tests.test_check_release_tags scripts.tests.test_release_specification` | 0 | 259 тестов, `OK` (120.8 с) |
+| `python3 -m unittest scripts.tests.test_release_policy scripts.tests.test_semantic_release_workflow scripts.tests.test_release_update_channels scripts.tests.test_release_versions scripts.tests.test_pr_title_check scripts.tests.test_check_release_tags scripts.tests.test_release_specification` | 0 | 272 теста, `OK` (152.0 с) |
 | `actionlint .github/workflows/release.yml .github/workflows/ci.yml .github/workflows/semantic-release.yml` | 0 | замечаний нет |
 | `python3 -c "yaml.safe_load(...)"` по трём изменённым workflow | 0 | YAML валиден |
 | `rumdl check` по 11 изменённым md (ADR, how-to, specs) | 0 | замечаний нет |
@@ -114,8 +115,9 @@
 | `bash -n scripts/release/release-versions.sh` | 0 | синтаксис в порядке; режим `100755` сохранён |
 | `git diff --check` | 0 | проблем с пробелами нет |
 | `easement check` | 0 | «0 violation(s), 0 stale, 0 legalized» (3713 файлов) |
-| `singularity-adr validate` | 0 | 1296 решений, словарь статусов в силе |
+| `singularity-adr validate` | 0 | 1297 решений, словарь статусов в силе |
 | `python3 scripts/refresh-decisions-digest.py` | 0 | `DIGEST.md` 119 строк (бюджет 120), `DIGEST-full.md` 372 строки |
+| `python3 -m unittest scripts.tests.test_release_update_channels scripts.tests.test_release_versions` | 0 | 95 тестов, `OK` (14.4 с) |
 
 Не выполнялось: сборка и публикация APK/DEB/RPM в релизном окружении,
 production-репетиция восстановления (FR-036) и проверка события push тега

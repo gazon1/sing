@@ -6,15 +6,33 @@ pieces, deploy the Pages tree before publishing the draft, and use the same Page
 concurrency group as the Allure publication.
 """
 
+import os
 import pathlib
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 
 import yaml
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from git_sandbox import assert_own_repository, git, git_output, sandbox_env  # noqa: E402
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 RELEASE = ROOT / ".github" / "workflows" / "release.yml"
 CI = ROOT / ".github" / "workflows" / "ci.yml"
+SCRIPT = ROOT / "scripts" / "release" / "release-versions.sh"
+
+#: The steps of the publisher that ask again whether this release is still the
+#: release `main` points at. The first one runs before the production
+#: promotion, the second one before the draft is published.
+CURRENCY_CHECKS = (
+    "The release is still the release main points at",
+    "The release is still the release main points at before publication",
+)
 
 #: The character a markdown code span is written with.
 BACKTICK = chr(96)
@@ -836,6 +854,316 @@ class ReleaseDocumentationTest(unittest.TestCase):
         self.assertIn("ruleset", section)
         # No second version authority.
         self.assertNotIn("release_version.py", section)
+
+
+class LatestReleaseCheckpointTest(unittest.TestCase):
+    """The publisher asks again whether this release is still the current one.
+
+    The job in `meta` proves it in the first minutes of the run. The Android
+    build, the Linux build, the staging tree, the smoke and the production
+    publish take long enough for a newer release tag to appear on `main` in
+    the meantime, and a release that a newer release has superseded must not
+    be published.
+
+    The tests below run the shell of the publisher's own checkpoints against a
+    real git repository: a real `origin`, a real `main`, real tags, and the
+    publisher's checkout - the one that was taken BEFORE the newer release
+    existed. A test that copied the rule into itself would test the copy.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.tmp.name)
+        self.origin = self.root / "origin.git"
+        self.author = self.root / "author"
+        self.publisher = self.root / "publisher"
+        self.env = sandbox_env(self.root)
+        git("init", "-q", "--bare", str(self.origin), cwd=self.root, env=self.env)
+        # The bare repository publishes `main`, and its HEAD says so.
+        git("symbolic-ref", "HEAD", "refs/heads/main", cwd=self.origin, env=self.env)
+        self.author.mkdir()
+        git("init", "-q", "-b", "main", cwd=self.author, env=self.env)
+        git("remote", "add", "origin", str(self.origin), cwd=self.author, env=self.env)
+        assert_own_repository(self, self.author, self.env)
+        self.addCleanup(self.tmp.cleanup)
+        self.publish = load(RELEASE)["jobs"]["publish"]
+
+    # -- the fixture -----------------------------------------------------
+
+    def commit(self, message: str) -> str:
+        (self.author / "file.txt").write_text(message, encoding="utf-8")
+        git("add", "file.txt", cwd=self.author, env=self.env)
+        git("commit", "-q", "-m", message, cwd=self.author, env=self.env)
+        return git_output("rev-parse", "HEAD", cwd=self.author, env=self.env)
+
+    def tag(self, name: str, sha: str) -> None:
+        git("tag", name, sha, cwd=self.author, env=self.env)
+
+    def push(self) -> None:
+        git("push", "-q", "origin", "main", cwd=self.author, env=self.env)
+        git("push", "-q", "origin", "--tags", cwd=self.author, env=self.env)
+
+    def publish_the_release(self, cwd: pathlib.Path | None = None) -> pathlib.Path:
+        """The publisher's checkout: the repository as it was when the tag was pushed."""
+        target = cwd or self.publisher
+        git(
+            "clone",
+            "-q",
+            str(self.origin),
+            str(target),
+            cwd=self.root,
+            env=self.env,
+        )
+        script_dir = target / "scripts" / "release"
+        script_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy(SCRIPT, script_dir / "release-versions.sh")
+        git("checkout", "-q", "v1.2.3", cwd=target, env=self.env)
+        return target
+
+    def release_the_first_version(self) -> None:
+        sha = self.commit("feat: one")
+        self.tag("v1.2.3", sha)
+        self.push()
+        self.publish_the_release()
+
+    def release_a_newer_version(self) -> None:
+        """A newer release appears on `main` while the publisher is building."""
+        sha = self.commit("feat: two")
+        self.tag("v1.2.4", sha)
+        self.push()
+
+    def run_checkpoint(self, step_name: str, cwd: pathlib.Path | None = None):
+        """Run the shell of a checkpoint step, the way the workflow runs it."""
+        step = step_named(self.publish, step_name)
+        environment = dict(self.env)
+        environment["GITHUB_REF_NAME"] = "v1.2.3"
+        environment.pop("GITHUB_OUTPUT", None)
+        environment.pop("GITHUB_SHA", None)
+        return subprocess.run(
+            ["bash", "-e", "-c", step["run"]],
+            cwd=str(cwd or self.publisher),
+            capture_output=True,
+            text=True,
+            env=environment,
+            check=False,
+        )
+
+    # -- the behaviour ----------------------------------------------------
+
+    def test_the_release_is_current_while_no_newer_release_exists(self):
+        self.release_the_first_version()
+
+        result = self.run_checkpoint(CURRENCY_CHECKS[0])
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_a_release_that_a_newer_release_superseded_is_refused(self):
+        # The publisher checked out v1.2.3 and started building. A newer
+        # release appears on main while it builds.
+        self.release_the_first_version()
+        self.release_a_newer_version()
+
+        # The publisher's checkout has never seen v1.2.4: only the remote has.
+        # A check that read the state of the checkout would answer "yes" and
+        # publish a release that is already superseded.
+        result = self.run_checkpoint(CURRENCY_CHECKS[0])
+
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("v1.2.4 is a newer release than v1.2.3", result.stderr)
+
+    def test_both_checkpoints_ask_the_question_and_both_refuse(self):
+        self.release_the_first_version()
+        self.release_a_newer_version()
+
+        for step_name in CURRENCY_CHECKS:
+            with self.subTest(step=step_name):
+                result = self.run_checkpoint(step_name)
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn("v1.2.4 is a newer release than v1.2.3", result.stderr)
+
+    def test_a_state_that_cannot_be_read_is_not_a_pass(self):
+        # The remote is gone: the publisher cannot learn what main points at.
+        # A check that cannot answer is a refusal, and a refusal is not a pass.
+        self.release_the_first_version()
+        git(
+            "remote",
+            "set-url",
+            "origin",
+            str(self.root / "gone.git"),
+            cwd=self.publisher,
+            env=self.env,
+        )
+
+        result = self.run_checkpoint(CURRENCY_CHECKS[0])
+
+        self.assertNotEqual(0, result.returncode)
+
+    def test_an_incomplete_history_cannot_prove_that_a_release_is_current(self):
+        # A checkout of one commit cannot answer the question: the commits
+        # between two release tags are not in it, so the order of the tags
+        # cannot be established. The workflow therefore checks out the whole
+        # history - and a shallow history is a refusal, not a pass.
+        self.release_the_first_version()
+        shallow = self.root / "shallow"
+        subprocess.run(
+            [
+                "git",
+                "clone",
+                "-q",
+                "--depth",
+                "1",
+                "--no-tags",
+                f"file://{self.origin}",
+                str(shallow),
+            ],
+            cwd=str(self.root),
+            capture_output=True,
+            text=True,
+            env=self.env,
+            check=True,
+        )
+        script_dir = shallow / "scripts" / "release"
+        script_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy(SCRIPT, script_dir / "release-versions.sh")
+        # A newer release appears on main, and the shallow checkout learns
+        # about it - but it cannot tell whether it is newer.
+        self.release_a_newer_version()
+
+        result = self.run_checkpoint(CURRENCY_CHECKS[0], cwd=shallow)
+
+        self.assertNotEqual(0, result.returncode)
+
+
+class ProductionRollbackTest(unittest.TestCase):
+    """The rollback puts the previous tree back, and the workflow knows when to run it.
+
+    The rollback is the answer to a refusal that arrives after the production
+    repository has been rewritten. Its shell is run here, against a tree that
+    was promoted and a tree that was saved before the run.
+    """
+
+    def setUp(self):
+        self.publish = load(RELEASE)["jobs"]["publish"]
+
+    def test_the_rollback_puts_the_previous_tree_back(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        # The tree that was live before this run.
+        previous = root / "previous"
+        (previous / "rpm" / "x86_64").mkdir(parents=True)
+        (previous / "rpm" / "x86_64" / "singularity-1.2.3.rpm").write_text("old")
+        (previous / "existed").write_text("true")
+        # The tree this run promoted.
+        promoted = root / "gh-pages" / "rpm" / "x86_64"
+        promoted.mkdir(parents=True)
+        (promoted / "singularity-1.2.3.rpm").write_text("new")
+        (promoted / "singularity-1.2.4.rpm").write_text("newer")
+
+        step = step_named(self.publish, "Roll back the production repository")
+        environment = dict(os.environ)
+        environment["PREVIOUS_SITE"] = str(previous)
+        result = subprocess.run(
+            ["bash", "-e", "-c", step["run"]],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            env=environment,
+            check=False,
+        )
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        restored = root / "gh-pages" / "rpm" / "x86_64" / "singularity-1.2.3.rpm"
+        self.assertTrue(restored.is_file(), "the previous tree was not restored")
+        self.assertEqual("old", restored.read_text(encoding="utf-8"))
+        # The files of the refused release are gone: production must not serve
+        # the RPM of a release that was not published.
+        self.assertFalse((root / "gh-pages" / "rpm" / "x86_64" / "singularity-1.2.4.rpm").exists())
+
+    def test_the_rollback_runs_when_the_last_checkpoint_refused(self):
+        rollback = step_named(self.publish, "Roll back the production repository")
+        self.assertIn("steps.latest-release-final.outcome == 'failure'", str(rollback["if"]))
+        self.assertIn("steps.promote.outcome == 'success'", str(rollback["if"]))
+
+
+class CurrencyCheckpointWiringTest(unittest.TestCase):
+    """The checkpoints are wired around the publication, not next to it."""
+
+    def setUp(self):
+        self.publish = load(RELEASE)["jobs"]["publish"]
+        self.names = step_names(self.publish)
+
+    def test_the_publisher_checks_out_the_whole_history(self):
+        # The check compares the tag with the tags that are on main, and a
+        # checkout of one commit cannot answer that.
+        checkouts = [
+            step
+            for step in steps(self.publish)
+            if str(step.get("uses", "")).startswith("actions/checkout")
+            and not step.get("with", {}).get("path")
+        ]
+        self.assertEqual(1, len(checkouts))
+        self.assertEqual(0, checkouts[0]["with"]["fetch-depth"])
+
+    def test_the_first_checkpoint_runs_before_the_production_promotion(self):
+        names = self.names
+        self.assertLess(
+            names.index(CURRENCY_CHECKS[0]),
+            names.index("Promote the tested repository to production"),
+        )
+
+    def test_the_last_checkpoint_runs_after_the_production_publish(self):
+        names = self.names
+        self.assertLess(
+            names.index("Verify HTTPS production repository install and upgrade"),
+            names.index(CURRENCY_CHECKS[1]),
+        )
+        self.assertLess(
+            names.index(CURRENCY_CHECKS[1]),
+            names.index("Publish the verified release"),
+        )
+
+    def test_both_checkpoints_ask_the_one_script_that_owns_the_question(self):
+        for step_name in CURRENCY_CHECKS:
+            with self.subTest(step=step_name):
+                run = step_named(self.publish, step_name)["run"]
+                self.assertIn("scripts/release/release-versions.sh", run)
+                self.assertIn("--check-latest-release", run)
+                self.assertIn("origin/main", run)
+                # The state is fetched, not taken from the checkout.
+                self.assertIn("git fetch", run)
+                self.assertIn("+refs/heads/main:refs/remotes/origin/main", run)
+
+    def test_a_superseded_release_rolls_the_production_repository_back(self):
+        rollback = step_named(self.publish, "Roll back the production repository")
+        self.assertIn("steps.latest-release-final.outcome == 'failure'", str(rollback["if"]))
+        # The rollback has to run BEFORE the publication, or it cannot react to
+        # a release that was refused.
+        self.assertLess(
+            self.names.index("Roll back the production repository"),
+            self.names.index("Publish the verified release"),
+        )
+        # And a release that was refused has to be reported as a failure, with
+        # the rollback confirmed over HTTPS.
+        report = step_named(self.publish, "Report production publication outcome")
+        self.assertIn("steps.latest-release-final.outcome", report["run"])
+        self.assertIn("steps.verify-rollback.outcome", report["run"])
+
+    def test_the_draft_is_published_by_one_step_that_runs_after_the_checkpoints(self):
+        publishing = [
+            step
+            for step in steps(self.publish)
+            if "--draft=false" in str(step.get("run", ""))
+        ]
+        self.assertEqual(1, len(publishing))
+        step = publishing[0]
+        # The step that removes the draft runs only when the steps before it
+        # succeeded: it has no `always()` of its own.
+        self.assertIsNone(step.get("if"))
+        self.assertLess(
+            self.names.index(CURRENCY_CHECKS[1]),
+            self.names.index(step["name"]),
+        )
 
 
 if __name__ == "__main__":
