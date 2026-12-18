@@ -266,11 +266,7 @@ class TwoInstanceHarnessTest {
                     )
                 val original = taskPatch(task)
                 val profileId = ProfileId.default.value
-                val created =
-                    a.syncClient.batchPush(
-                        BatchPushRequest(deviceId = "device-a", profileId = profileId, patches = listOf(original)),
-                    )
-                assertTrue(created.results.single().ok)
+                pushTaskPatch(a, "device-a", original)
                 a.pull()
                 b.pull()
                 assertEquals("Original", a.tasks.get(taskId)?.title)
@@ -296,22 +292,8 @@ class TwoInstanceHarnessTest {
                                 FieldChange("description", FieldOp.SET, JsonPrimitive("Description from B")),
                             ),
                     )
-                assertTrue(
-                    a.syncClient
-                        .batchPush(
-                            BatchPushRequest(deviceId = "device-a", profileId = profileId, patches = listOf(newer)),
-                        ).results
-                        .single()
-                        .ok,
-                )
-                assertTrue(
-                    b.syncClient
-                        .batchPush(
-                            BatchPushRequest(deviceId = "device-b", profileId = profileId, patches = listOf(older)),
-                        ).results
-                        .single()
-                        .ok,
-                )
+                pushTaskPatch(a, "device-a", newer)
+                pushTaskPatch(b, "device-b", older)
                 a.pull()
                 b.pull()
 
@@ -344,6 +326,22 @@ class TwoInstanceHarnessTest {
                 )
             }
         }
+
+    private suspend fun pushTaskPatch(
+        instance: TwoInstanceHarness.InstanceHandle,
+        deviceId: String,
+        patch: DeltaPatch,
+    ) {
+        val response =
+            instance.syncClient.batchPush(
+                BatchPushRequest(
+                    deviceId = deviceId,
+                    profileId = ProfileId.default.value,
+                    patches = listOf(patch),
+                ),
+            )
+        assertTrue(response.results.single().ok)
+    }
 
     /**
      * The patch that carries a task to the server.
