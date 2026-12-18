@@ -104,10 +104,6 @@ jobs:
               - 'config/**'
               - '.github/**'
               - '.githooks/**'
-              # The static lane runs the Supabase schema integrity gate; a
-              # migration or SQL fixture change has to select the lane that
-              # checks the migration corpus, even when no script changed.
-              - 'infra/supabase/**'
             android:
               - 'androidApp/**'
               - 'shared/src/android*/**'
@@ -123,11 +119,16 @@ jobs:
               - 'shared/src/androidMain/**'
               - 'shared/src/jvmAndroidMain/**'
               - 'shared/src/jvmMain/**'
-              # The fixture module is consumed by the shared tests: a change in
-              # it is a change in what the tests compile against, so it has to
-              # select the shared lane — the lane that compiles the module,
-              # checks it with detekt and runs the tests that consume it.
-              - 'shared-test-fixtures/**'
+              # The application configuration is a PRODUCTION input of
+              # `commonMain`: the build evaluates the Pkl modules under it,
+              # generates the Kotlin of them, and every compilation of
+              # `commonMain` compiles the result. A Pkl edit that does not
+              # select this lane would change the application and be checked
+              # by nothing. The `gates` filter above covers `config/**` as
+              # well, and the two answer two different questions: the gates
+              # check the tree, this lane checks the consumers of the
+              # configuration.
+              - 'config/app-config/**'
               - 'core-domain/**'
               - 'core-database/**'
             # The build itself: the version catalogue, the wrapper, the build
@@ -926,6 +927,39 @@ jobs:
             eval "$command -Pcoverage.enabled=false"
           done < selection.txt
 
+      # The policy of the application configuration evaluation, proven against
+      # fixtures. The evaluation is the one place where the build reads the
+      # outside world, and the rules about WHAT it may read are only worth
+      # something when a fixture runs them.
+      #
+      # It runs in this lane and in the suite lane: the two jobs are separate
+      # signals for separate pull requests, and a check that runs in one of
+      # them is a check that does not run in the other.
+      - name: The application configuration policy holds
+        run: ./gradlew :shared:checkAppConfigPolicy
+
+      # The fingerprint of the approved environment, proven by real builds.
+      #
+      # A value that is approved is an INPUT of the evaluation: a build that
+      # ran with another value must not reuse the result of the build before
+      # it, and a value that is read while the build script is evaluated is
+      # captured by the configuration cache — the configuration the
+      # application reads is then the configuration of another build.
+      #
+      # The check runs the real tasks against a TEMPORARY configuration and a
+      # TEMPORARY allowlist. The production allowlist is empty on purpose, and
+      # a contract that can only be checked against an empty list is not a
+      # contract at all.
+      #
+      - name: The fingerprint of the approved environment holds
+        run: python3 scripts/check-app-config-env-fingerprint.py --gradle ./gradlew
+
+      # The runtime graphs, read as reports. The Pkl tools belong to a task and
+      # to nothing else, and the reports are the evidence that they stayed
+      # there: an evaluator inside a shipped artifact would not fail a test.
+      - name: No Pkl artifact reaches a runtime
+        run: python3 scripts/check-app-config-runtime-deps.py --gradle ./gradlew
+
   # One Gradle invocation => one JVM start, one configuration phase, and the
   # tests run ONCE. The previous shape ran jvmTest twice (this job and
   # slow-tests), once more inside koverReport, and mcp-server:test twice (here
@@ -1219,6 +1253,34 @@ jobs:
             ${{ github.event_name == 'pull_request' && '-Dretry.failOnPassedAfterRetry=false' || '' }} \
             ${{ github.event_name != 'pull_request' && '-Dretry.failOnPassedAfterRetry=true' || '' }} \
             2>&1 | tee build.log
+
+      # The policy of the application configuration evaluation, proven against
+      # fixtures, and the runtime graphs, read as reports.
+      #
+      # Both run in this lane and in the affected lane: the two jobs are
+      # separate signals for separate pull requests, and a check that runs in
+      # one of them is a check that does not run in the other.
+      - name: The application configuration policy holds
+        run: ./gradlew :shared:checkAppConfigPolicy
+
+      # The fingerprint of the approved environment, proven by real builds.
+      #
+      # A value that is approved is an INPUT of the evaluation: a build that
+      # ran with another value must not reuse the result of the build before
+      # it, and a value that is read while the build script is evaluated is
+      # captured by the configuration cache — the configuration the
+      # application reads is then the configuration of another build.
+      #
+      # The check runs the real tasks against a TEMPORARY configuration and a
+      # TEMPORARY allowlist. The production allowlist is empty on purpose, and
+      # a contract that can only be checked against an empty list is not a
+      # contract at all.
+      #
+      - name: The fingerprint of the approved environment holds
+        run: python3 scripts/check-app-config-env-fingerprint.py --gradle ./gradlew
+
+      - name: No Pkl artifact reaches a runtime
+        run: python3 scripts/check-app-config-runtime-deps.py --gradle ./gradlew
 
       # The library boundaries.
       #

@@ -1,5 +1,6 @@
 package com.singularity.todo.core.llm
 
+import com.singularity.todo.core.config.AppConfigValues
 import com.singularity.todo.core.security.SecureStoragePort
 import kotlinx.coroutines.flow.firstOrNull
 
@@ -30,8 +31,15 @@ data class OpenAiConfig(
         /** Key used to read/write the OpenAI API key in [SecureStoragePort]. */
         const val KEY_OPENAI = "ai_key_openai"
 
-        /** Model selected when settings has no preference. */
-        const val DEFAULT_MODEL: String = "gpt-4o-mini"
+        /**
+         * Model selected when settings has no preference.
+         *
+         * The value is the one the Pkl configuration declares
+         * (`config/app-config/AppConfig.pkl`), evaluated at build time: the
+         * generated constant is inlined here, so there is no second copy of
+         * the string to drift.
+         */
+        const val DEFAULT_MODEL: String = AppConfigValues.LLM_DEFAULT_MODEL_ID
 
         /**
          * Builds an [OpenAiConfig] by reading the API key from secure storage

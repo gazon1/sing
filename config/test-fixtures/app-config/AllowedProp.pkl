@@ -1,0 +1,6 @@
+// The positive control of the property contract: the ONE property the policy
+// allows is readable. Without it, the refusal of `ForbiddenProp` would be
+// indistinguishable from a policy that refuses every property.
+module AllowedProp
+
+format: String = read("prop:pkl.outputFormat")

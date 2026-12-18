@@ -1,0 +1,6 @@
+// The negative case of the environment contract: a variable that is NOT on
+// the allowlist is not readable, even when the shell that started the build
+// happens to carry it.
+module UnapprovedEnv
+
+id: String = read("env:UNAPPROVED_FIXTURE_ID")
