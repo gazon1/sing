@@ -406,6 +406,38 @@ abstract class SyncDaoGuardContractTest {
         }
 
     /**
+     * The shelf's write takes a row of the account scope.
+     *
+     * The account scope names no profile — its profile id is empty — so there is no
+     * profile row to ask about and no profile that could have been deleted under it.
+     * A guard that asked anyway would find nothing and refuse the write, and the pull
+     * would stop on the first unreadable event of the account's own — for good,
+     * because the server delivers the same bytes on every cycle.
+     *
+     * All three implementations of the shelf have to agree on this: the real
+     * database, the fakes inside the fake database, and the fakes the sync-engine
+     * tests use. A fake that dropped the account scope would let a test assert that
+     * the shelf takes the row while the real database refused it.
+     */
+    @Test
+    fun `the shelf's write takes a row of the account scope`() =
+        runTest {
+            val row = inboundShelfRow(OWNER_A, "event-a", profileId = "")
+
+            assertTrue(
+                deadLetterDao.shelveInboundAndTrim(row = row, keep = 10),
+                "the account scope has no profile row and is always alive",
+            )
+            val shelved =
+                assertNotNull(
+                    deadLetterDao.getAll().firstOrNull { it.patchId == row.patchId },
+                    "and the row is there",
+                )
+            assertEquals("", shelved.profileId, "in the account namespace")
+            assertEquals(1, shelved.attempts, "the first sighting is one delivery")
+        }
+
+    /**
      * A flow taken from the shelf before the shelf changed reports the change.
      *
      * Two things are pinned here, and they are different. Re-collecting the flow reports
@@ -801,12 +833,13 @@ abstract class SyncDaoGuardContractTest {
     private fun inboundKey(
         ownerId: String,
         entityId: String,
+        profileId: String = DEFAULT_PROFILE_ID,
     ) = SyncDeadLetterEntity.corruptEventId(
         ownerId = ownerId,
         // The default profile: the one profile that is always alive, so the shelf's
         // scenarios are about the shelf and not about the profile's liveness — that
         // guard has its own contract, in `SyncProfileLivenessGuardContractTest`.
-        profileId = DEFAULT_PROFILE_ID,
+        profileId = profileId,
         lsn = 42L,
         entityType = TASK,
         entityId = entityId,
@@ -816,10 +849,11 @@ abstract class SyncDaoGuardContractTest {
     private fun inboundShelfRow(
         ownerId: String,
         entityId: String,
+        profileId: String = DEFAULT_PROFILE_ID,
     ) = SyncDeadLetterEntity(
-        patchId = inboundKey(ownerId, entityId),
+        patchId = inboundKey(ownerId, entityId, profileId),
         ownerId = ownerId,
-        profileId = DEFAULT_PROFILE_ID,
+        profileId = profileId,
         entityId = entityId,
         entityType = TASK,
         payload = """{"broken":true}""",

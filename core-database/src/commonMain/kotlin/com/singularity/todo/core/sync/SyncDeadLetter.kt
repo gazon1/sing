@@ -395,7 +395,19 @@ interface SyncDeadLetterDao {
         // are two writes to one database and the database serializes them: either the
         // row is committed first and the delete takes it with it, or the delete is
         // committed first and this write is refused.
-        if (row.profileId != DEFAULT_PROFILE_ID && !profileRowExists(row.profileId)) {
+        //
+        // The account scope is not one of those profiles: it names no profile at all
+        // (its profile id is empty), so there is no row to ask about and nothing to
+        // have been deleted. Asking anyway would find nothing and refuse every row
+        // the account scope writes - the pull would stop on the first unreadable
+        // event the account itself sent, and it would stop there for good, because
+        // the event is delivered again on every cycle. The default profile is exempt
+        // for the same reason as elsewhere: it cannot be deleted, and its row may not
+        // exist yet on a fresh install.
+        if (row.profileId.isNotEmpty() &&
+            row.profileId != DEFAULT_PROFILE_ID &&
+            !profileRowExists(row.profileId)
+        ) {
             return false
         }
         val inserted = insertInbound(row)

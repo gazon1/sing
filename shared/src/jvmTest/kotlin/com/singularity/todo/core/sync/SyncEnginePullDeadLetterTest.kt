@@ -159,6 +159,68 @@ class SyncEnginePullDeadLetterTest {
         }
 
     /**
+     * An event of the account scope is shelved, in the account scope.
+     *
+     * The account scope names no profile — its profile id is empty — so there is no
+     * profile row to ask about and no profile that could have been deleted under it.
+     * A guard that asked anyway would refuse the write, the pull would stop before the
+     * event, and it would stop there for good: the server delivers the same bytes on
+     * every cycle, so the account's sync would be wedged on one unreadable event of
+     * its own.
+     *
+     * The cursor moves past the event because the event is on record — and the row is
+     * filed in the account namespace, because an account-scoped event belongs to the
+     * account rather than to one of its profiles. A profile-scoped event is shelved in
+     * the profile scope, as the test above shows.
+     */
+    @Test
+    fun `an account-scoped event is shelved in the account scope`() =
+        runTest {
+            val api =
+                FakeSyncApiClient(pullEvents = listOf(accountScopedCorruptEvent(10))).apply {
+                    ignoreSinceLsn = true
+                }
+            val auth = FakeSyncAuthRepository(signedIn())
+            val state = FakeSyncStateRepository()
+            val accountScope = pullTestScopeFor(auth, profileId = "")
+            val shelf = FakeSyncDeadLetterDao()
+            val engine =
+                pullTestEngine(
+                    clock = clock,
+                    log = log,
+                    api = api,
+                    scope = this,
+                    stateRepository = state,
+                    auth = auth,
+                    scopeProvider = FakeSyncScopeProvider(accountScope),
+                    deadLetterDao = shelf,
+                )
+            engine.registerApplyingHandler(DocType.Profile, PullEventHandler(writer = fakeSyncDocumentWriter())) { }
+
+            val pull = (engine.syncOnce() as SyncOutcome.Completed).pull.getOrThrow()
+
+            assertEquals(1, pull.dropped, "the unreadable event is dropped")
+            assertEquals(
+                10L,
+                state.lastLsn(accountScope),
+                "and the cursor advances past it: the event is on the shelf",
+            )
+
+            val row = assertNotNull(shelf.rows.singleOrNull(), "the event is on the shelf")
+            assertEquals("", row.profileId, "in the account namespace")
+            assertEquals(accountScope.ownerId, row.ownerId, "and it belongs to the account")
+            assertEquals("profile", row.entityType)
+            assertEquals(1, row.attempts, "the first sighting is one delivery")
+
+            // The same event, delivered again: one row, one more delivery.
+            engine.syncOnce()
+
+            val again = assertNotNull(shelf.rows.singleOrNull(), "still one row")
+            assertEquals(2, again.attempts, "and the delivery count went up by one")
+            assertEquals("", again.profileId, "and the row is still in the account namespace")
+        }
+
+    /**
      * A second delivery counts one more delivery and changes nothing else.
      *
      * The row says when this device first saw the change and how many deliveries there
@@ -756,6 +818,22 @@ class SyncEnginePullDeadLetterTest {
             entityType = DocType.Task
             entityId = "e-$lsn"
             data = jsonObject("id" to "e-$lsn", "title" to "a title")
+        }
+
+    /**
+     * An account-scoped event this device cannot read.
+     *
+     * A profile document belongs to the account rather than to one of its profiles,
+     * so it arrives with no profile of its own — which is exactly what puts it in the
+     * account scope, and what the shelf has to shelve it under.
+     */
+    private fun accountScopedCorruptEvent(lsn: Long) =
+        syncEvent {
+            serverLsn = lsn
+            entityType = DocType.Profile
+            entityId = "e-$lsn"
+            profileId = ""
+            data = JsonPrimitive("not a document")
         }
 
     /** The session the fake auth repository reports. */

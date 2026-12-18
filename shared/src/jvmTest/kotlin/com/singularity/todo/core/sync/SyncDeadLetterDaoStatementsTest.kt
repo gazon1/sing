@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -407,6 +408,117 @@ class SyncDeadLetterDaoStatementsTest {
             assertTrue(dao.getAll().isEmpty(), "a refused write leaves nothing on the shelf")
         }
 
+    // ─── the account scope ───────────────────────────────────────────────────
+
+    /**
+     * An event of the account scope is shelved, and it stays in the account scope.
+     *
+     * The account scope names no profile — its profile id is empty — so there is no
+     * profile row to ask about and no profile that could have been deleted under it.
+     * A guard that asked anyway would find nothing and refuse the write, and the pull
+     * would stop on the first unreadable event the account itself sent — for good,
+     * because the server delivers the same bytes on every cycle.
+     *
+     * The row keeps the account namespace it was written in: an account-scoped event
+     * belongs to the account, not to one of its profiles.
+     */
+    @Test
+    fun `an account-scoped event is shelved and stays in the account scope`() =
+        runTest {
+            val row = inboundRow("event-1", OWNER, failedAt = 100L, profileId = "")
+
+            assertTrue(
+                dao.shelveInboundAndTrim(row = row, keep = 10),
+                "the account scope names no profile, so there is no profile that could have been deleted",
+            )
+            val shelved = assertNotNull(dao.getAll().firstOrNull { it.patchId == row.patchId })
+            assertEquals("", shelved.profileId, "and the row stays in the account namespace")
+            assertEquals(1, shelved.attempts, "the first sighting is one delivery")
+
+            // The same event, delivered again: one row, one more delivery.
+            assertTrue(
+                dao.shelveInboundAndTrim(
+                    row = row.copy(payload = """{"broken":"again"}""", failedAt = 999L),
+                    keep = 10,
+                ),
+                "the redelivery is on the shelf too",
+            )
+            val rows = dao.getAll().filter { it.patchId == row.patchId }
+            assertEquals(1, rows.size, "one logical event is one row")
+            assertEquals(2, rows.single().attempts, "and the delivery count went up by one")
+            assertEquals(row.payload, rows.single().payload, "the first sighting's payload stands")
+            assertEquals(row.failedAt, rows.single().failedAt, "and so do its timestamps")
+        }
+
+    /**
+     * The account scope is exempt; an ordinary profile is not.
+     *
+     * The exemption is about the account scope, not about the shelf in general: a row
+     * under a profile that was deleted is a row nobody reads, and the pull must be
+     * told that the event is not on record rather than be told that it is.
+     */
+    @Test
+    fun `the write still refuses a row for a profile that is gone`() =
+        runTest {
+            withProfile()
+            db.profileDao().deleteById(PROFILE)
+
+            assertFalse(
+                dao.shelveInboundAndTrim(row = inboundRow("event-1", OWNER, failedAt = 100L), keep = 10),
+                "the row is not shelved under a profile that does not exist",
+            )
+            assertTrue(dao.getAll().isEmpty(), "and nothing is left behind")
+        }
+
+    /**
+     * The default profile is shelved without a profile row.
+     *
+     * The default profile cannot be deleted, and on a fresh install its row may not
+     * exist yet — so a guard that insisted on the row would refuse the very first
+     * pull of every account.
+     */
+    @Test
+    fun `the default profile is shelved without a profile row`() =
+        runTest {
+            val row = inboundRow("event-1", OWNER, failedAt = 100L, profileId = DEFAULT_PROFILE_ID)
+
+            assertTrue(
+                dao.shelveInboundAndTrim(row = row, keep = 10),
+                "the default profile is alive whether or not its row is there",
+            )
+            assertNotNull(dao.getAll().firstOrNull { it.patchId == row.patchId })
+        }
+
+    /**
+     * A legacy row with an unknown profile is not an account-scoped row.
+     *
+     * The migration carries the old rows forward with an empty profile id — unassigned
+     * rather than attributed to a guess. Those rows are this device's own patches,
+     * and the empty profile id says only that their profile is unknown; it does not
+     * turn them into remote changes of the account scope.
+     */
+    @Test
+    fun `a legacy row with an unknown profile stays an outbound patch`() =
+        runTest {
+            dao.insert(outboundRow("patch-legacy", OWNER).copy(profileId = ""))
+
+            assertEquals(
+                1,
+                dao.countOutboundForOwner(OWNER),
+                "the legacy row is still a patch of this device's",
+            )
+            assertEquals(
+                0,
+                dao.countInboundForOwner(OWNER),
+                "and it is not an unreadable remote change of the account scope",
+            )
+            assertEquals(
+                0,
+                dao.bumpInboundDelivery("patch-legacy", OWNER),
+                "and the delivery counter cannot reach it",
+            )
+        }
+
     // ─── the outbound-only delete ────────────────────────────────────────────
 
     /**
@@ -514,9 +626,10 @@ class SyncDeadLetterDaoStatementsTest {
     private fun inboundKey(
         ownerId: String,
         entityId: String,
+        profileId: String = PROFILE,
     ) = SyncDeadLetterEntity.corruptEventId(
         ownerId = ownerId,
-        profileId = PROFILE,
+        profileId = profileId,
         lsn = 42L,
         entityType = "task",
         entityId = entityId,
@@ -551,10 +664,11 @@ class SyncDeadLetterDaoStatementsTest {
         ownerId: String,
         failedAt: Long,
         attempts: Int = 1,
+        profileId: String = PROFILE,
     ) = SyncDeadLetterEntity(
-        patchId = inboundKey(ownerId, entityId),
+        patchId = inboundKey(ownerId, entityId, profileId),
         ownerId = ownerId,
-        profileId = PROFILE,
+        profileId = profileId,
         entityId = entityId,
         entityType = "task",
         payload = "{\"broken\":true}",

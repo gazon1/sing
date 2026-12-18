@@ -75,6 +75,19 @@ very first pull of every account. The repository's own guard says the same
 thing in the other direction: see `ProfileAwareCurrentUser.isScopeAlive`,
 which answers `true` for that id without asking the database.
 
+The account scope is exempt too, and for a different reason. The account
+scope names no profile at all - its profile id is empty - so there is no
+profile row to ask about and no profile that could have been deleted under
+it. It is not the default profile: the default profile is a profile of the
+account, and the account scope is the account's own scope, holding the rows
+that belong to no single profile - the profile documents among them. A guard
+that asked about it would find nothing and refuse every row the account scope
+writes, and the pull would stop on the first unreadable event the account
+itself sent - for good, because the server delivers the same bytes on every
+cycle. The exemption is therefore about the empty profile id, not about the
+default profile's id: `profileId.isNotEmpty() && profileId !=
+DEFAULT_PROFILE_ID` is the whole of it.
+
 The stale-writer guard stays as it is. It is the guard for the repository's
 writes, and this is the guard for the sync layer's writes: two layers, two
 facts to check, one rule - the profile's row.
@@ -124,6 +137,9 @@ into a profile that is gone.
   state with it today - but the pull does not put one back.
 - The default profile is always alive, so the first pull of a fresh account
   is not refused.
+- The account scope is always alive, for the same reason: it names no
+  profile, so its shelf row, its cursor and its success mark are written
+  without asking about a profile that was never there.
 - The fakes answer the same questions as the database - a fake that
   shelved a row for a deleted profile would let a test pass against a guard
   production does not have.

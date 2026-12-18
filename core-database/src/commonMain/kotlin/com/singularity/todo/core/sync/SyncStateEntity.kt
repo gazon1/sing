@@ -162,6 +162,10 @@ interface SyncStateDao {
      *
      * The guard asks whether the row is there, not whose it is: see
      * [DEFAULT_PROFILE_ID] for why the owner column cannot answer that question.
+     *
+     * The account scope names no profile — its profile id is empty — so there is
+     * no row to ask about and nothing that could have been deleted. The callers
+     * below therefore ask the question only for a scope that names a profile.
      */
     @Query("SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)")
     suspend fun profileRowExists(profileId: String): Boolean
@@ -176,6 +180,10 @@ interface SyncStateDao {
      * about the profile's life — the delete removes it, and nothing else does — so
      * that row is what the check asks about, inside this transaction.
      *
+     * The account scope is exempt: it names no profile, so it has no liveness to
+     * check, and a pull in the account scope would otherwise never get a row to
+     * keep its cursor in.
+     *
      * @return the scope's row, or null when the profile is gone.
      */
     @Transaction
@@ -184,7 +192,7 @@ interface SyncStateDao {
         profileId: String,
         adopted: SyncStateEntity,
     ): SyncStateEntity? {
-        if (profileId != DEFAULT_PROFILE_ID && !profileRowExists(profileId)) return null
+        if (profileId.isNotEmpty() && profileId != DEFAULT_PROFILE_ID && !profileRowExists(profileId)) return null
         // IGNORE, not REPLACE: two scopes can initialise concurrently, and whichever
         // loses the race must not overwrite the row that won with a different one.
         insertIfAbsent(adopted)
@@ -205,6 +213,9 @@ interface SyncStateDao {
      * delete against it: either the cursor is committed first and the delete takes the
      * row with it, or the delete is committed first and the cursor is not written.
      *
+     * The account scope is exempt, for the reason [ensureRowForLiveProfile] gives:
+     * it names no profile, so no profile can have been deleted under it.
+     *
      * @param adopted the row to create when the scope has no state yet. Null when the
      *   caller has no row to adopt — and then a scope whose row is missing is not
      *   created: a row that was erased must not be resurrected by a pull that is
@@ -218,7 +229,7 @@ interface SyncStateDao {
         lsn: Long,
         adopted: SyncStateEntity?,
     ): Boolean {
-        if (profileId != DEFAULT_PROFILE_ID && !profileRowExists(profileId)) return false
+        if (profileId.isNotEmpty() && profileId != DEFAULT_PROFILE_ID && !profileRowExists(profileId)) return false
         if (get(ownerId, profileId) == null) {
             val row = adopted ?: return false
             insertIfAbsent(row)
@@ -233,6 +244,9 @@ interface SyncStateDao {
      * The same transaction, for the same reason: the mark says "this account is up to
      * date", and it must not be stamped for a profile that is gone.
      *
+     * The account scope is exempt, for the reason [ensureRowForLiveProfile] gives:
+     * it names no profile, so no profile can have been deleted under it.
+     *
      * @return whether the mark was recorded.
      */
     @Transaction
@@ -242,7 +256,7 @@ interface SyncStateDao {
         at: Long,
         adopted: SyncStateEntity?,
     ): Boolean {
-        if (profileId != DEFAULT_PROFILE_ID && !profileRowExists(profileId)) return false
+        if (profileId.isNotEmpty() && profileId != DEFAULT_PROFILE_ID && !profileRowExists(profileId)) return false
         if (get(ownerId, profileId) == null) {
             val row = adopted ?: return false
             insertIfAbsent(row)

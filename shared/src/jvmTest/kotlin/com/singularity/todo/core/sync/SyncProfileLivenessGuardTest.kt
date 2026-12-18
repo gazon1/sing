@@ -100,6 +100,27 @@ class SyncProfileLivenessGuardTest {
             assertEquals(1, dao.getAll().size)
         }
 
+    /**
+     * The shelf takes a row for the account scope.
+     *
+     * The account scope names no profile: it holds the rows that belong to the
+     * account itself — the profile documents among them — so there is no profile row
+     * to ask about, and no profile that could have been deleted under it. A guard
+     * that asked anyway would refuse every row the account scope writes, and the pull
+     * would stop on the first unreadable event of the account's own.
+     */
+    @Test
+    fun `the shelf takes a row for the account scope`() =
+        runTest {
+            val dao = db.syncDeadLetterDao()
+
+            val shelved = dao.shelveInboundAndTrim(inboundRow(profileId = ""), keep = 200)
+
+            assertTrue(shelved, "the account scope has no profile row and is always alive")
+            val row = assertNotNull(dao.getAll().firstOrNull())
+            assertEquals("", row.profileId, "and the row stays in the account namespace")
+        }
+
     // ─── the cursor ─────────────────────────────────────────────────────────
 
     /**
@@ -187,6 +208,30 @@ class SyncProfileLivenessGuardTest {
 
             assertNull(row, "no row is created for a profile that does not exist")
             assertNull(dao.get(OWNER, "gone"), "and none is left behind")
+        }
+
+    /**
+     * The cursor moves for the account scope.
+     *
+     * The account scope names no profile, so there is no profile whose delete could
+     * have taken the scope with it — and a pull in the account scope would otherwise
+     * never get a cursor, and would ask the server for the same events for ever.
+     */
+    @Test
+    fun `the cursor moves for the account scope`() =
+        runTest {
+            val dao = db.syncStateDao()
+
+            val moved =
+                dao.setLastLsnForLiveProfile(
+                    ownerId = OWNER,
+                    profileId = "",
+                    lsn = 42L,
+                    adopted = stateRow(profileId = ""),
+                )
+
+            assertTrue(moved, "the account scope has no profile row and is always alive")
+            assertEquals(42L, assertNotNull(dao.get(OWNER, "")).lastLsn)
         }
 
     // ─── the shadow ─────────────────────────────────────────────────────────

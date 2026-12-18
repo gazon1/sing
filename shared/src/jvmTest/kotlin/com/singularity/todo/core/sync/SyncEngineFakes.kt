@@ -576,7 +576,12 @@ open class FakeSyncStateRepository : SyncStateRepository {
         scope: SyncScope,
         lsn: Long,
     ): Boolean {
-        if (scope.profileId != DEFAULT_PROFILE_ID && scope.profileId in goneProfiles) return false
+        if (scope.profileId.isNotEmpty() &&
+            scope.profileId != DEFAULT_PROFILE_ID &&
+            scope.profileId in goneProfiles
+        ) {
+            return false
+        }
         update(scope) { it.copy(lastLsn = lsn) }
         return true
     }
@@ -585,7 +590,12 @@ open class FakeSyncStateRepository : SyncStateRepository {
         scope: SyncScope,
         at: Long,
     ): Boolean {
-        if (scope.profileId != DEFAULT_PROFILE_ID && scope.profileId in goneProfiles) return false
+        if (scope.profileId.isNotEmpty() &&
+            scope.profileId != DEFAULT_PROFILE_ID &&
+            scope.profileId in goneProfiles
+        ) {
+            return false
+        }
         update(scope) { it.copy(lastSuccessfulSyncAt = at) }
         return true
     }
@@ -597,6 +607,9 @@ open class FakeSyncStateRepository : SyncStateRepository {
      * write the cursor of a profile that is not there. The fake keeps the same
      * switch: a test marks a profile gone and the cursor and the success mark stop
      * being written, exactly as the database would refuse them.
+     *
+     * The account scope is never in it: it names no profile, so no profile can have
+     * been deleted under it — and the real repository writes its cursor.
      */
     val goneProfiles: MutableSet<String> = mutableSetOf()
 
