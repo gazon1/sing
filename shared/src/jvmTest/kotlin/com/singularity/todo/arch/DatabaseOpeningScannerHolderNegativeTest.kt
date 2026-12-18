@@ -79,6 +79,53 @@ class DatabaseOpeningScannerHolderNegativeTest {
         assertSeesNoOpening(notOpenings)
     }
 
+    @Test
+    fun `the scanner reports nothing that an expression that holds something else opens`() {
+        // The shapes that are read are named in the code. A shape that holds a fake,
+        // a conditional whose branches disagree and a call that returns its
+        // receiver hold nothing the rule knows - so they open nothing.
+        val notOpenings =
+            listOf(
+                "a local that holds a fake through run" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory
+
+                    class Fake {
+                        fun build() = Unit
+                    }
+
+                    fun open() {
+                        val factory = run { Fake() }
+                        factory.build()
+                    }
+                    """.trimIndent(),
+                "a local that holds the factory in one branch of a conditional and a fake in the other" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory
+
+                    class Fake {
+                        fun build() = Unit
+                    }
+
+                    fun open(condition: Boolean) {
+                        val factory = if (condition) AppDatabaseFactory else Fake()
+                        factory.build()
+                    }
+                    """.trimIndent(),
+                "a local that holds the factory in a call that returns its receiver" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory
+
+                    fun open() {
+                        val factory = listOf(1).forEach { AppDatabaseFactory }
+                        factory.build()
+                    }
+                    """.trimIndent(),
+            )
+
+        assertSeesNoOpening(notOpenings)
+    }
+
     /** Nothing here opens a database, so the scanner must report nothing. */
     private fun assertSeesNoOpening(shapes: List<Pair<String, String>>) {
         shapes.forEach { (what, source) ->

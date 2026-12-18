@@ -18,6 +18,22 @@ class DatabaseOpeningScannerHolderTest {
     fun `the scanner sees an opening through a local that holds the factory`() {
         // A local that holds the factory is the factory for the call that follows.
         assertSeesAnOpening(
+            "the factory in a local that holds it in parentheses" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun open(driver: SQLiteDriver, path: String) {
+                    val factory = (AppDatabaseFactory)
+                    return factory.build(driver, path)
+                }
+                """.trimIndent(),
+            "the factory in a local that holds it by its fully qualified name" to
+                """
+                fun open(driver: SQLiteDriver, path: String) {
+                    val factory = com.singularity.todo.core.database.AppDatabaseFactory
+                    return factory.build(driver, path)
+                }
+                """.trimIndent(),
             "the factory in a local" to
                 """
                 import com.singularity.todo.core.database.AppDatabaseFactory
@@ -192,6 +208,62 @@ class DatabaseOpeningScannerHolderTest {
 
                 class Holder(Factory: Fake) {
                     fun open(driver: SQLiteDriver, path: String) = Factory.build(driver, path)
+                }
+                """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `the scanner sees an opening through a local that holds the factory in an expression`() {
+        // The initializer of a local may be an expression and not only a name.
+        // The shapes that are read are named in the code, and these are they.
+        assertSeesAnOpening(
+            "the factory in a local that holds it through run" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun open(driver: SQLiteDriver, path: String) {
+                    val factory = run { AppDatabaseFactory }
+                    return factory.build(driver, path)
+                }
+                """.trimIndent(),
+            "the factory in a local that holds it through a conditional" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun open(condition: Boolean, driver: SQLiteDriver, path: String) {
+                    val factory = if (condition) AppDatabaseFactory else AppDatabaseFactory
+                    return factory.build(driver, path)
+                }
+                """.trimIndent(),
+            "the factory in a local that holds it through a when" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun open(condition: Boolean, driver: SQLiteDriver, path: String) {
+                    val factory = when (condition) {
+                        true -> AppDatabaseFactory
+                        else -> AppDatabaseFactory
+                    }
+                    return factory.build(driver, path)
+                }
+                """.trimIndent(),
+            "the factory in a local that holds it through a qualified let" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun open(driver: SQLiteDriver, path: String) {
+                    val factory = AppDatabaseFactory.let { it }
+                    return factory.build(driver, path)
+                }
+                """.trimIndent(),
+            "the factory in a local that holds it through run behind a star import" to
+                """
+                import com.singularity.todo.core.database.*
+
+                fun open(driver: SQLiteDriver, path: String) {
+                    val factory = run { AppDatabaseFactory }
+                    return factory.build(driver, path)
                 }
                 """.trimIndent(),
         )
