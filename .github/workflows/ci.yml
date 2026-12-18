@@ -476,12 +476,6 @@ jobs:
         run: python3 scripts/check-traceability-ratchet.py
       - name: sync allowlist seed matches contract
         run: python3 scripts/check-sync-allowlist-regenerated.py
-      # The suite that applies the migrations is the MERGE lane's verdict: it
-      # runs when `dev` is merged into `main`, and nowhere else. That lane is
-      # the expensive one — it pulls a 2.9 GB image and starts five containers
-      # — and a lane that carries it pays for it on every pull request.
-      - name: the migration suite runs at the merge and only there
-        run: python3 scripts/check-supabase-merge-lane.py
       - name: workflow steps keep their exit status
         run: python3 scripts/check-workflow-exit-status.py
       # Release bookkeeping, not a source invariant. The check reads the

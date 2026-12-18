@@ -132,13 +132,16 @@ stays — it is cheap, and it is the same rules every other module gets.
 way to find out what the merge will find out, before the merge. The local lane
 is not a CI lane, and a developer with Docker can pay the price on purpose.
 
-**The arrangement is held by a gate.** `scripts/check-supabase-merge-lane.py`
-reads the two workflows and reports: the merge workflow exists, is triggered
-ONLY by a pull request into `main`, fires on the events that happen BEFORE the
-merge, asks whether the pull request came from `dev`, and runs the suite; and
-the ordinary workflow does NOT run the suite. It replaces
-`scripts/check-migration-suite-wiring.py`, whose premise — a path filter that
-selects the lane — this record removes.
+**The arrangement is held by the workflow and by the branch protection.**
+The workflow itself declares the lane: it is triggered ONLY by a pull request
+into `main`, it fires on the events that happen BEFORE the merge, it asks
+whether the pull request came from `dev`, and it runs the suite; the required
+status context `Migrations` on `main` is what makes its verdict binding. No
+gate reads the workflows to check that the arrangement still holds — a second
+reader of the wiring is a second thing to keep in step with the first, and the
+verdict that matters is the server's verdict on the chain. The gate that used
+to read the wiring (`scripts/check-migration-suite-wiring.py`, and after it
+`scripts/check-supabase-merge-lane.py`) is gone with it.
 
 ## Rationale
 
@@ -203,7 +206,6 @@ reports earlier than the merge, at the cost of every pull request.
 ## Links
 
 - `.github/workflows/supabase-migrations.yml`
-- `scripts/check-supabase-merge-lane.py`
 - `scripts/check-slow-tests-ran.py`
 - `config/test-profiles.properties`
 - `docs/architecture/ci.md`
