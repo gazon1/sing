@@ -180,6 +180,10 @@ hooks {
         check = "python3 scripts/check-sync-allowlist-regenerated.py"
       }
 
+      ["gate: the migrations declare every name once"] {
+        exclusive = true
+        check = "python3 scripts/check-supabase-migration-conflicts.py"
+      }
 
       ["gate: workflow steps keep their exit status"] {
         exclusive = true
