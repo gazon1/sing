@@ -10,6 +10,8 @@
 
 ## Overview
 
+The [reliable synchronization specification](../../specs/017-reliable-calendar-sync/spec.md) explains the guarantees in user terms; this reference describes their current implementation.
+
 This file describes sync as it is today. The reusable boundary it is
 moving towards — two modules, a contract and an engine — is written down in
 `docs/architecture/sync-module-boundary.md` (ADR

@@ -19,6 +19,11 @@ generated:
     sync-engine: bce40895844541694eb5c5ba0786408d9c72cc09
     sync-outbox-worker: 22640a95939d93e858a70b728f814cf82cba93f5
   body_state: 167664fef025d947384bd62aa6f7036ad1fea065c3b39e88768d66f38df9dc24
+- by: agent
+  source_state:
+    sync-engine: b2eaa4b102321bed73ef480ff9b802b35ebd359f
+    sync-outbox-worker: 22640a95939d93e858a70b728f814cf82cba93f5
+  body_state: bc1533ce7a4840360f53c9828f1ee48f445db80f3a44d0abdf1b4b47ff040523
 verified:
 - by: human:maintainer
   source_state:
@@ -60,8 +65,15 @@ verified:
     sync-engine: b2eaa4b102321bed73ef480ff9b802b35ebd359f
     sync-outbox-worker: 22640a95939d93e858a70b728f814cf82cba93f5
   body_state: b9667df02e460e061454b2554012dccac5b617b9cf544e595b47626ed4d42d6d
+- by: human:maintainer
+  source_state:
+    sync-engine: b2eaa4b102321bed73ef480ff9b802b35ebd359f
+    sync-outbox-worker: 22640a95939d93e858a70b728f814cf82cba93f5
+  body_state: bc1533ce7a4840360f53c9828f1ee48f445db80f3a44d0abdf1b4b47ff040523
 ---
 
 # Synchronization
 
 SyncEngine coordinates push/pull cycles, capabilities-aware pulls and device registration/heartbeat. SyncOutboxWorker drains the outbox on Android.
+
+The [reliable synchronization specification](../../specs/017-reliable-calendar-sync/spec.md) explains the guarantees and their verification.
