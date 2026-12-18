@@ -35,9 +35,9 @@ the same statement.
 Measured on a real Postgres (`supabase/postgres:15.8.1`), in three states:
 
 - **A fresh database, the whole chain under `ON_ERROR_STOP`.** The file applies, the
-  seed lands (86 rows from this file, 90 after the later migrations), and the effective
-  EXECUTE on `public.sync_events_since(bigint, integer, text)` is true for
-  `authenticated` and for `service_role`.
+  seed lands (86 rows from this file, 91 after the later migrations), and the effective
+  EXECUTE on the feed the file creates is true for `authenticated` and for
+  `service_role`.
 - **A database that applied the file as it was.** The file aborts at the grant, and the
   seed never lands: 0 rows. The effective EXECUTE is nevertheless true for both roles —
   Postgres grants EXECUTE on a new function to `PUBLIC` by default, so the statement that
@@ -78,8 +78,8 @@ broken statement in the file that a from-scratch deploy replays.
 
 **The check is a real database, not a model of one.** The migrations are applied by the
 Supabase CLI to the `supabase/postgres:15.8.1.085` image, and the questions are asked of
-the catalog that results: does the whole chain apply, does
-`public.sync_events_since(bigint, integer, text)` exist, do `authenticated` and
+the catalog that results: does the whole chain apply, does the feed exist — with the
+signature the chain ends up with — do `authenticated` and
 `service_role` hold EXECUTE on it, is `sync_field_allowlist` seeded, is the `backups`
 bucket private and are its four policies attached to the roles and the commands the app
 needs. The script that modelled PostgreSQL in Python is gone, and with it the CI step
@@ -98,11 +98,14 @@ files in order, and the upgrade test applies the repaired files to a database th
 already holds the previous state — the state before the repair — rather than to an empty
 one.
 
-**The fingerprint header is a claim about the database, and the database checks it.** The
-header of the sync file carries the md5 of each function body and the identity arguments
-of each function. The suite reads that header and compares it with the live catalog:
-`md5(prosrc)` and `pg_get_function_identity_arguments` against what the file actually
-created. A body that changes without the header changing fails the suite.
+**The fingerprint header is a claim about the database, and the database checks it.** Every
+migration carries a header with the md5 of each function body it installs and the
+identity arguments of each function. The suite reads every header of every file and
+compares them with the live catalog: `md5(prosrc)` and
+`pg_get_function_identity_arguments` against what the files actually created. A body that
+changes without the header changing fails the suite — and where a later file replaces a
+body, the LAST header that claims the function is the one the catalog is compared with,
+because the body in the catalog is the body the later file installed.
 
 **An `OUT` argument is not part of a function's identity.** Postgres identifies a function
 by its input arguments; a default value, a parameter's name, a type modifier and an
@@ -144,7 +147,7 @@ and they are checked against one.
 ## Consequences
 
 - A from-scratch deploy applies the sync schema under `ON_ERROR_STOP`, and the
-  `sync_field_allowlist` seed lands — 90 rows, checked against a live Postgres by the
+  `sync_field_allowlist` seed lands — 91 rows, checked against a live Postgres by the
   integration suite.
 - The suite fails on a grant that names a signature nobody creates, and it fails on the
   pre-fix file: the rule is proved by the defect, not only by a passing corpus.

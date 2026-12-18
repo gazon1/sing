@@ -14,8 +14,8 @@ The repository's migrations are PostgreSQL programs, and the questions about the
 are PostgreSQL's questions:
 
 - does the whole chain apply, in order, to a database that holds nothing;
-- does `public.sync_events_since(bigint, integer, text)` EXIST after the file that
-  creates it has been applied;
+- does `public.sync_events_since(...)` EXIST after the file that
+  creates it has been applied — with the signature the chain ends up with;
 - do `authenticated` and `service_role` hold EXECUTE on it;
 - is `sync_field_allowlist` seeded;
 - is the `backups` bucket private, and are its four policies attached to the roles
@@ -158,6 +158,23 @@ the identity arguments of the function, `has_function_privilege` for the roles, 
 row count of the allowlist, `pg_policies` for the policies and their commands and
 roles, `storage.buckets` for the bucket. No assertion reads the SQL of a migration
 and hopes it says what the server did.
+
+**The fingerprint headers are read, and the LAST file that installs a body owns
+the fingerprint.** Every migration carries a header with the md5 of each body it
+installs, and the suite reads every header of every file and compares it with the
+catalog the chain produced. A later file may replace a body — and then the body in
+the catalog is the body the later file installs, so the catalog is compared with the
+LAST header that claims the function. The rule is about the chain, not about one
+file: a header that has quietly gone false is worse than no header, because the
+header is the part a reader trusts, and nothing had noticed.
+
+**The signature of the feed is not frozen in the suite.** A later migration may
+replace an entry point with another signature, and the question that matters
+survives the replacement — the privilege names the function that EXISTS. The suite
+asks the catalog which signature the feed has and checks the privileges of THAT
+signature, so the check cannot go false on a day when nothing is broken, and cannot
+stay quiet on a day when the privilege was granted on a signature that does not
+exist.
 
 **Two declarations are still read from the files, because a server says nothing
 about them.** `create index if not exists` on a name that exists is a silent no-op,
