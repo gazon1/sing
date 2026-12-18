@@ -82,8 +82,12 @@ interface SyncApiClient {
      * Empty by default so simple test transports keep working. The production and
      * shared-server transports implement it; the documents are applied through the
      * normal profile pull handler and are idempotent.
+     *
+     * The snapshot carries the [ProfileSnapshot.boundaryLsn] it was taken at, so the
+     * pull can tell which of the events the feed delivers are older than the state it
+     * just applied.
      */
-    suspend fun getProfileSnapshot(): List<JsonObject> = emptyList()
+    suspend fun getProfileSnapshot(): ProfileSnapshot = ProfileSnapshot(emptyList(), 0L)
 
     /** Verifies connectivity to the sync endpoint. Returns success if reachable. */
     suspend fun testConnection(): Result<Unit>

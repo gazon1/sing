@@ -13,6 +13,7 @@ import com.singularity.todo.core.sync.FieldOp
 import com.singularity.todo.core.sync.Hlc
 import com.singularity.todo.core.sync.LegacyClientObservation
 import com.singularity.todo.core.sync.PatchResult
+import com.singularity.todo.core.sync.ProfileSnapshot
 import com.singularity.todo.core.sync.RegisteredSyncDevice
 import com.singularity.todo.core.sync.SyncApiClient
 import com.singularity.todo.core.sync.SyncContract
@@ -312,21 +313,31 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
             devices[account]?.remove(deviceId) != null
         }
 
-    internal suspend fun profileSnapshot(account: String): List<JsonObject> =
+    /**
+     * The account's current profile documents, and the LSN the snapshot was taken at.
+     *
+     * The boundary is the account's newest event, which is what the server states: an
+     * event at or below it was committed before the snapshot was read, so the snapshot
+     * already carries it.
+     */
+    internal suspend fun profileSnapshot(account: String): ProfileSnapshot =
         mutex.withLock {
-            rows.entries
-                .filter { (key, _) ->
-                    key.account == account && key.entityType == DocType.Profile && key.profileId.isEmpty()
-                }.sortedBy { it.key.entityId }
-                .map { (key, row) ->
-                    JsonObject(
-                        row.storedDocument() +
-                            mapOf(
-                                "id" to JsonPrimitive(key.entityId),
-                                "userId" to JsonPrimitive(account),
-                            ),
-                    )
-                }
+            val documents =
+                rows.entries
+                    .filter { (key, _) ->
+                        key.account == account && key.entityType == DocType.Profile && key.profileId.isEmpty()
+                    }.sortedBy { it.key.entityId }
+                    .map { (key, row) ->
+                        JsonObject(
+                            row.storedDocument() +
+                                mapOf(
+                                    "id" to JsonPrimitive(key.entityId),
+                                    "userId" to JsonPrimitive(account),
+                                ),
+                        )
+                    }
+            val boundaryLsn = events[account].orEmpty().maxOfOrNull { it.serverLsn } ?: 0L
+            ProfileSnapshot(documents = documents, boundaryLsn = boundaryLsn)
         }
 
     // Not a `suspend` function: there is nothing to suspend for. The client's own
@@ -884,7 +895,7 @@ class SharedSyncClient(private val server: SharedSyncServer, authenticatedAs: St
             recordLegacy = false,
         )
 
-    override suspend fun getProfileSnapshot(): List<JsonObject> = server.profileSnapshot(authenticatedAs)
+    override suspend fun getProfileSnapshot(): ProfileSnapshot = server.profileSnapshot(authenticatedAs)
 
     override suspend fun registerDevice(registration: DeviceRegistration) {
         server.registerDevice(registration, authenticatedAs)

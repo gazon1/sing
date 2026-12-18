@@ -172,17 +172,39 @@ sealed interface SyncEngineStatus {
  * makes that possible lives on the push side. If a version comparison is ever added
  * here, the arm comes back with it — and `ApplyOutcomeArmsTest` fails until someone
  * explains why.
+ *
+ * ## Why there is an Unsupported arm
+ *
+ * The arms answer three questions a pull event can ask: was it applied ( [Applied] ),
+ * is it gone for good ( [Skipped] ), or did it not happen ( [Failed] ). A fourth event
+ * does not fit any of them: the event was delivered, this build cannot read it, and
+ * nobody else is going to send it again.
+ *
+ * That is the event a *newer* client wrote — a protocol version this build does not
+ * speak, or a payload it cannot decode. The client that wrote it believes it succeeded,
+ * so nothing will re-send it; and this build cannot apply it, so advancing the cursor
+ * past it would consume the one copy of a change this device never saw. [Skipped] says
+ * the opposite — that the event is consumed and the sender will send it again — and
+ * using it here is what made the pull drop a change on the floor while reporting the
+ * pull as successful (#3760).
+ *
+ * So [Unsupported] is the arm that holds the cursor: the event stays on the server,
+ * the server offers it again on the next pull, and a build that *can* read it applies
+ * it then. The condition is reported (see `PullPhase`), because a pull that stops for
+ * this reason is a pull the user has to act on.
  */
 sealed interface ApplyOutcome {
     data object Applied : ApplyOutcome
 
     /**
-     * This event cannot be applied and never will be — a payload that is absent or is
-     * not a document. Retrying re-delivers the same bytes, so the cursor advances past
-     * it and the event is counted as dropped.
+     * This event cannot be applied, and the sender will send it again — a document that
+     * predates the series model, whose sender repairs and re-pushes it. Retrying
+     * re-delivers the same bytes, so the cursor advances past it and the event is counted
+     * as dropped.
      *
-     * Advancing is the whole point. A permanently unusable event that blocked the cursor
-     * would stop the account syncing anything else, forever, over one bad row.
+     * Advancing is safe here and only here: the change is not lost, because the device
+     * that made it is going to make it again. A permanently unusable event whose sender
+     * will *not* repeat it is [Unsupported], not this.
      */
     data class Skipped(val reason: String) : ApplyOutcome
 
@@ -192,6 +214,22 @@ sealed interface ApplyOutcome {
      * event is delivered again on the next cycle.
      */
     data class Failed(val reason: String) : ApplyOutcome
+
+    /**
+     * This event was delivered and this build cannot read it — a protocol version
+     * above the one this build speaks, or a payload that does not decode.
+     *
+     * The cursor stays where it is. The event is not consumed and not discarded: the
+     * server still holds it, the next pull is offered it again, and a build that can
+     * read it applies it then. Nothing re-sends it in the meantime — the client that
+     * wrote it believes it succeeded — so advancing past it would lose the change for
+     * this device for good.
+     *
+     * The pull stops here rather than skipping the event and carrying on: the events
+     * after it are newer than it, and applying them while this one is missing would
+     * put the device in a state that no ordering of the feed could explain.
+     */
+    data class Unsupported(val reason: String) : ApplyOutcome
 }
 
 /**

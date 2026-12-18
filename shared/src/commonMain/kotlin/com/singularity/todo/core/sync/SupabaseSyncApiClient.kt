@@ -110,14 +110,19 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
         return parseEventsPage(body, sinceLsn, limit)
     }
 
-    override suspend fun getProfileSnapshot(): List<JsonObject> {
+    override suspend fun getProfileSnapshot(): ProfileSnapshot {
         val body =
             callRpc("sync_profile_snapshot") { function ->
                 rpc.call(function, JsonObject(emptyMap()))
             }.readObject("the profile snapshot")
-        return body
-            .requiredArray("profiles", "the profile snapshot")
-            .map { it.asObjectOrMalformed("the profile snapshot contains a non-object document") }
+        val documents =
+            body
+                .requiredArray("profiles", "the profile snapshot")
+                .map { it.asObjectOrMalformed("the profile snapshot contains a non-object document") }
+        // A server that does not state a boundary states none: nothing is superseded,
+        // and the feed's events apply exactly as they did before the boundary existed.
+        val boundaryLsn = body.optionalLong("boundaryLsn") ?: 0L
+        return ProfileSnapshot(documents = documents, boundaryLsn = boundaryLsn)
     }
 
     private fun parseEventsPage(
