@@ -1,8 +1,6 @@
 package com.singularity.todo.mcp
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.agents.core.tools.Tool
-import ai.koog.serialization.JSONObject
-import ai.koog.serialization.kotlinx.KotlinxSerializer
+
+import com.singularity.todo.core.ai.AppTool
 import com.singularity.todo.core.ai.filterTools
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.observability.ToolCallContext
@@ -12,8 +10,7 @@ import com.singularity.todo.core.observability.ToolCallSource
 import com.singularity.todo.feature.ai.McpToolCatalog
 import com.singularity.todo.mcp.errors.ErrorMapper
 import com.singularity.todo.mcp.errors.McpToolError
-import com.singularity.todo.mcp.schema.KoogJsonSchemaBuilder
-import com.singularity.todo.mcp.schema.toKoog
+import com.singularity.todo.mcp.schema.AppToolSchema
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
@@ -28,17 +25,17 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
 /**
- * Bridges Koog [SimpleTool] instances to the MCP [Server] tool registry.
+ * Bridges app-owned [AppTool] instances to the MCP [Server] tool registry.
  *
- * Each Koog tool exposes:
- * - [Tool.descriptor]: name, description, required/optional parameter list (used by
- *   [KoogJsonSchemaBuilder] for the JSON-Schema input).
- * - `decodeArgs(args, serializer)`: parse a Koog [JSONObject] into the tool's typed input.
- * - An `execute(args)` that returns a JSON-encoded `String`.
+ * Each tool exposes:
+ * - [AppTool.name] and [AppTool.description] — what the client sees;
+ * - [AppTool.definition] — the JSON Schema of the arguments, derived from the same
+ *   serializer that decodes them;
+ * - [AppTool.execute] — the call itself, which takes the arguments as JSON and answers
+ *   with text.
  *
- * Per-call pipeline: decode kotlinx [JsonElement] → Koog [JSONElement] via
- * [toKoog], decode into typed args, execute under `runBlocking`, then forward the result
- * as both `text` content and (when parseable) `structuredContent`.
+ * Per-call pipeline: read the arguments as JSON, hand them to the tool, then forward the
+ * result as both `text` content and (when parseable) `structuredContent`.
  *
  * ## The kill switch
  *
@@ -60,7 +57,7 @@ import kotlinx.serialization.json.jsonObject
  */
 class ToolRegistrar(
     private val server: Server,
-    private val tools: List<Tool<*, *>>,
+    tools: List<AppTool>,
     private val toolFlags: Map<String, Boolean> = emptyMap(),
     private val configurationStatus: ConfigurationStatus = ConfigurationStatus.UNAVAILABLE,
     private val configurationFetchedAtEpochMillis: Long? = null,
@@ -76,8 +73,8 @@ class ToolRegistrar(
      * the list at the edge (the server entry point) keeps this class a pure function of
      * its arguments, which is what the test wants to assert about.
      */
-    private val enabledTools: List<Tool<*, *>> = filterTools(tools, toolFlags)
-    private val disabledTools: List<Tool<*, *>> = tools.filterNot { it in enabledTools }
+    private val enabledTools: List<AppTool> = filterTools(tools, toolFlags)
+    private val disabledTools: List<AppTool> = tools.filterNot { it in enabledTools }
 
     /**
      * What the toolbox looks like right now, and why.
@@ -94,8 +91,6 @@ class ToolRegistrar(
             encodeDefaults = true
             prettyPrint = false
         }
-
-    private val serializer = KotlinxSerializer(json)
 
     fun registerAll() {
         enabledTools.forEach { registerOne(it) }
@@ -124,35 +119,32 @@ class ToolRegistrar(
         )
     }
 
-    private fun describe(tool: Tool<*, *>): ToolboxToolEntry {
-        val descriptor = tool.descriptor
-        val entry = McpToolCatalog.byName(descriptor.name)
+    private fun describe(tool: AppTool): ToolboxToolEntry {
+        val entry = McpToolCatalog.byName(tool.name)
         val annotations = entry?.annotations
         return ToolboxToolEntry(
-            name = descriptor.name,
-            description = descriptor.description,
+            name = tool.name,
+            description = tool.description,
             domain = entry?.domain ?: "unknown",
             readOnly = annotations?.readOnlyHint ?: false,
             destructive = annotations?.destructiveHint ?: false,
             idempotent = annotations?.idempotentHint ?: false,
-            requiredParameters = descriptor.requiredParameters.map { it.name },
-            optionalParameters = descriptor.optionalParameters.map { it.name },
+            requiredParameters = AppToolSchema.requiredParameters(tool.definition),
+            optionalParameters = AppToolSchema.optionalParameters(tool.definition),
         )
     }
 
-    private fun registerOne(tool: Tool<*, *>) {
-        val descriptor = tool.descriptor
-        val name = descriptor.name
-        val description = descriptor.description
-        val inputSchema: ToolSchema = KoogJsonSchemaBuilder.build(descriptor)
+    private fun registerOne(tool: AppTool) {
+        val name = tool.name
+        val description = tool.description
+        val inputSchema: ToolSchema = AppToolSchema.build(tool.definition)
         val annotations = McpToolCatalog.byName(name)?.annotations
 
         // Output schema: we pass an empty schema so the MCP client does not
-        // validate structuredContent against the input schema. Koog does not
-        // expose a separate output schema descriptor, and passing inputSchema
-        // here (previous bug) caused Fred Perry's client to reject responses
-        // whose JSON lacked required input fields (e.g. write_adr returning
-        // {slug,path,title} but the client expected {slug,title,body}).
+        // validate structuredContent against the input schema. A tool has no separate
+        // output schema, and passing inputSchema here (previous bug) caused Fred Perry's
+        // client to reject responses whose JSON lacked required input fields (e.g.
+        // write_adr returning {slug,path,title} but the client expected {slug,title,body}).
         val emptyOutputSchema =
             ToolSchema(
                 schema = null as String?,
@@ -173,19 +165,16 @@ class ToolRegistrar(
         ) { request: CallToolRequest -> handleToolCall(tool, request) }
     }
 
-    @Suppress("UNCHECKED_CAST")
     private suspend fun handleToolCall(
-        tool: Tool<*, *>,
+        tool: AppTool,
         request: CallToolRequest,
     ): CallToolResult {
         // The measurement happens here, at the dispatch boundary, because this is the
         // only place that knows the call's arguments, its outcome and its error kind.
-        // A decorator would have to wrap every tool to reach the same place, and it
-        // would break the `SimpleTool` cast the decoder below relies on.
         val recorder = recorder
         if (recorder == null) return dispatch(tool, request)
         return recorder.timed(
-            tool = tool.descriptor.name,
+            tool = tool.name,
             source = ToolCallSource.MCP,
             context = sessionContext(),
             classify = ::classifyFailure,
@@ -208,21 +197,15 @@ class ToolRegistrar(
             else -> ToolCallError("internal", business = false)
         }
 
-    @Suppress("UNCHECKED_CAST", "TooGenericExceptionCaught")
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun dispatch(
-        tool: Tool<*, *>,
+        tool: AppTool,
         request: CallToolRequest,
     ): CallToolResult {
-        val koogArgs: JSONObject =
-            request.arguments?.let { args ->
-                JSONObject(args.mapValues { (_, v) -> v.toKoog() })
-            } ?: JSONObject(emptyMap())
+        val arguments = request.arguments ?: JsonObject(emptyMap())
 
         return try {
-            val koogTool = tool as SimpleTool<Any>
-            val args: Any = decodeArguments(koogTool, koogArgs)
-
-            val resultString: String = koogTool.execute(args)
+            val resultString: String = tool.execute(arguments)
 
             val structuredContent =
                 runCatchingCancellable {
@@ -238,6 +221,20 @@ class ToolRegistrar(
             // A cancelled call is not a failed call: the caller cancelled it, and the
             // cancellation has to reach it.
             throw cancellation
+        } catch (malformed: SerializationException) {
+            // Arguments that do not fit the tool are the caller's mistake, and the caller
+            // can act on being told so: the text goes back with `isError: true` and the
+            // model reads it and tries again with something that fits.
+            //
+            // Letting it fall through to the internal tier made it a JSON-RPC error instead:
+            // a protocol-level failure the caller cannot correct, over a typo in an argument.
+            ErrorMapper.toResult(
+                McpToolError.Validation(
+                    field = tool.name,
+                    text = "The arguments do not fit the tool \"${tool.name}\": ${malformed.message}",
+                    cause = malformed,
+                ),
+            )
         } catch (e: McpToolError) {
             // Two-tier error model: business errors surface as isError=true text
             // (LLM can read & self-correct); Internal errors become JSON-RPC -32603
@@ -250,37 +247,4 @@ class ToolRegistrar(
             ErrorMapper.toResult(McpToolError.Internal(code = "tool_call_failed", cause = e))
         }
     }
-
-    /**
-     * Decodes the caller's arguments into the tool's input.
-     *
-     * ## Why this is not an internal error
-     *
-     * Arguments that do not fit the tool — a missing field, a value outside the set the
-     * tool accepts — are the caller's mistake, and the caller can act on being told
-     * so: the text goes back with `isError: true` and the model reads it and tries
-     * again with something that fits.
-     *
-     * Letting it fall through to the internal tier made it a JSON-RPC error instead: a
-     * protocol-level failure the caller cannot correct, over a typo in an argument.
-     */
-    private fun decodeArguments(
-        tool: SimpleTool<Any>,
-        koogArgs: JSONObject,
-    ): Any =
-        try {
-            tool.decodeArgs(koogArgs, serializer)
-        } catch (malformed: SerializationException) {
-            throw McpToolError.Validation(
-                field = tool.descriptor.name,
-                text = "The arguments do not fit the tool \"${tool.descriptor.name}\": ${malformed.message}",
-                cause = malformed,
-            )
-        } catch (malformed: IllegalArgumentException) {
-            throw McpToolError.Validation(
-                field = tool.descriptor.name,
-                text = "The arguments do not fit the tool \"${tool.descriptor.name}\": ${malformed.message}",
-                cause = malformed,
-            )
-        }
 }

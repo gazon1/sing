@@ -1,13 +1,18 @@
 package com.singularity.todo.core.di
 
-import ai.koog.prompt.llm.LLModel
 import co.touchlab.kermit.Logger
-import com.singularity.todo.core.llm.KnownModels
+import com.singularity.todo.core.ai.AppTool
+import com.singularity.todo.core.llm.ModelCatalogPort
+import com.singularity.todo.core.llm.ModelResolver
+import com.singularity.todo.core.llm.OpenAiCompletionPort
+import com.singularity.todo.core.llm.OpenAiConfig
+import com.singularity.todo.core.llm.OpenAiModelCatalog
+import com.singularity.todo.core.llm.SettingsModelResolver
+import com.singularity.todo.core.llm.contract.CompletionPort
 import com.singularity.todo.core.observability.RoomUsageRecorder
 import com.singularity.todo.core.security.ProfileAwareSecureStorage
-import com.singularity.todo.core.security.SecureStoragePort
 import com.singularity.todo.core.settings.SettingsRepository
-import com.singularity.todo.feature.ai.KoogAgentService
+import com.singularity.todo.feature.ai.AiAgentService
 import com.singularity.todo.feature.ai.TextGenPort
 import com.singularity.todo.feature.ai.chat.ChatViewModel
 import com.singularity.todo.feature.ai.chat.UsageRecordingTextGen
@@ -88,7 +93,7 @@ import kotlin.time.Clock
  * Android actual for [aiToolsModule].
  *
  * Combines all shared AI bindings with the Android-specific
- * Koog executor and LLM into a single module (no `includes()` to avoid child-scope
+ * model transport and LLM into a single module (no `includes()` to avoid child-scope
  * isolation in Koin 4).
  */
 actual fun aiToolsModule(): Module =
@@ -107,11 +112,12 @@ actual fun aiToolsModule(): Module =
 
         single<TextGenPort> {
             val delegate =
-                KoogAgentService(
+                AiAgentService(
+                    completionPort = get(),
+                    models = get(),
+                    modelCatalog = get(),
                     secureStorage = get<ProfileAwareSecureStorage>(),
                     settings = get(),
-                    promptExecutor = get<PromptExecutorPort>().executor,
-                    streamingExecutor = get(),
                     allTools = get(),
                     remoteConfigPort = get(),
                     // The recorder is optional so that a graph without a platform module — the
@@ -226,9 +232,9 @@ actual fun aiToolsModule(): Module =
         factory { SearchDocsTool(get()) }
         factory { ListOpenDeferredTool(get()) }
 
-        // ─── AI tools list for KoogAgentService ───
+        // ─── AI tools list for the agent ───
 
-        single<List<ai.koog.agents.core.tools.Tool<*, *>>> {
+        single<List<AppTool>> {
             listOf(
                 get<RefineTaskTool>(),
                 get<SmartRewriteTool>(),
@@ -291,20 +297,29 @@ actual fun aiToolsModule(): Module =
             )
         }
 
+        // ─── Model transport ───────────────────────────────────────────────────────
+
+        // The transport resolves its configuration per call: the API key belongs to the
+        // active profile, the URL and the model to the settings, and both change while
+        // the app runs.
+        //
+        // No HTTP engine is injected: the client makes the engine of the platform and
+        // closes it together with the client. An injected engine would belong to
+        // whoever injected it, and nothing here would close it.
+        single<CompletionPort> {
+            OpenAiCompletionPort(
+                config = {
+                    OpenAiConfig.resolve(
+                        secureStorage = get<ProfileAwareSecureStorage>(),
+                        settings = get<SettingsRepository>(),
+                    )
+                },
+            )
+        }
+
+        single<ModelResolver> { SettingsModelResolver(settings = get<SettingsRepository>(), remoteConfig = get()) }
+
+        single<ModelCatalogPort> { OpenAiModelCatalog() }
+
         // ─── Android-specific bindings ───────────────────────────────────────────
-
-        // Default LLM.
-        single<LLModel> { KnownModels.GPT4oMini }
-
-        // Real Koog executor on Android
-        single<PromptExecutorPort> {
-            koinBridge {
-                createKoogPromptExecutor(get<SecureStoragePort>(), get<SettingsRepository>())
-            }
-        }
-
-        // Raw Koog executor for AI tools
-        single<ai.koog.prompt.executor.model.PromptExecutor> {
-            get<PromptExecutorPort>().executor
-        }
     }

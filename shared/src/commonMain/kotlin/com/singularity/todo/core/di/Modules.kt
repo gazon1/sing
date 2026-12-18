@@ -88,7 +88,7 @@ fun domainModule(fixedProfileId: ProfileId? = null): List<Module> =
 
 /**
  * AI tools, GenUI, and AI use cases — platform-specific.
- * JVM: real Koog executor + all AI tools.
+ * JVM: the real model transport + all AI tools.
  * Android: stub (AI features disabled).
  */
 expect fun aiToolsModule(): Module

@@ -125,11 +125,11 @@ ORIENTATION_TAG_LINES = 13
 #                                  earlier date, rendered and measured):
 #
 #                                    the last 50 decisions   0.200 lines each
-#                                    the last 100 decisions  0.190 lines each
+#                                    the last 100 decisions  0.200 lines each
 #                                    the last 200 decisions  0.225 lines each
-#                                    the whole corpus         0.289 lines each
+#                                    the whole corpus         0.2875 lines each
 #                                    the index section alone, the worst window
-#                                    of 50 in the whole history  0.240 lines each
+#                                    of 50 in the whole history  0.220 lines each
 #
 #                                  The ceiling is 0.30, above every one of them.
 #
@@ -137,18 +137,18 @@ ORIENTATION_TAG_LINES = 13
 #                                  does not scale with the corpus. Measured the
 #                                  same way: the covering of the whole prefix
 #                                  series, max over every prefix N of
-#                                  (file(N) - 0.30*N) = 80.0, at N=130.
+#                                  (file(N) - 0.30*N) = 74.0, at N=130.
 #
 #                                  The constant is the smallest integer strictly
 #                                  above that covering, so the file never touches
 #                                  the budget: at the tightest point of the
 #                                  history the margin is one line. A constant of
-#                                  80 would cover the history exactly, and the
+#                                  74 would cover the history exactly, and the
 #                                  file would sit on the line there.
 #
 # The two constants are read together, and the intercept is not the size of the
 # empty file (30 lines): the file grew faster than the ceiling while the capped
-# sections were still filling up — up to 0.98 lines per decision over a window
+# sections were still filling up — up to 0.94 lines per decision over a window
 # of 50 decisions, at N≈80, where the readable head of the absolute rules was
 # filling — and the intercept is what covers that ramp. A line through the
 # prefix series that is fitted to one point is a wall; a line that lies above
@@ -156,7 +156,7 @@ ORIENTATION_TAG_LINES = 13
 #
 # The effective budget is therefore:
 #
-#     budget(N) = 81 + ceil(0.30 * N)
+#     budget(N) = 75 + ceil(0.30 * N)
 #
 # It is monotone in N and grows with it — there is no floor under it and no
 # ceiling over it that the corpus alone can reach. The corpus's own growth is
@@ -170,7 +170,7 @@ ORIENTATION_TAG_LINES = 13
 # (`DIGEST-full.md is N lines (budget: M)`), so the number has one owner: here.
 # The printed budget and the applied budget come from the same function, so they
 # cannot drift apart, and a test holds them together.
-DIGEST_FULL_FIXED_LINES = 81
+DIGEST_FULL_FIXED_LINES = 75
 DIGEST_FULL_LINES_PER_DECISION = 0.30
 
 # How wide one packed line of the index may get. Markdown here is not manually

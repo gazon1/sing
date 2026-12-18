@@ -1,7 +1,6 @@
 package com.singularity.todo.core.ai
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.serialization.TypeToken
+import kotlinx.serialization.builtins.serializer
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -10,7 +9,7 @@ import kotlin.test.assertTrue
 /**
  * A tool declared at the top level of the file.
  */
-private class FileLevelTool : SimpleTool<Unit>(TypeToken.of(Unit::class.java), NAME, DESCRIPTION) {
+private class FileLevelTool : JsonTool<Unit>(Unit.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: Unit): String = "{}"
 
     companion object {
@@ -22,10 +21,9 @@ private class FileLevelTool : SimpleTool<Unit>(TypeToken.of(Unit::class.java), N
 /**
  * The kill switch, and the name it keys on.
  *
- * The switch matches a flag against the tool's name. The name is read from the tool's
- * descriptor — the name the tool is registered under, the name the catalogue declares,
- * the name the agent calls — and *that* the name equals the class's `NAME` constant is
- * an invariant, not a coincidence.
+ * The switch matches a flag against the tool's name. The name is the one the tool is
+ * registered under, the one the catalogue declares, the one the agent calls — and *that*
+ * the name equals the class's `NAME` constant is an invariant, not a coincidence.
  *
  * It was a coincidence once, and the switch was inert because of it: the name used to be
  * read out of the bytecode, where the Kotlin compiler puts a `const val` in a companion
@@ -40,7 +38,7 @@ private class FileLevelTool : SimpleTool<Unit>(TypeToken.of(Unit::class.java), N
 @Tag("fast")
 class AiToolFiltersTest {
     /** A tool declared inside another class. */
-    private class NestedTool : SimpleTool<Unit>(TypeToken.of(Unit::class.java), NAME, DESCRIPTION) {
+    private class NestedTool : JsonTool<Unit>(Unit.serializer(), NAME, DESCRIPTION) {
         override suspend fun execute(args: Unit): String = "{}"
 
         companion object {
@@ -51,12 +49,12 @@ class AiToolFiltersTest {
 
     @Test
     fun `the name of a file-level tool is its NAME constant`() {
-        assertEquals(FileLevelTool.NAME, FileLevelTool().descriptor.name)
+        assertEquals(FileLevelTool.NAME, FileLevelTool().name)
     }
 
     @Test
     fun `the name of a nested tool is its NAME constant`() {
-        assertEquals(NestedTool.NAME, NestedTool().descriptor.name)
+        assertEquals(NestedTool.NAME, NestedTool().name)
     }
 
     @Test
@@ -74,7 +72,7 @@ class AiToolFiltersTest {
 
         val enabled = filterTools(tools, mapOf(NestedTool.NAME to false))
 
-        assertEquals(listOf(FileLevelTool.NAME), enabled.map { it.descriptor.name })
+        assertEquals(listOf(FileLevelTool.NAME), enabled.map { it.name })
     }
 
     @Test

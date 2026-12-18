@@ -7,7 +7,8 @@ import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.platform.TimeZoneProvider
 import com.singularity.todo.core.reminders.ReminderOffset
-import com.singularity.todo.feature.ai.tools.FakePlanExecutor
+import com.singularity.todo.feature.ai.tools.FakeCompletionPort
+import com.singularity.todo.feature.ai.tools.FakeModelResolver
 import com.singularity.todo.feature.ai.tools.ProjectReviewTool
 import com.singularity.todo.feature.ai.use_cases.ProjectReviewUseCase
 import com.singularity.todo.feature.projects.domain.model.Project
@@ -790,15 +791,15 @@ class ProjectDetailViewModelTest {
         runTest {
             seedProject()
             seedTask("Ship it")
-            val executor = FakePlanExecutor("A short paragraph.")
+            val completion = FakeCompletionPort("A short paragraph.")
             val vm =
                 createVm(
                     scope = backgroundScope,
                     projectReview =
                         ProjectReviewUseCase(
                             ProjectReviewTool(
-                                promptExecutor = executor,
-                                model = FakePlanExecutor.TEST_MODEL,
+                                completionPort = completion,
+                                models = FakeModelResolver(),
                                 taskRepository = fakeTaskRepo,
                                 projectsRepository = fakeProjectsRepo,
                                 notesRepository = FakeNotesRepository(),
@@ -830,15 +831,15 @@ class ProjectDetailViewModelTest {
             seedTask("Ship it")
             // The model takes a second to answer, so the request is still running
             // when the user closes the sheet.
-            val executor = FakePlanExecutor("A short paragraph.", delayMillis = 1_000)
+            val completion = FakeCompletionPort("A short paragraph.", delayMillis = 1_000)
             val vm =
                 createVm(
                     scope = backgroundScope,
                     projectReview =
                         ProjectReviewUseCase(
                             ProjectReviewTool(
-                                promptExecutor = executor,
-                                model = FakePlanExecutor.TEST_MODEL,
+                                completionPort = completion,
+                                models = FakeModelResolver(),
                                 taskRepository = fakeTaskRepo,
                                 projectsRepository = fakeProjectsRepo,
                                 notesRepository = FakeNotesRepository(),
