@@ -979,6 +979,10 @@ kotlin {
         jvmMain.get().dependsOn(jvmAndroidMain)
         androidMain.get().dependsOn(jvmAndroidMain)
 
+        // The ADK wire tests use the JDK loopback HTTP server. Run the same suite
+        // against both the JVM and the Android host compilation of the adapter.
+        getByName("androidHostTest").kotlin.srcDir("src/jvmTest/kotlin/com/singularity/todo/core/adk")
+
         commonMain.dependencies {
             // The MVI runtime (#3270): `MviViewModel`, `EventBus`, the intent/event markers
             // and the diagnostics seam. `api` because every ViewModel in this module extends
@@ -2445,6 +2449,7 @@ afterEvaluate {
         // ~2600 tests already covered by :shared:jvmTest. Narrow to this source
         // set's own classes only (Robolectric platform seams).
         include(
+            "com/singularity/todo/core/adk/AdkCancellationAndroidTest.class",
             "com/singularity/todo/mcp/ToolSurfaceWiringTest.class",
             "com/singularity/todo/core/di/AndroidGraphResolutionTest.class",
             "com/singularity/todo/core/notifications/AndroidNotifierTest.class",

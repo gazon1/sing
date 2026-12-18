@@ -13,6 +13,9 @@ sources:
 - id: adk-tool-bridge
   resource: 
     repo:/shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/AdkToolBridge.kt
+- id: adk-tool-error-handler
+  resource:
+    repo:/shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/AdkToolErrorHandler.kt
 - id: adk-tool-set
   resource: 
     repo:/shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/AdkToolSet.kt
@@ -53,6 +56,16 @@ generated:
     adk-retrying-model: c7fb31f80d9938551164f0176eb5ce1044d649f6
     adk-model-catalog: 48d5fd3920c1f9bb103cd0452eda915a8f78d89d
   body_state: 1e1b936533112f290eb46619b2b1b4e0cb42b073c354e80b182bbaa427a0984c
+- by: agent
+  source_state:
+    adk-text-gen: e0215aff74635e2778adf188e89a31a42dc84d93
+    adk-tool-bridge: d33610a1eadc9e3b4def733bdeeace9a81ad7fc1
+    adk-tool-error-handler: 1abc130923c91f8775a9079df944ac16c0386915
+    adk-tool-set: bd8a89807803ac3117d7273c1e466be7cc25128d
+    adk-session-service: 25ca72be14fbc9460d210b42d8fbfa1cb3dc57b8
+    adk-retrying-model: c7fb31f80d9938551164f0176eb5ce1044d649f6
+    adk-model-catalog: 48d5fd3920c1f9bb103cd0452eda915a8f78d89d
+  body_state: 36f75cf1c9266d11769911a3232ed7b19715c0c9df66c403a24b2c872b2bfb0c
 verified:
 - by: human:maintainer
   source_state:
@@ -82,3 +95,7 @@ backup restore. The Sync Engine does not synchronize chat history.
 ADK 2.1.0 owns the two retries per model call; AdkRetryingModel reports each
 actual retry through the public headers callback. AdkModelCatalog filters
 advertised routes to those compatible with Chat Completions.
+
+ADK asks AdkToolErrorHandler to describe ordinary tool failures to the model.
+Cancellation, including cancellation wrapped in a tool error, propagates through
+the runner and AdkTextGen to the caller without a diagnostic or TurnCompleted.
