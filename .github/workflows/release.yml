@@ -669,7 +669,7 @@ jobs:
       # Here it validates the release being published, from the very files that
       # release is made of. mise supplies the pinned uv release; the Python
       # project supplies the check from the same lockfile as local development.
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@v4
         with:
           install: true
       - name: Install the release check
