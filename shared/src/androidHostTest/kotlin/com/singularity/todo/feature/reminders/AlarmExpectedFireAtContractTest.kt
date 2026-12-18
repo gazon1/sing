@@ -17,9 +17,7 @@ import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeReminderRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.RecordingCrashReportingPort
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -32,6 +30,8 @@ import org.koin.core.context.stopKoin
 import org.koin.dsl.module
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.time.Instant
 
 /**
@@ -95,7 +95,7 @@ class AlarmExpectedFireAtContractTest {
      */
     @Test
     fun `the armed alarm carries the moment it was armed for`() =
-        runBlocking {
+        runTest {
             val reminder = reminder(fireAt = now + 60_000L)
             scheduler().schedule(reminder)
 
@@ -120,14 +120,17 @@ class AlarmExpectedFireAtContractTest {
      */
     @Test
     fun `an alarm for the current moment delivers and retires the row`() =
-        runBlocking {
+        runTest {
             val fireAt = now + 60_000L
             val reminder = reminder(fireAt = fireAt)
             scheduler().schedule(reminder)
             val graph = startGraph(row = reminder)
 
             AlarmReceiver().onReceive(context, shadowOf(armedAlarm()).savedIntent)
-            withTimeout(TIMEOUT_MS) { graph.finished.await() }
+            assertTrue(
+                "The delivery never finished, so nothing about the alarm was observed.",
+                graph.finished.await(TIMEOUT_SECONDS, TimeUnit.SECONDS),
+            )
 
             assertEquals(
                 "The armed alarm did not reach the notifier: the moment never made it from " +
@@ -153,7 +156,7 @@ class AlarmExpectedFireAtContractTest {
      */
     @Test
     fun `an alarm for a moment the row has left delivers nothing and retires nothing`() =
-        runBlocking {
+        runTest {
             val fireAt = now + 60_000L
             val armed = reminder(fireAt = fireAt)
             scheduler().schedule(armed)
@@ -161,7 +164,10 @@ class AlarmExpectedFireAtContractTest {
             val graph = startGraph(row = moved)
 
             AlarmReceiver().onReceive(context, shadowOf(armedAlarm()).savedIntent)
-            withTimeout(TIMEOUT_MS) { graph.finished.await() }
+            assertTrue(
+                "The delivery never finished, so nothing about the alarm was observed.",
+                graph.finished.await(TIMEOUT_SECONDS, TimeUnit.SECONDS),
+            )
 
             assertTrue(
                 "A reminder the user had already re-timed was shown at the old moment: the " +
@@ -247,7 +253,7 @@ class AlarmExpectedFireAtContractTest {
     private class Graph(
         val reminderRepo: FakeReminderRepository,
         val notifier: FakeNotifier,
-        val finished: CompletableDeferred<Unit>,
+        val finished: CountDownLatch,
     )
 
     /**
@@ -259,18 +265,18 @@ class AlarmExpectedFireAtContractTest {
      * inside it - so its completion is the signal that the delivery is done.
      */
     private class FinishedLock : CrossProcessReminderLock {
-        val finished = CompletableDeferred<Unit>()
+        val finished = CountDownLatch(1)
 
         override suspend fun <T> withLock(block: suspend () -> T): T =
             try {
                 block()
             } finally {
-                finished.complete(Unit)
+                finished.countDown()
             }
     }
 
     private companion object {
-        /** A budget for the delivery to finish, in milliseconds. */
-        const val TIMEOUT_MS = 30_000L
+        /** A budget for the delivery to finish, in seconds. */
+        const val TIMEOUT_SECONDS = 30L
     }
 }

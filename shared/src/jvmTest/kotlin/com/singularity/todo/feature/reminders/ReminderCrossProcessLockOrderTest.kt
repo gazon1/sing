@@ -6,20 +6,22 @@ import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.reminderSlotWithScheduleProbe
 import com.singularity.todo.test.fakes.FakeReminderRepository
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.launch
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.StandardOpenOption
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -50,8 +52,8 @@ import kotlin.test.assertTrue
 @Tag("fast")
 class ReminderCrossProcessLockOrderTest {
     private companion object {
-        /** A budget for every wait, in milliseconds. A wait that runs out is a failure, never a hang. */
-        const val TIMEOUT_MS = 30_000L
+        /** A budget for every wait, in seconds. A wait that runs out is a failure, never a hang. */
+        const val TIMEOUT_SECONDS = 30L
     }
 
     @TempDir
@@ -87,51 +89,63 @@ class ReminderCrossProcessLockOrderTest {
      * the moment it is asked to arm the alarm.
      */
     @Test
-    fun `the cross-process lock is held while the alarm is armed`() =
-        runBlocking {
-            val file = lockFile()
-            val coordinator =
-                ReminderMutationCoordinator(
-                    crossProcessLock = JvmCrossProcessReminderLock(file),
-                )
-            assertTrue(lockIsFree(file), "precondition: the lock is free before the operation")
+    fun `the cross-process lock is held while the alarm is armed`() {
+        val file = lockFile()
+        val coordinator =
+            ReminderMutationCoordinator(
+                crossProcessLock = JvmCrossProcessReminderLock(file),
+            )
+        assertTrue(lockIsFree(file), "precondition: the lock is free before the operation")
 
-            val observed = CompletableDeferred<Boolean>()
-            val refusal = CompletableDeferred<String>()
-            val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-            try {
-                val slot =
-                    reminderSlotWithScheduleProbe(
-                        coordinator = coordinator,
-                        onSchedule = { observed.complete(!lockIsFree(file)) },
-                        scope = scope,
-                        onError = { refusal.complete(it) },
-                    )
-
-                slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
-
-                val outcome =
-                    withTimeout(TIMEOUT_MS) {
-                        kotlinx.coroutines.selects.select {
-                            observed.onAwait { "armed, lock held: $it" }
-                            refusal.onAwait { "refused: $it" }
-                        }
-                    }
-                assertTrue(
-                    outcome == "armed, lock held: true",
-                    "the cross-process lock must be held while the platform alarm is armed: " +
-                        "another process could otherwise change the reminder between the " +
-                        "write of the row and the arm of the alarm. Outcome: $outcome",
+        val armed = AtomicReference<Boolean?>(null)
+        val refusal = AtomicReference<String?>(null)
+        val reached = CountDownLatch(1)
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        try {
+            val slot =
+                reminderSlotWithScheduleProbe(
+                    coordinator = coordinator,
+                    onSchedule = {
+                        armed.set(!lockIsFree(file))
+                        reached.countDown()
+                    },
+                    scope = scope,
+                    onError = {
+                        refusal.set(it)
+                        reached.countDown()
+                    },
                 )
 
-                // The critical section ends: taking the coordinator again is possible only
-                // after the slot released it, and the lock is free once the block is done.
-                withTimeout(TIMEOUT_MS) { coordinator.mutate { } }
-                assertTrue(lockIsFree(file), "the cross-process lock must be released after the operation")
-            } finally {
-                scope.cancel()
+            slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
+
+            assertTrue(
+                reached.await(TIMEOUT_SECONDS, TimeUnit.SECONDS),
+                "the slot never reached the platform, so the lock was never held for it",
+            )
+            assertNull(refusal.get(), "the slot refused the reminder: ${refusal.get()}")
+            assertTrue(
+                armed.get() == true,
+                "the cross-process lock must be held while the platform alarm is armed: " +
+                    "another process could otherwise change the reminder between the " +
+                    "write of the row and the arm of the alarm.",
+            )
+
+            // The critical section ends: taking the coordinator again is possible only
+            // after the slot released it, and the lock is free once the block is done.
+            val released = CountDownLatch(1)
+            scope.launch {
+                coordinator.mutate { }
+                released.countDown()
             }
+            assertTrue(
+                released.await(TIMEOUT_SECONDS, TimeUnit.SECONDS),
+                "the coordinator was never released, so the critical section never ended",
+            )
+            assertTrue(lockIsFree(file), "the cross-process lock must be released after the operation")
+        } finally {
+            scope.cancel()
         }
+    }
 
     /**
      * The launch-time re-arm asks the platform what is armed — and that question is asked
@@ -142,35 +156,49 @@ class ReminderCrossProcessLockOrderTest {
      * already moved.
      */
     @Test
-    fun `the cross-process lock is held while the re-arm asks the platform`() =
-        runBlocking {
-            val file = lockFile()
-            val coordinator =
-                ReminderMutationCoordinator(
-                    crossProcessLock = JvmCrossProcessReminderLock(file),
-                )
-            val repository = FakeReminderRepository()
-            val reminder = reminder()
-            repository.seed(reminder)
-            val observed = CompletableDeferred<Boolean>()
-            val arming = ProbingArming(observed) { !lockIsFree(file) }
+    fun `the cross-process lock is held while the re-arm asks the platform`() {
+        val file = lockFile()
+        val coordinator =
+            ReminderMutationCoordinator(
+                crossProcessLock = JvmCrossProcessReminderLock(file),
+            )
+        val repository = FakeReminderRepository()
+        val reminder = reminder()
+        repository.seed(reminder)
+        val observed = AtomicReference<Boolean?>(null)
+        val arming = ProbingArming(observed) { !lockIsFree(file) }
 
-            val report =
-                JvmReminderRearm.run(
-                    scheduler = arming,
-                    reminders = listOf(reminder),
-                    nowEpochMs = reminder.fireAt - 60_000L,
-                    coordinator = coordinator,
-                    repository = repository,
+        val report = AtomicReference<JvmReminderRearm.Report?>(null)
+        val finished = CountDownLatch(1)
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        try {
+            scope.launch {
+                report.set(
+                    JvmReminderRearm.run(
+                        scheduler = arming,
+                        reminders = listOf(reminder),
+                        nowEpochMs = reminder.fireAt - 60_000L,
+                        coordinator = coordinator,
+                        repository = repository,
+                    ),
                 )
+                finished.countDown()
+            }
 
-            assertTrue(report.supported, "the re-arm must have run")
             assertTrue(
-                withTimeout(TIMEOUT_MS) { observed.await() },
+                finished.await(TIMEOUT_SECONDS, TimeUnit.SECONDS),
+                "the re-arm never finished, so the platform was never asked",
+            )
+            assertTrue(report.get()?.supported == true, "the re-arm must have run")
+            assertTrue(
+                observed.get() == true,
                 "the cross-process lock must be held while the platform is asked what is armed",
             )
             assertTrue(lockIsFree(file), "the cross-process lock must be released after the operation")
+        } finally {
+            scope.cancel()
         }
+    }
 
     private fun reminder() =
         Reminder(
@@ -187,12 +215,12 @@ class ReminderCrossProcessLockOrderTest {
      * A platform that answers the question it was asked, and reports whether the
      * cross-process lock was held while it answered.
      */
-    private class ProbingArming(private val observed: CompletableDeferred<Boolean>, private val probe: () -> Boolean) :
+    private class ProbingArming(private val observed: AtomicReference<Boolean?>, private val probe: () -> Boolean) :
         ReminderArming {
         override val isSupported: Boolean = true
 
         override suspend fun ensureArmed(reminder: Reminder): ReminderArming.Outcome {
-            observed.complete(probe())
+            observed.set(probe())
             return ReminderArming.Outcome.Armed
         }
 
