@@ -21,6 +21,10 @@ import org.jetbrains.kotlin.gradle.plugin.KotlinCompilation
 import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
 import org.jetbrains.kotlin.gradle.plugin.KotlinSourceSetContainer
 import org.jetbrains.kotlin.gradle.plugin.KotlinTarget
+import org.jlleitschuh.gradle.ktlint.KtlintExtension
+import org.jlleitschuh.gradle.ktlint.tasks.BaseKtLintCheckTask
+import org.jlleitschuh.gradle.ktlint.tasks.GenerateReportsTask
+import org.jlleitschuh.gradle.ktlint.tasks.KtLintFormatTask
 import java.io.File
 import java.nio.file.Path
 
@@ -35,6 +39,7 @@ plugins {
     alias(libs.plugins.kotlinMultiplatform) apply false
     id("com.google.devtools.ksp") apply false
     alias(libs.plugins.detekt) apply false
+    alias(libs.plugins.ktlint) apply false
     // koinCompiler — the version is the DEFAULT of this id (settings.gradle.kts reads it
     // from gradle.properties), so the id alone is enough here.
     id("io.insert-koin.compiler.plugin") apply false
@@ -71,7 +76,7 @@ val serializationVersion: String = versionOf("kotlin-serialization")
 val collectionsImmutableVersion: String = versionOf("kotlinxCollectionsImmutable")
 
 allprojects {
-    configurations.all {
+    configurations.matching { !it.name.startsWith("ktlint") }.all {
         resolutionStrategy.eachDependency {
             if (requested.group == "org.jetbrains.kotlin") {
                 useVersion(kotlinVersion)
@@ -87,6 +92,108 @@ allprojects {
                     useVersion(collectionsImmutableVersion)
                 }
             }
+        }
+    }
+}
+
+// The old CLI checked Git's tracked and non-ignored untracked Kotlin files, including
+// fixtures, standalone builds and conditional modules. The plugin's default source-set
+// tasks omit some of these and can visit generated or overlapping sources. Give each
+// project one disjoint file collection using the plugin's check/format task API.
+val lintRoot = layout.projectDirectory.asFile
+val lintProjectDirs = allprojects.map { it.projectDir }.sortedByDescending { it.path.length }
+val lintPaths =
+    providers
+        .exec {
+            workingDir(lintRoot)
+            commandLine("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.kt", "*.kts")
+        }.standardOutput.asText
+        .map { output ->
+            val paths = output.split('\u0000').filter { it.isNotEmpty() }.distinct()
+            check(paths.isNotEmpty()) { "Git returned no Kotlin files for the repository formatting check" }
+            paths
+        }
+val ktlintVersion =
+    providers.fileContents(layout.projectDirectory.file("mise.toml")).asText.map { text ->
+        Regex("(?m)^ktlint = \"([^\"]+)\"$").find(text)?.groupValues?.get(1)
+            ?: throw GradleException("mise.toml must pin ktlint for the scoped CLI and Gradle")
+    }
+allprojects {
+    pluginManager.apply("org.jlleitschuh.gradle.ktlint")
+    extensions.configure<KtlintExtension> {
+        version.set(ktlintVersion)
+        // The standalone CLI has no baseline. Refuse to silently activate the
+        // plugin's conventional baseline file.
+        require(!baseline.get().asFile.exists()) { "ktlint baselines are not part of the repository formatting policy" }
+    }
+}
+// Source-set tasks are registered by Kotlin and Android plugins as those plugins
+// configure their model. Replace sources after their registration actions have run.
+gradle.projectsEvaluated {
+    allprojects {
+        val moduleDir = projectDir
+        val checkoutRoot = lintRoot
+        val projectDirs = lintProjectDirs
+        val ownedFiles =
+            lintPaths.map { paths ->
+                paths.map { checkoutRoot.resolve(it) }.filter { file ->
+                    file.isFile && projectDirs.first { file.toPath().startsWith(it.toPath()) } == moduleDir
+                }
+            }
+        tasks.withType<BaseKtLintCheckTask>().forEach { lint ->
+            if (lint.name.endsWith("OverKotlinScripts")) {
+                lint.setSource(ownedFiles)
+                // Ktlint 15.0.1 skips its incremental action when the only change
+                // is a removed source, leaving that file's old finding in the report.
+                // Membership changes must force a non-incremental run.
+                lint.inputs.property(
+                    "gitKotlinPaths",
+                    ownedFiles.map { files ->
+                        files.map { it.relativeTo(checkoutRoot).invariantSeparatorsPath }.sorted()
+                    },
+                )
+                if (lint is KtLintFormatTask) {
+                    // A change to the formatter's inputs must recheck all remaining
+                    // findings in the partition, rather than only the changed files.
+                    lint.inputs
+                        .files(ownedFiles)
+                        .withPropertyName("formatSourceContents")
+                        .withPathSensitivity(PathSensitivity.RELATIVE)
+                    // 15.0.1 also adds paths from its previous-run snapshot to
+                    // the format work, even after a source disappears from Git's
+                    // selection. The snapshot is plugin local state; clear it
+                    // AFTER the up-to-date predicate has consumed it.
+                    val snapshot = layout.buildDirectory.file("intermediates/ktLint/${lint.name}-snapshot.bin")
+                    lint.doFirst {
+                        val file = snapshot.get().asFile
+                        check(!file.exists() || file.delete()) { "Cannot clear stale ktlint format snapshot: $file" }
+                    }
+                }
+                // The plugin tracks editorconfigs above the project, but a source
+                // below it may have a more specific editorconfig as well.
+                lint.inputs
+                    .files(
+                        ownedFiles.map { files ->
+                            files
+                                .flatMap { file ->
+                                    generateSequence(file.parentFile) { it.parentFile }
+                                        .takeWhile { it.toPath().startsWith(checkoutRoot.toPath()) }
+                                        .map { it.resolve(".editorconfig") }
+                                        .toList()
+                                }.distinct()
+                                .filter { it.isFile }
+                        },
+                    ).withPathSensitivity(PathSensitivity.RELATIVE)
+            } else {
+                lint.setSource(emptyList<File>())
+            }
+            // The plugin serializes absolute File paths in its intermediate errors;
+            // format tasks additionally rewrite their inputs. Neither output can
+            // safely be restored in a different linked worktree.
+            lint.outputs.doNotCacheIf("ktlint results are checkout-local") { true }
+        }
+        tasks.withType<GenerateReportsTask>().configureEach {
+            outputs.doNotCacheIf("ktlint reports are checkout-local") { true }
         }
     }
 }
@@ -2544,6 +2651,105 @@ gradle.projectsEvaluated {
         }
     }
     sourceRootsModel.set(modelText(collectedRows))
+}
+
+// The coverage denominator follows live project dependencies and the already
+// collected source-set model, including plugin-created Android test tasks.
+// The verifier runs independently of the expensive instrumented test suite.
+abstract class VerifyCoverageTaskList : DefaultTask() {
+    @get:Input
+    abstract val denominator: SetProperty<String>
+
+    @get:Input
+    abstract val measured: SetProperty<String>
+
+    @get:Input
+    abstract val testRoots: MapProperty<String, List<String>>
+
+    @get:Internal
+    abstract val checkout: DirectoryProperty
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val testSources: ConfigurableFileCollection
+
+    @TaskAction
+    fun verify() {
+        val root = checkout.get().asFile
+        val missing =
+            denominator.get().filter { module ->
+                module !in measured.get() &&
+                    testRoots.get().getValue(module).any { directory ->
+                        root.resolve(directory).walkTopDown().any { it.isFile && it.extension in setOf("kt", "java") }
+                    }
+            }
+        check(missing.isEmpty()) {
+            "koverReport does not run tests of projects in the coverage denominator: ${missing.sorted()}"
+        }
+        logger.lifecycle(
+            "Coverage task list: measured ${measured.get().sorted()}, denominator ${denominator.get().sorted()}",
+        )
+    }
+}
+
+fun Task.runsTestsIn(module: Project): Boolean {
+    val pending = ArrayDeque<Task>()
+    val visited = mutableSetOf<Task>()
+    pending.add(this)
+    while (pending.isNotEmpty()) {
+        val task = pending.removeFirst()
+        if (!visited.add(task) || !task.enabled) continue
+        if (task is Test) return true
+        pending.addAll(task.taskDependencies.getDependencies(task).filter { it.project == module })
+    }
+    return false
+}
+
+gradle.projectsEvaluated {
+    tasks.register<VerifyCoverageTaskList>("verifyCoverageTaskList") {
+        group = "verification"
+        description = "Checks the coverage measurement against the live Gradle model."
+        val report = rootProject.tasks.named("koverReport").get()
+        val declared = report.taskDependencies.getDependencies(report)
+        check(declared.any { it.path == ":koverXmlReport" }) { "koverReport does not write the XML report" }
+        val testDependencies = declared.filter { it.path != ":koverXmlReport" }
+        val stale = testDependencies.filterNot { it.runsTestsIn(it.project) }
+        check(stale.isEmpty()) { "koverReport does not run tests through declared tasks: ${stale.map { it.path }}" }
+        val measuredModules = testDependencies.map { it.project.path }.toSet()
+        check(measuredModules.isNotEmpty()) { "koverReport has no enabled test tasks" }
+        val skipProjects = gradle.extra["coverage.skippedProjects"] as Provider<*>
+        val skipped = (skipProjects.get() as Set<*>).map { it.toString() }.toSet()
+        val modules = rootProject.allprojects.associateBy { it.path }
+        val pending = ArrayDeque<String>()
+        pending.addAll(measuredModules)
+        pending.addAll(modules.values.filter { it.plugins.hasPlugin("com.android.application") }.map { it.path })
+        val built = mutableSetOf<String>()
+        while (pending.isNotEmpty()) {
+            val path = pending.removeFirst()
+            if (!built.add(path)) continue
+            val module = modules.getValue(path)
+            pending.addAll(
+                module.configurations
+                    .filterNot { it.name.startsWith("kover", ignoreCase = true) }
+                    .flatMap { configuration ->
+                        configuration.allDependencies.withType<ProjectDependency>().map { it.path }
+                    },
+            )
+        }
+        val roots =
+            collectedRows.groupBy { it.substringBefore('\t') }.mapValues { (_, rows) ->
+                rows
+                    .map { it.split('\t') }
+                    .filter { it[3] == "no" && it[4] != "-" }
+                    .flatMap { it[4].split(',') }
+                    .distinct()
+            }
+        denominator.set(built - skipped - ":")
+        measured.set(measuredModules)
+        testRoots.set(roots)
+        checkout.set(rootProject.layout.projectDirectory)
+        testSources.from(roots.values.flatten().map { rootDirectory.resolve(it) })
+    }
 }
 
 val writeSourceRootsModel =

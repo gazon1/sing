@@ -54,7 +54,7 @@ Layout (ArgumentListWrapping, ImportOrdering, indentation) is **not** detekt's j
 anymore — it is ktlint's. Do not reformat by hand; run the formatter:
 
 ```bash
-just ktlint-fix     # ktlint CLI rewrites the tree in seconds
+just ktlint-fix     # Gradle ktlint plugin rewrites the Git-selected tree
 just ktlint         # check only
 ```
 

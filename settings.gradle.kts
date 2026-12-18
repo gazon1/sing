@@ -497,7 +497,7 @@ kover {
     // classes would otherwise enter the denominator with no test task behind
     // them, and the report would score them 0%.
     //
-    // `scripts/check-coverage-task-list.py` is what keeps the two lists
+    // `verifyCoverageTaskList` is what keeps the two lists
     // honest against each other: every project with tests is either measured
     // by the report or excluded from its scope.
     //
@@ -532,6 +532,7 @@ kover {
         // generator's output.
         ":spike:protobuf",
     )
+    gradle.extra["coverage.skippedProjects"] = skipProjects
     instrumentation {
         includedClasses.add("com.singularity.todo.*")
     }

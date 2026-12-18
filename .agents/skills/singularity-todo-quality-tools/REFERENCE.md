@@ -233,7 +233,7 @@ In detekt 2.x, `TooManyFunctions` uses `allowedFunctionsPerFile` (not `allowedFu
 0 number of total findings
 ```
 
-The ktlint rules live in **`.editorconfig`**, not in `config/detekt/detekt.yml` — detekt owns the semantics only. Run `just ktlint` (or `python3 scripts/ktlint-lint.py`) and read the rule ID it reports: rule IDs are **kebab-case** (`no-wildcard-imports`), not PascalCase.
+The ktlint rules live in **`.editorconfig`**, not in `config/detekt/detekt.yml` — detekt owns the semantics only. Run `just ktlint` (or `./gw ktlintCheck`) and read the rule ID it reports: rule IDs are **kebab-case** (`no-wildcard-imports`), not PascalCase.
 
 ### "Property 'ktlint' is misspelled" error
 
@@ -242,7 +242,7 @@ Property 'ktlint' is misspelled or does not exist.
 Allowed properties: [comments, complexity, config, console-reports, coroutines, empty-blocks, exceptions, naming, performance, potential-bugs, processors, style]
 ```
 
-This is a **stale config**: a `ktlint:` section was left in `config/detekt/detekt.yml`. The formatting layer is the standalone ktlint CLI — the section does not belong in detekt's config any more. Delete it and configure ktlint in `.editorconfig`.
+This is a **stale config**: a `ktlint:` section was left in `config/detekt/detekt.yml`. The formatting layer is ktlint (Gradle plugin and scoped CLI) — the section does not belong in detekt's config any more. Delete it and configure ktlint in `.editorconfig`.
 
 ### Configuration cache errors
 

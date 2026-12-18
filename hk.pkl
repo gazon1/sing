@@ -10,7 +10,7 @@ hooks {
     steps {
       ["ktlint"] {
         glob = List("**/*.kt", "**/*.kts")
-        check = "if command -v heavy >/dev/null 2>&1; then heavy --timeout 300 --on-timeout run -- python3 scripts/ktlint-lint.py --require {{files}}; else python3 scripts/ktlint-lint.py --require {{files}}; fi"
+        check = "if command -v heavy >/dev/null 2>&1; then heavy --timeout 300 --on-timeout run -- python3 scripts/ktlint-files.py -- {{files}}; else python3 scripts/ktlint-files.py -- {{files}}; fi"
       }
 
       ["rumdl (markdown, staged)"] {
@@ -343,7 +343,7 @@ hooks {
 
       ["ktlint (formatting)"] {
         exclusive = true
-        check = "python3 scripts/ktlint-lint.py --require"
+        check = "./gw ktlintCheck --continue"
       }
 
       ["androidApp:compileDebugKotlin"] {
@@ -445,7 +445,7 @@ hooks {
       // fewer tests, no red build.
       ["gate: the source roots inventory matches the build"] {
         exclusive = true
-        check = "./gw verifySourceRootsInventory --quiet"
+        check = "./gw verifySourceRootsInventory verifyCoverageTaskList --quiet"
       }
 
       // The collector against the FIXTURES - the source set shapes this build

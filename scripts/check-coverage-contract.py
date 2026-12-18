@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
-"""check_coverage_contract.py — what the coverage job promises, in three facts.
+"""check_coverage_contract.py — the cross-surface coverage policy.
 
-Three checks read the coverage configuration, and each of them was a shell row:
-
-  - ``check-coverage-task-list.py`` — the report measures every module in it;
+Two repository policy checks read the coverage configuration:
   - ``check-coverage-floor-declaration.py`` — the floor is where Kover reads it;
   - ``check-coverage-timeout.py`` — the job's timeout covers the measured run.
 
-They are three properties of one subject: the coverage job is either measuring
+They are properties of one subject: the coverage job is either measuring
 what it says it measures or it is not. They are one gate now — one shell row,
 one place to look — and the wrapper reports every member that failed rather
 than the first.
 
-The members are still three checks. Each keeps its own script, its own unit
-tests and its own positive control, because a control proves that a check can
-fail, and one control for the cluster would prove only that *something* in it
-can fail. `--only <name>` runs one member, which is how a control drives it.
+The live Gradle task `verifyCoverageTaskList` separately judges the measurement
+list. Each Python member keeps its own script, unit tests and positive control,
+because a control proves that a check can fail. One control for the cluster
+would prove only that *something* in it can fail. `--only <name>` runs one member, which is how a control drives it.
 
 See docs/decisions/2026-10-20-gate-clusters-and-the-two-registries.md.
 """
@@ -66,10 +64,6 @@ class Member:
 
 
 MEMBERS: list[Member] = [
-    Member(
-        "coverage task list",
-        "python3 scripts/check-coverage-task-list.py --quiet",
-    ),
     Member(
         "coverage floor declaration",
         "python3 scripts/check-coverage-floor-declaration.py --quiet",
