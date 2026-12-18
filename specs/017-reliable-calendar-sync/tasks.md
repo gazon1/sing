@@ -27,9 +27,9 @@ description: "Task list for the reliable-sync specification: make the documented
 
 **Purpose**: сделать спецификацию точкой входа, чтобы её нашли без чтения кода.
 
-- [ ] T001 [P] Добавить в `docs/architecture/sync.md` (раздел «Overview») указатель на `specs/017-reliable-calendar-sync/spec.md` одной строкой: документ объясняет гарантии синхронизации словами, источник истины о состоянии — сам этот файл.
-- [ ] T002 Проверить, что все ссылки из `specs/017-reliable-calendar-sync/spec.md` и `specs/017-reliable-calendar-sync/research.md` разрешаются (ADR в `docs/decisions/`, capability-спеки в `openspec/specs/`, файлы кода и тестов), и починить битые; проверить командой `LINT_BASE=origin/dev just mdcheck-changed`.
-- [ ] T003 [P] Добавить в проверенную концепцию `knowledge/architecture/sync.md` ссылку на спецификацию и пере-стамповать её штатным инструментом: `stamp sync --verified`.
+- [x] T001 [P] Добавить в `docs/architecture/sync.md` (раздел «Overview») указатель на `specs/017-reliable-calendar-sync/spec.md` одной строкой: документ объясняет гарантии синхронизации словами, источник истины о состоянии — сам этот файл.
+- [x] T002 Проверить, что все ссылки из `specs/017-reliable-calendar-sync/spec.md` и `specs/017-reliable-calendar-sync/research.md` разрешаются (ADR в `docs/decisions/`, capability-спеки в `openspec/specs/`, файлы кода и тестов), и починить битые; проверить командой `LINT_BASE=origin/dev just mdcheck-changed`.
+- [x] T003 [P] Добавить в проверенную концепцию `knowledge/architecture/sync.md` ссылку на спецификацию и пере-стамповать её штатным инструментом: `stamp sync --verified`.
 
 ---
 
@@ -39,8 +39,8 @@ description: "Task list for the reliable-sync specification: make the documented
 
 **⚠️ CRITICAL**: без этой фазы истории US1 и US4 нельзя проверять честно.
 
-- [ ] T004 Создать `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncReliabilitySeed.kt`: посев на настоящей базе (`DatabaseTestFixture.onDisk()`) двух владельцев и трёх профилей — именованного живого, именованного удалённого и профиля по умолчанию; только данные, без проверок.
-- [ ] T005 Создать `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncReliabilityFixture.kt`: обёртка над базой, умеющая «перезапустить процесс» (`DatabaseTestFixture.reopen`) и открыть второй независимый экземпляр базы (`DatabaseTestFixture.anotherInstance`) — инструмент для истории о перезапуске и для гонки удаления с разбором.
+- [x] T004 Создать `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncReliabilitySeed.kt`: посев на настоящей базе (`DatabaseTestFixture.onDisk()`) двух владельцев и трёх профилей — именованного живого, именованного удалённого и профиля по умолчанию; только данные, без проверок.
+- [x] T005 Создать `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncReliabilityFixture.kt`: обёртка над базой, умеющая «перезапустить процесс» (`DatabaseTestFixture.reopen`) и открыть второй независимый экземпляр базы (`DatabaseTestFixture.anotherInstance`) — инструмент для истории о перезапуске и для гонки удаления с разбором.
 
 **Checkpoint**: посев и обёртка готовы; истории можно доказывать на настоящей базе.
 
@@ -54,13 +54,13 @@ description: "Task list for the reliable-sync specification: make the documented
 
 ### Tests for User Story 1
 
-- [ ] T006 [P] [US1] Тест «очередь отправки переживает перезапуск процесса» в новом файле `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncOutboxRestartTest.kt`: на базе с диском (`DatabaseTestFixture.onDisk()`) изменить документ, закрыть и переоткрыть базу (`reopen`), выполнить push — патч ушёл, очередь пуста.
-- [ ] T007 [P] [US1] Тест «исчерпание бюджета попыток переносит патч на стеллаж вместе с владельцем и профилем» в `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncOutboxExhaustionTest.kt`: сначала проверить, нет ли такого покрытия в `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/PushPhaseTest.kt` и `OutboxServiceTest.kt`, и не дублировать его.
-- [ ] T008 [US1] Тест «отменённый push освобождает занятую строку очереди» в `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/PushPhaseTest.kt`: строка не остаётся занятой после отмены, и отмена не превращается в «успешную отправку».
+- [x] T006 [P] [US1] Тест «очередь отправки переживает перезапуск процесса» в новом файле `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncOutboxRestartTest.kt`: на базе с диском (`DatabaseTestFixture.onDisk()`) изменить документ, закрыть и переоткрыть базу (`reopen`), выполнить push — патч ушёл, очередь пуста.
+- [x] T007 [P] [US1] Тест «исчерпание бюджета попыток переносит патч на стеллаж вместе с владельцем и профилем» в `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncOutboxExhaustionTest.kt`: сначала проверить, нет ли такого покрытия в `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/PushPhaseTest.kt` и `OutboxServiceTest.kt`, и не дублировать его.
+- [x] T008 [US1] Тест «отменённый push освобождает занятую строку очереди» в `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/PushPhaseTest.kt`: строка не остаётся занятой после отмены, и отмена не превращается в «успешную отправку».
 
 ### Documentation for User Story 1
 
-- [ ] T009 [US1] Обновить `specs/017-reliable-calendar-sync/research.md`: перенести доказательства истории 1 из раздела «Подтверждено кодом и тестами» с указанием новых тестов.
+- [x] T009 [US1] Обновить `specs/017-reliable-calendar-sync/research.md`: перенести доказательства истории 1 из раздела «Подтверждено кодом и тестами» с указанием новых тестов.
 
 **Checkpoint**: история 1 доказана на настоящей базе.
 
@@ -74,13 +74,13 @@ description: "Task list for the reliable-sync specification: make the documented
 
 ### Tests for User Story 2
 
-- [ ] T010 [P] [US2] Проверить существующее покрытие в `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncEnginePullDeadLetterTest.kt` («a payload that is not a document is shelved…», «a second delivery counts one more delivery…», «an account-scoped event is shelved…») и дополнить недостающее: чужое событие не должно увеличивать счётчик доставок чужой записи (`bumpInboundDelivery` идёт по ключу `pull:<owner>:…`).
-- [ ] T011 [P] [US2] Проверить, что повторная доставка входящего события не трогает счётчик попыток исходящего патча, в `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncDeadLetterDaoStatementsTest.kt` (покрытие уже есть — «the delivery counter does not move an outbound patch»; задача — сверить и не дублировать).
+- [x] T010 [P] [US2] Проверить существующее покрытие в `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncEnginePullDeadLetterTest.kt` («a payload that is not a document is shelved…», «a second delivery counts one more delivery…», «an account-scoped event is shelved…») и дополнить недостающее: чужое событие не должно увеличивать счётчик доставок чужой записи (`bumpInboundDelivery` идёт по ключу `pull:<owner>:…`).
+- [x] T011 [P] [US2] Проверить, что повторная доставка входящего события не трогает счётчик попыток исходящего патча, в `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncDeadLetterDaoStatementsTest.kt` (покрытие уже есть — «the delivery counter does not move an outbound patch»; задача — сверить и не дублировать).
 
 ### Measurement for User Story 2
 
-- [ ] T012 [US2] Измерить стоимость записи на стеллаж: для пула из 200 непрочитанных событий посчитать число SQL-запросов и время записи; результат — таблица в `specs/017-reliable-calendar-sync/research.md` (раздел «Задумано, но не доказано» → «Стоимость записи на стеллаж»).
-- [ ] T013 [US2] По результатам T012 записать в `specs/017-reliable-calendar-sync/spec.md` (раздел 10) вывод: оптимизировать ли дальше, и если да — то отдельной задачей, а не в этом PR.
+- [x] T012 [US2] Измерить стоимость записи на стеллаж: для пула из 200 непрочитанных событий посчитать число SQL-запросов и время записи; результат — таблица в `specs/017-reliable-calendar-sync/research.md` (раздел «Задумано, но не доказано» → «Стоимость записи на стеллаж»).
+- [x] T013 [US2] По результатам T012 записать в `specs/017-reliable-calendar-sync/spec.md` (раздел 10) вывод: оптимизировать ли дальше, и если да — то отдельной задачей, а не в этом PR.
 
 **Checkpoint**: история 2 доказана, а её стоимость измерена.
 
@@ -94,9 +94,9 @@ description: "Task list for the reliable-sync specification: make the documented
 
 ### Tests for User Story 3
 
-- [ ] T014 [P] [US3] Проверить покрытие фатальных ошибок на пути снимка профиля в `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncEnginePullTest.kt`: `OutOfMemoryError` из `getProfileSnapshot()` и из обработчика снимка не превращаются в `AppError`; при отсутствии — дописать.
-- [ ] T015 [P] [US3] Проверить покрытие отмены на полке в `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncEnginePullDeadLetterTest.kt` («a cancelled pull is not swallowed by the shelf») и отмены в push в `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/PushPhaseTest.kt`; недостающее — дописать.
-- [ ] T016 [US3] Проверить, что ни один production-путь не ловит `Throwable` шире `Exception` в конвейере синхронизации: `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/PullPhase.kt`, `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/PushPhase.kt`, `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/SyncCoordinator.kt`; результат — вывод в `specs/017-reliable-calendar-sync/research.md`.
+- [x] T014 [P] [US3] Проверить покрытие фатальных ошибок на пути снимка профиля в `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncEnginePullTest.kt`: `OutOfMemoryError` из `getProfileSnapshot()` и из обработчика снимка не превращаются в `AppError`; при отсутствии — дописать.
+- [x] T015 [P] [US3] Проверить покрытие отмены на полке в `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncEnginePullDeadLetterTest.kt` («a cancelled pull is not swallowed by the shelf») и отмены в push в `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/PushPhaseTest.kt`; недостающее — дописать.
+- [x] T016 [US3] Проверить, что ни один production-путь не ловит `Throwable` шире `Exception` в конвейере синхронизации: `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/PullPhase.kt`, `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/PushPhase.kt`, `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/SyncCoordinator.kt`; результат — вывод в `specs/017-reliable-calendar-sync/research.md`.
 
 **Checkpoint**: история 3 доказана.
 
@@ -110,15 +110,15 @@ description: "Task list for the reliable-sync specification: make the documented
 
 ### Tests for User Story 4
 
-- [ ] T017 [P] [US4] Тест «событие времени не применяется в удалённый профиль» в новом файле `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncPullDeletedProfileApplyTest.kt`: разбор применяет документ времени в профиль, удалённый посреди разбора; путь `shared/src/commonMain/kotlin/com/singularity/todo/feature/timetracking/data/TimeTrackingRepositoryImpl.kt` (метод `upsert`) намеренно не спрашивает текущего пользователя, поэтому живость профиля не проверяется — тест должен это показать.
-- [ ] T018 [US4] Проверить оба порядка «запись или удаление» на настоящей базе в `shared/src/jvmTest/kotlin/com/singularity/todo/feature/profile/ProfileDeleteSyncStateTest.kt` и дополнить проверкой записи пользовательского документа (не только служебных строк).
+- [x] T017 [P] [US4] Тест «событие времени не применяется в удалённый профиль» в новом файле `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncPullDeletedProfileApplyTest.kt`: разбор применяет документ времени в профиль, удалённый посреди разбора; путь `shared/src/commonMain/kotlin/com/singularity/todo/feature/timetracking/data/TimeTrackingRepositoryImpl.kt` (метод `upsert`) намеренно не спрашивает текущего пользователя, поэтому живость профиля не проверяется — тест должен это показать.
+- [x] T018 [US4] Проверить оба порядка «запись или удаление» на настоящей базе в `shared/src/jvmTest/kotlin/com/singularity/todo/feature/profile/ProfileDeleteSyncStateTest.kt` и дополнить проверкой записи пользовательского документа (не только служебных строк).
 
 ### Decision material for User Story 4
 
-- [ ] T019 [US4] Собрать перечень всех путей записи, которые применяет разбор ленты, и отметить для каждого, проверяет ли он живость профиля: `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/SyncDocumentWriter.kt` (список типов) и репозитории, которые он вызывает; результат — таблица в `specs/017-reliable-calendar-sync/research.md` со ссылкой на ADR `docs/decisions/2026-12-14-a-writer-may-not-save-into-a-profile-that-is-gone.md`.
-- [ ] T020 [US4] Подготовить материал решения по #3713 **без реализации**: три варианта (сериализация удаления и разбора для одного владельца, «поколение» профиля, проверяемое при фиксации, транзакционная проверка актуальности профиля при записи документа), их цена и критерии выбора; результат — раздел в `specs/017-reliable-calendar-sync/research.md` и обновление issue #3713.
-- [ ] T021 [US4] В том же решении (не отдельным) определить судьбу остаточных служебных строк удалённого профиля и уходящего аккаунта: cursor (`sync_state`), тень (`sync_shadow`), стеллаж (`sync_dead_letter`); сейчас они инертны, но остаются в базе.
-- [ ] T022 [US4] Оформить принятое решение отдельной правкой: ADR в `docs/decisions/` и, при изменении поведения, отдельная спецификация — эта спецификация не меняет production-код.
+- [x] T019 [US4] Собрать перечень всех путей записи, которые применяет разбор ленты, и отметить для каждого, проверяет ли он живость профиля: `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/SyncDocumentWriter.kt` (список типов) и репозитории, которые он вызывает; результат — таблица в `specs/017-reliable-calendar-sync/research.md` со ссылкой на ADR `docs/decisions/2026-12-14-a-writer-may-not-save-into-a-profile-that-is-gone.md`.
+- [x] T020 [US4] Подготовить материал решения по #3713 **без реализации**: три варианта (сериализация удаления и разбора для одного владельца, «поколение» профиля, проверяемое при фиксации, транзакционная проверка актуальности профиля при записи документа), их цена и критерии выбора; результат — раздел в `specs/017-reliable-calendar-sync/research.md` и обновление issue #3713.
+- [x] T021 [US4] В том же решении (не отдельным) определить судьбу остаточных служебных строк удалённого профиля и уходящего аккаунта: cursor (`sync_state`), тень (`sync_shadow`), стеллаж (`sync_dead_letter`); сейчас они инертны, но остаются в базе.
+- [x] T022 [US4] Оформить принятое решение отдельной правкой: ADR в `docs/decisions/` и, при изменении поведения, отдельная спецификация — эта спецификация не меняет production-код.
 
 **Checkpoint**: граница защиты доказана, решение по #3713 подготовлено и принято отдельно.
 
@@ -156,30 +156,30 @@ description: "Task list for the reliable-sync specification: make the documented
 
 Факт: стирание аккаунта забирает у владельца очередь, стеллаж (оба вида) и тени, но **не** `sync_state` — у DAO есть только `clearAll()` без владельца, а production-вызывающей стороны у него нет (`core-database/src/commonMain/kotlin/com/singularity/todo/core/sync/SyncStateEntity.kt`). Последствие: стёртый аккаунт, подключённый заново на этом же устройстве, продолжит разбор со старого cursor — события, случившиеся в его отсутствие, будут пропущены молча.
 
-- [ ] T033 [P] [US4] Падающий тест в `shared/src/jvmTest/kotlin/com/singularity/todo/feature/auth/OwnerScopedEraserTest.kt`: после стирания у владельца не остаётся ни одной строки `sync_state` (сегодня остаются). Тест обязан падать до фикса.
-- [ ] T034 [US4] Фикс: `SyncStateDao` получает удаление по владельцу (`DELETE … WHERE owner_id = :ownerId`), `OwnerScopedEraser` вызывает его в той же операции стирания, рядом с очередью и стеллажом; глобальный `clearAll()` остаётся там, где был.
-- [ ] T035 [P] [US4] Проверка на настоящей базе: подключённый заново аккаунт начинает разбор с нуля, а не со старого cursor — `shared/src/jvmTest/kotlin/com/singularity/todo/feature/auth/OwnerScopedEraserTest.kt` и `shared/src/jvmTest/kotlin/com/singularity/todo/core/database/SyncStateMigrationTest.kt`.
+- [x] T033 [P] [US4] Падающий тест в `shared/src/jvmTest/kotlin/com/singularity/todo/feature/auth/OwnerScopedEraserTest.kt`: после стирания у владельца не остаётся ни одной строки `sync_state` (сегодня остаются). Тест обязан падать до фикса.
+- [x] T034 [US4] Фикс: `SyncStateDao` получает удаление по владельцу (`DELETE … WHERE owner_id = :ownerId`), `OwnerScopedEraser` вызывает его в той же операции стирания, рядом с очередью и стеллажом; глобальный `clearAll()` остаётся там, где был.
+- [x] T035 [P] [US4] Проверка на настоящей базе: подключённый заново аккаунт начинает разбор с нуля, а не со старого cursor — `shared/src/jvmTest/kotlin/com/singularity/todo/feature/auth/OwnerScopedEraserTest.kt` и `shared/src/jvmTest/kotlin/com/singularity/todo/core/database/SyncStateMigrationTest.kt`.
 
 ### B2 — cursor прежнего владельца остаётся при заявке локального аккаунта (Major)
 
 Факт: `OwnerScopedReassigner.reassign` переносит документы, очередь, стеллаж и тени, но **не** `sync_state` (`core-database/src/commonMain/kotlin/com/singularity/todo/core/database/OwnerReassignDao.kt`). Последствие: новый владелец начинает разбор с нуля (полная перечитка истории), а прежний владелец сохраняет cursor, которому уже не принадлежит.
 
-- [ ] T036 [P] [US4] Падающий тест в `shared/src/jvmTest/kotlin/com/singularity/todo/feature/auth/LocalAccountClaimerTest.kt`: после заявки локального аккаунта у прежнего владельца не остаётся строк `sync_state`.
-- [ ] T037 [US4] Решение, что делать с cursor при заявке: перенести его новому владельцу (как очередь) или сбрасывать. Это разные обещания пользователю — «продолжить с места» и «начать заново», — поэтому выбор оформляется ADR (`docs/decisions/`), а не остаётся в коде.
+- [x] T036 [P] [US4] Падающий тест в `shared/src/jvmTest/kotlin/com/singularity/todo/feature/auth/LocalAccountClaimerTest.kt`: после заявки локального аккаунта у прежнего владельца не остаётся строк `sync_state`.
+- [x] T037 [US4] Решение, что делать с cursor при заявке: перенести его новому владельцу (как очередь) или сбрасывать. Это разные обещания пользователю — «продолжить с места» и «начать заново», — поэтому выбор оформляется ADR (`docs/decisions/`), а не остаётся в коде.
 
 ### B3 — запись документа в удалённый профиль не защищена (Major)
 
 Факт: путь применения документов времени намеренно не читает текущего пользователя, поэтому живость профиля не проверяется; ADR `2026-12-14-a-writer-may-not-save-into-a-profile-that-is-gone` перечисляет непокрытые пути в #3626. Последствие: разбор может записать документ в профиль, удалённый посреди разбора.
 
-- [ ] T038 [US4] Падающий тест в новом файле `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncPullDeletedProfileApplyTest.kt` (заводится в T017): разбор применяет документ времени в профиль, удалённый посреди разбора, — запись обязана быть отклонена (сегодня проходит).
-- [ ] T039 [US4] Фикс: путь записи проходит через тот же guard (`assertCanWrite` → `assertScopeAlive`) внутри своей транзакции; остальные пути из перечня #3626 закрываются либо каждый, либо явной записью в ADR с причиной.
+- [x] T038 [US4] Падающий тест в новом файле `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncPullDeletedProfileApplyTest.kt` (заводится в T017): разбор применяет документ времени в профиль, удалённый посреди разбора, — запись обязана быть отклонена (сегодня проходит).
+- [x] T039 [US4] Фикс: путь записи проходит через тот же guard (`assertCanWrite` → `assertScopeAlive`) внутри своей транзакции; остальные пути из перечня #3626 закрываются либо каждый, либо явной записью в ADR с причиной.
 - [ ] T040 [P] [US4] Проверка, что незакрытых путей не осталось: сканирование production-путей записи синхронизации — `shared/src/jvmTest/kotlin/com/singularity/todo/arch/ScopedWriteQueryIsolationTest.kt` или новый тест рядом.
 
 ### B4–B6 — уже запланировано в другом месте
 
-- [ ] T041 [P] [US1] Не дублировать: связать B4 (цикл рапортует об успехе при застрявшем изменении) с change `openspec/changes/2026-12-18-the-user-sees-what-is-stuck/`, требование REQ-OS-033; фикс возврата — REQ-OS-034.
-- [ ] T042 [P] [US2] Связать B5 (стеллаж невидим, запись не возвращается) с тем же change: REQ-OS-032 и REQ-OS-034.
-- [ ] T043 [P] [US4] Связать B6 (остаточные служебные строки удалённого профиля) с #3713 и задачами T020–T022.
+- [x] T041 [P] [US1] Не дублировать: связать B4 (цикл рапортует об успехе при застрявшем изменении) с change `openspec/changes/2026-12-18-the-user-sees-what-is-stuck/`, требование REQ-OS-033; фикс возврата — REQ-OS-034.
+- [x] T042 [P] [US2] Связать B5 (стеллаж невидим, запись не возвращается) с тем же change: REQ-OS-032 и REQ-OS-034.
+- [x] T043 [P] [US4] Связать B6 (остаточные служебные строки удалённого профиля) с #3713 и задачами T020–T022.
 
 **Checkpoint**: у каждого бага есть падающий тест, фикс и место, где он чинится; дублей между этой фазой и change нет.
 
@@ -195,8 +195,8 @@ description: "Task list for the reliable-sync specification: make the documented
 
 ### Facts first (no behaviour change)
 
-- [ ] T029 [P] [US1] Собрать факт о том, что видит пользователь: экран `shared/src/commonMain/kotlin/com/singularity/todo/feature/sync/presentation/SyncSettingsScreen.kt` (строка статуса и текст ошибки), `SyncState` (`SyncViewModel.kt`), `SyncEngineStatus` (`SyncEngine.kt`); что именно показывается, чего нет и где в базе лежат застрявшие записи (`SyncDeadLetterDao.watch()`/`getAll()` — потребителей в production-коде нет). Результат — таблица в `specs/017-reliable-calendar-sync/research.md`.
-- [ ] T030 [P] [US1] Закрепить текущее поведение явным тестом в новом файле `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncShelfVisibilityTest.kt`: цикл, в котором патч исчерпал попытки, возвращает успех и статус «Ожидает», а запись лежит на стеллаже и пользователю ничего не сообщает. Тест — база для осознанного изменения поведения, а не повод «улучшить» молча.
+- [x] T029 [P] [US1] Собрать факт о том, что видит пользователь: экран `shared/src/commonMain/kotlin/com/singularity/todo/feature/sync/presentation/SyncSettingsScreen.kt` (строка статуса и текст ошибки), `SyncState` (`SyncViewModel.kt`), `SyncEngineStatus` (`SyncEngine.kt`); что именно показывается, чего нет и где в базе лежат застрявшие записи (`SyncDeadLetterDao.watch()`/`getAll()` — потребителей в production-коде нет). Результат — таблица в `specs/017-reliable-calendar-sync/research.md`.
+- [x] T030 [P] [US1] Закрепить текущее поведение явным тестом в новом файле `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncShelfVisibilityTest.kt`: цикл, в котором патч исчерпал попытки, возвращает успех и статус «Ожидает», а запись лежит на стеллаже и пользователю ничего не сообщает. Тест — база для осознанного изменения поведения, а не повод «улучшить» молча.
 
 ### Decision material (решение принято, реализация — в отдельном change)
 
@@ -211,9 +211,9 @@ description: "Task list for the reliable-sync specification: make the documented
 
 **Purpose**: привести документы и гейты в состояние, соответствующее доказанному.
 
-- [ ] T025 [P] Обновить `specs/017-reliable-calendar-sync/spec.md`: перевести формулировки разделов 9 и 10 по результатам задач (что подтверждено, что осталось недоказанным, что изменилось в границах защиты).
+- [x] T025 [P] Обновить `specs/017-reliable-calendar-sync/spec.md`: перевести формулировки разделов 9 и 10 по результатам задач (что подтверждено, что осталось недоказанным, что изменилось в границах защиты).
 - [ ] T026 [P] Прогнать гейты: `just lint-changed`, `LINT_BASE=origin/dev just mdcheck-changed`, `easement check`, `./gw :shared:jvmTest --tests com.singularity.todo.core.sync.SyncEnginePullDeadLetterTest --tests com.singularity.todo.core.sync.SyncProfileLivenessGuardTest --tests com.singularity.todo.core.sync.SyncDeadLetterDaoStatementsTest`.
-- [ ] T027 [P] Обновить issue #3713 и, если появились новые, завести их на открытые вопросы из `specs/017-reliable-calendar-sync/spec.md` (раздел 10) со ссылкой на спецификацию.
+- [x] T027 [P] Обновить issue #3713 и, если появились новые, завести их на открытые вопросы из `specs/017-reliable-calendar-sync/spec.md` (раздел 10) со ссылкой на спецификацию.
 - [ ] T028 Собрать коммит (один коммит — одна мысль; задачи, меняющие production-код, — отдельными коммитами) и открыть PR на `dev`.
 
 ---

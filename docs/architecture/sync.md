@@ -284,6 +284,15 @@ protocol version:
   is applied idempotently through the profile pull handler, and a failure leaves
   the cursor unchanged for the next retry. This is profile recovery, not an
   acknowledgement protocol.
+- All six profile-scoped remote document upserts check the document's target
+  profile inside the repository's write transaction. Time-entry upsert
+  failures propagate to the pull handler, so the cursor cannot advance over a
+  refused document.
+- Account erase deletes `sync_state` by owner, alongside outbox, shadow and
+  shelf metadata. Claiming a local account deletes the previous owner's
+  state and preserves the authenticated account's existing cursor and
+  settings. Profile deletion and account-wide erase atomicity have their own
+  remaining work (#3713 and #3743).
 - `sync_devices` is the account's device registry, keyed by
   `(owner_id, device_id)`. Its RPCs derive `owner_id` from `auth.uid()`:
   `sync_register_device` upserts the installation's name, platform, app version,
