@@ -21,7 +21,13 @@ import java.util.concurrent.TimeUnit
  * is a failure nobody can act on; the output of the CLI names the statement
  * that failed, and the statement is the finding.
  */
-class SupabaseCli(private val binary: Path, private val timeout: Duration = Duration.ofMinutes(10)) {
+class SupabaseCli internal constructor(
+    private val binary: Path,
+    private val timeout: Duration,
+    private val beforeOutputWait: (Thread) -> Unit,
+) {
+    constructor(binary: Path, timeout: Duration = Duration.ofMinutes(10)) : this(binary, timeout, {})
+
     /**
      * `supabase db reset` — drops everything the migrations own and applies
      * the whole chain again. This is the clean install.
@@ -392,7 +398,11 @@ class SupabaseCli(private val binary: Path, private val timeout: Duration = Dura
      * owns happens on the way out.
      */
     private fun finishReading(pump: Thread): String {
+        beforeOutputWait(pump)
         pump.join(READ_GRACE_MILLIS)
+        // Joining an already completed reader can return with the interrupt
+        // status still set, for example after cancellation during cleanup.
+        if (Thread.interrupted()) throw InterruptedException()
         if (!pump.isAlive) return ""
         return "the CLI's output reader did not finish within $READ_GRACE_MILLIS ms — " +
             "something the CLI started is still holding its output open, and the " +
