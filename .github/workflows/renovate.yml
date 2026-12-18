@@ -1,0 +1,43 @@
+name: Renovate
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: renovate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  renovate:
+    name: Renovate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Self-hosted Renovate run. Requires repository secrets:
+    # - RENOVATE_TOKEN: GitHub token with repo access for dependency PRs
+    # Optional:
+    # - RENOVATE_GITHUB_COM_TOKEN: token for github.com release notes/rate limits
+    if: ${{ github.event_name == 'workflow_dispatch' || github.repository == 'gazon1/sing' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Run Renovate
+        uses: renovatebot/github-action@v46.1.7
+        env:
+          LOG_LEVEL: info
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
+          RENOVATE_ONBOARDING: "false"
+          RENOVATE_REQUIRE_CONFIG: required
+          RENOVATE_GIT_AUTHOR: "Renovate Bot <bot@renovateapp.com>"
+          RENOVATE_PLATFORM: github
+          RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
+          RENOVATE_GITHUB_COM_TOKEN: ${{ secrets.RENOVATE_GITHUB_COM_TOKEN }}
+          # The build must not be executed for dependency extraction.
+          RENOVATE_GRADLE_COMMAND: ""
+        with:
+          configurationFile: renovate.json
+          token: ${{ secrets.RENOVATE_TOKEN }}

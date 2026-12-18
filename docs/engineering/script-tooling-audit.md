@@ -337,8 +337,8 @@ one of:
 | `scripts/ci-verdict.py` | ci-verdict.py — the CI verdict of a commit, a branch or a pull request. | --workflow, --repo, --runs, --json | scripts ×2; docs ×8; imported by 1 | yes | KEEP |
 | `scripts/compare-test-selection.py` | compare-test-selection.py — what the change to the selector changed. | --base, --paths | docs ×2 | yes | KEEP |
 | `scripts/compile-changed.py` | compile-changed.py — compile the modules a change touches, and only those. | --base, --list, --json | hk.pkl; scripts ×1; docs ×4 | no | DELETE (2026-12-15, #3642 — Gradle owns the task graph) |
-| `scripts/dependabot_bump.py` | Какой версиионный бамп несёт pull request Dependabot. | — | dependabot-auto-merge.yml | no | KEEP |
-| `scripts/dependency_decision.py` | Что решено по зависимости. | — | dependabot-auto-merge.yml | no | KEEP |
+| `scripts/dependabot_bump.py` | (deleted 2026-12-17) Dependabot PR bump classifier; removed with Dependabot→Renovate migration. | — | — | no | DELETE |
+| `scripts/dependency_decision.py` | (deleted 2026-12-17) dependency decision table reader for Dependabot auto-merge; removed with Dependabot→Renovate migration. | — | — | no | DELETE |
 | `scripts/doctor.py` | doctor.py — one call that says whether this checkout is sound. | — | scripts ×3; other ×1; docs ×1 | yes | KEEP |
 | `scripts/fetch-ci-failures.py` | fetch-ci-failures.py — the failures of a CI run, read from its artifacts. | --keep, --depth | skills ×1; docs ×2; imported by 1 | yes | KEEP |
 | `scripts/find-unwired-surfaces.py` | Find surfaces that are fully implemented but wired to nothing. | --quiet, --update-floor | scripts ×2; skills ×2; other ×16; docs ×79; imported by 1 | yes | KEEP |
@@ -570,7 +570,7 @@ That difference is policy, and each caller still decides it.
 Named by hk, CI, Just or a hook, and by no test file:
 `check-coverage-contract.py`, `check-selectable-text-coverage.py`,
 `check_adr_status.py`, `ci/check-tag-entity-normalized.py`,
-`dependabot_bump.py`, `dependency_decision.py`,
+`dependabot_bump.py` (deleted), `dependency_decision.py` (deleted),
 `instrumented-run-summary.py`, `print-source-tree.py`,
 `refresh-issues-snapshot.py`, `release/install-and-smoke-msi.ps1`,
 `run-evals.py`.
