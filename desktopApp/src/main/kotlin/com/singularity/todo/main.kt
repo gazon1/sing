@@ -42,6 +42,7 @@ import com.singularity.todo.mcp.ToolServerKoinStartup
 import com.singularity.todo.mcp.runToolServer
 import com.singularity.todo.mcp.toolServerModules
 import com.singularity.todo.shell.LocalWindowCloseRequest
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -376,11 +377,58 @@ private fun fireReminder(request: JvmReminderFireCommand.Request): ReminderDeliv
         val scope = createBackgroundScope(loggingBackgroundFailureHandler())
         // The ordering inside the runner — resolve the profile, then fire — is load-bearing
         // and lives where it can be tested, not in a file no test executes.
-        val outcome = JvmReminderFireRunner.run(koin, request)
-        scope.cancel()
-        stopKoin()
-        outcome
+        withFireResources(scope) {
+            JvmReminderFireRunner.run(koin, request)
+        }
     }
+
+/**
+ * Runs the delivery and closes what this process opened — on every path.
+ *
+ * ## Why the closing cannot live after the happy path
+ *
+ * A `fire-reminder` process opens two things: the Koin graph, which owns the database
+ * connection, and a background scope, which owns threads. Both have to be closed before
+ * the process exits. The delivery, though, can fail in several ways that skip a
+ * straight-line cleanup: the profile cannot be resolved, the database cannot be opened, the
+ * notifier throws.
+ *
+ * Without a `finally`, a failing delivery leaves the graph open and the scope running. The
+ * process still exits with a failure — the exception unwinds through `main`, and systemd
+ * sees a failed unit, which is right — but the resources are then closed by the JVM's
+ * shutdown rather than by the code that opened them, and the delivery's own error is the
+ * only thing that survives the unwinding.
+ *
+ * ## Why the original error survives the cleanup
+ *
+ * A `finally` that throws replaces the exception that was already on its way out. The
+ * delivery error is the fact the user and systemd need; a failure while closing is the
+ * smaller one. So a cleanup failure is attached to the original as a suppressed exception
+ * instead of taking its place — the same rule the reminder mover follows when its repair
+ * fails under a cancelled coroutine.
+ *
+ * When the delivery itself succeeded, a cleanup failure has nothing to be attached to and
+ * propagates on its own: there is no smaller fact to prefer over it.
+ */
+internal suspend fun <T> withFireResources(
+    scope: CoroutineScope,
+    block: suspend () -> T,
+): T {
+    var failure: Throwable? = null
+    try {
+        return block()
+    } catch (error: Throwable) {
+        failure = error
+        throw error
+    } finally {
+        try {
+            scope.cancel()
+            stopKoin()
+        } catch (cleanupError: Throwable) {
+            failure?.addSuppressed(cleanupError) ?: throw cleanupError
+        }
+    }
+}
 
 /** Created before anything opens the database; both entry paths need the same three. */
 private fun prepareDataDirectory() {
