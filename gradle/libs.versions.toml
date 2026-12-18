@@ -60,6 +60,15 @@ markdown-renderer = "0.46.0"
 # AI / OpenAI
 openai-client = "4.2.0"
 
+# AI / Google ADK (Agent Development Kit) for Kotlin — the spike of #3774.
+#
+# The version is the one the ADK Kotlin line publishes for the JVM: the artifact is a Kotlin
+# Multiplatform module, and the JVM variant is what the desktop runtime resolves. It is a
+# TEST-ONLY dependency of the desktop module: the shipped desktop artefact must not carry an
+# agent framework until the spike says it should (the report:
+# `docs/research/3774-adk-jvm-desktop-spike.md`).
+adk = "2.1.0"
+
 # Theme / MaterialKolor
 # 5.0.1 is built against Compose Multiplatform 1.12.0 + material3 1.12.0-alpha03,
 # which matches this project exactly.
@@ -297,6 +306,10 @@ markdown-renderer-m3 = { module = "com.mikepenz:multiplatform-markdown-renderer-
 
 # OpenAI
 openai-client = { module = "com.aallam.openai:openai-client", version.ref = "openai-client" }
+# The ADK Kotlin core, JVM variant. The module is Kotlin Multiplatform, and the JVM target is
+# what the desktop runtime resolves; the Android variant of the same artifact is not on this
+# classpath.
+google-adk-kotlin-core = { module = "com.google.adk:google-adk-kotlin-core", version.ref = "adk" }
 
 # Emoji
 # The core carries the catalog/search/text API; `emoji-google` carries the data. Its

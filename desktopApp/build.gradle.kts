@@ -183,6 +183,20 @@ dependencies {
     // not carry a fake sync server.
     testImplementation(project(":shared-test-fixtures"))
 
+    // Google ADK (Agent Development Kit) for Kotlin — the spike of #3774.
+    //
+    // A test dependency and nothing else: the shipped desktop artefact must not
+    // carry an agent framework. The spike runs in this module's JVM test
+    // environment — the same runtime the desktop flows are verified on — and drives
+    // the app's own `AppTool` implementations through ADK's tool API. The report
+    // `docs/research/3774-adk-jvm-desktop-spike.md` says whether ADK earns a place in
+    // the shipped runtime.
+    //
+    // It is declared HERE and not in the `sourceSets` block above on purpose: that
+    // block's `dependencies` handler is the project's own, so an `implementation`
+    // written there lands on the shipped runtime classpath.
+    testImplementation(libs.google.adk.kotlin.core)
+
     implementation(compose.desktop.currentOs)
     implementation(libs.kotlinx.coroutines.swing)
     implementation(libs.koin.core)
@@ -642,6 +656,32 @@ dependencies {
     detektPlugins(project(":detekt-rules")) // PassThroughUseCaseRule — flags thin wrappers in *UseCase.kt
     coroutinesDebugAgent(libs.kotlinx.coroutines.debug)
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The measurement of the ADK spike (#3774).
+//
+// What an agent framework would cost the shipped desktop application: the time a turn
+// takes, the heap it holds and the classes it loads — measured in the desktop's own
+// JVM, on the same JVM arguments the packaged application runs with.
+//
+// It is a measurement, not a gate: it prints a report and asserts nothing (see the
+// spike's findings in `docs/research/3774-adk-jvm-desktop-spike.md`).
+val adkSpikeBenchmark =
+    tasks.register<JavaExec>("adkSpikeBenchmark") {
+        group = "verification"
+        description = "Measures the cost of the ADK runtime in the desktop JVM (#3774)."
+        mainClass.set("com.singularity.todo.spike.adk.AdkSpikeBenchmarkKt")
+        classpath = sourceSets["test"].runtimeClasspath
+        jvmArgs(
+            "-Xms64m",
+            "-Xmx512m",
+            "-XX:+UseG1GC",
+            "-XX:MaxGCPauseMillis=50",
+            "-XX:+HeapDumpOnOutOfMemoryError",
+            "-XX:HeapDumpPath=build/heap-dumps",
+            "-Dfile.encoding=UTF-8",
+        )
+    }
 
 // ---------------------------------------------------------------------------
 // kover — code coverage
