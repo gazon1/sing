@@ -15,6 +15,7 @@ import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.platform.TimeConstants
 import com.singularity.todo.core.repository.assertCanWrite
+import com.singularity.todo.core.repository.assertScopeAlive
 import com.singularity.todo.core.repository.observeForCurrentUser
 import com.singularity.todo.core.search.FreeTextRule
 import com.singularity.todo.core.search.TextMatchPlan
@@ -608,6 +609,7 @@ class TaskRepositoryImpl(
         // would leave the series saying two things about the work — the very
         // divergence this path exists to repair.
         unitOfWork.write {
+            currentUser.assertScopeAlive(task.userId)
             // A pulled document is a write like any other: a rule that arrived
             // without a series id is the forbidden shape (FR-001), and adopting it
             // would leave the launch repair to clean up after the network.

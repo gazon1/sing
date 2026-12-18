@@ -16,6 +16,7 @@ import com.singularity.todo.core.emoji.Emoji
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.assertCanWrite
+import com.singularity.todo.core.repository.assertScopeAlive
 import com.singularity.todo.core.repository.observeForCurrentUser
 import com.singularity.todo.core.sync.Hlc
 import com.singularity.todo.core.sync.SyncRepository
@@ -115,6 +116,7 @@ class ProjectsRepositoryImpl(
 
     override suspend fun upsert(document: ProjectDocument): Project =
         unitOfWork.write {
+            currentUser.assertScopeAlive(document.project.userId)
             projectDao.upsert(document.project.toEntity())
             // The inheritance is not a column of the row: it lives in a
             // cross-reference table, and the table is replaced only when the

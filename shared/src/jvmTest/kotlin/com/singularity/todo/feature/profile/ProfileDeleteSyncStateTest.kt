@@ -1,17 +1,24 @@
 package com.singularity.todo.feature.profile
 
+import com.singularity.todo.core.auth.CurrentUser
+import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
 import com.singularity.todo.core.database.NoteEntity
 import com.singularity.todo.core.database.ProfileEntity
 import com.singularity.todo.core.database.RoomUnitOfWork
+import com.singularity.todo.core.database.textIndex
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.repository.ProfileScopeGoneException
 import com.singularity.todo.core.sync.FakeSyncRepository
 import com.singularity.todo.core.sync.SyncDeadLetterEntity
 import com.singularity.todo.core.sync.SyncStateEntity
 import com.singularity.todo.core.wipe.ContentResetResult
 import com.singularity.todo.core.wipe.ContentResetter
+import com.singularity.todo.feature.notes.data.NotesRepositoryImpl
+import com.singularity.todo.feature.notes.toNote
 import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
+import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import kotlinx.coroutines.CoroutineScope
@@ -21,6 +28,7 @@ import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -70,7 +78,7 @@ import kotlin.test.assertTrue
 @Tag("slow:data")
 class ProfileDeleteSyncStateTest {
     @field:AutoClose
-    private val fixture = DatabaseTestFixture.inMemory()
+    private val fixture = DatabaseTestFixture.onDisk()
 
     private val db: AppDatabase by lazy { fixture.database("profile-delete-sync") }
 
@@ -86,12 +94,39 @@ class ProfileDeleteSyncStateTest {
     fun `a pull that committed before the delete leaves a profile that cannot be written to`() =
         runTest {
             seedProfiles()
-            db.noteDao().upsert(note())
+            val writerDb = fixture.anotherInstance("profile-delete-sync")
+            val profiles =
+                ProfileRepositoryImpl(
+                    profileDao = writerDb.profileDao(),
+                    profileStateStore = null,
+                    clock = FakeClock(),
+                    scope = backgroundScope,
+                    fixedProfileId = ProfileId.fromString(WORK),
+                )
+            val identity =
+                ProfileAwareCurrentUser(
+                    CurrentUser(FakeAuthRepository(Session.Anonymous(UserId(OWNER))), backgroundScope),
+                    profiles,
+                    backgroundScope,
+                )
+            val notes =
+                NotesRepositoryImpl(
+                    noteDao = writerDb.noteDao(),
+                    textIndex = writerDb.textIndex(identity),
+                    clock = FakeClock(),
+                    currentUser = identity,
+                    syncRepository = FakeSyncRepository(),
+                    unitOfWork = RoomUnitOfWork(writerDb),
+                )
+            notes.upsert(note().toNote())
+            assertEquals(1, db.noteDao().listAllForUser(SCOPED_USER).size)
 
             writeThePullsRows()
             deleteTheProfile()
             assertTheProfileAndItsContentAreGone()
             assertThePullIsRefused()
+            assertFailsWith<ProfileScopeGoneException> { notes.upsert(note().toNote()) }
+            assertTheProfileAndItsContentAreGone()
         }
 
     /**

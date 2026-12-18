@@ -8,6 +8,7 @@ import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.assertCanWrite
+import com.singularity.todo.core.repository.assertScopeAlive
 import com.singularity.todo.core.repository.observeForCurrentUser
 import com.singularity.todo.core.search.FreeTextRule
 import com.singularity.todo.core.search.SearchMode
@@ -111,6 +112,7 @@ class NotesRepositoryImpl(
 
     override suspend fun upsert(note: Note): Note =
         unitOfWork.write {
+            currentUser.assertScopeAlive(note.userId)
             noteDao.upsert(note.toEntity())
             note
         }

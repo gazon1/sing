@@ -13,6 +13,7 @@ import com.singularity.todo.core.database.toInstantOrNull
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.assertCanWrite
+import com.singularity.todo.core.repository.assertScopeAlive
 import com.singularity.todo.core.repository.observeForCurrentUser
 import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.core.sync.SyncableEntity
@@ -196,6 +197,7 @@ class TagGroupRepositoryImpl(
 
     override suspend fun upsert(tagGroup: TagGroup): TagGroup =
         unitOfWork.write {
+            currentUser.assertScopeAlive(tagGroup.userId)
             tagGroupDao.upsert(tagGroup.toEntity())
             tagGroup
         }

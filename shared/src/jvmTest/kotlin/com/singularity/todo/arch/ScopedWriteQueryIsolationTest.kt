@@ -1,5 +1,6 @@
 package com.singularity.todo.arch
 
+import com.singularity.todo.core.sync.DocType
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,6 +41,46 @@ import kotlin.test.fail
  */
 @Tag("fast")
 class ScopedWriteQueryIsolationTest {
+    @Test
+    fun `every profile scoped document upsert checks its target inside the write transaction`() {
+        val repositories =
+            mapOf(
+                DocType.Task to ("TaskRepositoryImpl.kt" to "task.userId"),
+                DocType.Note to ("NotesRepositoryImpl.kt" to "note.userId"),
+                DocType.Project to ("ProjectsRepositoryImpl.kt" to "document.project.userId"),
+                DocType.Tag to ("TagsRepositoryImpl.kt" to "tag.userId"),
+                DocType.TagGroup to ("TagGroupRepositoryImpl.kt" to "tagGroup.userId"),
+                DocType.TimeEntry to ("TimeTrackingRepositoryImpl.kt" to "entry.userId"),
+            )
+        assertEquals(DocType.entries.filterNot { it.isAccountScoped }.toSet(), repositories.keys)
+
+        repositories.forEach { (type, repository) ->
+            val (fileName, userId) = repository
+            val source = KotlinText.stripComments(SourceScan.fileNamed(fileName).readText())
+            val method =
+                Regex("""override\s+suspend\s+fun\s+upsert\s*\(""").find(source)
+                    ?: fail("$type has no production upsert in $fileName")
+            val open = source.indexOf('{', method.range.last)
+            val head = source.substring(method.range.last, open)
+            assertTrue("override" !in head, "$type upsert has no body in $fileName")
+            val methodBody = SourceScan.bodyOf(source, open) ?: fail("$type upsert has no body in $fileName")
+            val body =
+                if (head.trimEnd().endsWith("unitOfWork.write")) {
+                    methodBody
+                } else {
+                    val transaction =
+                        Regex("""unitOfWork\.write\s*\{""").find(methodBody)
+                            ?: fail("$type upsert has no write transaction in $fileName")
+                    SourceScan.bodyOf(methodBody, transaction.range.last)
+                        ?: fail("$type upsert has no balanced transaction in $fileName")
+                }
+            assertTrue(
+                body.trimStart().startsWith("currentUser.assertScopeAlive($userId)"),
+                "$type must validate the document's own profile before writing, inside its transaction",
+            )
+        }
+    }
+
     @Test
     fun rule_accepts_a_scoped_update() {
         assertTrue(

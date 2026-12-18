@@ -190,7 +190,7 @@ internal class SyncDocumentWriter(
             }
 
             DocType.TimeEntry -> {
-                timeTrackingRepo.upsert(timeEntryDocument(document))
+                timeTrackingRepo.upsert(timeEntryDocument(document)).getOrThrow()
             }
 
             DocType.Profile -> {

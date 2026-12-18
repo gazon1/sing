@@ -7,6 +7,7 @@ import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.assertCanWrite
+import com.singularity.todo.core.repository.assertScopeAlive
 import com.singularity.todo.core.repository.observeForCurrentUser
 import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.core.sync.SyncableEntity
@@ -81,6 +82,7 @@ class TagsRepositoryImpl(
 
     override suspend fun upsert(tag: Tag): Tag =
         unitOfWork.write {
+            currentUser.assertScopeAlive(tag.userId)
             tagDao.upsert(tag.toEntity())
             tag
         }
