@@ -59,6 +59,33 @@ class SyncStateMigrationTest {
         return fixture.database()
     }
 
+    @Test
+    fun `owner scoped erase leaves a fresh cursor after reopening`() =
+        runTest {
+            val db = openMigrated()
+            val state = db.syncStateDao()
+            val erased = SyncScope("owner-erased", "default")
+            val other = SyncScope("owner-other", "default")
+            state.insertIfAbsent(SyncStateEntity(erased.ownerId, erased.profileId, lastLsn = 42))
+            state.insertIfAbsent(SyncStateEntity(other.ownerId, other.profileId, lastLsn = 17))
+            state.insertIfAbsent(SyncStateEntity(erased.ownerId, "", lastLsn = 43))
+
+            state.deleteForOwner(erased.ownerId)
+            db.close()
+
+            val reopened = fixture.reopen()
+            val repo =
+                RoomSyncStateRepository(
+                    dao = reopened.syncStateDao(),
+                    legacyPrefs = InMemorySyncPrefs(MutableClock()),
+                    idGenerator = SequenceIdGenerator("device"),
+                )
+            assertNull(reopened.syncStateDao().get(erased.ownerId, ""))
+            assertEquals(0L, repo.get(erased).lastLsn)
+            assertNull(repo.get(erased).lastSuccessfulSyncAt)
+            assertEquals(17L, repo.get(other).lastLsn)
+        }
+
     /**
      * Gives the scope's profile a row.
      *

@@ -1,15 +1,21 @@
 package com.singularity.todo.feature.auth
 
 import com.singularity.todo.core.database.ChecklistItemEntity
+import com.singularity.todo.core.database.DatabaseTestFixture
 import com.singularity.todo.core.database.NoteEntity
 import com.singularity.todo.core.database.ProfileEntity
 import com.singularity.todo.core.database.ProjectEntity
 import com.singularity.todo.core.database.TaskEntity
 import com.singularity.todo.core.database.TaskTagCrossRef
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.sync.FakeSyncPrefs
+import com.singularity.todo.core.sync.RoomSyncStateRepository
+import com.singularity.todo.core.sync.SequentialIdGenerator
 import com.singularity.todo.core.sync.SyncDeadLetterEntity
 import com.singularity.todo.core.sync.SyncOutboxEntity
+import com.singularity.todo.core.sync.SyncScope
 import com.singularity.todo.core.sync.SyncShadowEntity
+import com.singularity.todo.core.sync.SyncStateEntity
 import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
 import com.singularity.todo.test.fakes.FakeAppDatabase
 import kotlinx.coroutines.flow.first
@@ -17,7 +23,41 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+
+@Tag("slow")
+@Tag("slow:data")
+class OwnerScopedEraserRealDatabaseTest {
+    @Test
+    fun `the erased account restarts with a fresh cursor and the other account keeps its state`() =
+        runTest {
+            DatabaseTestFixture.onDisk().use { fixture ->
+                val db = fixture.database()
+                val owner = UserId("erased-owner")
+                val other = SyncStateEntity("other-owner", "default", lastLsn = 71, autoSyncEnabled = false)
+                val profiles = listOf("", "default", "deleted-profile")
+                profiles.forEach { profileId ->
+                    db.syncStateDao().insertIfAbsent(
+                        SyncStateEntity(owner.value, profileId, lastLsn = 42, lastSuccessfulSyncAt = 100),
+                    )
+                }
+                db.syncStateDao().insertIfAbsent(other)
+
+                OwnerScopedEraser(db).erase(OwnerRowIdResolver(db).resolve(owner))
+                db.close()
+
+                val reopened = fixture.reopen()
+                profiles.forEach { assertNull(reopened.syncStateDao().get(owner.value, it)) }
+                assertEquals(other, reopened.syncStateDao().get(other.ownerId, other.profileId))
+                val state =
+                    RoomSyncStateRepository(reopened.syncStateDao(), FakeSyncPrefs(), SequentialIdGenerator())
+                val fresh = state.get(SyncScope(owner.value, "default"))
+                assertEquals(0L, fresh.lastLsn)
+                assertNull(fresh.lastSuccessfulSyncAt)
+            }
+        }
+}
 
 /**
  * Removing one account's rows must leave no orphans behind.
@@ -213,6 +253,24 @@ class OwnerScopedEraserTest {
     )
 
     private fun db() = FakeAppDatabase()
+
+    @Test
+    fun `erasing an owner removes every sync cursor and keeps other owners`() =
+        runTest {
+            val db = db()
+            val state = db.syncStateDao()
+            val otherState = SyncStateEntity(other.value, "default", lastLsn = 43)
+            val profiles = listOf("", "default", "deleted-profile")
+            profiles.forEach { profileId ->
+                state.insertIfAbsent(SyncStateEntity(owner.value, profileId, lastLsn = 42))
+            }
+            state.insertIfAbsent(otherState)
+
+            OwnerScopedEraser(db).eraseOwner(db, owner)
+
+            profiles.forEach { profileId -> assertNull(state.get(owner.value, profileId)) }
+            assertEquals(otherState, state.get(other.value, "default"))
+        }
 
     private suspend fun OwnerScopedEraser.eraseOwner(
         db: FakeAppDatabase,

@@ -4,10 +4,12 @@ package com.singularity.todo.feature.auth
 
 import com.singularity.todo.core.auth.AuthRepository
 import com.singularity.todo.core.auth.Session
+import com.singularity.todo.core.database.DatabaseTestFixture
 import com.singularity.todo.core.database.ProfileEntity
 import com.singularity.todo.core.database.TaskEntity
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.sync.SyncStateEntity
 import com.singularity.todo.test.fakes.FakeAppDatabase
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,7 +19,47 @@ import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+
+@Tag("slow")
+@Tag("slow:data")
+class LocalAccountClaimerRealDatabaseTest {
+    @Test
+    fun `claim removes local sync state and preserves the authenticated account state`() =
+        runTest {
+            DatabaseTestFixture.onDisk().use { fixture ->
+                val db = fixture.database()
+                val local = UserId("local:dev-0")
+                val accountState = SyncStateEntity("acct-1", "default", lastLsn = 99, autoSyncEnabled = false)
+                db.syncStateDao().insertIfAbsent(accountState)
+                val profiles = listOf("", "default", "deleted-profile")
+                profiles.forEach { db.syncStateDao().insertIfAbsent(SyncStateEntity(local.value, it, lastLsn = 42)) }
+                val claimer =
+                    LocalAccountClaimer(
+                        authRepository = ScriptedAuth(local),
+                        resolver = OwnerRowIdResolver(db),
+                        reassigner = OwnerScopedReassigner(db),
+                        eraser = OwnerScopedEraser(db),
+                        calculator = OwnerCountsCalculator(db),
+                    )
+
+                val steps =
+                    claimer
+                        .claim(
+                            "alice@example.com",
+                            "password123",
+                            LocalDataDisposition.Keep(ReassignCounts(), LocalDataSummary(0, 0)),
+                        ).toList()
+
+                assertIs<ClaimStep.Done>(steps.last())
+                db.close()
+                val reopened = fixture.reopen()
+                profiles.forEach { assertNull(reopened.syncStateDao().get(local.value, it)) }
+                assertEquals(accountState, reopened.syncStateDao().get(accountState.ownerId, accountState.profileId))
+            }
+        }
+}
 
 /**
  * The offline → account path, driven through a repository that can be told to refuse.
@@ -33,6 +75,31 @@ import kotlin.test.assertTrue
 @Tag("fast")
 class LocalAccountClaimerTest {
     private val local = UserId.fromString("local:dev-0")
+
+    @Test
+    fun `keeping the data removes cursors belonging to the old local owner`() =
+        runTest {
+            val db = FakeAppDatabase()
+            val state = db.syncStateDao()
+            val profiles = listOf("", "default", "prof-b")
+            profiles.forEach { profileId ->
+                state.insertIfAbsent(SyncStateEntity(local.value, profileId, lastLsn = 42))
+            }
+            val accountState = SyncStateEntity("acct-1", "default", lastLsn = 17)
+            state.insertIfAbsent(accountState)
+
+            val steps =
+                claimer(ScriptedAuth(local), db)
+                    .claim(
+                        "alice@example.com",
+                        "password123",
+                        LocalDataDisposition.Keep(ReassignCounts(), LocalDataSummary(0, 0)),
+                    ).toList()
+
+            assertIs<ClaimStep.Done>(steps.last())
+            profiles.forEach { profileId -> assertNull(state.get(local.value, profileId)) }
+            assertEquals(accountState, state.get("acct-1", "default"))
+        }
 
     @Test
     fun `keeping the data moves the rows and leaves the account signed in`() =

@@ -90,6 +90,11 @@ class OwnerScopedReassigner(private val database: AppDatabase, private val log: 
         val outbox = dao.reassignOutbox(mapping.fromOwnerId, mapping.toOwnerId)
         val deadLetter = dao.reassignDeadLetter(mapping.fromOwnerId, mapping.toOwnerId)
         val shadows = dao.reassignShadows(mapping.fromOwnerId, mapping.toOwnerId)
+        // A cursor belongs to the server log of its owner. The account's existing
+        // cursor and settings remain authoritative when its local data is claimed.
+        if (mapping.fromOwnerId != mapping.toOwnerId) {
+            database.syncStateDao().deleteForOwner(mapping.fromOwnerId)
+        }
 
         // ── Ownership, last ─────────────────────────────────────────────────────
         // Claim ownerless profiles so the account's export has an owner to scope by.

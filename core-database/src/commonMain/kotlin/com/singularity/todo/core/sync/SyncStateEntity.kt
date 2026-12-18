@@ -344,4 +344,7 @@ interface SyncStateDao {
 
     @Query("DELETE FROM sync_state")
     suspend fun clearAll()
+
+    @Query("DELETE FROM sync_state WHERE owner_id = :ownerId")
+    suspend fun deleteForOwner(ownerId: String)
 }

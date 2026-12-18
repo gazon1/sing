@@ -106,6 +106,7 @@ class OwnerScopedEraser(private val database: AppDatabase, private val log: (Str
         val deadLetterInbound = database.syncDeadLetterDao().countInboundForOwner(resolved.ownerId)
         val deadLetter = database.syncDeadLetterDao().deleteForOwner(resolved.ownerId)
         val shadow = database.syncShadowDao().deleteForOwner(resolved.ownerId)
+        database.syncStateDao().deleteForOwner(resolved.ownerId)
 
         val counts =
             EraseCounts(

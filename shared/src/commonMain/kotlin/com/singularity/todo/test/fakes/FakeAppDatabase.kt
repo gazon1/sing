@@ -2537,6 +2537,10 @@ private class FakeSyncStateDao(
         store.value = emptyMap()
     }
 
+    override suspend fun deleteForOwner(ownerId: String) {
+        store.update { rows -> rows.filterKeys { it.ownerId != ownerId } }
+    }
+
     private fun mutate(
         ownerId: String,
         profileId: String,
