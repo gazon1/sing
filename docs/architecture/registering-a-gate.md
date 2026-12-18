@@ -101,7 +101,7 @@ The rule lives on the branch, not in a file:
 
 ```bash
 gh api repos/gazon1/sing/branches/main/protection \
-  -X PUT -F required_status_checks='{"contexts":["CI gate","easement"]}'
+  -X PUT -F required_status_checks='{"contexts":["CI gate","easement","Migrations"]}'
 ```
 
 | Check | What it judges | CI owner | Required context |
@@ -116,7 +116,7 @@ gh api repos/gazon1/sing/branches/main/protection \
 | the toolchain itself | the project compiles, and the analyser runs, with the pinned versions | CI → `Toolchain build` → "Compile every module" / "detekt" | `CI gate` — required when the pull request changes the build, skipped otherwise |
 | the gate suite's own tests | the tooling's tests | CI → `Static gates` → "the tooling's own tests" | `CI gate` |
 | the application tests | the JVM, Android and E2E lanes | CI → `JVM tests`, `Android (free|pro)`, `e2e.yml` | `CI gate` for the JVM and Android lanes; the E2E workflow is classified separately |
-| the migrations on a real PostgreSQL | that the migration chain still applies | CI → `Supabase migrations` → `migrations` | none — the lane runs AFTER the merge of `dev` into `main`, so it is the verdict on what was merged, not a check in front of the merge (ADR `docs/decisions/2026-12-18-the-migration-suite-runs-at-the-merge.md`) |
+| the migrations on a real PostgreSQL | that the migration chain still applies | CI → `Supabase migrations` → `migrations` | `Migrations` — required on `main`: the lane runs BEFORE the merge of `dev` into `main` and blocks it (ADR `docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md`) |
 | easement | the architecture boundaries | easement → `check` | `easement` |
 | markdown formatting (rumdl) | the formatting of the Markdown | no CI owner — the commit hook runs it as an advisory step | advisory |
 | the CI verdict of a commit | what GitHub thinks of a commit | none — it is a query, not a check | advisory |
@@ -131,10 +131,12 @@ Three things are worth naming about the table:
   repository's Markdown policy has called it opt-in since it was introduced
   (ADR `docs/decisions/2026-12-15-the-commit-runs-only-cheap-staged-checks.md`),
   and the CI verdict of a commit is a report, run by hand.
-- **A lane that runs after the merge is not a required context.** The
+- **A lane that runs before the merge is a required context.** The
   migration lane is expensive on purpose (it pulls a 2.9 GB image and starts
-  five containers), so it runs at one event and reports what it found; asking
-  it to block a merge would put its cost back into the everyday pull request.
+  five containers), so it runs at ONE event — the pull request that merges `dev`
+  into `main` — and nowhere else. Its verdict arrives while the merge can still
+  be refused, so the check `Migrations` is required on `main`. The cost stays
+  out of the everyday pull request because the lane is not in it.
 
 ## The rule was proved, not assumed
 

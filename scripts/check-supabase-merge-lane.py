@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""check-supabase-merge-lane.py — the migration suite runs at the merge, and only there.
+"""check-supabase-merge-lane.py — the migration suite guards the merge, and only it.
 
 ## Why this exists (2026-12-18)
 
@@ -10,25 +10,32 @@ in two lanes — in the quick lane of every pull request that touched a
 migration, and in the JVM suite of every full run — and both of those lanes are
 the everyday lanes of the development loop.
 
-The suite is now a MERGE lane: it runs when `dev` is merged into `main`, and
-nowhere else. Not on a pull request into `dev`, not on a push into `dev`, not
-on the nightly run, not on a manual dispatch, and not on the pull request
-`dev -> main` itself — that one has already been merged by the time the lane
-runs, and the lane is the verdict on what was merged.
+The suite is now a MERGE lane: it runs on the pull request that merges `dev`
+into `main`, and nowhere else. Not on a pull request into `dev`, not on a
+push into `dev`, not on the nightly run, not on a manual dispatch.
+
+It runs BEFORE the merge, and it BLOCKS it: the check is a required status
+context on `main`, so a merge that carries a broken migration does not happen
+until the server has applied the chain and said it applies. A lane that ran
+after the merge could only report on a merge that had already happened.
 
 That is a design, and a design that is written down in a file is not a design
-that survives: a workflow that loses its `types: [closed]`, a job that loses
-its `merged` condition, a suite that crept back into the everyday workflow —
-each of those turns the lane back into the daily cost it was removed to end,
+that survives: a workflow that lost its trigger, a job that lost its `dev`
+question, a lane that slipped to `types: [closed]` (after the merge, where it
+can no longer block anything), a suite that crept back into the everyday
+workflow — each of those turns the lane back into the daily cost it was
+removed to end, or into a verdict that arrives too late to be worth anything,
 and none of them is visible in a diff of the application.
 
 So this check holds the arrangement in place:
 
-- the merge workflow exists, is triggered ONLY by a closed pull request into
-  `main`, and its job asks whether the pull request was merged and whether it
-  came from `dev` — a lane that runs on a push into `main` would run for a
-  hotfix, and a lane that runs on a pull request into `dev` would run for
-  every development pull request;
+- the merge workflow exists, is triggered ONLY by a pull request into `main`,
+  and its job asks whether the pull request came from `dev` — a lane that runs
+  on a push into `main` would run for a hotfix, and a lane that runs on a pull
+  request into `dev` would run for every development pull request;
+- the merge workflow runs BEFORE the merge: it does not fire on `closed` and
+  does not ask whether the pull request was merged. A lane that fires after
+  the merge reports on a merge that has already landed;
 - the merge workflow runs the suite — a lane that stopped running it would
   report a green merge that checked nothing;
 - the ordinary workflow does NOT run the suite — the daily lanes are the ones
@@ -44,7 +51,7 @@ Usage:
     python3 scripts/check-supabase-merge-lane.py --json
 
 Exit codes:
-    0 — the suite runs at the merge of `dev` into `main`, and nowhere else
+    0 — the suite guards the merge of `dev` into `main`, and nowhere else
     1 — a wiring finding
     2 — a workflow could not be read
 """
@@ -85,8 +92,17 @@ TARGET_BRANCH = "main"
 #: The branch the merge lane merges FROM.
 SOURCE_BRANCH = "dev"
 
-#: The events a lane that runs ONLY at the merge may be triggered by.
+#: The events a lane that guards ONLY the merge may be triggered by.
 ALLOWED_EVENTS = ("pull_request",)
+
+#: The pull-request events that happen BEFORE the merge. `closed` is not one
+#: of them: a lane that fires on `closed` runs after the merge, and a verdict
+#: that arrives after the merge cannot block it.
+PRE_MERGE_TYPES = ("opened", "synchronize", "reopened", "ready_for_review")
+
+#: The events that happen AFTER the merge. A lane that fires on one of them
+#: reports on a merge that has already landed.
+POST_MERGE_TYPES = ("closed",)
 
 
 def _read(path: pathlib.Path) -> dict:
@@ -142,7 +158,7 @@ def check_merge_workflow(workflow: dict) -> list[str]:
     for event in triggers:
         if event not in ALLOWED_EVENTS:
             findings.append(
-                f"the merge workflow is triggered by '{event}' — the suite runs at the "
+                f"the merge workflow is triggered by '{event}' — the suite guards the "
                 f"merge of '{SOURCE_BRANCH}' into '{TARGET_BRANCH}' and nowhere else, and a "
                 f"'{event}' run is a run that happens on the everyday lanes"
             )
@@ -150,17 +166,24 @@ def check_merge_workflow(workflow: dict) -> list[str]:
     pull_request = triggers.get("pull_request")
     if not isinstance(pull_request, dict):
         findings.append(
-            "the merge workflow has no 'pull_request' trigger — a closed pull request "
-            "into 'main' is the event that says the merge happened"
+            "the merge workflow has no 'pull_request' trigger — the pull request into "
+            "'main' is the event that can still be refused"
         )
     else:
         types = [str(t) for t in (pull_request.get("types") or [])]
-        if types != ["closed"]:
+        post = [t for t in types if t in POST_MERGE_TYPES]
+        if post:
             findings.append(
-                "the merge workflow's pull_request trigger is not exactly the 'closed' "
-                f"type (it names: {', '.join(types) or 'nothing'}) — the lane has to run "
-                "AFTER the merge and ONLY after it: a trigger that also fires on an open "
-                "pull request runs the suite before the merge, on every pull request"
+                "the merge workflow's pull_request trigger fires on "
+                f"'{', '.join(post)}' — that is an event that happens AFTER the merge, "
+                "and a verdict that arrives after the merge cannot block it. The lane "
+                "guards the merge, so it fires on the events that happen before it"
+            )
+        if not types:
+            findings.append(
+                "the merge workflow's pull_request trigger names no types — it would "
+                "fire on every action of the pull request, and a lane that fires on "
+                "every action is a lane that runs when nobody asked for it"
             )
         branches = [str(b) for b in (pull_request.get("branches") or [])]
         if branches != [TARGET_BRANCH]:
@@ -180,23 +203,23 @@ def check_merge_workflow(workflow: dict) -> list[str]:
         )
     else:
         joined = "\n".join(conditions)
-        if "merged" not in joined:
+        if "merged" in joined:
             findings.append(
-                "the merge workflow's condition does not ask whether the pull request was "
-                "MERGED — a closed pull request that was closed without merging is not a "
-                "merge, and the lane would run for it"
+                "the merge workflow's condition asks whether the pull request was MERGED "
+                "— that question can only be answered after the merge, and the lane "
+                "guards the merge, so it runs before it"
             )
         if SOURCE_BRANCH not in joined:
             findings.append(
                 "the merge workflow's condition does not ask whether the pull request came "
-                f"from '{SOURCE_BRANCH}' — the lane is the verdict on the merge of "
+                f"from '{SOURCE_BRANCH}' — the lane guards the merge of "
                 f"'{SOURCE_BRANCH}' into '{TARGET_BRANCH}', and not on any other merge"
             )
 
     if SUITE_TASK not in _commands(workflow):
         findings.append(
-            f"the merge workflow does not run '{SUITE_TASK}' — the lane reports a green "
-            f"merge that applied nothing to a server"
+            f"the merge workflow does not run '{SUITE_TASK}' — the lane guards a merge "
+            f"that applied nothing to a server"
         )
 
     return findings
@@ -243,7 +266,7 @@ def read_workflows(quiet: bool = False) -> tuple[int, list[str]]:
         return VALIDATION_FAILURE, findings
     if not quiet:
         click.echo(
-            "supabase merge lane: the suite runs at the merge of "
+            "supabase merge lane: the suite guards the merge of "
             f"'{SOURCE_BRANCH}' into '{TARGET_BRANCH}', and nowhere else"
         )
     return CLEAN, findings

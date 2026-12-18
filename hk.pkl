@@ -472,7 +472,7 @@ hooks {
       //
       // In CI this suite is the MERGE lane: it runs when `dev` is merged into
       // `main`, and nowhere else (ADR
-      // docs/decisions/2026-12-18-the-migration-suite-runs-at-the-merge.md).
+      // docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md).
       // This step is the local rehearsal of that lane — the way to find out
       // what the merge will find out, before the merge.
       ["integration-tests:test"] {

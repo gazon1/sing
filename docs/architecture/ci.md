@@ -47,18 +47,22 @@ trunk-путей, `concurrency` пропускается на `dev` PR, а `publ
 | nightly schedule | `full` | безусловные `static`/`tests`/`detekt`/`android`/`concurrency` + `changes`/`ci-gate`; slow-тесты, coverage и публикация Allure |
 | weekly schedule | `full` | тот же полный набор без Gradle/Robolectric-кэшей: холодный прогон проверяет свежий Gradle home |
 | `workflow_dispatch` | явно выбранный | те же безусловные jobs, `concurrency` и `publish-allure`; default `full`; `cold_cache=true` отключает Gradle/Robolectric-кэши; синтаксис имени и точное наличие ключа проверяются общим reader'ом `config/test-populations.properties` |
-| merge `dev` -> `main` | — | отдельный workflow `supabase-migrations.yml`: миграции, применённые к настоящему PostgreSQL. Тяжёлый лейн (2.9 GB образ, пять контейнеров) — единственное место, где он живёт |
+| PR `dev` -> `main` — миграции | — | отдельный workflow `supabase-migrations.yml`: миграции, применённые к настоящему PostgreSQL. Тяжёлый лейн (2.9 GB образ, пять контейнеров) — единственное место, где он живёт; он блокирующий (`Migrations` в branch protection `main`) |
 
 **Тяжёлый лейн миграций живёт отдельно.** Набор `:integration-tests:test`
 (применяет миграции репозитория к настоящему PostgreSQL в контейнере) — не
-часть ни одного из обычных лейнов: ни PR в `dev`, ни push в `dev`, ни PR
-`dev -> main`, ни nightly, ни ручной запуск его не запускают. Он живёт в
-отдельном workflow `supabase-migrations.yml` и запускается ровно на одном
-событии — закрытом PR в `main`, который был смержен и пришёл из `dev`.
-Проверка идёт ПОСЛЕ мержа, поэтому заблокировать сам мерж она не может: битая
-миграция обнаруживается на том мержа, который её принёс, и откат — решение
-человека. ADR
-`docs/decisions/2026-12-18-the-migration-suite-runs-at-the-merge.md`.
+часть ни одного из обычных лейнов: ни PR в `dev`, ни push в `dev`, ни
+nightly, ни ручной запуск его не запускают. Он живёт в отдельном workflow
+`supabase-migrations.yml` и запускается ровно на одном событии — PR в `main`,
+пришедшем из `dev`.
+
+**Лейн работает ДО мержа и блокирует его.** Он срабатывает на
+`opened`/`synchronize`/`reopened`/`ready_for_review`, спрашивает
+`head.ref == 'dev'` и чекаутит merge-ref — то самое дерево, которое даст
+мерж. Гейт `Migrations` входит в branch protection ветки `main`, поэтому
+GitHub отказывает в мержах, пока лейн красный: битая миграция не попадает в
+`main`, и откат не нужен. ADR
+`docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md`.
 
 Корпус миграций в `dev` не читает никто: объявления, которые PostgreSQL
 принимает молча (имя индекса, объявленное дважды; сигнатура функции,
@@ -67,9 +71,11 @@ trunk-путей, `concurrency` пропускается на `dev` PR, а `publ
 на Python было бы второй копией вердикта сервера, а вердикт у корпуса один.
 
 Раскладку лейнов держит гейт `scripts/check-supabase-merge-lane.py`: merge-
-workflow существует, триггерится только закрытым PR в `main`, спрашивает
-`merged` и `head.ref == 'dev'` и запускает набор; обычный workflow набор не
-запускает.
+workflow существует, триггерится только PR в `main` на событиях ДО мержа,
+спрашивает `head.ref == 'dev'` и запускает набор; обычный workflow набор не
+запускает. Гейт считает `closed` и вопрос про `merged` находками: лейн,
+который спрашивает «слился ли PR», срабатывает после мержа и уже ничего не
+блокирует.
 
 `TEST_POPULATION` выбирается один раз в джобе `changes`; каждый test-capable
 Gradle-вызов в `tests` читает его. `quick` — отдельный сигнал для PR в `dev`:
@@ -144,10 +150,11 @@ smoke-набора — когда изменился корпус Maestro (ил�
 **Что требуется для merge, а что — отдельные workflow.** `CI gate` объединяет
 продуктовые проверки: static gates, JVM-набор (fast/full по событию), concurrency,
 detekt, Android production/test compilation. Android instrumentation
-(`android-device-tests.yml`), Maestro (`e2e.yml`) и миграции к настоящему
-PostgreSQL (`supabase-migrations.yml`) — отдельные workflow: их
-результаты видны в Actions, но они не входят в `CI gate`; branch protection на
-`dev` и `main` требует только `CI gate` и `easement` (см. выше). Политику
+(`android-device-tests.yml`) и Maestro (`e2e.yml`) — отдельные workflow: их
+результаты видны в Actions, но они не входят в `CI gate`. Миграции к
+настоящему PostgreSQL (`supabase-migrations.yml`) — тоже отдельный workflow, но
+в отличие от двух других он блокирующий: branch protection на `main` требует
+`CI gate`, `easement` и `Migrations` (см. выше). Политику
 instrumented-тира (перевод на локальный physical-device
 запуск) ведёт #2834; пока hosted workflow активен, его нельзя описывать как
 покрытый `CI gate`.

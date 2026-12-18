@@ -1,12 +1,12 @@
 ---
-title: "The migration suite runs at the merge, and nowhere else"
+title: "The migration suite guards the merge, and nowhere else"
 date: 2026-12-18
 status: accepted
 tags: [ci, gates, migrations, database]
 issue: "#3623"
 ---
 
-# The migration suite runs at the merge, and nowhere else
+# The migration suite guards the merge, and nowhere else
 
 ## Context
 
@@ -39,7 +39,9 @@ The use of this repository asked for the split explicitly: the everyday lanes
 carry the fast checks — static gates, formatting, unit tests — and the
 PostgreSQL/Supabase integration tests run only when the changes arrive in
 `main` from `dev`. Not on every migration change in `dev`, and not on every
-pull request.
+pull request. And the verdict they produce must arrive while the merge can
+still be refused: a check that reports after the merge reports on a merge that
+has already happened, and the only thing left to do about it is a rollback.
 
 ## Idea
 
@@ -52,53 +54,49 @@ merge. That level must stay fast, because it is the level a developer waits
 for.
 
 The level that decides whether a merge into `main` is sound is the merge level,
-and the migration suite belongs to it: it is the verdict on what `main` now
-holds. It is not the guard in front of the merge — `ci.yml` is — it is the
-verdict after it.
+and the migration suite belongs to it: it is the verdict on the tree the merge
+would produce. It runs BEFORE the merge and it BLOCKS it, so a merge that
+carries a broken migration does not happen until the server has applied the
+chain and said it applies.
 
 ## Decision
 
-**The suite is a lane of its own, and the lane is the merge of `dev` into
+**The suite is a lane of its own, and the lane guards the merge of `dev` into
 `main`.** It runs in a workflow that exists for that purpose alone,
 `.github/workflows/supabase-migrations.yml`, and in no other workflow and no
 other job.
 
-The trigger is a closed pull request into `main`:
+The trigger is the pull request into `main`, before it is merged:
 
 ```yaml
 on:
   pull_request:
-    types: [closed]
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
 ```
 
-and the job's condition is the merge itself:
+and the job's condition is where the pull request comes from:
 
 ```yaml
-if: github.event.pull_request.merged == true && github.event.pull_request.head.ref == 'dev'
+if: github.event.pull_request.head.ref == 'dev'
 ```
 
-`closed` is the event that says the merge happened, and `merged` is the
-question that distinguishes a merge from a pull request that was closed without
-one. The `head.ref` is the question that distinguishes the merge of `dev` from
-a hotfix into `main` — a hotfix is a push, it is not this lane's merge, and it
-does not get this lane.
+`head.ref` is the question that distinguishes the merge of `dev` from a hotfix
+into `main` — a hotfix is not this lane's merge, and it does not get this lane.
+For such a pull request the job is skipped, and a skipped check does not stand
+in the way of its merge.
 
-A push into `main` is NOT the trigger, even though the merge also produces
-one: a push does not say whether the push was the merge of `dev` or a hotfix,
-and a lane that runs for both runs for a thing it was not written for.
+A push into `main` is NOT the trigger: a push does not say whether the push
+was the merge of `dev` or a hotfix, and a lane that runs for both runs for a
+thing it was not written for. `closed` is NOT a trigger either: it is the
+event that says the merge HAPPENED, and a verdict that arrives after the merge
+cannot block anything.
 
-**The lane runs AFTER the merge, and it cannot block the merge.** This is the
-honest limit of the arrangement and it is not hidden: a migration that breaks
-the chain is found on the merge that carried it, not on the pull request that
-proposed it. The repository's history says that this is where such a defect is
-found anyway — the `sync_events_since(bigint, integer)` grant that failed on
-every database it was replayed on was found by a replay, and the replay is what
-the suite is. A merge that carries a broken migration is caught by the lane
-that runs on that merge, and the rollback is a human decision about a merge
-that has already happened. The alternative — a lane that runs before the merge
-and blocks it — is the arrangement this record replaces, and it costs every
-pull request the price of the image.
+**The lane runs BEFORE the merge and it blocks it.** The check is a required
+status context on `main` — `Migrations` — so GitHub refuses the merge while it
+is red. The checkout is the merge ref, the tree the merge would produce, so
+the lane judges the same tree the merge would land and not the tip of the
+pull request's head.
 
 **The corpus is read by the server, and by nothing else.** The check that
 reported the declarations PostgreSQL accepts twice — an index name declared
@@ -136,9 +134,9 @@ is not a CI lane, and a developer with Docker can pay the price on purpose.
 
 **The arrangement is held by a gate.** `scripts/check-supabase-merge-lane.py`
 reads the two workflows and reports: the merge workflow exists, is triggered
-ONLY by a closed pull request into `main`, asks whether the pull request was
-merged and whether it came from `dev`, and runs the suite; and the ordinary
-workflow does NOT run the suite. It replaces
+ONLY by a pull request into `main`, fires on the events that happen BEFORE the
+merge, asks whether the pull request came from `dev`, and runs the suite; and
+the ordinary workflow does NOT run the suite. It replaces
 `scripts/check-migration-suite-wiring.py`, whose premise — a path filter that
 selects the lane — this record removes.
 
@@ -146,29 +144,25 @@ selects the lane — this record removes.
 
 **The everyday lane answers a different question than the merge does.** The
 question of the fast lane is "what does this change break?", and the answer
-has to arrive in minutes. The question of the merge lane is "is what `main`
-now holds sound?", and the answer may take an hour. Putting the second question
-in the first lane does not make the first lane faster; it makes the first lane
-wait, and it teaches the reader that the lane's verdict is slow.
+has to arrive in minutes. The question of the merge lane is "does the chain
+apply?", and the answer may take an hour. Putting the second question in the
+first lane does not make the first lane faster; it makes the first lane wait,
+and it teaches the reader that the lane's verdict is slow.
 
-**A check that runs everywhere is a check that is never scheduled.** With the
-suite in two everyday lanes, there was no lane left for "the merge into
-`main`" — the merge was covered by the accident that the `dev -> main` pull
-request ran the full suite, and not by a decision about the merge. The split
-makes the merge a first-class event: it has its own lane, its own trigger and
-its own verdict.
+**A verdict that arrives after the merge is not a verdict.** The lane exists to
+answer one question: may this merge happen? A lane that fires on the closed
+event answers it too late — the merge is in `main`, and the answer that arrives
+is a request to undo it. The trigger has to be the pull request, and the check
+has to be required, or the lane is a report about a decision that was already
+taken.
 
 **The cost is not the image alone; it is what the image does to the wait.** A
 pull request that changes one migration file paid for a database image and five
 containers to learn that the file applies. That is a poor trade for a developer
 and a poor use of the runner, and it made the fast lane's timeout a function of
-the migration suite rather than of the tests.
-
-**The post-merge limit is named rather than hidden.** The arrangement trades a
-gate in front of the merge for a verdict on the merge. That trade is worth
-making at this price, and it is only acceptable while it is written down: the
-limit is in this record, in the workflow's own comment, and in the gate that
-holds the trigger.
+the migration suite rather than of the tests. The lane still pays the price of
+the image — once per merge, on the pull request that merges `dev` into `main`,
+which is the one event where the answer is worth an hour.
 
 **One verdict about the migrations, from the thing that applies them.** The
 corpus has exactly one authority: the server that applies it. A reader in
@@ -179,23 +173,26 @@ reports earlier than the merge, at the cost of every pull request.
 ## Consequences
 
 - The everyday lanes — a pull request into `dev`, a push into `dev`, the
-  `dev -> main` pull request, the nightly run, the manual dispatch — do not
-  apply the migrations to a server. A migration that does not apply is found on
-  the merge that carried it, and the everyday lanes do not read the migration
-  corpus either: there is no static check of the declarations in `dev`.
-- The merge of `dev` into `main` applies the migrations to a real PostgreSQL,
-  and the lane's verdict is the evidence of that run: the number of tests it
-  ran, the number that failed, and the JUnit reports it uploaded.
+  nightly run, the manual dispatch — do not apply the migrations to a server.
+  The everyday lanes do not read the migration corpus either: there is no
+  static check of the declarations in `dev`.
+- The pull request that merges `dev` into `main` applies the migrations to a
+  real PostgreSQL BEFORE the merge, and the lane's verdict is the evidence of
+  that run: the number of tests it ran, the number that failed, and the JUnit
+  reports it uploaded.
+- `Migrations` is a required status context on `main`, next to `CI gate` and
+  `easement`. A merge that carries a broken migration is refused by GitHub
+  until the lane is green.
+- A pull request into `main` that does not come from `dev` — a hotfix — skips
+  the job, and a skipped check does not stand in the way of its merge.
 - The quick lane's timeout is back to 25 minutes. It was 40 for the suite's
   sake, and the suite is no longer in it.
 - The profile registry carries a fifth profile, `migrations`. The vocabulary of
   profiles is declared in `scripts/src/workflow_gradle.py` and the gate
   `scripts/check-test-profiles.py` holds it: a profile nobody can ask for is a
   paragraph, and a task nobody runs is a report that never arrives.
-- The merge lane is not part of `CI gate`, and it does not block the merge. It
-  is a separate workflow, so its result is visible in Actions and in the
-  branch's checks, and it is not one of the two required contexts (`CI gate`
-  and `easement`).
+- The merge lane is a separate workflow, so its result is visible in Actions
+  and in the pull request's checks, and it does not slow down any other lane.
 - The local `full` lane still runs the suite, so a developer can find out what
   the merge will find out.
 - The `2026-12-17` ADR stays in force: PostgreSQL checks the migrations, the

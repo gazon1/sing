@@ -122,10 +122,12 @@ CLI скачивается задачей Gradle в `integration-tests/build/sup
 скачивание, а не использование оставшегося бинарника.
 
 В CI этот набор живёт в отдельном workflow `supabase-migrations.yml` и
-запускается ровно на одном событии — когда `dev` смержен в `main`. Ни PR в
-`dev`, ни push в `dev`, ни nightly его не запускают: образ весит 2.9 GB, и
-такой ценой платить за каждый PR нельзя. ADR
-`docs/decisions/2026-12-18-the-migration-suite-runs-at-the-merge.md`.
+запускается ровно на одном событии — на PR, который сливает `dev` в `main`.
+Ни PR в `dev`, ни push в `dev`, ни nightly его не запускают: образ весит
+2.9 GB, и такой ценой платить за каждый PR нельзя. Лейн срабатывает ДО мержа
+и блокирует его: гейт `Migrations` входит в branch protection ветки `main`, так
+что битая миграция останавливает мержа, а не приезжает в `main` постфактум.
+ADR `docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md`.
 
 Что набор проверяет: чистую установку всей цепочки, права
 `public.sync_events_since(bigint, integer, text)`, заполнение

@@ -770,9 +770,10 @@ TASKS: ModuleChecks = ModuleChecks({
     'import-cli': [':import-cli:test', ':import-cli:detekt'],
     # The migration suite: it applies the repository's own migrations to a
     # real PostgreSQL. Its test task is NOT here — it is the MERGE lane's
-    # verdict, and it runs when `dev` is merged into `main` and nowhere else
+    # verdict, and it runs on the pull request that merges `dev` into `main`
+    # and nowhere else
     # (ADR
-    # docs/decisions/2026-12-18-the-migration-suite-runs-at-the-merge.md). The
+    # docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md). The
     # affected lane is the everyday lane, and a lane that carries the suite
     # pays for it — Docker, a 2.9 GB image, five containers — on every pull
     # request that touches the suite. The detekt run is the same rules every

@@ -89,9 +89,9 @@ SOURCES = (
 #: The suite that applies the repository's migrations to a real PostgreSQL.
 #:
 #: It is a LANE of its own: it needs Docker, it pulls a 2.9 GB image and it
-#: starts five containers, so it runs when `dev` is merged into `main` and
-#: nowhere else (ADR
-#: docs/decisions/2026-12-18-the-migration-suite-runs-at-the-merge.md). The
+#: starts five containers, so it runs on the pull request that merges `dev`
+#: into `main` and nowhere else (ADR
+#: docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md). The
 #: ordinary lanes do not run it, so they do not owe its report either — the
 #: gate that asks for a report nobody produced is a gate that fails on a tree
 #: that is fine.

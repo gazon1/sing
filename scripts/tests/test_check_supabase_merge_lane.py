@@ -1,15 +1,16 @@
 """Tests for scripts/check-supabase-merge-lane.py.
 
 The migration suite is the merge lane's verdict, and it is the most expensive
-check in the repository. It runs when `dev` is merged into `main` and nowhere
-else — so the arrangement has to be held by something, or it drifts back into
-the everyday lanes one edit at a time.
+check in the repository. It guards the merge of `dev` into `main` and nothing
+else — it runs before the merge, and it blocks it — so the arrangement has to
+be held by something, or it drifts back into the everyday lanes one edit at a
+time, or slips to a moment when its verdict is too late to be worth anything.
 
 The tests plant each way the arrangement can break — a merge workflow that
-gained a second trigger, a job that lost its `merged` question, a suite that
-crept back into the ordinary workflow — and assert that the check reports it.
-The first test is the other direction: the workflows this repository ships have
-to pass.
+gained a second trigger, a lane that slipped to `closed` (after the merge), a
+job that asked whether the pull request was merged, a suite that crept back
+into the ordinary workflow — and assert that the check reports it. The first
+test is the other direction: the workflows this repository ships have to pass.
 """
 
 import importlib.util
@@ -27,15 +28,12 @@ sys.modules["check_supabase_merge_lane"] = merge_lane
 spec.loader.exec_module(merge_lane)
 
 
-MERGE_CONDITION = (
-    "github.event.pull_request.merged == true && "
-    "github.event.pull_request.head.ref == 'dev'"
-)
+MERGE_CONDITION = "github.event.pull_request.head.ref == 'dev'"
 
 
 def _merge_workflow(
     *,
-    types: str = "[closed]",
+    types: str = "[opened, synchronize, reopened, ready_for_review]",
     branches: str = "[main]",
     condition: str | None = MERGE_CONDITION,
     runs_the_suite: bool = True,
@@ -114,10 +112,15 @@ class MergeLaneTest(unittest.TestCase):
         self.assertEqual(1, len(findings))
         self.assertIn("integration-tests:test", findings[0])
 
-    def test_a_condition_without_the_merged_question_is_a_finding(self) -> None:
+    def test_a_condition_that_asks_about_the_merge_is_a_finding(self) -> None:
         findings = merge_lane.check_merge_workflow(
             yaml.safe_load(
-                _merge_workflow(condition="github.event.pull_request.head.ref == 'dev'")
+                _merge_workflow(
+                    condition=(
+                        "github.event.pull_request.merged == true && "
+                        "github.event.pull_request.head.ref == 'dev'"
+                    )
+                )
             )
         )
         self.assertEqual(1, len(findings))
@@ -125,16 +128,14 @@ class MergeLaneTest(unittest.TestCase):
 
     def test_a_condition_without_the_source_branch_is_a_finding(self) -> None:
         findings = merge_lane.check_merge_workflow(
-            yaml.safe_load(
-                _merge_workflow(condition="github.event.pull_request.merged == true")
-            )
+            yaml.safe_load(_merge_workflow(condition="github.event_name == 'push'"))
         )
         self.assertEqual(1, len(findings))
         self.assertIn("'dev'", findings[0])
 
-    def test_a_trigger_that_also_fires_for_open_pull_requests_is_a_finding(self) -> None:
+    def test_a_trigger_that_fires_after_the_merge_is_a_finding(self) -> None:
         findings = merge_lane.check_merge_workflow(
-            yaml.safe_load(_merge_workflow(types="[opened, closed]"))
+            yaml.safe_load(_merge_workflow(types="[closed]"))
         )
         self.assertEqual(1, len(findings))
         self.assertIn("closed", findings[0])
@@ -151,7 +152,7 @@ class MergeLaneTest(unittest.TestCase):
             "name: Supabase migrations\n"
             "on:\n"
             "  pull_request:\n"
-            "    types: [closed]\n"
+            "    types: [opened, synchronize]\n"
             "    branches: [main]\n"
             "  schedule:\n"
             "    - cron: '0 3 * * *'\n"

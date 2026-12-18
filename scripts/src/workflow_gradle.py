@@ -256,8 +256,8 @@ PROFILES_FILE = pathlib.Path(__file__).resolve().parents[2] / "config" / "test-p
 #: `migrations` is the lane that applies the repository's migrations to a real
 #: PostgreSQL. It is a profile of its own because it is a run of its own: the
 #: suite is not part of the `fast` population and not part of the `full` one,
-#: it runs when `dev` is merged into `main` (ADR
-#: docs/decisions/2026-12-18-the-migration-suite-runs-at-the-merge.md), and a
+#: it runs on the pull request that merges `dev` into `main` (ADR
+#: docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md), and a
 #: profile that said otherwise would promise a report that the everyday lanes
 #: never write.
 PROFILE_NAMES = ("fast", "full", "migrations", "device", "e2e", "all")

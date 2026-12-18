@@ -260,10 +260,11 @@ class SlowTestsRanTest(unittest.TestCase):
 
     def test_the_ordinary_lane_does_not_owe_the_migration_suite(self) -> None:
         # The migration suite runs in the merge lane: it needs Docker, it pulls
-        # a 2.9 GB image and it starts five containers, so it runs when `dev`
-        # is merged into `main` and nowhere else. The ordinary lanes do not
-        # run it, so asking them for its report would be asking for evidence
-        # nobody produced — a gate that fails on a tree that is fine.
+        # a 2.9 GB image and it starts five containers, so it runs on the
+        # pull request that merges `dev` into `main` and nowhere else. The
+        # ordinary lanes do not run it, so asking them for its report would be
+        # asking for evidence nobody produced — a gate that fails on a tree
+        # that is fine.
         source = self.root / 'integration-tests' / 'src' / 'test' / 'kotlin'
         source.mkdir(parents=True)
         (source / 'SlowTest.kt').write_text(SLOW_SOURCE, encoding='utf-8')

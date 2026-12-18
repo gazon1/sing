@@ -4,58 +4,54 @@ name: Supabase migrations
 #
 # It is the most expensive check in the repository — it needs Docker, it pulls
 # a 2.9 GB image and it starts five containers — so it runs at ONE event: the
-# merge of `dev` into `main`. Not on a pull request into `dev`, not on a push
-# into `dev`, not on the nightly run, not on a manual dispatch, and not on the
-# `dev -> main` pull request itself.
+# pull request that merges `dev` into `main`. Not on a pull request into
+# `dev`, not on a push into `dev`, not on the nightly run, not on a manual
+# dispatch.
 #
-# The event that says "the merge happened" is a pull request that was CLOSED
-# after being merged: `pull_request` with `types: [closed]` and
-# `branches: [main]`. A push into `main` cannot be used instead — it does not
-# say whether the push was the merge of `dev` or a hotfix, and a hotfix into
-# `main` is not a merge this lane is for.
+# The lane runs BEFORE the merge and it BLOCKS it. The check is a required
+# status context on `main` (`Migrations`), so a merge that carries a broken
+# migration does not happen until the server has applied the chain and said it
+# applies. That is the point of the lane: the verdict arrives while the merge
+# can still be refused, not after it has landed.
 #
-# The lane runs AFTER the merge, and that is deliberate: it is the verdict on
-# what was merged, not a gate in front of the merge. A migration that breaks
-# the chain is found here, on the merge that carried it, and not on the pull
-# request that proposed it — which is the whole point of the split. The
-# workflow that guards the merge itself is `ci.yml`, and it does not run this
-# suite.
+# The checkout is the merge ref — the tree GitHub would merge — so the lane
+# judges the same tree the merge would produce, not the tip of the pull
+# request's head.
 #
-# ADR: docs/decisions/2026-12-18-the-migration-suite-runs-at-the-merge.md
+# ADR: docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md
 
 on:
   pull_request:
-    types: [closed]
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
-  # One merge, one run. The group carries the merge commit, so two merges in
-  # a row do not cancel each other, and a re-run of the same merge replaces
-  # its own run instead of a different one's.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.merge_commit_sha }}
-  cancel-in-progress: false
+  # One pull request, one lane: a new push cancels the run of the old push,
+  # because the old run judges a tree nobody is going to merge.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   migrations:
-    # The two questions that make this the merge lane: the pull request was
-    # MERGED (a pull request closed without merging is not a merge), and it
-    # came FROM `dev` (a hotfix into `main` is not this merge).
-    if: github.event.pull_request.merged == true && github.event.pull_request.head.ref == 'dev'
+    name: Migrations
+    # The one question that makes this the merge lane: the pull request came
+    # FROM `dev`. A hotfix into `main` is not this merge, and the lane is not
+    # written for it. The job is skipped for such a pull request, and a
+    # skipped check does not stand in the way of its merge.
+    if: github.event.pull_request.head.ref == 'dev'
     runs-on: ubuntu-24.04
     # The suite starts five containers and applies the chain in each of them.
     # The ceiling is the job's own timeout: a lane that hangs is a lane that
     # says nothing, and the runner has to end it.
     timeout-minutes: 60
     steps:
-      # The merge commit, not the head of the pull request: the lane is the
-      # verdict on what `main` now holds.
+      # The merge ref — the tree the merge would produce. The default checkout
+      # of a pull request event is exactly that.
       - uses: actions/checkout@v7
         id: checkout
-        with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
 
       - uses: ./.github/actions/setup-jvm-gradle
         with:
@@ -111,11 +107,11 @@ jobs:
             --root . \
             --profile migrations \
             --task-outcome "$outcome" \
-            --commit "${{ github.event.pull_request.merge_commit_sha }}" \
+            --commit "${{ github.event.pull_request.head.sha }}" \
             --run-id "${{ github.run_id }}" \
             --metadata "run_attempt=${{ github.run_attempt }}" \
             --metadata "os=${{ runner.os }}" \
-            --metadata "merge_commit=${{ github.event.pull_request.merge_commit_sha }}" \
+            --metadata "pull_request=${{ github.event.pull_request.number }}" \
             --summary \
             --out-dir build/evidence
 
