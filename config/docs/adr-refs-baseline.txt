@@ -26,6 +26,7 @@ docs/architecture/local-stack.md:2026-12-18-sync-profile-snapshot
 docs/architecture/local-stack.md:2026-12-18-sync-profile-snapshot-boundary-regression
 docs/architecture/local-stack.md:2026-12-18-sync-profile-snapshot2-boundary
 docs/architecture/local-stack.md:2026-12-18-sync-profile-snapshot3-owner-lock
+docs/architecture/local-stack.md:2026-12-18-sync-unknown-field-preserved
 docs/architecture/sync.md:2026-12-18-sync-cursor-hold-replay-regression
 docs/architecture/sync.md:2026-12-18-sync-profile-snapshot-boundary-regression
 docs/decisions/2026-09-05-android-bottom-nav.md:2026-09-05-android-bottom-nav-plan
@@ -50,6 +51,7 @@ docs/decisions/2026-12-17-capabilities-device-registry-and-legacy-clients.md:202
 docs/decisions/2026-12-17-capabilities-device-registry-and-legacy-clients.md:2026-12-17-sync-capabilities-devices
 docs/decisions/2026-12-17-capabilities-device-registry-and-legacy-clients.md:2026-12-18-sync-profile-snapshot
 docs/decisions/2026-12-18-the-server-enforces-the-protocol-version.md:2026-12-18-sync-protocol-compatibility
+docs/decisions/2026-12-18-a-client-writes-only-the-fields-it-knows.md:2026-12-18-sync-unknown-field-preserved
 docs/decisions/2026-12-18-the-catch-up-strategy-for-a-type-the-client-gained-late.md:2026-12-18-sync-profile-snapshot2-boundary
 docs/decisions/2026-12-18-the-owner-lock-serializes-sync-writes-and-the-profile-snapshot.md:2026-12-18-sync-profile-snapshot-boundary-regression
 docs/decisions/2026-12-18-the-owner-lock-serializes-sync-writes-and-the-profile-snapshot.md:2026-12-18-sync-profile-snapshot3-owner-lock

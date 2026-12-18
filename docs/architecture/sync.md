@@ -145,6 +145,18 @@ which fields are writable at all; `field_not_writable` is reported back and
 **not** written to the ledger, so the client does not advance its shadow past a
 value the server never took.
 
+**A client writes only the fields it knows.** The diff is taken against the
+server's row, and the server's row can carry a field this build's model has never
+heard of — a newer client wrote it. The symmetric diff would read that as a
+removal and say so with an `unset`, and the server would take it: its allowlist
+is the *newest* client's contract, so the field is writable there, and the value
+would be deleted by a client that never intended to touch it. So the operations of
+a patch are restricted to the fields this client knows and may write
+(`SyncContract.SERVER_FIELDS`): a field the contract does not name is not unset,
+and a known field the user cleared still is. Absence is not a deletion — only an
+explicit removal of a known field is. ADR
+`2026-12-18-a-client-writes-only-the-fields-it-knows`.
+
 ## SyncEngine orchestration
 
 Located: `core/sync/SyncEngine.kt`.
@@ -588,6 +600,7 @@ and cleans up its own accounts. The commands are in
 | `core/database/Entities.kt` | TaskEntity, NoteEntity, ProjectEntity, TagEntity (with sync columns) |
 | `shared/src/jvmTest/.../core/sync/HlcTest.kt` | HLC unit tests |
 | `shared/src/jvmTest/.../core/sync/BuildPatchDiffTest.kt` | One-field edit yields one operation; a stale response cannot promote a superseded patch |
+| `shared/src/jvmTest/.../core/sync/SyncPatchBuilderUnknownFieldTest.kt` | A patch names only the fields this client knows; a field a newer client wrote is not unset |
 | `shared/src/jvmTest/.../core/sync/SyncApiClientTest.kt` | Wire parsing, 64-bit log positions, RPC failure as an AppError |
 | `shared/src/jvmTest/.../core/sync/SharedSyncServer.kt` | The shared in-memory server: it merges patches per field, the way the Postgres functions do |
 | `shared/src/jvmTest/.../core/sync/SyncProtocolTest.kt` | End-to-end sync protocol tests |
