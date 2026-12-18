@@ -50,7 +50,14 @@ MAX_ORIENTATION_LINES = 120
 # How many recent decisions the always-loaded layer names. 20 was picked from the
 # measured digest, not tuned: each entry is one `- \`slug\` — title` line, so 20 entries
 # cost ~22 of the 120-line budget and leave the rest for the tree and the pointers.
-ORIENTATION_RECENT = 20
+#
+# It is 17 now, and the three lines are the price of three new architecture
+# documents. The layer's ceiling is 120 and it was already at 120, so a document
+# that the tree names by name has nowhere to go: the ADR of 2026-10-15 chose to trim
+# the generator rather than raise the ceiling, and this is that trade. The three
+# oldest of the recent twenty are still in `DIGEST-full.md` — the layer names fewer
+# of them, not none of them.
+ORIENTATION_RECENT = 17
 
 # How many tags the always-loaded layer names. The corpus carries 421 of them, and
 # the layer is read in every session — so it names the most-used ones and points at

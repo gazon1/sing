@@ -295,6 +295,14 @@ internal class SyncEngine(
     private val crashReporter: CrashReportingPort,
     private val hlcFactory: HlcFactory,
     /**
+     * Registers this installation and refreshes its heartbeat as part of a sync cycle.
+     *
+     * Optional so test engines constructed without it stay lightweight. A failure is
+     * logged and reported as `sync.device_registration_failed`; it never stops push/pull,
+     * and it is not remembered as a success, so the next cycle retries.
+     */
+    private val deviceRegistration: DeviceRegistrationService? = null,
+    /**
      * Per-entity pull handlers (registered by TasksDiModule, NotesDiModule, etc.).
      *
      * Default constructs a real instance so that test helpers that construct [SyncEngine]
@@ -456,6 +464,29 @@ internal class SyncEngine(
         }
 
     /**
+     * Enqueues an entity change for sync, under an explicit scope.
+     *
+     * The same contract as [enqueue], with the scope named rather than read: the
+     * entity may not belong to the profile the device is working in. A profile
+     * document belongs to the account, and it is queued in the account scope.
+     *
+     * @see REQ-OS-028
+     */
+    suspend fun enqueue(
+        entity: SyncableEntity,
+        scope: SyncScope,
+    ): Result<Unit> =
+        runCatchingResult { outboxService.enqueue(entity, scope).getOrThrow() }.also { result ->
+            val error = result.exceptionOrNull() ?: return@also
+            val appError = error as? AppError ?: error.toAppError()
+            log.e(appError.original()) {
+                "enqueue failed for ${entity.docType.key} ${entity.syncId} under $scope: " +
+                    "the change is saved locally and will never be pushed"
+            }
+            crashReporter.report(appError.original(), "sync.enqueue_failed")
+        }
+
+    /**
      * Enqueues many entities for sync in one batch.
      *
      * The same contract as [enqueue] — one patch per entity, each replacing that
@@ -510,6 +541,8 @@ internal class SyncEngine(
                     stateRepository.get(active).lastLsn
                 }.getOrElse { return state.phases.cycleFailed(it.toAppError()) }
 
+        registerDeviceIfDue()
+
         val pushResult = pushPhase.push()
         val pullResult = pullPhase.pull(active, sinceLsn = cursor)
         val push =
@@ -556,6 +589,21 @@ internal class SyncEngine(
                 }
             }
         return SyncOutcome.Completed(push = push, pull = pull)
+    }
+
+    /**
+     * Registers the device and refreshes its heartbeat without letting a registry
+     * failure affect push or pull.
+     */
+    private suspend fun registerDeviceIfDue() {
+        val registration = deviceRegistration ?: return
+        val outcome = runCatchingResult { registration.registerIfDue().getOrThrow() }
+        val failure = outcome.exceptionOrNull() ?: return
+        val error = failure as? AppError ?: failure.toAppError()
+        log.w(error.original()) {
+            "Device registration failed; sync continues and will retry next cycle: ${error.message}"
+        }
+        crashReporter.report(error.original(), "sync.device_registration_failed")
     }
 
     /**

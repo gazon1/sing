@@ -2,6 +2,7 @@ package com.singularity.todo.feature.profile.domain.port
 
 import com.singularity.todo.core.repository.GenericUserScopedRepository
 import com.singularity.todo.feature.profile.Profile
+import com.singularity.todo.feature.profile.ProfileDocument
 import com.singularity.todo.feature.profile.ProfileId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -108,4 +109,21 @@ interface ProfileRepository : GenericUserScopedRepository<Profile, ProfileId> {
         profileId: ProfileId,
         expectedUnsentChanges: Int,
     ): Result<ProfileDeleteOutcome>
+
+    /**
+     * Applies a profile document that arrived from the server.
+     *
+     * A document without a tombstone creates or updates the profile; a document with
+     * one removes the profile **and its content** — a profile is a namespace, and a
+     * deleted namespace that came back would be a namespace whose rows are gone.
+     *
+     * The decision is the repository's, because the removal of a namespace is not a
+     * row write: it is the wipe of the content under it, and the local delete knows
+     * how that is done.
+     *
+     * The default profile does not travel and is not applied: it is a per-device
+     * sentinel with a fixed id, and the server's copy of it is not this device's
+     * business.
+     */
+    suspend fun applyRemote(document: ProfileDocument): Result<Unit>
 }

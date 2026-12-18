@@ -90,6 +90,10 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # `RuleSetProvider`, which a call-site scan cannot see, so every finding there would be
 # noise. The test names it as excluded rather than leaving the absence unexplained.
 #
+# `:shared-test-fixtures` is absent for the same kind of reason: it holds the doubles of
+# the application's own types, and a call-site scan of a fake sync server reports the
+# fake's own call sites. The test names it as excluded too.
+#
 # `:mvi` and `:mvi-consumer` are here because they are modules of this repository like
 # any other, and a module the gate does not read is a module whose unwired code cannot
 # be reported. The library publishes its surface on purpose, and the fixture's

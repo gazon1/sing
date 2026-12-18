@@ -13,6 +13,20 @@ import kotlin.coroutines.cancellation.CancellationException
 /**
  * [UnitOfWork] that runs the block and nothing else.
  *
+ * ## It is a pass-through, not a transaction
+ *
+ * The block runs and the call returns. Nothing is undone when the block throws,
+ * and two writers that share this unit of work share no isolation: there is no
+ * transaction, no rollback, and no WAL behind it.
+ *
+ * So a carrier that claims a transactional guarantee — a rollback, an atomic
+ * write, two rows that land together or not at all — must not bind this. It must
+ * bind [com.singularity.todo.core.database.RoomUnitOfWork] against a real
+ * database. The rule that says so is
+ * `TransactionalCarrierBindsARealUnitOfWorkTest`: it reads the test names of
+ * every carrier, and a name that claims a transaction next to a construction of
+ * this class is a finding.
+ *
  * ## Why a repository test uses this rather than the Room one
  *
  * `UnitOfWorkIsAtomicTest` is what asserts that a unit of work actually rolls back,

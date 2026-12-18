@@ -251,6 +251,52 @@ data class PushResult(
 )
 ```
 
+## Capabilities-aware sync and the device registry
+
+The protocol grows document types over time, and devices of one account update
+independently. `DocType.Profile` is the first type added after release, so
+compatibility is expressed as an explicit capability set rather than a single
+protocol version:
+
+- `SyncContract.LEGACY_CAPABILITIES` is the six pre-profile types; it is written
+  explicitly and is **not** `DocType.entries`. `CURRENT_CAPABILITIES` adds
+  `Profile`. `wireCapabilityKeys()` serialises them as a sorted JSON array.
+- `SupabaseSyncApiClient.getEventsSincePage()` sends `p_capabilities` and reads
+  `{events, nextLsn, hasMore}`. Old clients keep calling `sync_events_since`
+  without the parameter and get the old array response filtered to legacy types;
+  that legacy call also records an account-level observation in
+  `sync_legacy_clients`.
+- The server window is the first `limit` events regardless of type. Events this
+  client does not support advance `nextLsn` instead of pinning the cursor, and
+  `hasMore` says whether any window remains. A supported event that stalls the
+  pull still holds the cursor before it.
+- Because a legacy client's cursor can pass profile events it never received,
+  the new client fetches `sync_profile_snapshot()` once per process before the
+  feed. The owner-scoped snapshot includes live profile documents and tombstones,
+  is applied idempotently through the profile pull handler, and a failure leaves
+  the cursor unchanged for the next retry. This is profile recovery, not an
+  acknowledgement protocol.
+- `sync_devices` is the account's device registry, keyed by
+  `(owner_id, device_id)`. Its RPCs derive `owner_id` from `auth.uid()`:
+  `sync_register_device` upserts the installation's name, platform, app version,
+  protocol version, capabilities and `last_seen_at`; `sync_list_devices` returns
+  server-computed `active`/`needsUpdate`/`missingCapabilities` plus the separate
+  aggregate `legacyObservation`; `sync_delete_device` removes only the caller's
+  device entry and never touches documents, sync history, local data, sign-in
+  state or authorization sessions (session revocation is a separate mechanism).
+  Another installation's registration or capabilities handshake never clears the
+  account-level legacy observation; it expires only by the freshness window.
+- The installation UUID comes from `DeviceIdProvider.getOrInitStableDeviceId()`
+  (the persisted `sync_device_id` in `DataStoreSessionStore`); the HLC node id
+  still adds a per-process suffix. `DeviceRegistrationService` runs inside
+  `SyncEngine.syncOnce()`, throttled to five minutes, and a registry failure is
+  reported without stopping push/pull.
+- Freshness is the single 30-day window in `SyncContract.DEVICE_ACTIVE_WINDOW_DAYS`
+  and the matching SQL `sync_device_active_window()`. The UI shows activity and
+  compatibility separately in the Sync settings tab's Devices section.
+
+See ADR `2026-12-17-capabilities-device-registry-and-legacy-clients`.
+
 ## Sync columns as @Embedded (R6)
 
 Use the `@Embedded SyncColumns` pattern to avoid duplicating 6 fields across 4 entities:
