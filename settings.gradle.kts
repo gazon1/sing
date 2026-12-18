@@ -71,6 +71,12 @@ pluginManagement {
         id(
             "org.jetbrains.kotlinx.kover.aggregation",
         ).version(providers.gradleProperty("koverVersion").get()).apply(false)
+        // Square Wire — the Protobuf generator. The version is a build-plugin
+        // version, so it lives in gradle.properties with the other plugin
+        // versions, and not in the version catalogue.
+        id(
+            "com.squareup.wire",
+        ).version(providers.gradleProperty("wireVersion").get()).apply(false)
     }
     // Map plugin id "koin" → module "io.insert-koin:koin-gradle-plugin".
     // Koin 4.x publishes the compiler as a plain Gradle plugin JAR without a
@@ -525,6 +531,11 @@ kover {
         // measured. The fixtures are exercised by the tests of the modules that use
         // them, not by a suite of their own.
         ":shared-test-fixtures",
+        // The Protobuf toolchain spike (#3753). The module holds a schema and the
+        // code a generator writes from it — neither is application code, and the
+        // coverage report of the app must not score a measurement of the
+        // generator's output.
+        ":spike:protobuf",
     )
     instrumentation {
         includedClasses.add("com.singularity.todo.*")
@@ -617,6 +628,11 @@ include(":integration-tests")
 // A KSP processor, its own module: a detekt rule is handed one file at a
 // time and this question spans files. Not yet applied to :shared.
 include(":tools:unwritten-properties")
+// The Protobuf toolchain spike (#3753): a module that takes a tiny schema,
+// generates Kotlin from it with Square Wire and compiles the result for the two
+// targets the product ships. The decision it backs is written down in
+// `docs/architecture/protobuf-spike.md`.
+include(":spike:protobuf")
 
 // The source-available `pro` catalogue (FSL-1.1-ALv2, see LICENSE.pro).
 //

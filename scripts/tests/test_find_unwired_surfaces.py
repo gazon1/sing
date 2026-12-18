@@ -639,6 +639,11 @@ class TestSourceRootsCoverProduction(unittest.TestCase):
             "build-logic",
             "integration-tests",
             "shared-test-fixtures",
+            # `:spike:protobuf` is not covered for the same kind of reason: it holds
+            # no production Kotlin at all. Its schema is a `.proto` file and its
+            # Kotlin is generated into `build/`, so a call-site scan would read
+            # nothing and report nothing — the gate has nothing to judge there.
+            "spike:protobuf",
         }
         missing = sorted(
             name for name in listed

@@ -779,6 +779,12 @@ TASKS: ModuleChecks = ModuleChecks({
     # request that touches the suite. The detekt run is the same rules every
     # other module gets, and it is cheap.
     'integration-tests': [':integration-tests:detekt'],
+    # The Protobuf toolchain spike (#3753). A leaf module: nothing compiles
+    # against it, so its own tests and its detekt run are the whole verdict.
+    # The Android host test is there because the spike's claim is that the
+    # generated code compiles AND behaves the same on Android — a JVM-only
+    # suite would not demonstrate the second half.
+    'spike:protobuf': [':spike:protobuf:jvmTest', ':spike:protobuf:testAndroidHostTest', ':spike:protobuf:detekt'],
     # The fixtures have no suite of their own: the modules that use them run the
     # tests. The detekt run is there because the module holds Kotlin, and a module
     # whose findings nobody reads is a module whose defects accumulate in silence.
@@ -824,6 +830,9 @@ DOWNSTREAM: dict[str, list[str]] = {
     'import-cli': ['import-cli'],
     'core-base-only': ['core-base'],
     'detekt-rules': ['detekt-rules'],
+    # The spike is a leaf: nothing in the product compiles against it, so a
+    # change in it breaks it and nothing else.
+    'spike:protobuf': ['spike:protobuf'],
 }
 
 #: The detekt runs of the modules that use the custom rules. A change in the
@@ -841,6 +850,7 @@ DETEKT_CONSUMERS: list[str] = [
     ':adr-core:detekt',
     ':adr-cli:detekt',
     ':shared-test-fixtures:detekt',
+    ':spike:protobuf:detekt',
 ]
 
 #: What the plan does with a module the build includes CONDITIONALLY.
@@ -906,6 +916,7 @@ COMPILE_TASKS: dict[str, list[str]] = {
     'import-cli': [':import-cli:compileKotlin', ':import-cli:compileTestKotlin'],
     'integration-tests': [':integration-tests:compileTestKotlin'],
     'shared-test-fixtures': [':shared-test-fixtures:compileKotlin'],
+    'spike:protobuf': [':spike:protobuf:compileKotlinJvm', ':spike:protobuf:compileTestKotlinJvm'],
     'pro': [],
     # The fixtures of the source roots collector are in the build only behind
     # -PsourceRootsFixtures=true, so the tasks above do not exist in the free

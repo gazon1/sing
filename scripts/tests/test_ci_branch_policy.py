@@ -848,7 +848,7 @@ class SgateBaseRefIsolationTest(unittest.TestCase):
                 f"{job_name} has job-level SGATE_BASE_REF",
             )
 
-    def test_only_the_two_consumers_define_the_same_base_expression(self):
+    def test_every_consumer_defines_the_same_base_expression(self):
         consumers: list[tuple[str, str]] = []
         for job in (_workflow().get("jobs") or {}).values():
             if not isinstance(job, dict):
@@ -859,7 +859,7 @@ class SgateBaseRefIsolationTest(unittest.TestCase):
                 env = step.get("env") or {}
                 if "SGATE_BASE_REF" in env:
                     consumers.append((str(step.get("run") or ""), str(env["SGATE_BASE_REF"])))
-        self.assertEqual(2, len(consumers), consumers)
+        self.assertEqual(3, len(consumers), consumers)
         self.assertEqual(1, len({expression for _, expression in consumers}))
         expression = consumers[0][1]
         for token in (
@@ -872,6 +872,30 @@ class SgateBaseRefIsolationTest(unittest.TestCase):
         runs = "\n".join(run for run, _ in consumers)
         self.assertIn("scripts/check-baseline-ratchet.py", runs)
         self.assertIn("scripts/test-impact-map.py", runs)
+        self.assertIn("scripts/check-buf-breaking.py", runs)
+
+    def test_no_step_compares_against_the_last_commit_of_the_push(self):
+        """`HEAD^` names one commit; a push is a range of commits.
+
+        A push of two commits whose first one breaks the schema has to be
+        compared as a whole, so the base a push names is the revision the
+        branch was at before the push — `github.event.before`.
+        """
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertNotIn('base="HEAD^"', workflow)
+        for job_name, job in (_workflow().get("jobs") or {}).items():
+            if not isinstance(job, dict):
+                continue
+            for step in job.get("steps") or []:
+                if not isinstance(step, dict):
+                    continue
+                if "scripts/check-buf-breaking.py" not in str(step.get("run") or ""):
+                    continue
+                expression = str((step.get("env") or {}).get("SGATE_BASE_REF") or "")
+                self.assertIn("github.event.before", expression)
+                self.assertIn("github.base_ref", expression)
+                return
+        self.fail("the Buf gate step was not found")
 
     def test_the_tooling_test_step_does_not_inherit_sgate_base_ref(self):
         workflow = _workflow()

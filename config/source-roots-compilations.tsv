@@ -34,6 +34,7 @@
 :shared	hostTest	test
 :desktopApp	dev	test
 :mvi-consumer	hostTest	test
+:spike:protobuf	hostTest	test
 :scripts:source-roots-fixtures:kmp	dev	production
 :scripts:source-roots-fixtures:kmp	integrationTest	test
 :scripts:detekt-typed-fixtures:kmp	dev	production
