@@ -383,6 +383,12 @@ TEST_SOURCE_DIRS: dict[str, str] = {
     'import-cli/src/test': 'import-cli',
     'detekt-rules/src/test': 'detekt-rules',
     'tools/unwritten-properties/src/test': 'tools:unwritten-properties',
+    # The Protobuf toolchain spike (#3753). It is in the default build, so its
+    # tests are the repository's tests: a change to the spike's schema or to
+    # its test is a change to a test class, and a map that cannot place the
+    # source set answers "no test class claims it" — the answer that lets a
+    # changed test file go unrun.
+    'spike/protobuf/src/commonTest': 'spike:protobuf',
 }
 
 #: The test source sets whose module is NOT in the default build.
@@ -461,6 +467,9 @@ SOURCE_SET_TASKS: dict[str, str] = {
     'import-cli/src/test': ':import-cli:test',
     'detekt-rules/src/test': ':detekt-rules:test',
     'tools/unwritten-properties/src/test': ':tools:unwritten-properties:test',
+    # The spike's tests are common tests: the JVM run is the one that draws
+    # the test cases and takes the `--tests` filter the map puts on it.
+    'spike/protobuf/src/commonTest': ':spike:protobuf:jvmTest',
     # `:androidApp:test` is a LIFECYCLE task in the Android Gradle plugin: it
     # depends on `testDebugUnitTest` and `testReleaseUnitTest` and runs
     # neither. Gradle rejects `--tests` on it — "Unknown command-line option
