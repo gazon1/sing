@@ -228,6 +228,18 @@ internal class SlotFakes(
      * wants to see that fact needs the logger it is written to.
      */
     reminderCleanupLogger: Logger? = null,
+    /**
+     * The coordinator the slot and the cleanup share.
+     *
+     * One coordinator for the whole fixture, so the slot and everything else that
+     * changes a reminder in the same test serialize against each other.
+     *
+     * A test that has to observe the lock itself — a platform test that checks the
+     * cross-process lock is really held while the platform alarm is armed — needs the
+     * coordinator that production uses, not a fresh one: a second coordinator is a
+     * second lock, and the observation would be about the wrong lock.
+     */
+    val reminderMutationCoordinator: ReminderMutationCoordinator = ReminderMutationCoordinator(),
 ) {
     private val cleanupLogger: Logger = reminderCleanupLogger ?: Logger.withTag("TaskReminderCleanup")
     val scheduler = RecordingReminderScheduler(isSupported = remindersSupported)
@@ -243,11 +255,6 @@ internal class SlotFakes(
     val checklistRepo = FakeChecklistRepository()
     val reminderRepo = reminderRepository(currentUser)
 
-    /**
-     * One coordinator for the whole fixture, so the slot and everything else that
-     * changes a reminder in the same test serialize against each other.
-     */
-    val reminderMutationCoordinator = ReminderMutationCoordinator()
     val attachmentsRepo = FakeAttachmentRepository(currentUser = currentUser)
     val notesRepo = FakeNotesRepository(currentUser = currentUser)
     val timeTrackingRepo = FakeTimeTrackingRepository(FakeClock(SLOT_NOW))
@@ -454,6 +461,30 @@ internal class TaskSource(initial: Task? = null) {
     fun emit(task: Task?) {
         _state.value = task
     }
+}
+
+/**
+ * The reminders slot, driven with a caller-supplied coordinator and a schedule probe.
+ *
+ * Public on purpose: the platform tests live in the platform source sets, and they have
+ * to observe the *platform* lock — the Desktop one is a file the kernel holds — while the
+ * production slot arms an alarm. The fixture that builds the slot is shared, so the
+ * platform test does not have to rebuild the whole dependency bundle, and does not have to
+ * reach into the internals of the fixture either.
+ *
+ * [onSchedule] runs inside the platform call, which is inside the coordinator's critical
+ * section: whatever it observes about the lock is observed *while the lock is held*.
+ */
+fun reminderSlotWithScheduleProbe(
+    coordinator: ReminderMutationCoordinator,
+    onSchedule: suspend (Reminder) -> Unit,
+    scope: CoroutineScope,
+    onError: (String) -> Unit = {},
+): TaskRemindersSlot {
+    val fakes = SlotFakes(reminderMutationCoordinator = coordinator)
+    fakes.scheduler.onSchedule = onSchedule
+    val source = TaskSource(task("t1").copy(dueDate = DUE, dueTime = AT_NINE))
+    return reminderSlotCapturingErrors(fakes, source, scope, onError = onError)
 }
 
 internal fun task(
