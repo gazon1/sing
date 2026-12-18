@@ -839,6 +839,35 @@ jobs:
             exit 1
           fi
 
+      # A signature is a claim; only a verification turns it into a fact. The
+      # step below checks the signature of the very file that is about to be
+      # staged, and it fails closed: an MSI whose signature cannot be verified
+      # is not published.
+      #
+      # It reads no secret. The certificate is not needed to check a
+      # signature, and a step that could read the password is a step that can
+      # leak it. The dry-run job has no such step: its MSI is unsigned, and
+      # there is nothing to verify.
+      - name: Verify the MSI signature
+        if: steps.cert.outputs.present == 'true'
+        shell: bash
+        run: |
+          msi="${{ steps.locate.outputs.msi }}"
+          # The same two tools the signing step may use, in the same order:
+          # signtool is the tool of the Windows SDK, osslsigncode the fallback
+          # for a runner that has no SDK. A runner with neither cannot verify
+          # anything, and that is a refusal rather than a pass.
+          if command -v signtool &>/dev/null; then
+            # /pa — verify against the Authenticode policy; /v — say what was
+            # verified, so the log carries the certificate that signed it.
+            signtool verify /pa /v "$msi"
+          elif command -v osslsigncode &>/dev/null; then
+            osslsigncode verify -in "$msi"
+          else
+            echo "::error::Neither signtool nor osslsigncode is available on this runner — the MSI signature cannot be verified" >&2
+            exit 1
+          fi
+
       - name: Stage signed MSI
         if: steps.cert.outputs.present == 'true'
         run: |

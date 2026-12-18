@@ -106,6 +106,21 @@ file.
 
 The policy lives in `.releaserc.json`, and only there:
 
+The rules themselves are the `releaseRules` of that file, and nothing else
+recomputes them:
+
+| Commit type | Release |
+|---|---|
+| `feat` | minor |
+| `fix`, `perf` | patch |
+| a breaking change — `!` after the type, or a `BREAKING CHANGE:` footer | major |
+| `revert`, `docs`, `chore`, `refactor`, `test`, `ci`, `build`, `style` | none |
+
+The table in **The commit convention** is the same rule set written in the
+grammar of a pull request title, because it is the same rule set: the title
+check and the release analyzer read one grammar, and `.releaserc.json` is
+where that grammar is written down.
+
 | Setting | Value | Why |
 |---|---|---|
 | `branches` | `["main"]` | Only `main` publishes. A feature branch, a hotfix branch, a pull request and a manual run never allocate a version. |
@@ -249,14 +264,22 @@ them and leaves them alone. These are the twelve of them:
 
 | Tag | Kind | In `config/docs/releases-snapshot.json` |
 |---|---|---|
-| `v0.1.0` | stable | no |
-| `v0.2.0` | stable | no |
-| `v0.2.1` | stable | yes (draft) |
-| `v0.2.1-rc.1` | candidate | yes (draft) |
-| `v0.2.2` | stable | yes |
-| `v0.2.3-rc.1` … `v0.2.3-rc.7` | candidates | no |
+| `v0.1.0` | stable | no release — the meta gate rejected it |
+| `v0.2.0` | stable | no release — the meta gate rejected it |
+| `v0.2.1` | stable | draft |
+| `v0.2.1-rc.1` | candidate | draft |
+| `v0.2.2` | stable | **published** |
+| `v0.2.3-rc.1` | candidate | draft |
+| `v0.2.3-rc.2` | candidate | no release — the run produced nothing |
+| `v0.2.3-rc.3` … `v0.2.3-rc.6` | candidates | draft |
+| `v0.2.3-rc.7` | candidate | **published** (prerelease) |
 
-All twelve are inside `main`'s history.
+All twelve are inside `main`'s history, and all twelve are described in
+`config/docs/releases-snapshot.json`, each with its state. The gate
+`scripts/check-release-tags.py` compares the snapshot with the `v*` tags of
+the checkout it runs in: a tag the history has and the snapshot does not
+describe is a finding, so the inventory cannot silently fall behind the
+history.
 
 The base the first automatic release counts from is the **highest stable** tag:
 `v0.2.2`. The candidate series `v0.2.3-rc.1 … rc.7` does not move the version
@@ -283,12 +306,22 @@ day's history and promises nothing about the next one. What the analysis does
 establish is the *base*: the release after this one counts from `v0.2.2`, and it
 lands above every version that was published before it.
 
-`config/docs/releases-snapshot.json` is not a substitute for this history. It
-lists the three releases that carry assets; the history carries twelve tags. The
-baseline is read from git, and the test suite reads it from git as well:
+`config/docs/releases-snapshot.json` is the inventory of those tags, not the
+source of the version. The baseline is read from git, and the test suite reads
+it from git as well:
 `scripts/tests/test_release_policy.py` refuses a checkout whose published tags
 have gone missing, points a tag out of `main`'s history, or whose next version
 would not be above every published version.
+
+**A base that the inventory disproves is corrected in the inventory, never in
+the history.** The tags and the releases of this repository are not rewritten:
+they are what the users have, and a version that was published cannot be
+unpublished. So if the measurement of the base and the inventory disagree, the
+procedure is: re-measure with the real tool over the real history (the dry run
+below), fix the *record* — the snapshot, this document, and the tests that read
+it — and let the next release count from the corrected base. A wrong base is
+not corrected by moving a tag; it is corrected by writing down what the history
+actually says.
 
 The audit of this baseline is issue #3640, and it is not finished — see **What
 is still open**. The reasoning behind the blockers is in
@@ -553,6 +586,19 @@ for the operator to check against GitHub's own tag rulesets documentation
 — this repository does not create the ruleset itself, and a rule that was
 written from memory would be a rule nobody had tested.
 
+Read the rule back before trusting it:
+
+```bash
+gh api repos/gazon1/sing/rulesets --jq '.[] | {name, target, enforcement}'
+```
+
+The rule is in place when a `tag` ruleset named `production-release-tags` is
+listed with `enforcement: active` and its `creation` rule names the release
+App installation. The refusal is then GitHub's own: a `v*` tag pushed by a
+person is refused by the server, and the publisher never sees it. This step is
+repository administration — it is not a step of the pipeline, and it cannot be
+run from a workflow.
+
 ## The setup a maintainer has to do once
 
 The repository cannot do these from a file — they are repository administration.
@@ -657,6 +703,36 @@ their key is missing. Step 6 comes after step 5 for a reason: until the
 environment secrets are proven to work, the repository secrets are the only
 copy of the values that exists.
 
+## Turning the automation off
+
+The production automation is switched on by the operator, so it can be
+switched off by the operator too. Nothing has to be deleted, and no tag is
+moved: a release that was published stays published, and the history stays the
+history.
+
+1. **Stop the caller.** The `release` job of `ci.yml` is the only caller of
+   `semantic-release.yml`. Remove that job — or make its condition false —
+   and merge the change. From that moment no push to `main` allocates a
+   version, creates a tag or creates a draft.
+2. **Leave the tag ruleset in place.** A ruleset that refuses a hand-made
+   `v*` tag is what keeps a person from allocating a version by hand while
+   the automation is off. Removing it would open the hole the automation was
+   closing.
+3. **Empty the environments, if the credentials should not stay reachable.**
+   The secrets of `android-signing`, `windows-signing` and `production`
+   are read only by the jobs that name them, and those jobs do not run while
+   the caller is gone — but a key that is no longer needed should not be
+   waiting in an environment for the day the automation is switched on again.
+4. **Leave the published releases and the package repository alone.**
+   `gh-pages` keeps serving the last published repository and the releases
+   page keeps the published releases. Switching the automation off does not
+   take a release back.
+
+Nothing here introduces a second way of computing a version. The version of a
+release is still the tag that semantic-release allocated, and a release cut by
+hand is still a version the pipeline did not allocate — which is why step 2
+matters.
+
 ## The dry runs
 
 | What | How | What it proves | What it does not do |
@@ -699,6 +775,43 @@ allocate, and the publisher would build a release nobody planned. If a
 release has to be cut by hand, the pipeline is broken — fix the pipeline
 instead of working around it.
 
+### The recovery drill
+
+The table above says what the system does on its own. A drill says it, out
+loud, on a release that was never meant to be public — because a recovery
+procedure that has never been run is a procedure nobody knows.
+
+| Scenario | What the system does by itself | What a person has to do |
+|---|---|---|
+| The build of one package fails | the job fails, the draft stays a draft, nothing is published | fix the build, re-run the publisher for the same tag |
+| An artifact check fails | the check stops the job before the upload; the draft keeps the assets it had | fix what the check found, re-run the publisher for the same tag |
+| GitHub could not attach a file | the comparison of the file set fails; the release is not published | re-run the publisher for the same tag — the assets are uploaded again with `--clobber` |
+| The publication failed | the draft stays a draft; the production repository is rolled back and verified | re-run the publisher for the same tag |
+| The workflow was re-run | the same tag, the same SHA, the same version and the same file set; no second release | nothing |
+| The draft survived a failed build | the publisher completes that draft; it never creates a second one and never deletes it | nothing |
+| The base of the version is wrong | nothing — the pipeline counts from the tags of the history | fix the record (the snapshot, this document), never the tags |
+| The file set of the draft is damaged | the publisher refuses: the set it finds is not the set it built | re-run the publisher for the same tag |
+
+Two rules bound a drill:
+
+- **A drill allocates no version and publishes no version.** The dry runs
+  (`semantic-release.yml` → *Run workflow*, and `release.yml` →
+  *Run workflow*) build and verify without allocating anything: the first
+  computes a version and writes it nowhere, the second never reaches the
+  `publish` job.
+- **A drill is not run on `main` with the production identity.** The
+  rehearsals that exercise the publishing path itself — the rollback of the
+  production repository, the publication of the draft — are run by the
+  operator, with the operator's own credentials and the operator's own risk,
+  against a repository whose ruleset refuses the production App's tag.
+  This repository has no rehearsal path of its own, and it does not invent
+  one: the constraint is recorded in **What is still open**, and the drill of
+  #3640 is what has to settle it.
+
+The log of the drill — the tag it ran on, the scenario it exercised and what
+the system did — is what closes the requirement. A drill without a log is an
+opinion.
+
 ## Where the pieces live
 
 | Thing | Where |
@@ -716,7 +829,22 @@ instead of working around it.
 | The title check's own tests | `scripts/tests/test_pr_title_check.py` |
 | The version facts' own tests | `scripts/tests/test_release_versions.py` |
 | The publisher's own tests | `scripts/tests/test_release_update_channels.py` |
+| The specification of the release system | `specs/017-release-pipeline/spec.md` — what the pipeline has to be, not how to run it |
+| The register of the specification | `specs/017-release-pipeline/traceability.md` — every requirement, the file that implements it and the test that checks it |
 | The decisions | `docs/decisions/2026-12-16-*.md`, `docs/decisions/2026-12-17-*.md`, `docs/decisions/2026-12-18-*.md` |
+
+Who answers what:
+
+| Question | The one that answers it |
+|---|---|
+| What is the next version? | `semantic-release`, reading `.releaserc.json` |
+| What is built, and from which commit? | the release workflow, `release.yml` |
+| Is this file good enough to ship? | the checks of the publisher and `scripts/release/` |
+| When does the release become public? | the `publish` job of `release.yml`, on the draft semantic-release created |
+| Is this change allowed to merge? | the `CI gate` job of `ci.yml` |
+
+One question, one answer. Two components that answer the same question
+disagree eventually, and the disagreement is found by a user, not by a gate.
 
 ## What is still open
 
@@ -733,17 +861,28 @@ highest is `2008`), and the offset `10_000_000` is above all of them.
 What the baseline audit has established so far is the *selection*: the tag the
 first automatic release counts from is `v0.2.2`, the highest stable tag of the
 twelve, and the measurement that shows it is written down in **The bootstrap**.
-What it has not established is the *inventory* — the frozen list of which of
-those tags were really published, with which artifacts and which version codes,
-reconciled tag by tag against the releases that carry assets. The recovery and
-rollback drill of a partially failed release — the rehearsal described in
-`docs/how-to/update-channels.md` — has not been run against this pipeline
-either.
+The *inventory* is established too: `config/docs/releases-snapshot.json`
+describes all twelve tags with their state — published, draft, or no release
+with the reason why — reconciled against the releases that carry assets, and
+the gate refuses a tag the history has and the inventory does not.
+
+What is **not** done is the *rehearsal*: the recovery and rollback drill of a
+partially failed release — the drill described in **The recovery drill** and in
+`docs/how-to/update-channels.md` — has not been run against this pipeline.
+Its log, not its description, is what closes it.
 
 **Until both are done, the production automation stays off.** It is not switched
 on by a file in this repository: it is switched on by the operator, and only
 after the conditions of this document are met — the tag ruleset in place, the
 release App created and installed, the environments carrying their secrets.
+
+The open items, with the requirement each of them answers:
+
+| What is open | Requirement | Issue |
+|---|---|---|
+| The tag ruleset is not created — it is repository administration, and a rule that names an App that does not exist yet would refuse the pipeline's own tag | FR-030 | #3640 |
+| The recovery drill has not been run, so its log does not exist yet | FR-036 | #3640 |
+| The issues whose checklist this work answers are still open | — | #3578, #3636, #3637, #3638, #3639, #3648 |
 
 **There is no rehearsal mechanism in this pipeline, and none is invented
 here.** A rehearsal on a prerelease tag was the earlier idea, and it does not

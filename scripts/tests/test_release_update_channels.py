@@ -665,6 +665,87 @@ class DryRunSecretBoundaryTest(unittest.TestCase):
         stage = step_named(job, "Stage the unsigned MSI")
         self.assertIn("windows-x64.msi", stage["run"])
 
+    def test_the_signed_msi_is_verified_before_it_is_staged(self):
+        # Signing is not verifying: the fact that a certificate was applied to
+        # the file says nothing about whether the file carries a valid
+        # signature. The step below is the check that turns the first into the
+        # second, and it has to happen before the installer is staged and
+        # uploaded.
+        job = self.jobs["desktop-windows"]
+        names = step_names(job)
+        self.assertIn("Verify the MSI signature", names)
+        signed = names.index("Sign MSI (Authenticode)")
+        verified = names.index("Verify the MSI signature")
+        staged = names.index("Stage signed MSI")
+        self.assertLess(signed, verified)
+        self.assertLess(verified, staged)
+
+        step = step_named(job, "Verify the MSI signature")
+        run = step["run"]
+        # The signature is verified with a tool that can verify it — the same
+        # two tools the signing step may use.
+        self.assertIn("signtool verify", run)
+        self.assertIn("osslsigncode verify", run)
+        # Fail-closed: a runner with no verification tool refuses instead of
+        # publishing an unverified installer.
+        self.assertIn("exit 1", run)
+        # The step reads no secret. The certificate is not needed to check a
+        # signature, and a step that can read the password is a step that can
+        # leak it.
+        self.assertNotIn("secrets.", str(step.get("env") or ""))
+        self.assertNotIn("WINDOWS_CERT", str(step))
+        # A failed verification must not be ignored: no `continue-on-error`,
+        # no `|| true`.
+        self.assertNotIn("continue-on-error", step)
+        self.assertNotIn("|| true", run)
+
+    def test_the_unsigned_msi_is_not_verified(self):
+        # The dry run has no certificate, so its MSI carries no signature, so
+        # there is nothing to verify: a verification step there would fail
+        # the dry run for the wrong reason.
+        job = self.jobs["desktop-windows-dry-run"]
+        self.assertNotIn("Verify the MSI signature", step_names(job))
+
+    def test_the_publish_refuses_an_incomplete_or_unverified_file_set(self):
+        publish = self.jobs["publish"]
+        names = step_names(publish)
+
+        # The set that was built and the set that was uploaded are compared
+        # name by name: a file that did not reach the draft, or a file that
+        # was never built, stops the release.
+        assets = step_named(publish, "Verify the draft release assets")["run"]
+        self.assertIn("expected=", assets)
+        self.assertIn("actual=", assets)
+        self.assertIn('[ "$expected" = "$actual" ]', assets)
+        # And the files that reached the draft are the ones whose checksums
+        # were written: the sums are verified after the upload, on the
+        # downloaded copy.
+        self.assertIn("sha256sum -c SHA256SUMS.txt", assets)
+
+        # The manifest and the checksums are part of the set: they are built
+        # before the upload, so the comparison above covers them too.
+        manifest = step_named(publish, "Artifact manifest")["run"]
+        self.assertIn("dist/MANIFEST.txt", manifest)
+        checksums = step_named(publish, "Checksums")["run"]
+        self.assertIn("SHA256SUMS.txt", checksums)
+
+        # The comparison happens before the release is published — a release
+        # whose file set was never verified is never public.
+        self.assertLess(
+            names.index("Verify the draft release assets"),
+            names.index("Publish the verified release"),
+        )
+
+        # The platform packages are required by the job conditions, not by
+        # luck: the Android and the desktop jobs must have succeeded, and the
+        # Windows one must have succeeded whenever there is a certificate to
+        # sign the MSI with.
+        condition = str(publish.get("if"))
+        self.assertIn("needs.android.result == 'success'", condition)
+        self.assertIn("needs.desktop.result == 'success'", condition)
+        self.assertIn("needs.desktop-windows.outputs.msi != 'true'", condition)
+        self.assertIn("needs.desktop-windows.result == 'success'", condition)
+
     def test_the_dry_run_artifacts_carry_a_name_of_their_own(self):
         # The publisher downloads every artifact named `release-*`. An unsigned
         # APK and an unsigned MSI must not answer to the names the publisher
@@ -807,6 +888,32 @@ class ReleaseDocumentationTest(unittest.TestCase):
         ).read_text(encoding="utf-8")
         for environment in ("android-signing", "windows-signing", "production"):
             self.assertIn(f"{BACKTICK}{environment}{BACKTICK}", adr)
+
+    def test_the_document_points_at_the_specification_of_the_release_system(self):
+        # The specification says what the pipeline has to be; the how-to says
+        # how to run it. A newcomer has to be able to find the first from the
+        # second, and the register is what turns "it is in force" into
+        # something a machine can check.
+        self.assertIn("specs/017-release-pipeline/spec.md", self.doc)
+        self.assertIn("specs/017-release-pipeline/traceability.md", self.doc)
+        for path in ("specs/017-release-pipeline/spec.md",
+                     "specs/017-release-pipeline/traceability.md"):
+            self.assertTrue((ROOT / path).is_file(), path)
+
+    def test_the_document_says_how_to_turn_the_automation_off(self):
+        # The automation is switched on by the operator, so the way to switch it
+        # off has to be written down as well — without moving a tag and without
+        # a second way of computing a version.
+        self.assertIn("## Turning the automation off", self.doc)
+        section = self.doc.split("## Turning the automation off", 1)[1].split("\n## ", 1)[0]
+        # The caller of the release workflow is what has to go.
+        self.assertIn("ci.yml", section)
+        self.assertIn("semantic-release.yml", section)
+        # The tag ruleset stays: it is what refuses a hand-made tag while the
+        # automation is off.
+        self.assertIn("ruleset", section)
+        # No second version authority.
+        self.assertNotIn("release_version.py", section)
 
 
 if __name__ == "__main__":

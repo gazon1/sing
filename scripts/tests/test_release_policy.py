@@ -790,6 +790,58 @@ class ReleaseConfigurationTest(unittest.TestCase):
             self.assertNotIn("release:minor", text)
             self.assertNotIn("release:patch", text)
 
+    def test_nothing_else_calculates_the_next_version(self) -> None:
+        # The version of a release is decided by semantic-release and written down
+        # in `.releaserc.json`. A second place that maps a commit type to a version
+        # bump is a second authority over the same decision: the two would drift,
+        # and the drift would show up as a release whose name disagrees with its
+        # notes.
+        #
+        # The shape looked for is a commit type and a version bump in the same
+        # line — the shape a rule of its own takes wherever it is written. The
+        # test files are excluded: they PROVE the rules and therefore quote them.
+        type_word = re.compile(r"\b(feat|fix|perf|revert|chore|refactor|docs|style)\b")
+        bump_word = re.compile(r"\b(minor|major|patch)\b")
+        suspicious: list[str] = []
+        for path in sorted((ROOT / "scripts").rglob("*")) + sorted((ROOT / ".github").rglob("*")):
+            if not path.is_file():
+                continue
+            if "tests" in path.parts or path.suffix in {".pyc", ".png", ".jar"}:
+                continue
+            if path.suffix not in {".py", ".sh", ".yml", ".yaml", ".ps1", ".json"}:
+                continue
+            if path.name == ".releaserc.json":
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (UnicodeDecodeError, OSError):
+                continue
+            for number, line in enumerate(text.splitlines(), start=1):
+                if type_word.search(line) and bump_word.search(line):
+                    suspicious.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
+        self.assertEqual(
+            suspicious,
+            [],
+            "правило «тип коммита → размер версии» продублировано вне .releaserc.json:\n"
+            + "\n".join(suspicious),
+        )
+
+    def test_the_release_rules_are_not_written_anywhere_but_the_configuration(self) -> None:
+        # The plugin and its options are named in the configuration and in the
+        # lockfile that installs it. A workflow that configured the analyzer a
+        # second time would be a second policy, whether or not the options differ.
+        for path in sorted((ROOT / "scripts").rglob("*")) + sorted((ROOT / ".github").rglob("*")):
+            if not path.is_file() or "tests" in path.parts:
+                continue
+            if path.suffix not in {".py", ".sh", ".yml", ".yaml", ".ps1"}:
+                continue
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn(
+                "releaseRules",
+                text,
+                f"{path.relative_to(ROOT)} описывает правила релиза второй раз",
+            )
+
     def test_the_release_rules_have_one_home(self) -> None:
         # The rules are in .releaserc.json and nowhere else. A workflow that
         # spelled out a rule of its own would be a second authority over the
