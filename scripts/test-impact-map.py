@@ -462,6 +462,14 @@ POPULATIONS_FILE = 'config/test-populations.properties'
 #: has two costs that are easy to mistake for something else".
 GRADLE = './gradlew'
 
+#: The branch the change is measured against when no base is named.
+DEFAULT_BASE = 'origin/main'
+
+#: The revision a push event carries when the branch did not exist before the
+#: push: the all-zero SHA. It names no commit, so it is the absence of a
+#: baseline and not a measurement that found nothing wrong.
+ZERO_REVISION = '0' * 40
+
 #: What the map prints on stdout when the change selects no test class.
 #:
 #: The caller reads stdout, so this line is what tells it that the selection
@@ -696,6 +704,11 @@ def _scope_from_tail(tail: str) -> str:
                 return f'{marker}.{parts[index + 1]}'
             return marker
     return ''
+
+
+def _is_zero_revision(ref: str) -> bool:
+    """Whether the ref is the all-zero revision — the absence of a commit."""
+    return ref == ZERO_REVISION
 
 
 def changed_paths(base: str) -> list[str]:
@@ -1124,7 +1137,7 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
     caller reads has to be the same answer whatever the tree holds.
     """
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('--base', default='origin/main',
+    parser.add_argument('--base', default=DEFAULT_BASE,
                         help='What the change is measured against.')
     parser.add_argument('--explain', action='store_true',
                         help='Print why each test class is in the map.')
@@ -1141,6 +1154,20 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
                               'local recipe passes the private wrapper (./gw), '
                               'not the shared ~/.gradle.'))
     args = parser.parse_args(argv)
+
+    # The first push of a branch has no previous revision: the push event
+    # carries the zero SHA, which names no commit. It is the absence of a
+    # baseline, not a measurement that found nothing - so the map falls back
+    # to the default base branch and says so out loud.
+    base = args.base
+    if _is_zero_revision(base):
+        print(
+            'test-impact-map: the base is the zero revision — this push has no '
+            'previous revision, so the change is measured against the default '
+            'base branch instead',
+            file=sys.stderr,
+        )
+        base = DEFAULT_BASE
 
     # The inventory of the production roots is the map's INPUT, and a broken
     # input is not an empty answer: a malformed line, a duplicate or a root
@@ -1165,7 +1192,7 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
         return 2
 
     try:
-        changed = changed_paths(args.base) if paths is None else paths
+        changed = changed_paths(base) if paths is None else paths
     except UnresolvableBaseRef as error:
         print(f'test-impact-map: {error}', file=sys.stderr)
         return 2
@@ -1175,8 +1202,8 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
     # would answer a different question — and the answer it would give
     # ("this change claims no test class") is the one that reads like a
     # verdict about a change that was already published.
-    if not changed and paths is None and base_contains_head(args.base):
-        report_base_contains_head(args.base)
+    if not changed and paths is None and base_contains_head(base):
+        report_base_contains_head(base)
         return 0
 
     selected: list[str] = []

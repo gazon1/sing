@@ -5,6 +5,7 @@ import com.singularity.todo.core.sync.BatchPushResponse
 import com.singularity.todo.core.sync.DeviceRegistration
 import com.singularity.todo.core.sync.DeviceRegistrySnapshot
 import com.singularity.todo.core.sync.DocType
+import com.singularity.todo.core.sync.ProfileSnapshot
 import com.singularity.todo.core.sync.SyncApiClient
 import com.singularity.todo.core.sync.SyncDeviceApi
 import com.singularity.todo.core.sync.SyncEvent
@@ -90,11 +91,11 @@ class SwitchableSyncApiClient(private val delegate: SyncApiClient) :
         return page
     }
 
-    override suspend fun getProfileSnapshot(): List<JsonObject> {
+    override suspend fun getProfileSnapshot(): ProfileSnapshot {
         gate()
-        val documents = delegate.getProfileSnapshot()
+        val snapshot = delegate.getProfileSnapshot()
         loseAnswer()
-        return documents
+        return snapshot
     }
 
     override suspend fun registerDevice(registration: DeviceRegistration) {

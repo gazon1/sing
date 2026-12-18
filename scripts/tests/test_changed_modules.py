@@ -1314,4 +1314,4 @@ class DetektTasksTest(unittest.TestCase):
         with contextlib.redirect_stdout(buffer):
             changed.main(['--detekt-tasks'])
         for line in buffer.getvalue().splitlines():
-            self.assertRegex(line, r'^:[\w-]+:detekt$')
+            self.assertRegex(line, r'^:[\w-]+(?::[\w-]+)*:detekt$')
