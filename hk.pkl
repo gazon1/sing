@@ -225,6 +225,18 @@ hooks {
         check = "python3 scripts/check-doc-dead-refs.py --strict"
       }
 
+      // The Protobuf contract's structural gate (#3754).
+      //
+      // The same command CI runs, with the same pinned Buf and the same
+      // rules: `mise install` puts the pinned Buf on PATH, and the script
+      // falls back to `mise exec -- buf` when it is not there. The comparison
+      // is against the merge-base of the base branch — a branch that rewrites
+      // the contract and checks the rewrite against itself proves nothing.
+      ["gate: the Protobuf contract breaks no schema"] {
+        exclusive = true
+        check = "python3 scripts/check-buf-breaking.py"
+      }
+
       ["gate: shell entries have a disposition"] {
         exclusive = true
         check = "python3 scripts/check-shell-inventory.py"
@@ -405,6 +417,23 @@ hooks {
         check = "./gw :mvi-consumer:verifyConsumerBoundary --quiet"
       }
 
+      // The Protobuf toolchain spike (#3753). Its suite is five contract
+      // tests over generated code, and it is the evidence that the generated
+      // code behaves the same on the two targets the product ships — the
+      // Android host test is not a formality, it is the second half of the
+      // claim.
+      ["spike:protobuf:jvmTest"] {
+        exclusive = true
+        profiles = List("full")
+        check = "./gw :spike:protobuf:jvmTest --quiet -Pcoverage.enabled=false"
+      }
+
+      ["spike:protobuf:testAndroidHostTest"] {
+        exclusive = true
+        profiles = List("!fast")
+        check = "./gw :spike:protobuf:testAndroidHostTest --quiet -Pcoverage.enabled=false"
+      }
+
       // The source roots inventory against the build that declares them. The
       // check needs the model of the build, and the model comes from Gradle —
       // so this step runs the Gradle task that writes the model and judges the
@@ -515,7 +544,7 @@ hooks {
       ["detekt"] {
         exclusive = true
         profiles = List("full")
-        check = "./gw :shared:detekt :core-database:detekt :core-domain:detekt :core-base:detekt :desktopApp:detekt :androidApp:detekt :detekt-rules:detekt :import-cli:detekt :mvi:detekt :mvi-consumer:detekt --quiet"
+        check = "./gw :shared:detekt :core-database:detekt :core-domain:detekt :core-base:detekt :desktopApp:detekt :androidApp:detekt :detekt-rules:detekt :import-cli:detekt :mvi:detekt :mvi-consumer:detekt :spike:protobuf:detekt --quiet"
       }
 
       ["detekt (changed files only)"] {
