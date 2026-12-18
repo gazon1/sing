@@ -1,0 +1,13 @@
+// The negative control of the symlink: the import names a path INSIDE the
+// configuration root, and the path is a symlink to a module OUTSIDE it.
+//
+// The path is what the module names, so a policy that only looked at the
+// path would let the import through. The module that the symlink points at
+// is created by the scenario next to the configuration root.
+
+module com.singularity.todo.core.config.SymlinkEscape
+
+import "escape/Outside.pkl"
+
+/// The section the module behind the symlink would provide.
+outside: Outside = new Outside {}

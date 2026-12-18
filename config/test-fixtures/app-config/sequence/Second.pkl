@@ -1,0 +1,7 @@
+// The module of the SECOND generation of the sequence scenario: it replaces
+// the module of the first one, in a package of its own.
+
+module com.example.second.Second
+
+/// A value the module carries.
+value: String = "second"
