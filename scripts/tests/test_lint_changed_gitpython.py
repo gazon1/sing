@@ -27,6 +27,21 @@ sys.modules["lint_changed"] = lint_changed
 spec.loader.exec_module(lint_changed)
 
 
+class ScopedFormattingCommandTest(unittest.TestCase):
+    def test_exact_changed_kotlin_paths_reach_the_cli(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            changed = ['Ünïcode name.kt', 'settings.gradle.kts']
+            for path in [*changed, 'Unchanged.kt', 'note.md']:
+                (root / path).write_text('content', encoding='utf-8')
+            with mock.patch.object(lint_changed, 'ROOT', root), mock.patch.dict(
+                lint_changed.os.environ, {'LINT_CHANGED_KTLINT': sys.executable},
+            ):
+                files = lint_changed.kotlin_files([*changed, 'note.md', 'Deleted.kt'])
+                command = lint_changed.ktlint_command(files)
+            self.assertEqual(command, [sys.executable, str(root / 'scripts/ktlint-files.py'), '--', *changed])
+
+
 class ToolingVenvTest(unittest.TestCase):
     """Where the uv project environment that has GitPython is looked for."""
 

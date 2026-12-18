@@ -18,8 +18,8 @@ So the list is a FILE, and the file says four things about every root:
 Two files, because "not covered" is a fact and not an absence:
 
 * `config/source-roots.tsv` — the production roots;
-* `config/source-roots-excluded.tsv` — the modules the selector deliberately
-  does not map, each with the reason.
+* `config/source-roots-excluded.tsv` — the modules and conditional directories
+  the selector deliberately does not map, each with the reason.
 
 A module that is in neither file is a module the build has and the inventory
 does not know — and the Gradle task (`verifySourceRootsInventory`) says so.
@@ -79,6 +79,21 @@ UNFINISHED = 'not mapped yet'
 
 
 @dataclass(frozen=True)
+class ConditionalDirectoryExclusion:
+    """An additional compiled directory the selector deliberately does not map."""
+
+    module: str
+    source_set: str
+    path: str
+    when_module: str
+    reason: str
+
+    @property
+    def key(self) -> tuple[str, str]:
+        return self.module, self.source_set
+
+
+@dataclass(frozen=True)
 class SourceRoot:
     """One production source root of one module."""
 
@@ -118,6 +133,7 @@ class Inventory:
 
     roots: tuple[SourceRoot, ...] = ()
     excluded: tuple[Exclusion, ...] = ()
+    conditional_exclusions: tuple[ConditionalDirectoryExclusion, ...] = ()
 
     def tree_roots(self, tree: str) -> tuple[str, ...]:
         """The roots that belong to a tree, as paths with a trailing slash."""
@@ -322,14 +338,27 @@ def read_roots(
     return roots, problems
 
 
-def read_exclusions(path: pathlib.Path) -> tuple[list[Exclusion], list[str]]:
-    """The modules a file excludes, and the problems it has."""
+def read_exclusions(path: pathlib.Path) -> tuple[list[Exclusion], list[ConditionalDirectoryExclusion], list[str]]:
+    """Excluded modules and conditional directories, and their declaration problems."""
     problems: list[str] = []
     exclusions: list[Exclusion] = []
+    conditional: list[ConditionalDirectoryExclusion] = []
     seen: dict[str, int] = {}
+    seen_conditional: set[tuple[str, str]] = set()
 
     for number, raw in data_lines(path):
         fields = raw.split('\t')
+        if len(fields) == 5:
+            module, source_set, directory, when_module, reason = (field.strip() for field in fields)
+            entry = ConditionalDirectoryExclusion(module, source_set, directory, when_module, reason)
+            if not is_module(module) or not source_set or not directory or not is_module(when_module) or not reason:
+                problems.append(f'line {number}: incomplete conditional directory exclusion')
+            elif entry.key in seen_conditional:
+                problems.append(f'line {number}: {module} / {source_set} has two conditional exclusions')
+            else:
+                seen_conditional.add(entry.key)
+                conditional.append(entry)
+            continue
         if len(fields) != len(EXCLUDED_FIELDS):
             problems.append(
                 f'line {number}: expected {len(EXCLUDED_FIELDS)} tab-separated fields '
@@ -367,7 +396,7 @@ def read_exclusions(path: pathlib.Path) -> tuple[list[Exclusion], list[str]]:
         seen[module] = number
         exclusions.append(Exclusion(module, category, reason))
 
-    return exclusions, problems
+    return exclusions, conditional, problems
 
 
 def structural_problems(roots: list[SourceRoot], root: pathlib.Path) -> list[str]:
@@ -423,6 +452,7 @@ def load(root: pathlib.Path, known_trees: set[str] | None = None) -> Inventory:
 
     roots: list[SourceRoot] = []
     exclusions: list[Exclusion] = []
+    conditional: list[ConditionalDirectoryExclusion] = []
 
     if not roots_path.is_file():
         problems.append(f'{ROOTS_FILE} is missing — the production roots are not written down')
@@ -435,7 +465,7 @@ def load(root: pathlib.Path, known_trees: set[str] | None = None) -> Inventory:
             f'{EXCLUDED_FILE} is missing — the modules the selector does not map are not written down',
         )
     else:
-        exclusions, exclusion_problems = read_exclusions(excluded_path)
+        exclusions, conditional, exclusion_problems = read_exclusions(excluded_path)
         problems.extend(exclusion_problems)
 
     excluded_modules = {exclusion.module for exclusion in exclusions}
@@ -446,8 +476,27 @@ def load(root: pathlib.Path, known_trees: set[str] | None = None) -> Inventory:
             )
 
     problems.extend(structural_problems(roots, root))
+    mapped_roots = {entry.key: entry for entry in roots}
+    declared_modules = excluded_modules | {entry.module for entry in roots}
+    for exclusion in conditional:
+        mapped = mapped_roots.get(exclusion.key)
+        label = f'{exclusion.module} / {exclusion.source_set}'
+        if mapped is None:
+            problems.append(f'{label} excludes a conditional directory but has no mapped root')
+        elif any(
+            root_belongs_to_directory(entry.path, exclusion.path)
+            or root_belongs_to_directory(exclusion.path, entry.path)
+            for entry in roots
+        ):
+            problems.append(f'{label} excludes `{exclusion.path}`, which overlaps a mapped root')
+        if exclusion.when_module not in declared_modules:
+            problems.append(f'{label} has an exclusion conditional on unknown module {exclusion.when_module}')
+        for problem in path_problems(exclusion.path):
+            problems.append(f'{label} excludes `{exclusion.path}`: {problem}')
+        if not (root / exclusion.path).is_dir():
+            problems.append(f'{label} excludes `{exclusion.path}`, which does not exist')
 
     if problems:
         raise InventoryError(problems)
 
-    return Inventory(tuple(roots), tuple(exclusions))
+    return Inventory(tuple(roots), tuple(exclusions), tuple(conditional))

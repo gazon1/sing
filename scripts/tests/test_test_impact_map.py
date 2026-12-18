@@ -1399,6 +1399,11 @@ class SourceRootsInventoryTest(unittest.TestCase):
                 continue
             self.assertIn(f'{source_root.path}/', impact.TREE_PATHS['commonMain'])
 
+    def test_the_conditional_pro_overlay_keeps_its_existing_selector_scope(self):
+        path = 'androidApp/src/pro/kotlin/Conditional.kt'
+        self.assertIsNone(impact.INVENTORY.module_of(path))
+        self.assertFalse(impact._is_production(path))
+
     def test_the_modules_the_selector_does_not_map_are_written_down(self):
         """"Not covered" is a fact, and it is written down.
 

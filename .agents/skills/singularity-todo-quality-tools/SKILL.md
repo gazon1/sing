@@ -1,6 +1,6 @@
 ---
 name: singularity-todo-quality-tools
-description: Run detekt, ktlint, and kover on the Singularity Todo KMP project. Use whenever you need to check code quality, auto-fix formatting, generate coverage reports, or run the full check pipeline. Covers detekt 2.0.0-alpha.8 (Kotlin 2.5.0 compatible), the standalone ktlint CLI 1.8.0 for formatting, and kover 0.9.9 for coverage.
+description: Run detekt, ktlint, and kover on the Singularity Todo KMP project. Use whenever you need to check code quality, auto-fix formatting, generate coverage reports, or run the full check pipeline. Covers detekt 2.0.0-alpha.8 (Kotlin 2.5.0 compatible), ktlint 1.8.0 through Gradle and the scoped CLI for formatting, and kover 0.9.9 for coverage.
 ---
 
 # Quality Tools — detekt, ktlint, kover
@@ -10,14 +10,14 @@ description: Run detekt, ktlint, and kover on the Singularity Todo KMP project. 
 | Tool | Version | Role |
 |---|---|---|
 | **detekt** | 2.0.0-alpha.8 | Static analysis: logic, complexity, naming, performance, exceptions |
-| **ktlint** | 1.8.0 (standalone CLI) | Formatting, imports, whitespace — a separate tool, not a detekt plugin |
+| **ktlint** | 1.8.0 (Gradle plugin and scoped CLI) | Formatting, imports, whitespace — a separate tool, not a detekt plugin |
 | **kover** | 0.9.9 | Code coverage for `shared` (all KMP source sets) + `desktopApp` |
 
 **Why detekt 2.x alpha?** — Stable 1.23.8 was compiled against Kotlin 2.0.21 and refuses to run under Kotlin 2.5.0. 2.0.0-alpha.8 explicitly targets Kotlin 2.5.0 (2.0.0-alpha.6 was for Kotlin 2.4.10).
 
 ## Key conventions
 
-- ktlint is a **standalone CLI** (pinned in `mise.toml`), not a detekt plugin: detekt owns the semantics, ktlint owns the layout, and neither one corrects the other's findings
+- ktlint owns layout through the Gradle plugin and the explicit-file CLI; both use the engine pinned in `mise.toml`. detekt owns semantics
 - ktlint rules are configured in **`.editorconfig`** (`ktlint_*` keys), not in `config/detekt/detekt.yml` — that file holds the semantic rules only
 - ktlint rule IDs are **kebab-case** (e.g. `no-wildcard-imports`, `max-line-length`), and they are switched off with `ktlint_standard_<rule-id> = disabled`
 - Baseline files at `config/detekt/baseline-{shared,desktopApp}.xml` absorb existing violations — **do not edit them manually**
@@ -28,8 +28,8 @@ description: Run detekt, ktlint, and kover on the Singularity Todo KMP project. 
 
 ```bash
 just lint            # run ktlint and detekt — enforcing
-just ktlint          # check the formatting with the ktlint CLI (seconds)
-just ktlint-fix      # format the tree with the ktlint CLI
+just ktlint          # check full-tree formatting through Gradle
+just ktlint-fix      # format the Git-selected tree through Gradle
 just detekt-fix      # report detekt violations (--auto-correct is broken; see ADR 2026-10-09)
 just detekt-baseline # regenerate baseline files (manual-fix pass)
 just coverage        # aggregated kover XML → build/reports/kover/
@@ -43,9 +43,10 @@ just tcheck          # full pipeline: tests + assembleDebug + lint
 ## Direct Gradle commands
 
 ```bash
-# ktlint — the formatting, as a standalone tool
-python3 scripts/ktlint-lint.py                                  # check (enforcing)
-python3 scripts/ktlint-lint.py --format                         # format
+# ktlint — full tree and an explicit path check
+./gw ktlintCheck --continue
+./gw ktlintFormat --continue
+python3 scripts/ktlint-files.py -- path/to/File.kt
 
 # detekt
 ./gradlew :shared:detekt :desktopApp:detekt                    # check (enforcing)

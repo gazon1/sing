@@ -169,11 +169,14 @@ wrapping, imports, line length — belong to ktlint, and they are configured in
 `.editorconfig`, not in detekt. The two are separate tools now, run separately:
 
 ```bash
-just ktlint        # the layout — seconds
+just ktlint        # full-tree layout check through Gradle
 just detekt        # the semantics — minutes
 ```
 
 ADR `2026-11-02-ktlint-cli-replaces-the-detekt-formatting-layer.md`.
+The maintained Gradle ktlint plugin owns full-tree check and format tasks.
+The pinned CLI is retained for the explicit staged and changed paths, as
+recorded in `2026-12-19-gradle-owns-full-tree-ktlint.md`.
 
 ## Python tooling
 

@@ -366,10 +366,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      # This job needs no Gradle home. Nothing here resolves the build:
-      # the dependency-usage gate that did is gone (ADR 2026-12-04), and the
-      # checks below are the ones that answer a question about the change
-      # under review.
+      # Most static gates read repository files. The coverage measurement list
+      # is checked against the live Gradle model in the coverage contract step.
 
       # uv manages the Python toolchain and project dependencies from pyproject.toml.
       # python-version is still declared so setup-python pins the interpreter;
@@ -468,8 +466,17 @@ jobs:
         run: python3 scripts/check-checkout-invariants.py
       - name: settings read by a feature
         run: python3 scripts/check-dead-settings.py --quiet
+      - uses: ./.github/actions/setup-jvm-gradle
+        with:
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+          cache-disabled: ${{ (github.event_name == 'workflow_dispatch' && inputs.cold_cache == true) || (github.event_name == 'schedule' && github.event.schedule == '0 6 * * 0') }}
+      - uses: ./.github/actions/setup-android-sdk
       - name: the coverage contract holds
-        run: python3 scripts/check-coverage-contract.py
+        run: |
+          python3 scripts/check-coverage-contract.py
+          ./gradlew verifyCoverageTaskList
+      - name: Coverage task list model controls
+        run: COVERAGE_MODEL_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_check_coverage_task_list.py' -v
       - name: selectable text coverage
         run: python3 scripts/check-selectable-text-coverage.py --quiet --check
       - name: resource bundles stay in parity
@@ -692,7 +699,9 @@ jobs:
       # is a change the selector silently stops seeing — and the failure mode
       # of a stale inventory is a SMALLER selection, not a red build.
       - name: Source roots inventory matches the build
-        run: ./gradlew verifySourceRootsInventory --quiet
+        run: |
+          ./gradlew verifySourceRootsInventory -PwithPro=true --quiet
+          ./gradlew verifySourceRootsInventory --quiet
 
       # The facts only the build can answer, checked against the model the
       # gate above just wrote.
@@ -796,9 +805,11 @@ jobs:
       # is a tree nobody has formatted yet. Blocking — a soft step here would
       # read as a gate.
       - name: ktlint (formatting)
-        run: python3 scripts/ktlint-lint.py --require
+        run: ./gradlew ktlintCheck --continue
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: ktlint scope and parity controls
+        run: KTLINT_GRADLE_FIXTURES=1 python3 -m unittest discover -s scripts/tests -p 'test_check_sh_format_step.py' -v
 
       # The verdict: the modules CI judges, as ONE invocation, because
       # this one does not correct anything — `--auto-correct` is what only
@@ -1168,7 +1179,7 @@ jobs:
       # set until the update gate's decision logic was extracted into testable
       # ports; the suite that exists now is a JVM suite, it needs no device, and
       # a task that is not named in the invocation that runs the tests is a
-      # suite whose breakage nobody sees. `scripts/check-coverage-task-list.py`
+      # suite whose breakage nobody sees. `verifyCoverageTaskList`
       # is the gate that answers the broader question — does a project in the
       # coverage denominator have a test source set with files in it.
       #
@@ -1276,7 +1287,7 @@ jobs:
         # `:androidApp:test` IS named here: the module has a JVM unit-test
         # source set now (`src/test/`), the suite runs without a device, and a
         # suite that is not named in the invocation is a suite whose breakage
-        # nobody sees. `scripts/check-coverage-task-list.py` is the gate that
+        # nobody sees. `verifyCoverageTaskList` is the gate that
         # answers the broader question — does a project in the coverage
         # denominator have a test source set with files in it.
         run: |

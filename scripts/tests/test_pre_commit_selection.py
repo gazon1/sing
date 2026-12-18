@@ -69,6 +69,9 @@ import pathlib
 import sys
 
 pathlib.Path('ktlint-args.txt').write_text('\\n'.join(sys.argv[1:]), encoding='utf-8')
+pathlib.Path('ktlint-contents.txt').write_text(
+    ''.join(pathlib.Path(path).read_text(encoding='utf-8') for path in sys.argv[2:]), encoding='utf-8',
+)
 """
 
 #: The stand-in for the Markdown lint: the same, for the Markdown step.
@@ -121,7 +124,7 @@ class PreCommitSelectionTest(unittest.TestCase):
         # The real toolchain file, in the real place: the mise shim resolves
         # `hk` and `pkl` from the configuration of the directory it runs in.
         (self.repo / 'mise.toml').write_text(MISE_TOML.read_text(encoding='utf-8'), encoding='utf-8')
-        self._write('scripts/ktlint-lint.py', FAKE_KTLINT, executable=True)
+        self._write('scripts/ktlint-files.py', FAKE_KTLINT, executable=True)
         self._write('README.md', 'seed\n')
         self._git('add', '-A')
         self._git('commit', '-q', '-m', 'seed')
@@ -197,7 +200,7 @@ class PreCommitSelectionTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual(
             sorted([
-                '--require',
+                '--',
                 ODD_PATH,
                 'shared/src/main/kotlin/Plain.kt',
                 'scripts/probe.gradle.kts',
@@ -236,6 +239,16 @@ class PreCommitSelectionTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertNotIn('shared/src/main/kotlin/Tracked.kt', self._ktlint_args())
         self.assertNotIn('shared/src/main/kotlin/Untracked.kt', self._ktlint_args())
+
+    def test_the_same_file_is_read_from_the_index(self):
+        self._stage_the_change()
+        self._write(ODD_PATH, 'package example\n\nclass UnstagedVersion\n')
+        result = self._run_hk()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        contents = (self.repo / 'ktlint-contents.txt').read_text(encoding='utf-8')
+        self.assertIn('class Example', contents)
+        self.assertNotIn('class UnstagedVersion', contents)
+        self.assertIn('class UnstagedVersion', (self.repo / ODD_PATH).read_text(encoding='utf-8'))
 
     def test_only_the_staged_markdown_reaches_the_markdown_step(self):
         self._stage_the_change()

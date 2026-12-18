@@ -1,66 +1,20 @@
-"""The local loop judges the formatting of the Kotlin sources.
+"""The full local formatting gate and the explicit-file CLI have distinct owners."""
 
-`check.sh` used to run the gate registry, the test suite and detekt, and to say
-nothing about formatting. Three other surfaces judged it — CI's `detekt` job, the
-pre-commit hook, and `scripts/lint-changed.py` over the changed files only — and
-none of them was the loop a developer runs before merging. A formatting defect
-that arrived on `main` and was carried by a later branch was invisible to that
-loop; the CI job was the first surface to see it, minutes into a run.
-
-The step lives in `hk.pkl` now (the `check` hook), and these tests hold it there
-and prove it can fail:
-
-* the step runs in EVERY lane — it has no profile — and hk times every step it
-  runs, so its price lands in the published cost of the loop
-  (`docs/testing/gate-costs.md`);
-* a planted formatting defect is reported with the name of the file that carries
-  it — and where ktlint is not installed, the check fails with the command that
-  installs it instead. It never passes silently: a check that could not run looks
-  exactly like a check that had nothing to report.
-
-The defect is judged by the command `hk.pkl` runs, read out of `hk.pkl` itself:
-a test that spelled that command out in Python would keep proving the script
-fails on a defect long after the step had stopped running that script.
-"""
-
+import os
 import pathlib
-import re
-import shlex
 import subprocess
 import sys
 import tempfile
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
-HK_PKL = ROOT / "hk.pkl"
-EDITORCONFIG = ROOT / ".editorconfig"
-COSTS_PAGE = ROOT / "docs" / "testing" / "gate-costs.md"
-BASELINE = ROOT / "config" / "docs" / "gate-benchmarks.json"
-
-#: The step's name in the config, and therefore in the cost report: hk records
-#: the wall time of every step under its own name.
-STEP_NAME = "ktlint (formatting)"
-
-#: The Kotlin the planted defect goes into. The trailing space is the defect:
-#: `no-trailing-spaces` is a standard ktlint rule, and the repository's own
-#: `.editorconfig` asks for the trailing whitespace to be trimmed. The space is
-#: written out rather than left at the end of a line, where it would be
-#: invisible — and invisible in a file that is about an invisible defect.
-DEFECTIVE_SOURCE = (
-    "package probe\n"
-    "\n"
-    "class Probe {\n"
-    "    fun answer(): Int {\n"
-    "        val answer = 42\n"
-    "        return answer" + " " + "\n"
-    "    }\n"
-    "}\n"
-)
-
-#: The command, read from the step's `check` string. `{{files}}` is hk's
-#: template — hk appends the file arguments — so it is dropped here and the
-#: file is appended by the test.
-_STEP_COMMAND = re.compile(r"(python3 scripts/ktlint-lint\.py --require(?: \{\{files\}\})?)")
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+HK_PKL = ROOT / 'hk.pkl'
+COSTS_PAGE = ROOT / 'docs/testing/gate-costs.md'
+BASELINE = ROOT / 'config/docs/gate-benchmarks.json'
+STEP_NAME = 'ktlint (formatting)'
+WRAPPER = './gradlew' if os.environ.get('CI') else './gw'
+CLI = ROOT / 'scripts/ktlint-files.py'
+DEFECT = 'package probe\n\nval answer = 42 \n'
 
 
 def _step_block(text: str) -> str:
@@ -79,95 +33,190 @@ def _step_block(text: str) -> str:
     raise AssertionError(f"the block after {key!r} is not closed")
 
 
-def _step_command(text: str) -> list[str]:
-    """The command the step runs, read out of `hk.pkl` itself."""
-    match = _STEP_COMMAND.search(_step_block(text))
-    if match is None:
-        raise AssertionError(f"hk.pkl does not run the {STEP_NAME!r} step through ktlint")
-    return shlex.split(match.group(1).replace("{{files}}", ""))
-
-
 class FormatStepTest(unittest.TestCase):
-    """The step is in every lane, and it can fail."""
-
-    def test_the_format_check_is_required(self):
-        """The step judges the tree, and a missing ktlint fails it."""
-        block = _step_block(HK_PKL.read_text(encoding="utf-8"))
-        self.assertIn(
-            "scripts/ktlint-lint.py",
-            block,
-            "the format check must run the ktlint CLI, not a hand-rolled formatter",
-        )
-        self.assertIn(
-            "--require",
-            block,
-            "a missing ktlint must fail the check, not skip it",
-        )
-
-    def test_every_lane_runs_the_format_check(self):
-        """No profile on the step: the fast lane judges the formatting too."""
-        block = _step_block(HK_PKL.read_text(encoding="utf-8"))
-        self.assertNotIn(
-            "profiles",
-            block,
-            "the format check must run in every lane: a stray trailing space is a defect "
-            "the fast lane can introduce too",
-        )
+    def test_the_format_check_is_required_in_every_lane(self):
+        block = _step_block(HK_PKL.read_text(encoding='utf-8'))
+        self.assertIn('./gw ktlintCheck --continue', block)
+        self.assertNotIn('profiles', block)
 
     def test_the_step_is_in_the_published_cost_report(self):
-        """The step's price is published, like every other step of the loop."""
-        self.assertIn(
-            f"Step: {STEP_NAME}",
-            COSTS_PAGE.read_text(encoding="utf-8"),
-            "the published cost of the loop must name the format step",
-        )
-        self.assertIn(
-            STEP_NAME,
-            BASELINE.read_text(encoding="utf-8"),
-            "the recorded baseline must carry the format step",
-        )
+        self.assertIn(f'Step: {STEP_NAME}', COSTS_PAGE.read_text(encoding='utf-8'))
+        self.assertIn(STEP_NAME, BASELINE.read_text(encoding='utf-8'))
 
-    def test_a_planted_defect_is_reported_with_its_file(self):
-        """A formatting defect fails the check and names the file that carries it."""
-        command = _step_command(HK_PKL.read_text(encoding="utf-8"))
-        self.assertEqual(
-            command[0],
-            "python3",
-            "the step must run a Python script, so the test can run it with this interpreter",
-        )
+    def test_empty_selection_never_falls_back_to_a_full_tree(self):
         with tempfile.TemporaryDirectory() as directory:
-            tree = pathlib.Path(directory)
-            # The repository's own rules judge the file: ktlint reads the
-            # .editorconfig of the tree it runs in.
-            (tree / ".editorconfig").write_bytes(EDITORCONFIG.read_bytes())
-            source = tree / "Sample.kt"
-            source.write_text(DEFECTIVE_SOURCE, encoding="utf-8")
+            env = dict(os.environ, KTLINT_BIN=str(pathlib.Path(directory) / 'missing'))
+            result = subprocess.run([sys.executable, str(CLI)], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('no Kotlin files', result.stdout)
 
+    def test_missing_cli_fails_for_a_nonempty_selection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'Example.kt'
+            source.write_text(DEFECT, encoding='utf-8')
+            env = dict(os.environ, KTLINT_BIN=str(root / 'missing'))
             result = subprocess.run(
-                [sys.executable, *command[1:], str(source)],
-                capture_output=True,
-                text=True,
-                cwd=ROOT,
-                check=False,
+                [sys.executable, str(CLI), str(source)], env=env, capture_output=True, text=True,
             )
-            output = result.stdout + result.stderr
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('mise install', result.stderr)
 
-            self.assertNotEqual(
-                result.returncode,
-                0,
-                "the format check must fail on a formatting defect",
+
+@unittest.skipUnless(os.environ.get('KTLINT_GRADLE_FIXTURES') == '1', 'requires Gradle and the pinned CLI')
+class KtlintGradleTest(unittest.TestCase):
+    def gradle(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [WRAPPER, *args, '--console=plain', '--continue'], cwd=ROOT,
+            capture_output=True, text=True, timeout=900,
+        )
+
+    def test_live_check_and_format_inputs_match_git_exactly(self):
+        expected = subprocess.run(
+            ['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.kt', '*.kts'],
+            cwd=ROOT, capture_output=True, text=True, check=True,
+        ).stdout.split('\0')
+        expected = {path for path in expected if path and (ROOT / path).is_file()}
+        with tempfile.TemporaryDirectory() as directory:
+            init = pathlib.Path(directory) / 'inventory.gradle'
+            init.write_text('''
+gradle.projectsEvaluated {
+    gradle.rootProject.tasks.register('inspectKtlintInputs') {
+        doLast {
+            gradle.rootProject.allprojects.each { project ->
+                project.tasks.names.findAll { it.startsWith('runKtlint') }.each { name ->
+                    def task = project.tasks.named(name).get()
+                    task.source.files.each { file ->
+                        def path = gradle.rootProject.projectDir.toPath().relativize(file.toPath())
+                        def mode = name.startsWith('runKtlintCheck') ? 'check' : 'format'
+                        println("KTLINT_INPUT ${mode} ${path}")
+                    }
+                }
+            }
+        }
+    }
+}
+''', encoding='utf-8')
+            result = self.gradle('inspectKtlintInputs', '--init-script', str(init), '--no-configuration-cache')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        rows = [line.split(' ', 2)[1:] for line in result.stdout.splitlines() if line.startswith('KTLINT_INPUT ')]
+        for mode in ('check', 'format'):
+            files = [path for kind, path in rows if kind == mode]
+            self.assertEqual(set(files), expected)
+            self.assertEqual(len(files), len(expected), f'{mode} has duplicated inputs')
+
+    def test_check_format_scope_rules_and_configuration_cache(self):
+        with tempfile.TemporaryDirectory(prefix='ktlint-probe-', dir=ROOT / 'scripts') as directory:
+            fixture = pathlib.Path(directory)
+            script = fixture / 'Ünïcode name.kts'
+            script.write_text('val answer = 42 \n', encoding='utf-8')
+            ignored = fixture / 'build' / 'Ignored.kt'
+            ignored.parent.mkdir()
+            ignored.write_text(DEFECT, encoding='utf-8')
+            nested = fixture / 'nested'
+            nested.mkdir()
+            (nested / '.editorconfig').write_text(
+                '[*.kt]\nktlint_standard_no-trailing-spaces = disabled\n', encoding='utf-8',
             )
-            if "ktlint is not installed" in output:
-                # The other half of the contract: a missing ktlint is a failure
-                # that names the command that installs it.
-                self.assertIn(
-                    "mise install",
-                    output,
-                    "a missing ktlint must be reported with the command that installs it",
-                )
-            else:
-                self.assertIn(
-                    source.name,
-                    output,
-                    "the report must name the file that carries the defect",
-                )
+            exception = nested / 'Exception.kt'
+            exception.write_text(DEFECT, encoding='utf-8')
+            sources = [script]
+            for source_set in ('commonMain', 'androidMain', 'jvmMain'):
+                probe = tempfile.TemporaryDirectory(prefix='ktlint-probe-', dir=ROOT / 'shared/src' / source_set / 'kotlin')
+                self.addCleanup(probe.cleanup)
+                source = pathlib.Path(probe.name) / f'{source_set}Probe.kt'
+                source.write_text(DEFECT, encoding='utf-8')
+                sources.append(source)
+            cli = subprocess.run(
+                [sys.executable, str(CLI), *map(str, sources), str(exception)],
+                cwd=ROOT, capture_output=True, text=True,
+            )
+            self.assertNotEqual(cli.returncode, 0, cli.stdout + cli.stderr)
+            check = self.gradle('ktlintCheck')
+            output = check.stdout + check.stderr
+            self.assertNotEqual(check.returncode, 0, output)
+            for source in sources:
+                self.assertIn(source.name, output)
+                self.assertIn(source.name, cli.stdout + cli.stderr)
+            for excluded in (ignored, exception):
+                self.assertNotIn(excluded.name, output)
+            self.assertNotIn(exception.name, cli.stdout + cli.stderr)
+            self.assertRegex(output, r'Configuration cache entry (stored|reused)')
+
+            # A project-qualified format checks precisely that project's partition.
+            formatted = self.gradle(':ktlintFormat')
+            self.assertEqual(formatted.returncode, 0, formatted.stdout + formatted.stderr)
+            self.assertEqual(script.read_text(encoding='utf-8'), 'val answer = 42\n')
+            formatted = self.gradle(':ktlintFormat')
+            self.assertEqual(formatted.returncode, 0, formatted.stdout + formatted.stderr)
+            self.assertIn('Reusing configuration cache', formatted.stdout)
+            for source in sources[1:]:
+                self.assertEqual(source.read_text(encoding='utf-8'), DEFECT)
+            formatted = self.gradle(':shared:ktlintFormat')
+            self.assertEqual(formatted.returncode, 0, formatted.stdout + formatted.stderr)
+            for source in sources[1:]:
+                self.assertEqual(source.read_text(encoding='utf-8'), DEFECT.replace(' \n', '\n'))
+            for excluded in (ignored, exception):
+                self.assertEqual(excluded.read_text(encoding='utf-8'), DEFECT)
+            for _ in range(2):
+                check = self.gradle('ktlintCheck')
+                self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+            self.assertIn('Reusing configuration cache', check.stdout)
+
+            # A new untracked source belongs to the next task input even when
+            # Gradle reuses the configuration; Git is queried lazily.
+            late = fixture / 'Late.kt'
+            late.write_text(DEFECT, encoding='utf-8')
+            check = self.gradle('ktlintCheck')
+            self.assertNotEqual(check.returncode, 0, check.stdout + check.stderr)
+            self.assertIn('Reusing configuration cache', check.stdout)
+            self.assertIn(late.name, check.stdout + check.stderr)
+            late.unlink()
+            check = self.gradle('ktlintCheck')
+            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+
+    def test_newly_ignored_files_cannot_keep_findings_or_be_formatted(self):
+        with tempfile.TemporaryDirectory(prefix='ktlint-membership-', dir=ROOT / 'scripts') as directory:
+            root = pathlib.Path(directory)
+            deleted = root / 'Removed.kt'
+            deleted.write_text(DEFECT, encoding='utf-8')
+            check = self.gradle(':ktlintCheck')
+            self.assertNotEqual(check.returncode, 0, check.stdout + check.stderr)
+            self.assertIn(deleted.name, check.stdout + check.stderr)
+            deleted.unlink()
+            check = self.gradle(':ktlintCheck')
+            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+            self.assertIn('Reusing configuration cache', check.stdout)
+
+            source = root / 'Excluded.kt'
+            ignore = root / '.gitignore'
+            source.write_text(DEFECT, encoding='utf-8')
+            check = self.gradle(':ktlintCheck')
+            self.assertNotEqual(check.returncode, 0, check.stdout + check.stderr)
+            self.assertIn(source.name, check.stdout + check.stderr)
+            ignore.write_text(source.name + '\n', encoding='utf-8')
+            check = self.gradle(':ktlintCheck')
+            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+            self.assertIn('Reusing configuration cache', check.stdout)
+
+            ignore.unlink()
+            formatted = self.gradle(':ktlintFormat')
+            self.assertEqual(formatted.returncode, 0, formatted.stdout + formatted.stderr)
+            self.assertEqual(source.read_text(encoding='utf-8'), DEFECT.replace(' \n', '\n'))
+            source.write_text(DEFECT, encoding='utf-8')
+            ignore.write_text(source.name + '\n', encoding='utf-8')
+            formatted = self.gradle(':ktlintFormat')
+            self.assertEqual(formatted.returncode, 0, formatted.stdout + formatted.stderr)
+            self.assertEqual(source.read_text(encoding='utf-8'), DEFECT)
+
+    def test_a_baseline_cannot_silence_findings(self):
+        baseline = ROOT / 'config/ktlint/baseline.xml'
+        self.assertFalse(baseline.exists())
+        if not baseline.parent.exists():
+            baseline.parent.mkdir()
+            self.addCleanup(baseline.parent.rmdir)
+        self.addCleanup(baseline.unlink)
+        baseline.write_text('<baseline/>', encoding='utf-8')
+        check = self.gradle(':ktlintCheck')
+        self.assertNotEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertIn('ktlint baselines are not part', check.stdout + check.stderr)

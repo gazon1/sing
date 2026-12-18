@@ -310,6 +310,7 @@ class Report:
         #: finding, but they are not a silence either: the verdict names them,
         #: so a reader sees which production code the selector does not map.
         self.by_decision: list[tuple[str, str]] = []
+        self.excluded_directories: list[tuple[str, str]] = []
 
     @property
     def empty(self) -> bool:
@@ -340,6 +341,9 @@ class Report:
         lines = ['The source roots inventory matches the build.']
         lines.extend(self._without_code_lines())
         lines.extend(self._by_decision_lines())
+        if self.excluded_directories:
+            lines.append('Conditional compiled directories excluded from the selector:')
+            lines.extend(f'  {label} - {reason}' for label, reason in self.excluded_directories)
         return '\n'.join(lines) + '\n'
 
     def _by_decision_lines(self) -> list[str]:
@@ -431,6 +435,7 @@ def compare(
     excluded = {exclusion.module for exclusion in inventory.excluded}
     covered = {source_root.module for source_root in inventory.roots}
     known = {entry.key for entry in inventory.roots}
+    conditional = {entry.key: entry for entry in inventory.conditional_exclusions}
 
     # Every module of the build is mapped or excluded on purpose. A module
     # that is neither is a module the build has and nobody wrote down.
@@ -485,11 +490,29 @@ def compare(
                 ),
             )
             continue
+        exclusion = conditional.get(source_root.key)
+        if exclusion is not None:
+            active = model.module(exclusion.when_module) is not None
+            declared = exclusion.path in build_set.directories
+            if not source_roots.root_belongs_to_directory(module.directory, exclusion.path):
+                report.invalid.append((label, f'Excluded directory `{exclusion.path}` belongs to another module.'))
+            elif active != declared:
+                report.invalid.append((
+                    label,
+                    f'Conditional directory `{exclusion.path}` must be declared exactly when '
+                    f'{exclusion.when_module} is present in the build.',
+                ))
+            elif active:
+                report.excluded_directories.append((f'{label}: {exclusion.path}', exclusion.reason))
+                existing = [directory for directory in existing if directory != exclusion.path]
         outside = [
             directory
             for directory in existing
             if not _inside(source_root.path, directory)
         ]
+        if not any(_inside(source_root.path, directory) for directory in existing):
+            report.invalid.append((label, f'The mapped root `{source_root.path}` holds no compiled directory.'))
+
         if outside:
             report.invalid.append(
                 (

@@ -164,6 +164,7 @@ allure-commandline = "2.46.2"
 
 # Lint / Quality tools
 detekt = "2.0.0-alpha.8"
+ktlintGradle = "15.0.1"
 
 # MCP server
 kotlinSdk = "0.16.0"
@@ -436,6 +437,7 @@ datastore = [
 ]
 
 [plugins]
+ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlintGradle" }
 # NOTE: there is no AGP, KSP, Koin-compiler or Kover alias here, and no version key
 # behind them either. Those four plugins are applied by id alone — the version is the
 # DEFAULT of that id, declared in `pluginManagement.plugins` (settings.gradle.kts) and
