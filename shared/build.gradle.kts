@@ -1071,8 +1071,6 @@ kotlin {
             // Rich Text Editor
             implementation(libs.rich.editor.compose)
 
-            implementation(libs.openai.client)
-
             // Vanniktech Emoji — the catalog, search and text analysis the project
             // icon picker reads (#2919).
             implementation(libs.vanniktech.emoji)

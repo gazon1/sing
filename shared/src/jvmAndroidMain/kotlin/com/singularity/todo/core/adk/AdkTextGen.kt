@@ -15,7 +15,6 @@ import com.google.adk.kt.types.Content
 import com.google.adk.kt.types.Role
 import com.singularity.todo.core.ai.AppTool
 import com.singularity.todo.core.ai.RecordingTool
-import com.singularity.todo.core.ai.filterTools
 import com.singularity.todo.core.config.RemoteConfigPort
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.llm.AgentEvent
@@ -24,6 +23,7 @@ import com.singularity.todo.core.llm.ModelCatalogPort
 import com.singularity.todo.core.llm.ModelResolver
 import com.singularity.todo.core.llm.OpenAiConfig
 import com.singularity.todo.core.llm.TextGenPort
+import com.singularity.todo.core.llm.contract.AgentSession
 import com.singularity.todo.core.llm.contract.ModelId
 import com.singularity.todo.core.llm.resolveModelWithFlags
 import com.singularity.todo.core.observability.ToolCallRecorder
@@ -31,9 +31,14 @@ import com.singularity.todo.core.observability.ToolCallSource
 import com.singularity.todo.core.settings.SettingsRepository
 import com.singularity.todo.feature.ai.prompts.Prompts
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.consumeAsFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.transform
 import java.util.UUID
 
 /**
@@ -61,28 +66,10 @@ internal class AdkTextGen(
     private val provider: AdkProvider,
     private val settings: SettingsRepository,
     private val remoteConfigPort: RemoteConfigPort,
+    private val sessions: AdkSessionService,
     allTools: List<AppTool>,
     toolCallRecorder: ToolCallRecorder? = null,
 ) : TextGenPort {
-    /**
-     * The tools the agent may call.
-     *
-     * Filtered on the current remote config flags: a tool whose flag is `false` is not offered to
-     * the model at all. The flags are read at construction, so they are fixed for the lifetime of
-     * the service instance (flags refresh is infrequent) — the same rule the app's own runtime
-     * followed.
-     */
-    private val tools: List<AppTool> =
-        run {
-            val flags = remoteConfigPort.observe().value.mcpToolFlags
-            filterTools(allTools, flags).also { enabled ->
-                val disabled = allTools.map { it.name } - enabled.map { it.name }.toSet()
-                if (disabled.isNotEmpty()) {
-                    Logger.withTag("AdkTextGen").i { "Kill switch: disabled tools: $disabled" }
-                }
-            }
-        }
-
     /**
      * The tools the agent may call, each wrapped so that its use is recorded.
      *
@@ -90,15 +77,24 @@ internal class AdkTextGen(
      * same arguments — so recording costs the model nothing and tells the report which tools the
      * in-app agent actually reaches for.
      */
-    private val agentTools: List<AppTool> =
-        tools.map { tool ->
-            val recorder = toolCallRecorder ?: return@map tool
-            RecordingTool(
-                delegate = tool,
-                recorder = recorder,
-                source = ToolCallSource.IN_APP,
-            )
-        }
+    private val toolSet: AdkToolSet =
+        AdkToolSet(
+            tools =
+                allTools.map { tool ->
+                    val recorder = toolCallRecorder ?: return@map tool
+                    RecordingTool(
+                        delegate = tool,
+                        recorder = recorder,
+                        source = ToolCallSource.IN_APP,
+                    )
+                },
+            // The kill switches are read per request: a switch turned off between two turns
+            // takes effect on the next request, not on the next run of the app.
+            flags = { remoteConfigPort.observe().value.mcpToolFlags },
+        )
+
+    /** The tools the last request found switched off, so the log says it once. */
+    private val reportedDisabled = mutableSetOf<String>()
 
     override suspend fun generate(
         prompt: String,
@@ -129,6 +125,7 @@ internal class AdkTextGen(
                 systemPrompt = effectiveSystemPrompt,
                 model = resolved,
                 config = config,
+                session = null,
             ).collect { event ->
                 if (event is AgentEvent.TextDelta) answer.append(event.text)
             }
@@ -138,6 +135,7 @@ internal class AdkTextGen(
     override fun streamChat(
         message: String,
         instructions: String,
+        session: AgentSession?,
     ): Flow<AgentEvent> =
         flow {
             val config = provider.config()
@@ -161,6 +159,7 @@ internal class AdkTextGen(
                 systemPrompt = systemPrompt,
                 model = models.resolve(),
                 config = config,
+                session = session,
             ).collect { emit(it) }
         }
 
@@ -183,26 +182,47 @@ internal class AdkTextGen(
         systemPrompt: String,
         model: ModelId,
         config: OpenAiConfig,
+        session: AgentSession?,
     ): Flow<AgentEvent> =
         flow {
+            // The retries the reader is told about. The channel is closed when the run is over,
+            // so the flow of the retries ends with the run and not after it.
+            val retries = Channel<AgentEvent>(Channel.UNLIMITED)
             try {
                 val agent =
                     LlmAgent(
-                        name = AGENT_NAME,
-                        model = provider.model(model, config),
+                        name = AdkNames.AGENT,
+                        model =
+                            AdkRetryingModel(provider.model(model, config)) { attempt: Int, total: Int ->
+                                retries.trySend(AgentEvent.Retry(attempt, total))
+                            },
                         instruction = Instruction(systemPrompt),
-                        tools = agentTools.map { AdkToolBridge(it) },
+                        // The catalogue and the rights over it are ADK's: a tool that is switched
+                        // off is not offered to the model at all.
+                        toolsets = listOf(toolSet),
                         maxSteps = MAX_ROUNDS + 1,
                         beforeModelCallbacks = listOf(RoundBound(MAX_ROUNDS)),
+                        // What a failed tool call looks like to the model is ADK's callback.
+                        onToolErrorCallbacks = listOf(AdkToolErrorHandler()),
                     )
 
-                val runner = InMemoryRunner(agent = agent, appName = APP_NAME)
+                val runner =
+                    InMemoryRunner(
+                        agent = agent,
+                        appName = AdkNames.APP,
+                        // The conversation the turn belongs to: the runtime remembers it by name,
+                        // and restores it from the app's transcript where its memory is empty.
+                        sessionService = sessions,
+                    )
                 val bridge = AdkEventBridge()
 
-                runner
-                    .runAsync(
-                        userId = USER_ID,
-                        sessionId = UUID.randomUUID().toString(),
+                session?.let { sessions.seed(it.id, it.history) }
+                logDisabledTools()
+
+                val run =
+                    runner.runAsync(
+                        userId = AdkNames.USER,
+                        sessionId = session?.id ?: UUID.randomUUID().toString(),
                         newMessage = Content.fromText(Role.USER, message),
                         runConfig =
                             RunConfig(
@@ -210,17 +230,27 @@ internal class AdkTextGen(
                                 // The app's own bound, and not ADK's permissive default of 500.
                                 maxLlmCalls = MAX_ROUNDS + 1,
                             ),
-                    ).collect { event ->
-                        if (event.errorCode != null || event.errorMessage != null) {
-                            // A provider error is not an event of the turn: the turn failed, and
-                            // the reader is told so by the absence of the completion event.
-                            throw LlmFailure(
-                                kind = LlmFailure.Kind.PROVIDER,
-                                message = "The model endpoint refused the request.",
-                            )
-                        }
-                        bridge.map(event).forEach { emit(it) }
-                    }
+                    )
+
+                // The run's events and the retries are one stream: a retry is reported while the
+                // run waits for the answer, not after it.
+                val events: Flow<AgentEvent> =
+                    merge(
+                        run
+                            .transform { event: com.google.adk.kt.events.Event ->
+                                if (event.errorCode != null || event.errorMessage != null) {
+                                    // A provider error is not an event of the turn: the turn failed, and
+                                    // the reader is told so by the absence of the completion event.
+                                    throw LlmFailure(
+                                        kind = LlmFailure.Kind.PROVIDER,
+                                        message = "The model endpoint refused the request.",
+                                    )
+                                }
+                                bridge.map(event).forEach { emit(it) }
+                            }.onCompletion { retries.close() },
+                        retries.consumeAsFlow(),
+                    )
+                events.collect { emit(it) }
             } catch (cancellation: CancellationException) {
                 // A cancelled turn is not a failed turn: the reader cancelled it.
                 throw cancellation
@@ -233,6 +263,31 @@ internal class AdkTextGen(
             // The run finished: the turn finished. A run that was cancelled never gets here.
             emit(AgentEvent.TurnCompleted)
         }
+
+    /**
+     * The tools that are switched off, said once each.
+     *
+     * The switches are read per request, so the same tool would be reported on every request;
+     * the log says it once, and the report is the log's — the reader is told by the tool not
+     * being offered at all.
+     */
+    private fun logDisabledTools() {
+        val disabled =
+            allToolNames() -
+                remoteConfigPort
+                    .observe()
+                    .value.mcpToolFlags
+                    .filterValues { it }
+                    .keys
+        val fresh = disabled - reportedDisabled
+        if (fresh.isNotEmpty()) {
+            reportedDisabled.addAll(fresh)
+            Logger.withTag("AdkTextGen").i { "Kill switch: disabled tools: $fresh" }
+        }
+    }
+
+    /** The names of every tool the app has. */
+    private fun allToolNames(): Set<String> = toolSet.toolNames()
 
     /**
      * The app's round bound, as ADK's own bound.
@@ -259,15 +314,6 @@ internal class AdkTextGen(
     }
 
     private companion object {
-        /** The name ADK knows the agent by. */
-        const val AGENT_NAME = "singularity-todo"
-
-        /** The name the run is made under. */
-        const val APP_NAME = "singularity-todo"
-
-        /** The user the run belongs to. The app has one user and many profiles. */
-        const val USER_ID = "user"
-
         /**
          * How many rounds of tool calls the model may take.
          *

@@ -9,6 +9,7 @@ import com.singularity.todo.core.database.DatabaseTestFixture
 import com.singularity.todo.core.database.RoomUnitOfWork
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.llm.AgentEvent
+import com.singularity.todo.core.llm.contract.AgentSession
 import com.singularity.todo.feature.ai.chat.ChatViewModel
 import com.singularity.todo.feature.ai.chat.data.ChatConversationEntity
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
@@ -373,6 +374,7 @@ class ChatConversationRepositoryImplTest {
         override fun streamChat(
             message: String,
             instructions: String,
+            session: AgentSession?,
         ): kotlinx.coroutines.flow.Flow<AgentEvent> = kotlinx.coroutines.flow.emptyFlow()
 
         override suspend fun listModels(

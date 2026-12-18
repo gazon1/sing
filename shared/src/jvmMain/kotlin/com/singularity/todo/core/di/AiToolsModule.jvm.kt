@@ -2,12 +2,13 @@ package com.singularity.todo.core.di
 
 import co.touchlab.kermit.Logger
 import com.singularity.todo.core.adk.AdkCompletionPort
+import com.singularity.todo.core.adk.AdkModelCatalog
 import com.singularity.todo.core.adk.AdkProvider
+import com.singularity.todo.core.adk.AdkSessionService
 import com.singularity.todo.core.adk.AdkTextGen
 import com.singularity.todo.core.ai.AppTool
 import com.singularity.todo.core.llm.ModelCatalogPort
 import com.singularity.todo.core.llm.ModelResolver
-import com.singularity.todo.core.llm.OpenAiModelCatalog
 import com.singularity.todo.core.llm.SettingsModelResolver
 import com.singularity.todo.core.llm.contract.CompletionPort
 import com.singularity.todo.core.observability.RoomUsageRecorder
@@ -119,6 +120,7 @@ actual fun aiToolsModule(): Module =
                     settings = get(),
                     allTools = get(),
                     remoteConfigPort = get(),
+                    sessions = get(),
                     // The recorder is optional so that a graph without a platform module — the
                     // shared test harness — still resolves. In the application the platform
                     // module binds it, and the in-app agent records every tool it calls.
@@ -307,7 +309,12 @@ actual fun aiToolsModule(): Module =
 
         single<ModelResolver> { SettingsModelResolver(settings = get<SettingsRepository>(), remoteConfig = get()) }
 
-        single<ModelCatalogPort> { OpenAiModelCatalog() }
+        // The catalogue is asked of the same endpoint the agent talks to, over the app's own
+        // HTTP client: one transport, one endpoint, one set of credentials.
+        single<ModelCatalogPort> { AdkModelCatalog(get()) }
+
+        // The runtime's memory of the conversations: one store for the whole app.
+        single { AdkSessionService() }
 
         // ─── JVM-specific bindings ───────────────────────────────────────────────
     }

@@ -1,5 +1,6 @@
 package com.singularity.todo.core.llm
 
+import com.singularity.todo.core.llm.contract.AgentSession
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -44,6 +45,14 @@ interface TextGenPort {
     fun streamChat(
         message: String,
         instructions: String = "",
+        /**
+         * The conversation this turn belongs to, or null when the turn is a question of its own.
+         *
+         * The session is what makes the second turn of a conversation the second turn: the
+         * runtime remembers the conversation by [AgentSession.id] and restores it from
+         * [AgentSession.history] where its own memory is empty.
+         */
+        session: AgentSession? = null,
     ): Flow<AgentEvent>
 
     /**

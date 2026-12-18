@@ -9,6 +9,7 @@ import com.singularity.todo.core.llm.ModelCatalogPort
 import com.singularity.todo.core.llm.ModelResolver
 import com.singularity.todo.core.llm.OpenAiConfig
 import com.singularity.todo.core.llm.ToolCallStatus
+import com.singularity.todo.core.llm.contract.AgentSession
 import com.singularity.todo.core.llm.contract.ChatMessage
 import com.singularity.todo.core.llm.contract.ModelId
 import com.singularity.todo.core.llm.contract.ToolDefinition
@@ -70,6 +71,21 @@ class AdkRuntimeTest {
         }
     }
 
+    /** A tool that fails: the runtime catches the failure and words it for the model. */
+    private class FailingTool : AppTool {
+        override val name: String = "echo_task"
+        override val description: String = "Echoes the text it is given."
+        override val definition: ToolDefinition =
+            ToolDefinition(
+                name = name,
+                description = description,
+                parametersJsonSchema =
+                    """{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}""",
+            )
+
+        override suspend fun execute(arguments: JsonElement): String = error("the tool is broken")
+    }
+
     private val endpoint = FakeChatEndpoint()
     private val secure = FakeSecureStorage(mutableMapOf(OpenAiConfig.KEY_OPENAI to "sk-test"))
 
@@ -83,6 +99,11 @@ class AdkRuntimeTest {
 
             override fun observe() = snapshot
         }
+
+    /** Switches a tool off, the way the remote configuration does. */
+    private fun switchToolOff(name: String) {
+        remoteConfig.observe().value = remoteConfig.observe().value.copy(mcpToolFlags = mapOf(name to false))
+    }
 
     private val models =
         object : ModelResolver {
@@ -113,6 +134,7 @@ class AdkRuntimeTest {
     private fun textGen(
         tools: List<AppTool> = emptyList(),
         settings: FakeSettingsRepository,
+        sessions: AdkSessionService = AdkSessionService(),
     ): AdkTextGen =
         AdkTextGen(
             models = models,
@@ -120,6 +142,7 @@ class AdkRuntimeTest {
             provider = AdkProvider(secure, settings),
             settings = settings,
             remoteConfigPort = remoteConfig,
+            sessions = sessions,
             allTools = tools,
         )
 
@@ -319,6 +342,122 @@ class AdkRuntimeTest {
             assertFalse(request.stream, "a question is not a stream")
             val roles = request.messages.map { it.jsonObject["role"]?.jsonPrimitive?.contentOrNull }
             assertEquals(listOf("system", "user"), roles, "the question did not reach the model as it was asked")
+        }
+
+    @Test
+    fun `a tool that is switched off is not offered to the model`() =
+        runTest {
+            val tool = RecordingTool()
+            val settings = settings()
+            switchToolOff(tool.name)
+            endpoint.streamText("I have nothing to call.")
+
+            overTheWire { textGen(tools = listOf(tool), settings = settings).streamChat("Echo hi").toList() }
+
+            assertTrue(
+                endpoint.received
+                    .first()
+                    .toolNames()
+                    .isEmpty(),
+                "a switched-off tool was offered to the model: ${endpoint.received.first().toolNames()}",
+            )
+        }
+
+    @Test
+    fun `a failed tool call is worded for the model`() =
+        runTest {
+            val tool = FailingTool()
+            val settings = settings()
+            endpoint.stream(endpoint.toolChunk(id = "call-1", name = tool.name, arguments = """{"text":"hi"}"""))
+            endpoint.streamText("I could not do that.")
+
+            val events =
+                overTheWire { textGen(tools = listOf(tool), settings = settings).streamChat("Echo hi").toList() }
+
+            val updates = events.filterIsInstance<AgentEvent.ToolCallUpdated>()
+            assertEquals(ToolCallStatus.FAILED, updates.last().status, "the failed call was not marked as failed")
+
+            val second = endpoint.received[1]
+            val said = second.messages.joinToString(" ") { it.jsonObject["content"].toString() }
+            assertTrue("The tool failed" in said, "the model was not told what went wrong: $said")
+        }
+
+    @Test
+    fun `the second turn of a conversation carries the first one`() =
+        runTest {
+            val settings = settings()
+            val sessions = AdkSessionService()
+            val session = AgentSession(id = "chat-1")
+
+            endpoint.streamText("First answer.")
+            overTheWire {
+                textGen(
+                    settings = settings,
+                    sessions = sessions,
+                ).streamChat("First question", session = session).toList()
+            }
+
+            endpoint.streamText("Second answer.")
+            overTheWire {
+                textGen(
+                    settings = settings,
+                    sessions = sessions,
+                ).streamChat("Second question", session = session).toList()
+            }
+
+            val second = endpoint.received[1]
+            val contents = second.messages.map { it.jsonObject["content"]?.jsonPrimitive?.contentOrNull }
+            assertTrue(
+                contents.any { it?.contains("First question") == true },
+                "the earlier turn was lost: $contents",
+            )
+        }
+
+    @Test
+    fun `a conversation the runtime does not know is restored from the app's transcript`() =
+        runTest {
+            val settings = settings()
+            val sessions = AdkSessionService()
+            val session =
+                AgentSession(
+                    id = "chat-1",
+                    history =
+                        listOf(
+                            ChatMessage.User("What came before"),
+                            ChatMessage.Assistant("The earlier answer."),
+                        ),
+                )
+
+            endpoint.streamText("Hello.")
+            overTheWire {
+                textGen(
+                    settings = settings,
+                    sessions = sessions,
+                ).streamChat("And now?", session = session).toList()
+            }
+
+            val first = endpoint.received.first()
+            val contents = first.messages.map { it.jsonObject["content"]?.jsonPrimitive?.contentOrNull }
+            assertTrue(
+                contents.any { it?.contains("What came before") == true },
+                "the transcript was not handed to the runtime: $contents",
+            )
+        }
+
+    @Test
+    fun `a busy endpoint is retried and the retry is reported`() =
+        runTest {
+            val settings = settings()
+            // The transport retries a rate-limited request on its own; the app's decorator
+            // sees the failure that survived it and asks again.
+            endpoint.answer("""{"error":{"message":"slow down"}}""", status = 429, times = 3)
+            endpoint.streamText("Hello.")
+
+            val events = overTheWire { textGen(settings = settings).streamChat("Hi").toList() }
+
+            val retries = events.filterIsInstance<AgentEvent.Retry>()
+            assertTrue(retries.isNotEmpty(), "the retry was not reported: $events")
+            assertEquals(1, retries.first().attempt)
         }
 
     @Test

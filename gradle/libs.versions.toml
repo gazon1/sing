@@ -57,9 +57,6 @@ tracer = "1.6.1"
 # Markdown
 markdown-renderer = "0.46.0"
 
-# AI / OpenAI
-openai-client = "4.2.0"
-
 # AI / Google ADK — the agent runtime (#3777, #3778).
 # 2.1.0 is the line the Desktop spike measured and the line the maintained
 # provider integrations publish against (the OpenAI-compatible one is
@@ -300,9 +297,6 @@ tracer-crash-report = { module = "ru.ok.tracer:tracer-crash-report", version.ref
 # Markdown
 markdown-renderer = { module = "com.mikepenz:multiplatform-markdown-renderer", version.ref = "markdown-renderer" }
 markdown-renderer-m3 = { module = "com.mikepenz:multiplatform-markdown-renderer-m3", version.ref = "markdown-renderer" }
-
-# OpenAI
-openai-client = { module = "com.aallam.openai:openai-client", version.ref = "openai-client" }
 
 # Google ADK — the agent runtime. The core owns the run loop, the tool-call
 # sequencing and the run lifecycle; the OpenAI-compatible integration owns the

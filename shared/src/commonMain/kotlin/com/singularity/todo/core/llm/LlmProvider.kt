@@ -22,7 +22,10 @@ enum class LlmProvider(val id: String, val defaultBaseUrl: String) {
     // MiniMax and CommandCode both answer on the OpenAI-shaped Chat Completions
     // route, and both are reached through the same maintained transport (#3777).
     // Their endpoints are their own: MiniMax serves `/v1/chat/completions`,
-    // CommandCode serves `/inference/v1/chat/completions`.
+    // CommandCode serves `/provider/v1/chat/completions`. CommandCode also
+    // serves `/provider/v1/messages` (Anthropic Messages) and `/provider/v1/models`
+    // (the model catalogue's route); the Anthropic route is not spoken by the
+    // runtime yet, and a model that only speaks it cannot be reached.
     MINIMAX("minimax", AppConfigValues.LLM_MINIMAX_BASE_URL),
     COMMANDCODE("commandcode", AppConfigValues.LLM_COMMAND_CODE_BASE_URL),
 

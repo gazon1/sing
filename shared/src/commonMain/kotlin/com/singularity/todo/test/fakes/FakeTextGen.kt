@@ -2,6 +2,7 @@ package com.singularity.todo.test.fakes
 
 import com.singularity.todo.core.llm.AgentEvent
 import com.singularity.todo.core.llm.TextGenPort
+import com.singularity.todo.core.llm.contract.AgentSession
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
@@ -57,6 +58,7 @@ class FakeTextGen(
     override fun streamChat(
         message: String,
         instructions: String,
+        session: AgentSession?,
     ): Flow<AgentEvent> =
         flow {
             lastInstructions = instructions

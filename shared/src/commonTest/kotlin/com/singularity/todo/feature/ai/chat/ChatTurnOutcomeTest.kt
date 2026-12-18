@@ -9,6 +9,7 @@ import com.singularity.todo.core.llm.AgentPlanStep
 import com.singularity.todo.core.llm.AgentTurnOutcome
 import com.singularity.todo.core.llm.PlanStepStatus
 import com.singularity.todo.core.llm.ToolCallStatus
+import com.singularity.todo.core.llm.contract.AgentSession
 import com.singularity.todo.feature.ai.TextGenPort
 import com.singularity.todo.feature.genui.catalog.SingularityCatalog
 import com.singularity.todo.feature.genui.core.A2uiMessageProcessor
@@ -417,6 +418,7 @@ private class PerCallTextGen(private val scripts: List<Flow<AgentEvent>>) : Text
     override fun streamChat(
         message: String,
         instructions: String,
+        session: AgentSession?,
     ): Flow<AgentEvent> {
         val script = scripts.getOrElse(calls) { flowOf() }
         calls++
@@ -440,6 +442,7 @@ private class OutcomeTextGen(private val scripted: Flow<AgentEvent>) : TextGenPo
     override fun streamChat(
         message: String,
         instructions: String,
+        session: AgentSession?,
     ): Flow<AgentEvent> = scripted
 
     override suspend fun listModels(
@@ -461,6 +464,7 @@ private class RecordingTextGen(private val scripted: Flow<AgentEvent>) : TextGen
     override fun streamChat(
         message: String,
         instructions: String,
+        session: AgentSession?,
     ): Flow<AgentEvent> =
         flow {
             instructionsSeen += instructions

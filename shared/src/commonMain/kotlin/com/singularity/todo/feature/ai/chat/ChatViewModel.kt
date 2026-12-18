@@ -7,6 +7,7 @@ import com.singularity.todo.core.ids.IdGenerator
 import com.singularity.todo.core.llm.AgentActivityState
 import com.singularity.todo.core.llm.AgentEvent
 import com.singularity.todo.core.llm.AgentTurnOutcome
+import com.singularity.todo.core.llm.contract.AgentSession
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
 import com.singularity.todo.core.observability.reportingScope
@@ -37,6 +38,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlin.coroutines.coroutineContext
 import kotlin.time.Clock
+import kotlin.uuid.Uuid
+import com.singularity.todo.core.llm.contract.ChatMessage as ContractChatMessage
 
 /**
  * AI chat state and intents.
@@ -68,6 +71,15 @@ class ChatViewModel(
         diagnostics = AppMviDiagnostics(crashReporter),
         scope = scope,
     ) {
+    /**
+     * The name of this conversation when the app keeps no transcript of it.
+     *
+     * A conversation the runtime cannot name is a conversation it cannot remember, and a chat
+     * without a transcript still is one. The name lives as long as this screen does, which is
+     * exactly as long as such a conversation exists.
+     */
+    private val localConversationId: String = "local-${Uuid.random()}"
+
     data class State(
         val messages: ImmutableList<ChatMessage> = persistentListOf(),
         /**
@@ -96,6 +108,13 @@ class ChatViewModel(
          * watching a spinner that no longer has anything behind it.
          */
         val turnOutcome: AgentTurnOutcome? = null,
+        /**
+         * The notice that the request is being tried again, or null while it is not.
+         *
+         * A retry is not a failure and not a silence: the endpoint was busy, the agent is
+         * still at work, and the reader is told how many times it has asked again.
+         */
+        val retryNotice: String? = null,
     ) {
         /**
          * The input as the field's source.
@@ -254,7 +273,6 @@ class ChatViewModel(
         val surfaceId = SurfaceId(newId())
         // The conversation as it was before this question, so the turn is asked in the context
         // of the questions that came before it and not in the context of itself.
-        val history: List<ChatTurnRecord> = historyRecords()
         val trimmedUserText = userText.trim()
         // One identifier for the question, shared by its row and its bubble: two would make a
         // restored transcript and the screen it came from two conversations.
@@ -281,6 +299,12 @@ class ChatViewModel(
             return@launch
         }
 
+        // The conversation this turn belongs to: the runtime remembers it by its name, and
+        // rebuilds it from the app's own transcript where its memory is empty. The name is
+        // read after the turn was recorded, because a conversation that did not exist yet is
+        // created by that record — and the first turn of a conversation must be part of it.
+        val session: AgentSession? = session()
+
         updateState { current ->
             current.copy(
                 input = current.input.cleared(),
@@ -305,7 +329,7 @@ class ChatViewModel(
                 assistantUiId = assistantId,
                 prompt = prompt,
                 surfaceId = surfaceId,
-                history = history,
+                session = session,
             )
         } finally {
             // The loading state is cleared on every path, including a cancellation: a turn
@@ -336,6 +360,7 @@ class ChatViewModel(
                     surfaceError = null,
                     activity = AgentActivityState(),
                     turnOutcome = null,
+                    retryNotice = null,
                 )
             }
         }
@@ -343,32 +368,48 @@ class ChatViewModel(
     }
 
     /**
-     * The conversation so far, in the form the next turn hears it.
+     * The conversation this turn belongs to.
      *
-     * A user's question and the answer it produced are one record: an answer that arrived without
-     * a question belongs to no question. An answer that drew only a screen carries no words, and
-     * [ChatTurn] names it as "showed a screen" rather than replaying the screen itself.
+     * The name is the conversation's own id, so the runtime remembers the conversation by it
+     * and the second turn of a conversation is the second turn of *that* conversation. The words
+     * are the app's own transcript: they are what the conversation is restored from when the
+     * runtime's memory is empty — after a restart, or on another device — and never a block of
+     * text pasted in front of the question.
+     *
+     * A conversation without a transcript has no name and no memory, and the turn runs without
+     * a session: there is nothing for the runtime to remember it by.
      */
-    private fun historyRecords(): List<ChatTurnRecord> {
-        val records: MutableList<ChatTurnRecord> = mutableListOf()
-        var question: String? = null
-        currentState.messages.forEach { message: ChatMessage ->
-            when (message.role) {
-                ChatRole.User -> {
-                    question?.let { records += ChatTurnRecord(it, "") }
-                    question = message.content
-                }
+    private fun session(): AgentSession? {
+        // The name of the conversation the runtime remembers it by. The transcript names it
+        // after the app's own conversation, so the same conversation is the same session after a
+        // restart and on another device. A chat that keeps no transcript still gets a name —
+        // its own — because a conversation the runtime cannot name is a conversation it cannot
+        // remember.
+        val conversation: String = transcript?.conversation?.value ?: localConversationId
+        val history: List<ContractChatMessage> =
+            currentState.messages
+                .mapNotNull { message: ChatMessage ->
+                    when (message.role) {
+                        ChatRole.User -> {
+                            ContractChatMessage.User(message.content)
+                        }
 
-                ChatRole.Assistant -> {
-                    question?.let { asked: String ->
-                        records += ChatTurnRecord(asked, message.content)
+                        ChatRole.Assistant -> {
+                            if (message.content.isBlank()) {
+                                null
+                            } else {
+                                ContractChatMessage.Assistant(message.content)
+                            }
+                        }
                     }
-                    question = null
                 }
-            }
-        }
-        question?.let { records += ChatTurnRecord(it, "") }
-        return records
+                // The seed is a restoration, not the conversation itself: a conversation the
+                // runtime has never seen is rebuilt from its recent turns, so a long
+                // conversation cannot grow the prompt without bound. Once the runtime holds the
+                // conversation, the seed is not used again — the runtime remembers it itself.
+                .takeLast(MAX_SEED_MESSAGES)
+                .map { message: ContractChatMessage -> message.excerpted(REPLY_EXCERPT) }
+        return AgentSession(id = "chat-$conversation", history = history)
     }
 
     /**
@@ -405,10 +446,10 @@ class ChatViewModel(
         assistantUiId: String,
         prompt: String,
         surfaceId: SurfaceId,
-        history: List<ChatTurnRecord>,
+        session: AgentSession?,
     ) {
         val surface: SurfaceTurn? = surfaces?.begin(surfaceId)
-        val turn = ChatTurn(agent = agent, surface = surface, history = history)
+        val turn = ChatTurn(agent = agent, surface = surface, session = session)
         val collected = StringBuilder()
         var completed = false
         try {
@@ -431,8 +472,18 @@ class ChatViewModel(
                         }
                     }
 
+                    is AgentEvent.Retry -> {
+                        // The endpoint was busy and the request is being asked again. The
+                        // reader is told, because a reader who is told nothing is left
+                        // watching a spinner that may never stop.
+                        updateState { state ->
+                            state.copy(retryNotice = "retry ${event.attempt}/${event.total}")
+                        }
+                    }
+
                     AgentEvent.TurnCompleted -> {
                         completed = true
+                        updateState { state -> state.copy(retryNotice = null) }
                     }
                 }
             }
@@ -561,12 +612,35 @@ class ChatViewModel(
 
         /** What the reader is told when the conversation could not be read back. */
         const val TRANSCRIPT_RESTORE_FAILED = "The conversation could not be loaded. Please try again."
+
+        /**
+         * How many messages of the transcript are used to restore a conversation the runtime
+         * does not know yet: six turns, enough for "and now only the overdue ones", not enough
+         * to grow forever.
+         */
+        const val MAX_SEED_MESSAGES: Int = 12
+
+        /** How much of one message travels in the restoration. */
+        const val REPLY_EXCERPT: Int = 200
     }
 
     private fun newId(): String = idGen.next()
 }
 
 enum class ChatRole { User, Assistant }
+
+/**
+ * The same message, shortened to what the restoration may carry.
+ *
+ * The app's transcript is the record of the conversation and is kept whole in Room. What is
+ * handed to the runtime is a restoration, and a restoration is a summary of the recent turns.
+ */
+private fun ContractChatMessage.excerpted(limit: Int): ContractChatMessage =
+    when (this) {
+        is ContractChatMessage.System -> copy(content = content.take(limit))
+        is ContractChatMessage.User -> copy(content = content.take(limit))
+        is ContractChatMessage.Assistant -> copy(text = text.take(limit))
+    }
 
 /**
  * One message in the conversation.

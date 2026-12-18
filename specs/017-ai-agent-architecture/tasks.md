@@ -10,9 +10,13 @@ description: "Task list for the AI agent architecture specification"
 **Prerequisites**: plan.md, spec.md, checklists/requirements.md (research.md, data-model.md,
 contracts/ не создавались — см. plan.md, раздел «Что сознательно не создаётся»)
 
-**Tests**: Тестовые задачи не создаются: feature документационная, production-код не меняется
-(ограничение задания), а поведение агента уже покрыто `shared/src/jvmTest/.../core/adk/AdkRuntimeTest.kt`.
-Задачи ниже — **сверка** утверждений спецификации с кодом и оформление открытых вопросов.
+**Tests**: В этапах 1–8 тестовые задачи не создаются: feature документационная, production-код
+не меняется (ограничение задания), а поведение агента уже покрыто
+`shared/src/jvmTest/.../core/adk/AdkRuntimeTest.kt`. Задачи ниже — **сверка** утверждений
+спецификации с кодом и оформление открытых вопросов.
+
+Этап 9 — исключение: там решения открытых вопросов реализуются в production-коде, и на каждое
+решение пишется тест.
 
 **Organization**: Задачи сгруппированы по историям пользователя из spec.md: каждая история —
 проверяемое утверждение спецификации, и закрытие задачи означает, что это утверждение
@@ -167,6 +171,45 @@ contracts/ не создавались — см. plan.md, раздел «Что 
 
 ---
 
+## Phase 9: Реализация решений по открытым вопросам
+
+**Purpose**: Решения, принятые в ходе Clarify, — это не только строки в спецификации. Каждое
+из них меняет код, и задача закрывается только когда код и документ говорят одно и то же.
+
+**⚠️ CRITICAL**: Этот этап меняет production-код. Этапы 1–8 были документационными; здесь
+реализуются принятые решения.
+
+### Каталог инструментов, права и ошибки — ADK
+
+- [ ] T035 Создать `AdkToolSet` (`shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/AdkToolSet.kt`) — `Toolset` поверх прикладных `AppTool`: `getTools` отдаёт только то, что разрешено сейчас, `processLlmRequest` убирает объявления выключенных инструментов
+- [ ] T036 Создать `AdkToolErrorHandler` (`.../core/adk/AdkToolErrorHandler.kt`) — `OnToolErrorCallback`, который словами ADK отвечает модели: «arguments did not fit» и «the tool failed»
+- [ ] T037 Перевести `AdkTextGen` на `toolsets` и `onToolErrorCallbacks`; убрать перехват сбоев из `AdkToolBridge`
+- [ ] T038 Обновить ADR `docs/decisions/2026-12-18-the-tools-and-their-rights-are-adks.md` и раздел «Кто за что отвечает» в `specs/017-ai-agent-architecture/spec.md`
+
+### Память диалога — сессия ADK
+
+- [ ] T039 Создать контракт `AgentSession` (`shared/src/commonMain/kotlin/com/singularity/todo/core/llm/contract/AgentSession.kt`) — имя диалога и слова истории
+- [ ] T040 Создать `AdkSessionService` (`.../core/adk/AdkSessionService.kt`) — `SessionService` в памяти, сессия засевается словами истории только когда она ещё не известна
+- [ ] T041 Перевести `ChatTurn` и `ChatViewModel` на сессию: убрать блок «Conversation so far», передавать `AgentSession` в `TextGenPort.streamChat`
+- [ ] T042 Обновить ADR `docs/decisions/2026-12-18-the-conversation-memory-is-adks-session.md` и раздел «Память о диалоге» в `specs/017-ai-agent-architecture/spec.md`
+
+### Список моделей и видимые повторы
+
+- [ ] T043 Создать `AdkModelCatalog` (`.../core/adk/AdkModelCatalog.kt`) — `GET {baseUrl}/models` тем же HTTP-клиентом, что и у приложения
+- [ ] T044 Удалить `OpenAiModelCatalog`, `ModelListClient`, `OpenAiTimeouts` и зависимость `openai-client`; перенастроить биндинги `ModelCatalogPort` в `AiToolsModule.jvm.kt` и `AiToolsModule.android.kt`
+- [ ] T045 Создать `AdkRetryingModel` (`.../core/adk/AdkRetryingModel.kt`) — повтор только 429/5xx/сети, до пяти раз, с событием `AgentEvent.Retry`
+- [ ] T046 Показать повтор в чате: `AgentEvent.Retry` → состояние `ChatViewModel.State.retryNotice` → строка `retry N/5` в `ChatScreen.kt`
+- [ ] T047 Обновить ADR `docs/decisions/2026-12-18-the-model-catalogue-and-the-retries-live-next-to-the-runtime.md`
+
+### Провайдеры и проверки
+
+- [ ] T048 Обновить `config/app-config/parts/Llm.pkl` и `shared/src/commonMain/kotlin/com/singularity/todo/core/llm/LlmProvider.kt` на маршруты CommandCode (`/provider/v1`)
+- [ ] T049 Дополнить `shared/src/jvmTest/kotlin/com/singularity/todo/core/adk/AdkRuntimeTest.kt`: фильтрация инструментов, слова ошибки инструмента, память сессии между двумя заходами, событие повтора, список моделей
+- [ ] T050 Прогнать `./gw :shared:jvmTest`, `singularity-adr validate`, `easement check`, `rumdl check` и `python3 scripts/refresh-decisions-digest.py`
+- [ ] T051 Закоммитить и запушить в ветку `3777-3778` (PR #3781); проверки CI, pre-commit и pre-push пропускаются по указанию владельца задачи
+
+---
+
 ## Dependencies & Execution Order
 
 ### Phase Dependencies
@@ -247,8 +290,10 @@ Task: "T012 [P] [US1] Проверить, что формулировки об �
   кодом, либо помечено как открытый вопрос
 - **Задача закрывается только тогда, когда её проверка проходит по production-пути** — по коду,
   который приложение действительно использует, а не по тестовой заглушке (конституция IX).
-- Тесты не пишутся: фича документационная, production-код не меняется; вместо новых тестов
-  используется существующий `shared/src/jvmTest/kotlin/com/singularity/todo/core/adk/AdkRuntimeTest.kt`
+- Этапы 1–8 не меняют production-код: фича на этом этапе документационная, поведение агента
+  покрыто существующим `shared/src/jvmTest/kotlin/com/singularity/todo/core/adk/AdkRuntimeTest.kt`
+- Этап 9 меняет production-код: он реализует решения, принятые в ходе Clarify, и требует тестов
+  на каждое решение (T049)
 - Коммит после каждой задачи или логической группы
 - Останавливаться на любом checkpoint, чтобы проверить историю отдельно
 - Избегать: расплывчатых задач, конфликтов по одному файлу, зависимостей между историями
