@@ -84,7 +84,10 @@ fun AgendaRowItem.toTaskUi(
         projectColor = projectColor,
         dueLabel = task.dueDate?.let { labels.dueDate(it) },
         parentId = task.parentTaskId?.value,
-        indentLevel = if (task.parentTaskId != null) 1 else 0,
+        // The depth comes from the row, not from the task: a row is nested
+        // under its parent when the parent is in the same section, and the row
+        // knows that because the evaluator closed the group over the section.
+        indentLevel = depth,
         isPinned = task.isPinned,
         priority = task.priority,
         isCompleted = task.completedAt != null,

@@ -55,6 +55,20 @@ data class RenderedSection(
 data class AgendaRowItem(
     val task: com.singularity.todo.feature.tasks.domain.model.Task,
     val markings: ImmutableSet<TaskMarking> = persistentSetOf(),
+    /**
+     * How deep the row sits in the group it belongs to.
+     *
+     * `0` for a task that heads a group — or that stands alone, because the
+     * task it hangs under is in another section and is not on the screen. The
+     * depth is the row's place in the **closure** of its group: the ancestors
+     * that are in the same section, counted from the head of the group.
+     *
+     * It is a number rather than a flag because a group may nest: a child of
+     * a child is two levels down, and the row is drawn that deep.
+     *
+     * @see com.singularity.todo.feature.agenda.domain.logic.AgendaGroupClosure
+     */
+    val depth: Int = 0,
     /** How many dates the series of this row has; null when it stands alone. */
     val seriesDates: Int? = null,
     /**

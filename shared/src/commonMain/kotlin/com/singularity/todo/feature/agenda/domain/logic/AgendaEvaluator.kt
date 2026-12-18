@@ -106,20 +106,41 @@ object AgendaEvaluator {
                     }
 
                 val grouping = section.groupBy
-                if (grouping != null) {
-                    DateSectionGrouper.group(section, rows, today, dateGrouping ?: grouping)
-                } else {
-                    listOf(
-                        RenderedSection(
-                            id = section.effectiveId,
-                            name = section.name,
-                            tasks = rows.toImmutableList(),
-                            badge = rows.size.takeIf { it > 0 },
-                            prefill = section.prefill,
-                        ),
-                    )
-                }
+                val rendered =
+                    if (grouping != null) {
+                        DateSectionGrouper.group(section, rows, today, dateGrouping ?: grouping)
+                    } else {
+                        listOf(
+                            RenderedSection(
+                                id = section.effectiveId,
+                                name = section.name,
+                                tasks = rows.toImmutableList(),
+                                badge = rows.size.takeIf { it > 0 },
+                                prefill = section.prefill,
+                            ),
+                        )
+                    }
+
+                // The group closure is closed over the section that is really
+                // rendered. A date-grouped section is split into one section
+                // per period, and a parent that falls into another period is
+                // not on the screen next to its child: closing the group over
+                // the whole section before the split left the child indented
+                // under a row that is in a different group.
+                rendered.map { it.withGroupClosure() }
             }
+    }
+
+    /**
+     * The section with its rows closed into their groups.
+     *
+     * The rows of a group stand together, and every row knows how deep it sits
+     * in its group. A child whose parent is not in this section is a root of
+     * its own — there is no row on the screen to be nested under.
+     */
+    private fun RenderedSection.withGroupClosure(): RenderedSection {
+        val grouped = AgendaGroupClosure.group(tasks)
+        return copy(tasks = grouped.map { it.row.copy(depth = it.depth) }.toImmutableList())
     }
 
     /**
