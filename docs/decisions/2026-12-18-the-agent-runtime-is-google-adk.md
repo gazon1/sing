@@ -148,9 +148,14 @@ the ADR is what stops the gap from being discovered as a bug.
   `com.sun.net.httpserver` Chat Completions endpoint and watches the route,
   the bearer key, the streamed text, the tool call and its id, the round bound
   and the failures.
-- ADK's transport **retries**: a rate-limited or failed request is attempted
-  three times. A failure the user sees is therefore three requests, and a
-  refusal the app maps to `RATE_LIMITED` is a refusal three times over.
+- ADK's transport owns up to two retries per model call. Actual retries are
+  reported via the per-attempt public headers callback; see
+  `2026-12-18-the-model-catalogue-and-the-retries-live-next-to-the-runtime.md`.
+- The Android APK packages the ADK dependency graph. Google API/auth JARs
+  contain duplicate Java classpath indexes (`META-INF/INDEX.LIST`), which are
+  unnecessary for dexed classes. The Android packaging block excludes that
+  resource and merges `META-INF/DEPENDENCIES` from Apache HTTP JARs to retain
+  both dependency reports.
 - The provider's key is read per request, and the endpoint is the user's
   setting — so a profile switch mid-turn changes the key of the *next*
   request, not the running one.

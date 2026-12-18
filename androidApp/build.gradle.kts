@@ -292,6 +292,11 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            // ADK's Google API/auth JARs each contain a classpath index. The APK contains
+            // dexed classes, so the Java JAR indexes are unnecessary and collide on merge.
+            excludes += "/META-INF/INDEX.LIST"
+            // Preserve both dependency reports from the Apache HTTP client libraries.
+            merges += "/META-INF/DEPENDENCIES"
         }
     }
     buildTypes {
