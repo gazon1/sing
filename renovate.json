@@ -1,0 +1,115 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "baseBranches": [
+    "dev"
+  ],
+  "timezone": "UTC",
+  "schedule": [
+    "before 6am on monday"
+  ],
+  "prConcurrentLimit": 10,
+  "prHourlyLimit": 4,
+  "labels": [
+    "dependencies"
+  ],
+  "enabledManagers": [
+    "gradle",
+    "gradle-wrapper",
+    "github-actions",
+    "custom.regex"
+  ],
+  "packageRules": [
+    {
+      "description": "Keep the Kotlin/Compose/Detekt/Gradle-wrapper toolchain moving as one reviewed change.",
+      "matchManagers": [
+        "gradle",
+        "gradle-wrapper"
+      ],
+      "groupName": "build toolchain",
+      "matchPackageNames": [
+        "/^org\\.jetbrains\\.kotlin($|[.:_-])/",
+        "/^org\\.jetbrains\\.compose($|[.:_-])/",
+        "/^dev\\.detekt($|[.:_-])/",
+        "/^gradle$/"
+      ]
+    },
+    {
+      "description": "Detekt 2.0.0-alpha.8 is compiled with Kotlin 2.5.0; newer Kotlin breaks detekt until detekt ships a matching build. Drop when detekt supports a newer Kotlin.",
+      "matchManagers": [
+        "gradle"
+      ],
+      "allowedVersions": "<2.5.1",
+      "matchPackageNames": [
+        "/^org\\.jetbrains\\.kotlin($|[.:_-])/"
+      ]
+    },
+    {
+      "description": "Gradle plugin versions stored in gradle.properties are updated as separate PRs (not grouped with the Kotlin toolchain and not cross-grouped).",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchFileNames": [
+        "gradle.properties"
+      ],
+      "groupName": null
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Android Gradle Plugin version (agpVersion in gradle.properties)",
+      "matchStrings": [
+        "(?m)^agpVersion=(?<currentValue>[^\\s#]+)\\s*$"
+      ],
+      "depNameTemplate": "com.android.application:com.android.application.gradle.plugin",
+      "datasourceTemplate": "maven",
+      "registryUrlTemplate": "https://dl.google.com/dl/android/maven2",
+      "versioningTemplate": "gradle",
+      "fileMatch": [
+        "(^|/)gradle\\.properties$"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "KSP plugin version (kspVersion in gradle.properties)",
+      "matchStrings": [
+        "(?m)^kspVersion=(?<currentValue>[^\\s#]+)\\s*$"
+      ],
+      "depNameTemplate": "com.google.devtools.ksp:com.google.devtools.ksp.gradle.plugin",
+      "datasourceTemplate": "maven",
+      "versioningTemplate": "gradle",
+      "fileMatch": [
+        "(^|/)gradle\\.properties$"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "Koin compiler Gradle plugin version (koinCompilerPluginVersion in gradle.properties)",
+      "matchStrings": [
+        "(?m)^koinCompilerPluginVersion=(?<currentValue>[^\\s#]+)\\s*$"
+      ],
+      "depNameTemplate": "io.insert-koin:koin-compiler-gradle-plugin",
+      "datasourceTemplate": "maven",
+      "versioningTemplate": "gradle",
+      "fileMatch": [
+        "(^|/)gradle\\.properties$"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "Kover aggregation plugin version (koverVersion in gradle.properties)",
+      "matchStrings": [
+        "(?m)^koverVersion=(?<currentValue>[^\\s#]+)\\s*$"
+      ],
+      "depNameTemplate": "org.jetbrains.kotlinx.kover.aggregation:org.jetbrains.kotlinx.kover.aggregation.gradle.plugin",
+      "datasourceTemplate": "maven",
+      "versioningTemplate": "gradle",
+      "fileMatch": [
+        "(^|/)gradle\\.properties$"
+      ]
+    }
+  ]
+}
