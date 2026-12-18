@@ -324,12 +324,21 @@ internal class PullPhase(
         return error
     }
 
+    /**
+     * Fetches the account-scoped profile snapshot.
+     *
+     * Only recoverable failures are converted into an [AppError]. A fatal `Error` —
+     * an `OutOfMemoryError`, a `StackOverflowError` — is a runtime failure, not a
+     * transport failure, and must reach the caller of the pull unchanged; the same
+     * rule the pull's own boundary follows.
+     */
+    @Suppress("TooGenericExceptionCaught") // a transport fails in many ways; the fatal ones must escape
     private suspend fun fetchProfileSnapshot(): Result<List<JsonObject>> =
         try {
             Result.success(api.getProfileSnapshot())
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Throwable) {
+        } catch (e: Exception) {
             Result.failure(e.toAppError())
         }
 
@@ -347,6 +356,13 @@ internal class PullPhase(
         return null
     }
 
+    /**
+     * Applies one profile-snapshot document through the profile handler.
+     *
+     * As in [fetchProfileSnapshot], only recoverable failures become an [AppError];
+     * a fatal `Error` escapes so it is not mistaken for a failed document.
+     */
+    @Suppress("TooGenericExceptionCaught") // a handler may fail in many ways; the fatal ones must escape
     private suspend fun applyProfileSnapshotDocument(
         document: JsonObject,
         handler: EntityApply,
@@ -373,7 +389,7 @@ internal class PullPhase(
                 handler.apply(event)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Throwable) {
+            } catch (e: Exception) {
                 return e.toAppError()
             }
         return when (outcome) {
