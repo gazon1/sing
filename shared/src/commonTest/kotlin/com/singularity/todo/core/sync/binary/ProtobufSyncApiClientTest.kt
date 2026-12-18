@@ -9,6 +9,7 @@ import com.singularity.todo.core.sync.FieldOp
 import com.singularity.todo.core.sync.Hlc
 import com.singularity.todo.core.sync.SupabaseSyncApiClient
 import com.singularity.todo.core.sync.SyncRpc
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -89,6 +90,36 @@ class ProtobufSyncApiClientTest {
 
             assertEquals(1L, metrics.count("protobuf", "push", "ok"))
             assertEquals(0L, metrics.count("protobuf", "push", "failed"))
+        }
+
+    @Test
+    fun `a failed request is not sent again`() =
+        runTest {
+            val transport = UnreachableTransport()
+
+            assertFailsWith<AppError> {
+                ProtobufSyncApiClient(transport).batchPush(request())
+            }
+
+            // The engine's next cycle finds the queued row and asks again. A
+            // retry HERE would send the same patch twice without the engine
+            // knowing, and the answer would be the server's - not the client's
+            // decision to make.
+            assertEquals(1, transport.calls, "the transport must not retry by itself")
+        }
+
+    @Test
+    fun `a cancelled request is not a network error`() =
+        runTest {
+            // A coroutine that is cancelled mid-request is not a failed
+            // request: reporting it as one puts a spurious failure into the
+            // crash reporter every time a sync is superseded.
+            val failure =
+                assertFailsWith<CancellationException> {
+                    ProtobufSyncApiClient(CancellingTransport()).batchPush(request())
+                }
+
+            assertEquals("the caller left", failure.message)
         }
 
     private fun request(): BatchPushRequest =
@@ -180,11 +211,29 @@ class ProtobufSyncApiClientTest {
 
     /**
      * A transport that cannot reach the server.
+     *
+     * It counts the requests it was given, so a test can see that a failure
+     * did not become a second, hidden request.
      */
     private class UnreachableTransport : SyncBinaryTransport {
+        var calls = 0
+
         override suspend fun post(
             path: String,
             body: ByteArray,
-        ): SyncBinaryResponse = error("The host is unreachable.")
+        ): SyncBinaryResponse {
+            calls += 1
+            error("The host is unreachable.")
+        }
+    }
+
+    /**
+     * A transport whose request was cancelled.
+     */
+    private class CancellingTransport : SyncBinaryTransport {
+        override suspend fun post(
+            path: String,
+            body: ByteArray,
+        ): SyncBinaryResponse = throw CancellationException("the caller left")
     }
 }

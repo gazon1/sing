@@ -443,10 +443,18 @@ emits (`currentProtocolVersion`).
 - The gate runs over the **whole batch** before any of it is applied. A batch
   holding one incompatible patch is refused as a whole — the supported patches in
   it are not applied either, so a cycle cannot be half-applied.
+- The version a patch speaks has **three states**, not two. A patch that says
+  nothing about its version is a legacy patch and gets the oldest accepted
+  version. A patch that says a whole number is checked against the accepted
+  range. A patch that says something the server cannot read — `"abc"`, `-1`,
+  `1.5`, `null`, `true`, `{}` — is refused: it is a request the server cannot
+  understand, not an old client. A version that does not fit an integer is
+  refused too, and it never makes the server raise.
 - The refusal is machine-readable: `rejected`, `error`
   (`unsupported_protocol_version`), the version the batch spoke, the accepted
-  range, and `updateRequired`. The client turns it into the app-level failure
-  `sync.protocol_unsupported`, which is not a transient one.
+  range, and `updateRequired`. A version the server could not read is left out
+  of the refusal rather than guessed at. The client turns the refusal into the
+  app-level failure `sync.protocol_unsupported`, which is not a transient one.
 - The client's queued work **stays queued** when the batch is refused. The edit
   is the user's, the fix is a newer build rather than another attempt, and
   deleting or dead-lettering the row would lose it or bury it.

@@ -76,6 +76,33 @@ class ValueJsonTest {
     }
 
     @Test
+    fun `the ends of the integer range survive exactly`() {
+        // The integer field is a signed 64-bit integer, and the contract's
+        // claim is that a whole number inside that range is carried exactly -
+        // the ends of the range included.
+        listOf(Long.MIN_VALUE, Long.MAX_VALUE).forEach { bound ->
+            val value = JsonPrimitive(bound).toValueOrNull()
+
+            assertEquals(bound, value?.int_value, "the bound $bound is not an integer")
+            assertEquals(JsonPrimitive(bound), value?.toJsonOrNull(), "the bound $bound did not survive")
+        }
+    }
+
+    @Test
+    fun `a negative number is an integer and a fraction is not`() {
+        val negative = JsonPrimitive(-42).toValueOrNull()
+
+        assertEquals(-42L, negative?.int_value)
+        assertNull(negative?.double_value, "a whole number is not a number with a fraction")
+
+        val fraction = JsonPrimitive(1.5).toValueOrNull()
+
+        assertNull(fraction?.int_value, "a number with a fraction is not an integer")
+        assertEquals(1.5, fraction?.double_value)
+        assertEquals(JsonPrimitive(1.5), fraction?.toJsonOrNull())
+    }
+
+    @Test
     fun `a whole number too large for the integer field becomes a number with a fraction`() {
         // Documented in the schema: the storage format has no place to keep it
         // either, and the contract says so rather than letting a peer discover

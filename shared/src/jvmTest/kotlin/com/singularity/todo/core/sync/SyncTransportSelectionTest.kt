@@ -1,11 +1,14 @@
 package com.singularity.todo.core.sync
 
+import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.sync.binary.RoutingSyncApiClient
 import com.singularity.todo.test.fakes.RecordingSyncApiClient
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -93,6 +96,22 @@ class SyncTransportSelectionTest {
             assertEquals(0, fired)
         }
 
+    @Test
+    fun `a failing binary wire does not fall back to the JSON wire`() =
+        runTest {
+            val json = RecordingSyncApiClient()
+            val protobuf = FailingSyncApiClient()
+            val client = RoutingSyncApiClient(json, protobuf, ingressConfigured = { true })
+
+            // The failure is the caller's to see: a silent downgrade would hide
+            // a broken ingress behind a wire that happens to work, and the next
+            // push would go out twice without the engine knowing.
+            assertFailsWith<AppError.Network> { client.batchPush(request()) }
+
+            assertEquals(1, protobuf.pushCalls.size, "the binary wire was asked once")
+            assertEquals(0, json.pushCalls.size, "the JSON wire must not take over on its own")
+        }
+
     private fun request(): BatchPushRequest =
         BatchPushRequest(
             deviceId = "device-1",
@@ -107,4 +126,33 @@ class SyncTransportSelectionTest {
                     ),
                 ),
         )
+
+    /**
+     * A wire that cannot reach the server.
+     *
+     * It records the calls it was asked for, so a test can see that it was
+     * asked ONCE and that nothing else was asked in its place.
+     */
+    private class FailingSyncApiClient : SyncApiClient {
+        val pushCalls = mutableListOf<BatchPushRequest>()
+
+        override suspend fun batchPush(request: BatchPushRequest): BatchPushResponse {
+            pushCalls += request
+            throw AppError.Network("The sync ingress is not there.", code = "sync.rpc_failed")
+        }
+
+        override suspend fun getEventsSince(
+            sinceLsn: Long,
+            limit: Int,
+        ): List<SyncEvent> = emptyList()
+
+        override suspend fun testConnection(): Result<Unit> = Result.failure(AppError.Network("no"))
+
+        override suspend fun getRemoteConfig(): JsonObject? = null
+
+        override var onBeforeResponseLoop: (
+            pending: MutableList<SyncOutboxEntity>,
+            response: BatchPushResponse,
+        ) -> Unit = { _, _ -> }
+    }
 }

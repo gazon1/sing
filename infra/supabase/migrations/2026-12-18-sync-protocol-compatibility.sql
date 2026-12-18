@@ -32,6 +32,13 @@
 --    mutates nothing, so its version does not gate the batch. A client retrying an
 --    old patch after the policy moved on gets its original answer instead of an error
 --    about a change that already happened.
+-- 6. The version a patch speaks has THREE states, not two. A patch that says
+--    nothing about its version is a legacy patch and gets the oldest accepted
+--    version. A patch that says a whole number is checked against the accepted
+--    range. A patch that says something the server cannot read -- "abc", -1,
+--    1.5, null, true, {} -- is neither: it is a request the server cannot
+--    understand, and it is refused. The gate used to read that third state as the
+--    first one, so a client that could not state its version wrote anyway.
 --
 -- ## The event schema version
 --
@@ -56,7 +63,7 @@
 -- md5 of `pg_proc.prosrc` for each function in this file, as installed:
 --
 --   63fbe16c6e53c12f6839700c3d18cb7d  sync_protocol_policy()
---   b5906ba4c9d839396e4092b9ce987966  sync_batch_apply(p_patches jsonb)
+--   2a8e5e78703017c79b0ab66cc496a4ce  sync_batch_apply(p_patches jsonb)
 
 -- ── The policy ────────────────────────────────────────────────────────────────
 
@@ -126,6 +133,9 @@ declare
     v_max      int;
     v_current  int;
     v_version  int;
+    v_ver_type text;
+    v_ver_text text;
+    v_ver_num  numeric;
 begin
     if v_owner is null then
         raise exception 'not authenticated' using errcode = '42501';
@@ -160,14 +170,55 @@ begin
             continue;
         end if;
 
-        -- A patch that says nothing about its version is a legacy patch, and the
-        -- legacy version is the oldest one the server accepts.
-        v_version := case
-            when (p ->> 'protocolVersion') ~ '^[0-9]+$' then (p ->> 'protocolVersion')::int
-            else v_min
-        end;
+        -- The version the patch spoke, and whether it said one at all.
+        --
+        -- Three states, not two:
+        --
+        --   * the patch says NOTHING about its version -- a legacy patch, and it
+        --     gets the oldest version the server accepts;
+        --   * the patch says a whole number -- a version, checked against the
+        --     accepted range;
+        --   * the patch says something the server cannot read -- NOT a legacy
+        --     patch. This state used to fall into the first one, so "abc", -1,
+        --     1.5, null, true and {} were all read as the oldest accepted
+        --     version, and a client that could not state its version wrote
+        --     anyway. A legacy client is a client this server understands; a
+        --     version it cannot read is a request it cannot understand.
+        --
+        -- `v_version` stays null when the version is not a number the server can
+        -- read. The refusal then names no version, because there is none to
+        -- name -- inventing one would say something false about the batch.
+        v_version := null;
 
-        if v_version < v_min or v_version > v_max then
+        if not (p ? 'protocolVersion') then
+            v_version := v_min;
+        else
+            v_ver_type := jsonb_typeof(p -> 'protocolVersion');
+            v_ver_text := p ->> 'protocolVersion';
+
+            -- A version is a JSON number that is a whole number. A quoted "1" is
+            -- a string and not a version, "abc" is not a number at all, 1.5 is
+            -- not a whole version, and null is the absence of a value -- which is
+            -- the legacy state, and it was handled above.
+            --
+            -- The number is read as `numeric` before it is read as an integer: an
+            -- integer cast of a value outside its range raises, and a client must
+            -- not be able to make the server fail by sending a large number.
+            if v_ver_type = 'number'
+               and v_ver_text ~ '^-?[0-9]+(\.0+)?$'
+               and length(v_ver_text) <= 19
+            then
+                v_ver_num := v_ver_text::numeric;
+                if v_ver_num = trunc(v_ver_num)
+                   and v_ver_num >= -2147483648
+                   and v_ver_num <= 2147483647
+                then
+                    v_version := v_ver_num::int;
+                end if;
+            end if;
+        end if;
+
+        if v_version is null or v_version < v_min or v_version > v_max then
             return jsonb_build_object(
                 'results', '[]'::jsonb,
                 'rejected', true,

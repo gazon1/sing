@@ -51,7 +51,7 @@ that has one, and the unused one is the one a reader checks.
 | `maxProtocolVersion` | the newest incoming version the server still understands |
 | `currentProtocolVersion` | the version the server writes into the events it emits |
 
-Four rules follow from it.
+Five rules follow from it.
 
 1. **The gate is over the whole batch.** A batch holding one incompatible patch is
    refused as a whole: the supported patches in it are not applied either. A
@@ -67,6 +67,13 @@ Four rules follow from it.
    nothing**, so its version does not gate the batch. A client retrying a patch
    after the policy moved on gets its original answer instead of an error about a
    change that already happened.
+5. **The version a patch speaks has three states.** A patch that says nothing
+   about its version is a legacy patch and gets the oldest accepted version. A
+   patch that says a whole number is checked against the accepted range. A patch
+   that says something the server cannot read -- `"abc"`, `-1`, `1.5`, `null`,
+   `true`, `{}` -- is neither of those: it is a request the server cannot
+   understand, and it is refused. The refusal names the version only when there
+   is a version to name.
 
 On the client, the refusal becomes a failure of the push, not an empty answer. The
 queued work stays queued: it is the user's edit, the fix is a new build rather
@@ -106,6 +113,18 @@ has no consequence for it. Answering it with an error would strand a client whos
 edit is already on the server — the client would keep a queued patch that the
 server has already applied, and the queue would never drain.
 
+**Why a malformed version is not a legacy version.** The gate used to answer
+every version it could not read with the oldest accepted one, so `"abc"`, `-1`,
+`1.5`, `null`, `true` and `{}` all passed as if they were old clients. That read
+two different things as one. A legacy client is a client this server understands
+and answers with the oldest rules; a malformed version is a request the server
+cannot read, and reading it as the oldest one means a client that cannot state
+its version writes anyway -- the very thing the version exists to prevent. The
+three states are therefore kept apart, and a value is read as a version only when
+it is one: a whole number that fits an integer. A number that does not fit is
+refused rather than cast, because a client must not be able to make the server
+fail by sending a large number.
+
 **Why the version is not the document type.** Compatibility with an older client
 is decided by the capability set, which names the document types a client
 understands and grows without a version bump. A version means a breaking change
@@ -136,6 +155,10 @@ what to do.
   has to say which of the two meanings it meant, and there is only one left.
 - The device registry keeps its meaning: it is compatibility information for the
   settings screen, and it is not consulted before a write.
+- A patch whose version the server cannot read is refused with the same
+  machine-readable refusal as an unsupported one, so neither transport needs a
+  new error code. The refusal names no version in that case, because there is
+  none to name.
 
 ## Links
 
