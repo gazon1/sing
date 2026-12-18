@@ -70,9 +70,17 @@ The grammar is [Conventional Commits](https://www.conventionalcommits.org/):
 | `perf` | patch | `perf(query): index the reminder lookup` |
 | `BREAKING CHANGE:` footer | major | `feat(sync)!: drop the v1 endpoint` |
 | anything else (`docs`, `chore`, `refactor`, `test`, `ci`, `build`, `style`) | none | `docs(adr): record the release decision` |
+| `revert` | none | `Revert "feat(notes): add the thing"` |
 
 The scope is optional and free-form. A breaking change is either a `!` after the
 type/scope, a `BREAKING CHANGE:` footer, or both.
+
+**A revert releases nothing.** A revert undoes a change that is already
+released: it is not a new feature, a new fix and a new performance change, so
+the policy gives it no release. The rule is explicit, because the analyzer
+would otherwise fall back to its built-in rules — and the built-in rules know a
+revert as a patch release. A revert that carries a `BREAKING CHANGE:` footer
+is still a major release: it removes a public contract.
 
 The check runs with read-only permissions and no secrets, so it also runs for pull
 requests from forks. It changes nothing: no commit, no label, no tag, no version

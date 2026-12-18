@@ -233,7 +233,14 @@ class ReleasePolicyTest(unittest.TestCase):
 
         for index, message in enumerate(commits):
             (repo / "file.txt").write_text(f"{index}\n")
-            _git(repo, "commit", "-q", "-am", message)
+            # The placeholder {sha} is the commit the message talks about: a
+            # revert names the commit it undoes, and the fixture cannot know
+            # that sha before the message is written. The placeholder is the
+            # HEAD of the fixture at that moment — the already released
+            # commit when the revert comes after the tag, and the unreleased
+            # one when it comes before.
+            head = _git_output(repo, "rev-parse", "HEAD").strip()
+            _git(repo, "commit", "-q", "-am", message.replace("{sha}", head))
             _git(repo, "push", "-q", "origin", "main")
         return repo
 
@@ -306,6 +313,52 @@ class ReleasePolicyTest(unittest.TestCase):
         self.assertEqual(code, 0, log)
         self.assertIsNone(self._version(log))
         self.assertIn("no relevant changes", log)
+
+    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    def test_a_revert_commit_produces_no_release(self) -> None:
+        # A revert undoes a change that is already released: it is not a new
+        # feature, a new fix and a new performance change. The policy says
+        # that everything outside feat/fix/perf/breaking releases nothing, and
+        # a revert is everything else.
+        #
+        # The analyzer is the reason this test exists: the custom rules of
+        # .releaserc.json are consulted FIRST, and the built-in rules of
+        # @semantic-release/commit-analyzer are consulted when no custom rule
+        # matched. The built-in rules know a revert as a patch release, so a
+        # revert that no custom rule covers used to be released as one.
+        repo = self._fixture([
+            "revert: undo the thing that was released\n\nThis reverts commit {sha}."
+        ])
+        code, log = self._release(repo)
+        self.assertEqual(code, 0, log)
+        self.assertIsNone(self._version(log), log)
+
+    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    def test_a_git_revert_commit_produces_no_release(self) -> None:
+        # The shape git itself writes: a quoted subject of the reverted
+        # commit and the sha it undoes. It has no type of its own, so a rule
+        # about the type "revert" does not cover it.
+        repo = self._fixture([
+            'Revert "feat(notes): add the thing"\n\nThis reverts commit {sha}.'
+        ])
+        code, log = self._release(repo)
+        self.assertEqual(code, 0, log)
+        self.assertIsNone(self._version(log), log)
+
+    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    def test_a_breaking_revert_is_still_a_major_release(self) -> None:
+        # The rule that excludes a revert must not swallow a breaking
+        # change: a revert that removes a public contract is a major release,
+        # and the exclusion of a plain revert says nothing about it.
+        repo = self._fixture([
+            'Revert "feat(notes): add the thing"\n\n'
+            "This reverts commit {sha}.\n\n"
+            "BREAKING CHANGE: the reverted feature was public"
+        ])
+        code, log = self._release(repo)
+        self.assertEqual(code, 0, log)
+        self.assertEqual(self._version(log), "1.0.0")
+        self.assertIn("### BREAKING CHANGES", log)
 
     @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
     def test_the_first_release_of_a_history_is_a_whole_version(self) -> None:
@@ -714,6 +767,19 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertEqual(by_type.get("fix"), "patch")
         self.assertEqual(by_type.get("perf"), "patch")
         self.assertIn({"breaking": True, "release": "major"}, rules)
+
+    def test_a_revert_is_excluded_from_the_release(self) -> None:
+        # The exclusion is a rule of its own, and it is the LAST rule: it is
+        # the "everything else releases nothing" of the policy, and a rule
+        # that comes later than the others cannot lower what they decided.
+        rules = _plugin("@semantic-release/commit-analyzer")["releaseRules"]
+        exclusions = [rule for rule in rules if rule.get("release") is False]
+        self.assertEqual(len(exclusions), 1, rules)
+        # The exclusion is about a REVERT, not about a type: git writes a
+        # revert without a type of its own ("Revert \"feat: ...\""), and a
+        # rule about the type "revert" would not cover that shape.
+        self.assertIs(exclusions[0].get("revert"), True)
+        self.assertIs(rules[-1], exclusions[0], rules)
 
     def test_no_release_label_policy_survived(self) -> None:
         # The release labels of the old proposal are not a second authority:
