@@ -28,6 +28,7 @@ import com.singularity.todo.feature.projects.presentation.model.TagGroupOption
 import com.singularity.todo.feature.projects.presentation.state.ProjectBriefUiState
 import com.singularity.todo.feature.projects.presentation.state.ProjectCloseConfirmation
 import com.singularity.todo.feature.projects.presentation.state.ProjectDetailUiState
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.reminders.domain.port.ProjectRemindersRepository
 import com.singularity.todo.feature.tags.domain.port.TagGroupRepository
 import com.singularity.todo.feature.tasks.domain.model.CreateTaskInput
@@ -85,6 +86,17 @@ class ProjectDetailViewModel(
     private val updateTask: UpdateTaskUseCase,
     private val createTaskUseCase: CreateTaskUseCase,
     private val projectReminders: ProjectRemindersRepository,
+    /**
+     * Removes a task's reminders together with the task itself.
+     *
+     * `taskRepo.softDelete` writes the task row and touches nothing in the reminder
+     * store, so a delete that only wrote the task row left the reminder rows behind —
+     * armed, deliverable, and attached to a task the user can no longer see in the
+     * active lists. The rule about what may fail during that cleanup is stated once,
+     * in the collaborator, because it is the same rule everywhere a task leaves the
+     * active lists.
+     */
+    private val reminderCleanup: TaskReminderCleanup,
     /**
      * Read for exactly one value: `reminderDefault`, the user's default reminder
      * offset from Notification settings.
@@ -631,9 +643,10 @@ class ProjectDetailViewModel(
 
             is ProjectDetailIntent.Domain.DeleteTask -> {
                 vmScope.launch {
-                    taskRepo
-                        .softDelete(intent.taskId)
-                        .onSuccess { vmScope.launch { emit(ProjectDetailUiEvent.UndoDeleteTask(intent.taskId)) } }
+                    reminderCleanup
+                        .withRemindersRemoved(intent.taskId, taskRepo.currentUserId()) {
+                            taskRepo.softDelete(intent.taskId).getOrThrow()
+                        }.onSuccess { vmScope.launch { emit(ProjectDetailUiEvent.UndoDeleteTask(intent.taskId)) } }
                         .onFailure { tryEmit(ProjectDetailUiEvent.ShowError(it.toMessage("Delete task failed"))) }
                 }
             }

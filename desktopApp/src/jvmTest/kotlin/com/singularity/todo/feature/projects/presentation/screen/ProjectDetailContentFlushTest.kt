@@ -39,6 +39,7 @@ import com.singularity.todo.test.fakes.FakeProjectsRepository
 import com.singularity.todo.test.fakes.FakeTagGroupRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeUnitOfWork
+import com.singularity.todo.test.fakes.testReminderCleanup
 import com.singularity.todo.test.helpers.ScreenWithOwners
 import com.singularity.todo.test.helpers.awaitTag
 import com.singularity.todo.test.helpers.clickTag
@@ -257,6 +258,7 @@ class ProjectDetailContentFlushTest {
             updateTask = UpdateTaskUseCase(taskRepo, clock),
             createTaskUseCase = CreateTaskUseCase(taskRepo, clock, currentUser),
             projectReminders = FakeProjectRemindersRepository(),
+            reminderCleanup = testReminderCleanup(),
             notificationsSettings = FakeNotificationsSettingsRepository(),
             recentEmojiStore = RecentEmojiStore(InMemoryPreferencesDataStore(), scope = writerScope),
             clock = clock,
