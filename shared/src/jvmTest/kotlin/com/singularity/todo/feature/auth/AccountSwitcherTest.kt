@@ -202,6 +202,27 @@ class AccountSwitcherTest {
         }
 
     @Test
+    fun `delivery with queued work still pending does not erase the account`() =
+        runTest {
+            val db = db()
+            val auth = auth()
+            val sync =
+                FakeSyncRepository().apply {
+                    syncOnceResult = Result.success(deliveredCycle(Result.success(PushSummary(0, 0, 0, pending = 1))))
+                }
+            val result = switcher(auth, sync, db).switchTo(email, password)
+            assertTrue(result.isFailure)
+            assertEquals(
+                1,
+                db
+                    .noteDao()
+                    .watchAll(outgoing.value)
+                    .first()
+                    .size,
+            )
+        }
+
+    @Test
     fun `a discarded push response erases nothing`() =
         runTest {
             val db = db()

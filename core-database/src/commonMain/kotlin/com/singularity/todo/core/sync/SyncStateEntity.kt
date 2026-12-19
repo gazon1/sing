@@ -276,6 +276,12 @@ interface SyncStateDao : SyncLifetimeQueries {
         return true
     }
 
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM sync_outbox WHERE owner_id = :ownerId) OR " +
+            "EXISTS(SELECT 1 FROM sync_dead_letter WHERE owner_id = :ownerId AND patch_id NOT LIKE 'pull:%')",
+    )
+    suspend fun hasPendingChanges(ownerId: String): Boolean
+
     /**
      * Records a successful sync for a scope whose profile is still there.
      *
@@ -285,7 +291,7 @@ interface SyncStateDao : SyncLifetimeQueries {
      * The account scope is exempt, for the reason [ensureRowForLiveProfile] gives:
      * it names no profile, so no profile can have been deleted under it.
      *
-     * @return whether the mark was recorded.
+     * @return whether the scope is still live. Outstanding outbound work leaves the timestamp untouched.
      */
     @Transaction
     suspend fun recordSuccessfulSyncForLiveProfile(
@@ -299,6 +305,9 @@ interface SyncStateDao : SyncLifetimeQueries {
         ) {
             return false
         }
+        // Verify the queue in the same transaction as the timestamp. A new edit
+        // that committed during the pull cannot be reported as delivered.
+        if (hasPendingChanges(ownerId)) return true
         if (get(ownerId, profileId) == null) {
             val row = adopted ?: return false
             insertIfAbsent(adoptedForLifetime(row))

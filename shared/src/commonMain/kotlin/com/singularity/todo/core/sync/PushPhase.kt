@@ -72,13 +72,13 @@ internal class PushPhase(
     /**
      * Pushes all pending patches to the server.
      */
-    internal suspend fun push(): PhaseResult<PushSummary> {
+    internal suspend fun push(finishStatus: Boolean = true): PhaseResult<PushSummary> {
         val session = authRepository.currentSession.value
         val signedIn = session is Session.SignedIn
         if (signedIn) phases.setPushStatus(isPushing = true)
 
         if (!signedIn) {
-            phases.setPushStatus(isPushing = false)
+            if (finishStatus) phases.setPushStatus(isPushing = false)
             return PhaseResult.Ok(PushSummary(0, 0, 0))
         }
 
@@ -166,7 +166,7 @@ internal class PushPhase(
                     discarded = discarded,
                 )
             phases.recordPushResult(Result.success(summary))
-            phases.setPushStatus(isPushing = false)
+            if (finishStatus) phases.setPushStatus(isPushing = false)
             return PhaseResult.Ok(summary)
         } finally {
             // The rows this cycle claimed go back onto the queue.
@@ -466,50 +466,29 @@ internal class PushPhase(
         val reason = result.error ?: "Unknown error"
 
         if (retryPolicy.isExhausted(attempts)) {
-            // The patch is set aside, not destroyed. Its in-flight shadow marker is
-            // released so the confirmed state stays at what the server really has.
-            StableJson.decodeFromString<DeltaPatch>(entity.payload).let { patch ->
-                // The shadow is released under the **row's** scope, not under the
-                // plan's. One request carries two scopes — the active profile's rows
-                // and the account's — and the plan's scope names only the first. A
-                // profile document's shadow lives in the account scope, and releasing
-                // it under the profile would leave a marker nothing ever clears.
-                shadowDao.release(
-                    ownerId = entity.ownerId,
-                    profileId = entity.profileId,
-                    entityType = patch.entityType.key,
-                    entityId = patch.entityId,
-                    patchId = patch.patchId,
+            val moved =
+                deadLetterDao.shelveOutbound(
+                    failed =
+                        SyncDeadLetterEntity(
+                            patchId = entity.patchId,
+                            ownerId = entity.ownerId,
+                            profileId = entity.profileId,
+                            entityId = entity.entityId,
+                            entityType = entity.entityType,
+                            payload = entity.payload,
+                            createdAt = entity.createdAt,
+                            failedAt = now(),
+                            attempts = attempts,
+                            lastError = reason,
+                        ),
+                    claimToken = claimToken,
+                    outboxDao = outboxDao,
+                    shadowDao = shadowDao,
                 )
-            }
-            deadLetterDao.insert(
-                SyncDeadLetterEntity(
-                    patchId = entity.patchId,
-                    // Carried from the row being shelved, not re-read from scope:
-                    // the patch is set aside because of what happened to it, so it
-                    // stays that patch's. A profile that moved in between must not
-                    // file it under the wrong account.
-                    ownerId = entity.ownerId,
-                    // Carried from the row being shelved, for the same reason the
-                    // owner is: the patch is set aside because of what happened to
-                    // it, so it stays that patch's. A profile switch between the
-                    // failure and the shelving must not file it under the wrong
-                    // profile — and a shelved patch that cannot say its profile
-                    // cannot be put back on the outbox without choosing one. #2138.
-                    profileId = entity.profileId,
-                    entityId = entity.entityId,
-                    entityType = entity.entityType,
-                    payload = entity.payload,
-                    createdAt = entity.createdAt,
-                    failedAt = now(),
-                    attempts = attempts,
-                    lastError = reason,
-                ),
-            )
-            outboxDao.delete(entity.patchId)
-            log.e {
-                "Patch ${entity.patchId} failed $attempts times; moved to the dead letter " +
-                    "store [error=$reason]"
+            if (moved) {
+                log.e {
+                    "Patch ${entity.patchId} failed $attempts times; moved to the dead letter store [error=$reason]"
+                }
             }
             return
         }

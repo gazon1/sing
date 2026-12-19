@@ -36,8 +36,8 @@ interface SyncStateRepository {
     /**
      * Records that a scope synced successfully.
      *
-     * @return whether the mark was recorded — false for a scope whose profile is
-     *   gone, for the same reason [setLastLsn] does not move its cursor.
+     * @return whether the scope accepts completion. An erased incarnation returns
+     *   false; pending changes leave the successful-sync timestamp untouched.
      */
     suspend fun recordSuccessfulSync(
         scope: SyncScope,

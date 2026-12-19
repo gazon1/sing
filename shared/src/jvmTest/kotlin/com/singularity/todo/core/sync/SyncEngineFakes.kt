@@ -129,7 +129,18 @@ open class FakeSyncOutboxDao : SyncOutboxDao {
         }
     }
 
+    override suspend fun countRejectedForOwner(ownerId: String): Int =
+        rows.count { it.ownerId == ownerId && it.lastError != null }
+
     override suspend fun countPendingFor(ownerId: String): Int = rows.count { it.ownerId == ownerId }
+
+    override suspend fun getByPatchId(id: String): SyncOutboxEntity? = queue.value.firstOrNull { it.patchId == id }
+
+    override suspend fun insertIfAbsent(entity: SyncOutboxEntity): Long {
+        if (getByPatchId(entity.patchId) != null) return -1
+        insert(entity)
+        return 1
+    }
 
     override suspend fun insert(entity: SyncOutboxEntity) {
         rows.removeAll { it.patchId == entity.patchId }
@@ -404,6 +415,13 @@ class FakeSyncDeadLetterDao : SyncDeadLetterDao {
 
     /** Global, as [watch] is. */
     override suspend fun getAll(): List<SyncDeadLetterEntity> = snapshot(store.value)
+
+    override suspend fun getByPatchId(id: String): SyncDeadLetterEntity? = store.value.firstOrNull { it.patchId == id }
+
+    override suspend fun outboundForOwner(ownerId: String): List<SyncDeadLetterEntity> =
+        store.value
+            .filter { it.ownerId == ownerId && !it.patchId.startsWith(SyncDeadLetterEntity.INBOUND_PREFIX) }
+            .sortedWith(compareBy({ it.createdAt }, { it.patchId }))
 
     /** The row keeps the owner it was shelved under — the erase is scoped by it. */
     override suspend fun insert(entity: SyncDeadLetterEntity) {

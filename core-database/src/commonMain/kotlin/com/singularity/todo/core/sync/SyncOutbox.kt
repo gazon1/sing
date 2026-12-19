@@ -53,6 +53,8 @@ data class SyncOutboxEntity(
     @ColumnInfo("claim_token") val claimToken: String? = null,
 )
 
+data class PendingSyncSummary(val count: Int, val hasRejected: Boolean)
+
 /**
  * DAO for sync outbox operations.
  */
@@ -175,6 +177,9 @@ interface SyncOutboxDao {
     @Query("DELETE FROM sync_outbox WHERE owner_id = :ownerId")
     suspend fun deleteForOwner(ownerId: String): Int
 
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE owner_id = :ownerId AND last_error IS NOT NULL")
+    suspend fun countRejectedForOwner(ownerId: String): Int
+
     /** Count rows owned by [ownerId], without deleting. For preview before erase. */
     @Query("SELECT COUNT(*) FROM sync_outbox WHERE owner_id = :ownerId")
     suspend fun countForOwner(ownerId: String): Int
@@ -200,6 +205,12 @@ interface SyncOutboxDao {
         ownerId: String,
         profileId: String,
     ): Int
+
+    @Query("SELECT * FROM sync_outbox WHERE patch_id = :id")
+    suspend fun getByPatchId(id: String): SyncOutboxEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(entity: SyncOutboxEntity): Long
 
     /** Insert a new patch */
     @Insert(onConflict = OnConflictStrategy.REPLACE)

@@ -10,9 +10,11 @@ import com.singularity.todo.core.error.toAppError
 import com.singularity.todo.core.ids.IdGenerator
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.sync.work.SyncWorkScheduler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Clock
 
 /**
@@ -53,6 +55,8 @@ data class PushSummary(
     val discarded: Int = 0,
     val lost: Int = 0,
     val superseded: Int = 0,
+    /** Outgoing changes still queued or shelved for this owner after the cycle. */
+    val pending: Int = 0,
 )
 
 /**
@@ -132,8 +136,8 @@ sealed interface SyncOutcome {
 /**
  * Status of the sync engine.
  *
- * [NoConnection] is an operational state — the device is offline, not failed.
- * All other errors are wrapped in [Failure].
+ * [NoConnection] identifies an unreachable server. [ChangeRejected] and [Pending]
+ * preserve the fact that outgoing work remains unsent. Other errors use [Failure].
  */
 sealed interface SyncEngineStatus {
     data object Idle : SyncEngineStatus
@@ -144,11 +148,15 @@ sealed interface SyncEngineStatus {
 
     data object NoConnection : SyncEngineStatus
 
+    data object ChangeRejected : SyncEngineStatus
+
+    data object Pending : SyncEngineStatus
+
     data class Failure(val error: AppError) : SyncEngineStatus
 
     fun isRunning(): Boolean = this is Pushing || this is Pulling
 
-    fun isSuccess(): Boolean = this is Idle || this is NoConnection
+    fun isSuccess(): Boolean = this is Idle
 }
 
 /**
@@ -569,63 +577,92 @@ internal class SyncEngine(
                 }.getOrElse { return state.phases.cycleFailed(it.toAppError()) }
                 ?: return SyncOutcome.NothingToDo
 
+        val start = prepareCycle(active).getOrElse { return state.phases.cycleFailed(it.toAppError()) }
+        registerDeviceIfDue()
+
+        val pushResult = withContext(start.lifetime ?: EmptyCoroutineContext) { pushPhase.push(finishStatus = false) }
+        val pendingBeforePull = readPendingSummary(active.ownerId)
+        val markSuccessful =
+            pushResult.getOrNull()?.let { it.failed == 0 && it.discarded == 0 } == true &&
+                pendingBeforePull.getOrNull()?.count == 0
+        val pullResult =
+            withContext(start.lifetime ?: EmptyCoroutineContext) {
+                pullPhase.pull(active, sinceLsn = start.lastLsn, markSuccessful = markSuccessful, finishStatus = false)
+            }
+        val push = pushResult.toResult()
+        val pull =
+            when (pullResult) {
+                is PhaseResult.Ok -> Result.success(pullResult.value)
+                is PhaseResult.Failed -> Result.failure(pullResult.error)
+                PhaseResult.NotRun, PhaseResult.Superseded -> Result.success(PullSummary(0, 0, 0))
+            }
+        return finishCycle(active.ownerId, push, pull, pendingBeforePull.exceptionOrNull())
+    }
+
+    private suspend fun finishCycle(
+        ownerId: String,
+        push: Result<PushSummary>,
+        pull: Result<PullSummary>,
+        pendingReadFailure: Throwable?,
+    ): SyncOutcome.Completed {
+        val pending = readPendingSummary(ownerId)
+        val readFailure = pendingReadFailure ?: pending.exceptionOrNull()
+        if (readFailure != null) state.phases.pushFailed(readFailure.toAppError(), 0)
+        val finalPush =
+            when {
+                push.isFailure -> push
+                readFailure != null -> Result.failure(readFailure)
+                else -> push.map { summary -> summary.copy(pending = pending.getOrThrow().count) }
+            }
+        state.phases.recordPushResult(finalPush)
+        val error = pull.exceptionOrNull() ?: finalPush.exceptionOrNull()
+        val rejected = (finalPush.getOrNull()?.failed ?: 0) > 0 || pending.getOrNull()?.hasRejected == true
+        val status =
+            when {
+                error != null -> error.toAppError().syncStatus()
+                rejected -> SyncEngineStatus.ChangeRejected
+                (pending.getOrNull()?.count ?: 0) > 0 -> SyncEngineStatus.Pending
+                else -> SyncEngineStatus.Idle
+            }
+        state.phases.setStatus(status)
+        return SyncOutcome.Completed(push = finalPush, pull = pull)
+    }
+
+    private suspend fun readPendingSummary(ownerId: String): Result<PendingSyncSummary> =
+        state.phases.localStorage("sync.pending.read", "read the remaining outgoing changes") {
+            _deadLetterDao.pendingSummary(ownerId, _outboxDao)
+        }
+
+    private suspend fun prepareCycle(active: SyncScope): Result<PullStart> {
         val start =
             state.phases
                 .localStorage("sync.cursor.read", "read the download cursor") {
                     stateRepository.capturePull(active)
-                }.getOrElse { return state.phases.cycleFailed(it.toAppError()) }
+                }.getOrElse { return Result.failure(it) }
 
-        registerDeviceIfDue()
-
-        val pushResult = pushPhase.push()
-        val pullResult =
-            start.lifetime?.let { lifetime ->
-                withContext(lifetime) { pullPhase.pull(active, sinceLsn = start.lastLsn) }
-            } ?: pullPhase.pull(active, sinceLsn = start.lastLsn)
-        val push =
-            when (pushResult) {
-                is PhaseResult.Ok -> {
-                    Result.success(pushResult.getOrThrow())
-                }
-
-                // NotRun is unreachable: push() returns Ok/Failed or throws; it never returns NotRun.
-                // Suppressed instead of removed so a future caller that adds NotRun gets a
-                // compile warning rather than a silent missing-arm crash.
-                is PhaseResult.NotRun -> {
-                    @Suppress("UNREACHABLE_CODE")
-                    Result.failure(IllegalStateException("Phase did not run"))
-                }
-
-                is PhaseResult.Failed -> {
-                    Result.failure(pushResult.error)
-                }
-
-                is PhaseResult.Superseded -> {
-                    Result.success(PushSummary(0, 0, 0, superseded = 0))
-                }
-            }
-        val pull =
-            when (pullResult) {
-                is PhaseResult.Ok -> {
-                    Result.success(pullResult.getOrThrow())
-                }
-
-                // NotRun is unreachable: pull() returns NotRun only when !SignedIn, but
-                // `active ?: return NothingToDo` guards this call before it is reached.
-                is PhaseResult.NotRun -> {
-                    @Suppress("UNREACHABLE_CODE")
-                    Result.success(PullSummary(0, 0, 0))
-                }
-
-                is PhaseResult.Failed -> {
-                    Result.failure(pullResult.error)
-                }
-
-                is PhaseResult.Superseded -> {
-                    Result.success(PullSummary(0, 0, 0))
-                }
-            }
-        return SyncOutcome.Completed(push = push, pull = pull)
+        val shelfCount =
+            state.phases
+                .localStorage("sync.shelf.read", "read the outbound shelf") {
+                    _deadLetterDao.countOutboundForOwner(active.ownerId)
+                }.getOrElse { return Result.failure(it) }
+        val reachable =
+            shelfCount > 0 &&
+                api.testConnection().fold(
+                    onSuccess = { true },
+                    onFailure = { failure ->
+                        if (failure is CancellationException) throw failure
+                        false
+                    },
+                )
+        if (reachable) {
+            state.phases
+                .localStorage("sync.shelf.return", "return shelved changes to the outbox") {
+                    withContext(start.lifetime ?: EmptyCoroutineContext) {
+                        _deadLetterDao.restoreOutboundForOwner(active.ownerId, _outboxDao)
+                    }
+                }.getOrElse { return Result.failure(it) }
+        }
+        return Result.success(start)
     }
 
     /**

@@ -79,12 +79,14 @@ fun SyncButton(
 
                 is SyncEngineStatus.NoConnection -> Icons.Default.CloudOff
 
-                is SyncEngineStatus.Failure -> Icons.Default.SyncProblem
+                is SyncEngineStatus.Failure, is SyncEngineStatus.ChangeRejected -> Icons.Default.SyncProblem
+
+                is SyncEngineStatus.Pending -> Icons.Default.Refresh
             }
 
         val tint =
             when (status) {
-                is SyncEngineStatus.Failure -> MaterialTheme.colorScheme.error
+                is SyncEngineStatus.Failure, is SyncEngineStatus.ChangeRejected -> MaterialTheme.colorScheme.error
                 is SyncEngineStatus.NoConnection -> MaterialTheme.colorScheme.outline
                 else -> MaterialTheme.colorScheme.onSurface
             }
@@ -102,6 +104,8 @@ fun SyncButton(
                         is SyncEngineStatus.Pushing -> "Syncing…"
                         is SyncEngineStatus.Pulling -> "Syncing…"
                         is SyncEngineStatus.NoConnection -> "Offline"
+                        is SyncEngineStatus.ChangeRejected -> "Changes not accepted"
+                        is SyncEngineStatus.Pending -> "Changes waiting to sync"
                         is SyncEngineStatus.Failure -> "Sync error"
                     },
                 tint = tint,

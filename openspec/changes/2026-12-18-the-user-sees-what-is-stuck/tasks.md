@@ -2,22 +2,22 @@
 
 ## Phase 1 — the change comes back by itself
 
-- [ ] **shared/core/sync/**: a change that was set aside after its retry budget
+- [x] **shared/core/sync/**: a change that was set aside after its retry budget
   ran out returns to the send queue at the start of a cycle that can reach the
   server, keeping its owner and its profile, and without duplicating a change
   that is already queued.
   Test: `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncShelfReturnTest.kt`.
-- [ ] **shared/core/sync/**: an incoming event the device could not read is not
+- [x] **shared/core/sync/**: an incoming event the device could not read is not
   returned to the send queue and stays where unreadable events are kept.
   Test: `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncShelfReturnTest.kt`,
   `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncEnginePullDeadLetterTest.kt`.
-- [ ] **shared/core/sync/**: a set-aside change that the server accepts leaves the
+- [x] **shared/core/sync/**: a set-aside change that the server accepts leaves the
   queue for good, and the cycle that sent it reports it as sent.
   Test: `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncShelfReturnTest.kt`.
 
 ## Phase 2 — the user is told, in two different ways
 
-- [ ] **shared/core/sync/**: the status tells a device that cannot reach the
+- [x] **shared/core/sync/**: the status tells a device that cannot reach the
   server apart from a server that did not accept a change, and a sync is not
   reported as successful while a change of the user is unsent.
   Test: `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncStatusStatesTest.kt`.
