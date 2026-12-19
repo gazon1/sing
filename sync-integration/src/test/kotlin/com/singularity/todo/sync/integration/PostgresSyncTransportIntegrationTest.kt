@@ -83,6 +83,15 @@ import com.singularity.todo.sync.proto.v1.HealthResponse as ProtoHealthResponse
  * A stand-in for the token is deliberate: a real JWT would make this suite
  * depend on the auth server's signing keys, which are not what is under test.
  *
+ * ## What this suite does NOT claim
+ *
+ * That a token was verified. Nothing here verifies one: the claim is set by
+ * hand, so this suite proves what the SQL does with a caller, and it cannot
+ * prove that a server would have accepted the caller's token in the first
+ * place. That is the other suite's job -
+ * `PostgrestAuthorizationIntegrationTest` asks a REAL PostgREST, with REAL
+ * signed tokens, and this suite's stand-in is not evidence for it.
+ *
  * ## Why this class carries no CI tag
  *
  * The tag vocabulary of this repository is `fast` and `slow`, and both of them
@@ -119,6 +128,9 @@ class PostgresSyncTransportIntegrationTest {
 
     private val otherOwner: String = UUID.randomUUID().toString()
 
+    /** The tag that makes this run's entity ids its own. */
+    private val runTag: String = UUID.randomUUID().toString().take(8)
+
     private lateinit var observer: Connection
 
     @BeforeEach
@@ -150,8 +162,8 @@ class PostgresSyncTransportIntegrationTest {
             val json = SupabaseSyncApiClient(JdbcSyncBackend(dsn, jsonOwner))
             val protobuf = protobufClient(JdbcSyncBackend(dsn, null), protobufOwner)
 
-            val jsonAnswer = json.batchPush(patch("patch-1", "task-json"))
-            val protobufAnswer = protobuf.batchPush(patch("patch-1", "task-proto"))
+            val jsonAnswer = json.batchPush(patch("patch-1", entity("task-json")))
+            val protobufAnswer = protobuf.batchPush(patch("patch-1", entity("task-proto")))
 
             // The answers are the same: the same patch applied by the same
             // server function, told about in the same words.
@@ -159,8 +171,8 @@ class PostgresSyncTransportIntegrationTest {
             assertTrue(jsonAnswer.results.single().ok)
 
             // And the database agrees: the same document, the same event.
-            assertEquals(document("task-json"), document("task-proto"))
-            assertEquals(event("task-json"), event("task-proto"))
+            assertEquals(document(entity("task-json")), document(entity("task-proto")))
+            assertEquals(event(entity("task-json")), event(entity("task-proto")))
         }
 
     @Test
@@ -169,9 +181,9 @@ class PostgresSyncTransportIntegrationTest {
             val json = SupabaseSyncApiClient(JdbcSyncBackend(dsn, jsonOwner))
             val protobuf = protobufClient(JdbcSyncBackend(dsn, null), jsonOwner)
 
-            val first = json.batchPush(patch("patch-1", "task-json"))
-            val versionAfterFirst = version("task-json")
-            val second = protobuf.batchPush(patch("patch-1", "task-json"))
+            val first = json.batchPush(patch("patch-1", entity("task-json")))
+            val versionAfterFirst = version(entity("task-json"))
+            val second = protobuf.batchPush(patch("patch-1", entity("task-json")))
 
             assertTrue(first.results.single().ok)
             assertFalse(first.results.single().cached)
@@ -182,8 +194,8 @@ class PostgresSyncTransportIntegrationTest {
 
             // One row, one version, one event: the patch landed once, and the
             // second push did not touch the row again.
-            assertEquals(versionAfterFirst, version("task-json"))
-            assertEquals(1L, eventCount("task-json"))
+            assertEquals(versionAfterFirst, version(entity("task-json")))
+            assertEquals(1L, eventCount(entity("task-json")))
         }
 
     @Test
@@ -192,13 +204,13 @@ class PostgresSyncTransportIntegrationTest {
             val json = SupabaseSyncApiClient(JdbcSyncBackend(dsn, jsonOwner))
             val protobuf = protobufClient(JdbcSyncBackend(dsn, null), jsonOwner)
 
-            json.batchPush(patch("patch-1", "task-json"))
-            protobuf.batchPush(patch("patch-2", "task-proto"))
+            json.batchPush(patch("patch-1", entity("task-json")))
+            protobuf.batchPush(patch("patch-2", entity("task-proto")))
 
             // The row belongs to the caller, on both wires - the database
             // decided that from `auth.uid()`, not from anything the wire said.
-            assertEquals(jsonOwner, ownerOf("task-json"))
-            assertEquals(jsonOwner, ownerOf("task-proto"))
+            assertEquals(jsonOwner, ownerOf(entity("task-json")))
+            assertEquals(jsonOwner, ownerOf(entity("task-proto")))
 
             // And the health answer names the same account on both wires.
             assertEquals(jsonOwner, healthOwnerOverJson(JdbcSyncBackend(dsn, jsonOwner)))
@@ -213,11 +225,11 @@ class PostgresSyncTransportIntegrationTest {
             val strangerJson = SupabaseSyncApiClient(JdbcSyncBackend(dsn, otherOwner))
             val strangerProtobuf = protobufClient(JdbcSyncBackend(dsn, null), otherOwner)
 
-            json.batchPush(patch("patch-1", "task-json"))
+            json.batchPush(patch("patch-1", entity("task-json")))
             // The first account writes on the binary wire too, so "both
             // wires" means both wires and not "the JSON one and the JSON
             // one again".
-            protobuf.batchPush(patch("patch-1b", "task-protobuf"))
+            protobuf.batchPush(patch("patch-1b", entity("task-protobuf")))
 
             // The stranger sees nothing on either wire.
             assertTrue(
@@ -229,11 +241,11 @@ class PostgresSyncTransportIntegrationTest {
 
             // And when the stranger writes, the write lands in the stranger's
             // own account, not in the first one's.
-            strangerProtobuf.batchPush(patch("patch-2", "task-stranger"))
-            assertEquals(otherOwner, ownerOf("task-stranger"))
-            assertEquals(1L, eventCount("task-json", jsonOwner))
-            assertEquals(1L, eventCount("task-protobuf", jsonOwner))
-            assertEquals(1L, eventCount("task-stranger", otherOwner))
+            strangerProtobuf.batchPush(patch("patch-2", entity("task-stranger")))
+            assertEquals(otherOwner, ownerOf(entity("task-stranger")))
+            assertEquals(1L, eventCount(entity("task-json"), jsonOwner))
+            assertEquals(1L, eventCount(entity("task-protobuf"), jsonOwner))
+            assertEquals(1L, eventCount(entity("task-stranger"), otherOwner))
         }
 
     @Test
@@ -242,8 +254,8 @@ class PostgresSyncTransportIntegrationTest {
             val json = SupabaseSyncApiClient(JdbcSyncBackend(dsn, jsonOwner))
             val protobuf = protobufClient(JdbcSyncBackend(dsn, null), jsonOwner)
 
-            json.batchPush(patch("patch-1", "task-json"))
-            protobuf.batchPush(patch("patch-2", "task-proto"))
+            json.batchPush(patch("patch-1", entity("task-json")))
+            protobuf.batchPush(patch("patch-2", entity("task-proto")))
 
             val jsonPage = json.getEventsSincePage(0, 50, SyncContract.CURRENT_CAPABILITIES)
             val protobufPage = protobuf.getEventsSincePage(0, 50, SyncContract.CURRENT_CAPABILITIES)
@@ -365,6 +377,17 @@ class PostgresSyncTransportIntegrationTest {
                 it.executeUpdate()
             }
     }
+
+    /**
+     * The id of an entity, with this run's tag on it.
+     *
+     * The table's primary key is the entity id ALONE, so a row an earlier run
+     * left behind would collide with this one's and the write would be
+     * refused - a refusal that says nothing about the transport. The tag makes
+     * every run write rows of its own, and the suite then leans on nothing but
+     * the database it was given.
+     */
+    private fun entity(base: String): String = "$base-$runTag"
 
     /** The stored document of a task. */
     private fun document(entityId: String): String? = query("select doc::text from sync_tasks where id = ?", entityId)

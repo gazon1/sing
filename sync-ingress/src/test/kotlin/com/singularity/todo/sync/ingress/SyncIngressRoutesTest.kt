@@ -1,8 +1,14 @@
 package com.singularity.todo.sync.ingress
 
 import com.singularity.todo.core.sync.binary.SyncBinaryPaths
+import com.singularity.todo.sync.proto.v1.FieldOperation
 import com.singularity.todo.sync.proto.v1.HealthResponse
+import com.singularity.todo.sync.proto.v1.Patch
+import com.singularity.todo.sync.proto.v1.PushRequest
 import com.singularity.todo.sync.proto.v1.PushResponse
+import com.singularity.todo.sync.proto.v1.SetOperation
+import com.singularity.todo.sync.proto.v1.Value
+import com.singularity.todo.sync.proto.v1.ValueList
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -157,6 +163,62 @@ class SyncIngressRoutesTest {
             assertTrue(
                 response.status.value !in 200..299,
                 "a cancelled request must not look like an applied one",
+            )
+        }
+
+    @Test
+    fun `a request with a value the contract cannot carry is refused, and nothing is applied`() =
+        testApplication {
+            val backend = RecordingBackend()
+            application { syncIngressRoutes(SyncIngressCodec(backend)) }
+
+            // An array with an element that is not there at all. The
+            // contract cannot turn that into JSON without inventing a null,
+            // and a null would be a different document - so the request is
+            // refused, and the database is not asked anything about it.
+            val body =
+                PushRequest.ADAPTER.encode(
+                    PushRequest(
+                        device_id = "device-1",
+                        profile_id = "profile-1",
+                        patches =
+                            listOf(
+                                Patch(
+                                    patch_id = "patch-1",
+                                    entity_id = "task-1",
+                                    entity_type = "task",
+                                    ops =
+                                        listOf(
+                                            FieldOperation(
+                                                field_name = "title",
+                                                set_operation =
+                                                    SetOperation(
+                                                        field_value =
+                                                            Value(
+                                                                list_value =
+                                                                    ValueList(
+                                                                        values = listOf(Value()),
+                                                                    ),
+                                                            ),
+                                                    ),
+                                            ),
+                                        ),
+                                ),
+                            ),
+                    ),
+                )
+
+            val response =
+                client.post(SyncBinaryPaths.PUSH) {
+                    header(HttpHeaders.Authorization, AUTHORIZATION)
+                    setBody(body)
+                }
+
+            assertEquals(HttpStatusCode.BadRequest, response.status)
+            assertEquals(
+                0,
+                backend.calls.size,
+                "the request reached the database before it was refused",
             )
         }
 

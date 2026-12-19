@@ -63,6 +63,10 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     // The harness that drives the ingress's routes without a socket.
     testImplementation(libs.ktor.server.test.host)
+    // The HTTP client the authorization suite speaks to the real PostgREST
+    // with. The suite asks the server itself, so it needs a client that
+    // really opens a socket - the harness above answers without one.
+    testImplementation(libs.ktor.client.cio)
     // The JDBC driver. The database is reached through it, and the driver is
     // the ONLY thing that talks to Postgres here — the sync functions are
     // called with the arguments the transports built, nothing else.
@@ -94,11 +98,57 @@ tasks.register<Test>("integrationTest") {
     useJUnitPlatform()
     // Discovering nothing is a configuration error, not a pass.
     failOnNoDiscoveredTests = true
+    // The authorization suite needs a PostgREST as well, and it is run by its
+    // own task below: a suite that needs more of the world than the task
+    // provides would fail here for a reason that has nothing to do with the
+    // SQL it is about.
+    filter {
+        excludeTestsMatching("com.singularity.todo.sync.integration.PostgrestAuthorizationIntegrationTest")
+    }
     // The DSN comes from the command line, so that the database a run
     // touches is named by the person who started it and not by a file
     // somebody forgot to delete.
     systemProperty(
         "sync.postgres.dsn",
         providers.gradleProperty("sync.postgres.dsn").getOrElse(""),
+    )
+}
+
+/*
+ * The authorization proof (#3756), and it needs the whole server: a
+ * PostgREST that verifies the caller's token, and a PostgreSQL behind it.
+ *
+ * It is a task of its own because its prerequisites are its own: the task
+ * below names the PostgREST and the secret it verifies with, and the suite
+ * FAILS when they are missing instead of skipping. A suite that quietly did
+ * not run is a suite that proved nothing, and that is the one thing this
+ * module must not do.
+ *
+ *     ./gw :sync-integration:postgrestIntegrationTest \
+ *         -Psync.postgres.dsn=jdbc:postgresql://host:5432/postgres \
+ *         -Psync.postgrest.url=http://127.0.0.1:3000 \
+ *         -Psync.postgrest.jwt.secret=<the secret PostgREST verifies with>
+ */
+tasks.register<Test>("postgrestIntegrationTest") {
+    group = "verification"
+    description = "The authorization proof for the Protobuf transport (needs a DSN and a PostgREST)."
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform()
+    failOnNoDiscoveredTests = true
+    filter {
+        includeTestsMatching("com.singularity.todo.sync.integration.PostgrestAuthorizationIntegrationTest")
+    }
+    systemProperty(
+        "sync.postgres.dsn",
+        providers.gradleProperty("sync.postgres.dsn").getOrElse(""),
+    )
+    systemProperty(
+        "sync.postgrest.url",
+        providers.gradleProperty("sync.postgrest.url").getOrElse(""),
+    )
+    systemProperty(
+        "sync.postgrest.jwt.secret",
+        providers.gradleProperty("sync.postgrest.jwt.secret").getOrElse(""),
     )
 }

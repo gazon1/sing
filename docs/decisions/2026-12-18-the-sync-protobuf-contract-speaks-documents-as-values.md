@@ -75,11 +75,12 @@ than a batch that cannot be parsed.
 
 ### Documents are values
 
-A document's body is a `Value` - a `oneof` over null, bool, int64, double,
-string, a list and an object - and a document is a `ValueObject`, which is a
-map of string to value. The mapping to and from JSON is in the contract
-module (`ValueJson.kt`), because JSON is what PostgreSQL stores the
-documents in and the contract is the thing that must not know what a Task is.
+A document's body is a `Value` - a `oneof` over null, bool, int64, the
+decimal text of a number, string, a list and an object - and a document is a
+`ValueObject`, which is a map of string to value. The mapping to and from
+JSON is in the contract module (`ValueJson.kt`), because JSON is what
+PostgreSQL stores the documents in and the contract is the thing that must
+not know what a Task is.
 
 Typed per-document messages were considered and rejected. A `TaskMessage` in
 the schema is a copy of the application's model in a place that cannot see
@@ -114,6 +115,40 @@ Log positions, version counters and the server's timestamp are `int64`. A
 version counter into a fraction; a `string` would make every reader parse
 it. The schema's `int64` maps to Kotlin's `Long` and to PostgreSQL's
 `bigint` with no conversion at all.
+
+### A document's number is carried as its own text
+
+The `int64` above is for the protocol's OWN numbers: log positions, version
+counters, timestamps. A document's number is a different thing - it is
+whatever the user put in their task, and JSON says nothing about its range.
+
+So a document's number travels in one of two ways: `int_value`, when the
+number IS a whole number that fits a signed 64-bit integer, and
+`decimal_value`, which is the number's own decimal text for everything else.
+There is no `double` in the contract: a `double` carries about sixteen decimal
+digits, so `9007199254740993` would come back as `9007199254740992` and a
+whole number past 2^63 would come back as a fraction. A document whose number
+changed on the way to the server is a document that changed, and a transport
+is not allowed to change a document.
+
+The text is checked against the JSON number grammar before it is used, and the
+check is what keeps the field a number: a peer cannot put anything else in
+it. The text is kept as it was written - `1e2` stays `1e2`, `-0` stays `-0` -
+because a different spelling of the same number is still the same number, and
+re-spelling it would be a change nobody asked for.
+
+The first version of this contract carried a fraction as `double` and said so
+in a comment. The comment described the defect instead of removing it, and the
+number `4` is now reserved so that no peer reads a different meaning under the
+number it knows.
+
+### An absent value is not a null
+
+The mapping keeps three states apart, and the third one is new: an absent
+FIELD of an object stays absent, and an absent ELEMENT of an array is refused
+outright. JSON cannot say "this element is not there", and writing a `null`
+there would say something the document did not say - so the request is
+refused, before the database is asked anything about it.
 
 ### There is ONE version
 
@@ -165,6 +200,15 @@ default, because a default there says nothing the peer would have to guess.
 of the wire is a conversion that can be wrong, and the numbers that would be
 wrong are the ones a cursor depends on.
 
+**A document's number as text, because a document's number has no range.**
+The protocol's numbers are 64-bit by construction; a user's number is not.
+Carrying it as a `double` would round it without anybody asking, and carrying
+it as text that is checked against the JSON grammar keeps it a number while
+keeping every digit it had.
+
+**An absent element refused, because JSON has no word for it.** A `null` in an
+array is a statement about the document, and the document did not make it.
+
 **One version, because a version nobody enforces is a comment.** The server
 already refuses a batch whose protocol version it does not accept, and the
 contract carries that version so that the check can happen before anything is
@@ -205,4 +249,3 @@ about JSON, and the application knows about the contract.
 - `docs/architecture/protobuf-spike.md` — the toolchain this contract is
   written against
 - `docs/architecture/sync.md` — how sync works
-

@@ -11,6 +11,7 @@ import com.singularity.todo.core.sync.readBatchPushOutcome
 import com.singularity.todo.core.sync.readEventsPage
 import com.singularity.todo.core.sync.readProfileSnapshot
 import com.singularity.todo.core.sync.toRpcPayload
+import com.singularity.todo.sync.proto.v1.MalformedValueException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -64,7 +65,12 @@ class SyncIngressCodec(private val rpc: AuthenticatedSyncRpc) {
         authorization: String,
     ): ByteArray {
         val request = decode(body) { ProtoPushRequest.ADAPTER.decode(it) }
-        val answer = rpc.call("sync_batch_apply", request.toBatchPushRequest().toRpcPayload(), authorization)
+        val answer =
+            rpc.call(
+                "sync_batch_apply",
+                request.toRpcPayloadOrRefuse(),
+                authorization,
+            )
         val outcome = readBatchPushOutcome(answer.asObject("the batch push response"))
         return when (outcome) {
             is BatchPushOutcome.Applied -> {
@@ -156,6 +162,25 @@ class SyncIngressCodec(private val rpc: AuthenticatedSyncRpc) {
             throw SyncIngressFailure(
                 status = 400,
                 message = "The request body is not a message this endpoint accepts.",
+                cause = e,
+            )
+        }
+
+    /**
+     * The arguments of the RPC call, or a refusal of the request.
+     *
+     * A value the contract cannot turn into JSON without changing what it says
+     * is the CALLER's mistake: the answer is 400, and the arguments are never
+     * built - so a patch that carries such a value cannot be half applied.
+     * The database is not asked anything about it.
+     */
+    private fun ProtoPushRequest.toRpcPayloadOrRefuse(): JsonObject =
+        try {
+            toBatchPushRequest().toRpcPayload()
+        } catch (e: MalformedValueException) {
+            throw SyncIngressFailure(
+                status = 400,
+                message = "The request carries a document value that cannot be read: " + (e.message ?: ""),
                 cause = e,
             )
         }

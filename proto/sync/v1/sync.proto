@@ -55,6 +55,16 @@ option java_package = "com.singularity.todo.sync.proto.v1";
 //
 // The three are three different things and the wire keeps them apart.
 message Value {
+  // The number 4 and the name `double_value` are reserved.
+  //
+  // Field 4 carried a JSON number as a `double`, and a `double` cannot carry
+  // a JSON number exactly: 2^53 + 1 is already lost, and a whole number past
+  // 2^63 is lost entirely. The number travels in `decimal_value` now, as the
+  // decimal text JSON itself wrote. The number and the name are reserved so
+  // that no peer reads a different meaning under the number it knows.
+  reserved 4;
+  reserved "double_value";
+
   oneof kind {
     // The value is present and is null.
     NullValue null_value = 1;
@@ -62,24 +72,12 @@ message Value {
     // The value is a boolean.
     bool bool_value = 2;
 
-    // The value is a whole number.
+    // The value is a whole number that fits a signed 64-bit integer.
     //
     // Signed, because JSON's whole numbers are signed and because a document
-    // may carry a negative count or an offset. The range is the range of a
-    // JSON number that is an integer, which is wider than 2^53 and narrower
-    // than 2^63 - a JSON number that is not an integer is carried by
-    // `double_value` instead.
+    // may carry a negative count or an offset. A whole number that does not
+    // fit is carried by `decimal_value` instead, and exactly.
     int64 int_value = 3;
-
-    // The value is a number with a fraction, or a number too large for
-    // `int_value`.
-    //
-    // The last case is a documented loss of exactness: a whole number beyond
-    // 2^63 does not fit the integer field, and JSONB has no place to keep it
-    // either - PostgreSQL's `numeric` would keep it, and the application's
-    // documents do not use one. The contract says so here rather than letting a
-    // peer discover it as a changed number.
-    double double_value = 4;
 
     // The value is a string.
     string string_value = 5;
@@ -89,6 +87,20 @@ message Value {
 
     // The value is an object.
     ValueObject object_value = 7;
+
+    // The value is a number the integer field cannot carry exactly.
+    //
+    // The decimal text, exactly as JSON wrote it: "0.10000000000000001",
+    // "9223372036854775808", "1e2". A STRING and not a `double`, because a
+    // `double` cannot hold those digits - that was the defect this case
+    // replaces. The text is the number's own decimal form, so the number that
+    // comes back is the number that went in, with every digit it had.
+    //
+    // It is a number and not a string: it is a case of its own in the oneof,
+    // and a peer reads it as a number whatever the text looks like. The text
+    // is checked against the JSON number grammar before it is used, so a peer
+    // cannot smuggle anything else through this case.
+    string decimal_value = 8;
   }
 }
 

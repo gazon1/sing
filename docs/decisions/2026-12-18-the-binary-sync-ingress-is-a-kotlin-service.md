@@ -186,8 +186,10 @@ records the ingress; it does not put it in front of users.
   way PostgREST does, so the same stack serves both transports. The
   `docs/architecture/local-stack.md` recipe is the one to follow.
 - CI: the ingress's own suite runs with no database - the backend is a fake -
-  and the PostgreSQL integration test runs against a container when the
-  environment provides one.
+  and the two integration suites run against a container when the environment
+  provides one: the SQL one against PostgreSQL, and the authorization one
+  against PostgreSQL AND a PostgREST (see
+  `2026-12-19-the-authorization-boundary-is-proved-against-a-real-postgrest`).
 - The ingress is written in Kotlin and shares its codec with the application.
   If the protocol's model ever moves into the reusable `:sync-contract`
   module, the ingress's edge moves with it.
@@ -210,4 +212,3 @@ records the ingress; it does not put it in front of users.
 - `docs/architecture/local-stack.md` — the local stack the ingress runs
   against
 - `docs/architecture/sync.md` — how sync works
-

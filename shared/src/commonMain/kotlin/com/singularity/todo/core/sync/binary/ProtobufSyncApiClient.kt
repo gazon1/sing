@@ -12,6 +12,7 @@ import com.singularity.todo.core.sync.SyncEvent
 import com.singularity.todo.core.sync.SyncEventsPage
 import com.singularity.todo.core.sync.SyncOutboxEntity
 import com.singularity.todo.core.sync.toAppError
+import com.singularity.todo.sync.proto.v1.MalformedValueException
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import com.singularity.todo.sync.proto.v1.HealthRequest as ProtoHealthRequest
@@ -68,14 +69,16 @@ class ProtobufSyncApiClient(
         val proto = request.toProto()
         val body = ProtoPushRequest.ADAPTER.encode(proto)
         val answer = call(SyncBinaryPaths.PUSH, "push", body)
-        val response = ProtoPushResponse.ADAPTER.decode(answer)
+        val response = readAnswer("push") { ProtoPushResponse.ADAPTER.decode(answer) }
         val rejection = response.rejection
         if (rejection != null) {
             // The very same refusal the JSON client would have thrown. The
             // batch was not applied and the queued work is still queued.
             throw rejection.toBatchRejection().toAppError()
         }
-        return BatchPushResponse(results = response.results.map { it.toPatchResult() })
+        return BatchPushResponse(
+            results = readAnswer("push") { response.results.map { it.toPatchResult() } },
+        )
     }
 
     override suspend fun getEventsSince(
@@ -91,13 +94,13 @@ class ProtobufSyncApiClient(
         val request = toPullRequest(sinceLsn, limit, capabilities)
         val body = ProtoPullRequest.ADAPTER.encode(request)
         val answer = call(SyncBinaryPaths.PULL, "pull", body)
-        return ProtoPullResponse.ADAPTER.decode(answer).toSyncEventsPage(sinceLsn)
+        return readAnswer("pull") { ProtoPullResponse.ADAPTER.decode(answer).toSyncEventsPage(sinceLsn) }
     }
 
     override suspend fun getProfileSnapshot(): ProfileSnapshot {
         val body = ProtoSnapshotRequest.ADAPTER.encode(ProtoSnapshotRequest())
         val answer = call(SyncBinaryPaths.SNAPSHOT, "snapshot", body)
-        return ProtoSnapshotResponse.ADAPTER.decode(answer).toProfileSnapshot()
+        return readAnswer("snapshot") { ProtoSnapshotResponse.ADAPTER.decode(answer).toProfileSnapshot() }
     }
 
     /**
@@ -112,7 +115,7 @@ class ProtobufSyncApiClient(
         runCatchingCancellable {
             val body = ProtoHealthRequest.ADAPTER.encode(ProtoHealthRequest())
             val answer = call(SyncBinaryPaths.HEALTH, "health", body)
-            val health = ProtoHealthResponse.ADAPTER.decode(answer)
+            val health = readAnswer("health") { ProtoHealthResponse.ADAPTER.decode(answer) }
             if (!health.ok) {
                 throw AppError.Network(
                     "The sync server answered that it is not healthy.",
@@ -126,6 +129,45 @@ class ProtobufSyncApiClient(
      * JSON transport. See [com.singularity.todo.core.sync.SupabaseSyncApiClient.getRemoteConfig].
      */
     override suspend fun getRemoteConfig(): JsonObject? = null
+
+    /**
+     * The answer, read.
+     *
+     * An answer that is not the message this endpoint answers with, or a value
+     * in it that cannot be read as a document value, is refused WHOLE: a batch
+     * that cannot be read is not applied half, and the queued patches stay
+     * queued. The code is the one the JSON transport uses for the same thing,
+     * so the two transports report one failure and not two.
+     */
+    @Suppress("TooGenericExceptionCaught") // the answer fails in more ways than one, and the cause is kept
+    private suspend inline fun <T> readAnswer(
+        operation: String,
+        read: () -> T,
+    ): T =
+        try {
+            read()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AppError) {
+            throw e
+        } catch (e: MalformedValueException) {
+            // The answer carried a document value this build cannot read. It
+            // is refused whole: a batch that cannot be read is not applied
+            // half, and the queued work stays queued.
+            metrics.record(TRANSPORT, operation, "malformed")
+            throw AppError.Network(
+                "The sync ingress answered with a document value this build cannot read.",
+                code = MALFORMED_RESPONSE_CODE,
+                cause = e,
+            )
+        } catch (e: Exception) {
+            metrics.record(TRANSPORT, operation, "malformed")
+            throw AppError.Network(
+                "The sync ingress answered with something that is not the answer this endpoint gives.",
+                code = MALFORMED_RESPONSE_CODE,
+                cause = e,
+            )
+        }
 
     /**
      * The exchange, with the failures turned into the project's vocabulary.
@@ -183,5 +225,14 @@ class ProtobufSyncApiClient(
          * it means is "the sync transport has errors".
          */
         const val REJECTED_CODE = "sync.rpc_failed"
+
+        /**
+         * The code a malformed answer is counted under.
+         *
+         * The same code the JSON transport uses for an answer it cannot read:
+         * the two transports answer the same failure the same way, so the
+         * rollout dashboard has one group and not two.
+         */
+        const val MALFORMED_RESPONSE_CODE = "sync.malformed_response"
     }
 }

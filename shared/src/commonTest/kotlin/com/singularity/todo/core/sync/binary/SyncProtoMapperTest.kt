@@ -16,9 +16,11 @@ import com.singularity.todo.core.sync.SyncEventType
 import com.singularity.todo.core.sync.SyncEventsPage
 import com.singularity.todo.core.sync.SyncProtocolViolation
 import com.singularity.todo.sync.proto.v1.toJsonOrNull
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonUnquotedLiteral
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,6 +42,7 @@ import kotlin.test.assertTrue
  * contract cannot claim.
  */
 @Tag("fast")
+@OptIn(ExperimentalSerializationApi::class)
 class SyncProtoMapperTest {
     @Test
     fun `a batch of patches survives the round trip`() {
@@ -281,6 +284,106 @@ class SyncProtoMapperTest {
         assertEquals(response.results.size, roundTripped.results.size)
         assertEquals(response.results[1].error, roundTripped.results[1].toPatchResult().error)
         assertTrue(roundTripped.rejection == null, "an answer that is not a refusal carries no refusal")
+    }
+
+    @Test
+    fun `the numbers of a patch keep their digits`() {
+        // The document a patch carries is the user's own, and a number in it is
+        // as much the user's as the title is. A mapping that rounded a number
+        // on the way to the contract would change the row the server writes,
+        // and the JSON transport would not have done that.
+        val document =
+            JsonObject(
+                mapOf(
+                    "title" to JsonPrimitive("Buy milk"),
+                    "priority" to JsonPrimitive(3),
+                    "huge" to JsonUnquotedLiteral("9223372036854775808"),
+                    "precise" to JsonUnquotedLiteral("0.10000000000000001"),
+                    "exponent" to JsonUnquotedLiteral("1e2"),
+                    "nested" to JsonObject(mapOf("deep" to JsonUnquotedLiteral("123456789012345678901234567890"))),
+                ),
+            )
+        val change = FieldChange("doc", FieldOp.SET, document)
+
+        val roundTripped = change.toProto().toFieldChange()
+
+        assertEquals(document, roundTripped.value)
+    }
+
+    @Test
+    fun `the numbers of an event keep their digits`() {
+        val data =
+            JsonObject(
+                mapOf(
+                    "id" to JsonPrimitive("task-1"),
+                    "amount" to JsonUnquotedLiteral("0.10000000000000001"),
+                ),
+            )
+        val event =
+            SyncEvent(
+                serverLsn = 12,
+                entityId = "task-1",
+                entityType = DocType.Task,
+                eventType = SyncEventType.UPDATED,
+                data = data,
+                createdAt = 1_700_000_000_000,
+                hlc = Hlc("1700000000000:0:device-1"),
+                protocolVersion = 1,
+                profileId = "profile-1",
+            )
+
+        val roundTripped = event.toProto().toSyncEventOrViolation()
+
+        assertIs<ParsedEvent.Known>(roundTripped)
+        assertEquals(data, roundTripped.event.data)
+    }
+
+    @Test
+    fun `the numbers of a result keep their digits`() {
+        val newState =
+            JsonObject(
+                mapOf(
+                    "id" to JsonPrimitive("task-1"),
+                    "score" to JsonUnquotedLiteral("9007199254740993"),
+                ),
+            )
+        val result =
+            PatchResult(
+                patchId = "patch-1",
+                ok = true,
+                cached = false,
+                conflict = false,
+                newVersion = 9,
+                newState = newState,
+                serverState = null,
+                error = null,
+                lost = false,
+            )
+
+        val roundTripped = result.toProto().toPatchResult()
+
+        assertEquals(newState, roundTripped.newState)
+    }
+
+    @Test
+    fun `the numbers of a snapshot keep their digits`() {
+        val documents =
+            listOf(
+                JsonObject(
+                    mapOf(
+                        "id" to JsonPrimitive("profile-1"),
+                        "weight" to JsonUnquotedLiteral("0.10000000000000001"),
+                    ),
+                ),
+            )
+
+        val roundTripped =
+            ProfileSnapshot(
+                documents = documents,
+                boundaryLsn = 42L,
+            ).toProtoSnapshot().toProfileSnapshot()
+
+        assertEquals(documents, roundTripped.documents)
     }
 
     private fun patch(profileId: String?): com.singularity.todo.sync.proto.v1.Patch =
