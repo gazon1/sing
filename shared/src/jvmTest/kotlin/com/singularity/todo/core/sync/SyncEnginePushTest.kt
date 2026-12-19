@@ -57,7 +57,7 @@ class SyncEnginePushTest {
         outbox: FakeSyncOutboxDao = FakeSyncOutboxDao(),
         deadLetter: FakeSyncDeadLetterDao = FakeSyncDeadLetterDao(),
         shadow: FakeSyncShadowDao = FakeSyncShadowDao(),
-        policy: PatchRetryPolicy = PatchRetryPolicy(),
+        policy: PatchRetryPolicy = SyncWorkBudget.patchRetryPolicy,
     ): Triple<SyncEngine, FakeSyncOutboxDao, FakeSyncDeadLetterDao> {
         val engineScope = testScope(scope.backgroundScope)
         val auth =
@@ -398,7 +398,12 @@ class SyncEnginePushTest {
 
     @Test
     fun `the backoff grows and is capped`() {
-        val policy = PatchRetryPolicy(baseDelayMs = 1_000, maxDelayMs = 8_000)
+        val policy =
+            PatchRetryPolicy(
+                baseDelayMs = 1_000,
+                maxDelayMs = 8_000,
+                maxAttempts = SyncWorkBudget.patchMaxAttempts,
+            )
 
         assertEquals(1_000, policy.delayFor(1))
         assertEquals(2_000, policy.delayFor(2))
@@ -511,7 +516,7 @@ class SyncEnginePushTest {
         runTest {
             val shadow = FakeSyncShadowDao()
             val api = FakeSyncApiClient(pushResponse = BatchPushResponse(listOf(rejecting("p1"))))
-            val policy = PatchRetryPolicy()
+            val policy = SyncWorkBudget.patchRetryPolicy
             val (engine, outbox, dead) =
                 engine(
                     api = api,

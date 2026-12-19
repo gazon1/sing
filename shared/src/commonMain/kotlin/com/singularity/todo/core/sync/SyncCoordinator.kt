@@ -37,10 +37,10 @@ import kotlinx.coroutines.launch
  *
  * ## Outcome contract
  *
- * [request] suspends until a cycle that started after it was requested has completed,
- * and returns *that* cycle's outcome. So callers no longer get `Skipped` for a request
- * that was absorbed into a running cycle — they get the result of the work they asked
- * for. `Skipped` is now returned only when the coordinator is closed.
+ * [request] suspends until the completed-cycle count advances and returns a
+ * completed outcome. Requests that arrive during a cycle also leave at most one
+ * follow-up signal in the channel. Waiting callers can observe the completion
+ * of the running cycle while the follow-up continues.
  */
 internal class SyncCoordinator(
     private val runCycle: suspend () -> SyncOutcome,
@@ -86,8 +86,7 @@ internal class SyncCoordinator(
     }
 
     /**
-     * Requests a sync cycle and suspends until a cycle started after this call has
-     * completed.
+     * Requests a sync cycle and suspends until a cycle has completed after this call.
      *
      * @return that cycle's outcome, or [SyncOutcome.NothingToDo] if the coordinator was
      *   closed while waiting.

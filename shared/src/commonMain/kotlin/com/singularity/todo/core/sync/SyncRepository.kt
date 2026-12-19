@@ -1,7 +1,9 @@
 package com.singularity.todo.core.sync
 
 import com.singularity.todo.core.error.AppError
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * Result of a connectivity test.
@@ -21,6 +23,9 @@ sealed interface ConnectionTestResult {
 interface SyncRepository : AutoCloseable {
     /** Current sync engine status. */
     val status: StateFlow<SyncEngineStatus>
+
+    /** Pending work is derived from the durable queue and the outbound shelf. */
+    val pendingSync: Flow<PendingSyncSnapshot> get() = flowOf(PendingSyncSnapshot())
 
     /** Last push result, or null before first push. */
     val lastPush: StateFlow<Result<PushSummary>?>

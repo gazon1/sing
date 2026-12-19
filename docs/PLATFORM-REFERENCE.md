@@ -114,6 +114,11 @@ The model transport is not a factory function: it is `CompletionPort`, an app-ow
 port in `core/llm/contract`, with `OpenAiCompletionPort` as the implementation on both
 platforms.
 
+`createHttpClient()` takes an `HttpRetryPolicy`: `None` for every client but
+the calendar one, `SafeRead` for the Google Calendar reads - a bounded retry
+that replays a `GET` and nothing else (ADR
+`2026-12-16-the-retry-ownership-is-per-boundary.md`).
+
 `isDesktop` was removed — determine the platform through a concrete actual, not a
 flag.
 

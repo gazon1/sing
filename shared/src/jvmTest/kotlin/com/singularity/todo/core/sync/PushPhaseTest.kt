@@ -9,6 +9,11 @@ import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
 import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.test.helpers.MutableClock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
@@ -17,6 +22,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -59,7 +65,7 @@ class PushPhaseTest {
             FakeSyncScopeProvider(
                 SyncScope("owner-push", "profile-1"),
             ),
-        retryPolicy: PatchRetryPolicy = PatchRetryPolicy(),
+        retryPolicy: PatchRetryPolicy = SyncWorkBudget.patchRetryPolicy,
     ): Pair<PushPhase, AutoCloseableCoroutineScope> {
         val phaseScope = testScope(this)
         val phases = SyncEngineState(log, NoOpCrashReportingPort()).phases
@@ -235,7 +241,11 @@ class PushPhaseTest {
                 }
 
             val exhaustingPolicy =
-                object : PatchRetryPolicy() {
+                object : PatchRetryPolicy(
+                    baseDelayMs = SyncWorkBudget.patchRetryBaseDelayMillis,
+                    maxDelayMs = SyncWorkBudget.patchRetryMaxDelayMillis,
+                    maxAttempts = SyncWorkBudget.patchMaxAttempts,
+                ) {
                     override fun isExhausted(attempts: Int): Boolean = true
 
                     override fun delayFor(attempts: Int): Long = 0L
@@ -263,6 +273,72 @@ class PushPhaseTest {
             // The dead-letter must be under the plan's scope (owner-A), not owner-B.
             assertTrue(dead.rows.isNotEmpty(), "dead-letter must be created")
             assertEquals("owner-A", dead.rows.first().ownerId)
+        }
+
+    /**
+     * The shelved patch keeps the profile of the row it was shelved from.
+     *
+     * The owner is carried from the outbox row for the same reason, and the profile is
+     * the part that was missing: the shelf is the one row of the three sync tables that
+     * could not say where it came from, so putting a shelved patch back on the outbox
+     * had to *choose* a profile rather than know one. #2138.
+     *
+     * So the profile is read off the row being shelved, not off the scope that happens
+     * to be active when the retries run out: a profile that moved in between must not
+     * file the patch elsewhere.
+     */
+    @Test
+    fun `dead-letter keeps the profile of the row it was shelved from`() =
+        runTest {
+            val api = FakeSyncApiClient()
+            val outbox = FakeSyncOutboxDao()
+            val dead = FakeSyncDeadLetterDao()
+            val shadow = FakeSyncShadowDao()
+
+            val scopeFlow = MutableStateFlow(SyncScope("owner-A", "profile-1"))
+            val scopeProvider =
+                object : SyncScopeProvider {
+                    override val current: Flow<SyncScope?> = scopeFlow
+                }
+
+            val exhaustingPolicy =
+                object : PatchRetryPolicy(
+                    baseDelayMs = SyncWorkBudget.patchRetryBaseDelayMillis,
+                    maxDelayMs = SyncWorkBudget.patchRetryMaxDelayMillis,
+                    maxAttempts = SyncWorkBudget.patchMaxAttempts,
+                ) {
+                    override fun isExhausted(attempts: Int): Boolean = true
+
+                    override fun delayFor(attempts: Int): Long = 0L
+                }
+            val (p, phaseScope) =
+                phase(
+                    api = api,
+                    outbox = outbox,
+                    deadLetter = dead,
+                    shadow = shadow,
+                    scopeProvider = scopeProvider,
+                    retryPolicy = exhaustingPolicy,
+                )
+
+            outbox.insert(outboxRow("p1", ownerId = "owner-A", profileId = "profile-1"))
+
+            api.pushResponses.addLast(BatchPushResponse(listOf(PatchResult("p1", ok = false, error = "boom"))))
+            // The account switches profile while the request is in flight — the profile
+            // that moved must not become the profile the patch is filed under.
+            api.onPushInFlight = { scopeFlow.value = SyncScope("owner-A", "profile-2") }
+
+            val result = p.push()
+            advanceUntilIdle()
+            phaseScope.close()
+
+            assertTrue(dead.rows.isNotEmpty(), "dead-letter must be created")
+            assertEquals(
+                "profile-1",
+                dead.rows.first().profileId,
+                "the patch is filed under the profile it was queued under",
+            )
+            assertIs<PhaseResult.Ok<PushSummary>>(result)
         }
 
     // ─── planPush: empty and not-signed-in ──────────────────────────────────
@@ -337,7 +413,11 @@ class PushPhaseTest {
                     deadLetter = dead,
                     shadow = shadow,
                     retryPolicy =
-                        object : PatchRetryPolicy() {
+                        object : PatchRetryPolicy(
+                            baseDelayMs = SyncWorkBudget.patchRetryBaseDelayMillis,
+                            maxDelayMs = SyncWorkBudget.patchRetryMaxDelayMillis,
+                            maxAttempts = SyncWorkBudget.patchMaxAttempts,
+                        ) {
                             override fun isExhausted(attempts: Int): Boolean = true
 
                             override fun delayFor(attempts: Int): Long = 0L
@@ -375,7 +455,7 @@ class PushPhaseTest {
                     outbox = outbox,
                     deadLetter = dead,
                     shadow = shadow,
-                    retryPolicy = PatchRetryPolicy(),
+                    retryPolicy = SyncWorkBudget.patchRetryPolicy,
                 )
 
             outbox.insert(outboxRow("p1", attempts = 0))
@@ -579,7 +659,7 @@ class PushPhaseTest {
                     monoNow = { System.currentTimeMillis() },
                     phases = state.phases,
                     writerProvider = { fakeSyncDocumentWriter() },
-                    retryPolicy = PatchRetryPolicy(),
+                    retryPolicy = SyncWorkBudget.patchRetryPolicy,
                     scope = phaseScope,
                 )
 
@@ -622,7 +702,7 @@ class PushPhaseTest {
                     monoNow = { System.currentTimeMillis() },
                     phases = state.phases,
                     writerProvider = { fakeSyncDocumentWriter() },
-                    retryPolicy = PatchRetryPolicy(),
+                    retryPolicy = SyncWorkBudget.patchRetryPolicy,
                     scope = phaseScope,
                 )
 
@@ -650,4 +730,126 @@ class PushPhaseTest {
                 "the row must be pushable again after a failed request",
             )
         }
+
+    // ─── the transport failure boundary ────────────────────────────────────
+
+    /**
+     * An ordinary transport failure is a recoverable one, and becomes a failed phase.
+     *
+     * This is the contract the narrowing of the catch has to keep: a server that
+     * refused the connection is a failed push, not a crash.
+     */
+    @Test
+    fun `an ordinary transport exception becomes a failed phase`() =
+        runTest {
+            val api = FakeSyncApiClient()
+            val outbox = FakeSyncOutboxDao()
+            val (p, phaseScope) = phase(api = api, outbox = outbox)
+
+            outbox.insert(outboxRow("p1"))
+            api.failWith = java.io.IOException("connection reset")
+
+            val result = p.push()
+            advanceUntilIdle()
+            phaseScope.close()
+
+            assertIs<PhaseResult.Failed<PushSummary>>(result)
+            assertEquals(
+                listOf("p1"),
+                outbox.getPending(Long.MAX_VALUE, "owner-push", "profile-1").map { it.patchId },
+                "the claimed row goes back on the queue",
+            )
+        }
+
+    /**
+     * Cancellation is control flow, and passes through untouched.
+     *
+     * A cancelled push is not a failed push: the phase is not asked to report a
+     * failure for work nobody will ever finish, and the row is released rather
+     * than shelved.
+     */
+    @Test
+    fun `cancellation propagates instead of becoming a failed phase`() =
+        runTest {
+            val api = FakeSyncApiClient()
+            val outbox = FakeSyncOutboxDao()
+            val dead = FakeSyncDeadLetterDao()
+            val (p, phaseScope) = phase(api = api, outbox = outbox, deadLetter = dead)
+
+            outbox.insert(outboxRow("p1"))
+            api.failWith = CancellationException("cancelled")
+
+            assertFailsWith<CancellationException> { p.push() }
+            advanceUntilIdle()
+            phaseScope.close()
+
+            assertTrue(dead.rows.isEmpty(), "a cancelled push shelves nothing")
+            assertEquals(
+                listOf("p1"),
+                outbox.getPending(Long.MAX_VALUE, "owner-push", "profile-1").map { it.patchId },
+                "the claimed row goes back on the queue",
+            )
+        }
+
+    @Test
+    fun `cancelling the running push releases its claim`() =
+        runTest {
+            val entered = CompletableDeferred<Unit>()
+            val api =
+                FakeSyncApiClient().apply {
+                    onPushInFlight = {
+                        entered.complete(Unit)
+                        awaitCancellation()
+                    }
+                }
+            val outbox = FakeSyncOutboxDao()
+            val dead = FakeSyncDeadLetterDao()
+            val (p, phaseScope) = phase(api = api, outbox = outbox, deadLetter = dead)
+            outbox.insert(outboxRow("p1"))
+
+            val pushing = async { p.push() }
+            entered.await()
+            assertTrue(outbox.getPending(Long.MAX_VALUE, "owner-push", "profile-1").isEmpty())
+            pushing.cancelAndJoin()
+
+            assertFailsWith<CancellationException> { pushing.await() }
+            assertNull(outbox.rows.single().claimToken)
+            assertEquals(0, outbox.rows.single().attempts)
+            assertTrue(dead.rows.isEmpty())
+            phaseScope.close()
+        }
+
+    /**
+     * A fatal error is not a transport failure, and is not converted into one.
+     *
+     * `VirtualMachineError` and its kin are not recoverable: converting one into an
+     * ordinary failed push would report it, retry it and shelve the user's patch,
+     * all of which pretend the process can carry on. The error escapes the conversion
+     * boundary instead, and the claimed row is still released on the way out.
+     */
+    @Test
+    fun `a fatal error escapes the failure conversion`() =
+        runTest {
+            val api = FakeSyncApiClient()
+            val outbox = FakeSyncOutboxDao()
+            val dead = FakeSyncDeadLetterDao()
+            val (p, phaseScope) = phase(api = api, outbox = outbox, deadLetter = dead)
+
+            outbox.insert(outboxRow("p1"))
+            api.failWith = FatalTransportError("the heap is gone")
+
+            assertFailsWith<FatalTransportError> { p.push() }
+            advanceUntilIdle()
+            phaseScope.close()
+
+            assertTrue(dead.rows.isEmpty(), "a fatal error shelves nothing")
+            assertEquals(
+                listOf("p1"),
+                outbox.getPending(Long.MAX_VALUE, "owner-push", "profile-1").map { it.patchId },
+                "the claimed row goes back on the queue",
+            )
+        }
+
+    /** A stand-in for a fatal JVM error. Never an actual OOM - see the test above. */
+    private class FatalTransportError(message: String) : Error(message)
 }

@@ -461,6 +461,15 @@ private fun DiscardConfirmation(
                 if (eraseCounts.projects > 0) add("${eraseCounts.projects} projects")
                 if (eraseCounts.tags > 0) add("${eraseCounts.tags} tags")
                 if (syncRows > 0) add("$syncRows sync rows")
+                // The shelf's two kinds are told apart: a shelved patch is this
+                // device's own work, and an unreadable remote change is a change
+                // the server holds and this device does not.
+                if (eraseCounts.deadLetterOutbound > 0) {
+                    add("${eraseCounts.deadLetterOutbound} shelved patches")
+                }
+                if (eraseCounts.deadLetterInbound > 0) {
+                    add("${eraseCounts.deadLetterInbound} unreadable remote changes")
+                }
             }
         if (detailParts.isNotEmpty()) {
             Spacer(modifier = Modifier.height(4.dp))

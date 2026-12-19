@@ -39,6 +39,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.refresh.RefreshableContent
 import com.singularity.todo.core.serialization.StableJson
+import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.ContentState
 import com.singularity.todo.core.ui.components.DeleteActionButton
@@ -46,6 +47,7 @@ import com.singularity.todo.core.ui.components.OverlayCodec
 import com.singularity.todo.core.ui.components.OverlayEncoding
 import com.singularity.todo.core.ui.components.OverlayState
 import com.singularity.todo.core.ui.components.OverlayVariant
+import com.singularity.todo.core.ui.components.PendingSyncMarker
 import com.singularity.todo.core.ui.components.StatefulContent
 import com.singularity.todo.core.ui.components.TaggedSnackbarHost
 import com.singularity.todo.core.ui.components.decodePayload
@@ -372,6 +374,7 @@ fun TagCard(
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.weight(1f).padding(start = 12.dp),
             )
+            PendingSyncMarker(DocType.Tag, tag.id.value)
             IconButton(
                 onClick = onRename,
                 modifier = Modifier.testTag(TestTags.tagRename(tag.name)),

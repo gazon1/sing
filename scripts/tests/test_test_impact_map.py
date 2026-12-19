@@ -34,6 +34,7 @@ rule is and not what this repository happens to contain.
 import contextlib
 import importlib.util
 import io
+import os
 import pathlib
 import shutil
 import subprocess
@@ -1634,6 +1635,266 @@ class SelectorRefusesBrokenInventoryTest(unittest.TestCase):
             impact.INVENTORY_PROBLEMS = old
         self.assertEqual(2, code)
         self.assertIn('config/source-roots.tsv is missing', errors.getvalue())
+
+
+class RealGitDiffTest(unittest.TestCase):
+    """The map over a REAL git diff — the comparison CI makes.
+
+    The rules above are exercised against synthetic trees: the paths are
+    handed to the map, and the map answers. What they do not exercise is the
+    part BETWEEN the checkout and the rules: the diff itself, the paths it
+    names, and the command the map prints from it.
+
+    So the fixture here is a real repository with real commits, and the map
+    is asked the question CI asks. A changed test file that maps to no class
+    is the failure this class exists to prevent: the CI step reads "the
+    change selects no test class", the job is green, and the tests the change
+    touched never ran.
+    """
+
+    FAST_TEST = (
+        'package com.singularity.todo.core.probe\n\n'
+        'import org.junit.jupiter.api.Tag\n'
+        'import org.junit.jupiter.api.Test\n\n'
+        '@Tag("fast")\n'
+        'class FastProbeTest {\n'
+        '    @Test\n'
+        '    fun probe() {}\n'
+        '}\n'
+    )
+
+    SLOW_TEST = (
+        'package com.singularity.todo.core.probe\n\n'
+        'import org.junit.jupiter.api.Tag\n'
+        'import org.junit.jupiter.api.Test\n\n'
+        '@Tag("slow")\n'
+        'class SlowProbeTest {\n'
+        '    @Test\n'
+        '    fun probe() {}\n'
+        '}\n'
+    )
+
+    def setUp(self):
+        self.real_root = impact.ROOT
+        self.repo = pathlib.Path(tempfile.mkdtemp(prefix='impact-map-git-'))
+        self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
+        # The git environment of a hook names ANOTHER repository: a fixture
+        # that inherits GIT_DIR commits into the repository the hook is about.
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith('GIT_')}
+        self.env.update({
+            'GIT_AUTHOR_NAME': 'impact map',
+            'GIT_AUTHOR_EMAIL': 'impact@example.invalid',
+            'GIT_COMMITTER_NAME': 'impact map',
+            'GIT_COMMITTER_EMAIL': 'impact@example.invalid',
+        })
+        self.git('init', '--quiet', '-b', 'main')
+        # The populations are declared in ONE file, and the map reads the same
+        # one the build reads — so the fixture carries the repository's file.
+        (self.repo / 'config').mkdir(parents=True, exist_ok=True)
+        shutil.copy(
+            self.real_root / 'config/test-populations.properties',
+            self.repo / 'config/test-populations.properties',
+        )
+
+    def tearDown(self):
+        impact.ROOT = self.real_root
+
+    def git(self, *args: str) -> str:
+        result = subprocess.run(
+            ['git', *args],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            check=True,
+            env=self.env,
+        )
+        return result.stdout.strip()
+
+    def write(self, relative: str, text: str) -> pathlib.Path:
+        path = self.repo / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+        return path
+
+    def commit(self, message: str) -> str:
+        self.git('add', '-A')
+        self.git('commit', '--quiet', '-m', message)
+        return self.git('rev-parse', 'HEAD')
+
+    def run_map(self, base: str) -> tuple[int, str, str]:
+        """The map's own answer, over the fixture repository."""
+        impact.ROOT = self.repo
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = impact.main(['--command', '--population', 'fast', '--base', base])
+        return code, out.getvalue(), err.getvalue()
+
+    def _base(self) -> str:
+        """A repository that holds one fast test and one slow test."""
+        self.write('shared/src/jvmTest/kotlin/com/singularity/todo/core/probe/FastProbeTest.kt',
+                   self.FAST_TEST)
+        self.write('shared/src/jvmTest/kotlin/com/singularity/todo/core/probe/SlowProbeTest.kt',
+                   self.SLOW_TEST)
+        return self.commit('the tests')
+
+    def test_a_changed_jvm_test_selects_its_class(self):
+        """A changed test is a test that has to run.
+
+        The file is changed, committed, and the map is asked over the real
+        diff — the question CI asks.
+        """
+        base = self._base()
+        self.write('shared/src/jvmTest/kotlin/com/singularity/todo/core/probe/FastProbeTest.kt',
+                   self.FAST_TEST + '\n// a change\n')
+        self.commit('the change')
+
+        code, out, _ = self.run_map(base)
+
+        self.assertEqual(0, code)
+        self.assertNotIn(impact.EMPTY_SELECTION, out)
+        self.assertIn(':shared:jvmTest', out)
+        self.assertIn('--tests com.singularity.todo.core.probe.FastProbeTest', out)
+
+    def test_a_new_jvm_test_selects_its_class(self):
+        """A test file that did not exist a moment ago is a test that has to run."""
+        base = self._base()
+        self.write('shared/src/jvmTest/kotlin/com/singularity/todo/core/probe/NewProbeTest.kt',
+                   self.FAST_TEST.replace('FastProbeTest', 'NewProbeTest'))
+        self.commit('the new test')
+
+        code, out, _ = self.run_map(base)
+
+        self.assertEqual(0, code)
+        self.assertNotIn(impact.EMPTY_SELECTION, out)
+        self.assertIn('--tests com.singularity.todo.core.probe.NewProbeTest', out)
+
+    def test_the_command_names_the_task_of_the_source_set(self):
+        """The command names the task that runs the class — the JVM task."""
+        base = self._base()
+        self.write('shared/src/jvmTest/kotlin/com/singularity/todo/core/probe/FastProbeTest.kt',
+                   self.FAST_TEST + '\n// a change\n')
+        self.commit('the change')
+
+        _, out, _ = self.run_map(base)
+
+        self.assertIn('./gradlew :shared:jvmTest -Ptest.population=fast', out)
+
+    def test_a_slow_test_is_not_run_by_the_fast_population(self):
+        """The fast population runs the fast class and names the slow one as dropped."""
+        base = self._base()
+        self.write('shared/src/jvmTest/kotlin/com/singularity/todo/core/probe/FastProbeTest.kt',
+                   self.FAST_TEST + '\n// a change\n')
+        self.write('shared/src/jvmTest/kotlin/com/singularity/todo/core/probe/SlowProbeTest.kt',
+                   self.SLOW_TEST + '\n// a change\n')
+        self.commit('the change')
+
+        code, out, err = self.run_map(base)
+
+        self.assertEqual(0, code)
+        self.assertIn('--tests com.singularity.todo.core.probe.FastProbeTest', out)
+        self.assertNotIn('SlowProbeTest', out)
+        self.assertIn('dropped: com.singularity.todo.core.probe.SlowProbeTest', err)
+
+    def test_a_doc_change_may_select_nothing(self):
+        """A change that touches no app test keeps the right to select nothing.
+
+        The empty selection is an answer for a change that genuinely needs no
+        app test — banning it would make every documentation change run the
+        whole suite.
+        """
+        base = self._base()
+        self.write('docs/decisions/2026-12-17-a-probe.md', '# a probe\n')
+        self.commit('a document')
+
+        code, out, _ = self.run_map(base)
+
+        self.assertEqual(0, code)
+        self.assertIn(impact.EMPTY_SELECTION, out)
+
+    def test_a_base_that_does_not_resolve_is_an_error(self):
+        """A comparison that could not be made is not a comparison that found nothing.
+
+        The exit code is the error the CI step turns into a failed job: a
+        selection that failed and a selection that found nothing must not look
+        the same to the caller.
+        """
+        self._base()
+
+        code, out, err = self.run_map('no-such-base-ref')
+
+        self.assertEqual(2, code)
+        self.assertNotIn(impact.EMPTY_SELECTION, out)
+        self.assertIn('no-such-base-ref', err)
+
+
+class RepositoryTestSourceSetsTest(unittest.TestCase):
+    """Every test source set of the repository is known to the map.
+
+    A source set the map does not know is a test file the map cannot place:
+    the change reads as "this change claims no test class", the CI job is
+    green, and the tests the change touched never ran. The set is therefore
+    the repository's, and this test holds the map to it — a new module with
+    tests cannot be added without the map learning where they live.
+
+    The instrumented source sets are outside the map's answer: they run on a
+    device, in their own lane. The fixture trees are outside it too: they
+    are not the repository's modules.
+    """
+
+    #: The directories that are not the repository's modules.
+    NOT_A_MODULE = ('build-investigation', 'scripts')
+
+    #: The instrumented source sets — they run on a device, in their own lane.
+    INSTRUMENTED = 'androidTest'
+
+    def _test_source_sets(self) -> set[str]:
+        root = impact.ROOT
+        found: set[str] = set()
+        for dirpath, dirnames, _ in os.walk(root):
+            relative = pathlib.Path(dirpath).relative_to(root)
+            parts = relative.parts
+            if any(part in {'build', '.git', '.gradle', 'node_modules'}
+                   for part in parts):
+                dirnames[:] = []
+                continue
+            if any(part in self.NOT_A_MODULE for part in parts):
+                dirnames[:] = []
+                continue
+            if not parts or parts[-1] != 'src':
+                continue
+            for name in list(dirnames):
+                if name.endswith('Test') or name == 'test':
+                    found.add((relative / name).as_posix())
+        return found
+
+    def test_every_test_source_set_of_the_repository_is_known(self):
+        unknown = sorted(
+            source_set
+            for source_set in self._test_source_sets()
+            if self.INSTRUMENTED not in source_set
+            and source_set not in impact.CONDITIONAL_SOURCE_SETS
+            and source_set not in impact.TEST_SOURCE_DIRS
+        )
+        self.assertEqual([], unknown)
+
+    def test_a_conditional_source_set_is_not_in_the_map(self):
+        """A source set whose module is not in the default build stays out.
+
+        The map names a Gradle task, and the task has to exist in the build
+        that runs it: a command that named `:pro:testDebugUnitTest` in the
+        default build would fail on a task that is not there.
+        """
+        for source_set in impact.CONDITIONAL_SOURCE_SETS:
+            self.assertNotIn(source_set, impact.TEST_SOURCE_DIRS)
+
+    def test_every_known_source_set_has_a_task(self):
+        missing = sorted(
+            source_set
+            for source_set in impact.TEST_SOURCE_DIRS
+            if source_set not in impact.SOURCE_SET_TASKS
+        )
+        self.assertEqual([], missing)
 
 
 if __name__ == '__main__':

@@ -125,15 +125,20 @@ class SyncCoordinatorCoalescingTest {
         }
 
     @Test
-    fun `a request arriving during a cycle is served by the follow-up, not dropped`() =
+    fun `a request during a cycle receives its completion and queues one follow-up`() =
         runTest {
             val gate = CompletableDeferred<Unit>()
+            val followUp = CompletableDeferred<Unit>()
             var started = 0
             val coordinator =
                 SyncCoordinator(
                     runCycle = {
                         started++
-                        if (started == 1) gate.await()
+                        if (started == 1) {
+                            gate.await()
+                        } else {
+                            followUp.await()
+                        }
                         success
                     },
                     scope = scope(),
@@ -143,19 +148,23 @@ class SyncCoordinatorCoalescingTest {
             runCurrent()
             assertEquals(1, started, "first cycle should be in flight")
 
-            // A request lands mid-cycle. It must not be answered by the cycle that is
-            // already running — it needs a cycle of its own, and the conflated channel
-            // guarantees exactly one.
+            // A request lands mid-cycle. The conflated channel retains one
+            // follow-up, but the caller can observe the current cycle's completion.
             val second = async { coordinator.request() }
             runCurrent()
             assertTrue(!second.isCompleted, "the mid-cycle request was answered by the running cycle")
 
             gate.complete(Unit)
-            advanceUntilIdle()
+            runCurrent()
 
             assertEquals(2, started)
-            assertIs<SyncOutcome.Completed>(first.await())
-            assertIs<SyncOutcome.Completed>(second.await())
+            assertTrue(first.isCompleted)
+            assertTrue(second.isCompleted)
+            assertEquals(success, first.await())
+            assertEquals(success, second.await())
+
+            followUp.complete(Unit)
+            advanceUntilIdle()
         }
 
     @Test

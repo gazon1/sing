@@ -1,6 +1,8 @@
 package com.singularity.todo.feature.profile.domain.port
 
 import com.singularity.todo.core.repository.GenericUserScopedRepository
+import com.singularity.todo.core.sync.DEFAULT_PROFILE_ID
+import com.singularity.todo.core.sync.SyncScope
 import com.singularity.todo.feature.profile.Profile
 import com.singularity.todo.feature.profile.ProfileDocument
 import com.singularity.todo.feature.profile.ProfileId
@@ -55,6 +57,10 @@ sealed interface ProfileDeleteOutcome {
  * key lives in DataStore (survives DB resets and wipes).
  */
 interface ProfileRepository : GenericUserScopedRepository<Profile, ProfileId> {
+    suspend fun isScopeAlive(scope: SyncScope): Boolean =
+        scope.isAccountScoped || scope.profileId == DEFAULT_PROFILE_ID ||
+            get(ProfileId.fromString(scope.profileId)) != null
+
     /** Watch the currently active profile. Emits the default if none selected. */
     fun activeProfile(): Flow<Profile>
 
