@@ -129,6 +129,8 @@ docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
   -f infra/supabase/tests/2026-12-18-sync-profile-snapshot-boundary-regression.sql
 docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
   -f infra/supabase/tests/2026-12-18-sync-cursor-hold-replay-regression.sql
+docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  -f infra/supabase/tests/2026-12-18-sync-unknown-field-preserved.sql
 ```
 
 Первый файл проверяет RPC синхронизации (включая capabilities и реестр устройств) на
@@ -139,6 +141,12 @@ docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
 проверяет, что сервер отдаёт событие, которое клиент не может прочитать, и что отказ
 клиента его не расходует: следующий pull с той же позиции отдаёт его снова. Запускать
 их следует на базе без пользовательских данных или в обёртке `begin; … rollback;`.
+
+Пятый файл проверяет, что правка старого клиента не удаляет поле, которого этот
+клиент не знает: в строке лежит поле, написанное более новой сборкой, и патч старого
+клиента (он называет только известное ему поле) оставляет его на месте. Там же
+показано, что `unset` этого поля сервер принимает и значение удаляет — поэтому правило
+живёт на клиенте, а не на сервере.
 
 Третий файл (граница snapshot) — исключение из правила выше: он применяет миграции
 **закоммиченными** (другие соединения должны видеть схему) и проверяет гонку
