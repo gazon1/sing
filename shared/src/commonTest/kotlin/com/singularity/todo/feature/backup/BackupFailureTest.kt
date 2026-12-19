@@ -3,6 +3,7 @@ package com.singularity.todo.feature.backup
 import com.singularity.todo.core.backup.ArchiveEnvelopeError
 import com.singularity.todo.core.backup.BackupPayloadError
 import com.singularity.todo.core.backup.BackupStorageError
+import com.singularity.todo.core.backup.EntityCounts
 import com.singularity.todo.core.error.AppError
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
@@ -190,6 +191,77 @@ class BackupFailureTest {
         assertFalse(
             failure.message.contains("att-1"),
             "the sentence must not carry the internal identifiers: ${failure.message}",
+        )
+    }
+
+    /**
+     * Every refusal of the payload layer has its own code and its own words.
+     *
+     * The refusals of the payload are the ones a person can act on: the
+     * archive is from the future, the encoding is unknown, the bytes are
+     * damaged, the manifest does not match what the archive carries. Each of
+     * them needs its own code — so that a report groups them apart — and its
+     * own sentence — so that the screen says what happened instead of saying
+     * "the import failed".
+     */
+    @Test
+    fun `every refusal of the payload layer has its own code and its own words`() {
+        val refusals =
+            listOf(
+                BackupPayloadError.UnsupportedFormatVersion(2, 1) to UNSUPPORTED_FORMAT_VERSION,
+                BackupPayloadError.UnsupportedSchemaVersion(10, 9) to UNSUPPORTED_SCHEMA_VERSION,
+                BackupPayloadError.SchemaTooOld(1, 4) to SCHEMA_TOO_OLD,
+                BackupPayloadError.ForeignArchive("another-app") to FOREIGN_ARCHIVE,
+                BackupPayloadError.ChecksumMismatch("abc", "def") to CHECKSUM_MISMATCH,
+                BackupPayloadError.MalformedManifest("no format version") to MALFORMED_MANIFEST,
+                BackupPayloadError.UnknownPayloadEncoding("yaml") to UNKNOWN_PAYLOAD_ENCODING,
+                BackupPayloadError.UnsupportedPayloadSchemaVersion(2, 1) to
+                    UNSUPPORTED_PAYLOAD_SCHEMA_VERSION,
+                BackupPayloadError.MalformedPayload("the bytes do not hold together") to MALFORMED_PAYLOAD,
+                BackupPayloadError.ForeignProfileOwnership("chat_messages", "m-1", "other", "it is not ours") to
+                    FOREIGN_PROFILE_OWNERSHIP,
+                BackupPayloadError.UnknownChatRole("narrator") to UNKNOWN_CHAT_ROLE,
+                BackupPayloadError.UnknownChatStatus("halfway") to UNKNOWN_CHAT_STATUS,
+                BackupPayloadError.InvalidChatTranscript("the same message twice") to INVALID_CHAT_TRANSCRIPT,
+                BackupPayloadError.InconsistentSnapshot(listOf("the link does not resolve")) to
+                    INCONSISTENT_SNAPSHOT,
+                BackupPayloadError.ManifestCountsMismatch(EntityCounts(tasks = 2), EntityCounts(tasks = 1)) to
+                    MANIFEST_COUNTS_MISMATCH,
+                BackupPayloadError.SchemaVersionMismatch(8, 9) to SCHEMA_VERSION_MISMATCH,
+            )
+
+        val failures =
+            refusals.map { (error, code) -> Triple(error, code, backupFailure(error, fallback)) }
+
+        failures.forEach { (error, code, failure) ->
+            assertEquals(
+                code,
+                failure.code,
+                "the refusal '$error' must have its own code",
+            )
+            assertTrue(
+                failure.message.isNotBlank(),
+                "the refusal '$error' must have a sentence a person can read",
+            )
+        }
+
+        val codes = failures.map { (_, _, failure) -> failure.code }
+        assertEquals(
+            codes.size,
+            codes.distinct().size,
+            "two refusals share a code: a report groups them apart by code",
+        )
+
+        val messages = failures.map { (_, _, failure) -> failure.message }
+        assertEquals(
+            messages.size,
+            messages.distinct().size,
+            "two refusals share a sentence: the screen cannot tell them apart",
+        )
+
+        assertTrue(
+            failures.none { (_, _, failure) -> failure.code == fallback.code },
+            "no refusal of the payload layer may fall back to the generic code",
         )
     }
 }

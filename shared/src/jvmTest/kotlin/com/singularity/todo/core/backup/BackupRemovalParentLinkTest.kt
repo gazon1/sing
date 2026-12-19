@@ -76,7 +76,7 @@ class BackupRemovalParentLinkTest {
             val base =
                 writeArchive(
                     BackupPayload(
-                        schemaVersion = BackupFormat.SCHEMA_VERSION,
+                        schemaVersion = BackupFormat.json_schema_version,
                         tasks =
                             listOf(
                                 parent("task-parent"),
@@ -121,7 +121,7 @@ class BackupRemovalParentLinkTest {
             val base =
                 writeArchive(
                     BackupPayload(
-                        schemaVersion = BackupFormat.SCHEMA_VERSION,
+                        schemaVersion = BackupFormat.json_schema_version,
                         tasks =
                             listOf(
                                 parent("task-parent"),
@@ -137,7 +137,7 @@ class BackupRemovalParentLinkTest {
                     listOf(
                         removal("task-parent"),
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             tasks = listOf(parent("task-parent")),
                         ),
                     ),
@@ -169,7 +169,7 @@ class BackupRemovalParentLinkTest {
             val base =
                 writeArchive(
                     BackupPayload(
-                        schemaVersion = BackupFormat.SCHEMA_VERSION,
+                        schemaVersion = BackupFormat.json_schema_version,
                         tasks =
                             listOf(
                                 parent("task-parent"),
@@ -216,7 +216,7 @@ class BackupRemovalParentLinkTest {
             restore(
                 writeArchive(
                     BackupPayload(
-                        schemaVersion = BackupFormat.SCHEMA_VERSION,
+                        schemaVersion = BackupFormat.json_schema_version,
                         tasks =
                             listOf(
                                 parent("task-parent"),
@@ -230,7 +230,7 @@ class BackupRemovalParentLinkTest {
             // The chain says the parent is gone.
             restore(
                 writeArchive(
-                    BackupPayload(schemaVersion = BackupFormat.SCHEMA_VERSION),
+                    BackupPayload(schemaVersion = BackupFormat.json_schema_version),
                     "base.zip",
                 ),
                 changes =
@@ -267,7 +267,7 @@ class BackupRemovalParentLinkTest {
             restore(
                 writeArchive(
                     BackupPayload(
-                        schemaVersion = BackupFormat.SCHEMA_VERSION,
+                        schemaVersion = BackupFormat.json_schema_version,
                         tasks =
                             listOf(
                                 parent("task-parent"),
@@ -280,14 +280,14 @@ class BackupRemovalParentLinkTest {
 
             restore(
                 writeArchive(
-                    BackupPayload(schemaVersion = BackupFormat.SCHEMA_VERSION),
+                    BackupPayload(schemaVersion = BackupFormat.json_schema_version),
                     "base.zip",
                 ),
                 changes =
                     listOf(
                         removal("task-parent"),
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             tasks = listOf(parent("task-parent")),
                         ),
                     ),
@@ -325,6 +325,7 @@ class BackupRemovalParentLinkTest {
                 userId = owner,
                 payloadBytes = payloadBytes,
                 counts = BackupDomain.countsOf(payload),
+                payloadEncoding = BackupPayloadEncoding.JSON,
             )
         val manifestBytes =
             StableJson
@@ -339,7 +340,7 @@ class BackupRemovalParentLinkTest {
     /** A change that says the task with [id] is gone. */
     private fun removal(id: String): BackupPayload =
         BackupPayload(
-            schemaVersion = BackupFormat.SCHEMA_VERSION,
+            schemaVersion = BackupFormat.json_schema_version,
             removals = mapOf(BackupEntityKind.TASKS to listOf(id)),
         )
 
@@ -389,7 +390,7 @@ class BackupRemovalParentLinkTest {
     private fun change(payload: BackupPayload): ByteArray {
         val delta =
             BackupDelta(
-                schemaVersion = BackupFormat.SCHEMA_VERSION,
+                schemaVersion = BackupFormat.json_schema_version,
                 cursor = now,
                 payload = payload,
             )

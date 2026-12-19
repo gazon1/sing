@@ -630,13 +630,15 @@ class BackupRestoreTimestampTest {
     ): String {
         val payloadBytes = payload.encodeToByteArray()
         val manifest =
-            BackupDomain.buildManifest(
-                appVersion = "test",
-                nowEpochMillis = sourceMoment,
-                userId = owner,
-                payloadBytes = payloadBytes,
-                counts = EntityCounts(tasks = 1),
-            )
+            BackupDomain
+                .buildManifest(
+                    appVersion = "test",
+                    nowEpochMillis = sourceMoment,
+                    userId = owner,
+                    payloadBytes = payloadBytes,
+                    counts = EntityCounts(tasks = 1),
+                    payloadEncoding = BackupPayloadEncoding.JSON,
+                ).copy(schemaVersion = rowShapeOf(payload))
         val manifestBytes =
             StableJson
                 .encodeToString(BackupManifest.serializer(), manifest)
@@ -646,6 +648,23 @@ class BackupRestoreTimestampTest {
         assertTrue(written.isSuccess, "the archive was not written: ${written.exceptionOrNull()}")
         return path
     }
+
+    /**
+     * The shape of the rows the payload carries.
+     *
+     * The manifest says what shape the rows of the archive are, and the
+     * payload says the same thing in its own header — and the archives of the
+     * day wrote the same number in both places. A fixture that says one thing
+     * in the manifest and another in the payload is an archive that does not
+     * hold together, and the restore refuses it.
+     */
+    private fun rowShapeOf(payload: String): Int =
+        Regex("\"schemaVersion\":(\\d+)")
+            .find(payload)
+            ?.groupValues
+            ?.get(1)
+            ?.toInt()
+            ?: BackupFormat.json_schema_version
 
     /** The exporter, writing into the backup directory. */
     private fun exporter() =

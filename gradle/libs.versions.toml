@@ -190,9 +190,10 @@ datafaker = "3.0.0"
 # dependency under EPL-2.0 (see dependency review in the issue/PR). No snapshot.
 jgrapht = "1.5.3"
 
-# Square Wire — the Protobuf generator the spike (#3753) measures. The plugin's
-# own version lives in gradle.properties (a build plugin, not a library); this is
-# the runtime the generated Kotlin compiles against.
+# Square Wire — the Protobuf generator the spike (#3753) measures and the backup
+# payload (#3767) generates with. The plugin's own version lives in
+# gradle.properties (a build plugin, not a library); this is the runtime the
+# generated Kotlin compiles against.
 wire = "7.2.2"
 
 [libraries]
@@ -417,8 +418,9 @@ detekt-test-utils = { module = "dev.detekt:detekt-test-utils", version.ref = "de
 # dependency of `:shared` only: it never reaches an application artifact.
 pkl-tools = { module = "org.pkl-lang:pkl-tools", version.ref = "pkl" }
 
-# Square Wire — the runtime of the generated Protobuf types. Only the spike
-# module (:spike:protobuf) consumes it; no production module does.
+# Square Wire — the runtime of the generated Protobuf types. Consumed by the
+# spike module (:spike:protobuf) and by `:shared`, which generates the backup
+# payload from `shared/src/commonMain/proto/backup.proto`.
 wire-runtime = { module = "com.squareup.wire:wire-runtime", version.ref = "wire" }
 
 [bundles]
@@ -455,3 +457,4 @@ room3 = { id = "androidx.room3", version.ref = "room" }
 detekt = { id = "dev.detekt", version.ref = "detekt" }
 koin = { id = "koin", version.ref = "koin" }
 tracer = { id = "ru.ok.tracer", version.ref = "tracer" }
+wire = { id = "com.squareup.wire", version.ref = "wire" }

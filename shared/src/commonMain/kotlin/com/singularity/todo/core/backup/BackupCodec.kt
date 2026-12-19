@@ -7,7 +7,10 @@ import com.singularity.todo.core.files.FileSystem
  * Port for zip-based backup encode/decode.
  *
  * Zip structure: `MANIFEST.json` + `payload.json` + `attachments/$name` entries.
- * Both manifest and payload are JSON; attachments are raw binary files.
+ * The manifest is JSON and always will be — it is the container's own header.
+ * The payload entry keeps its name, and the bytes in it are in the encoding
+ * the manifest names: Protobuf in a new archive, JSON in an archive written
+ * before the rollout. Attachments are raw binary files.
  *
  * Implementations: JvmBackupCodec (JVM), AndroidBackupCodec (Android).
  */

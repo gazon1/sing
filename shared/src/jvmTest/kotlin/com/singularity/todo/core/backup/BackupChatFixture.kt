@@ -208,7 +208,7 @@ internal suspend fun writeChatArchive(
     name: String,
     payload: BackupPayload,
     owner: UserId,
-    schemaVersion: Int = BackupFormat.SCHEMA_VERSION,
+    schemaVersion: Int = BackupFormat.json_schema_version,
 ): String =
     writeArchiveBytes(
         directory = directory,

@@ -172,7 +172,7 @@ Inside the archive:
 | Entry | What it is |
 |---|---|
 | `manifest.json` | Container/payload versions, app version, creation time, per-entity counts, SHA-256 checksum of the payload |
-| `payload.json` | Your account's content as JSON |
+| `payload.json` | Your account's content, in the encoding the manifest names — Protobuf in a new archive, JSON in an archive written before the rollout |
 | `attachments/` | The bytes of your attachments |
 
 The archive carries your **account's content** — tasks, notes, projects, tags,

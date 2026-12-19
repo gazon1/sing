@@ -21,6 +21,7 @@ plugins {
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.kotlinxSerialization)
+    alias(libs.plugins.wire)
     // Koin Compiler Plugin — validates classic DSL (single { ... }) at compile time.
     // No @Single/@Factory annotations needed; koin-annotations 4.x is incompatible (see AGENTS.md).
     id("io.insert-koin.compiler.plugin")
@@ -929,6 +930,7 @@ kotlin {
         // compile the same configuration. A platform-specific registration
         // would compile it once per platform and let the two drift.
         commonMain {
+            kotlin.srcDir(layout.buildDirectory.dir("generated/source/wire"))
             kotlin.srcDir(appConfigTypes.map { it.dir("kotlin") })
             // The VALUES of the configuration, and not only its shape: the
             // channel writes them into the same common source set, so both
@@ -1017,6 +1019,9 @@ kotlin {
 
             // Serialization
             implementation(libs.kotlinx.serialization.json)
+
+            // Wire (Protobuf) runtime for backup payload
+            implementation(libs.wire.runtime)
 
             // Koin
             implementation(libs.koin.core)
@@ -1269,6 +1274,14 @@ kotlin {
             implementation(libs.junit.platform.launcher)
         }
     }
+}
+
+// ── Wire (Protobuf) codegen ──────────────────────────────────────────────────
+wire {
+    sourcePath {
+        srcDir("src/commonMain/proto")
+    }
+    kotlin {}
 }
 
 // ── The memory budget ───────────────────────────────────────────────────────

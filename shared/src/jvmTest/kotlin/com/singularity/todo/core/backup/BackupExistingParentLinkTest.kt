@@ -76,7 +76,7 @@ class BackupExistingParentLinkTest {
             restore(
                 writeArchive(
                     BackupPayload(
-                        schemaVersion = BackupFormat.SCHEMA_VERSION,
+                        schemaVersion = BackupFormat.json_schema_version,
                         tasks = listOf(child("task-child", "task-parent")),
                     ),
                     "base.zip",
@@ -113,7 +113,7 @@ class BackupExistingParentLinkTest {
             restore(
                 writeArchive(
                     BackupPayload(
-                        schemaVersion = BackupFormat.SCHEMA_VERSION,
+                        schemaVersion = BackupFormat.json_schema_version,
                         tasks = listOf(child("task-child", "task-parent")),
                     ),
                     "base.zip",
@@ -141,7 +141,7 @@ class BackupExistingParentLinkTest {
         restore(
             writeArchive(
                 BackupPayload(
-                    schemaVersion = BackupFormat.SCHEMA_VERSION,
+                    schemaVersion = BackupFormat.json_schema_version,
                     tasks = listOf(parent("task-parent")),
                 ),
                 "seed.zip",
@@ -167,6 +167,7 @@ class BackupExistingParentLinkTest {
                 userId = owner,
                 payloadBytes = payloadBytes,
                 counts = BackupDomain.countsOf(payload),
+                payloadEncoding = BackupPayloadEncoding.JSON,
             )
         val manifestBytes =
             StableJson

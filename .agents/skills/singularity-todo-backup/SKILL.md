@@ -16,16 +16,17 @@ BackupImporter:  BackupCodec.import() → validate → migrate → DAOs upsert
 
 **Key files** (all under `shared/src/commonMain/kotlin/com/singularity/todo/`):
 
-- `core/backup/BackupFormat.kt` — constants (FORMAT_VERSION=1, SCHEMA_VERSION=9, MIN_SUPPORTED_SCHEMA_VERSION=1, entry names)
+- `core/backup/BackupFormat.kt` — constants (FORMAT_VERSION=1, json_schema_version=9, protobuf_schema_version=1, MIN_SUPPORTED_SCHEMA_VERSION=1, entry names)
 - `core/backup/BackupManifest.kt` — `@Serializable`; compatibility is checked by `BackupDomain.validateManifest()`, not by the manifest itself
 - `core/backup/BackupPayload.kt` — `@Serializable` wrapper with schemaVersion, all DTO lists, and `removals` (the rows an archive says are gone)
 - `core/backup/BackupTaskDtos.kt` — the task rows and the rows that hang off a task; the other domains have a file each (`core/backup/BackupNoteDtos.kt`, `core/backup/BackupProjectDtos.kt`, `core/backup/BackupTagDtos.kt`, `core/backup/BackupAttachmentDtos.kt`, `core/backup/BackupSavedViewDtos.kt`, `core/backup/BackupProfileDtos.kt`, `core/backup/BackupChatDtos.kt`). **Sync metadata stripped on toDto()**
 - `core/backup/BackupChatDtos.kt` — the built-in chat transcript (payload v9): the conversations and their messages; the role travels as `user`/`assistant`, the status as `completed`/`interrupted`, and a turn that was still running comes back interrupted
 - `core/backup/BackupDomain.kt` — pure: `sha256Hex()`, `extractUserIdHash()`, `buildManifest()`, `validateManifest()`
+- `core/backup/BackupPayloadReader.kt` — the one place that routes by the manifest (JSON or Protobuf, never by the bytes) and the one place that compares the manifest's row-shape version with the one the payload declares
 - `core/backup/BackupMigrations.kt` — `Map<Int, (JsonObject) → JsonObject>` chain via `fold()`
 - `core/backup/BackupError.kt` — sealed root of the failures; catching it catches every family
 - `core/backup/ArchiveEnvelopeError.kt` — the container: NotEncrypted, WrongPassword, UnsupportedArchiveVersion, Unusable, BrokenChain, MissingPassword, ChainTooLong
-- `core/backup/BackupPayloadError.kt` — the payload: UnsupportedFormatVersion, UnsupportedSchemaVersion, SchemaTooOld, ChecksumMismatch, MalformedManifest
+- `core/backup/BackupPayloadError.kt` — the payload: UnsupportedFormatVersion, UnsupportedSchemaVersion, SchemaTooOld, ChecksumMismatch, MalformedManifest, SchemaVersionMismatch (the manifest and the payload disagree about the shape of the rows)
 - `core/backup/BackupStorageError.kt` — the device's own files: FileNotFound, DeviceNotAuthorized
 - `core/backup/BackupCodec.kt` — interface with `export()` / `import()`, `CodecReadResult` data class
 - `core/backup/BackupOptions.kt` — `@DslMarker` + `ExportOptionsBuilder` / `ImportOptionsBuilder` with nullable `var userId: UserId?` (value classes can't be lateinit)
@@ -33,7 +34,7 @@ BackupImporter:  BackupCodec.import() → validate → migrate → DAOs upsert
 - `core/backup/BackupExporter.kt` — orchestrator: DAOs → DTOs → JSON → manifest → codec.export()
 - `core/backup/BackupImporter.kt` — orchestrator: codec.import() → validate → migrate → DAOs upsert
 - `core/backup/RemoteBackupService.kt` — port + `RemoteBackupServiceImpl` (Supabase Storage; the archive is sealed on the device, so the server sees ciphertext)
-- `core/backup/ArchiveFormat.kt` — the **container's** versions (1 snapshot, 2 chain, 3 device-keyed chain): a versioning of its own, separate from `BackupFormat.SCHEMA_VERSION`
+- `core/backup/ArchiveFormat.kt` — the **container's** versions (1 snapshot, 2 chain, 3 device-keyed chain): a versioning of its own, separate from `BackupFormat.json_schema_version`
 - `feature/backup/BackupFailure.kt` — `backupFailure()`: the one place a backup failure becomes a code and a sentence
 - `feature/backup/BackupViewModel.kt` — MVI (`MviViewModel` + `BackupIntent`), takes the current user from `AuthRepository`
 - `feature/backup/BackupScreen.kt` — Scaffold with TopAppBar, buttons, LazyColumn of BackupListItem, SnackbarHost
@@ -205,7 +206,7 @@ place, so a row of that kind cannot be written over the account's row.
 ```kotlin
 // BackupMigrations.kt:
 object BackupMigrations {
-    const val CURRENT = BackupFormat.SCHEMA_VERSION  // 9 today
+    const val CURRENT = BackupFormat.json_schema_version  // 9 today
 
     // Map<fromVersion, transform> — the key is the version the step comes FROM
     private val migrations: Map<Int, (JsonObject) -> JsonObject> =
@@ -242,7 +243,7 @@ Every step also writes the `schemaVersion` it lands on, so the payload that come
 
 1. Write the transform `vNToVN+1` and have it write **every** field the new version added — a step that leaves a field to the DTO default hands the reader the default instead of the meaning.
 2. Register it in `migrations` under the version it comes **from** (`migrations[7] = v7ToV8`).
-3. Bump `BackupFormat.SCHEMA_VERSION` and add the new fields to the payload DTO. **The test that goes red when the DTO is not updated is `BackupMigrationsTest.everyFieldTheChainWritesIsAFieldItsRowCanRead`** — it migrates a payload written at the first version and reads it the way the importer reads it, so every field the step writes has to be a field the row can read.
+3. Bump `BackupFormat.json_schema_version` and add the new fields to the payload DTO. **The test that goes red when the DTO is not updated is `BackupMigrationsTest.everyFieldTheChainWritesIsAFieldItsRowCanRead`** — it migrates a payload written at the first version and reads it the way the importer reads it, so every field the step writes has to be a field the row can read.
 4. Add the step to the table above — that table is the list of what each step writes, and a step that is not in it is a step nobody knows about. The test above keeps that table and the payload DTOs in step with each other: a field the step writes and the row does not carry is dropped on decode, and the test says so by name.
 
 ## DTO vs Entity
@@ -354,6 +355,7 @@ the next attempt.
 ## Dual Versioning
 
 - `FORMAT_VERSION` — zip container format (currently 1)
-- `SCHEMA_VERSION` — payload schema (currently 9); `MIN_SUPPORTED_SCHEMA_VERSION` is 1, and a payload below it is rejected with `BackupPayloadError.SchemaTooOld`
+- `json_schema_version` — the shape of a row as JSON carries it (currently 9); `protobuf_schema_version` — the shape of the Protobuf wire format (currently 1). `MIN_SUPPORTED_SCHEMA_VERSION` is 1, and a payload below it is rejected with `BackupPayloadError.SchemaTooOld`
 - The **remote** container has versions of its own (`ArchiveFormat`): 1 is a full snapshot, 2 is a chain, 3 is a chain sealed under a device key
 - `validateManifest()` checks: formatVersion ≤ current, schemaVersion ≤ current, schemaVersion ≥ MIN_SUPPORTED_SCHEMA_VERSION, payload checksum
+- **The manifest and the payload must agree about the shape of the rows.** The manifest's `schemaVersion` and the payload's declared row shape (`schema_version` in Protobuf, `schemaVersion` in JSON) are the same number in the same numbering system; a mismatch is refused as `BackupPayloadError.SchemaVersionMismatch` before the migration and before the first write (ADR `2026-12-19-the-manifest-and-the-payload-must-agree-on-the-shape`)

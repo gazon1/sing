@@ -159,7 +159,7 @@ class MapperTest {
     fun `the payload carries the app's own schema version`() {
         val result = Mapper.map(LegacyBackup(), markCompleted = false)
 
-        assertEquals(BackupFormat.SCHEMA_VERSION, result.payload.schemaVersion, "the literal is the bug")
+        assertEquals(BackupFormat.json_schema_version, result.payload.schemaVersion, "the literal is the bug")
     }
 
     @Test
