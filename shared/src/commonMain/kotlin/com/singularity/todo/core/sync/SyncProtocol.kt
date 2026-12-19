@@ -207,7 +207,7 @@ data class SyncEvent(
      * @see <a href="https://github.com/gazon1/sing/issues/179">GH #179</a>
      */
     val hlc: Hlc? = null,
-    /** Protocol version of this event. Events from a newer protocol are skipped. */
+    /** Protocol version of this event. Events from a newer protocol hold the cursor. */
     val protocolVersion: Int = 1,
     /**
      * The local profile this event belongs to.
@@ -229,8 +229,8 @@ data class SyncEvent(
  * One event the server sent with a document or event type this build cannot decode.
  *
  * The server filters events by capabilities, so a violation means a server or a
- * response is wrong. It is carried rather than thrown so the rest of the page can
- * still be applied and the violation can be reported.
+ * response is wrong. The violation carries its LSN so the readable prefix can be applied and the
+ * pull can stop before the unknown event.
  */
 data class SyncProtocolViolation(
     val serverLsn: Long,
@@ -266,8 +266,8 @@ data class ProfileSnapshot(val documents: List<JsonObject>, val boundaryLsn: Lon
  * One page of the capabilities-aware feed.
  *
  * [nextLsn] is the position the cursor may advance to — it covers rows the server
- * scanned and filtered out for this client, so unsupported events cannot pin a
- * cursor forever. [hasMore] says whether any row (supported or not) remains after
+ * scanned and filtered out for this client. A returned unsupported event or
+ * protocol violation still stops the pull before that event. [hasMore] says whether any row (supported or not) remains after
  * [nextLsn].
  */
 data class SyncEventsPage(

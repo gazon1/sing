@@ -4,19 +4,18 @@ package com.singularity.todo.core.sync
 
 import co.touchlab.kermit.Logger
 import com.singularity.todo.core.auth.Session
-import com.singularity.todo.core.coroutines.testScope
 import com.singularity.todo.core.error.AppError
-import com.singularity.todo.core.ids.UserId
-import com.singularity.todo.core.observability.NoOpCrashReportingPort
-import com.singularity.todo.core.sync.work.FakeHlcFactory
-import com.singularity.todo.core.sync.work.FakeSyncWorkScheduler
 import com.singularity.todo.test.helpers.MutableClock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -54,56 +53,35 @@ class SyncEnginePullTest {
      * `(owner, profile)`, so a test that seeded a cursor under a different owner
      * would silently assert against a row the engine never reads — and pass.
      */
-    private fun scopeFor(auth: FakeSyncAuthRepository): SyncScope {
-        val session = auth.currentSession.value as Session.SignedIn
-        return SyncScope(ownerId = session.userId.value, profileId = profileId)
-    }
+    private fun scopeFor(auth: FakeSyncAuthRepository): SyncScope = pullTestScopeFor(auth, profileId)
 
+    /**
+     * The engine under test.
+     *
+     * The builder lives in [pullTestEngine], next to the shelf suite's: the two suites
+     * drive the same engine, and a copy of the builder in each of them would be a
+     * second answer to "how is the engine built for a pull test".
+     */
     private fun engine(
         api: FakeSyncApiClient,
         scope: TestScope,
         stateRepository: FakeSyncStateRepository = FakeSyncStateRepository(),
         auth: FakeSyncAuthRepository = FakeSyncAuthRepository(signedIn()),
         scopeProvider: FakeSyncScopeProvider = FakeSyncScopeProvider(scopeFor(auth)),
-    ): SyncEngine {
-        val engineScope = testScope(scope.backgroundScope)
-        val state = SyncEngineState(log, NoOpCrashReportingPort())
-        val outboxDao = FakeSyncOutboxDao()
-        val outboxService =
-            OutboxService(
-                outboxDao = outboxDao,
-                patchBuilder = productionPatchBuilder(),
-                scopeProvider = scopeProvider,
-                engineState = state,
-                monoNow = { clock.now().toEpochMilliseconds() },
-            )
-        return SyncEngine(
-            log = log,
+        deadLetterDao: SyncDeadLetterDao = FakeSyncDeadLetterDao(),
+    ): SyncEngine =
+        pullTestEngine(
             api = api,
-            authRepository = auth,
-            idGenerator = SequentialIdGenerator(),
-            stateRepository = stateRepository,
-            scopeProvider = scopeProvider,
-            shadowDao = FakeSyncShadowDao(),
-            patchBuilder = productionPatchBuilder(),
-            outboxService = outboxService,
-            _outboxDao = outboxDao,
-            _deadLetterDao = FakeSyncDeadLetterDao(),
-            writerProvider = { fakeSyncDocumentWriter() },
-            scheduler = FakeSyncWorkScheduler(),
-            // `backgroundScope`, not the test scope. The engine's init collects the auth
-            // session forever, so a scope parented to the test's own job would leave an
-            // active child at the end of the test body — which `runTest` reports as
-            // UncompletedCoroutinesError after a full minute of waiting.
+            scope = scope,
             clock = clock,
-            scope = engineScope,
-            crashReporter = NoOpCrashReportingPort(),
-            syncAuthBridge = fakeSyncAuthBridge(auth),
-            hlcFactory = FakeHlcFactory(),
+            log = log,
+            stateRepository = stateRepository,
+            auth = auth,
+            scopeProvider = scopeProvider,
+            deadLetterDao = deadLetterDao,
         )
-    }
 
-    private fun signedIn() = Session.SignedIn(UserId.generate(), "t@x.com", "access", "refresh")
+    private fun signedIn() = pullTestSession()
 
     /**
      * A task event that carries a document.
@@ -597,5 +575,102 @@ class SyncEnginePullTest {
             val pull = (outcome as SyncOutcome.Completed).pull
 
             assertTrue(pull.isFailure, "a failed pull must not report success")
+        }
+
+    // ── Fatal errors in the profile-snapshot path must escape the pull ────────
+    //
+    // The pull pipeline separates recoverable failures from fatal ones: a network
+    // error becomes an `AppError` the user can retry later, while an `Error` — an
+    // `OutOfMemoryError`, a `StackOverflowError` — is a runtime failure that must
+    // reach the caller untouched. Converting one into the other makes a broken
+    // process look like a flaky network.
+    //
+    // The profile snapshot is fetched and applied *inside* the pull, and those two
+    // steps had their own `catch (Throwable)` boundaries, which swallowed the fatal
+    // ones the outer boundary was written to let through.
+
+    /**
+     * A transport whose account-scoped profile snapshot is scripted.
+     *
+     * The shared fake answers the snapshot with an empty list, so a test about the
+     * snapshot path needs its own fake: one that can hand out a document and one that
+     * can fail the way a transport fails.
+     */
+    private class SnapshotApi(
+        private val snapshot: List<JsonObject> = emptyList(),
+        private val failure: Throwable? = null,
+    ) : FakeSyncApiClient() {
+        /** How many times the snapshot was fetched — the retry evidence. */
+        var snapshotCalls = 0
+
+        override suspend fun getProfileSnapshot(): ProfileSnapshot {
+            snapshotCalls++
+            failure?.let { throw it }
+            return ProfileSnapshot(snapshot, 0L)
+        }
+    }
+
+    @Test
+    fun `a fatal error while fetching the profile snapshot escapes the pull`() =
+        runTest {
+            val fatal = OutOfMemoryError("simulated heap exhaustion")
+            val api = SnapshotApi(failure = fatal)
+            val engine = engine(api, this)
+
+            val thrown = assertFailsWith<OutOfMemoryError> { engine.syncOnce() }
+
+            assertSame(fatal, thrown, "a fatal error must reach the caller unchanged")
+        }
+
+    @Test
+    fun `a fatal error while applying the profile snapshot escapes the pull`() =
+        runTest {
+            val fatal = OutOfMemoryError("simulated heap exhaustion")
+            val api = SnapshotApi(snapshot = listOf(jsonObject("id" to "profile-1")))
+            val engine = engine(api, this)
+            engine.registerHandler(DocType.Profile) { throw fatal }
+
+            val thrown = assertFailsWith<OutOfMemoryError> { engine.syncOnce() }
+
+            assertSame(fatal, thrown, "a fatal error must reach the caller unchanged")
+        }
+
+    @Test
+    fun `a recoverable failure while fetching the profile snapshot fails the pull`() =
+        runTest {
+            val api = SnapshotApi(failure = java.io.IOException("connection reset"))
+            val engine = engine(api, this)
+
+            val pull = (engine.syncOnce() as SyncOutcome.Completed).pull
+
+            val error = assertIs<AppError.Unknown>(pull.exceptionOrNull())
+            assertEquals("error.unknown", error.code, "a recoverable failure keeps its classification")
+            // And the snapshot is not marked as synchronized: the next cycle fetches
+            // it again, because the previous attempt never applied it.
+            engine.syncOnce()
+            assertEquals(2, api.snapshotCalls, "a failed snapshot must be reconciled again")
+        }
+
+    @Test
+    fun `a cancellation while fetching the profile snapshot propagates`() =
+        runTest {
+            val api = SnapshotApi(failure = CancellationException("the pull was cancelled"))
+            val engine = engine(api, this)
+
+            val thrown = assertFailsWith<CancellationException> { engine.syncOnce() }
+
+            assertEquals("the pull was cancelled", thrown.message)
+        }
+
+    @Test
+    fun `a cancellation while applying the profile snapshot propagates`() =
+        runTest {
+            val api = SnapshotApi(snapshot = listOf(jsonObject("id" to "profile-1")))
+            val engine = engine(api, this)
+            engine.registerHandler(DocType.Profile) { throw CancellationException("the pull was cancelled") }
+
+            val thrown = assertFailsWith<CancellationException> { engine.syncOnce() }
+
+            assertEquals("the pull was cancelled", thrown.message)
         }
 }

@@ -38,9 +38,8 @@ import kotlin.time.Clock
  *   that exists in a profile that is gone was already unreachable; changing it
  *   strands nothing new, and refusing it would leave an entry open that the
  *   user has stopped.
- * - [delete] soft-deletes under the *current* scope, and [upsert] is the sync
- *   apply path: the document's owner comes from the server, and the server is
- *   the one that says which scope a document belongs to.
+ * - [delete] soft-deletes under the *current* scope. [upsert] is the sync
+ *   apply path: it validates the liveness of the scope the document names.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class TimeTrackingRepositoryImpl(
@@ -167,20 +166,25 @@ class TimeTrackingRepositoryImpl(
         runCatchingCancellable {
             val uid = currentUser.scopedUserId.value
             val now = clock.now().toEpochMilliseconds()
-            val rows = dao.softDelete(entryId.value, now, uid.value)
-            require(rows > 0) { "Entry $entryId not found or not owned" }
+            unitOfWork.write {
+                currentUser.assertScopeAlive(uid)
+                val rows = dao.softDelete(entryId.value, now, uid.value)
+                require(rows > 0) { "Entry $entryId not found or not owned" }
+            }
         }
 
     /**
      * The sync apply path's write. See the port for why it is not a command.
      *
-     * No `currentUser` read on purpose: the entry's `userId` comes from the document,
-     * and a local read here would either reject a legitimate cross-device state or
-     * rewrite the owner to whoever happens to be signed in.
+     * The entry's `userId` comes from the document. The liveness check uses this
+     * explicit target so a valid document for another live scope can still land.
      */
     override suspend fun upsert(entry: TimeEntry): Result<Unit> =
         runCatchingCancellable {
-            unitOfWork.write { dao.upsert(entry.toEntity()) }
+            unitOfWork.write {
+                currentUser.assertScopeAlive(entry.userId)
+                dao.upsert(entry.toEntity())
+            }
         }
 
     override fun watchEntriesInRange(

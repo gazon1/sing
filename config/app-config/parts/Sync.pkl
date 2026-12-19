@@ -1,0 +1,63 @@
+// The budget of the background sync work (#3684, #3713).
+//
+// The module lives under `parts/` and is IMPORTED by the root module
+// `AppConfig.pkl`, like every other section: a configuration that grows a
+// second section grows a second module here.
+//
+// These are the numbers that say how much work the app may do in the
+// background before it gives up and waits for the next cycle. They are the
+// app's own policy, not the server's and not the user's, so they belong to
+// the static application configuration: the place the ADR
+// `2026-12-16-the-pkl-app-config-boundary` names as the owner of a static
+// application default.
+//
+// The three groups answer three different questions:
+//
+//   - the HTTP budget: how long one exchange may take, and how many times a
+//     SAFE read may be tried inside that budget;
+//   - the patch budget: how many times a rejected change is tried, and how
+//     long the wait between the tries grows;
+//   - the shelf budget: how many unreadable remote events are kept before
+//     the oldest ones are dropped.
+//
+// Every value is a scalar, and every value is read by exactly one place in
+// the application: a number that two modules read is a number that two
+// modules can disagree about.
+
+module com.singularity.todo.core.config.Sync
+
+/// How long the connection to the sync server may take to establish.
+httpConnectTimeoutMillis: Int = 10000
+
+/// The upper bound on one whole HTTP exchange, retries and the waits between
+/// them included. A read that is attempted three times is still one exchange.
+httpRequestTimeoutMillis: Int = 30000
+
+/// How many times a safe read (a GET) may be retried inside the HTTP budget.
+/// The first attempt is not a retry, so two retries are three attempts.
+httpReadMaxRetries: Int = 2
+
+/// The wait before the first retry of a safe read.
+httpReadBaseDelayMillis: Int = 500
+
+/// The ceiling of the wait between the retries of a safe read.
+httpReadMaxDelayMillis: Int = 4000
+
+/// The spread added to the wait, so that many clients do not retry at once.
+httpReadRandomizationMillis: Int = 250
+
+/// How many times a change the server refused is tried before it leaves for
+/// the shelf. The first attempt is not a retry, so ten attempts are ten tries
+/// in all.
+patchMaxAttempts: Int = 10
+
+/// The wait before the first retry of a refused change.
+patchRetryBaseDelayMillis: Int = 30000
+
+/// The ceiling of the wait between the retries of a refused change.
+patchRetryMaxDelayMillis: Int = 3600000
+
+/// How many unreadable remote events one account may keep on the shelf. The
+/// oldest rows above this number are dropped; the row that was just written
+/// is never dropped by the pass that wrote it.
+inboundShelfRows: Int = 200

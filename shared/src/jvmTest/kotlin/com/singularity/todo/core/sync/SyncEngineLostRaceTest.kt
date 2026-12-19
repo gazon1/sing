@@ -97,7 +97,7 @@ class SyncEngineLostRaceTest {
             syncAuthBridge = fakeSyncAuthBridge(auth),
             writerProvider = { fakeSyncDocumentWriter(tasks = tasks) },
             scheduler = FakeSyncWorkScheduler(),
-            retryPolicy = PatchRetryPolicy(),
+            retryPolicy = SyncWorkBudget.patchRetryPolicy,
             clock = clock,
             scope = engineScope,
             crashReporter = NoOpCrashReportingPort(),

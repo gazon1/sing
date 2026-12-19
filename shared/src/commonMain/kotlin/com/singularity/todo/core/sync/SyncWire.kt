@@ -100,7 +100,7 @@ internal sealed interface ParsedEvent {
 /**
  * Reads an event, separating a recognisable-but-unsupported type from a malformed
  * row. A row with a valid log position but an unknown type becomes a protocol
- * violation the pull loop can report and step over; a row missing required fields
+ * violation the pull loop can report and stop before; a row missing required fields
  * is a malformed response and fails the page.
  */
 internal fun JsonObject.toSyncEventOrViolation(): ParsedEvent {

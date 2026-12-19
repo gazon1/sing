@@ -1,8 +1,15 @@
 package com.singularity.todo.feature.flows.tasks
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import com.singularity.todo.core.sync.DocType
+import com.singularity.todo.core.sync.PendingSyncDocumentKey
+import com.singularity.todo.core.sync.PendingSyncSnapshot
+import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.test.fakes.FakeClock
+import com.singularity.todo.test.fakes.FakeSyncRepository
+import com.singularity.todo.test.helpers.assertContentDescriptionDisplayed
+import com.singularity.todo.test.helpers.assertContentDescriptionNotDisplayed
 import com.singularity.todo.test.helpers.assertCurrentTab
 import com.singularity.todo.test.helpers.assertTagDisplayed
 import com.singularity.todo.test.helpers.awaitCheckboxChecked
@@ -13,6 +20,7 @@ import com.singularity.todo.test.helpers.tapTab
 import com.singularity.todo.test.helpers.tasks
 import kotlinx.datetime.LocalDate
 import org.junit.jupiter.api.Tag
+import org.koin.dsl.module
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
@@ -40,6 +48,19 @@ import kotlin.time.Instant
 @Tag("slow")
 @Tag("slow:compose")
 class TaskRowFlowTest {
+    @Test
+    fun a_pending_task_is_marked_in_the_agenda_until_it_is_synced() {
+        val sync = FakeSyncRepository()
+        runDesktopAppTest(clock = CLOCK, overrides = module { single<SyncRepository> { sync } }) { koin ->
+            val robot = tasks(koin).given(due = today, title = "Waiting task").assertInAgenda("Waiting task")
+            val key = PendingSyncDocumentKey(DocType.Task.key, checkNotNull(robot.lastTaskId).value)
+            sync.setPendingSync(PendingSyncSnapshot(setOf(key), hasPending = true))
+            assertContentDescriptionDisplayed("Waiting to sync")
+            sync.setPendingSync(PendingSyncSnapshot())
+            assertContentDescriptionNotDisplayed("Waiting to sync")
+        }
+    }
+
     @Test
     fun a_task_due_today_is_listed_under_todays_section() =
         runDesktopAppTest(clock = CLOCK, checkA11y = true) { koin ->

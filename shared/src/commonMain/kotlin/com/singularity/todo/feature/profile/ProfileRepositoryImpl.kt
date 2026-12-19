@@ -8,6 +8,7 @@ import com.singularity.todo.core.database.ProfileEntity
 import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.repository.ProfileScopeGoneException
 import com.singularity.todo.core.sync.SyncOutboxDao
 import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.core.sync.SyncScope
@@ -165,6 +166,9 @@ class ProfileRepositoryImpl(
 
     override suspend fun get(id: ProfileId): Profile? = profileDao.getById(id.value)?.toDomain()
 
+    override suspend fun isScopeAlive(scope: SyncScope): Boolean =
+        profileDao.acceptsInbound(scope) && super.isScopeAlive(scope)
+
     override suspend fun create(item: Profile): Result<Profile> =
         runCatchingCancellable {
             val owner =
@@ -319,6 +323,9 @@ class ProfileRepositoryImpl(
             val outcome =
                 try {
                     unitOfWork.writeWithAfterCommit { registerAfterCommit ->
+                        if (!profileDao.acceptsInbound(SyncScope.account(owner))) {
+                            throw ProfileScopeGoneException("The owner was erased")
+                        }
                         val profile = profileDao.getById(profileId.value)
                         if (profile == null) {
                             // The profile is already gone: there is nothing to delete and
@@ -342,7 +349,9 @@ class ProfileRepositoryImpl(
                         } else if (profileDao.count() <= 1) {
                             error("Cannot delete the last remaining profile")
                         } else {
-                            val unsent = outbox.countForScope(owner, profileId.value)
+                            val unsent =
+                                outbox.countForScope(owner, profileId.value) +
+                                    profileDao.countOutboundShelf(owner, profileId.value)
                             if (unsent != expectedUnsentChanges) {
                                 // The queue moved since the caller counted it: the profile stays,
                                 // and the caller is told what the queue holds now.
@@ -362,6 +371,7 @@ class ProfileRepositoryImpl(
                                 // the document that announces it are one step, so a crash
                                 // between them cannot leave a deleted profile alive on
                                 // every other device.
+                                profileDao.eraseSyncHistory(owner, profileId.value)
                                 profileDao.deleteById(profileId.value)
                                 val tombstone =
                                     ProfileDocument.tombstoneOf(
@@ -403,7 +413,12 @@ class ProfileRepositoryImpl(
      */
     private suspend fun switchToTheDefaultProfileAfterCommit(id: ProfileId) {
         withContext(NonCancellable) {
-            switchActiveProfileIfItWasDeleted(id)
+            if (_activeProfileId.value == id && activeProfileState != null) {
+                val default = profileDao.getDefault()
+                if (default != null) {
+                    activeProfileState.write(ProfileId.fromString(default.id))
+                }
+            }
         }
     }
 
@@ -435,22 +450,6 @@ class ProfileRepositoryImpl(
         } finally {
             if (previousProfileId != null && previousProfileId != id) {
                 currentUser?.switchToProfileNow(previousProfileId)
-            }
-        }
-    }
-
-    /**
-     * Points the process at the default profile when the profile it was working as
-     * is gone.
-     *
-     * A process with a fixed profile has no active profile of its own to switch, and
-     * no store to switch it in.
-     */
-    private suspend fun switchActiveProfileIfItWasDeleted(id: ProfileId) {
-        if (_activeProfileId.value == id && activeProfileState != null) {
-            val default = profileDao.getDefault()
-            if (default != null) {
-                activeProfileState.write(ProfileId.fromString(default.id))
             }
         }
     }
@@ -494,7 +493,7 @@ class ProfileRepositoryImpl(
                 ?: error(
                     "No current user is available to count the unsent changes of ${profileId.value}",
                 )
-        return dao.countForScope(owner, profileId.value)
+        return dao.countForScope(owner, profileId.value) + profileDao.countOutboundShelf(owner, profileId.value)
     }
 
     override fun activeProfile(): Flow<Profile> =

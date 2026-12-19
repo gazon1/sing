@@ -3,6 +3,8 @@ package com.singularity.todo.feature.profile
 import com.singularity.todo.core.database.ProfileDao
 import com.singularity.todo.core.database.ProfileEntity
 import com.singularity.todo.core.database.UnitOfWork
+import com.singularity.todo.core.repository.ProfileScopeGoneException
+import com.singularity.todo.core.sync.SyncScope
 
 /**
  * A profile document that arrived from the server, and what it does to the row.
@@ -60,19 +62,22 @@ class ProfileDocumentSync(private val profileDao: ProfileDao, private val unitOf
             return
         }
         if (document.deletedAt != null) {
-            applyDeletion(document.id, onProfileGone)
+            applyDeletion(document.id, document.userId.value, onProfileGone)
         } else {
-            profileDao.upsert(
-                ProfileEntity(
-                    id = document.id.value,
-                    name = document.name,
-                    emoji = document.emoji,
-                    colorIdx = document.colorIdx,
-                    isDefault = document.isDefault,
-                    createdAt = document.createdAt.toEpochMilliseconds(),
-                    updatedAt = document.updatedAt.toEpochMilliseconds(),
-                ),
-            )
+            val written =
+                profileDao.upsertInbound(
+                    document.userId.value,
+                    ProfileEntity(
+                        id = document.id.value,
+                        name = document.name,
+                        emoji = document.emoji,
+                        colorIdx = document.colorIdx,
+                        isDefault = document.isDefault,
+                        createdAt = document.createdAt.toEpochMilliseconds(),
+                        updatedAt = document.updatedAt.toEpochMilliseconds(),
+                    ),
+                )
+            if (!written) throw ProfileScopeGoneException("The owner of the inbound profile document was erased")
         }
     }
 
@@ -94,6 +99,7 @@ class ProfileDocumentSync(private val profileDao: ProfileDao, private val unitOf
      */
     private suspend fun applyDeletion(
         id: ProfileId,
+        owner: String,
         onProfileGone: suspend (ProfileId, (suspend () -> Unit) -> Unit) -> Unit,
     ) {
         val unitOfWork =
@@ -102,10 +108,18 @@ class ProfileDocumentSync(private val profileDao: ProfileDao, private val unitOf
                     "No unit of work is available to apply the deletion of profile ${id.value} safely",
                 )
         unitOfWork.writeWithAfterCommit { registerAfterCommit ->
+            checkOwner(owner)
             // The content goes first, so that the rows do not orphan under the
             // profile's scoped id; the row goes with them.
             onProfileGone(id, registerAfterCommit)
+            profileDao.eraseSyncHistory(owner, id.value)
             profileDao.deleteById(id.value)
+        }
+    }
+
+    private suspend fun checkOwner(owner: String) {
+        if (!profileDao.acceptsInbound(SyncScope.account(owner))) {
+            throw ProfileScopeGoneException("The owner of the inbound profile document was erased")
         }
     }
 }

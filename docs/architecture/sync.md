@@ -18,6 +18,8 @@
 
 ## Overview
 
+The [reliable synchronization specification](../../specs/017-reliable-calendar-sync/spec.md) explains the guarantees in user terms; this reference describes their current implementation.
+
 This file describes sync as it is today. The reusable boundary it is
 moving towards — two modules, a contract and an engine — is written down in
 `docs/architecture/sync-module-boundary.md` (ADR
@@ -296,6 +298,11 @@ protocol version:
   client does not support advance `nextLsn` instead of pinning the cursor, and
   `hasMore` says whether any window remains. A supported event that stalls the
   pull still holds the cursor before it.
+- Corrupt documents are recorded diagnostically in the inbound shelf. The
+  write and trim are atomic and redelivery increments the count of the original
+  row. Both Corrupt and Unsupported stop the pull before the event, even after
+  successful diagnostic storage. Subsequent events and the successful-sync mark
+  wait until the blocking event can be applied (#3793).
 - Because a legacy client's cursor can pass profile events it never received,
   the new client fetches `sync_profile_snapshot()` once per process before the
   feed. The owner-scoped snapshot includes live profile documents and tombstones,
@@ -315,6 +322,15 @@ protocol version:
   skipped as "covered by the snapshot" while the snapshot does not carry it.
   The lock is per account, so two accounts never wait for each other. See ADR
   `2026-12-18-the-owner-lock-serializes-sync-writes-and-the-profile-snapshot.md`.
+- All six profile-scoped remote document upserts check the document's target
+  profile inside the repository's write transaction. Time-entry upsert
+  failures propagate to the pull handler, so the cursor cannot advance over a
+  refused document.
+- Account erase deletes `sync_state` by owner, alongside outbox, shadow and
+  shelf metadata. Claiming a local account deletes the previous owner's
+  state and preserves the authenticated account's existing cursor and
+  settings. Profile deletion and account-wide erase atomicity have their own
+  remaining work (#3713 and #3743).
 - `sync_devices` is the account's device registry, keyed by
   `(owner_id, device_id)`. Its RPCs derive `owner_id` from `auth.uid()`:
   `sync_register_device` upserts the installation's name, platform, app version,
@@ -352,9 +368,10 @@ So the cursor **holds** there:
 | `Applied` | the row was written | advances |
 | `Skipped` | unusable, but the sender repairs and re-pushes it | advances |
 | `Failed` | a transient write failure — a retry may help | holds |
-| `Unsupported` | this build cannot read it, and nobody will send it again | holds |
+| `Unsupported` | this build cannot read the protocol or type | holds |
+| `Corrupt` | absent or malformed document, recorded on the diagnostic shelf | holds |
 
-An `Unsupported` event stops the pull: the events after it are newer than it,
+An `Unsupported` or `Corrupt` event stops the pull: the events after it are newer than it,
 and applying them over a hole would leave a state no ordering of the feed could
 explain. The pull fails with the code `sync.unsupported_event` — a standing
 condition about the server (this app is too old; an app update ends it), as

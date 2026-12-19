@@ -202,6 +202,11 @@ class AccountSwitcher(
                         "${push.failed} queued change(s) could not be sent before switching accounts",
                         code = "auth.switch_delivery_failed",
                     )
+                } else if (push.pending > 0) {
+                    AppError.Network(
+                        "${push.pending} change(s) remain unsent before switching accounts",
+                        code = "auth.switch_delivery_failed",
+                    )
                 } else if (push.discarded > 0) {
                     AppError.Network(
                         "${push.discarded} queued change(s) were not acknowledged before switching accounts",
