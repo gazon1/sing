@@ -50,6 +50,7 @@ import kotlin.test.assertTrue
  * Both mean the same thing for this test: the lock is not free.
  */
 @Tag("fast")
+@Suppress("InjectDispatcher") // the kernel file lock is asked from a real thread, not a test dispatcher
 class ReminderCrossProcessLockOrderTest {
     private companion object {
         /** A budget for every wait, in seconds. A wait that runs out is a failure, never a hang. */

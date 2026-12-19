@@ -19,7 +19,6 @@ import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.RecordingCrashReportingPort
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -66,14 +65,23 @@ class AlarmExpectedFireAtContractTest {
     private val userId = UserId("u1")
     private val now = 1_800_000_000_000L
 
-    /** The alarm the framework holds for this host, with the intent it will fire. */
+    /**
+     * The alarm the framework holds for this host, with the intent it will fire.
+     *
+     * Robolectric exposes the armed `PendingIntent` only through a deprecated field of the
+     * scheduled alarm, and it has no getter for it. The whole access is therefore confined to
+     * this one helper; the rest of the test talks to the framework's current API.
+     */
+    @Suppress("DEPRECATION")
     private fun armedAlarm(): PendingIntent {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val scheduled = shadowOf(alarmManager).nextScheduledAlarm
-        assertNotNull("no alarm was armed at all", scheduled)
-        val operation = scheduled!!.operation
-        assertNotNull("the armed alarm carries no operation", operation)
-        return operation!!
+        val armed = shadowOf(alarmManager).getScheduledAlarms().filter { it.operation != null }
+        assertEquals(
+            "the framework holds a different number of armed alarms than the test armed",
+            1,
+            armed.size,
+        )
+        return armed.single().operation!!
     }
 
     private fun reminder(fireAt: Long) =
