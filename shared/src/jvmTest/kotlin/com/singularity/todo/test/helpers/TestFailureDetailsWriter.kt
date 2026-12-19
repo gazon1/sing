@@ -1,9 +1,11 @@
 package com.singularity.todo.test.helpers
 
+import com.singularity.todo.core.process.StandardProcessRunner
 import org.junit.jupiter.api.extension.BeforeAllCallback
 import org.junit.jupiter.api.extension.ExtensionContext
 import org.junit.jupiter.api.extension.TestExecutionExceptionHandler
 import java.io.File
+import java.time.Duration
 import java.time.Instant
 
 /**
@@ -142,12 +144,12 @@ private data class FailureInfo(val gitHash: String, val javaVersion: String) {
         fun capture(): FailureInfo {
             val gitHash =
                 runCatching {
-                    ProcessBuilder("git", "rev-parse", "--short=8", "HEAD")
-                        .start()
-                        .inputStream
-                        .bufferedReader()
-                        .readText()
-                        .trim()
+                    val result =
+                        StandardProcessRunner().run(
+                            listOf("git", "rev-parse", "--short=8", "HEAD"),
+                            Duration.ofSeconds(5),
+                        )
+                    if (result.exitCode == 0) result.stdout.trim() else "unknown"
                 }.getOrElse { "unknown" }
 
             return FailureInfo(

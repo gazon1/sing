@@ -625,6 +625,8 @@ class TestSourceRootsCoverProduction(unittest.TestCase):
         # `:detekt-rules` is deliberately not covered: it is a Gradle plugin whose
         # rules are instantiated through `RuleSetProvider`, which a call-site scan
         # cannot see, so listing it would produce findings that are all noise.
+        # `:integration-tests` is deliberately not covered: it holds tests only, so
+        # it has no production surface a call-site scan could judge.
         #
         # `:shared-test-fixtures` is not covered for the same kind of reason, and the
         # same kind of fact: it holds the doubles of the application's own types and
@@ -632,11 +634,17 @@ class TestSourceRootsCoverProduction(unittest.TestCase):
         # fake's own call sites — the server answering a fake client — and every one
         # of them is noise. The source-roots selector excludes the module for the
         # same reason (`config/source-roots-excluded.tsv`).
-        # `:spike:protobuf` is not covered for the same kind of reason: it holds no
-        # production Kotlin at all. Its schema is a `.proto` file and its Kotlin is
-        # generated into `build/`, so a call-site scan would read nothing and report
-        # nothing — the gate has nothing to judge there.
-        excluded = {"detekt-rules", "build-logic", "shared-test-fixtures", "spike:protobuf"}
+        excluded = {
+            "detekt-rules",
+            "build-logic",
+            "integration-tests",
+            "shared-test-fixtures",
+            # `:spike:protobuf` is not covered for the same kind of reason: it holds
+            # no production Kotlin at all. Its schema is a `.proto` file and its
+            # Kotlin is generated into `build/`, so a call-site scan would read
+            # nothing and report nothing — the gate has nothing to judge there.
+            "spike:protobuf",
+        }
         missing = sorted(
             name for name in listed
             if name.lstrip(":").replace(":", "/") not in covered

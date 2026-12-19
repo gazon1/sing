@@ -316,7 +316,6 @@ The merged tree measures 141 specs, 160 claimed cells, 92 carriers, 68
 holes, 49 dark scenarios and 7 unreachable cells; the ratchet floors are
 re-locked at that measurement.
 
-
 ## Review round 11
 
 The round-10 review returned changes on both sides: six majors from one
@@ -397,7 +396,6 @@ list of repairs.
 
 The merged tree measures 141 specs, 160 claimed cells, 90 carriers, 70 holes,
 49 dark scenarios and 7 unreachable cells.
-
 
 ## Links
 

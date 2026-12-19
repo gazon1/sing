@@ -1,0 +1,157 @@
+name: Supabase migrations
+
+# The lane that applies the repository's migrations to a real PostgreSQL.
+#
+# It is the most expensive check in the repository — it needs Docker, it pulls
+# a 2.9 GB image and it starts five containers — so it runs at ONE event: the
+# pull request that merges `dev` into `main`. Not on a pull request into
+# `dev`, not on a push into `dev`, not on the nightly run, not on a manual
+# dispatch.
+#
+# The lane runs BEFORE the merge and it BLOCKS it. The check is a required
+# status context on `main` (`Migrations`), so a merge that carries a broken
+# migration does not happen until the server has applied the chain and said it
+# applies. That is the point of the lane: the verdict arrives while the merge
+# can still be refused, not after it has landed.
+#
+# The checkout is the merge ref — the tree GitHub would merge — so the lane
+# judges the same tree the merge would produce, not the tip of the pull
+# request's head.
+#
+# ADR: docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  # One pull request, one lane: a new push cancels the run of the old push,
+  # because the old run judges a tree nobody is going to merge.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  migrations:
+    name: Migrations
+    # The one question that makes this the merge lane: the pull request came
+    # FROM `dev`. A hotfix into `main` is not this merge, and the lane is not
+    # written for it. The job is skipped for such a pull request, and a
+    # skipped check does not stand in the way of its merge.
+    if: github.event.pull_request.head.ref == 'dev'
+    runs-on: ubuntu-24.04
+    # The suite starts five containers and applies the chain in each of them.
+    # The ceiling is the job's own timeout: a lane that hangs is a lane that
+    # says nothing, and the runner has to end it.
+    timeout-minutes: 60
+    steps:
+      # The merge ref — the tree the merge would produce. The default checkout
+      # of a pull request event is exactly that.
+      #
+      # The history comes with it: the suite reads the file as it was BEFORE
+      # the repair out of the history of the repository, and a checkout of one
+      # commit does not have the past.
+      - uses: actions/checkout@v7
+        id: checkout
+        with:
+          fetch-depth: 0
+
+      - uses: ./.github/actions/setup-jvm-gradle
+        with:
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+
+      # The gate tooling: the slow-test gate below imports `sgate`, and a
+      # gate that fails on an ImportError reports a tooling problem as a
+      # verdict about the migrations.
+      - uses: ./.github/actions/setup-python-tools
+
+      # The migrations, applied to a real PostgreSQL.
+      #
+      # The suite applies no tag filter — it is its own module and it is not
+      # a population of the JVM tier — so the task is named as it is.
+      #
+      # `-Pcoverage.enabled=false`: the suite holds no application code, so
+      # there is nothing to measure, and the Kover agent is the difference
+      # between a signal and a wait.
+      - name: The migrations, applied to a real PostgreSQL
+        id: migrations
+        run: |
+          set -o pipefail
+          ./gradlew :integration-tests:test \
+            -Pcoverage.enabled=false \
+            2>&1 | tee integration.log
+          # The evidence in the log: how many tests ran against the server,
+          # and how many of them failed. A green step that says nothing about
+          # what it ran is a step a reader has to take on trust.
+          python3 -c "import glob,xml.etree.ElementTree as ET;t=[ET.parse(f).getroot() for f in glob.glob('integration-tests/build/test-results/test/*.xml')];print('migration tests:',sum(int(r.get('tests')) for r in t),'failures:',sum(int(r.get('failures'))+int(r.get('errors')) for r in t))"
+
+      # The `slow` classes of the suite owe this lane a report. The lane that
+      # checks them is the lane that runs them: the ordinary lanes do not run
+      # the suite at all, so asking them for its reports would be asking for
+      # evidence nobody produced.
+      - name: The slow classes of the suite ran
+        run: python3 scripts/check-slow-tests-ran.py --lane merge
+
+      # The commit of the evidence is the commit of the tree that was tested.
+      # The checkout of a pull request event is the merge ref — the tree the
+      # merge would produce — and `github.sha` is the commit of that tree. A
+      # commit that names the head of the pull request instead describes a
+      # tree nobody applied a migration to, and the check is what turns that
+      # difference into a failed step instead of a green one.
+      - name: The evidence names the tree that was checked out
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        run: python3 scripts/check-evidence-commit.py --expected "${{ github.sha }}"
+
+      # The evidence of the run: the index says which reports are there and
+      # which are missing. It runs on `always()` — the evidence of a failed or
+      # cancelled run is exactly the evidence a reader needs — and the guard is
+      # the checkout, because a runner without a checkout has no reports to
+      # index.
+      #
+      # The commit of the evidence is the commit of the tree that was TESTED.
+      # The checkout of a pull request event is the merge ref — the tree the
+      # merge would produce — and `github.sha` is the commit of that tree. The
+      # head of the pull request is a different commit, and an index that names
+      # it describes a tree nobody ran a migration against.
+      - name: Index the evidence of this run
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        run: |
+          case "${{ steps.migrations.outcome }}" in
+            success) outcome=passed ;;
+            failure) outcome=failed ;;
+            cancelled) outcome=cancelled ;;
+            skipped) outcome=not_run ;;
+            *) outcome=unknown ;;
+          esac
+          python3 scripts/test-evidence.py \
+            --root . \
+            --profile migrations \
+            --task-outcome "$outcome" \
+            --commit "${{ github.sha }}" \
+            --run-id "${{ github.run_id }}" \
+            --metadata "run_attempt=${{ github.run_attempt }}" \
+            --metadata "os=${{ runner.os }}" \
+            --metadata "pull_request=${{ github.event.pull_request.number }}" \
+            --summary \
+            --out-dir build/evidence
+
+      - name: Upload JUnit results
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: junit-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: "**/build/test-results/**/*.xml"
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload the evidence index
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/evidence/
+          if-no-files-found: warn
+          retention-days: 14

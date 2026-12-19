@@ -1,0 +1,87 @@
+---
+title: "zt-exec owns finite command execution and Linux sessions own process groups"
+date: 2026-12-19
+status: accepted
+tags: ["build", "migrations", "subprocess"]
+---
+
+# zt-exec owns finite command execution and Linux sessions own process groups
+
+## Context
+
+The migration suite implemented stream pumping, process waits and timeout handling
+inside `SupabaseCli`. `GitHistory.contentAt` read stdout to EOF before it waited
+with a deadline. Other finite JVM commands had their own versions of process
+execution. Session ownership remains necessary when a CLI leaves an orphan behind.
+
+## Idea
+
+Use a common JVM command runner for finite commands and retain the Linux-specific
+session lifecycle required by the integration suite.
+
+## Decision
+
+`ProcessRunner` and `StandardProcessRunner` live in the JVM source set of
+`:core-base`. The runner accepts argv, a deadline, a working directory, additional
+environment variables and optional stdin. zt-exec 1.13.0 drains stdout and stderr
+and waits for the result. Nonzero exit codes are results, startup failure is an
+I/O exception, deadline expiry is a `ProcessTimeoutException` with collected
+output, and interruption propagates. A failing invocation stops its direct process
+before returning. Legacy one-shot wrappers explicitly choose merged output or a
+storage limit when their callers require it.
+
+`GitHistory`, one-shot commands in `Subprocess`, the ADR CLI and finite-command
+test fixtures call the shared runner. Long-lived duplex protocol sessions still
+use their existing streaming interfaces.
+
+`LinuxProcessGroup` implements the same command contract in the migration suite.
+It uses zt-exec's asynchronous execution and output pumps, observing the leader's
+exit separately so session cleanup precedes waiting for the complete result.
+`ProcessGroups` owns the Linux mechanism. The validated `setsid` wrapper records
+its kernel PID, PGID and SID before `exec`. A failed confirmation rejects the
+launch and cleans up the possible session. Cleanup sends TERM to the verified
+process groups of the session, waits a bounded grace period, sends KILL to remaining
+groups and checks for survivors. Observed detached descendants are tracked by
+handle. The session of the JVM is excluded, and a released group stays released
+on repeated cleanup. Cleanup errors accompany the original failure.
+
+## Rationale
+
+The zt-exec deadline covers stream drainage as well as the wait for process exit.
+Its stopping mechanism operates on the direct process. The integration suite also
+needs to reach grandchildren and orphans that retain the session, including
+members of another process group in that session. Observing the leader's exit
+makes it possible to release those groups before the library finishes the output
+pumps. The Linux component obtains group identity from `/proc` and uses the system
+`kill` executable to signal group IDs; no additional process-management library
+is required.
+
+The published zt-exec POM declares Apache-2.0 and `slf4j-api` 1.7.32 as its sole
+runtime dependency. Its implementation is a JVM-only dependency in the central
+version catalog.
+
+## Consequences
+
+- Finite JVM commands use the shared execution contract. Stdout and stderr are
+  collected separately by default, with a deadline for the complete execution.
+- The standard runner guarantees termination of the process it started on failure;
+  descendants require session ownership. An escaped process outside both the
+  session and the observed tree is outside the Linux guarantee as well.
+- Linux session ownership is available when a suitable `setsid`, `/proc` and the
+  group signalling executable are available. Pre-launch fallback uses observed
+  descendants and explicitly reports its weaker guarantee.
+- The Supabase output storage limit remains two MiB with a truncation marker.
+  A stalled reader reports timeout after its bounded drain wait.
+- The migration replay, its placement in CI and the PostgreSQL assertions remain
+  governed by the earlier migration ADRs.
+
+## Links
+
+- `core-base/src/jvmMain/kotlin/com/singularity/todo/core/process/ProcessRunner.kt`
+- `core-base/src/jvmMain/kotlin/com/singularity/todo/core/process/StandardProcessRunner.kt`
+- `integration-tests/src/test/kotlin/com/singularity/todo/integration/LinuxProcessGroup.kt`
+- `integration-tests/src/test/kotlin/com/singularity/todo/integration/ProcessGroups.kt`
+- `integration-tests/src/test/kotlin/com/singularity/todo/integration/LinuxProcessGroupTest.kt`
+- `docs/decisions/2026-12-17-the-migrations-are-checked-by-postgresql.md`
+- `docs/decisions/2026-10-07-closing-child-streams-sends-sigpipe.md`
+- [zt-exec 1.13.0](https://central.sonatype.com/artifact/org.zeroturnaround/zt-exec/1.13.0)

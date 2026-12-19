@@ -25,11 +25,11 @@ the module's own gate does not prove the exclusion is safe.
 The deeper problem is that three DIFFERENT gaps were written down with one
 kind of word:
 
-* a module the selector deliberately does not map — a decision, and the
+- a module the selector deliberately does not map — a decision, and the
   reader can judge it;
-* a module that holds no production code — a FACT of the build, and the
+- a module that holds no production code — a FACT of the build, and the
   build can check it;
-* a module whose production code the map does not cover yet — UNFINISHED
+- a module whose production code the map does not cover yet — UNFINISHED
   WORK. A hole that is written down is still a hole, and the file that
   holds the holes is the file that says the map is complete.
 

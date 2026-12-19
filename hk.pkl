@@ -175,11 +175,6 @@ hooks {
         check = "python3 scripts/check-traceability-ratchet.py"
       }
 
-      ["gate: supabase schema is self-consistent"] {
-        exclusive = true
-        check = "python3 scripts/check-supabase-schema-integrity.py"
-      }
-
       ["gate: sync allowlist seed matches contract"] {
         exclusive = true
         check = "python3 scripts/check-sync-allowlist-regenerated.py"
@@ -188,6 +183,11 @@ hooks {
       ["gate: workflow steps keep their exit status"] {
         exclusive = true
         check = "python3 scripts/check-workflow-exit-status.py"
+      }
+
+      ["gate: the evidence names the commit of the event"] {
+        exclusive = true
+        check = "python3 scripts/check-evidence-commit.py"
       }
 
       ["gate: releases describe themselves"] {
@@ -491,6 +491,23 @@ hooks {
         exclusive = true
         profiles = List("!fast")
         check = "./gw :adr-cli:test :adr-core:jvmTest --quiet -Pcoverage.enabled=false"
+      }
+
+      // The migrations, applied to a real PostgreSQL. It needs Docker, it
+      // pulls a 2.9 GB image and it starts five containers — so it belongs to
+      // the full loop and not to the fast one. The impact map cannot select
+      // it (it selects by Kotlin source, and this suite applies SQL files),
+      // which is why the step is named here and not derived.
+      //
+      // In CI this suite is the MERGE lane: it runs when `dev` is merged into
+      // `main`, and nowhere else (ADR
+      // docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md).
+      // This step is the local rehearsal of that lane — the way to find out
+      // what the merge will find out, before the merge.
+      ["integration-tests:test"] {
+        exclusive = true
+        profiles = List("full")
+        check = "./gw :integration-tests:test --quiet -Pcoverage.enabled=false"
       }
 
       ["androidApp:assembleDebug"] {

@@ -35,6 +35,7 @@
 :shared-test-fixtures	not mapped by decision	the test fixtures of the application - doubles that no installed artefact carries
 :detekt-rules	not mapped by decision	a detekt plugin, not application code
 :tools:unwritten-properties	not mapped by decision	a KSP processor, not application code
+:integration-tests	no production code	the suite that applies the migrations to a real PostgreSQL - it holds no production code
 :spike:protobuf	not mapped by decision	the Protobuf toolchain spike (#3753) - a measurement of the generator, not application code
 :tools	no production code	the container of the KSP processor
 :spike	no production code	the container of the Protobuf toolchain spike

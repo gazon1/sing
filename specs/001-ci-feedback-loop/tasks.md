@@ -245,7 +245,7 @@ python scripts/junit-annotations.py desktopApp/build/test-results/test/
 | coverage matrix current | `traceability coverage --check` | `sgate coverage_matrix_current` |
 | coverage holes not grow | `python3 scripts/check-traceability-ratchet.py` | `sgate coverage_holes_did_not_grow` |
 | kiwi inventory not regress | `python3 scripts/check-kiwi-inventory-ratchet.py` | `sgate kiwi_inventory_did_not_regress` |
-| supabase schema self-consistent | `python3 scripts/check-supabase-schema-integrity.py` | `sgate supabase_schema_is_self_consistent` |
+| supabase schema self-consistent | `./gw :integration-tests:test` | Отдельный контур `Migrations` перед слиянием `dev` → `main` (прежний статический гейт удалён) |
 | sync allowlist seed matches | `python3 scripts/check-sync-allowlist-regenerated.py` | `sgate sync_allowlist_seed_matches_contract` |
 | maestro selectors valid | `python3 scripts/ci/validate-maestro-selectors.py` | `sgate maestro_selectors_valid` |
 | skills catalog current | `./scripts/regen-skills-catalog.sh --check` | `sgate skills_catalog_current` |

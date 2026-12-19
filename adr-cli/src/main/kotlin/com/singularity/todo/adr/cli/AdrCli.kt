@@ -1,5 +1,6 @@
 package com.singularity.todo.adr.cli
 
+import com.singularity.todo.core.process.StandardProcessRunner
 import com.singularity.todo.feature.ai.tools.AdrStorage
 import com.singularity.todo.feature.ai.tools.AdrStorage.AdrSummary
 import kotlinx.datetime.LocalDate
@@ -9,6 +10,8 @@ import kotlinx.datetime.todayIn
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.nio.file.Path
+import java.time.Duration
 import kotlin.time.Clock
 
 /**
@@ -399,14 +402,14 @@ class AdrCli(
             return ExitCode.ERROR
         }
         return guarded {
-            val process =
-                ProcessBuilder("python3", script.absolutePath, "--list-cited")
-                    .directory(java.io.File(repoRoot))
-                    .redirectErrorStream(true)
-                    .start()
-            val stdout = process.inputStream.bufferedReader().readText()
-            val code = process.waitFor()
-            if (code != 0) throw CliFailure("check-adr-references.py failed:\n$stdout")
+            val result =
+                StandardProcessRunner().run(
+                    listOf("python3", script.absolutePath, "--list-cited"),
+                    Duration.ofMinutes(2),
+                    Path.of(repoRoot),
+                )
+            val stdout = result.stdout
+            if (result.exitCode != 0) throw CliFailure("check-adr-references.py failed:\n$stdout${result.stderr}")
 
             val cited =
                 stdout
@@ -438,14 +441,14 @@ class AdrCli(
             err.appendLine("adr validate: scripts/check_adr_status.py not found — run from the repository root")
             return ExitCode.ERROR
         }
-        val process =
-            ProcessBuilder("python3", script.absolutePath)
-                .directory(java.io.File(repoRoot))
-                .redirectErrorStream(true)
-                .start()
-        val stdout = process.inputStream.bufferedReader().readText()
-        out.append(stdout)
-        return process.waitFor()
+        val result =
+            StandardProcessRunner(mergeError = true).run(
+                listOf("python3", script.absolutePath),
+                Duration.ofMinutes(2),
+                Path.of(repoRoot),
+            )
+        out.append(result.stdout)
+        return result.exitCode
     }
 
     // ─── plumbing ────────────────────────────────────────────────────────────
@@ -464,15 +467,12 @@ class AdrCli(
      */
     private fun version(args: ParsedArgs): Int {
         val checkout =
-            ProcessBuilder("git", "rev-parse", "--short=12", "HEAD")
-                .directory(java.io.File(repoRoot))
-                .redirectErrorStream(true)
-                .start()
-                .let { process ->
-                    val stdout = process.inputStream.bufferedReader().readText()
-                    process.waitFor() to stdout.trim()
-                }
-        val headSha = if (checkout.first == 0) checkout.second else AdrProvenance.UNKNOWN
+            StandardProcessRunner().run(
+                listOf("git", "rev-parse", "--short=12", "HEAD"),
+                Duration.ofMinutes(1),
+                Path.of(repoRoot),
+            )
+        val headSha = if (checkout.exitCode == 0) checkout.stdout.trim() else AdrProvenance.UNKNOWN
 
         if (!args.check) {
             if (args.json) {

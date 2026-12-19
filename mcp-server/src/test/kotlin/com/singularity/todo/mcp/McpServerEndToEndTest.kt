@@ -1,5 +1,6 @@
 package com.singularity.todo.mcp
 
+import com.singularity.todo.core.process.StandardProcessRunner
 import io.modelcontextprotocol.kotlin.sdk.client.Client
 import io.modelcontextprotocol.kotlin.sdk.client.StdioClientTransport
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.Tag
 import java.io.File
 import java.nio.file.Path
 import java.sql.DriverManager
+import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -325,20 +327,20 @@ class McpServerEndToEndTest {
         val script = repoRoot().resolve("scripts").resolve("mcp-toolbox-usage.py")
         assertTrue(script.toFile().isFile, "no usage report at $script")
 
-        val process =
-            ProcessBuilder(
-                "python3",
-                script.toString(),
-                "--data-dir",
-                dataDirectory.toString(),
-                "--json",
-            ).directory(repoRoot().toFile())
-                .redirectErrorStream(false)
-                .start()
-
-        val output = process.inputStream.bufferedReader().readText()
-        val finished = process.waitFor()
-        assertEquals(0, finished, "the usage report failed:\n$output")
+        val result =
+            StandardProcessRunner().run(
+                listOf(
+                    "python3",
+                    script.toString(),
+                    "--data-dir",
+                    dataDirectory.toString(),
+                    "--json",
+                ),
+                Duration.ofMinutes(1),
+                repoRoot(),
+            )
+        val output = result.stdout
+        assertEquals(0, result.exitCode, "the usage report failed:\n${result.stderr}\n$output")
         return Json.parseToJsonElement(output).jsonObject
     }
 
