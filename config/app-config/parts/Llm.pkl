@@ -30,3 +30,15 @@ anthropicBaseUrl: String(length > 0) = "https://api.anthropic.com/v1"
 
 /// The endpoint of the Ollama provider.
 ollamaBaseUrl: String(length > 0) = "http://localhost:11434/v1"
+
+/// The endpoint of the MiniMax provider. MiniMax answers on the
+/// OpenAI-shaped Chat Completions route, so the endpoint is the one the
+/// OpenAI-compatible transport speaks to (#3777).
+minimaxBaseUrl: String(length > 0) = "https://api.minimax.io/v1"
+
+/// The endpoint of the CommandCode provider. CommandCode serves the
+/// OpenAI-shaped Chat Completions route under `/provider/v1` for the models
+/// that speak it (#3777). The provider also serves `/provider/v1/messages`
+/// (Anthropic Messages) and `/provider/v1/models`; the second one is what the
+/// model catalogue asks, and the first one is not spoken by the runtime yet.
+commandCodeBaseUrl: String(length > 0) = "https://api.commandcode.ai/provider/v1"

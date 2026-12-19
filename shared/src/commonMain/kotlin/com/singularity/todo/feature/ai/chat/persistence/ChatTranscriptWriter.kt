@@ -66,6 +66,17 @@ internal class ChatTranscriptWriter(
     internal var restoreFailed: Boolean = false
 
     /**
+     * The conversation every turn of this writer belongs to, once it is known.
+     *
+     * The id is the conversation's own name, and the runtime of the agent remembers the
+     * conversation by it: a turn that names it is the next turn of that conversation and not
+     * a new one. Null until the conversation is resolved — the writer resolves it when it
+     * reads the transcript or when it records the first turn.
+     */
+    internal val conversation: ChatConversationId?
+        get() = conversationId
+
+    /**
      * The newest conversation, reconciled and in order, or an empty list when there is none.
      *
      * Reconciling is part of reading: a row still marked `InProgress` cannot be running,

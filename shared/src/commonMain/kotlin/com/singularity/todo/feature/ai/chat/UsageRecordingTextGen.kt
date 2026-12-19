@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.ai.chat
 
 import com.singularity.todo.core.llm.AgentEvent
+import com.singularity.todo.core.llm.contract.AgentSession
 import com.singularity.todo.core.observability.RoomUsageRecorder
 import com.singularity.todo.core.observability.ToolUsageEvent
 import com.singularity.todo.feature.ai.TextGenPort
@@ -69,12 +70,16 @@ class UsageRecordingTextGen(
     override fun streamChat(
         message: String,
         instructions: String,
+        session: AgentSession?,
     ): Flow<AgentEvent> {
         val start = clock.now()
         val outputBuilder = StringBuilder()
 
         return delegate
-            .streamChat(message, instructions)
+            // The session travels through the decorator untouched: the runtime's memory of the
+            // conversation is the runtime's business, and a decorator that dropped it would
+            // quietly turn every turn into the first turn of a conversation.
+            .streamChat(message, instructions, session)
             // One writer, one row per call. `onCompletion` runs on every ending of the
             // flow — normal completion, failure and cancellation alike — and the cause it
             // is handed is the failure when there was one. Recording again in `catch` gave

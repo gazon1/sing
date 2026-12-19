@@ -6,6 +6,7 @@ import co.touchlab.kermit.Logger
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.llm.AgentEvent
 import com.singularity.todo.core.llm.TextGenPort
+import com.singularity.todo.core.llm.contract.AgentSession
 import com.singularity.todo.test.fakes.FakeIdGenerator
 import com.singularity.todo.test.helpers.ScreenWithOwners
 import com.singularity.todo.test.helpers.TIMEOUT_MS
@@ -232,6 +233,7 @@ class ChatStreamingFollowTest {
         override fun streamChat(
             message: String,
             instructions: String,
+            session: AgentSession?,
         ): Flow<AgentEvent> {
             val channel = Channel<AgentEvent>(Channel.UNLIMITED)
             channels += channel
