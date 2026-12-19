@@ -4,18 +4,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import org.koin.dsl.module
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -36,46 +35,83 @@ import kotlin.test.assertTrue
  * The second half of the contract is the error itself: the delivery's failure is the fact
  * that has to reach systemd, so a failure while closing must not take its place. It is
  * attached to it instead.
+ *
+ * ## Why the test is deterministic
+ *
+ * `withFireResources` is a plain suspend function: it runs to completion on the calling
+ * thread and closes what it opened on the way out. There is nothing to wait for, so the
+ * test does not start a coroutine on another dispatcher and does not wait for it either —
+ * a `CountDownLatch` with a thirty-second budget, a background scope and an
+ * `AtomicReference` made the result of a plain function depend on the scheduling of the
+ * machine and turned a slow host into a red test.
+ *
+ * The graph is global state, and that is the other half of the determinism: this test
+ * starts a graph, and it closes exactly the graph it started. A graph left open by
+ * another test is reported instead of closed — the delivery closes the global graph, so
+ * closing a graph that belongs to someone else would be a side effect of a test about
+ * something else.
  */
 @Tag("fast")
 class FireReminderResourcesTest {
-    private companion object {
-        /** A budget for every wait, in seconds. A wait that runs out is a failure, never a hang. */
-        const val TIMEOUT_SECONDS = 30L
+    /**
+     * Whether the global graph is the one this test started.
+     *
+     * The flag is what keeps the cleanup honest: a graph that another test started is
+     * never stopped by this one, not even when an assertion fails.
+     */
+    private var ownsGlobalGraph = false
+
+    /**
+     * The global context is per-JVM state, and every test in this module shares it.
+     *
+     * A graph left open by another test would be closed by this test's delivery — the
+     * closing is of the global graph, because that is what the fire process opens — so
+     * the precondition is checked rather than assumed.
+     */
+    @BeforeEach
+    fun `no other test left a graph open`() {
+        assertNull(
+            GlobalContext.getOrNull(),
+            "another test left a Koin graph open; this test would close a graph it does not own",
+        )
     }
 
-    private fun startedGraph() {
-        if (GlobalContext.getOrNull() != null) stopKoin()
+    /**
+     * Closes the graph this test started, on every path.
+     *
+     * The delivery closes the graph itself, so this only covers the paths where the
+     * delivery never got that far — an assertion that failed before the call, for
+     * instance. A graph this test did not start is left alone.
+     */
+    @AfterEach
+    fun `close the graph this test started`() {
+        if (ownsGlobalGraph) {
+            ownsGlobalGraph = false
+            if (GlobalContext.getOrNull() != null) stopKoin()
+        }
+    }
+
+    /** Starts the global graph this test owns. */
+    private fun startOwnGraph() {
         startKoin { modules(module { single { "a graph" } }) }
+        ownsGlobalGraph = true
     }
 
     @Test
-    fun `a failing delivery still closes the graph and the scope, and keeps its own error`() {
-        startedGraph()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val failure = IllegalStateException("the delivery could not show the notification")
+    fun `a failing delivery still closes the graph and the scope, and keeps its own error`() =
+        runTest {
+            startOwnGraph()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            val failure = IllegalStateException("the delivery could not show the notification")
 
-        val thrown = AtomicReference<Throwable?>(null)
-        val finished = CountDownLatch(1)
-        val runner = CoroutineScope(Dispatchers.Default + SupervisorJob())
-        try {
-            runner.launch {
-                try {
+            val thrown =
+                assertFailsWith<IllegalStateException> {
                     withFireResources(scope) { throw failure }
-                } catch (error: Throwable) {
-                    thrown.set(error)
-                } finally {
-                    finished.countDown()
                 }
-            }
 
-            assertTrue(
-                finished.await(TIMEOUT_SECONDS, TimeUnit.SECONDS),
-                "the delivery never finished, so nothing about its closing was observed",
-            )
             assertSame(
                 failure,
-                thrown.get(),
+                thrown,
                 "the delivery's own failure is the one that has to reach systemd; a failure " +
                     "while closing must not replace it",
             )
@@ -87,34 +123,24 @@ class FireReminderResourcesTest {
                 GlobalContext.getOrNull(),
                 "the Koin graph was left open by a delivery that failed",
             )
-        } finally {
-            runner.cancel()
         }
-    }
 
     @Test
-    fun `a successful delivery closes the graph and the scope too`() {
-        startedGraph()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    fun `a successful delivery closes the graph and the scope too`() =
+        runTest {
+            startOwnGraph()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
 
-        val outcome = AtomicReference<String?>(null)
-        val finished = CountDownLatch(1)
-        val runner = CoroutineScope(Dispatchers.Default + SupervisorJob())
-        try {
-            runner.launch {
-                outcome.set(withFireResources(scope) { "delivered" })
-                finished.countDown()
-            }
+            val outcome = withFireResources(scope) { "delivered" }
 
+            assertEquals("delivered", outcome)
             assertTrue(
-                finished.await(TIMEOUT_SECONDS, TimeUnit.SECONDS),
-                "the delivery never finished, so nothing about its closing was observed",
+                scope.coroutineContext[Job]!!.isCancelled,
+                "the background scope was left running by a delivery that succeeded",
             )
-            assertEquals("delivered", outcome.get())
-            assertTrue(scope.coroutineContext[Job]!!.isCancelled)
-            assertNull(GlobalContext.getOrNull())
-        } finally {
-            runner.cancel()
+            assertNull(
+                GlobalContext.getOrNull(),
+                "the Koin graph was left open by a delivery that succeeded",
+            )
         }
-    }
 }
