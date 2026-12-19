@@ -1,9 +1,20 @@
 ---
 title: "The manifest must be readable and must not declare what the format has no place for"
 date: 2026-12-18
-status: accepted
+status: superseded
+superseded-by: 2026-12-19-the-manifest-and-the-payload-must-agree-on-the-shape
 tags: [backup, protobuf, format, restore, manifest]
 ---
+
+> **Superseded (2026-12-19).** The third point of this decision — the two schema
+> numbers are not compared with each other — rested on a reading of the format
+> that the code does not bear out: the manifest's `schemaVersion` and the
+> payload's `schema_version` are the same number in the same numbering system
+> (the shape of a row), and they are compared now. The first two points stand
+> and are carried over: a manifest that cannot be read is a malformed manifest,
+> and a JSON manifest that declares a shape of the payload is refused. The
+> decision that replaced this one:
+> `docs/decisions/2026-12-19-the-manifest-and-the-payload-must-agree-on-the-shape.md`.
 
 # Context
 

@@ -94,9 +94,11 @@ Every check that can say "this archive is not ours" runs **before the first writ
 | 1 | container: structure, encryption, chain limits | `ArchiveEnvelopeError` |
 | 2 | manifest: format version, row schema version (and too old), app name, SHA-256 | `UnsupportedFormatVersion`, `UnsupportedSchemaVersion`, `SchemaTooOld`, `ForeignArchive`, `ChecksumMismatch` |
 | 3 | encoding and payload schema version — **by the manifest, never by the bytes** | `UnknownPayloadEncoding`, `UnsupportedPayloadSchemaVersion` |
-| 4 | decoding and migration of the rows | `MalformedPayload` |
+| 4 | decoding: the row shape the body declares against the one the manifest declares, then the migration of the rows | `MalformedPayload`, `SchemaVersionMismatch` |
 | 5 | the manifest's counts against the rows the payload actually holds | `ManifestCountsMismatch` |
 | 6 | the transaction: rows, links, removals, attachments | rollback, nothing changed |
+
+Step 4 refuses an archive whose manifest and whose payload do not agree about the shape of the rows: the manifest schemaVersion and the body schema_version (Protobuf) or schemaVersion (JSON) are the same number in the same numbering system, and an archive whose two numbers differ does not hold together (`BackupPayloadError.SchemaVersionMismatch`, ADR `2026-12-19-the-manifest-and-the-payload-must-agree-on-the-shape`). The refusal comes before the migration and before the first write, and it names both numbers.
 
 Step 5 was a gap in the implementation and is now closed: `BackupDomain.validateCounts`
 compares every kind of `EntityCounts` with the payload's own rows and refuses the archive

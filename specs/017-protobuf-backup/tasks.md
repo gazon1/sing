@@ -454,6 +454,24 @@ Markdown-файлам и `python3 scripts/check_adr_status.py`.
   привести `spec.md` (Edge Cases), `plan.md` (таблица проверок), `data-model.md` и
   `docs/architecture/backup.md` (порядок проверок) к реализованному правилу
 
+### Фаза 5: Манифест и нагрузка обязаны говорить одно и то же о форме строк
+
+- [x] T065 Воспроизвести дефект: архив, у которого манифест объявляет одну версию формы строк,
+  а нагрузка — другую, восстанавливается как ни в чём не бывало; тесты в
+  `shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/BackupProtobufArchiveTest.kt`
+  (Protobuf и JSON, оба направления расхождения, совпадение версий — успех)
+- [x] T066 Сверять версию формы строк манифеста с версией, объявленной нагрузкой, в одном месте —
+  `BackupPayloadReader.decode`, после декодирования и до возврата: до миграций, до проверки
+  счётчиков и до первой записи (FR-041)
+- [x] T067 Отказ — отдельный: `BackupPayloadError.SchemaVersionMismatch` с обоими номерами и свой
+  код `backup.schema_version_mismatch` со своей фразой (`feature/backup/BackupFailure.kt`)
+- [x] T068 Зафиксировать решение в ADR
+  `docs/decisions/2026-12-19-the-manifest-and-the-payload-must-agree-on-the-shape.md` и привести
+  `spec.md` (FR-041, Edge Cases), `plan.md` (таблица проверок, поток импорта),
+  `contracts/backup-archive-format.md` (каталог отказов), `data-model.md`,
+  `docs/architecture/backup.md` и `docs/architecture/backup-protobuf-audit.md` к реализованному
+  правилу; пересобрать digest решений
+
 ---
 
 ## Dependencies & Execution Order

@@ -72,6 +72,27 @@ sealed class BackupPayloadError(message: String, cause: Throwable? = null) : Bac
         )
 
     /**
+     * The manifest and the payload do not agree about the shape of the rows.
+     *
+     * The manifest says what shape the rows of the archive are, and the
+     * payload says the same thing in its own header. The two are the same
+     * number in the same numbering system — the shape of a row, and not the
+     * shape of the wire — and an archive whose two numbers differ is an
+     * archive that does not hold together: one of the two is lying about the
+     * rows that the other one describes.
+     *
+     * The refusal is a refusal of the archive, not a claim about which of the
+     * two is right: neither number is taken on trust, and neither is fixed up.
+     * It happens before the rows are migrated and before a single row is
+     * written, so the account is left exactly as it was found.
+     */
+    class SchemaVersionMismatch(val manifestVersion: Int, val payloadVersion: Int) :
+        BackupPayloadError(
+            "the manifest says the rows are of shape $manifestVersion, " +
+                "and the payload says they are of shape $payloadVersion",
+        )
+
+    /**
      * The payload does not hold together.
      *
      * A row without its identity, a kind this build does not know, a time

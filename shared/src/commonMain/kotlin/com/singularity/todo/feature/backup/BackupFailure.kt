@@ -195,6 +195,13 @@ private fun payloadFailure(error: BackupPayloadError): BackupFailure =
                 "That archive's manifest does not match what it carries — nothing was changed",
             )
         }
+
+        is BackupPayloadError.SchemaVersionMismatch -> {
+            BackupFailure(
+                SCHEMA_VERSION_MISMATCH,
+                "That archive's manifest does not match the version of the data in it — nothing was changed",
+            )
+        }
     }
 
 /**
@@ -290,6 +297,9 @@ const val INVALID_CHAT_TRANSCRIPT = "backup.invalid_chat_transcript"
 
 /** The manifest's counts and the payload's rows do not agree. */
 const val MANIFEST_COUNTS_MISMATCH = "backup.manifest_counts_mismatch"
+
+/** The manifest and the payload do not agree about the shape of the rows. */
+const val SCHEMA_VERSION_MISMATCH = "backup.schema_version_mismatch"
 
 /** The file is not on the device. */
 const val FILE_NOT_FOUND = "backup.file_not_found"

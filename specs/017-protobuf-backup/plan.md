@@ -142,6 +142,7 @@ flowchart TD
 | Кодировка нагрузки | `BackupPayloadReader.decode` | `UnknownPayloadEncoding` | Нет |
 | Версия схемы нагрузки (Protobuf) | `BackupPayloadReader.decode` + `BackupPayloadProtobuf.decode` | `UnsupportedPayloadSchemaVersion` | Нет |
 | Форма строк (Protobuf) | `BackupPayloadProtobuf.checkRowShape` | `MalformedPayload` | Нет |
+| Согласованность версии схемы строк: манифест ↔ нагрузка | `BackupPayloadReader.decode` (после декодирования, до возврата) | `SchemaVersionMismatch` | Нет |
 | Внутренняя согласованность манифеста (JSON: `payloadSchemaVersion` обязана отсутствовать) | `BackupPayloadReader.decodeJsonPayload` | `MalformedManifest` | Нет |
 | Манифест, который не читается | `readManifest` (BackupImporter.kt) | `MalformedManifest` | Нет |
 | Согласованность манифеста и нагрузки (счётчики) | Импортёр, после декодирования, до транзакции | новая ошибка `BackupPayloadError` (см. 4.3.5) | Нет |
@@ -348,6 +349,7 @@ sequenceDiagram
     R->>R: выбор кодировки по манифесту (никогда по байтам)
     R->>C: чтение нагрузки выбранной кодировкой
     C-->>R: BackupPayload (DTO)
+    R->>R: сверка версии схемы строк манифеста с версией нагрузки
     I->>I: миграция версии схемы строк (если нужна)
     I->>I: проверка счётчиков манифеста против нагрузки
     I->>I: проверка ссылок, идентичностей, владения транскриптом
@@ -480,6 +482,7 @@ shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/
 | FR-030…FR-033 (валидация до импорта) | 4.1.3, 4.4.2, 4.4.3 |
 | FR-034…FR-036 (атомарность) | 4.1.1 (импортёр, экспортёр), 4.4.3 |
 | FR-037…FR-040 (неподдерживаемые данные) | 4.1.3, 4.4.3, contracts/backup-archive-format.md (каталог отказов) |
+| FR-041 (согласованность версий манифеста и нагрузки) | 4.1.3 (таблица проверок), 4.4.2 (поток импорта), 4.4.3 (отказы) |
 | INV-001…INV-008 (инварианты) | 4.2, 4.3.3, 4.5; проверяемость — в quickstart.md |
 | PR-001…PR-008 (принципы) | 4.1.2, 4.3.3, 4.6 |
 | SC-001…SC-008 (критерии успеха) | data-model.md (проверяемость), quickstart.md (разделы 2–6) |
@@ -496,6 +499,7 @@ shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/
 | 6 | Согласование с Конституцией VIII (OpenSpec-цикл против пути `specify → plan`) | Процессное расхождение, не продуктовое | Открыто: зафиксировано в Constitution Check; правка Конституции — за человеком |
 | 7 | Можно ли поднять `MIN_SUPPORTED_SCHEMA_VERSION`, чтобы удалить JSON-ридер | Затрагивает восстанавливаемость архивов пользователей | Решено: **пол не поднимается ради уборки кода**; решение об отказе от старых архивов — отдельное, с опорой на реальные архивы (ADR `2026-12-18-the-json-reader-goes-with-the-floor`) |
 | 8 | Как называются две версии схемы в коде | Однозначность имён в `BackupFormat` и в правиле версий | Решено: `json_schema_version` и `protobuf_schema_version` — имя говорит, к какому формату версия относится (ADR `2026-12-18-the-backup-versions-are-named-for-their-format`) |
+| 9 | Сверяются ли версия схемы строк манифеста и версия нагрузки | Определяет, отклоняется ли архив, чьи метаданные противоречат содержимому | Решено: **сверяются**; расхождение — отказ `SchemaVersionMismatch` до миграций и до первой записи (ADR `2026-12-19-the-manifest-and-the-payload-must-agree-on-the-shape`) |
 
 ## Complexity Tracking
 

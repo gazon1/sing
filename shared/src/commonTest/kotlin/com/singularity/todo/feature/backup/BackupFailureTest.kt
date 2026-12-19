@@ -227,6 +227,7 @@ class BackupFailureTest {
                     INCONSISTENT_SNAPSHOT,
                 BackupPayloadError.ManifestCountsMismatch(EntityCounts(tasks = 2), EntityCounts(tasks = 1)) to
                     MANIFEST_COUNTS_MISMATCH,
+                BackupPayloadError.SchemaVersionMismatch(8, 9) to SCHEMA_VERSION_MISMATCH,
             )
 
         val failures =

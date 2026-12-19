@@ -564,9 +564,11 @@ JVM пишут одинаковые байты); `shared/src/commonMain/proto/ba
 | 1 | контейнер: структура архива, шифрование, пределы цепочки | семейство `ArchiveEnvelopeError` |
 | 2 | манифест: читается, версия формата, версия схемы строк (и «слишком старая»), имя приложения, SHA-256 над байтами тела | `MalformedManifest`, `UnsupportedFormatVersion`, `UnsupportedSchemaVersion`, `SchemaTooOld`, `ForeignArchive`, `ChecksumMismatch` |
 | 3 | кодировка и версия схемы тела — **по манифесту**, никогда по байтам; у JSON-тела отдельной версии схемы нет | `UnknownPayloadEncoding`, `UnsupportedPayloadSchemaVersion`, `MalformedManifest` |
-| 4 | декодирование и миграция строк | `MalformedPayload` |
+| 4 | декодирование: форма строк тела и её совпадение с формой строк, объявленной манифестом; затем миграция строк | `MalformedPayload`, `SchemaVersionMismatch` |
 | 5 | счётчики манифеста против фактического состава тела | `ManifestCountsMismatch` |
 | 6 | транзакция: строки, связи, удаления, вложения | откат, данные не изменены |
+
+Шаг 4 сверяет версию формы строк манифеста с версией, которую объявляет само тело (`schema_version` в Protobuf, `schemaVersion` в JSON): это один и тот же номер в одной системе счёта, и архив, у которого они расходятся, не держится — метаданные противоречат содержимому. Отказ приходит до миграций и до первой записи, и обе версии называются в нём (`BackupPayloadError.SchemaVersionMismatch`; ADR `docs/decisions/2026-12-19-the-manifest-and-the-payload-must-agree-on-the-shape.md`).
 
 Шаг 5 стоит после декодирования, потому что счётчики считаются по строкам, и до первой
 записи, потому что иначе отказ оставил бы половину архива в аккаунте. Ни одна проверка

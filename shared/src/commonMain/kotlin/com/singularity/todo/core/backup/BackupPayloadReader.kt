@@ -36,12 +36,54 @@ internal object BackupPayloadReader {
     fun decode(
         manifest: BackupManifest,
         payloadBytes: ByteArray,
-    ): BackupPayload =
-        when (manifest.payloadEncoding) {
-            "", BackupPayloadEncoding.JSON.wireName -> decodeJsonPayload(manifest, payloadBytes)
-            BackupPayloadEncoding.PROTOBUF.wireName -> decodeProtobufPayload(manifest, payloadBytes)
-            else -> throw BackupPayloadError.UnknownPayloadEncoding(manifest.payloadEncoding)
+    ): BackupPayload {
+        val payload =
+            when (manifest.payloadEncoding) {
+                "", BackupPayloadEncoding.JSON.wireName -> decodeJsonPayload(manifest, payloadBytes)
+                BackupPayloadEncoding.PROTOBUF.wireName -> decodeProtobufPayload(manifest, payloadBytes)
+                else -> throw BackupPayloadError.UnknownPayloadEncoding(manifest.payloadEncoding)
+            }
+        requireSameRowShape(manifest, payload)
+        return payload
+    }
+
+    /**
+     * The manifest and the payload have to say the same thing about the rows.
+     *
+     * The manifest names the shape of the rows the archive carries, and the
+     * payload names the shape of the rows it carries: the same number, in the
+     * same numbering system — the shape of a row, and not the shape of the
+     * wire (that one is `payloadSchemaVersion`, and it is checked against the
+     * wire format on its own). A JSON payload says it in its own header, a
+     * Protobuf payload says it in `schema_version`, and both of them say the
+     * number the manifest says.
+     *
+     * An archive whose two numbers differ does not hold together: one of them
+     * describes rows the other one does not describe, and reading it anyway
+     * would restore rows whose shape nobody can name. So it is refused — and
+     * it is refused before the rows are migrated and before a single row of it
+     * is written, so the account is left exactly as it was found.
+     *
+     * Neither number is taken on trust and neither is fixed up: which of the
+     * two is right is not something the reader can know, and a reader that
+     * picked one would restore the rows of an archive it cannot describe.
+     *
+     * The check is here and not in the two branches above, because it is the
+     * same check for both of them: the two encodings say the same fact in two
+     * vocabularies, and a check that each of them had its own would be a
+     * check that could be had by one and forgotten by the other.
+     */
+    private fun requireSameRowShape(
+        manifest: BackupManifest,
+        payload: BackupPayload,
+    ) {
+        if (manifest.schemaVersion != payload.schemaVersion) {
+            throw BackupPayloadError.SchemaVersionMismatch(
+                manifest.schemaVersion,
+                payload.schemaVersion,
+            )
         }
+    }
 
     /**
      * The payload of a legacy archive: JSON, in the shape the manifest says.

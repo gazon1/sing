@@ -22,10 +22,11 @@ BackupImporter:  BackupCodec.import() → validate → migrate → DAOs upsert
 - `core/backup/BackupTaskDtos.kt` — the task rows and the rows that hang off a task; the other domains have a file each (`core/backup/BackupNoteDtos.kt`, `core/backup/BackupProjectDtos.kt`, `core/backup/BackupTagDtos.kt`, `core/backup/BackupAttachmentDtos.kt`, `core/backup/BackupSavedViewDtos.kt`, `core/backup/BackupProfileDtos.kt`, `core/backup/BackupChatDtos.kt`). **Sync metadata stripped on toDto()**
 - `core/backup/BackupChatDtos.kt` — the built-in chat transcript (payload v9): the conversations and their messages; the role travels as `user`/`assistant`, the status as `completed`/`interrupted`, and a turn that was still running comes back interrupted
 - `core/backup/BackupDomain.kt` — pure: `sha256Hex()`, `extractUserIdHash()`, `buildManifest()`, `validateManifest()`
+- `core/backup/BackupPayloadReader.kt` — the one place that routes by the manifest (JSON or Protobuf, never by the bytes) and the one place that compares the manifest's row-shape version with the one the payload declares
 - `core/backup/BackupMigrations.kt` — `Map<Int, (JsonObject) → JsonObject>` chain via `fold()`
 - `core/backup/BackupError.kt` — sealed root of the failures; catching it catches every family
 - `core/backup/ArchiveEnvelopeError.kt` — the container: NotEncrypted, WrongPassword, UnsupportedArchiveVersion, Unusable, BrokenChain, MissingPassword, ChainTooLong
-- `core/backup/BackupPayloadError.kt` — the payload: UnsupportedFormatVersion, UnsupportedSchemaVersion, SchemaTooOld, ChecksumMismatch, MalformedManifest
+- `core/backup/BackupPayloadError.kt` — the payload: UnsupportedFormatVersion, UnsupportedSchemaVersion, SchemaTooOld, ChecksumMismatch, MalformedManifest, SchemaVersionMismatch (the manifest and the payload disagree about the shape of the rows)
 - `core/backup/BackupStorageError.kt` — the device's own files: FileNotFound, DeviceNotAuthorized
 - `core/backup/BackupCodec.kt` — interface with `export()` / `import()`, `CodecReadResult` data class
 - `core/backup/BackupOptions.kt` — `@DslMarker` + `ExportOptionsBuilder` / `ImportOptionsBuilder` with nullable `var userId: UserId?` (value classes can't be lateinit)
@@ -357,3 +358,4 @@ the next attempt.
 - `json_schema_version` — the shape of a row as JSON carries it (currently 9); `protobuf_schema_version` — the shape of the Protobuf wire format (currently 1). `MIN_SUPPORTED_SCHEMA_VERSION` is 1, and a payload below it is rejected with `BackupPayloadError.SchemaTooOld`
 - The **remote** container has versions of its own (`ArchiveFormat`): 1 is a full snapshot, 2 is a chain, 3 is a chain sealed under a device key
 - `validateManifest()` checks: formatVersion ≤ current, schemaVersion ≤ current, schemaVersion ≥ MIN_SUPPORTED_SCHEMA_VERSION, payload checksum
+- **The manifest and the payload must agree about the shape of the rows.** The manifest's `schemaVersion` and the payload's declared row shape (`schema_version` in Protobuf, `schemaVersion` in JSON) are the same number in the same numbering system; a mismatch is refused as `BackupPayloadError.SchemaVersionMismatch` before the migration and before the first write (ADR `2026-12-19-the-manifest-and-the-payload-must-agree-on-the-shape`)
