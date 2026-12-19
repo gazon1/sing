@@ -16,6 +16,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -831,6 +832,27 @@ class SyncEnginePullDeadLetterTest {
 @Tag("slow:data")
 class SyncEnginePullDeadLetterRoomTest {
     private val clock = MutableClock()
+
+    @Test
+    fun `a fatal snapshot error escapes the captured database lifetime unchanged`() =
+        runTest {
+            SyncReliabilityFixture().use { fixture ->
+                fixture.seed()
+                val active = SyncReliabilitySeed.liveScope
+                val fatal = OutOfMemoryError("simulated heap exhaustion")
+                val api =
+                    object : FakeSyncApiClient(authenticatedAs = active.ownerId) {
+                        override suspend fun getProfileSnapshot(): ProfileSnapshot = throw fatal
+                    }
+                fixture.engine(this, api, clock, active).use { engine ->
+                    val thrown = assertFailsWith<OutOfMemoryError> { engine.syncOnce() }
+                    assertSame(fatal, thrown)
+                    val state = fixture.db.syncStateDao().get(active.ownerId, active.profileId)
+                    assertEquals(0L, state?.lastLsn)
+                    assertNull(state?.lastSuccessfulSyncAt)
+                }
+            }
+        }
 
     @Test
     fun `a newer protocol version holds the cursor without shelving the document`() =

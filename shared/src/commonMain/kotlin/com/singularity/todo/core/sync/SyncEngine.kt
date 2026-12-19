@@ -20,7 +20,6 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Clock
 
 /**
@@ -597,13 +596,13 @@ internal class SyncEngine(
         val start = prepareCycle(active).getOrElse { return state.phases.cycleFailed(it.toAppError()) }
         registerDeviceIfDue()
 
-        val pushResult = withContext(start.lifetime ?: EmptyCoroutineContext) { pushPhase.push(finishStatus = false) }
+        val pushResult = start.withLifetime { pushPhase.push(finishStatus = false) }
         val pendingBeforePull = readPendingSummary(active.ownerId)
         val markSuccessful =
             pushResult.getOrNull()?.let { it.failed == 0 && it.discarded == 0 } == true &&
                 pendingBeforePull.getOrNull()?.count == 0
         val pullResult =
-            withContext(start.lifetime ?: EmptyCoroutineContext) {
+            start.withLifetime {
                 pullPhase.pull(active, sinceLsn = start.lastLsn, markSuccessful = markSuccessful, finishStatus = false)
             }
         val push = pushResult.toResult()
@@ -674,7 +673,7 @@ internal class SyncEngine(
         if (reachable) {
             state.phases
                 .localStorage("sync.shelf.return", "return shelved changes to the outbox") {
-                    withContext(start.lifetime ?: EmptyCoroutineContext) {
+                    start.withLifetime {
                         _deadLetterDao.restoreOutboundForOwner(active.ownerId, _outboxDao)
                     }
                 }.getOrElse { return Result.failure(it) }
@@ -703,4 +702,19 @@ internal class SyncEngine(
      * Production callers should use [syncOnce] which coordinates push and pull.
      */
     internal suspend fun push(): Result<PushSummary> = pushPhase.push().toResult()
+}
+
+/** Preserve a fatal error's identity across coroutine stack-trace recovery. */
+private suspend fun <T> PullStart.withLifetime(block: suspend () -> T): T {
+    val captured = lifetime ?: return block()
+    return withContext(captured) {
+        try {
+            Result.success(block())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (fatal: Error) {
+            // Carry the original object across the context boundary and rethrow it immediately.
+            Result.failure(fatal)
+        }
+    }.getOrThrow()
 }

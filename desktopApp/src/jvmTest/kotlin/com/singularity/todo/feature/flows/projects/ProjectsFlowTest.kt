@@ -10,8 +10,8 @@ import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.test.fakes.FakeSyncRepository
-import com.singularity.todo.test.helpers.assertContentDescriptionDisplayed
 import com.singularity.todo.test.helpers.assertContentDescriptionNotDisplayed
+import com.singularity.todo.test.helpers.assertContentDescriptionReachable
 import com.singularity.todo.test.helpers.assertNodeDisplayed
 import com.singularity.todo.test.helpers.assertTagDisplayed
 import com.singularity.todo.test.helpers.assertTextDisplayed
@@ -62,7 +62,7 @@ class ProjectsFlowTest {
                     .single { it.name == "Waiting project" }
             val key = PendingSyncDocumentKey(DocType.Project.key, project.id.value)
             sync.setPendingSync(PendingSyncSnapshot(setOf(key), hasPending = true))
-            assertContentDescriptionDisplayed("Waiting to sync")
+            assertContentDescriptionReachable("Waiting to sync")
             sync.setPendingSync(PendingSyncSnapshot())
             assertContentDescriptionNotDisplayed("Waiting to sync")
         }
