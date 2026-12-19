@@ -285,6 +285,13 @@ Pomodoro и проектные напоминания не трогаются, �
 `JvmReminderSchedulerCancelTest`, и менять его — значит менять продуктовый контракт, а не
 исправлять дефект.
 
+Отдельно от архитектурных дефектов: типизированный detekt на CI нашёл два замечания в
+проверках, добавленных этим PR, — устаревший доступ Robolectric к вооружённому
+`PendingIntent` и прямую ссылку на `Dispatchers.Default` в проверке порядка блокировок.
+Оба исправлены: доступ к `PendingIntent` ограничен одной документированной функцией, а
+проверка порядка блокировок объясняет в подавлении, почему ей нужен настоящий поток —
+так же, как это делает другой проверяющий потоки тест в репозитории.
+
 **Checkpoint**: каждое заявленное поведение подтверждено кодом и проверкой, либо
 зафиксировано как неподтверждённое — без правок наугад.
 
@@ -312,6 +319,7 @@ Pomodoro и проектные напоминания не трогаются, �
 | `rumdl check specs/018-reminders-architecture/` | пройдено |
 | `easement check` | пройдено |
 | `./check.sh --affected` | пройдено, `=== ALL CHECKS PASSED ===`, код выхода 0 |
+| CI на head `479ed248371` | зелёный: `CI gate`, `JVM tests`, `Static gates`, `Toolchain build` (типизированный detekt), `Android (free)`, `Android (pro)`, `Affected tests`, `easement`, `autofix`, `changes` |
 
 Шаги `./check.sh --affected`, помеченные как «skipped: profile not enabled (full)», в
 affected-профиле не выполняются: `shared:jvmTest`, `core-domain:jvmTest`, `mvi:jvmTest`,
