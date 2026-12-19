@@ -138,6 +138,17 @@ merges and releases alike.
 
 See `2026-11-19-the-allure-publication-does-not-block-a-merge-or-a-release.md`.
 
+## Amendment (2026-12-17)
+
+The publication leaf is gone: `publish-allure` is no longer a job the gate
+waits for, so the amendment above — that the publication is waited for and
+judged apart — no longer describes the gate. The gate's leaves are the
+decision jobs, its aggregation is `re-actors/alls-green`, and the policy of
+the leaves (which job the event may skip, which must succeed) is written down
+in the gate itself.
+
+See `2026-12-17-the-ci-gate-is-the-only-verdict.md`.
+
 ## Links
 
 - `2026-10-05-ci-checks-run-in-parallel.md` — the measured, built and withdrawn

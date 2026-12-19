@@ -326,8 +326,10 @@ android {
             // asks for it in so many words.
             buildConfigField("boolean", "TEST_AUTH_BYPASS", (testAuthBypass ?: false).toString())
             // Signing is driven by GitHub Actions secrets (ANDROID_KEYSTORE_BASE64 etc.)
-            // set as env vars by release.yml.  The workflow fails-closed if any secret
-            // is absent, so a missing key never silently produces an unsigned APK.
+            // set as env vars by release.yml.  The production job fails-closed if any
+            // secret is absent, so a missing key never silently produces an unsigned
+            // APK.  The manual dry-run job holds no key at all and builds an unsigned
+            // APK on purpose: it is the artefact of a build that had no credential.
             val keystorePath = System.getenv("SIGNING_KEYSTORE_PATH")
             val keystorePassword = System.getenv("SIGNING_KEYSTORE_PASSWORD")
             val keyAlias = System.getenv("SIGNING_KEY_ALIAS")

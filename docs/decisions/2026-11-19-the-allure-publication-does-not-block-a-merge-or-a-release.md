@@ -5,6 +5,16 @@ status: open
 tags: ["ci", "allure", "github-pages", "gates"]
 ---
 
+> **Superseded in part (2026-12-17):** the publication is no longer a leaf of
+> the gate. `ci-gate` does not wait for `publish-allure` at all, so a
+> cancelled publication does not fail the gate either — the half of this
+> decision that judged the publication apart from the other leaves is gone,
+> and the decision that remains is the stronger one: the publication cannot
+> block a merge or a release. The gate that aggregates the leaves is now
+> `re-actors/alls-green`, and the policy of the leaves is written down in the
+> gate itself. See
+> [2026-12-17-the-ci-gate-is-the-only-verdict.md](2026-12-17-the-ci-gate-is-the-only-verdict.md).
+
 ## Context
 
 `publish-allure` is a leaf of `ci-gate`, the single check that branch protection
@@ -44,6 +54,9 @@ Options considered:
    that owns the report build does not change the contract of the gate.
 
 ## Decision
+
+> (As of 2026-12-17 the publication is not a leaf of the gate: see the note
+> above. The rest of this decision stands.)
 
 The publication is **advisory**: it is waited for, and its failure does not
 fail the run and does not fail the gate.
@@ -121,4 +134,4 @@ not the publication's failure, and the gate does not fail for it.
   `docs/decisions/2026-10-07-branch-protection-is-unavailable.md`,
   `docs/decisions/2026-11-10-allure-publication-latest-history-and-retention.md`
 - Tests: `scripts/tests/test_allure_publication_workflow.py`
-  (`AdvisoryPublicationTest`, `GateScriptTest`)
+  (`AdvisoryPublicationTest`, `GatePolicyTest`, `GateAggregationTest`)

@@ -195,6 +195,21 @@ hooks {
         check = "python3 scripts/check-release-tags.py"
       }
 
+      // The release policy: the rules that turn a commit history into a
+      // version. The test runs the real semantic-release against fixture
+      // repositories, so the locked toolchain has to be on disk — `npm ci`
+      // puts exactly the versions package-lock.json names into node_modules.
+      //
+      // The Node version is mise's, the same one the release workflows use:
+      // `mise where node` reads the pin from mise.toml instead of repeating
+      // it here, so the local loop and the release pipeline cannot disagree
+      // about the toolchain.
+      ["gate: the release policy is the one semantic-release applies"] {
+        exclusive = true
+        profiles = List("!fast")
+        check = "mise install node && node_bin=\"$(mise where node)/bin\" && { test -d node_modules || PATH=\"$node_bin:$PATH\" npm ci --ignore-scripts --no-audit --no-fund; } && PATH=\"$node_bin:$PATH\" python3 -m unittest scripts.tests.test_release_policy scripts.tests.test_semantic_release_workflow scripts.tests.test_pr_title_check"
+      }
+
       ["gate: maestro selectors valid"] {
         exclusive = true
         check = "python3 scripts/ci/validate-maestro-selectors.py"

@@ -168,6 +168,7 @@ def _event_context(
             "openspec",
             "maestro",
             "release",
+            "release_policy",
         )
     }
     for name, enabled in (path_outputs or {}).items():
@@ -576,6 +577,39 @@ class EventToJobContractTest(unittest.TestCase):
         self.assertNotIn("detekt", enabled)
         self.assertNotIn("concurrency", enabled)
         self.assertNotIn("publish-allure", enabled)
+
+    def test_dev_pr_runs_static_for_a_release_toolchain_change_alone(self):
+        """The release policy corpus selects the static lane by itself.
+
+        A pull request that touches only the release toolchain (package.json,
+        package-lock.json, .releaserc.json, mise.toml) sets the
+        `release_policy` output and nothing else. The release-policy check
+        lives inside the static job, so a static job that is skipped on the
+        dev pull request path would skip the check that guards the release
+        rules — silently, because the gate allows that skip.
+        """
+
+        selected, enabled, context = self._route(
+            event="pull_request",
+            ref="refs/pull/1/merge",
+            base="dev",
+            head="feature/example",
+            path_outputs={"release_policy": True},
+        )
+        self.assertEqual("fast", selected)
+        self._assert_ci_core(enabled)
+        self.assertIn("static", enabled)
+        self.assertTrue(
+            _step_enabled(
+                "static",
+                "the release policy is the one semantic-release applies",
+                context,
+            )
+        )
+        # The rest of the policy is unchanged: a release-toolchain change does
+        # not buy the application lanes.
+        for job in ("tests", "detekt", "android", "concurrency", "publish-allure"):
+            self.assertNotIn(job, enabled)
 
     def test_dev_tooling_only_pr_does_not_enable_a_fast_suite_or_heavy_job(self):
         _selected, enabled, _context = self._route(
