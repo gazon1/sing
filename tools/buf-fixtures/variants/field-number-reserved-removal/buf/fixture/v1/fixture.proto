@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package buf.fixture.v1;
+
+// Field 3 deleted with its NUMBER reserved and its NAME not reserved: the
+// number cannot be reused, but a client that still knows the name "summary"
+// can still meet it, so the name has to be reserved too. This is the shape
+// that isolates the name half of the field reservation rule: the number
+// half is satisfied, and the change is still forbidden.
+message Fixture {
+  int64 lsn = 1;
+  string document_id = 2;
+  Kind kind = 4;
+
+  reserved 3;
+}
+
+enum Kind {
+  KIND_UNSPECIFIED = 0;
+  KIND_TEXT = 1;
+  KIND_BLOB = 2;
+}

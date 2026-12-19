@@ -7,8 +7,22 @@
 >
 > Moved out of the skill `singularity-todo-sync` on 2026-10-15; the reason is recorded in
 > `docs/decisions/2026-10-15-reference-skills-become-documents.md`.
+>
+> The protocol of recovery — when the cursor may move, how a client catches up on a
+> document type it gained late, how the profile snapshot and the event feed are
+> reconciled, and how the server makes the snapshot boundary a real commit watermark —
+> is specified in
+> [`specs/017-sync-recovery-and-consistent-snapshots/spec.md`](../../specs/017-sync-recovery-and-consistent-snapshots/spec.md).
+> That specification is the source of truth for those rules; this file describes the
+> current state of the code.
 
 ## Overview
+
+This file describes sync as it is today. The reusable boundary it is
+moving towards — two modules, a contract and an engine — is written down in
+`docs/architecture/sync-module-boundary.md` (ADR
+`2026-12-18-the-sync-core-is-two-modules.md`); nothing in the code has moved
+yet.
 
 Offline-first sync using Hybrid Logical Clock (HLC) timestamps + a Room-backed outbox + conflict resolution on merge. Supabase is the backend (PostgREST + Auth).
 
@@ -126,6 +140,18 @@ the absent `doc` into zero operations and refuses it as `field_not_writable`.
 which fields are writable at all; `field_not_writable` is reported back and
 **not** written to the ledger, so the client does not advance its shadow past a
 value the server never took.
+
+**A client writes only the fields it knows.** The diff is taken against the
+server's row, and the server's row can carry a field this build's model has never
+heard of — a newer client wrote it. The symmetric diff would read that as a
+removal and say so with an `unset`, and the server would take it: its allowlist
+is the *newest* client's contract, so the field is writable there, and the value
+would be deleted by a client that never intended to touch it. So the operations of
+a patch are restricted to the fields this client knows and may write
+(`SyncContract.SERVER_FIELDS`): a field the contract does not name is not unset,
+and a known field the user cleared still is. Absence is not a deletion — only an
+explicit removal of a known field is. ADR
+`2026-12-18-a-client-writes-only-the-fields-it-knows`.
 
 ## SyncEngine orchestration
 
@@ -275,7 +301,20 @@ protocol version:
   feed. The owner-scoped snapshot includes live profile documents and tombstones,
   is applied idempotently through the profile pull handler, and a failure leaves
   the cursor unchanged for the next retry. This is profile recovery, not an
-  acknowledgement protocol.
+  acknowledgement protocol. The snapshot also states the `boundaryLsn` it was
+  taken at (the account's newest event when it was read); the profile events at
+  or below that boundary are superseded by the snapshot and are not applied on
+  top of it. A server that states no boundary supersedes nothing.
+- The boundary is a **commit watermark**, and the server has to make that true:
+  `sync_events.lsn` comes from a sequence, and a sequence orders calls, not
+  commits. `sync_batch_apply()` and `sync_profile_snapshot()` therefore take
+  the same transaction advisory lock, keyed by the account
+  (`sync_owner_lock_key()`), before they touch anything. The snapshot then
+  either waits for a write in flight — and sees it — or the write waits for the
+  snapshot, and its event lands above the boundary. Either way no event is
+  skipped as "covered by the snapshot" while the snapshot does not carry it.
+  The lock is per account, so two accounts never wait for each other. See ADR
+  `2026-12-18-the-owner-lock-serializes-sync-writes-and-the-profile-snapshot.md`.
 - `sync_devices` is the account's device registry, keyed by
   `(owner_id, device_id)`. Its RPCs derive `owner_id` from `auth.uid()`:
   `sync_register_device` upserts the installation's name, platform, app version,
@@ -296,6 +335,55 @@ protocol version:
   compatibility separately in the Sync settings tab's Devices section.
 
 See ADR `2026-12-17-capabilities-device-registry-and-legacy-clients`.
+
+## The cursor holds at an event this build cannot read
+
+The cursor decides whether an event is ever seen again, so it has to be right
+about *who else could send it*. An event written by a newer client — a protocol
+version this build does not speak, or a payload it cannot decode — will not be
+sent again by anybody: the client that wrote it believes it succeeded. The
+server keeps the event, so the only party that can still apply it is a build
+that can read it.
+
+So the cursor **holds** there:
+
+| Outcome | Meaning | Cursor |
+|---|---|---|
+| `Applied` | the row was written | advances |
+| `Skipped` | unusable, but the sender repairs and re-pushes it | advances |
+| `Failed` | a transient write failure — a retry may help | holds |
+| `Unsupported` | this build cannot read it, and nobody will send it again | holds |
+
+An `Unsupported` event stops the pull: the events after it are newer than it,
+and applying them over a hole would leave a state no ordering of the feed could
+explain. The pull fails with the code `sync.unsupported_event` — a standing
+condition about the server (this app is too old; an app update ends it), as
+against `sync.pull_stalled`, which is a per-event failure that may clear on its
+own. The next pull is offered the same event again, and a build that can read
+it applies it then.
+
+The server's capability filter is unaffected: rows the server filtered out for
+this client still advance `nextLsn`, so a client that never receives a type it
+does not know is not pinned by them.
+
+## Catch-up for a type the client gained late
+
+The server filters the feed by capability, so a client that did not know a type
+never received that type's events, and its cursor moved past them. How it
+catches up depends on the type, and the answer is declared per type in
+`SyncContract.CATCH_UP` — in code, because a rule that lives only in a document
+is a rule the next document type ships without:
+
+| Type | Catch-up |
+|---|---|
+| `task`, `note`, `project`, `tag`, `tag_group`, `time_entry` | `AlwaysReceived` — they existed before capabilities, so every build that understands them has received their events from the beginning |
+| `profile` | `ServerSnapshot` — the account's profile documents, with tombstones |
+
+It is a table and not a framework: there is one snapshot shape today, and a
+second type that needs a snapshot of its own is what would make a shared
+mechanism worth building. A type added from now on brings its own recovery.
+
+See ADR `2026-12-18-the-pull-cursor-holds-at-an-event-this-build-cannot-read`.
 
 ## Sync columns as @Embedded (R6)
 
@@ -340,6 +428,28 @@ class TwoDeviceHarness {
 }
 ```
 
+**Server-side SQL tests.** The client cannot check the server's half of the
+protocol, so it is checked against a real PostgreSQL:
+
+- `infra/supabase/tests/2026-12-18-sync-cursor-hold-replay-regression.sql` —
+  the server delivers an event the client cannot read (it does not filter by
+  protocol version), and the client's refusal consumes nothing: the next pull
+  from the same cursor is offered the same event again, and the row stays in
+  `sync_events`.
+- `infra/supabase/tests/2026-12-18-sync-profile-snapshot-boundary-regression.sql`
+  — the profile snapshot names the boundary it was taken at (`boundaryLsn`),
+  carries the tombstones, and the capability filter removes nothing from the
+  server. It also reproduces the race the boundary has to survive: a write that
+  took a smaller LSN and is still in flight, a snapshot read between two
+  commits, and the write that waits for the snapshot instead. The concurrency
+  is real — independent connections and transactions through `dblink` — so the
+  test fails without the lock.
+
+The cursor-hold test runs in one transaction and rolls it back; the boundary
+test applies the migrations committed (other connections must see the schema)
+and cleans up its own accounts. The commands are in
+`docs/architecture/local-stack.md`.
+
 ## Key Files
 
 | File | Purpose |
@@ -361,6 +471,7 @@ class TwoDeviceHarness {
 | `core/database/Entities.kt` | TaskEntity, NoteEntity, ProjectEntity, TagEntity (with sync columns) |
 | `shared/src/jvmTest/.../core/sync/HlcTest.kt` | HLC unit tests |
 | `shared/src/jvmTest/.../core/sync/BuildPatchDiffTest.kt` | One-field edit yields one operation; a stale response cannot promote a superseded patch |
+| `shared/src/jvmTest/.../core/sync/SyncPatchBuilderUnknownFieldTest.kt` | A patch names only the fields this client knows; a field a newer client wrote is not unset |
 | `shared/src/jvmTest/.../core/sync/SyncApiClientTest.kt` | Wire parsing, 64-bit log positions, RPC failure as an AppError |
 | `shared/src/jvmTest/.../core/sync/SharedSyncServer.kt` | The shared in-memory server: it merges patches per field, the way the Postgres functions do |
 | `shared/src/jvmTest/.../core/sync/SyncProtocolTest.kt` | End-to-end sync protocol tests |

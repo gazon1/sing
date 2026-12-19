@@ -1,0 +1,45 @@
+syntax = "proto3";
+
+package spike.v1;
+
+// The spike schema. It is not the sync contract: the contract is #3755's work.
+// It carries the four properties the sync transport needs and this spike has to
+// demonstrate before a generator is adopted:
+//
+//   * a 64-bit LSN, which is what PostgreSQL's `lsn` column is: a signed
+//     `bigint` filled by a sequence, read by the client as a Kotlin `Long`;
+//   * field presence, which proto3 gives an `optional` field and which the
+//     current JSON protocol carries as an explicit null;
+//   * a oneof, which the current protocol's `field/op` pair models;
+//   * an unknown field on the wire, which an old client must be able to carry
+//     without dropping the event.
+message SpikeEvent {
+  // The server's log sequence number.
+  //
+  // The source type is PostgreSQL's `bigint` - a SIGNED 64-bit column
+  // (`sync_events.lsn`, filled by the `sync_events_lsn_seq` sequence), which
+  // the client reads as a Kotlin `Long`. `int64` is that range exactly:
+  // -2^63 .. 2^63-1, and no value the server can issue is outside it.
+  //
+  // It is deliberately not `uint64`. Wire 7.2.2 maps a `uint64` field to a
+  // Kotlin `Long` as well, so the unsigned half of the range would not
+  // become reachable - the field would claim a wider type than the database
+  // has, and the values above Long.MAX_VALUE would have no Kotlin
+  // representation to land in.
+  //
+  // The width matters for the JSON transport it replaces: a JSON number
+  // cannot carry an integer past 2^53 exactly.
+  int64 lsn = 1;
+
+  string document_id = 2;
+
+  // Presence. `optional` is the only way proto3 says "this field was not
+  // set" as distinct from "this field was set to the empty string".
+  optional string summary = 3;
+
+  // A oneof: exactly one of these is on the wire.
+  oneof payload {
+    string text = 4;
+    bytes blob = 5;
+  }
+}
