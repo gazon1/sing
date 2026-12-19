@@ -91,6 +91,7 @@ class TagsRepositoryImpl(
         runCatchingCancellable {
             unitOfWork.write {
                 val uid = currentUser.scopedUserId.value
+                currentUser.assertScopeAlive(uid)
                 val ts = clock.now().toEpochMilliseconds()
                 val rows = tagDao.softDeleteForUser(id.value, ts, uid.value)
                 require(rows > 0) { "Tag $id not found or not owned by user" }

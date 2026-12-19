@@ -47,6 +47,9 @@ import com.singularity.todo.core.database.TaskReminderEntity
 import com.singularity.todo.core.database.TaskTagCrossRef
 import com.singularity.todo.core.search.SearchLimits
 import com.singularity.todo.core.search.TextMatchQuery
+import com.singularity.todo.core.sync.OwnerIncarnation
+import com.singularity.todo.core.sync.PendingSyncDocumentRow
+import com.singularity.todo.core.sync.ProfileIncarnation
 import com.singularity.todo.core.sync.RemoteConfigDao
 import com.singularity.todo.core.sync.RemoteConfigEntity
 import com.singularity.todo.core.sync.SyncDeadLetterDao
@@ -148,6 +151,7 @@ class FakeAppDatabase : AppDatabase() {
      * profile.
      */
     private val _deletedProfiles = MutableStateFlow<Set<String>>(emptySet())
+    private val lifetimes = FakeIncarnations()
     private val _agendaViews = MutableStateFlow<Map<String, AgendaViewEntity>>(emptyMap())
     private val _remoteConfigs = MutableStateFlow<Map<String, RemoteConfigEntity>>(emptyMap())
     private val _remoteConfigCache = MutableStateFlow<RemoteConfigCacheEntity?>(null)
@@ -208,13 +212,15 @@ class FakeAppDatabase : AppDatabase() {
 
     override fun ftsDao(): FtsDao = FakeFtsDao(_tasks, _notes, _projects, _tags)
 
-    override fun syncOutboxDao(): SyncOutboxDao = FakeSyncOutboxDao(_outbox)
+    override fun syncOutboxDao(): SyncOutboxDao = FakeSyncOutboxDao(_outbox, _deadLetter)
 
-    override fun syncDeadLetterDao(): SyncDeadLetterDao = FakeSyncDeadLetterDao(_deadLetter, _deletedProfiles)
+    override fun syncDeadLetterDao(): SyncDeadLetterDao =
+        FakeSyncDeadLetterDao(_deadLetter, _deletedProfiles, lifetimes)
 
-    override fun syncStateDao(): SyncStateDao = FakeSyncStateDao(_syncState, _deletedProfiles)
+    override fun syncStateDao(): SyncStateDao =
+        FakeSyncStateDao(_syncState, _deletedProfiles, lifetimes, _outbox, _deadLetter)
 
-    override fun syncShadowDao(): SyncShadowDao = FakeSyncShadowDao(_syncShadow, _deletedProfiles)
+    override fun syncShadowDao(): SyncShadowDao = FakeSyncShadowDao(_syncShadow, _deletedProfiles, lifetimes)
 
     override fun attachmentDao(): AttachmentDao = FakeAttachmentDao(_attachments)
 
@@ -232,7 +238,8 @@ class FakeAppDatabase : AppDatabase() {
 
     override fun llmUsageDao(): LlmUsageDao = FakeLlmUsageDao(_llmUsage)
 
-    override fun profileDao(): ProfileDao = FakeProfileDao(_profiles, _deletedProfiles)
+    override fun profileDao(): ProfileDao =
+        FakeProfileDao(_profiles, _deletedProfiles, lifetimes, _syncState, _syncShadow, _deadLetter)
 
     override fun agendaViewDao(): AgendaViewDao = FakeAgendaViewDao(_agendaViews)
 
@@ -2151,7 +2158,13 @@ private class FakeTagDao(private val store: MutableStateFlow<Map<String, TagEnti
 
 // ─── SyncOutboxDao ────────────────────────────────────────────────────────────
 
-private class FakeSyncOutboxDao(private val store: MutableStateFlow<Map<String, SyncOutboxEntity>>) : SyncOutboxDao {
+private class FakeSyncOutboxDao(
+    private val store: MutableStateFlow<Map<String, SyncOutboxEntity>>,
+    private val shelf: MutableStateFlow<Map<String, SyncDeadLetterEntity>>,
+) : SyncOutboxDao {
+    override fun watchPendingDocuments(ownerId: String): Flow<List<PendingSyncDocumentRow>> =
+        combine(store, shelf) { queued, shelved -> pendingDocumentRows(ownerId, queued.values, shelved.values) }
+
     override fun watchPending(): Flow<List<SyncOutboxEntity>> = store.map { it.values.sortedBy { it.createdAt } }
 
     /**
@@ -2195,7 +2208,18 @@ private class FakeSyncOutboxDao(private val store: MutableStateFlow<Map<String, 
                 nextAttemptAt == null || nextAttemptAt <= now
             }.sortedBy { it.createdAt }
 
+    override suspend fun countRejectedForOwner(ownerId: String): Int =
+        store.value.values.count { it.ownerId == ownerId && it.lastError != null }
+
     override suspend fun countPendingFor(ownerId: String): Int = store.value.values.count { it.ownerId == ownerId }
+
+    override suspend fun getByPatchId(id: String): SyncOutboxEntity? = store.value[id]
+
+    override suspend fun insertIfAbsent(entity: SyncOutboxEntity): Long {
+        if (getByPatchId(entity.patchId) != null) return -1
+        insert(entity)
+        return 1
+    }
 
     override suspend fun insert(entity: SyncOutboxEntity) {
         store.update { it + (entity.patchId to entity) }
@@ -2307,6 +2331,7 @@ private class FakeSyncOutboxDao(private val store: MutableStateFlow<Map<String, 
 private class FakeSyncDeadLetterDao(
     private val store: MutableStateFlow<Map<String, SyncDeadLetterEntity>>,
     private val deletedProfiles: MutableStateFlow<Set<String>>,
+    private val lifetimes: FakeIncarnations,
 ) : SyncDeadLetterDao {
     /**
      * `SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)` — the profile's row
@@ -2314,6 +2339,10 @@ private class FakeSyncDeadLetterDao(
      * real database keeps: a profile that was deleted is gone, and a write under it is
      * refused.
      */
+    override suspend fun ownerIncarnation(ownerId: String): OwnerIncarnation? = lifetimes.owners[ownerId]
+
+    override suspend fun profileIncarnation(profileId: String): ProfileIncarnation? = lifetimes.profiles[profileId]
+
     override suspend fun profileRowExists(profileId: String): Boolean = profileId !in deletedProfiles.value
 
     override fun watch(): Flow<List<SyncDeadLetterEntity>> =
@@ -2322,6 +2351,17 @@ private class FakeSyncDeadLetterDao(
     override fun watchCount(): Flow<Int> = store.map { it.size }
 
     override suspend fun getAll(): List<SyncDeadLetterEntity> = store.value.values.sortedByDescending { it.failedAt }
+
+    override suspend fun getByPatchId(id: String): SyncDeadLetterEntity? = store.value[id]
+
+    override suspend fun outboundForOwner(ownerId: String): List<SyncDeadLetterEntity> =
+        store.value.values
+            .filter {
+                it.ownerId == ownerId &&
+                    !it.patchId.startsWith(
+                        SyncDeadLetterEntity.INBOUND_PREFIX,
+                    )
+            }.sortedWith(compareBy({ it.createdAt }, { it.patchId }))
 
     override suspend fun insert(entity: SyncDeadLetterEntity) {
         store.update { it + (entity.patchId to entity) }
@@ -2459,6 +2499,9 @@ private class FakeSyncDeadLetterDao(
 private class FakeSyncStateDao(
     private val store: MutableStateFlow<Map<SyncScope, SyncStateEntity>>,
     private val deletedProfiles: MutableStateFlow<Set<String>>,
+    private val lifetimes: FakeIncarnations,
+    private val outbox: MutableStateFlow<Map<String, SyncOutboxEntity>>,
+    private val shelf: MutableStateFlow<Map<String, SyncDeadLetterEntity>>,
 ) : SyncStateDao {
     /**
      * `SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)` — the profile's row
@@ -2466,7 +2509,28 @@ private class FakeSyncStateDao(
      * real database keeps: a profile that was deleted is gone, and a write under it is
      * refused.
      */
+    override suspend fun hasPendingChanges(ownerId: String): Boolean =
+        outbox.value.values.any { it.ownerId == ownerId } ||
+            shelf.value.values.any {
+                it.ownerId == ownerId &&
+                    !it.patchId.startsWith(SyncDeadLetterEntity.INBOUND_PREFIX)
+            }
+
+    override suspend fun ownerIncarnation(ownerId: String): OwnerIncarnation? = lifetimes.owners[ownerId]
+
+    override suspend fun profileIncarnation(profileId: String): ProfileIncarnation? = lifetimes.profiles[profileId]
+
     override suspend fun profileRowExists(profileId: String): Boolean = profileId !in deletedProfiles.value
+
+    override suspend fun createOwnerIncarnation(ownerId: String) {
+        lifetimes.owners.getOrPut(ownerId) { OwnerIncarnation(ownerId, lifetimes.next(), true) }
+    }
+
+    override suspend fun rotateOwnerIncarnation(ownerId: String) {
+        lifetimes.owners[ownerId] = OwnerIncarnation(ownerId, lifetimes.next(), false)
+    }
+
+    override suspend fun profileIncarnations(): List<ProfileIncarnation> = lifetimes.profiles.values.toList()
 
     private fun key(
         ownerId: String,
@@ -2581,6 +2645,7 @@ private data class SyncShadowKey(
 private class FakeSyncShadowDao(
     private val store: MutableStateFlow<Map<SyncShadowKey, SyncShadowEntity>>,
     private val deletedProfiles: MutableStateFlow<Set<String>>,
+    private val lifetimes: FakeIncarnations,
 ) : SyncShadowDao {
     /**
      * `SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)` — the profile's row
@@ -2588,6 +2653,10 @@ private class FakeSyncShadowDao(
      * real database keeps: a profile that was deleted is gone, and a write under it is
      * refused.
      */
+    override suspend fun ownerIncarnation(ownerId: String): OwnerIncarnation? = lifetimes.owners[ownerId]
+
+    override suspend fun profileIncarnation(profileId: String): ProfileIncarnation? = lifetimes.profiles[profileId]
+
     override suspend fun profileRowExists(profileId: String): Boolean = profileId !in deletedProfiles.value
 
     private fun key(
@@ -3586,9 +3655,21 @@ private class FakeLlmUsageDao(private val store: MutableStateFlow<Map<String, Ll
 
 // ─── ProfileDao ─────────────────────────────────────────────────────────────────
 
+private class FakeIncarnations {
+    val owners = mutableMapOf<String, OwnerIncarnation>()
+    val profiles = mutableMapOf<String, ProfileIncarnation>()
+    private var sequence = 0
+
+    fun next(): String = (++sequence).toString()
+}
+
 private class FakeProfileDao(
     private val store: MutableStateFlow<Map<String, ProfileEntity>>,
     private val deletedProfiles: MutableStateFlow<Set<String>>,
+    private val lifetimes: FakeIncarnations,
+    private val syncState: MutableStateFlow<Map<SyncScope, SyncStateEntity>>,
+    private val syncShadow: MutableStateFlow<Map<SyncShadowKey, SyncShadowEntity>>,
+    private val shelf: MutableStateFlow<Map<String, SyncDeadLetterEntity>>,
 ) : ProfileDao {
     override fun all(): Flow<List<ProfileEntity>> = store.map { it.values.sortedBy { p -> p.createdAt } }
 
@@ -3601,15 +3682,56 @@ private class FakeProfileDao(
     override suspend fun findByName(name: String): ProfileEntity? =
         store.value.values.find { it.name.equals(name, ignoreCase = true) }
 
-    override suspend fun upsert(profile: ProfileEntity) {
+    override suspend fun upsertProfileRow(profile: ProfileEntity) {
         store.update { it + (profile.id to profile) }
         // A profile that is created again is alive: the delete that took it away
         // does not follow it back.
         deletedProfiles.update { it - profile.id }
     }
 
+    override suspend fun ownerIncarnation(ownerId: String): OwnerIncarnation? = lifetimes.owners[ownerId]
+
+    override suspend fun profileIncarnation(profileId: String): ProfileIncarnation? = lifetimes.profiles[profileId]
+
+    override suspend fun createIncarnation(id: String) {
+        lifetimes.profiles.getOrPut(id) { ProfileIncarnation(id, lifetimes.next(), false) }
+    }
+
+    override suspend fun countOutboundShelf(
+        ownerId: String,
+        profileId: String,
+    ): Int =
+        shelf.value.values.count {
+            it.ownerId == ownerId && it.profileId == profileId &&
+                !it.patchId.startsWith(
+                    "pull:",
+                )
+        }
+
+    override suspend fun deleteScopedCursor(
+        ownerId: String,
+        profileId: String,
+    ) {
+        syncState.update { it - SyncScope(ownerId, profileId) }
+    }
+
+    override suspend fun deleteScopedShadow(
+        ownerId: String,
+        profileId: String,
+    ) {
+        syncShadow.update { rows -> rows.filterKeys { it.ownerId != ownerId || it.profileId != profileId } }
+    }
+
+    override suspend fun deleteScopedShelf(
+        ownerId: String,
+        profileId: String,
+    ) {
+        shelf.update { rows -> rows.filterValues { it.ownerId != ownerId || it.profileId != profileId } }
+    }
+
     override suspend fun deleteById(id: String) {
         store.update { it - id }
+        lifetimes.profiles.remove(id)
         // The delete removes the profile's row, and the row is the truth about the
         // profile's life: the sync layer's guards read it.
         deletedProfiles.update { it + id }
@@ -3622,6 +3744,7 @@ private class FakeProfileDao(
         val existing = store.value[id] ?: return 0
         if (existing.userId != null && existing.userId != userId) return 0
         store.update { it - id }
+        lifetimes.profiles.remove(id)
         deletedProfiles.update { it + id }
         return 1
     }

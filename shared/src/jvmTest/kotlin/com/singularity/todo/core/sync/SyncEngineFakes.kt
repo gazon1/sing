@@ -22,9 +22,12 @@ import com.singularity.todo.test.fakes.FakeTagGroupRepository
 import com.singularity.todo.test.fakes.FakeTagsRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeTimeTrackingRepository
+import com.singularity.todo.test.fakes.pendingDocumentRows
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlin.time.Duration
@@ -38,7 +41,8 @@ import kotlin.time.Duration
  *
  * Open so tests can create throwing subclasses for error-path coverage.
  */
-open class FakeSyncOutboxDao : SyncOutboxDao {
+open class FakeSyncOutboxDao(private val shelved: Flow<List<SyncDeadLetterEntity>> = flowOf(emptyList())) :
+    SyncOutboxDao {
     /**
      * The queue, as it stands right now.
      *
@@ -63,6 +67,9 @@ open class FakeSyncOutboxDao : SyncOutboxDao {
      * is.
      */
     override fun watchPending(): Flow<List<SyncOutboxEntity>> = queue.map { snapshot(it) }
+
+    override fun watchPendingDocuments(ownerId: String): Flow<List<PendingSyncDocumentRow>> =
+        combine(queue, shelved) { queued, shelf -> pendingDocumentRows(ownerId, queued, shelf) }
 
     /**
      * Honours both of [SyncOutboxDao.getPending]'s filters, or a test asserts on a fake
@@ -129,7 +136,18 @@ open class FakeSyncOutboxDao : SyncOutboxDao {
         }
     }
 
+    override suspend fun countRejectedForOwner(ownerId: String): Int =
+        rows.count { it.ownerId == ownerId && it.lastError != null }
+
     override suspend fun countPendingFor(ownerId: String): Int = rows.count { it.ownerId == ownerId }
+
+    override suspend fun getByPatchId(id: String): SyncOutboxEntity? = queue.value.firstOrNull { it.patchId == id }
+
+    override suspend fun insertIfAbsent(entity: SyncOutboxEntity): Long {
+        if (getByPatchId(entity.patchId) != null) return -1
+        insert(entity)
+        return 1
+    }
 
     override suspend fun insert(entity: SyncOutboxEntity) {
         rows.removeAll { it.patchId == entity.patchId }
@@ -370,6 +388,10 @@ class FakeSyncDeadLetterDao : SyncDeadLetterDao {
      * `SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)` — the profile's row
      * is the truth about a profile's life.
      */
+    override suspend fun ownerIncarnation(ownerId: String): OwnerIncarnation? = null
+
+    override suspend fun profileIncarnation(profileId: String): ProfileIncarnation? = null
+
     override suspend fun profileRowExists(profileId: String): Boolean = profileId !in goneProfiles
 
     /**
@@ -400,6 +422,13 @@ class FakeSyncDeadLetterDao : SyncDeadLetterDao {
 
     /** Global, as [watch] is. */
     override suspend fun getAll(): List<SyncDeadLetterEntity> = snapshot(store.value)
+
+    override suspend fun getByPatchId(id: String): SyncDeadLetterEntity? = store.value.firstOrNull { it.patchId == id }
+
+    override suspend fun outboundForOwner(ownerId: String): List<SyncDeadLetterEntity> =
+        store.value
+            .filter { it.ownerId == ownerId && !it.patchId.startsWith(SyncDeadLetterEntity.INBOUND_PREFIX) }
+            .sortedWith(compareBy({ it.createdAt }, { it.patchId }))
 
     /** The row keeps the owner it was shelved under — the erase is scoped by it. */
     override suspend fun insert(entity: SyncDeadLetterEntity) {
@@ -739,6 +768,10 @@ open class FakeSyncShadowDao : SyncShadowDao {
     val goneProfiles: MutableSet<String> = mutableSetOf()
 
     /** `SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)`. */
+    override suspend fun ownerIncarnation(ownerId: String): OwnerIncarnation? = null
+
+    override suspend fun profileIncarnation(profileId: String): ProfileIncarnation? = null
+
     override suspend fun profileRowExists(profileId: String): Boolean = profileId !in goneProfiles
 
     fun state(

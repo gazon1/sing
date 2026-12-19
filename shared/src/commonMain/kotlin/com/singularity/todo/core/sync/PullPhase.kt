@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlin.coroutines.coroutineContext
 import kotlin.time.Clock
 
 /**
@@ -73,7 +74,7 @@ internal class PullPhase(
      * same process. A failed reconciliation is not marked done, so the next pull
      * retries it.
      */
-    private var profileSnapshotSynchronizedForOwner: String? = null
+    private var profileSnapshotSynchronizedForOwner: Pair<String, String?>? = null
 
     /**
      * The LSN each account's profile snapshot was taken at, per owner.
@@ -283,15 +284,17 @@ internal class PullPhase(
     internal suspend fun pull(
         scope: SyncScope,
         sinceLsn: Long,
+        markSuccessful: Boolean = true,
+        finishStatus: Boolean = true,
     ): PhaseResult<PullSummary> {
         val session = authRepository.currentSession.value
         if (session !is Session.SignedIn) {
-            phases.setStatus(SyncEngineStatus.Idle)
+            if (finishStatus) phases.setStatus(SyncEngineStatus.Idle)
             return PhaseResult.NotRun
         }
 
         phases.setStatus(SyncEngineStatus.Pulling)
-        return pullWithSession(scope, sinceLsn)
+        return pullWithSession(scope, sinceLsn, markSuccessful, finishStatus)
     }
 
     /**
@@ -302,6 +305,8 @@ internal class PullPhase(
     private suspend fun pullWithSession(
         scope: SyncScope,
         sinceLsn: Long,
+        markSuccessful: Boolean,
+        finishStatus: Boolean,
     ): PhaseResult<PullSummary> =
         try {
             val snapshotFailure = reconcileProfileSnapshot(scope)
@@ -311,8 +316,22 @@ internal class PullPhase(
             }
             when (val result = pullPages(scope, sinceLsn)) {
                 is PageResult.Ok -> {
-                    phases.setStatus(SyncEngineStatus.Idle)
-                    PhaseResult.Ok(result.summary)
+                    if (markSuccessful &&
+                        !stateRepository.recordSuccessfulSync(scope, clock.now().toEpochMilliseconds())
+                    ) {
+                        val error =
+                            AppError.Persistence(
+                                "Sync stopped: the scope was erased before the successful-sync timestamp could be recorded.",
+                                code = "sync.pull_scope_gone",
+                            )
+                        val stalled =
+                            stalledPull(error, result.summary.received, result.summary.applied, result.summary.dropped)
+                        PhaseResult.Failed(stalled.error)
+                    } else {
+                        phases.recordPullResult(Result.success(result.summary))
+                        if (finishStatus) phases.setStatus(SyncEngineStatus.Idle)
+                        PhaseResult.Ok(result.summary)
+                    }
                 }
 
                 is PageResult.Stalled -> {
@@ -352,14 +371,16 @@ internal class PullPhase(
      * has them restored even when the feed itself stops.
      */
     private suspend fun reconcileProfileSnapshot(scope: SyncScope): AppError? {
-        if (profileSnapshotSynchronizedForOwner == scope.ownerId) return null
+        val identity = scope.ownerId to coroutineContext[InboundLifetime]?.ownerToken
+        if (profileSnapshotSynchronizedForOwner == identity) return null
+        profileSnapshotBoundaryLsn.remove(scope.ownerId)
         val snapshot =
             fetchProfileSnapshot().getOrElse { failure ->
                 return failure as? AppError ?: failure.toAppError()
             }
         val error = applyProfileSnapshotDocuments(snapshot.documents, scope)
         if (error == null) {
-            profileSnapshotSynchronizedForOwner = scope.ownerId
+            profileSnapshotSynchronizedForOwner = identity
             // The boundary is recorded only after the snapshot has been applied: a
             // snapshot that failed to apply has not superseded anything.
             profileSnapshotBoundaryLsn[scope.ownerId] = snapshot.boundaryLsn
@@ -559,22 +580,9 @@ internal class PullPhase(
     }
 
     /**
-     * The end of a pull: the cursor, the mark, and what the pull reports.
-     *
-     * The three ways a pull stops are told apart here, and each of them says
-     * something different:
-     *
-     * - the scope is gone — the profile was deleted while the pull was running, so
-     *   nothing this pull writes can be kept;
-     * - the pull stalled — the device stopped before an event it could not handle,
-     *   and the account is not up to date;
-     * - the mark could not be written — the profile went away between the cursor
-     *   and the mark.
-     *
-     * A stalled pull is not a successful one, and the timestamp would say it was:
-     * the device stopped before the event. The cursor still moves to the position
-     * before the event — that is what makes the redelivery happen — but the success
-     * mark does not.
+     * Persists the readable prefix. A stalled event leaves the cursor before it.
+     * The successful-sync mark is written only after the pull finishes and the
+     * outgoing changes have been accepted.
      */
     private suspend fun finishPull(
         scope: SyncScope,
@@ -615,24 +623,7 @@ internal class PullPhase(
             return stalledPull(stalled.error, received, applied, dropped)
         }
 
-        if (!stateRepository.recordSuccessfulSync(scope, clock.now().toEpochMilliseconds())) {
-            // The profile went away between the cursor and the mark. The mark says
-            // "this account is up to date", and it must not be stamped for a profile
-            // that does not exist.
-            return stalledPull(
-                AppError.Persistence(
-                    "Sync stopped: the profile this pull belongs to was deleted before the " +
-                        "sync could be marked as done.",
-                    code = "sync.pull_scope_gone",
-                ),
-                received,
-                applied,
-                dropped,
-            )
-        }
-
         val summary = PullSummary(received, applied, dropped)
-        phases.recordPullResult(Result.success(summary))
         return PageResult.Ok(summary, maxLsn)
     }
 

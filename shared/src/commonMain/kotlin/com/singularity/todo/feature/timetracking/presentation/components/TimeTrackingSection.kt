@@ -28,7 +28,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.core.ui.components.PendingSyncMarker
 import com.singularity.todo.core.ui.components.SectionHeader
 import com.singularity.todo.core.ui.components.sectionTitle
 import com.singularity.todo.core.ui.formatDuration
@@ -265,6 +267,7 @@ private fun TimeEntryRow(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        PendingSyncMarker(DocType.TimeEntry, entry.id.value)
         Text(
             text = durationStr,
             style = MaterialTheme.typography.bodySmall,

@@ -185,7 +185,7 @@ data class SyncDeadLetterEntity(
  */
 @Dao
 @Suppress("TooManyFunctions")
-interface SyncDeadLetterDao {
+interface SyncDeadLetterDao : SyncLifetimeQueries {
     /**
      * Watch dead-lettered patches, newest first — for a settings screen.
      *
@@ -401,6 +401,7 @@ interface SyncDeadLetterDao {
         // the event is delivered again on every cycle. The default profile is exempt
         // for the same reason as elsewhere: it cannot be deleted, and its row may not
         // exist yet on a fresh install.
+        if (!acceptsInbound(SyncScope(row.ownerId, row.profileId))) return false
         if (row.profileId.isNotEmpty() &&
             row.profileId != DEFAULT_PROFILE_ID &&
             !profileRowExists(row.profileId)
@@ -455,6 +456,91 @@ interface SyncDeadLetterDao {
         id: String,
         ownerId: String,
     ): Int
+
+    @Query("SELECT * FROM sync_dead_letter WHERE patch_id = :id")
+    suspend fun getByPatchId(id: String): SyncDeadLetterEntity?
+
+    @Query(
+        "SELECT * FROM sync_dead_letter WHERE owner_id = :ownerId " +
+            "AND patch_id NOT LIKE 'pull:%' ORDER BY created_at, patch_id",
+    )
+    suspend fun outboundForOwner(ownerId: String): List<SyncDeadLetterEntity>
+
+    @Transaction
+    suspend fun pendingSummary(
+        ownerId: String,
+        outboxDao: SyncOutboxDao,
+    ): PendingSyncSummary {
+        val shelved = countOutboundForOwner(ownerId)
+        return PendingSyncSummary(
+            count = shelved + outboxDao.countForOwner(ownerId),
+            hasRejected = shelved > 0 || outboxDao.countRejectedForOwner(ownerId) > 0,
+        )
+    }
+
+    /** Move the same patch into the queue and remove its shelf copy in one Room transaction. */
+    @Transaction
+    suspend fun restoreOutboundForOwner(
+        ownerId: String,
+        outboxDao: SyncOutboxDao,
+    ) {
+        if (!acceptsInbound(SyncScope.account(ownerId))) return
+        for (row in outboundForOwner(ownerId)) {
+            // Legacy rows without a profile are unassigned. Only a profile document
+            // has a known account scope when its profile id is empty.
+            val scope = SyncScope(ownerId, row.profileId)
+            val knownScope = !scope.isAccountScoped || row.entityType == DocType.Profile.key
+            if (!knownScope || !acceptsOutboundScope(scope)) continue
+            outboxDao.insertIfAbsent(
+                SyncOutboxEntity(
+                    patchId = row.patchId,
+                    ownerId = row.ownerId,
+                    profileId = row.profileId,
+                    entityId = row.entityId,
+                    entityType = row.entityType,
+                    payload = row.payload,
+                    createdAt = row.createdAt,
+                    lastError = row.lastError,
+                ),
+            )
+            val queued = outboxDao.getByPatchId(row.patchId)
+            if (queued != null && row.matches(queued)) {
+                // An existing matching row keeps its own claim, retry budget and backoff.
+                deleteOutbound(row.patchId, ownerId)
+            }
+        }
+    }
+
+    /** A retry-budget exhaustion transfers the claimed patch atomically in the other direction. */
+    @Transaction
+    suspend fun shelveOutbound(
+        failed: SyncDeadLetterEntity,
+        claimToken: String?,
+        outboxDao: SyncOutboxDao,
+        shadowDao: SyncShadowDao,
+    ): Boolean {
+        require(!failed.patchId.startsWith(SyncDeadLetterEntity.INBOUND_PREFIX))
+        val queued = outboxDao.getByPatchId(failed.patchId) ?: return false
+        val scope = SyncScope(failed.ownerId, failed.profileId)
+        val existing = getByPatchId(failed.patchId)
+        val canMove =
+            failed.matches(queued) && queued.claimToken == claimToken && acceptsOutboundScope(scope) &&
+                (existing == null || existing.matches(queued))
+        if (canMove) {
+            shadowDao.release(failed.ownerId, failed.profileId, failed.entityType, failed.entityId, failed.patchId)
+            insert(failed)
+            outboxDao.delete(failed.patchId)
+        }
+        return canMove
+    }
+
+    private suspend fun acceptsOutboundScope(scope: SyncScope): Boolean =
+        acceptsInbound(scope) &&
+            (scope.isAccountScoped || scope.profileId == DEFAULT_PROFILE_ID || profileRowExists(scope.profileId))
+
+    private fun SyncDeadLetterEntity.matches(queued: SyncOutboxEntity): Boolean =
+        patchId == queued.patchId && ownerId == queued.ownerId && profileId == queued.profileId &&
+            entityId == queued.entityId && entityType == queued.entityType && payload == queued.payload
 
     /**
      * Drops every account's shelved patches.

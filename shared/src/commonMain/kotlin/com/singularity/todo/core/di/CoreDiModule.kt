@@ -264,11 +264,12 @@ fun coreModule(): org.koin.core.module.Module =
             )
         }
 
-        // The owner-scoped erase, split read / write so the caller has to resolve the ids
-        // before it can delete anything. `AccountSwitcher` is the only caller, and it is the
-        // reason these are bound at all: until a switch exists there is nobody to erase.
+        // Resolve the preview without a write, and use the platform's Room transaction
+        // for the account erase shared by switching and local account claim.
         single { OwnerRowIdResolver(database = get()) }
-        single { OwnerScopedEraser(database = get(), log = { Logger.withTag("AccountSwitcher").i(it) }) }
+        single {
+            OwnerScopedEraser(database = get(), log = { Logger.withTag("AccountSwitcher").i(it) }, unitOfWork = get())
+        }
         single {
             AccountSwitcher(
                 authRepository = get(),

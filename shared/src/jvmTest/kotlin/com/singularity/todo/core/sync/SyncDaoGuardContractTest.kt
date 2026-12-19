@@ -136,6 +136,26 @@ abstract class SyncDaoGuardContractTest {
             assertEquals(1, queue.first().size, "and re-collecting reports it as well")
         }
 
+    @Test
+    fun `pending documents combine outgoing queue and shelf within an owner`() =
+        runTest {
+            val documents = outboxDao.watchPendingDocuments(OWNER_A)
+            assertTrue(documents.first().isEmpty())
+            outboxDao.insert(outboxRow("patch-a", OWNER_A, PROFILE_ONE))
+            deadLetterDao.insert(shelfRow("patch-a", OWNER_A).copy(profileId = PROFILE_ONE))
+            deadLetterDao.insert(shelfRow("shelf-b", OWNER_A).copy(profileId = PROFILE_TWO))
+            outboxDao.insert(outboxRow("other", OWNER_B, PROFILE_ONE))
+            deadLetterDao.insert(inboundShelfRow(OWNER_A, "incoming"))
+
+            assertEquals(
+                setOf(
+                    PendingSyncDocumentRow(PROFILE_ONE, TASK, "entity-patch-a", true),
+                    PendingSyncDocumentRow(PROFILE_TWO, TASK, "entity-shelf-b", true),
+                ),
+                documents.first().toSet(),
+            )
+        }
+
     /**
      * The sending read is the account's and the profile's.
      *
@@ -965,8 +985,8 @@ class SharedFakeSyncDaoGuardContractTest : SyncDaoGuardContractTest() {
  */
 @Tag("fast")
 class JvmFakeSyncDaoGuardContractTest : SyncDaoGuardContractTest() {
-    private val outbox = FakeSyncOutboxDao()
     private val deadLetter = FakeSyncDeadLetterDao()
+    private val outbox = FakeSyncOutboxDao(deadLetter.watch())
     private val shadow = FakeSyncShadowDao()
 
     override val outboxDao: SyncOutboxDao get() = outbox

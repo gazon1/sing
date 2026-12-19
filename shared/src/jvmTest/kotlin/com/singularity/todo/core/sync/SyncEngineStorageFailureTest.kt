@@ -376,6 +376,9 @@ class SyncEngineStorageFailureTest {
      */
     private class UnreadableCursor : SyncStateRepository by FakeSyncStateRepository() {
         override suspend fun get(scope: SyncScope): SyncState = throw IllegalStateException("database is closed")
+
+        override suspend fun capturePull(scope: SyncScope): PullStart =
+            throw IllegalStateException("database is closed")
     }
 
     @Test

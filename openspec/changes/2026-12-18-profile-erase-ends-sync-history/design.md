@@ -19,8 +19,15 @@ the cursor. No network request holds a Room write transaction open.
 
 The user-visible shelf change supplies the outbound-shelf count used for
 profile deletion confirmation. Legacy rows with unknown profile identity stay
-owner-scoped until account erasure. Assess the account-erase ordering with the
-same independent database test before selecting any owner-incarnation storage.
+owner-scoped until account erasure.
+
+The independent database regression demonstrated an account-scope write after
+completed owner erase with no session change. The maintainer approved a durable
+owner incarnation and an atomic account erase in this PR. Capture the owner
+alongside the profile identities; check it for account and default scopes as
+well. Rotate the owner incarnation in the erase transaction, and preserve
+the old epoch on rollback. Reset the cursor after an erase or profile creation
+without re-adopting the legacy flat cursor.
 
 ## Verification
 

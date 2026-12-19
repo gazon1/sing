@@ -45,3 +45,27 @@ SHALL remain owner-scoped until account erasure.
 - **When** deletion commits before an incoming document is persisted
 - **Then** the document and its sync metadata are refused
 - **And** reopening the database does not revive that profile's sync history
+
+### Requirement: REQ-OS-037 Account erasure ends the owner's sync history atomically
+
+Account erasure SHALL remove the owner's content and sync metadata, including
+metadata of previously removed profiles, and rotate its durable owner
+incarnation in one Room transaction. Inbound work SHALL validate the captured
+owner incarnation inside its write transaction, including the account and
+default profile scopes. A subsequent sync SHALL start with a fresh cursor.
+Legacy flat cursor values SHALL NOT revive the erased history.
+
+#### Scenario: The account is erased while a pull is on the network
+
+- **Given** a pull captured the owner's incarnation before its request
+- **When** an independent database instance erases the account before its response
+- **Then** the old pull cannot write documents or sync metadata
+- **And** a subsequent sync begins with the new incarnation
+- **And** other owners retain their content and metadata
+
+#### Scenario: Account erasure is interrupted
+
+- **Given** an owner has a cursor and pending changes
+- **When** the erase transaction fails or is cancelled before commit
+- **Then** the content and sync metadata and original incarnation remain intact
+- **And** another erase attempt can commit the complete operation

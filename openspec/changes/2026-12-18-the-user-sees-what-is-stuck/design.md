@@ -52,9 +52,10 @@ success while a change of the user is unsent.
 
 ## Cost and risk
 
-- **Cost.** The marker reads the queue and the shelf for the documents on the
-  screen. That is a read per screen, not per document, if the rows are read for
-  the whole visible set at once.
+- **Cost.** One observable Room query groups the owner's queued and outbound
+  shelf rows by profile and document identity. The application projects the
+  current profile and the account's profile documents into a set shared by
+  the lists. Each item performs a set lookup.
 - **Risk of duplication.** The return puts a change back on the queue; a change
   that is already queued must not be put there twice. The identity of a change
   is the key the queue already uses, so this is a uniqueness question and not a

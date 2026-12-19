@@ -10,6 +10,7 @@ import com.singularity.todo.core.sync.PullSummary
 import com.singularity.todo.core.sync.PushSummary
 import com.singularity.todo.core.sync.SyncOutcome
 import com.singularity.todo.test.fakes.FakeAppDatabase
+import com.singularity.todo.test.fakes.FakeUnitOfWork
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,7 +79,7 @@ class AccountSwitcherTest {
         authRepository = auth,
         syncRepository = sync,
         resolver = OwnerRowIdResolver(db),
-        eraser = OwnerScopedEraser(db),
+        eraser = OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()),
         calculator = OwnerCountsCalculator(db),
     )
 
@@ -190,6 +191,27 @@ class AccountSwitcherTest {
             val result = switcher(auth, sync, db).switchTo(email, password)
 
             assertTrue(result.isFailure, "a partially-failed delivery reported success")
+            assertEquals(
+                1,
+                db
+                    .noteDao()
+                    .watchAll(outgoing.value)
+                    .first()
+                    .size,
+            )
+        }
+
+    @Test
+    fun `delivery with queued work still pending does not erase the account`() =
+        runTest {
+            val db = db()
+            val auth = auth()
+            val sync =
+                FakeSyncRepository().apply {
+                    syncOnceResult = Result.success(deliveredCycle(Result.success(PushSummary(0, 0, 0, pending = 1))))
+                }
+            val result = switcher(auth, sync, db).switchTo(email, password)
+            assertTrue(result.isFailure)
             assertEquals(
                 1,
                 db

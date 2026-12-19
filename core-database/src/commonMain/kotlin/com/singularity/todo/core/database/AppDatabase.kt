@@ -13,6 +13,8 @@ import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationDao
 import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationEntity
 import com.singularity.todo.core.config.RemoteConfigCacheDao
 import com.singularity.todo.core.config.RemoteConfigCacheEntity
+import com.singularity.todo.core.sync.OwnerIncarnation
+import com.singularity.todo.core.sync.ProfileIncarnation
 import com.singularity.todo.core.sync.RemoteConfigDao
 import com.singularity.todo.core.sync.RemoteConfigEntity
 import com.singularity.todo.core.sync.SyncDeadLetterDao
@@ -56,7 +58,7 @@ import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
  * The tests now read this. A migration that forgot to bump the annotation still
  * fails them, which is the behaviour worth keeping.
  */
-const val SCHEMA_VERSION = 60
+const val SCHEMA_VERSION = 61
 
 /**
  * The oldest schema version this build can upgrade a database from.
@@ -92,6 +94,8 @@ const val OLDEST_SUPPORTED_SCHEMA_VERSION = 5
         SyncOutboxEntity::class,
         SyncDeadLetterEntity::class,
         SyncStateEntity::class,
+        OwnerIncarnation::class,
+        ProfileIncarnation::class,
         RemoteConfigEntity::class,
         AttachmentEntity::class,
         AttachmentCleanupEntity::class,

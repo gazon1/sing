@@ -694,8 +694,10 @@ class TaskRepositoryImpl(
     override suspend fun softDelete(id: TaskId): Result<Unit> =
         runCatchingCancellable {
             unitOfWork.write {
+                val uid = currentUser.scopedUserId.value
+                currentUser.assertScopeAlive(uid)
                 val ts = clock.now().toEpochMilliseconds()
-                val rows = taskDao.softDeleteForUser(id.value, ts, currentUser.scopedUserId.value.value)
+                val rows = taskDao.softDeleteForUser(id.value, ts, uid.value)
                 require(rows > 0) { "Task $id not found or not owned by current user" }
                 writer.enqueueFresh(id)
             }

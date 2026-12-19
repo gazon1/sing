@@ -53,12 +53,32 @@ data class SyncOutboxEntity(
     @ColumnInfo("claim_token") val claimToken: String? = null,
 )
 
+data class PendingSyncDocumentRow(
+    @ColumnInfo("profile_id") val profileId: String,
+    @ColumnInfo("entity_type") val entityType: String,
+    @ColumnInfo("entity_id") val entityId: String,
+    val rejected: Boolean,
+)
+
+data class PendingSyncSummary(val count: Int, val hasRejected: Boolean)
+
 /**
  * DAO for sync outbox operations.
  */
 @Dao
 @Suppress("TooManyFunctions")
 interface SyncOutboxDao {
+    /** Read pending documents for the owner in one observable query across queue and shelf. */
+    @Query(
+        "SELECT profile_id, entity_type, entity_id, MAX(rejected) AS rejected FROM (" +
+            "SELECT profile_id, entity_type, entity_id, last_error IS NOT NULL AS rejected " +
+            "FROM sync_outbox WHERE owner_id = :ownerId " +
+            "UNION ALL SELECT profile_id, entity_type, entity_id, 1 AS rejected FROM sync_dead_letter " +
+            "WHERE owner_id = :ownerId AND patch_id NOT LIKE 'pull:%') " +
+            "GROUP BY profile_id, entity_type, entity_id",
+    )
+    fun watchPendingDocuments(ownerId: String): Flow<List<PendingSyncDocumentRow>>
+
     /** Watch all pending patches ordered by creation time */
     @Query("SELECT * FROM sync_outbox ORDER BY created_at ASC")
     fun watchPending(): Flow<List<SyncOutboxEntity>>
@@ -175,6 +195,9 @@ interface SyncOutboxDao {
     @Query("DELETE FROM sync_outbox WHERE owner_id = :ownerId")
     suspend fun deleteForOwner(ownerId: String): Int
 
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE owner_id = :ownerId AND last_error IS NOT NULL")
+    suspend fun countRejectedForOwner(ownerId: String): Int
+
     /** Count rows owned by [ownerId], without deleting. For preview before erase. */
     @Query("SELECT COUNT(*) FROM sync_outbox WHERE owner_id = :ownerId")
     suspend fun countForOwner(ownerId: String): Int
@@ -200,6 +223,12 @@ interface SyncOutboxDao {
         ownerId: String,
         profileId: String,
     ): Int
+
+    @Query("SELECT * FROM sync_outbox WHERE patch_id = :id")
+    suspend fun getByPatchId(id: String): SyncOutboxEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(entity: SyncOutboxEntity): Long
 
     /** Insert a new patch */
     @Insert(onConflict = OnConflictStrategy.REPLACE)

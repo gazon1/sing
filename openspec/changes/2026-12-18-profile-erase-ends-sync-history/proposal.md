@@ -13,6 +13,7 @@ case as well.
 - Bind each inbound operation to the lifetime of the profile it started for.
 - Erase profile-scoped sync metadata in the transaction that erases the profile.
 - Preserve the account-scoped deletion announcement and unrelated scopes.
+- Rotate the owner incarnation in the atomic account erase approved for this PR.
 - Prove both commit orders, restoration, cancellation and retry on one real
   database with independent instances.
 

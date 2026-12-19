@@ -8,12 +8,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-/** Characterization for REQ-OS-033 in the separate shelf visibility change. */
+/** A shelved rejection remains visible after the pull completes. */
 @Tag("slow")
 @Tag("slow:data")
 class SyncShelfVisibilityTest {
     @Test
-    fun `a cycle with a newly shelved patch still reports idle`() =
+    fun `a cycle with a newly shelved patch reports a rejected change`() =
         runTest {
             SyncReliabilityFixture().use { fixture ->
                 fixture.seed()
@@ -31,7 +31,8 @@ class SyncShelfVisibilityTest {
                     val outcome = assertIs<SyncOutcome.Completed>(engine.syncOnce())
                     assertEquals(1, outcome.push.getOrThrow().failed)
                     assertTrue(outcome.pull.isSuccess)
-                    assertEquals(SyncEngineStatus.Idle, engine.status.value)
+                    assertEquals(SyncEngineStatus.ChangeRejected, engine.status.value)
+                    assertEquals(1, outcome.push.getOrThrow().pending)
                     assertTrue(engine.lastPush.value?.isSuccess == true)
                     assertTrue(engine.lastPull.value?.isSuccess == true)
                 }

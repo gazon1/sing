@@ -25,6 +25,7 @@ internal class SyncRepositoryImpl(
     private val log: Logger = Logger.withTag("SyncRepository"),
 ) : SyncRepository {
     override val status: StateFlow<SyncEngineStatus> = runner.status
+    override val pendingSync = engine.pendingSync
     override val lastPush: StateFlow<Result<PushSummary>?> = runner.lastPush
     override val lastPull: StateFlow<Result<PullSummary>?> = runner.lastPull
 

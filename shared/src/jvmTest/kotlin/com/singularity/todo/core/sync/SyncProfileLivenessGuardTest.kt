@@ -3,12 +3,19 @@ package com.singularity.todo.core.sync
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
 import com.singularity.todo.core.database.ProfileEntity
+import com.singularity.todo.feature.auth.OwnerRowIds
+import com.singularity.todo.feature.auth.OwnerScopedEraser
+import com.singularity.todo.test.helpers.MutableClock
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -471,6 +478,110 @@ class SyncProfileLivenessGuardTest {
                 "and the refused event was not shelved",
             )
         }
+
+    @Test
+    fun `a pull from an erased profile cannot shelve in its restored incarnation`() =
+        runTest {
+            SyncReliabilityFixture().use { disk ->
+                disk.seed()
+                val active = SyncReliabilitySeed.liveScope
+                val event =
+                    syncEvent {
+                        serverLsn = 10
+                        profileId = active.profileId
+                        createdAt = 1L
+                        data = JsonPrimitive("malformed")
+                    }
+                val api = HeldPull(event, active.ownerId)
+                disk.engine(this, api, MutableClock(), active).use { engine ->
+                    engine.registerApplyingHandler(DocType.Task, PullEventHandler(writer = fakeSyncDocumentWriter())) {
+                        error("A malformed document must not be written")
+                    }
+                    val running = async { engine.syncOnce() }
+                    api.requested.await()
+                    val other = disk.anotherInstance()
+                    val original = assertNotNull(other.profileDao().getById(active.profileId))
+                    other.profileDao().deleteById(active.profileId)
+                    other.profileDao().upsert(original)
+                    api.resume.complete(Unit)
+
+                    val pull = assertIs<SyncOutcome.Completed>(running.await()).pull
+                    assertTrue(pull.isFailure)
+                    assertTrue(
+                        disk.db
+                            .syncDeadLetterDao()
+                            .getAll()
+                            .isEmpty(),
+                        "The old pull cannot write the restored profile's shelf",
+                    )
+                    assertNull(
+                        disk.db
+                            .syncStateDao()
+                            .get(active.ownerId, active.profileId)
+                            ?.lastSuccessfulSyncAt,
+                    )
+                }
+            }
+        }
+
+    @Test
+    fun `an account pull held across owner erase cannot restore erased diagnostics`() =
+        runTest {
+            SyncReliabilityFixture().use { disk ->
+                disk.seed()
+                val active = SyncScope.account(SyncReliabilitySeed.OWNER)
+                val event =
+                    syncEvent {
+                        serverLsn = 10
+                        entityType = DocType.Profile
+                        createdAt = 1L
+                        data = JsonPrimitive("malformed account document")
+                    }
+                val api = HeldPull(event, active.ownerId)
+                disk.engine(this, api, MutableClock(), active).use { engine ->
+                    engine.registerApplyingHandler(
+                        DocType.Profile,
+                        PullEventHandler(writer = fakeSyncDocumentWriter()),
+                    ) {
+                        error("A malformed document must not be written")
+                    }
+                    val running = async { engine.syncOnce() }
+                    api.requested.await()
+                    val other = disk.anotherInstance()
+                    // AccountSwitcher erases while the departing account's session is still
+                    // active. The database is shared, so the pull need not see any auth change.
+                    OwnerScopedEraser(other).erase(OwnerRowIds(active.ownerId, emptyList(), listOf(active.ownerId)))
+                    api.resume.complete(Unit)
+
+                    val pull = assertIs<SyncOutcome.Completed>(running.await()).pull
+                    assertTrue(pull.isFailure)
+                    assertEquals(
+                        0 to null,
+                        disk.db
+                            .syncDeadLetterDao()
+                            .getAll()
+                            .size to
+                            disk.db.syncStateDao().get(active.ownerId, active.profileId),
+                        "A completed owner erase must not be undone by in-flight work",
+                    )
+                }
+            }
+        }
+
+    private class HeldPull(event: SyncEvent, ownerId: String) :
+        FakeSyncApiClient(pullEvents = listOf(event), authenticatedAs = ownerId) {
+        val requested = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+
+        override suspend fun getEventsSince(
+            sinceLsn: Long,
+            limit: Int,
+        ): List<SyncEvent> {
+            requested.complete(Unit)
+            resume.await()
+            return super.getEventsSince(sinceLsn, limit)
+        }
+    }
 
     /** A profile row: the truth about a profile's life. */
     private fun profile(

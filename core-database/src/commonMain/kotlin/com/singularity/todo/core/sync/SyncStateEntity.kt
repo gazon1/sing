@@ -135,7 +135,42 @@ data class SyncStateEntity(
  */
 @Suppress("TooManyFunctions")
 @Dao
-interface SyncStateDao {
+interface SyncStateDao : SyncLifetimeQueries {
+    @Query(
+        "INSERT OR IGNORE INTO sync_owner_incarnations(owner_id, token, legacy_cursor_allowed) " +
+            "VALUES(:ownerId, lower(hex(randomblob(16))), 1)",
+    )
+    suspend fun createOwnerIncarnation(ownerId: String)
+
+    @Query(
+        "INSERT INTO sync_owner_incarnations(owner_id, token, legacy_cursor_allowed) " +
+            "VALUES(:ownerId, lower(hex(randomblob(16))), 0) " +
+            "ON CONFLICT(owner_id) DO UPDATE SET token = excluded.token, legacy_cursor_allowed = 0",
+    )
+    suspend fun rotateOwnerIncarnation(ownerId: String)
+
+    @Query("SELECT * FROM profile_incarnations")
+    suspend fun profileIncarnations(): List<ProfileIncarnation>
+
+    @Transaction
+    suspend fun capturePull(
+        scope: SyncScope,
+        adopted: SyncStateEntity,
+    ): PullStart {
+        createOwnerIncarnation(scope.ownerId)
+        val owner = checkNotNull(ownerIncarnation(scope.ownerId))
+        val profiles = profileIncarnations().associate { it.profileId to it.token }
+        val state = ensureRowForLiveProfile(scope.ownerId, scope.profileId, adopted)
+        return PullStart(state?.lastLsn ?: 0, InboundLifetime(scope, owner.token, profiles))
+    }
+
+    private suspend fun adoptedForLifetime(row: SyncStateEntity): SyncStateEntity {
+        val ownerAllows = ownerIncarnation(row.ownerId)?.legacyCursorAllowed != false
+        val profileAllows =
+            row.profileId == DEFAULT_PROFILE_ID || profileIncarnation(row.profileId)?.legacyCursorAllowed != false
+        return if (ownerAllows && profileAllows) row else row.copy(lastLsn = 0, lastSuccessfulSyncAt = null)
+    }
+
     @Query("SELECT * FROM sync_state WHERE owner_id = :ownerId AND profile_id = :profileId")
     suspend fun get(
         ownerId: String,
@@ -192,11 +227,13 @@ interface SyncStateDao {
         profileId: String,
         adopted: SyncStateEntity,
     ): SyncStateEntity? {
+        if (!acceptsInbound(SyncScope(ownerId, profileId))) return null
         if (profileId.isNotEmpty() && profileId != DEFAULT_PROFILE_ID && !profileRowExists(profileId)) return null
         // IGNORE, not REPLACE: two scopes can initialise concurrently, and whichever
         // loses the race must not overwrite the row that won with a different one.
-        insertIfAbsent(adopted)
-        return get(ownerId, profileId) ?: adopted
+        val row = adoptedForLifetime(adopted)
+        insertIfAbsent(row)
+        return get(ownerId, profileId) ?: row
     }
 
     /**
@@ -229,14 +266,21 @@ interface SyncStateDao {
         lsn: Long,
         adopted: SyncStateEntity?,
     ): Boolean {
+        if (!acceptsInbound(SyncScope(ownerId, profileId))) return false
         if (profileId.isNotEmpty() && profileId != DEFAULT_PROFILE_ID && !profileRowExists(profileId)) return false
         if (get(ownerId, profileId) == null) {
             val row = adopted ?: return false
-            insertIfAbsent(row)
+            insertIfAbsent(adoptedForLifetime(row))
         }
         setLastLsn(ownerId, profileId, lsn)
         return true
     }
+
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM sync_outbox WHERE owner_id = :ownerId) OR " +
+            "EXISTS(SELECT 1 FROM sync_dead_letter WHERE owner_id = :ownerId AND patch_id NOT LIKE 'pull:%')",
+    )
+    suspend fun hasPendingChanges(ownerId: String): Boolean
 
     /**
      * Records a successful sync for a scope whose profile is still there.
@@ -247,7 +291,7 @@ interface SyncStateDao {
      * The account scope is exempt, for the reason [ensureRowForLiveProfile] gives:
      * it names no profile, so no profile can have been deleted under it.
      *
-     * @return whether the mark was recorded.
+     * @return whether the scope is still live. Outstanding outbound work leaves the timestamp untouched.
      */
     @Transaction
     suspend fun recordSuccessfulSyncForLiveProfile(
@@ -256,10 +300,17 @@ interface SyncStateDao {
         at: Long,
         adopted: SyncStateEntity?,
     ): Boolean {
-        if (profileId.isNotEmpty() && profileId != DEFAULT_PROFILE_ID && !profileRowExists(profileId)) return false
+        if (!acceptsInbound(SyncScope(ownerId, profileId)) ||
+            (profileId.isNotEmpty() && profileId != DEFAULT_PROFILE_ID && !profileRowExists(profileId))
+        ) {
+            return false
+        }
+        // Verify the queue in the same transaction as the timestamp. A new edit
+        // that committed during the pull cannot be reported as delivered.
+        if (hasPendingChanges(ownerId)) return true
         if (get(ownerId, profileId) == null) {
             val row = adopted ?: return false
-            insertIfAbsent(row)
+            insertIfAbsent(adoptedForLifetime(row))
         }
         setLastSuccessfulSyncAt(ownerId, profileId, at)
         return true
