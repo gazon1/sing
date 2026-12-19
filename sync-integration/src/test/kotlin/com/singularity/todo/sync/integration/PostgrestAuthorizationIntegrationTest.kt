@@ -1,0 +1,709 @@
+package com.singularity.todo.sync.integration
+
+import com.singularity.todo.core.error.AppError
+import com.singularity.todo.core.sync.BatchPushRequest
+import com.singularity.todo.core.sync.DeltaPatch
+import com.singularity.todo.core.sync.DocType
+import com.singularity.todo.core.sync.FieldChange
+import com.singularity.todo.core.sync.FieldOp
+import com.singularity.todo.core.sync.Hlc
+import com.singularity.todo.core.sync.SupabaseSyncApiClient
+import com.singularity.todo.core.sync.SyncContract
+import com.singularity.todo.core.sync.SyncRpc
+import com.singularity.todo.core.sync.binary.ProtobufSyncApiClient
+import com.singularity.todo.core.sync.binary.SyncBinaryResponse
+import com.singularity.todo.core.sync.binary.SyncBinaryTransport
+import com.singularity.todo.sync.ingress.PostgrestAuthenticatedSyncRpc
+import com.singularity.todo.sync.ingress.SyncIngressCodec
+import com.singularity.todo.sync.ingress.syncIngressRoutes
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsBytes
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.contentType
+import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import java.sql.Connection
+import java.sql.DriverManager
+import java.util.Base64
+import java.util.UUID
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import com.singularity.todo.sync.proto.v1.HealthRequest as ProtoHealthRequest
+import com.singularity.todo.sync.proto.v1.HealthResponse as ProtoHealthResponse
+
+/*
+ * The authorization boundary, proved against a REAL PostgREST (#3756).
+ *
+ * ## What is being claimed
+ *
+ * That the binary ingress does not widen the caller's rights. The claim is
+ * about the SERVER's answer, so it has to be asked of the server: a token that
+ * says who the caller is, a server that verifies it, a database that turns it
+ * into a session role, and the row-level policies that read the caller's
+ * account out of that role.
+ *
+ * ## What this suite does NOT claim
+ *
+ * It does not claim that the SQL is right: the other suite in this module
+ * (`PostgresSyncTransportIntegrationTest`) is about that, and it reaches the
+ * functions over JDBC. A JDBC call sets the claim by hand, so it can prove
+ * what the functions do with a caller - and it CANNOT prove that a token was
+ * verified, because nothing verifies it there. The two suites therefore prove
+ * two different things, and this one is the one that proves the token.
+ *
+ * ## What it runs against
+ *
+ * A PostgREST and a PostgreSQL, named on the command line:
+ *
+ *     ./gw :sync-integration:postgrestIntegrationTest \
+ *         -Psync.postgres.dsn=jdbc:postgresql://user:pass@host:5432/postgres \
+ *         -Psync.postgrest.url=http://127.0.0.1:3000 \
+ *         -Psync.postgrest.jwt.secret=<the secret PostgREST verifies with>
+ *
+ * The database must carry this repository's sync schema (the same one the
+ * other suite needs) and the PLATFORM's part - the API roles, the identity
+ * function and the privileges - which the suite installs itself, because the
+ * platform provides them and the repository does not.
+ *
+ * ## The tokens are real
+ *
+ * They are signed with the secret PostgREST verifies with, by this suite, in
+ * this file: a header, a payload, an HMAC-SHA256 signature. A token with a
+ * signature PostgREST cannot check is refused by PostgREST - and that refusal
+ * is one of the tests, because a suite that only ever sends tokens the server
+ * accepts has not shown that the server checks them.
+ */
+class PostgrestAuthorizationIntegrationTest {
+    /** The database. The run fails without it - it never skips. */
+    private val dsn: String =
+        requireNotNull(
+            System.getProperty("sync.postgres.dsn")?.takeIf { it.isNotBlank() },
+        ) {
+            "The authorization suite needs the same PostgreSQL the other integration suite needs: " +
+                "-Psync.postgres.dsn=jdbc:postgresql://host:port/postgres"
+        }
+
+    /** The PostgREST that verifies the tokens. The run fails without it - it never skips. */
+    private val postgrestUrl: String =
+        requireNotNull(
+            System.getProperty("sync.postgrest.url")?.takeIf { it.isNotBlank() },
+        ) {
+            "The authorization suite needs a PostgREST to ask: -Psync.postgrest.url=http://127.0.0.1:3000"
+        }
+
+    /** The secret PostgREST verifies the tokens with. The run fails without it - it never skips. */
+    private val jwtSecret: String =
+        requireNotNull(
+            System.getProperty("sync.postgrest.jwt.secret")?.takeIf { it.isNotBlank() },
+        ) {
+            "The authorization suite needs the secret PostgREST verifies the tokens with: " +
+                "-Psync.postgrest.jwt.secret=<the secret>"
+        }
+
+    /** The accounts this test uses. Fresh ones, so a run cannot lean on a previous one. */
+    private val jsonOwner: String = UUID.randomUUID().toString()
+
+    private val protobufOwner: String = UUID.randomUUID().toString()
+
+    private val strangerOwner: String = UUID.randomUUID().toString()
+
+    /** The tag that makes this run's entity ids its own. */
+    private val runTag: String = UUID.randomUUID().toString().take(8)
+
+    private lateinit var observer: Connection
+
+    private lateinit var http: HttpClient
+
+    @BeforeEach
+    fun prepareThePlatform() {
+        observer = DriverManager.getConnection(dsn)
+        installThePlatform()
+        listOf(jsonOwner, protobufOwner, strangerOwner).forEach { account(it) }
+        http = HttpClient(CIO)
+    }
+
+    @AfterEach
+    fun cleanUp() {
+        http.close()
+        listOf(jsonOwner, protobufOwner, strangerOwner).forEach { owner ->
+            observer.prepareStatement("delete from sync_tasks where owner_id = ?::uuid").use {
+                it.setString(1, owner)
+                it.executeUpdate()
+            }
+            observer.prepareStatement("delete from auth.users where id = ?::uuid").use {
+                it.setString(1, owner)
+                it.executeUpdate()
+            }
+        }
+        observer.close()
+    }
+
+    @Test
+    fun `the account the server sees is the caller's, on both wires`() =
+        runTest {
+            // The JSON path asks the server over HTTP, with the caller's own
+            // token. The answer names the account the server derived from it.
+            assertEquals(jsonOwner, healthOwnerOverJson(jsonOwner))
+
+            // The binary path goes through the ingress, which forwards the same
+            // token. The answer names the same kind of account - the caller's,
+            // and not one the ingress chose.
+            assertEquals(protobufOwner, healthOwnerOverProtobuf(protobufOwner))
+        }
+
+    @Test
+    fun `a patch over the binary wire lands in the caller's own account`() =
+        runTest {
+            val answer = protobufClient(token(protobufOwner)).batchPush(patch("patch-1", entity("task-proto")))
+
+            assertTrue(answer.results.single().ok)
+            // The database decided that from the token, not from the request:
+            // the request carries no owner at all.
+            assertEquals(protobufOwner, ownerOf(entity("task-proto")))
+        }
+
+    @Test
+    fun `one account's traffic is invisible to another, on both wires`() =
+        runTest {
+            val json = SupabaseSyncApiClient(jsonRpc(token(jsonOwner)))
+            val protobuf = protobufClient(token(protobufOwner))
+            val strangerJson = SupabaseSyncApiClient(jsonRpc(token(strangerOwner)))
+            val strangerProtobuf = protobufClient(token(strangerOwner))
+
+            json.batchPush(patch("patch-1", entity("task-json")))
+            protobuf.batchPush(patch("patch-2", entity("task-proto")))
+
+            // The stranger sees nothing on either wire.
+            assertTrue(
+                strangerJson.getEventsSincePage(0, 50, SyncContract.CURRENT_CAPABILITIES).events.isEmpty(),
+            )
+            assertTrue(
+                strangerProtobuf.getEventsSincePage(0, 50, SyncContract.CURRENT_CAPABILITIES).events.isEmpty(),
+            )
+
+            // And when the stranger writes, the write lands in the stranger's
+            // own account.
+            strangerProtobuf.batchPush(patch("patch-3", entity("task-stranger")))
+            assertEquals(strangerOwner, ownerOf(entity("task-stranger")))
+            assertEquals(jsonOwner, ownerOf(entity("task-json")))
+            assertEquals(protobufOwner, ownerOf(entity("task-proto")))
+        }
+
+    @Test
+    fun `a token the server cannot verify is refused, and nothing is written`() =
+        runTest {
+            val forged = token(strangerOwner, secret = "a-different-secret-the-server-does-not-know")
+
+            // The JSON path: the server refuses the token.
+            val jsonFailure =
+                assertFailsWith<AppError> {
+                    SupabaseSyncApiClient(jsonRpc(forged)).batchPush(patch("patch-1", entity("task-forged")))
+                }
+            assertTrue(
+                jsonFailure.message?.contains("401") == true,
+                "the server refused the token with something the test cannot read: ${jsonFailure.message}",
+            )
+
+            // The binary path: the ingress forwards the token verbatim, so the
+            // server refuses it exactly as it refused the JSON one.
+            val protobufFailure =
+                assertFailsWith<AppError> {
+                    protobufClient(forged).batchPush(patch("patch-2", entity("task-forged-proto")))
+                }
+            assertTrue(
+                protobufFailure.message?.contains("401") == true,
+                "the ingress did not pass the refusal through: ${protobufFailure.message}",
+            )
+
+            // And nothing was written: a refused token is not a caller.
+            assertNull(ownerOf(entity("task-forged")))
+            assertNull(ownerOf(entity("task-forged-proto")))
+        }
+
+    @Test
+    fun `a request without the caller's identity is refused by the server`() =
+        runTest {
+            // The anon key is a publishable key: it says which project the
+            // request came through and nothing about WHO it is. The server
+            // therefore has no caller to work with, and says so.
+            val anonymous = token(null, role = "anon")
+
+            val failure =
+                assertFailsWith<AppError> {
+                    SupabaseSyncApiClient(jsonRpc(anonymous)).batchPush(patch("patch-1", entity("task-anon")))
+                }
+
+            assertTrue(
+                failure.message?.contains("401") == true,
+                "the server let a request without an identity through: ${failure.message}",
+            )
+            assertNull(ownerOf(entity("task-anon")), "a request without an identity wrote something")
+        }
+
+    @Test
+    fun `the row-level policies keep the accounts apart`() =
+        runTest {
+            // The repository's migration takes the sync tables AWAY from the
+            // `authenticated` role: the tables are reachable only through the
+            // sync functions. That is stricter than the policy, and it would
+            // make this proof say nothing - a stranger would be refused by the
+            // missing privilege, not by the policy.
+            //
+            // So the privilege is given back FOR THE LENGTH OF THIS PROOF,
+            // and taken away again right after it. What is proved here is the
+            // policy: with the table in reach, the policy is what separates
+            // the accounts.
+            grantTableAccess()
+            try {
+                SupabaseSyncApiClient(jsonRpc(token(jsonOwner))).batchPush(patch("patch-1", entity("task-json")))
+
+                // The owner sees their own row.
+                assertEquals(listOf(entity("task-json")), rowsVisibleTo(jsonOwner))
+
+                // The stranger sees nothing - the policy reads the account out
+                // of the session the token produced, and the stranger's
+                // session says something else.
+                assertEquals(emptyList(), rowsVisibleTo(strangerOwner))
+
+                // And the stranger cannot write into somebody else's account,
+                // not even by naming the owner in the row: the policy checks
+                // the owner of the row against the owner of the session.
+                val refused =
+                    assertFailsWith<AppError> {
+                        insertRow(strangerOwner, ownerId = jsonOwner)
+                    }
+                assertTrue(
+                    refused.message?.contains("403") == true || refused.message?.contains("401") == true,
+                    "the server's refusal of somebody else's row was not a refusal: ${refused.message}",
+                )
+                assertEquals(
+                    listOf(entity("task-json")),
+                    rowsVisibleTo(jsonOwner),
+                    "the refused row was written after all",
+                )
+            } finally {
+                revokeTableAccess()
+            }
+        }
+
+    @Test
+    fun `the two wires reach the same server state`() =
+        runTest {
+            // The same account on both wires. What one wire writes, the
+            // other reads - so the two transports are two ways to the SAME
+            // server and not two servers.
+            SupabaseSyncApiClient(jsonRpc(token(jsonOwner))).batchPush(patch("patch-1", entity("task-json")))
+            protobufClient(token(jsonOwner)).batchPush(patch("patch-2", entity("task-proto")))
+
+            val overProtobuf =
+                protobufClient(token(jsonOwner))
+                    .getEventsSincePage(0, 50, SyncContract.CURRENT_CAPABILITIES)
+                    .events
+                    .map { it.entityId }
+            val overJson =
+                SupabaseSyncApiClient(jsonRpc(token(jsonOwner)))
+                    .getEventsSincePage(0, 50, SyncContract.CURRENT_CAPABILITIES)
+                    .events
+                    .map { it.entityId }
+
+            assertEquals(overJson, overProtobuf, "the two wires saw different server states")
+            assertTrue(entity("task-json") in overJson, "the JSON write is missing from the server state")
+            assertTrue(entity("task-proto") in overJson, "the Protobuf write is missing from the server state")
+        }
+
+    @Test
+    fun `a request cannot name somebody else's account`() =
+        runTest {
+            // The request names an owner - a field the server does not let a
+            // caller write. The owner of a row is the server's own reading of
+            // the token, so a field in the request cannot move a row into
+            // another account.
+            protobufClient(token(protobufOwner)).batchPush(
+                patch(
+                    patchId = "patch-1",
+                    entityId = entity("task-forged-owner"),
+                    extraOps =
+                        listOf(
+                            FieldChange(
+                                field = "owner_id",
+                                op = FieldOp.SET,
+                                value = JsonPrimitive(strangerOwner),
+                            ),
+                        ),
+                ),
+            )
+
+            val owner = ownerOf(entity("task-forged-owner"))
+            assertTrue(
+                owner == null || owner == protobufOwner,
+                "the request put the row into somebody else's account: $owner",
+            )
+        }
+
+    // The wiring ----------------------------------------------------------------
+
+    /**
+     * The JSON transport, over HTTP, with the caller's own token.
+     *
+     * The same call the Supabase SDK makes - a POST to `/rpc/{function}` with
+     * the session's token - and the same client on top of it
+     * ([SupabaseSyncApiClient]), so the payload builders and the refusals are
+     * the production ones.
+     */
+    private fun jsonRpc(bearer: String): SyncRpc =
+        object : SyncRpc {
+            override suspend fun call(
+                function: String,
+                params: JsonObject,
+            ): String {
+                val response =
+                    http.post(postgrestUrl.trimEnd('/') + "/rpc/" + function) {
+                        contentType(ContentType.Application.Json)
+                        header(HttpHeaders.Authorization, "Bearer $bearer")
+                        // The publishable key: it says which project the
+                        // request came through and NOTHING about who the
+                        // caller is. The identity comes from the token in
+                        // the Authorization header, and this suite proves it
+                        // by showing that a different key changes nothing.
+                        header("apikey", anonKey())
+                        setBody(params.toString())
+                    }
+                if (response.status.value !in 200..299) {
+                    throw AppError.Network(
+                        "PostgREST refused $function with HTTP " + response.status.value + ": " + response.bodyAsText(),
+                        code = "sync.rpc_failed",
+                    )
+                }
+                return response.bodyAsText()
+            }
+        }
+
+    /**
+     * The Protobuf transport, through the ingress's real routes.
+     *
+     * The door the deployed service has: a body, an `Authorization` header and
+     * the codec behind it. The codec's backend is the production PostgREST
+     * caller, so the token the caller sent is the token PostgREST verifies.
+     */
+    private fun protobufClient(bearer: String): ProtobufSyncApiClient {
+        val backend = PostgrestAuthenticatedSyncRpc(postgrestUrl, anonKey(), http)
+        return ProtobufSyncApiClient(
+            object : SyncBinaryTransport {
+                override suspend fun post(
+                    path: String,
+                    body: ByteArray,
+                ): SyncBinaryResponse {
+                    var answer: SyncBinaryResponse? = null
+                    testApplication {
+                        application { syncIngressRoutes(SyncIngressCodec(backend)) }
+                        val response =
+                            client.post(path) {
+                                header(HttpHeaders.Authorization, "Bearer $bearer")
+                                contentType(ContentType.Application.OctetStream)
+                                setBody(body)
+                            }
+                        answer = SyncBinaryResponse(response.status.value, response.bodyAsBytes())
+                    }
+                    return answer ?: error("The ingress answered with nothing at all.")
+                }
+            },
+        )
+    }
+
+    /** The patch every transport pushes: the same shape, the same clock, the same field. */
+    private fun patch(
+        patchId: String,
+        entityId: String,
+        extraOps: List<FieldChange> = emptyList(),
+    ): BatchPushRequest =
+        BatchPushRequest(
+            protocolVersion = SyncContract.CURRENT_PROTOCOL_VERSION,
+            deviceId = "device-1",
+            profileId = "profile-1",
+            patches =
+                listOf(
+                    DeltaPatch(
+                        patchId = patchId,
+                        entityId = entityId,
+                        entityType = DocType.Task,
+                        baseVersion = 0,
+                        hlc = Hlc("1700000000000:0:device-1"),
+                        ops =
+                            listOf(
+                                FieldChange(
+                                    field = "title",
+                                    op = FieldOp.SET,
+                                    value = JsonPrimitive("Buy milk"),
+                                ),
+                            ) + extraOps,
+                    ),
+                ),
+        )
+
+    /** The account the health answer names, over the JSON transport. */
+    private suspend fun healthOwnerOverJson(owner: String): String {
+        val answer = jsonRpc(token(owner)).call("sync_health", JsonObject(emptyMap()))
+        val health = Json.parseToJsonElement(answer).jsonObject
+        return health["ownerId"]?.jsonPrimitive?.content
+            ?: error("The health answer named no account: " + answer)
+    }
+
+    /** The account the health answer names, over the Protobuf transport. */
+    private suspend fun healthOwnerOverProtobuf(owner: String): String {
+        val backend = PostgrestAuthenticatedSyncRpc(postgrestUrl, anonKey(), http)
+        val body = ProtoHealthRequest.ADAPTER.encode(ProtoHealthRequest())
+        val answer = SyncIngressCodec(backend).health(body, "Bearer " + token(owner))
+        return ProtoHealthResponse.ADAPTER.decode(answer).owner_id
+    }
+
+    // The server's own answer, read directly ------------------------------------
+
+    /** The rows a caller sees when it reads the table itself. */
+    private suspend fun rowsVisibleTo(owner: String): List<String> {
+        val callerToken = token(owner)
+        val response =
+            http.get(postgrestUrl.trimEnd('/') + "/sync_tasks?select=id") {
+                header(HttpHeaders.Authorization, "Bearer $callerToken")
+                header("apikey", anonKey())
+            }
+        if (response.status.value !in 200..299) {
+            error("The server refused the read with HTTP " + response.status.value + ".")
+        }
+        val rows = Json.parseToJsonElement(response.bodyAsText()) as? JsonArray ?: JsonArray(emptyList())
+        return rows.map { (it as JsonObject)["id"].toString().trim('"') }
+    }
+
+    /** A row written straight into the table, naming the owner it claims. */
+    private suspend fun insertRow(
+        caller: String,
+        ownerId: String,
+    ) {
+        val callerToken = token(caller)
+        val response =
+            http.post(postgrestUrl.trimEnd('/') + "/sync_tasks") {
+                contentType(ContentType.Application.Json)
+                header(HttpHeaders.Authorization, "Bearer $callerToken")
+                header("apikey", anonKey())
+                setBody(
+                    """{"id":"${entity(
+                        "task-written",
+                    )}","owner_id":"$ownerId","profile_id":"profile-1","doc":{},"server_version":1}""",
+                )
+            }
+        if (response.status.value !in 200..299) {
+            throw AppError.Network(
+                "PostgREST refused the insert with HTTP " + response.status.value + ".",
+                code = "sync.rpc_failed",
+            )
+        }
+    }
+
+    // The database, read directly -----------------------------------------------
+
+    /**
+     * The id of an entity, with this run's tag on it.
+     *
+     * The table's primary key is the entity id ALONE, so a row an earlier run
+     * left behind would collide with this one's and the write would be
+     * refused - a refusal that says nothing about the transport. The tag makes
+     * every run write rows of its own, and the suite then leans on nothing but
+     * the database it was given.
+     */
+    private fun entity(base: String): String = "$base-$runTag"
+
+    private fun account(owner: String) {
+        observer
+            .prepareStatement(
+                """
+                insert into auth.users (id, aud, role, email, raw_app_meta_data, raw_user_meta_data,
+                                        created_at, updated_at, instance_id)
+                values (?::uuid, 'authenticated', 'authenticated', ?, '{}'::jsonb, '{}'::jsonb,
+                        now(), now(), '00000000-0000-0000-0000-000000000000'::uuid)
+                """.trimIndent(),
+            ).use {
+                it.setString(1, owner)
+                it.setString(2, "$owner@sync.test")
+                it.executeUpdate()
+            }
+    }
+
+    /** The account a task belongs to. */
+    private fun ownerOf(entityId: String): String? =
+        query("select owner_id::text from sync_tasks where id = ?", entityId)
+
+    private fun query(
+        sql: String,
+        vararg arguments: String,
+    ): String? {
+        observer.prepareStatement(sql).use { statement ->
+            arguments.forEachIndexed { index, argument -> statement.setString(index + 1, argument) }
+            statement.executeQuery().use { rows ->
+                return if (rows.next()) rows.getString(1) else null
+            }
+        }
+    }
+
+    // The platform, installed ----------------------------------------------------
+
+    /**
+     * The table privilege, given for the length of the policy proof.
+     *
+     * The repository's migration revokes it from `authenticated`; this proof
+     * needs it back, so that the POLICY is what refuses the stranger and not
+     * the missing privilege. The privilege is taken away again right after
+     * the proof - the database is left as the migration left it.
+     */
+    private fun grantTableAccess() {
+        observer
+            .prepareStatement("grant select, insert on sync_tasks to authenticated")
+            .use { it.executeUpdate() }
+    }
+
+    /** The table privilege, taken back: the database as the migration left it. */
+    private fun revokeTableAccess() {
+        observer
+            .prepareStatement("revoke select, insert on sync_tasks from authenticated")
+            .use { it.executeUpdate() }
+    }
+
+    /**
+     * The platform's part of the database.
+     *
+     * The API roles, the identity function the schema reads, and the
+     * usage of the public schema. None of it belongs to this repository:
+     * Supabase provides it, and a plain PostgreSQL does not - so the suite
+     * installs what the schema expects, and says in the schema's own terms what
+     * it is.
+     *
+     * What the API roles may DO with the sync tables and the sync functions is
+     * NOT installed here: that is this repository's own, and its migrations say
+     * it - the functions are reachable by `authenticated` and the tables are
+     * not. A suite that granted the tables to make its life easy would be
+     * proving a configuration the product does not have.
+     */
+    private fun installThePlatform() {
+        observer.createStatement().use { statement ->
+            statement.execute(PLATFORM)
+        }
+    }
+
+    /**
+     * A signed token for the caller.
+     *
+     * The token is signed with the secret PostgREST verifies with, so the server
+     * checks it the way it checks any other. A token with a different secret is
+     * signed the same way - and is refused, which is the point of one of the
+     * tests.
+     */
+    private fun token(
+        subject: String?,
+        role: String = "authenticated",
+        secret: String = jwtSecret,
+    ): String {
+        val header =
+            buildJsonObject {
+                put("alg", "HS256")
+                put("typ", "JWT")
+            }.toString()
+        val claims =
+            buildJsonObject {
+                subject?.let { put("sub", it) }
+                put("role", role)
+                put("aud", "authenticated")
+                put("iat", 1_700_000_000)
+                put("exp", 4_102_444_800)
+            }.toString()
+        val signingInput = base64Url(header.toByteArray()) + "." + base64Url(claims.toByteArray())
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(secret.toByteArray(), "HmacSHA256"))
+        val signature = base64Url(mac.doFinal(signingInput.toByteArray()))
+        return signingInput + "." + signature
+    }
+
+    /**
+     * The publishable key.
+     *
+     * The anon role, signed with the server's own secret: it says which
+     * project the request came through and NOTHING about who the caller is.
+     * Every request in this suite carries it as the `apikey`, and the account
+     * the server acts as is the one the `Authorization` header names - which
+     * is the whole point of the proof.
+     */
+    private fun anonKey(): String = token(null, role = "anon")
+
+    private companion object {
+        /**
+         * The platform's part, in one script.
+         *
+         * The identity function reads the claims the way Supabase's does today:
+         * the whole claims document PostgREST sets, and the single claim the
+         * older PostgREST set. A token that says who the caller is therefore
+         * becomes `auth.uid()` - which is what every row-level policy and every
+         * sync function reads.
+         */
+        const val PLATFORM =
+            """
+            do $$
+            begin
+                if not exists (select 1 from pg_roles where rolname = 'anon') then
+                    create role anon nologin noinherit;
+                end if;
+                if not exists (select 1 from pg_roles where rolname = 'authenticated') then
+                    create role authenticated nologin noinherit;
+                end if;
+                if not exists (select 1 from pg_roles where rolname = 'service_role') then
+                    create role service_role nologin noinherit bypassrls;
+                end if;
+            end
+            $$;
+
+            create schema if not exists auth;
+
+            create table if not exists auth.users (
+                id uuid primary key,
+                aud text,
+                role text,
+                email text,
+                raw_app_meta_data jsonb,
+                raw_user_meta_data jsonb,
+                created_at timestamptz,
+                updated_at timestamptz,
+                instance_id uuid
+            );
+
+            create or replace function auth.uid() returns uuid language sql stable as $$
+                select coalesce(
+                    nullif(current_setting('request.jwt.claim.sub', true), ''),
+                    (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')
+                )::uuid
+            $$;
+
+            grant usage on schema public to anon, authenticated, service_role;
+            """
+    }
+}
+
+/** The base64 of the bytes, as a token carries it: no padding, and the URL alphabet. */
+private fun base64Url(bytes: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)

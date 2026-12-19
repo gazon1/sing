@@ -1,0 +1,279 @@
+package com.singularity.todo.sync.ingress
+
+import com.singularity.todo.core.sync.binary.SyncBinaryPaths
+import com.singularity.todo.sync.proto.v1.FieldOperation
+import com.singularity.todo.sync.proto.v1.HealthResponse
+import com.singularity.todo.sync.proto.v1.Patch
+import com.singularity.todo.sync.proto.v1.PushRequest
+import com.singularity.todo.sync.proto.v1.PushResponse
+import com.singularity.todo.sync.proto.v1.SetOperation
+import com.singularity.todo.sync.proto.v1.Value
+import com.singularity.todo.sync.proto.v1.ValueList
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsBytes
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonObject
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * The routes, over HTTP.
+ *
+ * ## What is being checked
+ *
+ * That the door behaves: a request without credentials is refused before the
+ * body is read, a request with credentials reaches the codec, and the answer
+ * comes back as the contract's bytes.
+ *
+ * The codec's own behaviour is checked by the contract test; what is checked
+ * here is the part that only exists at this layer - the status codes and the
+ * content type.
+ */
+@Tag("fast")
+class SyncIngressRoutesTest {
+    @Test
+    fun `a request without credentials is refused`() =
+        testApplication {
+            val backend = RecordingBackend()
+            application { syncIngressRoutes(SyncIngressCodec(backend)) }
+
+            val response = client.post(SyncBinaryPaths.PUSH) { setBody(ByteArray(0)) }
+
+            assertEquals(HttpStatusCode.Unauthorized, response.status)
+            assertEquals(0, backend.calls.size)
+        }
+
+    @Test
+    fun `a push answers with the contract's bytes`() =
+        testApplication {
+            val backend = RecordingBackend()
+            application { syncIngressRoutes(SyncIngressCodec(backend)) }
+
+            val response =
+                client.post(SyncBinaryPaths.PUSH) {
+                    header(HttpHeaders.Authorization, AUTHORIZATION)
+                    setBody(ByteArray(0))
+                }
+
+            assertEquals(HttpStatusCode.OK, response.status)
+            val answer = PushResponse.ADAPTER.decode(response.bodyAsBytes())
+            assertEquals(1, answer.results.size)
+            assertEquals("patch-1", answer.results.single().patch_id)
+        }
+
+    @Test
+    fun `the health answer names the account the server sees`() =
+        testApplication {
+            application { syncIngressRoutes(SyncIngressCodec(RecordingBackend())) }
+
+            val response =
+                client.post(SyncBinaryPaths.HEALTH) {
+                    header(HttpHeaders.Authorization, AUTHORIZATION)
+                    setBody(ByteArray(0))
+                }
+
+            assertEquals(HttpStatusCode.OK, response.status)
+            val answer = HealthResponse.ADAPTER.decode(response.bodyAsBytes())
+            assertTrue(answer.ok)
+            assertEquals(OWNER, answer.owner_id)
+        }
+
+    @Test
+    fun `the caller's own credentials reach the backend unchanged`() =
+        testApplication {
+            val backend = RecordingBackend()
+            application { syncIngressRoutes(SyncIngressCodec(backend)) }
+
+            client.post(SyncBinaryPaths.PUSH) {
+                header(HttpHeaders.Authorization, AUTHORIZATION)
+                setBody(ByteArray(0))
+            }
+
+            // The header goes to the database VERBATIM: the same string, byte
+            // for byte. An ingress that read the token and re-issued one would
+            // be deciding who the caller is - and it cannot.
+            assertEquals(AUTHORIZATION, backend.authorizations.single())
+        }
+
+    @Test
+    fun `a backend that refuses answers with the status it named`() =
+        testApplication {
+            application {
+                syncIngressRoutes(
+                    SyncIngressCodec(
+                        FailingBackend(SyncIngressFailure(status = 503, message = "the database refused")),
+                    ),
+                )
+            }
+
+            val response =
+                client.post(SyncBinaryPaths.PUSH) {
+                    header(HttpHeaders.Authorization, AUTHORIZATION)
+                    setBody(ByteArray(0))
+                }
+
+            assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
+        }
+
+    @Test
+    fun `a backend that fails in an unnamed way answers 502`() =
+        testApplication {
+            application {
+                syncIngressRoutes(
+                    SyncIngressCodec(FailingBackend(RuntimeException("the database is gone"))),
+                )
+            }
+
+            val response =
+                client.post(SyncBinaryPaths.PUSH) {
+                    header(HttpHeaders.Authorization, AUTHORIZATION)
+                    setBody(ByteArray(0))
+                }
+
+            assertEquals(HttpStatusCode.BadGateway, response.status)
+        }
+
+    @Test
+    fun `a cancelled request is not answered with a success`() =
+        testApplication {
+            application {
+                syncIngressRoutes(
+                    SyncIngressCodec(FailingBackend(CancellationException("the caller left"))),
+                )
+            }
+
+            val response =
+                client.post(SyncBinaryPaths.PUSH) {
+                    header(HttpHeaders.Authorization, AUTHORIZATION)
+                    setBody(ByteArray(0))
+                }
+
+            // A cancelled request is not a bad request and not an answer: the
+            // coroutine must end the way it was told to end, and the caller must
+            // not be told that the patch was applied. The route rethrows the
+            // cancellation instead of naming a status of its own, so what the
+            // caller sees is the server's default failure - never a success.
+            assertTrue(
+                response.status.value !in 200..299,
+                "a cancelled request must not look like an applied one",
+            )
+        }
+
+    @Test
+    fun `a request with a value the contract cannot carry is refused, and nothing is applied`() =
+        testApplication {
+            val backend = RecordingBackend()
+            application { syncIngressRoutes(SyncIngressCodec(backend)) }
+
+            // An array with an element that is not there at all. The
+            // contract cannot turn that into JSON without inventing a null,
+            // and a null would be a different document - so the request is
+            // refused, and the database is not asked anything about it.
+            val body =
+                PushRequest.ADAPTER.encode(
+                    PushRequest(
+                        device_id = "device-1",
+                        profile_id = "profile-1",
+                        patches =
+                            listOf(
+                                Patch(
+                                    patch_id = "patch-1",
+                                    entity_id = "task-1",
+                                    entity_type = "task",
+                                    ops =
+                                        listOf(
+                                            FieldOperation(
+                                                field_name = "title",
+                                                set_operation =
+                                                    SetOperation(
+                                                        field_value =
+                                                            Value(
+                                                                list_value =
+                                                                    ValueList(
+                                                                        values = listOf(Value()),
+                                                                    ),
+                                                            ),
+                                                    ),
+                                            ),
+                                        ),
+                                ),
+                            ),
+                    ),
+                )
+
+            val response =
+                client.post(SyncBinaryPaths.PUSH) {
+                    header(HttpHeaders.Authorization, AUTHORIZATION)
+                    setBody(body)
+                }
+
+            assertEquals(HttpStatusCode.BadRequest, response.status)
+            assertEquals(
+                0,
+                backend.calls.size,
+                "the request reached the database before it was refused",
+            )
+        }
+
+    /**
+     * The backend, and the record of what it was asked.
+     */
+    private class RecordingBackend : AuthenticatedSyncRpc {
+        val calls = mutableListOf<String>()
+
+        /** The credentials the backend was given, one per call. */
+        val authorizations = mutableListOf<String>()
+
+        override suspend fun call(
+            function: String,
+            params: JsonObject,
+            authorization: String,
+        ): String {
+            calls += function
+            authorizations += authorization
+            return when (function) {
+                "sync_batch_apply" -> {
+                    """
+                    {"results":[{"patchId":"patch-1","ok":true,"newVersion":7}]}
+                    """.trimIndent()
+                }
+
+                "sync_health" -> {
+                    """
+                    {"ok":true,"ownerId":"$OWNER","serverTs":1700000000000}
+                    """.trimIndent()
+                }
+
+                else -> {
+                    error("The backend has no answer for " + function)
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val AUTHORIZATION = "Bearer the-callers-own-token"
+        const val OWNER = "11111111-1111-1111-1111-111111111111"
+    }
+
+    /**
+     * A backend that fails the way the thing behind it fails.
+     *
+     * The failure it raises is the one the production backend raises: a named
+     * status when it knows one, and an unnamed failure when it does not.
+     */
+    private class FailingBackend(private val failure: Throwable) : AuthenticatedSyncRpc {
+        override suspend fun call(
+            function: String,
+            params: JsonObject,
+            authorization: String,
+        ): String = throw failure
+    }
+}

@@ -4,6 +4,7 @@ import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.error.TransportException
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.error.transportError
+import com.singularity.todo.core.sync.binary.SyncTransportMetrics
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -41,8 +42,17 @@ import kotlinx.serialization.json.jsonObject
  * means and which function to call; the other file decides what a field is called
  * and what an absent one defaults to.
  */
-class SupabaseSyncApiClient(private val rpc: SyncRpc) :
-    SyncApiClient,
+class SupabaseSyncApiClient(
+    private val rpc: SyncRpc,
+    /**
+     * The counters the rollout is measured by.
+     *
+     * The JSON wire counts itself the same way the binary wire does, so that
+     * "how much of the traffic is binary" is a question two counters answer
+     * and not a question about two different measurement systems.
+     */
+    private val metrics: SyncTransportMetrics = SyncTransportMetrics(),
+) : SyncApiClient,
     SyncDeviceApi {
     // No-op: production has no use for a post-batchPush callback.
     override var onBeforeResponseLoop: (
@@ -53,15 +63,21 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
     override suspend fun batchPush(request: BatchPushRequest): BatchPushResponse {
         val body =
             callRpc("sync_batch_apply") { function ->
-                rpc.call(function, buildJsonObject { put("p_patches", request.buildPatches()) })
+                rpc.call(function, request.toRpcPayload())
             }
-        return BatchPushResponse(
-            results =
-                body
-                    .readObject("the batch push response")
-                    .requiredArray("results", "the batch push response")
-                    .map { it.jsonObject.toPatchResult() },
-        )
+        // A refused batch is a failure, not an empty answer: nothing in it was
+        // applied, and the queued work is still queued.
+        return when (val outcome = readBatchPushOutcome(body.readObject("the batch push response"))) {
+            is BatchPushOutcome.Applied -> {
+                metrics.record(JSON_WIRE, PUSH, OK)
+                BatchPushResponse(results = outcome.results)
+            }
+
+            is BatchPushOutcome.Rejected -> {
+                metrics.record(JSON_WIRE, PUSH, REJECTED)
+                throw outcome.rejection.toAppError()
+            }
+        }
     }
 
     override suspend fun getEventsSince(
@@ -70,18 +86,14 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
     ): List<SyncEvent> {
         val body =
             callRpc("sync_events_since") { function ->
-                rpc.call(
-                    function,
-                    buildJsonObject {
-                        put("p_since_lsn", JsonPrimitive(sinceLsn))
-                        put("p_limit", JsonPrimitive(limit))
-                    },
-                )
+                rpc.call(function, legacyEventsSincePayload(sinceLsn, limit))
             }
         val array =
             body.readJson("the event feed") as? JsonArray
                 ?: throw malformed("the event feed was not a list; the cursor cannot advance past it")
-        return array.map { it.jsonObject.toSyncEvent() }
+        val events = array.map { it.jsonObject.toSyncEvent() }
+        metrics.record(JSON_WIRE, PULL, OK)
+        return events
     }
 
     override suspend fun getEventsSincePage(
@@ -91,72 +103,19 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
     ): SyncEventsPage {
         val body =
             callRpc("sync_events_since") { function ->
-                rpc.call(
-                    function,
-                    buildJsonObject {
-                        put("p_since_lsn", JsonPrimitive(sinceLsn))
-                        put("p_limit", JsonPrimitive(limit))
-                        put(
-                            "p_capabilities",
-                            buildJsonArray {
-                                SyncContract.wireCapabilityKeys(capabilities).forEach { key ->
-                                    add(JsonPrimitive(key))
-                                }
-                            },
-                        )
-                    },
-                )
+                rpc.call(function, eventsSincePayload(sinceLsn, limit, capabilities))
             }
-        return parseEventsPage(body, sinceLsn, limit)
+        return readEventsPage(body, sinceLsn, limit)
     }
 
     override suspend fun getProfileSnapshot(): ProfileSnapshot {
         val body =
             callRpc("sync_profile_snapshot") { function ->
-                rpc.call(function, JsonObject(emptyMap()))
+                rpc.call(function, profileSnapshotPayload())
             }.readObject("the profile snapshot")
-        val documents =
-            body
-                .requiredArray("profiles", "the profile snapshot")
-                .map { it.asObjectOrMalformed("the profile snapshot contains a non-object document") }
-        // A server that does not state a boundary states none: nothing is superseded,
-        // and the feed's events apply exactly as they did before the boundary existed.
-        val boundaryLsn = body.optionalLong("boundaryLsn") ?: 0L
-        return ProfileSnapshot(documents = documents, boundaryLsn = boundaryLsn)
-    }
-
-    private fun parseEventsPage(
-        body: String,
-        sinceLsn: Long,
-        limit: Int,
-    ): SyncEventsPage {
-        val parsed = body.readJson("the event page")
-        if (parsed is JsonArray) {
-            val events = parsed.map { it.jsonObject.toSyncEvent() }
-            return SyncEventsPage(
-                events = events,
-                nextLsn = events.maxOfOrNull { it.serverLsn } ?: sinceLsn,
-                hasMore = events.size >= limit,
-            )
-        }
-        val page = parsed.asObjectOrMalformed("the event page was not an object or a list")
-        val events = mutableListOf<SyncEvent>()
-        val violations = mutableListOf<SyncProtocolViolation>()
-        page.requiredArray("events", "the event page").forEach { element ->
-            val eventObject = element.asObjectOrMalformed("the event page contains a non-object event")
-            when (val event = eventObject.toSyncEventOrViolation()) {
-                is ParsedEvent.Known -> events += event.event
-                is ParsedEvent.Violation -> violations += event.violation
-            }
-        }
-        val nextLsn = page.requiredLong("nextLsn", "the event page")
-        val hasMore = page.requiredBoolean("hasMore", "the event page")
-        return SyncEventsPage(
-            events = events,
-            nextLsn = maxOf(sinceLsn, nextLsn),
-            hasMore = hasMore,
-            protocolViolations = violations,
-        )
+        val snapshot = readProfileSnapshot(body)
+        metrics.record(JSON_WIRE, SNAPSHOT, OK)
+        return snapshot
     }
 
     override suspend fun registerDevice(registration: DeviceRegistration) {
@@ -262,6 +221,7 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
         } catch (e: AppError) {
             throw e
         } catch (e: TransportException) {
+            metrics.record(JSON_WIRE, operationOf(function), FAILED)
             throw transportError(
                 area = "sync",
                 failure = e.failure,
@@ -270,6 +230,7 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
                 rejectedCode = REJECTED_CODE,
             )
         } catch (e: Exception) {
+            metrics.record(JSON_WIRE, operationOf(function), FAILED)
             throw AppError.Network(
                 "$function failed: ${e.message ?: e::class.simpleName}",
                 code = REJECTED_CODE,
@@ -278,70 +239,34 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) :
         }
 
     /**
-     * Builds the patch array the batch function consumes.
+     * The counter's name for a server function.
      *
-     * Hand-built rather than serialised from [DeltaPatch], because two things on
-     * the wire are not the shape the domain model has them in.
-     *
-     * The profile is stamped per patch, and the request's own profile id is the
-     * fallback: the patch says which scope the row it is about lives in, and the
-     * request says which of the account's profiles this cycle belongs to. The two
-     * are the same for every row of the active profile, and they differ for the
-     * rows that belong to the account rather than to a profile — a profile
-     * document, which every device of the account has to learn about. The server
-     * reads the scope from the patch, so a patch that says nothing takes the
-     * request's scope, which is what a patch queued before the field existed
-     * means.
-     *
-     * The profile is *not* an authorisation input — the server derives the owner
-     * from the session, and no value here can widen that — which is why it does
-     * not trip `SyncTransportIdentityTest`, a rule about owner identity only.
-     *
-     * A missing clock is refused rather than sent. Omitting the key is not
-     * neutral: the server reads an absent `hlc` as an older client sending a full
-     * snapshot, expands the also-absent `doc` into zero operations, and rejects
-     * the patch as `field_not_writable`. That is a correct refusal of a patch that
-     * means nothing, and the server is right to make it — but the local cause was
-     * a builder that forgot a clock, and refusing here says so.
+     * The counters speak about operations - push, pull, snapshot - and not
+     * about server functions: the function names are the server's vocabulary
+     * and may change, while the operations are the ones a person reads a
+     * dashboard by.
      */
-    private fun BatchPushRequest.buildPatches(): JsonArray =
-        buildJsonArray {
-            patches.forEach { patch ->
-                val clock =
-                    patch.hlc
-                        ?: throw AppError.Validation(
-                            "Patch ${patch.patchId} carries no logical clock and cannot be merged.",
-                            code = "sync.patch_without_clock",
-                        )
-                add(
-                    buildJsonObject {
-                        put("patchId", JsonPrimitive(patch.patchId))
-                        put("entityId", JsonPrimitive(patch.entityId))
-                        put("entityType", JsonPrimitive(patch.entityType.key))
-                        put("profileId", JsonPrimitive(patch.profileId ?: profileId))
-                        put("protocolVersion", JsonPrimitive(patch.protocolVersion))
-                        put("isDelete", JsonPrimitive(patch.isDelete))
-                        put("ops", patch.buildOps())
-                        put("hlc", clock.toWire())
-                    },
-                )
-            }
-        }
-
-    private fun DeltaPatch.buildOps(): JsonArray =
-        buildJsonArray {
-            ops.forEach { op ->
-                add(
-                    buildJsonObject {
-                        put("field", JsonPrimitive(op.field))
-                        put("op", JsonPrimitive(op.op.wireName))
-                        if (op.op.carriesValue) put("value", op.value ?: JsonPrimitive(null))
-                    },
-                )
-            }
+    private fun operationOf(function: String): String =
+        when (function) {
+            "sync_batch_apply" -> PUSH
+            "sync_events_since" -> PULL
+            "sync_profile_snapshot" -> SNAPSHOT
+            else -> HEALTH
         }
 
     private companion object {
+        /** The name this transport counts itself under. */
+        const val JSON_WIRE = "json"
+
+        const val PUSH = "push"
+        const val PULL = "pull"
+        const val SNAPSHOT = "snapshot"
+        const val HEALTH = "health"
+
+        const val OK = "ok"
+        const val REJECTED = "rejected"
+        const val FAILED = "failed"
+
         /**
          * The code for the class that means "something else went wrong".
          *

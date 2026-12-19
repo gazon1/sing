@@ -38,6 +38,10 @@ UI/UseCase → SyncableEntity.mutate() → HLC timestamp → SyncOutbox.enqueue(
                                     ConflictResolver.checksumEquals() → applyRemoteWins (LWW) → Room upsert
 ```
 
+The two `SyncApi` calls go over one of two wires — JSON to PostgREST, or
+Protobuf to the binary ingress, which then calls the same Postgres functions.
+The wire is picked per request; see "The two transports" below.
+
 ## Hybrid Logical Clock (HLC)
 
 Located: `shared/src/commonMain/.../core/sync/Hlc.kt`, `HlcFactory.kt`.
@@ -277,6 +281,99 @@ data class PushResult(
 )
 ```
 
+## The two transports: JSON and Protobuf
+
+The sync protocol speaks **two wires** and **one application path**. The JSON
+wire is the one the app has always spoken (PostgREST, JSON in and JSON out);
+the Protobuf wire is the one the binary ingress speaks (bytes in and bytes
+out). Both reach the same SQL functions, so the merge, the idempotency cache,
+the validation and the row-level policies are the server's - once.
+
+The claim is the important part: the second wire is a second **wire**, not a
+second **implementation**. A second implementation would be a second merge, and
+two merges drift.
+
+### The pieces
+
+| Piece | Where | What it is |
+|---|---|---|
+| The contract | `proto/sync/v1/sync.proto`, module `:sync-proto` | The schema (one version, `sync.v1`), the Kotlin the Wire generator writes from it, and the mapping between the contract's value type and JSON. |
+| The shared arguments | `shared/src/commonMain/.../core/sync/SyncRpcPayload.kt` | The builders and readers of the RPC arguments. BOTH transports use them, so the server reads one request shape. |
+| The client | `shared/src/commonMain/.../core/sync/binary/ProtobufSyncApiClient.kt` | `SyncApiClient` over the Protobuf wire. Same protocol model, same refusals, same `toAppError()` as the JSON client. |
+| The ingress | module `:sync-ingress` | A small Ktor service that decodes the contract's bytes, calls the SAME Postgres functions, and answers with the contract's bytes. |
+| The proof | module `:sync-integration` | The PostgreSQL suite: the same patch over both wires, against a real database. |
+
+### The rules the second wire lives by
+
+- **One set of arguments.** The Protobuf request is decoded into the protocol's
+  own model (`BatchPushRequest`) and turned into JSON by the SAME builder the
+  JSON transport uses. The database receives byte-identical arguments on both
+  wires - that is what makes the merge, the idempotency cache and the policies
+  see what they have always seen.
+- **The caller's own credentials.** The ingress forwards the `Authorization`
+  header **verbatim** to PostgREST, together with the anon key. There is no
+  service-role key anywhere in it: `auth.uid()` stays the caller, the grants
+  stay the caller's, and the row-level policies keep their meaning. No ingress
+  API takes an owner id - a user id is a claim, and a claim is something the
+  caller can write.
+- **A refusal is an answer.** A refused batch is carried in the Protobuf answer
+  and turned into the very same `AppError` the JSON client throws. The queued
+  work stays queued on both wires.
+- **Nothing is logged.** The ingress logs no payload, no header and no token.
+  The transport counts operations (`transport/operation/outcome`) and nothing
+  else.
+- **The wire is chosen per request.** The app asks, before every sync call,
+  whether the current project has a binary ingress. It has one: the ingress
+  address sits beside the project URL and the anon key in the project's own
+  configuration. An address means Protobuf; no address means JSON, exactly as
+  before. Nothing else in the app knows which wire was used.
+- **The address is the rollback.** There is no second switch next to it:
+  clearing the ingress address puts the project back on JSON immediately. See
+  ADR `2026-12-18-the-app-syncs-over-the-binary-wire.md`.
+- **The device registry stays on JSON.** It is a registry API with its own
+  contract, and the ingress proxies the document contract only.
+- **The server is not touched.** The ingress calls the same Postgres
+  functions with the same arguments as the JSON transport. The merge, the
+  idempotency cache and the policies stay in the database, once.
+
+### What is left to do
+
+The end state of this feature is ONE wire: the JSON client is deleted and the
+app speaks Protobuf only. That step is not taken yet, and the reason is not
+caution but arithmetic - the binary ingress is not deployed anywhere yet, so
+deleting the JSON client would leave every user without sync.
+
+Instead of a checklist, the removal has a gate: `scripts/check-sync-json-removal.py`
+reads `config/sync-rollout-state.json` and fails the build if the JSON sync
+client is gone while the Protobuf traffic share is below 0.99, the Protobuf
+failure rate is above 0.01, or the support window for the old clients has not
+ended. A missing number is a failed number. The gate runs in CI and in the
+local check suite, so the removal happens when the numbers say so, and not
+when somebody remembers.
+
+The transport metrics (`SyncTransportMetrics`) record which wire was used and
+how it ended, so those numbers can be collected at all. #3764 owns the usage
+metrics and the support window; the gate above only holds the removal until
+they are measured.
+
+### How it is proven
+
+- `:sync-ingress`'s `SyncTransportContractTest` is transport-NEUTRAL: it drives
+  the same scenario through the JSON client and through the Protobuf client (the
+  latter through the real ingress codec) and compares both the answers and the
+  arguments that reached the database.
+- `:sync-integration`'s `PostgresSyncTransportIntegrationTest` is the same claim
+  against a real PostgreSQL with this repository's sync schema applied: the same
+  document, the same event, the same cursor, ONE idempotency cache across the
+  wires, and the same owner isolation. The suite needs a DSN
+  (`-Psync.postgres.dsn=...`) and is NOT wired into `check`: it fails without a
+  database rather than skipping, because a silent green is the one thing it
+  must not be.
+
+See ADR `2026-12-18-the-sync-protobuf-contract-speaks-documents-as-values.md`,
+ADR `2026-12-18-the-binary-sync-ingress-is-a-kotlin-service.md` and ADR
+`2026-12-18-the-protobuf-transport-is-a-second-wire.md`.
+
 ## Capabilities-aware sync and the device registry
 
 The protocol grows document types over time, and devices of one account update
@@ -335,6 +432,43 @@ protocol version:
   compatibility separately in the Sync settings tab's Devices section.
 
 See ADR `2026-12-17-capabilities-device-registry-and-legacy-clients`.
+
+## The protocol version the server enforces
+
+The client sends a `protocolVersion` on every patch, and the server reads it
+before it applies anything: `sync_protocol_policy()` states the versions the
+server accepts (`minProtocolVersion`..`maxProtocolVersion`) and the version it
+emits (`currentProtocolVersion`).
+
+- The gate runs over the **whole batch** before any of it is applied. A batch
+  holding one incompatible patch is refused as a whole — the supported patches in
+  it are not applied either, so a cycle cannot be half-applied.
+- The version a patch speaks has **three states**, not two. A patch that says
+  nothing about its version is a legacy patch and gets the oldest accepted
+  version. A patch that says a whole number is checked against the accepted
+  range. A patch that says something the server cannot read — `"abc"`, `-1`,
+  `1.5`, `null`, `true`, `{}` — is refused: it is a request the server cannot
+  understand, not an old client. A version that does not fit an integer is
+  refused too, and it never makes the server raise.
+- The refusal is machine-readable: `rejected`, `error`
+  (`unsupported_protocol_version`), the version the batch spoke, the accepted
+  range, and `updateRequired`. A version the server could not read is left out
+  of the refusal rather than guessed at. The client turns the refusal into the
+  app-level failure `sync.protocol_unsupported`, which is not a transient one.
+- The client's queued work **stays queued** when the batch is refused. The edit
+  is the user's, the fix is a newer build rather than another attempt, and
+  deleting or dead-lettering the row would lose it or bury it.
+- A patch id that was **already applied** is answered from the idempotency table
+  and mutates nothing, so its version does not gate the batch: a client retrying
+  an old patch after the policy moved on gets its original answer.
+- The events the server emits carry the server's own protocol version. There is
+  one version, not two: `EVENT_SCHEMA_VERSION`, a second constant for the same
+  number, was never used and is gone.
+
+The device registry is **not** the gate: it is compatibility information for the
+settings screen, and a device that never registered can still push.
+
+See ADR `2026-12-18-the-server-enforces-the-protocol-version.md`.
 
 ## The cursor holds at an event this build cannot read
 
@@ -466,6 +600,9 @@ and cleans up its own accounts. The commands are in
 | `core/sync/SyncApi.kt` | Transport interface — no method takes an owner id |
 | `core/sync/SyncRpc.kt` | One-method port the transport is built over |
 | `core/sync/SyncWire.kt` | Wire names and the refusals a malformed response gets |
+| `core/sync/binary/RoutingSyncApiClient.kt` | Picks the wire per request: Protobuf when the project has an ingress, JSON otherwise |
+| `core/sync/binary/SyncIngressProvider.kt` | Where the project's ingress address comes from |
+| `scripts/check-sync-json-removal.py` | The gate: the JSON client may go only with measured numbers behind it |
 | `core/refresh/RefreshCoordinator.kt` | The one owner of a refresh: archive first, then one sync cycle |
 | `core/refresh/RefreshableContent.kt` | The gesture every screen wraps its content in |
 | `core/database/Entities.kt` | TaskEntity, NoteEntity, ProjectEntity, TagEntity (with sync columns) |

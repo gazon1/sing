@@ -50,6 +50,7 @@ docs/decisions/2026-12-12-detekt-runs-with-type-resolution.md:2026-11-04-detekt-
 docs/decisions/2026-12-17-capabilities-device-registry-and-legacy-clients.md:2026-12-16-profile-migration-regression
 docs/decisions/2026-12-17-capabilities-device-registry-and-legacy-clients.md:2026-12-17-sync-capabilities-devices
 docs/decisions/2026-12-17-capabilities-device-registry-and-legacy-clients.md:2026-12-18-sync-profile-snapshot
+docs/decisions/2026-12-18-the-server-enforces-the-protocol-version.md:2026-12-18-sync-protocol-compatibility
 docs/decisions/2026-12-18-a-client-writes-only-the-fields-it-knows.md:2026-12-18-sync-unknown-field-preserved
 docs/decisions/2026-12-18-the-catch-up-strategy-for-a-type-the-client-gained-late.md:2026-12-18-sync-profile-snapshot2-boundary
 docs/decisions/2026-12-18-the-owner-lock-serializes-sync-writes-and-the-profile-snapshot.md:2026-12-18-sync-profile-snapshot-boundary-regression

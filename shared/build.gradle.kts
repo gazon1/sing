@@ -979,6 +979,16 @@ kotlin {
             // The pure domain models: :shared and :core-database compile against them.
             api(project(":core-domain"))
 
+            // The Protobuf contract of the sync protocol (#3755): the Kotlin the
+            // generator writes from `proto/sync/v1/sync.proto`, and the mapping
+            // between the contract's value type and JSON.
+            //
+            // `api` because the sync core's mapping functions speak the
+            // contract's types, and a consumer of `:shared` compiles against
+            // them. Nothing of the application's features may import them -
+            // `SyncProtobufTypesStayOutOfFeaturesTest` holds that line.
+            api(project(":sync-proto"))
+
             // Room/KSP and the persistence layer. The feature data implementations and
             // the DI graph use the AppDatabase/DAOs; KSP runs only in :core-database.
             implementation(project(":core-database"))
