@@ -24,6 +24,11 @@ generated:
     sync-engine: b2eaa4b102321bed73ef480ff9b802b35ebd359f
     sync-outbox-worker: 22640a95939d93e858a70b728f814cf82cba93f5
   body_state: bc1533ce7a4840360f53c9828f1ee48f445db80f3a44d0abdf1b4b47ff040523
+- by: agent
+  source_state:
+    sync-engine: ce586e07edefc1777338d6f09eab7ef94d940f2e
+    sync-outbox-worker: 22640a95939d93e858a70b728f814cf82cba93f5
+  body_state: bc1533ce7a4840360f53c9828f1ee48f445db80f3a44d0abdf1b4b47ff040523
 verified:
 - by: human:maintainer
   source_state:
@@ -78,6 +83,11 @@ verified:
 - by: human:maintainer
   source_state:
     sync-engine: fef2e5c5d2d6e42f124a3e8180b11999c050ec6b
+    sync-outbox-worker: 22640a95939d93e858a70b728f814cf82cba93f5
+  body_state: bc1533ce7a4840360f53c9828f1ee48f445db80f3a44d0abdf1b4b47ff040523
+- by: human:maintainer
+  source_state:
+    sync-engine: ce586e07edefc1777338d6f09eab7ef94d940f2e
     sync-outbox-worker: 22640a95939d93e858a70b728f814cf82cba93f5
   body_state: bc1533ce7a4840360f53c9828f1ee48f445db80f3a44d0abdf1b4b47ff040523
 ---
