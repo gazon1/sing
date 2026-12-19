@@ -9,7 +9,11 @@ issue: "#3623"
 > **Superseded in part (2026-12-18):** the CI placement and removal of the
 > declaration and workflow-wiring gates are recorded in
 > [2026-12-18-the-migration-suite-guards-the-merge.md](2026-12-18-the-migration-suite-guards-the-merge.md).
-> The decisions below reflect the current arrangement.
+>
+> **Superseded in part (2026-12-19):** zt-exec owns CLI stream handling and the
+> execution wait. Linux session cleanup verifies kernel identity and signals
+> process groups with TERM and KILL. See
+> [2026-12-19-zt-exec-owns-finite-command-execution.md](2026-12-19-zt-exec-owns-finite-command-execution.md).
 
 # The migrations are checked by PostgreSQL, not by a model of PostgreSQL
 

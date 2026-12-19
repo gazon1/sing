@@ -2,6 +2,8 @@ package com.singularity.todo.integration
 
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -33,6 +35,7 @@ import kotlin.test.assertTrue
  * session is not in it any more.
  */
 @Tag("slow")
+@EnabledOnOs(OS.LINUX)
 class ProcessGroupsTest {
     @TempDir
     lateinit var tempDir: Path
@@ -66,7 +69,7 @@ class ProcessGroupsTest {
     @Test
     fun `a marker naming the JVM session rejects the launch and releases only its own session`() {
         val ownSession = assertNotNull(ProcessGroups.ownSessionId())
-        withFailedLaunch("echo $ownSession > '\$marker'; wait") { command, marker ->
+        withFailedLaunch("echo \"\$\$ (marker) S 1 $ownSession $ownSession\" > '\$marker'; wait") { command, marker ->
             assertFailsWith<IllegalStateException> {
                 ProcessGroups.start(command, launcher(true), marker)
             }
@@ -77,7 +80,7 @@ class ProcessGroupsTest {
 
     @Test
     fun `a marker matching the PID but a foreign session rejects the launch`() {
-        withFailedLaunch("echo \$\$ > '\$marker'; wait") { command, marker ->
+        withFailedLaunch("echo \"\$\$ (marker) S 1 \$\$ \$\$\" > '\$marker'; wait") { command, marker ->
             assertFailsWith<IllegalStateException> {
                 ProcessGroups.start(command, launcher(false), marker)
             }
@@ -117,11 +120,11 @@ class ProcessGroupsTest {
 
     @Test
     fun `a cleanup failure is suppressed on the failed session confirmation`() {
-        withFailedLaunch("echo 0 > '\$marker'; wait") { command, marker ->
+        withFailedLaunch("echo '0 (marker) S 1 0 0' > '\$marker'; wait") { command, marker ->
             val failure =
                 assertFailsWith<IllegalStateException> {
                     ProcessGroups.start(command, launcher(true), marker) { session, grace ->
-                        assertTrue(ProcessGroups.killSession(session, grace))
+                        assertTrue(ProcessGroups.releasePossibleSession(session, grace))
                         error("cleanup failed")
                     }
                 }
@@ -214,7 +217,7 @@ class ProcessGroupsTest {
             // session, and a test that kills the CLI and leaves the child is
             // a test that leaves a process on the machine.
             assertTrue(
-                ProcessGroups.killSession(group.session, KILL_GRACE_MILLIS),
+                ProcessGroups.killSession(group, KILL_GRACE_MILLIS),
                 "the session of the CLI did not die",
             )
             cli.process.waitFor(KILL_GRACE_MILLIS, TimeUnit.MILLISECONDS)
@@ -248,7 +251,7 @@ class ProcessGroupsTest {
         assertTrue(isAlive(child), "the child of the CLI is not running — the test proves nothing")
 
         assertTrue(
-            ProcessGroups.killSession(group.session, KILL_GRACE_MILLIS),
+            ProcessGroups.killSession(group, KILL_GRACE_MILLIS),
             "the session of the CLI did not die",
         )
         assertFalse(
@@ -277,7 +280,7 @@ class ProcessGroupsTest {
         val escaped = pidFile.readText().trim().toLong()
         try {
             assertTrue(
-                ProcessGroups.killSession(group.session, KILL_GRACE_MILLIS),
+                ProcessGroups.killSession(group, KILL_GRACE_MILLIS),
                 "the session of the CLI did not die",
             )
             assertTrue(

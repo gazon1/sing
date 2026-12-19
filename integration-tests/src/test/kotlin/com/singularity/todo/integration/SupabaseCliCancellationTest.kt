@@ -2,8 +2,12 @@ package com.singularity.todo.integration
 
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -104,10 +108,11 @@ class SupabaseCliCancellationTest {
     }
 
     @Test
+    @EnabledOnOs(OS.LINUX)
     fun `an interruption while the output is being read is not swallowed`() {
         val cliPidFile = tempDir.resolve("done-cli.pid")
-        val escapedPidFile = tempDir.resolve("escaped.pid")
-        val script = detachingScript(cliPidFile, escapedPidFile)
+        val releaseCli = tempDir.resolve("exit-cli")
+        val script = waitingScript(cliPidFile, releaseCli)
 
         val waitingForReader = CountDownLatch(1)
         val reader = AtomicReference<Thread>()
@@ -129,39 +134,32 @@ class SupabaseCliCancellationTest {
 
         try {
             val cliPid = awaitPid(cliPidFile)
-            awaitPid(escapedPidFile)
-            awaitDeath(cliPid)
-            // The signal comes from finishReading immediately before join.
-            // Even if the interrupt arrives just before join, it is observed
-            // by that wait on the still-live reader.
-            assertTrue(waitingForReader.await(CALLER_GRACE_MILLIS, TimeUnit.MILLISECONDS))
-            assertTrue(reader.get().isAlive, "the output reader finished before the interruption")
-            assertTrue(caller.isAlive, "the call finished before the interruption")
+            // The test itself holds the write end open. Session cleanup cannot
+            // close it, regardless of when the descendant watcher takes a snapshot.
+            Files.newOutputStream(Path.of("/proc/$cliPid/fd/1"), StandardOpenOption.WRITE).use {
+                releaseCli.writeText("exit")
+                awaitDeath(cliPid)
+                assertTrue(waitingForReader.await(CALLER_GRACE_MILLIS, TimeUnit.MILLISECONDS))
+                assertTrue(reader.get().isAlive, "the output reader finished before the interruption")
+                assertTrue(caller.isAlive, "the call finished before the interruption")
 
-            caller.interrupt()
-            caller.join(CALLER_GRACE_MILLIS)
+                caller.interrupt()
+                caller.join(CALLER_GRACE_MILLIS)
 
-            assertFalse(
-                caller.isAlive,
-                "the interrupted call did not return — it is still waiting for the reader",
-            )
-            assertTrue(
-                thrown.singleOrNull() is InterruptedException,
-                "the interruption was swallowed by the wait for the reader — the call ended " +
-                    "with ${thrown.singleOrNull()}, and a cancelled call must not report success",
-            )
-            assertFalse(isAlive(cliPid))
-        } finally {
-            // The helper left the session of the CLI and the tree of the CLI,
-            // so the call does not own it — that is the documented limit of
-            // the contract. The test cleans up after it itself.
-            caller.interrupt()
-            caller.join(CALLER_GRACE_MILLIS)
-            val escapedPid = runCatching { escapedPidFile.readText().trim().toLong() }.getOrNull()
-            escapedPid?.let { pid ->
-                ProcessHandle.of(pid).ifPresent { handle -> handle.destroyForcibly() }
-                awaitDeath(pid)
+                assertFalse(
+                    caller.isAlive,
+                    "the interrupted call did not return — it is still waiting for the reader",
+                )
+                assertTrue(
+                    thrown.singleOrNull() is InterruptedException,
+                    "the interruption was swallowed by the wait for the reader — the call ended " +
+                        "with ${thrown.singleOrNull()}, and a cancelled call must not report success",
+                )
+                assertFalse(isAlive(cliPid))
             }
+        } finally {
+            caller.interrupt()
+            caller.join(CALLER_GRACE_MILLIS)
             reader.get()?.let { pump ->
                 pump.join(CALLER_GRACE_MILLIS)
                 assertFalse(pump.isAlive, "the test left the output reader running")
@@ -170,34 +168,16 @@ class SupabaseCliCancellationTest {
         }
     }
 
-    private fun detachingScript(
+    private fun waitingScript(
         cliPidFile: Path,
-        escapedPidFile: Path,
+        releaseCli: Path,
     ): Path {
-        val script = tempDir.resolve("detaching-cli.sh")
-        // The helper leaves the session of the CLI and keeps the output pipe
-        // open: the reader waits for an EOF that is never going to come, and
-        // the call is therefore in the middle of the wait for the reader when
-        // the interruption arrives. The wait for the reader is bounded, and
-        // the bound must not be the end of the story: a cancellation that the
-        // wait swallows comes back as a successful call.
+        val script = tempDir.resolve("waiting-cli.sh")
         script.writeText(
             """
             #!/bin/sh
-            # The helper leaves the session of the CLI AND the tree of the
-            # CLI: it is re-parented to init, so the call does not own it —
-            # and it keeps the output open, so the reader waits for an EOF
-            # that is never going to come. The call is therefore in the
-            # middle of the wait for the reader when the interruption
-            # arrives, and the wait must not swallow it.
-            setsid sh -c 'sleep 300 & echo ${'$'}! > "${'$'}1"; exit 0' sh '$escapedPidFile' &
-            # The helper has to be re-parented before the CLI is gone: a
-            # helper that is still a child of the CLI is a child the call
-            # owns, and the call kills it — and then there is nothing left
-            # to hold the output open, and the call would end in a result
-            # instead of in the interruption the test is about.
-            while [ ! -s '$escapedPidFile' ]; do sleep 0.05; done
             echo ${'$'}${'$'} > '$cliPidFile'
+            while [ ! -s '$releaseCli' ]; do sleep 0.02; done
             """.trimIndent() + "\n",
         )
         script.toFile().setExecutable(true)

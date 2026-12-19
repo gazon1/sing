@@ -41,6 +41,8 @@ kotlin {
 }
 
 dependencies {
+    testImplementation(project(":core-base"))
+    testImplementation(libs.zt.exec)
     testImplementation(libs.kotlin.test.junit5)
     testImplementation(libs.junit.jupiter)
     // Testcontainers — the container that runs the migrations.

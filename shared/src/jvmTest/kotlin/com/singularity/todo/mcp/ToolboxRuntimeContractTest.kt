@@ -4,6 +4,7 @@ import com.singularity.todo.core.observability.JvmFileToolCallLog
 import com.singularity.todo.core.observability.ToolCallEvent
 import com.singularity.todo.core.observability.ToolCallOutcome
 import com.singularity.todo.core.observability.ToolCallSource
+import com.singularity.todo.core.process.StandardProcessRunner
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -12,6 +13,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Tag
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import kotlin.io.path.exists
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -90,20 +92,20 @@ class ToolboxRuntimeContractTest {
         val script = repoRoot().resolve("scripts").resolve("mcp-toolbox-usage.py")
         assertTrue(script.exists(), "no usage report at $script")
 
-        val process =
-            ProcessBuilder(
-                "python3",
-                script.toString(),
-                "--data-dir",
-                dataDirectory.toString(),
-                "--json",
-            ).directory(repoRoot().toFile())
-                .redirectErrorStream(false)
-                .start()
-
-        val output = process.inputStream.bufferedReader().readText()
-        val finished = process.waitFor()
-        assertEquals(0, finished, "the usage report failed:\n$output")
+        val result =
+            StandardProcessRunner().run(
+                listOf(
+                    "python3",
+                    script.toString(),
+                    "--data-dir",
+                    dataDirectory.toString(),
+                    "--json",
+                ),
+                Duration.ofMinutes(1),
+                repoRoot(),
+            )
+        val output = result.stdout
+        assertEquals(0, result.exitCode, "the usage report failed:\n${result.stderr}\n$output")
         return Json.parseToJsonElement(output).jsonObject
     }
 

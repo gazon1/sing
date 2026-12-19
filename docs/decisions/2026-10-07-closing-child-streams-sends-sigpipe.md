@@ -5,6 +5,10 @@ status: accepted
 tags: [desktop, reminders, subprocess, testing]
 ---
 
+> **Superseded in part (2026-12-19):** finite commands now use zt-exec through
+> the JVM command runner. The SIGPIPE diagnosis and argv contract still hold.
+> See [2026-12-19-zt-exec-owns-finite-command-execution.md](2026-12-19-zt-exec-owns-finite-command-execution.md).
+
 ## Context
 
 WS4 shipped Desktop reminders built on two subprocess capabilities:

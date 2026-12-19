@@ -1,9 +1,12 @@
 package com.singularity.todo.persistence
 
+import com.singularity.todo.core.process.ProcessTimeoutException
+import com.singularity.todo.core.process.StandardProcessRunner
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
-import java.util.concurrent.TimeUnit
+import java.io.IOException
+import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -174,8 +177,8 @@ class CommittedDataSurvivesRestartTest {
      * One start of the application, in a process of its own.
      *
      * The child is a plain JVM: the JDK's own `java` binary, this module's test runtime
-     * classpath, and the entry point of [DesktopRestartProofChild]. No library of process
-     * supervision is involved — the JDK starts the process, and the parent waits for it.
+     * classpath, and the entry point of [DesktopRestartProofChild]. The command runner
+     * collects its diagnostics and waits for its exit before the next start.
      *
      * The child is told the application data directory and nothing else: it cannot share
      * an object, a connection or a DI container with this process, because there is no
@@ -193,35 +196,22 @@ class CommittedDataSurvivesRestartTest {
                 applicationRoot.absolutePath,
                 pidFile.absolutePath,
             )
-        val process =
+        val result =
             try {
-                ProcessBuilder(command).redirectErrorStream(true).start()
-            } catch (failure: Exception) {
+                StandardProcessRunner(mergeError = true).run(command, Duration.ofSeconds(PROCESS_TIMEOUT_SECONDS))
+            } catch (failure: ProcessTimeoutException) {
+                fail(
+                    "the ${phase.argument} process of the desktop restart proof did not finish " +
+                        "within $PROCESS_TIMEOUT_SECONDS seconds:\n${failure.stdout}",
+                    failure,
+                )
+            } catch (failure: IOException) {
                 fail(
                     "the ${phase.argument} process of the desktop restart proof could not be " +
                         "started: ${failure.message}",
+                    failure,
                 )
             }
-
-        // The child's own words: they are the diagnostics the parent reports.
-        val output = StringBuilder()
-        val reader =
-            Thread {
-                process.inputStream.bufferedReader().forEachLine { line -> output.appendLine(line) }
-            }
-        reader.isDaemon = true
-        reader.start()
-
-        val finished = process.waitFor(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        if (!finished) {
-            process.destroyForcibly()
-            reader.join(READER_JOIN_MILLIS)
-            fail(
-                "the ${phase.argument} process of the desktop restart proof did not finish " +
-                    "within $PROCESS_TIMEOUT_SECONDS seconds:\n$output",
-            )
-        }
-        reader.join(READER_JOIN_MILLIS)
 
         val pid =
             pidFile
@@ -229,7 +219,7 @@ class CommittedDataSurvivesRestartTest {
                 ?.readText()
                 ?.trim()
                 ?.toLongOrNull()
-        return ChildOutcome(process.exitValue(), output.toString(), pid)
+        return ChildOutcome(result.exitCode, result.stdout, pid)
     }
 
     /** What the child of the proof did, and what it said about it. */
@@ -260,9 +250,6 @@ class CommittedDataSurvivesRestartTest {
 
         /** How long a child may take before the parent calls it a failure. */
         const val PROCESS_TIMEOUT_SECONDS: Long = 300
-
-        /** How long the parent waits for the reader of the child's output. */
-        const val READER_JOIN_MILLIS: Long = 5_000
 
         /** What a database file that cannot be read holds. */
         const val CORRUPT_CONTENT: String = "this file is not a database"

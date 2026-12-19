@@ -1,0 +1,146 @@
+package com.singularity.todo.core.process
+
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
+import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
+import java.nio.file.Path
+import java.time.Duration
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.io.path.readText
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+@Tag("fast")
+@EnabledOnOs(OS.LINUX, OS.MAC)
+class StandardProcessRunnerTest {
+    @TempDir
+    lateinit var tempDir: Path
+
+    private val runner = StandardProcessRunner()
+
+    @Test
+    fun `exit code and streams are returned independently`() {
+        val result = runner.run(listOf("sh", "-c", "printf result; printf diagnostic >&2; exit 7"), TIMEOUT)
+        assertEquals(CommandResult(7, "result", "diagnostic"), result)
+        assertEquals(0, runner.run(listOf("sh", "-c", "exit 0"), TIMEOUT).exitCode)
+    }
+
+    @Test
+    fun `large output on both pipes is drained completely`() {
+        val result =
+            runner.run(
+                listOf("sh", "-c", "head -c 300000 /dev/zero | tr '\\0' x; head -c 400000 /dev/zero | tr '\\0' y >&2"),
+                TIMEOUT,
+            )
+        assertEquals(0, result.exitCode)
+        assertEquals("x".repeat(300_000), result.stdout)
+        assertEquals("y".repeat(400_000), result.stderr)
+    }
+
+    @Test
+    fun `bounded storage still drains the entire stream`() {
+        val result =
+            StandardProcessRunner(outputLimit = 4).run(
+                listOf("sh", "-c", "head -c 300000 /dev/zero | tr '\\0' x"),
+                TIMEOUT,
+            )
+        assertEquals(0, result.exitCode)
+        assertEquals("xxxx", result.stdout)
+        assertTrue(result.note.orEmpty().contains("output truncated"))
+    }
+
+    @Test
+    fun `arguments directory environment and input reach the command`() {
+        val result =
+            runner.run(
+                listOf("sh", "-c", "printf '%s\\n' \"\$1\" \"\$VALUE\"; pwd; cat", "sh", "a; echo b"),
+                TIMEOUT,
+                tempDir,
+                mapOf("VALUE" to "hello world"),
+                stdin = "input",
+            )
+        assertEquals("a; echo b\nhello world\n${tempDir.toRealPath()}\ninput", result.stdout)
+        assertEquals(0, result.exitCode)
+    }
+
+    @Test
+    fun `missing executable is a start failure`() {
+        assertFailsWith<IOException> {
+            runner.run(listOf(tempDir.resolve("missing").toString()), TIMEOUT)
+        }
+    }
+
+    @Test
+    fun `timeout bounds reading and terminates the command`() {
+        val pidFile = tempDir.resolve("timeout.pid")
+        val started = System.nanoTime()
+        try {
+            val failure =
+                assertFailsWith<ProcessTimeoutException> {
+                    runner.run(waitingCommand(pidFile), Duration.ofSeconds(1))
+                }
+            assertEquals("ready", failure.stdout)
+            assertTrue(Duration.ofNanos(System.nanoTime() - started) < Duration.ofSeconds(10))
+            assertFalse(isAlive(awaitPid(pidFile)))
+        } finally {
+            removeFixture(pidFile)
+        }
+    }
+
+    @Test
+    fun `interruption terminates the command before returning`() {
+        val pidFile = tempDir.resolve("interruption.pid")
+        val failure = AtomicReference<Throwable>()
+        val caller =
+            Thread {
+                try {
+                    runner.run(waitingCommand(pidFile), TIMEOUT)
+                } catch (stopped: Throwable) {
+                    failure.set(stopped)
+                }
+            }
+        caller.start()
+        try {
+            val pid = awaitPid(pidFile)
+            caller.interrupt()
+            caller.join(10_000)
+            assertFalse(caller.isAlive)
+            assertIs<InterruptedException>(failure.get())
+            assertFalse(isAlive(pid))
+        } finally {
+            caller.interrupt()
+            removeFixture(pidFile)
+            caller.join(10_000)
+        }
+    }
+
+    private fun waitingCommand(pidFile: Path): List<String> =
+        listOf("sh", "-c", "echo \$\$ > \"\$1\"; printf ready; exec sleep 300", "sh", pidFile.toString())
+
+    private fun awaitPid(pidFile: Path): Long {
+        val deadline = System.nanoTime() + TIMEOUT.toNanos()
+        while (System.nanoTime() < deadline) {
+            runCatching { pidFile.readText().trim().toLongOrNull() }.getOrNull()?.let { return it }
+            Thread.sleep(10)
+        }
+        error("the command did not write its PID")
+    }
+
+    private fun isAlive(pid: Long): Boolean = ProcessHandle.of(pid).map { it.isAlive }.orElse(false)
+
+    private fun removeFixture(pidFile: Path) {
+        runCatching { pidFile.readText().trim().toLong() }.getOrNull()?.let { pid ->
+            ProcessHandle.of(pid).ifPresent { it.destroyForcibly() }
+        }
+    }
+
+    private companion object {
+        val TIMEOUT: Duration = Duration.ofSeconds(30)
+    }
+}

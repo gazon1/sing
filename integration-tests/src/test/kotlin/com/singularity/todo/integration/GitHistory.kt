@@ -1,8 +1,8 @@
 package com.singularity.todo.integration
 
-import java.nio.charset.StandardCharsets
+import com.singularity.todo.core.process.StandardProcessRunner
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
+import java.time.Duration
 
 /**
  * The repository's own history, read from the working copy.
@@ -35,38 +35,14 @@ internal object GitHistory {
         commit: String,
         path: String,
         repository: Path,
+        timeout: Duration = Duration.ofSeconds(READ_TIMEOUT_SECONDS),
+        git: String = "git",
     ): String {
-        val process =
-            ProcessBuilder("git", "show", "$commit:$path")
-                .directory(repository.toFile())
-                .redirectErrorStream(true)
-                .start()
-        val output = process.inputStream.bufferedReader(StandardCharsets.UTF_8).readText()
-        val finished =
-            try {
-                process.waitFor(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            } catch (stopped: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw IllegalStateException(
-                    "the read of $path at $commit was interrupted — the history of the " +
-                        "repository is not something a cancelled test may decide about",
-                    stopped,
-                )
-            }
-        if (!finished) {
-            process.destroyForcibly()
-            error(
-                "the read of $path at $commit did not finish within $READ_TIMEOUT_SECONDS s — " +
-                    "the history of the repository is not answering",
-            )
+        val result = StandardProcessRunner().run(listOf(git, "show", "$commit:$path"), timeout, repository)
+        check(result.exitCode == 0) {
+            "the repository has no file $path at $commit — `git show` exited with ${result.exitCode}:\n${result.stderr}"
         }
-        val exitCode = process.exitValue()
-        if (exitCode != 0) {
-            error(
-                "the repository has no file $path at $commit — `git show` said:\n$output",
-            )
-        }
-        return output
+        return result.stdout
     }
 
     /** How long the read of the history is given. */

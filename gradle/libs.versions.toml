@@ -161,6 +161,7 @@ testcontainers = "1.21.4"
 # The PostgreSQL JDBC driver — the connection that reads the result of the
 # migrations (:integration-tests only).
 postgresql-jdbc = "42.7.15"
+zt-exec = "1.13.0"
 
 # Allure test reporting
 allure = "2.35.6"
@@ -359,6 +360,7 @@ konsist = { module = "com.lemonappdev:konsist", version.ref = "konsist" }
 # :integration-tests and by nothing else.
 testcontainers = { module = "org.testcontainers:testcontainers", version.ref = "testcontainers" }
 postgresql-jdbc = { module = "org.postgresql:postgresql", version.ref = "postgresql-jdbc" }
+zt-exec = { module = "org.zeroturnaround:zt-exec", version.ref = "zt-exec" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 androidx-test-core = { module = "androidx.test:core", version.ref = "androidx-testExt" }
 # Kotest assertions — multiplatform, works alongside kotlin.test.

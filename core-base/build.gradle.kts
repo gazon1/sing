@@ -49,6 +49,9 @@ kotlin {
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.datetime)
         }
+        jvmMain.dependencies {
+            implementation(libs.zt.exec)
+        }
     }
 }
 // detekt — same rules as every other module, no exceptions. A module without detekt
