@@ -364,10 +364,20 @@ Android's documented maximum of 2,100,000,000.
 The commit count is what makes it monotonic without a file to advance: a commit's
 reachable set contains its ancestors', so a later release commit always counts
 more than an earlier one, and the same commit always counts the same. Two
-releases can therefore never claim the same code, and a retry cannot change it.
+releases cut from **different** commits can therefore never claim the same code,
+and a retry cannot change it.
 
 The publisher proves this before it builds anything: every earlier tag on `main`
 must own a **lower** code than the new one, or the release stops.
+
+One equality is allowed, and it is the transition the release process needs: a
+prerelease and the stable version cut from the **same** commit own the same
+code, because the code comes from the commit. The stable release of a prerelease
+is a normal release, not a reuse of a code — without it a user on the RC could
+not update. The exception is proven by the commits, not by the tag names: both
+tags must name the same commit and the same version. Every other equality — two
+stable releases, two prereleases, or a prerelease of another version — is a
+collision and stops the release.
 
 'Earlier' means every release tag that is already in `main`'s history — except
 the tag of the release being built. semantic-release pushes that tag before the

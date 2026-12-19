@@ -61,6 +61,13 @@
 # exactly, is left out; every other tag — a prerelease of another series
 # included — stays in the set.
 #
+# One equality is allowed, and it is not an exception to the rule but a case
+# the rule has to name: a prerelease and the stable version cut from the SAME
+# commit own the same code, because the code is derived from the commit. The
+# stable release of a prerelease is a normal release, not a reuse of a code,
+# and blocking it would leave a user on the prerelease without a way to
+# update. Every other equality is still a collision and stops the release.
+#
 # The second guard asks the other half of the same question: is the release
 # being published the release `main` points at? A tag names a commit, and
 # main moves on after the tag is pushed, so "the tagged commit is contained in
@@ -166,13 +173,60 @@ previous_release_tags() {
   done <<< "$tags"
 }
 
+# The one case in which an earlier release may own the SAME version code as
+# the release being published: the release is the stable version of a
+# prerelease that was cut from the SAME commit.
+#
+# semantic-release cuts an RC and its final version from one commit, so both
+# tags name that commit and own the same code. That is not a reuse of the
+# code — it is the prerelease -> stable transition the update channel
+# depends on, and blocking it would leave a user on the RC without a way to
+# update.
+#
+# The equality is allowed only when ALL of it is true:
+#   - the earlier tag is a prerelease;
+#   - the release being published is a stable version;
+#   - both are the same version, one of them with a prerelease suffix;
+#   - both tags name the SAME commit.
+#
+# The commit is read, not assumed: two different commits that happened to count
+# the same number of commits would be a collision, not a transition.
+#
+# 0 — the pair may share the code; 1 — it may not; 2 — the tags could not
+# be resolved, and the caller stops the release.
+stable_release_of_prerelease() {
+  local previous_tag="$1" current_tag="$2"
+  local previous_version current_version previous_sha current_sha
+  previous_version="${previous_tag#v}"
+  current_version="${current_tag#v}"
+  # The release being published must be a stable version.
+  case "$current_version" in
+    '' | *-*) return 1 ;;
+  esac
+  is_semver "$current_version" || return 1
+  # The earlier release must be a prerelease of that same version.
+  case "$previous_version" in
+    *-*) : ;;
+    *) return 1 ;;
+  esac
+  is_semver "$previous_version" || return 1
+  [ "${previous_version%%-*}" = "$current_version" ] || return 1
+  # The same commit: the codes are equal because the tags name one commit.
+  previous_sha=$(git rev-parse --verify --quiet "$previous_tag^{}") || return 2
+  current_sha=$(git rev-parse --verify --quiet "$current_tag^{}") || return 2
+  [ -n "$previous_sha" ] && [ -n "$current_sha" ] || return 2
+  [ "$previous_sha" = "$current_sha" ] || return 1
+  return 0
+}
+
 # The guard itself: the new code must be strictly above the code of every
-# earlier release on <ref>.
+# earlier release on <ref> — with the one exception the prerelease -> stable
+# transition of one commit, which is checked by commit, not by tag name.
 #
 # A code that cannot be computed stops the release. A release that cannot prove
 # it owns a new code must not claim one.
 check_version_code() {
-  local code="$1" ref="$2" exclude="${3:-}" tags tag previous
+  local code="$1" ref="$2" exclude="${3:-}" tags tag previous pair
   tags=$(git tag --merged "$ref" 'v[0-9]*') || {
     echo "::error::could not read the release tags merged into $ref" >&2
     return 1
@@ -187,6 +241,21 @@ check_version_code() {
       return 1
     }
     if [ "$previous" -ge "$code" ]; then
+      if [ "$previous" -eq "$code" ]; then
+        # An equal code is the prerelease -> stable transition, and only that.
+        pair=0
+        stable_release_of_prerelease "$tag" "$exclude" || pair=$?
+        case "$pair" in
+          0)
+            echo "$tag is the prerelease of $exclude from the same commit: the equal code $code is the prerelease -> stable transition"
+            continue
+            ;;
+          2)
+            echo "::error::could not resolve the commits of $tag and $exclude" >&2
+            return 1
+            ;;
+        esac
+      fi
       echo "::error::$tag already owns version code $previous, which is not lower than $code" >&2
       return 1
     fi

@@ -355,6 +355,90 @@ class VersionCodeGuardTest(unittest.TestCase):
         result = self.run_guard("v0.2.0")
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
+    def test_a_prerelease_and_its_final_version_from_one_commit_share_the_code(self):
+        # The prerelease -> stable transition: semantic-release cuts the RC and
+        # the final version from the SAME commit, so both tags own the same
+        # version code. A stable release may not be blocked by that, or a user
+        # on the RC has no way to update.
+        only = self.commit("feat: one")
+        self.tag("v1.2.3-rc.1", only)
+        self.tag("v1.2.3", only)
+        self.push_to_origin()
+
+        self.assertEqual(
+            self.code_of("v1.2.3-rc.1"),
+            self.code_of("v1.2.3"),
+            "one commit owns one version code",
+        )
+
+        result = self.run_guard("v1.2.3")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_a_prerelease_and_its_final_version_from_different_commits_are_strict(self):
+        # The same pair, cut from two commits: the codes differ, and the strict
+        # rule applies again -- the earlier release owns a lower code.
+        first = self.commit("feat: one")
+        self.tag("v1.2.3-rc.1", first)
+        second = self.commit("feat: two")
+        self.tag("v1.2.3", second)
+        self.push_to_origin()
+
+        self.assertLess(self.code_of("v1.2.3-rc.1"), self.code_of("v1.2.3"))
+
+        result = self.run_guard("v1.2.3")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_two_prereleases_with_an_equal_code_block_the_release(self):
+        # Two prereleases of different versions on one commit own the same
+        # code. The transition the rule allows is prerelease -> stable, and
+        # only that one.
+        only = self.commit("feat: one")
+        self.tag("v1.2.3-rc.1", only)
+        self.tag("v1.2.4-rc.1", only)
+        self.push_to_origin()
+
+        result = self.run_guard("v1.2.4-rc.1")
+        self.assertNotEqual(0, result.returncode, "two prereleases may not share a code")
+        self.assertIn("v1.2.3-rc.1", result.stdout + result.stderr)
+
+    def test_a_prerelease_of_another_version_with_an_equal_code_blocks_the_release(self):
+        # The same commit, so the same code, but a different version: the
+        # equality is a collision, not the prerelease -> stable transition.
+        only = self.commit("feat: one")
+        self.tag("v2.0.0-rc.1", only)
+        self.tag("v1.2.3", only)
+        self.push_to_origin()
+
+        result = self.run_guard("v1.2.3")
+        self.assertNotEqual(0, result.returncode, "a prerelease of another version may not share the code")
+        self.assertIn("v2.0.0-rc.1", result.stdout + result.stderr)
+
+    def test_a_prerelease_of_another_series_with_an_equal_code_blocks_the_release(self):
+        only = self.commit("feat: one")
+        self.tag("v1.2.4-rc.1", only)
+        self.tag("v1.2.3", only)
+        self.push_to_origin()
+
+        result = self.run_guard("v1.2.3")
+        self.assertNotEqual(0, result.returncode, "another series may not share the code")
+        self.assertIn("v1.2.4-rc.1", result.stdout + result.stderr)
+
+    def test_the_check_stops_when_the_release_being_published_cannot_be_resolved(self):
+        # Fail closed: the transition may only be proven with the commits of
+        # both tags. A release whose own tag cannot be resolved stops instead
+        # of claiming the code of another release.
+        only = self.commit("feat: one")
+        self.tag("v1.2.3-rc.1", only)
+        self.push_to_origin()
+
+        code = self.code_of("v1.2.3-rc.1")
+        result = run_script(
+            "--check-version-code", str(code), "origin/main",
+            "--exclude-tag", "v1.2.3", cwd=self.repo, env=self.env,
+        )
+        self.assertNotEqual(0, result.returncode, "an unresolvable tag must stop the release")
+        self.assertIn("::error::", result.stdout + result.stderr)
+
     def test_the_check_stops_when_the_earlier_releases_cannot_be_read(self):
         # Fail closed: a set of tags that cannot be read is not a set that
         # proves anything, so the release stops instead of passing a check
