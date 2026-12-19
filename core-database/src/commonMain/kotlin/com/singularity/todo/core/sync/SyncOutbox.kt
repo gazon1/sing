@@ -53,6 +53,13 @@ data class SyncOutboxEntity(
     @ColumnInfo("claim_token") val claimToken: String? = null,
 )
 
+data class PendingSyncDocumentRow(
+    @ColumnInfo("profile_id") val profileId: String,
+    @ColumnInfo("entity_type") val entityType: String,
+    @ColumnInfo("entity_id") val entityId: String,
+    val rejected: Boolean,
+)
+
 data class PendingSyncSummary(val count: Int, val hasRejected: Boolean)
 
 /**
@@ -61,6 +68,17 @@ data class PendingSyncSummary(val count: Int, val hasRejected: Boolean)
 @Dao
 @Suppress("TooManyFunctions")
 interface SyncOutboxDao {
+    /** Read pending documents for the owner in one observable query across queue and shelf. */
+    @Query(
+        "SELECT profile_id, entity_type, entity_id, MAX(rejected) AS rejected FROM (" +
+            "SELECT profile_id, entity_type, entity_id, last_error IS NOT NULL AS rejected " +
+            "FROM sync_outbox WHERE owner_id = :ownerId " +
+            "UNION ALL SELECT profile_id, entity_type, entity_id, 1 AS rejected FROM sync_dead_letter " +
+            "WHERE owner_id = :ownerId AND patch_id NOT LIKE 'pull:%') " +
+            "GROUP BY profile_id, entity_type, entity_id",
+    )
+    fun watchPendingDocuments(ownerId: String): Flow<List<PendingSyncDocumentRow>>
+
     /** Watch all pending patches ordered by creation time */
     @Query("SELECT * FROM sync_outbox ORDER BY created_at ASC")
     fun watchPending(): Flow<List<SyncOutboxEntity>>

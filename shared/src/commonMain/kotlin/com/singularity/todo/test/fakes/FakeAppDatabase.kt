@@ -48,6 +48,7 @@ import com.singularity.todo.core.database.TaskTagCrossRef
 import com.singularity.todo.core.search.SearchLimits
 import com.singularity.todo.core.search.TextMatchQuery
 import com.singularity.todo.core.sync.OwnerIncarnation
+import com.singularity.todo.core.sync.PendingSyncDocumentRow
 import com.singularity.todo.core.sync.ProfileIncarnation
 import com.singularity.todo.core.sync.RemoteConfigDao
 import com.singularity.todo.core.sync.RemoteConfigEntity
@@ -211,7 +212,7 @@ class FakeAppDatabase : AppDatabase() {
 
     override fun ftsDao(): FtsDao = FakeFtsDao(_tasks, _notes, _projects, _tags)
 
-    override fun syncOutboxDao(): SyncOutboxDao = FakeSyncOutboxDao(_outbox)
+    override fun syncOutboxDao(): SyncOutboxDao = FakeSyncOutboxDao(_outbox, _deadLetter)
 
     override fun syncDeadLetterDao(): SyncDeadLetterDao =
         FakeSyncDeadLetterDao(_deadLetter, _deletedProfiles, lifetimes)
@@ -2157,7 +2158,13 @@ private class FakeTagDao(private val store: MutableStateFlow<Map<String, TagEnti
 
 // ─── SyncOutboxDao ────────────────────────────────────────────────────────────
 
-private class FakeSyncOutboxDao(private val store: MutableStateFlow<Map<String, SyncOutboxEntity>>) : SyncOutboxDao {
+private class FakeSyncOutboxDao(
+    private val store: MutableStateFlow<Map<String, SyncOutboxEntity>>,
+    private val shelf: MutableStateFlow<Map<String, SyncDeadLetterEntity>>,
+) : SyncOutboxDao {
+    override fun watchPendingDocuments(ownerId: String): Flow<List<PendingSyncDocumentRow>> =
+        combine(store, shelf) { queued, shelved -> pendingDocumentRows(ownerId, queued.values, shelved.values) }
+
     override fun watchPending(): Flow<List<SyncOutboxEntity>> = store.map { it.values.sortedBy { it.createdAt } }
 
     /**

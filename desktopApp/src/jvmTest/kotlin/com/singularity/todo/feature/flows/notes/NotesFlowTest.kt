@@ -1,15 +1,28 @@
 package com.singularity.todo.feature.flows.notes
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import com.singularity.todo.core.sync.DocType
+import com.singularity.todo.core.sync.PendingSyncDocumentKey
+import com.singularity.todo.core.sync.PendingSyncSnapshot
+import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.feature.notes.Note
+import com.singularity.todo.feature.notes.NoteId
+import com.singularity.todo.feature.notes.domain.port.NotesRepository
+import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.test.fakes.FakeSyncRepository
 import com.singularity.todo.test.helpers.assertButtonEnabled
+import com.singularity.todo.test.helpers.assertContentDescriptionDisplayed
+import com.singularity.todo.test.helpers.assertContentDescriptionNotDisplayed
 import com.singularity.todo.test.helpers.assertTagDisplayed
 import com.singularity.todo.test.helpers.assertTextDisplayed
 import com.singularity.todo.test.helpers.runDesktopAppTest
 import com.singularity.todo.test.helpers.tapTab
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
+import org.koin.dsl.module
 import kotlin.test.Test
+import kotlin.time.Instant
 
 /**
  * Desktop mirror of `Maestro/flows/notes/create-note.yaml` and
@@ -29,6 +42,33 @@ import kotlin.test.Test
 @Tag("slow")
 @Tag("slow:compose")
 class NotesFlowTest {
+    @Test
+    fun a_pending_note_is_marked_in_its_list_until_it_is_synced() {
+        val sync = FakeSyncRepository()
+        runDesktopAppTest(overrides = module { single<SyncRepository> { sync } }) { koin ->
+            val epoch = Instant.fromEpochMilliseconds(1_000)
+            val note =
+                koin
+                    .get<NotesRepository>()
+                    .create(
+                        Note(
+                            NoteId("pending-note"),
+                            koin.get<ProfileAwareCurrentUser>().scopedUserId.value,
+                            "Waiting note",
+                            createdAt = epoch,
+                            updatedAt = epoch,
+                        ),
+                    ).getOrThrow()
+            tapTab("Notes")
+            assertTextDisplayed("Waiting note")
+            val key = PendingSyncDocumentKey(DocType.Note.key, note.id.value)
+            sync.setPendingSync(PendingSyncSnapshot(setOf(key), hasPending = true))
+            assertContentDescriptionDisplayed("Waiting to sync")
+            sync.setPendingSync(PendingSyncSnapshot())
+            assertContentDescriptionNotDisplayed("Waiting to sync")
+        }
+    }
+
     @Test
     fun the_notes_list_opens_from_the_drawer() =
         runDesktopAppTest(checkA11y = true) {

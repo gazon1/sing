@@ -17,17 +17,22 @@
 
 ## Phase 2 — the user is told, in two different ways
 
-- [x] **shared/core/sync/**: the status tells a device that cannot reach the
+- [ ] **shared/core/sync/**: the status tells a device that cannot reach the
   server apart from a server that did not accept a change, and a sync is not
   reported as successful while a change of the user is unsent.
   Test: `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncStatusStatesTest.kt`.
+  Verified for queued and retry-exhausted changes. The terminal rejection
+  path still needs a decision about the lifetime of a permanently rejected edit.
 - [ ] **shared/feature/tasks/**, **shared/feature/notes/**: the list a document is
   shown in marks a document whose latest change is not on the server, and the
   marker reads the queue and the shelf rather than a remembered flag.
   Test: `shared/src/jvmTest/kotlin/com/singularity/todo/feature/sync/PendingSyncMarkerTest.kt`.
-- [ ] **shared/feature/sync/**: the sync screen shows the new states and the
-  marker of the documents it lists.
-  Test: `shared/src/jvmTest/kotlin/com/singularity/todo/feature/sync/SyncSettingsScreenStatesTest.kt`.
+  Verified for queue and shelf, restart, final acceptance and the task, note
+  and project lists. The same terminal rejection question remains.
+- [x] **shared/feature/sync/**: the sync screen shows the new states; document
+  lists show the marker where the documents live.
+  Test: `shared/src/jvmTest/kotlin/com/singularity/todo/feature/sync/SyncSettingsScreenStatesTest.kt`,
+  `desktopApp/src/jvmTest/kotlin/com/singularity/todo/feature/flows/sync/SyncStatus01ScenarioTest.kt`.
 
 ## Phase 3 — verification
 

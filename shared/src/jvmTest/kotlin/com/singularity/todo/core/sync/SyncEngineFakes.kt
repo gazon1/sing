@@ -22,9 +22,12 @@ import com.singularity.todo.test.fakes.FakeTagGroupRepository
 import com.singularity.todo.test.fakes.FakeTagsRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeTimeTrackingRepository
+import com.singularity.todo.test.fakes.pendingDocumentRows
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlin.time.Duration
@@ -38,7 +41,8 @@ import kotlin.time.Duration
  *
  * Open so tests can create throwing subclasses for error-path coverage.
  */
-open class FakeSyncOutboxDao : SyncOutboxDao {
+open class FakeSyncOutboxDao(private val shelved: Flow<List<SyncDeadLetterEntity>> = flowOf(emptyList())) :
+    SyncOutboxDao {
     /**
      * The queue, as it stands right now.
      *
@@ -63,6 +67,9 @@ open class FakeSyncOutboxDao : SyncOutboxDao {
      * is.
      */
     override fun watchPending(): Flow<List<SyncOutboxEntity>> = queue.map { snapshot(it) }
+
+    override fun watchPendingDocuments(ownerId: String): Flow<List<PendingSyncDocumentRow>> =
+        combine(queue, shelved) { queued, shelf -> pendingDocumentRows(ownerId, queued, shelf) }
 
     /**
      * Honours both of [SyncOutboxDao.getPending]'s filters, or a test asserts on a fake

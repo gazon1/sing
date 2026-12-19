@@ -41,9 +41,11 @@ import com.singularity.todo.core.platform.systemToday
 import com.singularity.todo.core.search.SearchColumn
 import com.singularity.todo.core.search.TextMatchRange
 import com.singularity.todo.core.search.inColumn
+import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.AiActionButton
 import com.singularity.todo.core.ui.components.DeleteActionButton
+import com.singularity.todo.core.ui.components.PendingSyncMarker
 import com.singularity.todo.core.ui.isAndroidPlatform
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.preview.PreviewThemed
@@ -164,6 +166,7 @@ fun TaskCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 body()
+                PendingSyncMarker(DocType.Task, task.id.value)
                 Spacer(modifier = Modifier.padding(start = 4.dp))
                 trailing()
             }

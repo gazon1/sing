@@ -23,7 +23,9 @@ SHALL be marked as waiting to be sent in the list the document is shown in.
 The marker SHALL be read from the change that is actually waiting, not from a
 remembered flag: a change that is queued and a change that was set aside after
 its retry budget ran out SHALL both be marked, and a change that the server has
-accepted SHALL NOT be marked.
+accepted SHALL NOT be marked. The application SHALL read the pending identities
+in a batch, scoped to the current owner and the document's profile or account
+scope.
 
 The marker SHALL disappear when the server accepts the change, and it SHALL
 survive a restart of the application.

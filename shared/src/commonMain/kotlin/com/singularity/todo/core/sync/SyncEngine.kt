@@ -11,8 +11,14 @@ import com.singularity.todo.core.ids.IdGenerator
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.sync.work.SyncWorkScheduler
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Clock
@@ -418,6 +424,17 @@ internal class SyncEngine(
 
     /** Exposes the shared [SyncEngineState.status]. */
     val status: StateFlow<SyncEngineStatus> = state.status
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val pendingSync: Flow<PendingSyncSnapshot> =
+        scopeProvider.current
+            .flatMapLatest { active ->
+                if (active == null) {
+                    flowOf(PendingSyncSnapshot())
+                } else {
+                    _outboxDao.watchPendingDocuments(active.ownerId).map { rows -> rows.forScope(active) }
+                }
+            }.distinctUntilChanged()
 
     /** Exposes the shared [SyncEngineState.lastPush]. */
     val lastPush: StateFlow<Result<PushSummary>?> = state.lastPush

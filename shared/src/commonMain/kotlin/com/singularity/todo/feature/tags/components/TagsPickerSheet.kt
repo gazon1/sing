@@ -38,7 +38,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.error.toAppError
+import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.core.ui.components.PendingSyncMarker
 import com.singularity.todo.core.ui.components.sheet.PickerSearchField
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
@@ -461,6 +463,7 @@ private fun TagItem(
                     MaterialTheme.colorScheme.onSurface
                 },
         )
+        PendingSyncMarker(DocType.Tag, tag.id.value)
         if (isSelected) {
             Spacer(modifier = Modifier.weight(1f))
             Icon(

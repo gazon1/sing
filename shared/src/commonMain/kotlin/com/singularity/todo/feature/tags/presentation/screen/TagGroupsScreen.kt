@@ -32,7 +32,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.refresh.RefreshableContent
+import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.ui.components.ContentState
+import com.singularity.todo.core.ui.components.PendingSyncMarker
 import com.singularity.todo.core.ui.components.StatefulContent
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.feature.tags.domain.model.TagGroup
@@ -123,6 +125,7 @@ private fun TagGroupCard(
         Column(modifier = Modifier.padding(start = 12.dp).weight(1f)) {
             Text(":${group.name}:", style = MaterialTheme.typography.bodyLarge)
         }
+        PendingSyncMarker(DocType.TagGroup, group.id.value)
         IconButton(onClick = { showDeleteConfirm = true }) {
             Icon(
                 Icons.Default.Delete,

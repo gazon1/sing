@@ -2,6 +2,7 @@ package com.singularity.todo.test.fakes
 
 import com.singularity.todo.core.refresh.CompletedTaskArchiver
 import com.singularity.todo.core.sync.ConnectionTestResult
+import com.singularity.todo.core.sync.PendingSyncSnapshot
 import com.singularity.todo.core.sync.PullSummary
 import com.singularity.todo.core.sync.PushSummary
 import com.singularity.todo.core.sync.SyncEngineStatus
@@ -92,6 +93,13 @@ class FakeSyncRepository(var outcome: SyncOutcome = COMPLETED, private val log: 
 
     private val _status = MutableStateFlow<SyncEngineStatus>(SyncEngineStatus.Idle)
     override val status: StateFlow<SyncEngineStatus> = _status
+
+    private val _pendingSync = MutableStateFlow(PendingSyncSnapshot())
+    override val pendingSync: StateFlow<PendingSyncSnapshot> = _pendingSync
+
+    fun setPendingSync(pending: PendingSyncSnapshot) {
+        _pendingSync.value = pending
+    }
 
     /**
      * Reports the given state as the engine's status, so a test can drive the
