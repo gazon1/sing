@@ -196,7 +196,7 @@ description: "Task list for the reliable-sync specification: make the documented
 ### Facts first (no behaviour change)
 
 - [x] T029 [P] [US1] Собрать факт о том, что видит пользователь: экран `shared/src/commonMain/kotlin/com/singularity/todo/feature/sync/presentation/SyncSettingsScreen.kt` (строка статуса и текст ошибки), `SyncState` (`SyncViewModel.kt`), `SyncEngineStatus` (`SyncEngine.kt`); что именно показывается, чего нет и где в базе лежат застрявшие записи (`SyncDeadLetterDao.watch()`/`getAll()` — потребителей в production-коде нет). Результат — таблица в `specs/017-reliable-calendar-sync/research.md`.
-- [x] T030 [P] [US1] Закрепить текущее поведение явным тестом в новом файле `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncShelfVisibilityTest.kt`: цикл, в котором патч исчерпал попытки, возвращает успех и статус «Ожидает», а запись лежит на стеллаже и пользователю ничего не сообщает. Тест зафиксировал исходное поведение; принятый change `2026-12-18-the-user-sees-what-is-stuck` заменяет его контрактом REQ-OS-033.
+- [x] T030 [P] [US1] Закрепить текущее поведение явным тестом в новом файле `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncShelfVisibilityTest.kt`: цикл, в котором патч исчерпал попытки, возвращает успех и статус «Ожидает», а запись лежит на стеллаже и пользователю ничего не сообщает. Тест зафиксировал исходное поведение; принятый [change о пользовательской видимости](../../openspec/changes/2026-12-18-the-user-sees-what-is-stuck/proposal.md) заменяет его контрактом REQ-OS-033.
 
 ### Decision material (решение принято, реализация — в отдельном change)
 

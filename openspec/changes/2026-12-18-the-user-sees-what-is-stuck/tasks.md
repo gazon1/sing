@@ -39,7 +39,7 @@
 - [ ] **openspec/**: the change is verified against the final behaviour and the
   corpus is validated.
   Test: `mise exec node@26.13.0 -- openspec validate --all --json --strict`.
-- [ ] **shared/**: the gates that guard the sync machinery and the architecture
+- [x] **shared/**: the gates that guard the sync machinery and the architecture
   pass on the head of the change.
   Test: `./gw :shared:jvmTest --tests com.singularity.todo.core.sync.SyncShelfReturnTest
   --tests com.singularity.todo.core.sync.SyncStatusStatesTest`,

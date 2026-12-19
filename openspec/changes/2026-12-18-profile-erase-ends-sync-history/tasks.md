@@ -11,5 +11,5 @@
 - [x] Rotate the durable owner incarnation in the atomic account erase. Verify
       account and default-scope in-flight work with deterministic barriers,
       including re-login across a process restart and rollback.
-- [ ] Verify rollback, cancellation, retry and different-profile progress on the
+- [x] Verify rollback, cancellation, retry and different-profile progress on the
       real database. Run the validation commands in `design.md`.
