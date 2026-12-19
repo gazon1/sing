@@ -65,6 +65,15 @@ class JvmReminderSchedulerEnsureArmedTest {
          * The default is "loaded but not running": a service that is not delivering.
          */
         private val serviceIsActiveExit: Int = IS_ACTIVE_INACTIVE,
+        /**
+         * The states of the service of the same unit, one per probe, in order.
+         *
+         * A host that answers differently the first and the second time is how a race is
+         * scripted: the delivery that starts *between* two probes is the whole point of
+         * the test, and a host that answers the same every time cannot show it. The last
+         * answer is repeated for every further probe.
+         */
+        private val serviceIsActiveExits: List<Int> = emptyList(),
         private val shownExecStart: String? = null,
         private val showExit: Int = 0,
         private val stopExit: Int = 0,
@@ -72,11 +81,22 @@ class JvmReminderSchedulerEnsureArmedTest {
     ) {
         val calls = mutableListOf<List<String>>()
 
+        /** How many times the service of the unit has been asked about. */
+        private var serviceProbes = 0
+
         fun exitFor(argv: List<String>): Int =
             when {
                 argv.getOrNull(2) == "is-active" -> {
                     if (argv.getOrNull(3)?.endsWith(".service") == true) {
-                        serviceIsActiveExit
+                        val scripted = serviceIsActiveExits
+                        val answer =
+                            if (scripted.isEmpty()) {
+                                serviceIsActiveExit
+                            } else {
+                                scripted[serviceProbes.coerceAtMost(scripted.lastIndex)]
+                            }
+                        serviceProbes += 1
+                        answer
                     } else {
                         timerIsActiveExit
                     }
@@ -111,6 +131,15 @@ class JvmReminderSchedulerEnsureArmedTest {
 
         /** Whether any unit was stopped. */
         val stopped: Boolean get() = calls.any { it.getOrNull(2) == "stop" }
+
+        /**
+         * Whether the **service** of the unit was stopped.
+         *
+         * The stop of a service is the operation that kills a delivery, so it is counted
+         * separately from the stop of a timer.
+         */
+        val serviceStopped: Boolean
+            get() = calls.any { it.getOrNull(2) == "stop" && it.getOrNull(3)?.endsWith(".service") == true }
 
         companion object {
             /** `systemctl is-active` exit code: the unit is loaded but not running. */
@@ -475,5 +504,54 @@ class JvmReminderSchedulerEnsureArmedTest {
 
             assertTrue(host.stopped, "the old unit must be stopped: ${host.calls}")
             assertTrue(host.armed, "the new unit must be created: ${host.calls}")
+        }
+
+    /**
+     * A delivery that starts between the two probes is not killed.
+     *
+     * ## The defect this pins
+     *
+     * The re-arm asked about the service, was told "not running", and then stopped the
+     * unit — timer *and* service. Those two moments are not one: between them the timer
+     * can fire and systemd can start the delivery. The stop that followed then killed a
+     * notification that was on its way out, and the reminder was left in the database
+     * with no alarm and no notification.
+     *
+     * The cross-process lock does not close that window. The delivery may not have taken
+     * the lock yet when the re-arm took it first, and the lock protects the app's
+     * critical section — it does not stop systemd from starting a process that is
+     * waiting for it.
+     *
+     * The host below answers the first probe with "inactive" and the second with
+     * "active": the delivery starts exactly in the window.
+     */
+    @Test
+    fun `a delivery that starts between the probes is not stopped`() =
+        runTest {
+            val r = reminder()
+            val host =
+                ScriptedHost(
+                    // The timer is armed for another moment, so it looks replaceable.
+                    timerIsActiveExit = 0,
+                    shownExecStart = execStartFor(r, armedFireAt = r.fireAt - 60_000L),
+                    // The first probe says "not running"; the second says "running": the
+                    // delivery started in between.
+                    serviceIsActiveExits = listOf(ScriptedHost.IS_ACTIVE_INACTIVE, 0),
+                )
+
+            val failure = assertFailsWith<IllegalStateException> { scheduler(host).ensureArmed(r) }
+
+            assertTrue(
+                "delivery" in failure.message.orEmpty(),
+                "the failure must report the delivery it found: ${failure.message}",
+            )
+            assertFalse(
+                host.serviceStopped,
+                "a delivery that appeared must not be stopped: ${host.calls}",
+            )
+            assertFalse(
+                host.armed,
+                "nothing may be created while a delivery is running: ${host.calls}",
+            )
         }
 }

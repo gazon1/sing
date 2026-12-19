@@ -186,6 +186,10 @@ class JvmReminderScheduler(
      * may be running the delivery right now (see [classifyReplaceableUnit]). A re-arm that
      * stopped it would kill a notification on its way out, so a running service is left
      * alone and the arm fails with a report of the state it found.
+     *
+     * The same care shapes the order of the operations that replace a unit: the timer is
+     * stopped first, and the service is looked at afterwards, because the timer is the
+     * only thing that starts the service. See [stopTimerAndConfirmNoDelivery].
      */
     override suspend fun ensureArmed(reminder: Reminder): ReminderArming.Outcome {
         if (!armable) throw RemindersUnsupportedException("arm a reminder")
@@ -251,7 +255,15 @@ class JvmReminderScheduler(
 
         // Replacing a unit drops the old one first: systemd-run refuses to create a
         // transient unit whose name is already taken.
-        stopUnitOrThrow(unit)
+        //
+        // The re-arm stops the **timer** first and looks at the service only afterwards:
+        // the timer is the only thing that starts the service, so once the timer is
+        // confirmed stopped no new delivery of this reminder can begin, and the service
+        // is stopped only after it has been confirmed not to be running. The other order
+        // — ask about the service, then stop the timer and the service — leaves a window
+        // in which the timer fires, systemd starts the delivery, and the stop kills a
+        // notification that was on its way out.
+        stopTimerAndConfirmNoDelivery(unit)
 
         // The stop above runs several bounded subprocess calls, and a reminder that was
         // future on entry can cross its fireAt while they run. Re-check the clock AFTER the
@@ -392,28 +404,152 @@ class JvmReminderScheduler(
     private suspend fun classifyReplaceableUnit(
         unit: String,
         staleReason: String?,
-    ): ExistingUnit {
-        val serviceExit = runCommand(listOf(SYSTEMCTL, "--user", "is-active", "$unit.service"))
-        return when {
+    ): ExistingUnit =
+        when (inspectService(unit)) {
             // The delivery of this reminder is running. It may be showing the
             // notification, or it may be waiting for the cross-process lock this call
             // holds — either way it must not be stopped, and it must not be waited for
             // while the lock is held.
-            serviceExit == 0 -> {
+            ServiceState.RUNNING -> {
                 ExistingUnit.DeliveryRunning(
                     "systemctl is-active reported '$unit.service' as running",
                 )
             }
 
             // The manager answered: the service is not running, or it is not there.
-            confirmedStopped(serviceExit) -> {
+            ServiceState.STOPPED -> {
                 if (staleReason != null) ExistingUnit.Stale(staleReason) else ExistingUnit.NotArmed
             }
 
             // The manager did not answer, or the query itself failed: the state of the
             // service is unknown, and unknown is not absent.
-            else -> {
-                ExistingUnit.Unknown("systemctl is-active exited $serviceExit for '$unit.service'")
+            ServiceState.UNKNOWN -> {
+                ExistingUnit.Unknown(
+                    "systemctl is-active could not establish the state of '$unit.service'",
+                )
+            }
+        }
+
+    /** What the manager says about the service of one unit. */
+    private enum class ServiceState {
+        /** The service is running: a delivery of this reminder is in flight. */
+        RUNNING,
+
+        /** The service is confirmed not running. */
+        STOPPED,
+
+        /** The manager did not answer, so nothing is known about the service. */
+        UNKNOWN,
+    }
+
+    /**
+     * Asks whether the service of one unit is running, without changing anything.
+     *
+     * Three answers, and the third is the one that matters: a state that could not be
+     * established is not the same as an absent service. `systemctl is-active` answers 0
+     * for a running unit, 3 for an inactive one and 4 for a unit that is not there —
+     * anything else (a manager that did not answer, a unit in the middle of activating)
+     * is unknown.
+     */
+    private suspend fun inspectService(unit: String): ServiceState {
+        val exit = runCommand(listOf(SYSTEMCTL, "--user", "is-active", "$unit.service"))
+        return when {
+            exit == 0 -> ServiceState.RUNNING
+            confirmedStopped(exit) -> ServiceState.STOPPED
+            else -> ServiceState.UNKNOWN
+        }
+    }
+
+    /**
+     * Stops the old timer of a re-arm and makes sure that no delivery of this reminder is
+     * running — without ever stopping one that is.
+     *
+     * ## The order, and why it is this order
+     *
+     * The timer is the only thing that starts the service: the timer fires, systemd
+     * starts the service, and the service *is* the delivery. So the timer is stopped
+     * first, and the service is asked about afterwards — at a point where systemd can no
+     * longer start a delivery of this reminder on its own.
+     *
+     * The other order has a window that nothing else closes. The service was asked about
+     * and answered "not running"; the timer then fired, systemd started the service, and
+     * the stop that followed killed a delivery that was on its way to showing the
+     * notification. The cross-process lock does not close that window: the delivery may
+     * not have taken the lock yet when the re-arm took it first, and the lock protects
+     * the app's critical section — it does not stop systemd from starting a process that
+     * is waiting for it.
+     *
+     * ## What is refused, and what is left alone
+     *
+     * - the service is running after the timer is stopped: a delivery is in flight, so
+     *   the re-arm gives up on this reminder and leaves the delivery alone. It does not
+     *   wait for the service — the delivery may be waiting for the very lock this call
+     *   holds;
+     * - the state of the service cannot be established: unknown is not absent, so the
+     *   delivery is left alone and nothing is created;
+     * - the timer could not be confirmed stopped: the old timer may still be armed, and
+     *   one reminder must never have two timers.
+     *
+     * ## Why the service is stopped at all
+     *
+     * Only after it has been confirmed not running, so the stop cannot kill a delivery.
+     * The stop releases the unit name for the replacement — `systemd-run` refuses to
+     * create a transient unit whose name is taken.
+     */
+    private suspend fun stopTimerAndConfirmNoDelivery(unit: String) {
+        val timerStopExit = runCommand(listOf(SYSTEMCTL, "--user", "stop", "$unit.timer"))
+        if (timerStopExit != 0) {
+            // The stop was refused. Ask whether the timer is nevertheless gone: a unit
+            // that was already reaped answers "no such unit" — a confirmed absence —
+            // while a manager that did not answer leaves it unknown.
+            val timerIsActiveExit = runCommand(listOf(SYSTEMCTL, "--user", "is-active", "$unit.timer"))
+            if (!confirmedStopped(timerIsActiveExit)) {
+                error(
+                    "systemctl stop failed for '$unit.timer' (stopExit=$timerStopExit, " +
+                        "timerIsActiveExit=$timerIsActiveExit). The reminder was NOT re-armed: " +
+                        "the old timer may still be armed, and one reminder must never have " +
+                        "two timers.",
+                )
+            }
+        }
+
+        // The timer is gone, so systemd can no longer start a delivery of this reminder.
+        // Only now is the service looked at, and only a service that is confirmed not
+        // running may be stopped below.
+        when (inspectService(unit)) {
+            ServiceState.RUNNING -> {
+                error(
+                    "The delivery of unit '$unit' started while the old timer was being " +
+                        "stopped. The reminder was NOT re-armed: a running delivery must " +
+                        "not be stopped, and no unit was created.",
+                )
+            }
+
+            ServiceState.UNKNOWN -> {
+                error(
+                    "The state of '$unit.service' could not be established after the old " +
+                        "timer was stopped. The reminder was NOT re-armed: an unknown state " +
+                        "is not an absent service, and no unit was created.",
+                )
+            }
+
+            ServiceState.STOPPED -> {
+                // Confirmed not running: the stop below cannot kill a delivery.
+            }
+        }
+
+        // The service is confirmed not running, so stopping it cannot kill a delivery.
+        // The stop releases the unit name for the replacement.
+        val serviceStopExit = runCommand(listOf(SYSTEMCTL, "--user", "stop", "$unit.service"))
+        if (serviceStopExit != 0) {
+            val serviceIsActiveExit = runCommand(listOf(SYSTEMCTL, "--user", "is-active", "$unit.service"))
+            if (!confirmedStopped(serviceIsActiveExit)) {
+                error(
+                    "systemctl stop failed for '$unit.service' (stopExit=$serviceStopExit, " +
+                        "serviceIsActiveExit=$serviceIsActiveExit). The reminder was NOT " +
+                        "re-armed: the old unit may still be there, and a replacement would " +
+                        "give one reminder two units.",
+                )
             }
         }
     }
