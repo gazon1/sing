@@ -150,6 +150,21 @@ class EnvironmentTest(unittest.TestCase):
         # OPTIONAL value.
         self.assertEqual(policy.collect_values(approved, {}), {"APPROVED": ""})
 
+    def test_an_approved_variable_that_is_set_to_nothing_is_empty(self):
+        approved = [
+            policy.ApprovedVariable(name="APPROVED", classification="public-identifier")
+        ]
+
+        # A variable that is set to nothing says nothing, and the value the
+        # evaluator reads is the empty one — the same value an absent variable
+        # has. The build drops such a value before the evaluation (the
+        # channel falls back to the checkout's own file), and the policy
+        # treats it as what it is: no value at all, and not a finding.
+        values = policy.collect_values(approved, {"APPROVED": ""})
+
+        self.assertEqual(values, {"APPROVED": ""})
+        self.assertEqual(policy.find_secret_values(values), [])
+
 
 class CommandTest(unittest.TestCase):
     """The command the evaluation runs."""

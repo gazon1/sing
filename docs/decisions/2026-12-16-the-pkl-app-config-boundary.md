@@ -517,6 +517,22 @@ elsewhere. A check that proves what the channel reads cannot use the checkout's 
 file: it would have to write to it, and a check that writes to the file of the
 developer who runs it breaks that developer's checkout.
 
+**The values of the checkout's file are trimmed.** The parser of the format keeps
+the spaces at the end of a value, and a value with a space at the end of it is not
+the value it looks like: a `supabase.url` with a space at the end of the line is a URL
+with a space at the end of it. The build script that read the file before this one
+removed those spaces, and the channel removes them too — the trim belongs to the
+channel, and not to the parser of the format, because the parser of the format is the
+JDK's.
+
+**An EMPTY environment variable is not an answer.** The environment wins over the
+file, but a variable that is set to nothing says nothing: a channel that took it as
+the answer would drop a value the checkout does carry. The rule is the same for
+every variable — the environment when it says something, the file when it says
+something, and nothing at all when neither does. A variable that is set to
+something WRONG is the answer, even so: a wrong value fails the validation loudly,
+and a fallback would hide it.
+
 **What the evaluation may read.** Exactly the approved names, and nothing else: the
 evaluator runs with a sanitized environment that holds the approved names and no
 PATH, no HOME and no variable of the shell that started the build. The values are

@@ -213,19 +213,38 @@ val appConfigLocalProperties: Provider<String> =
  * which is the worst way to reject a file. The standard parser reads every
  * form the format allows, and a malformed file is a failed build rather than
  * an empty configuration.
+ *
+ * The values of that file are TRIMMED, as they were before the channel moved
+ * here: a file that says `supabase.url=https://example.supabase.co ` says
+ * the URL with a space at the end of the line, and a URL with a space at the
+ * end of it is not a URL. The parser of the format keeps that space, and the
+ * channel is what removes it — the same way the build script that read the
+ * file before this one removed it.
+ *
+ * The environment wins over the file, but an EMPTY environment variable does
+ * not: a variable that is set to nothing says nothing, and a channel that
+ * takes it as the answer would drop a value the checkout does carry. A
+ * variable that is set to something is the answer, even when what it says is
+ * wrong: a wrong value fails the validation loudly, and a fallback would
+ * hide it.
  */
 fun appConfigEnvValues(text: String): Map<String, String> {
     val local =
         Properties()
             .apply { load(StringReader(appConfigLocalProperties.get())) }
             .entries
-            .associate { (key, value) -> key.toString() to value.toString() }
+            .associate { (key, value) -> key.toString() to value.toString().trim() }
     return appConfigEnvVariables(text)
         .mapNotNull { (name, localKey) ->
-            val value =
-                providers.environmentVariable(name).orNull
-                    ?: localKey.takeIf { it.isNotEmpty() }?.let { local[it] }
-            if (value.isNullOrEmpty()) null else name to value
+            val fromEnvironment =
+                providers.environmentVariable(name).orNull?.takeIf { it.isNotEmpty() }
+            val fromFile =
+                localKey
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { local[it] }
+                    ?.takeIf { it.isNotEmpty() }
+            val value = fromEnvironment ?: fromFile ?: return@mapNotNull null
+            name to value
         }.toMap()
 }
 

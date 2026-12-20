@@ -67,9 +67,12 @@ fun buildTimeGoogleClientConfigOf(clientId: String?): BuildTimeGoogleClientConfi
 /**
  * The build-time client id, or null when the build has none.
  *
- * Android: `BuildConfig`, which is populated from `local.properties` and is empty for a
- * build made without one. JVM/Desktop: a system property, which the packaged application
- * does not set.
+ * Both platforms read the generated contract: the build evaluates the Pkl modules of
+ * `config/app-config`, and the value it declared is the value the application gets.
+ * JVM/Desktop owns one thing more — the runtime override, a system property that lets a
+ * developer point the packaged application at a Google Cloud project without rebuilding
+ * it. The packaged application sets no system properties, so it cannot produce a client
+ * id of its own.
  */
 expect fun buildTimeGoogleClientId(): BuildTimeGoogleClientConfig?
 

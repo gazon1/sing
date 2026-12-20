@@ -134,9 +134,15 @@ class LocalPropertiesParserTest(unittest.TestCase):
     def test_the_environment_wins_over_the_file(self):
         block = _block(self.text, "fun appConfigEnvValues")
 
+        self.assertIn(
+            "providers.environmentVariable(name)",
+            block,
+            "the environment is not read anymore — the environment is the channel CI "
+            "and a packager use",
+        )
         self.assertRegex(
             block,
-            r"providers\.environmentVariable\(name\)\.orNull\s*\?:",
+            r"fromEnvironment\s*\?:\s*fromFile",
             "the environment does not win over the checkout's file anymore — a build "
             "that says what it wants says it louder than a file that says what it "
             "usually wants",
@@ -145,10 +151,34 @@ class LocalPropertiesParserTest(unittest.TestCase):
     def test_an_empty_value_is_not_a_value(self):
         block = _block(self.text, "fun appConfigEnvValues")
 
-        self.assertIn(
-            "value.isNullOrEmpty()",
+        self.assertGreaterEqual(
+            block.count("takeIf { it.isNotEmpty() }"),
+            2,
+            "an empty value is a value again — an empty value is not a "
+            "configuration, and neither an empty environment variable nor an empty "
+            "value in the file may become one",
+        )
+
+    def test_an_empty_environment_variable_falls_back_to_the_file(self):
+        block = _block(self.text, "fun appConfigEnvValues")
+
+        self.assertRegex(
             block,
-            "an empty value is a value again — an empty value is not a configuration",
+            r"environmentVariable\(name\)\.orNull\?\.takeIf\s*\{\s*it\.isNotEmpty\(\)",
+            "an environment variable that is set to nothing is taken as the answer — a "
+            "variable that says nothing must not hide the value the checkout carries",
+        )
+
+    def test_the_values_of_the_file_are_trimmed(self):
+        block = _block(self.text, "fun appConfigEnvValues")
+
+        self.assertIn(
+            ".trim()",
+            block,
+            "the values of the checkout's file are not trimmed anymore — a file that "
+            "says `supabase.url=https://example.supabase.co ` says the URL with a "
+            "space at the end of it, and a URL with a space at the end of it is not a "
+            "URL",
         )
 
     def test_only_the_approved_names_are_read(self):
@@ -255,6 +285,11 @@ FIXTURE_VARIABLES = (
     ("FIXTURE_CONTINUED", "the value the fixture reads with a continued line", "fixture.continued"),
     ("FIXTURE_COMMENTED", "the value the fixture reads below a comment", "fixture.commented"),
     ("FIXTURE_ENVIRONMENT", "the value the environment overrides", "fixture.environment"),
+    ("FIXTURE_EMPTY", "the value the environment empties", "fixture.empty"),
+    ("FIXTURE_CONSTRAINED", "the value the fixture validates", "fixture.constrained"),
+    ("FIXTURE_TRIMMED", "the value the file pads with spaces", "fixture.trimmed"),
+    ("FIXTURE_LEADING", "the value the file starts with a space", "fixture.leading"),
+    ("FIXTURE_BLANK", "the value the file leaves blank", "fixture.blank"),
 )
 
 #: The module the fixture evaluates: the root module of the configuration,
@@ -282,6 +317,33 @@ valueCommented: String = read("env:FIXTURE_COMMENTED")
 
 /// The value the environment overrides.
 valueEnvironment: String = read("env:FIXTURE_ENVIRONMENT")
+
+/// The value the environment empties.
+valueEmpty: String = read("env:FIXTURE_EMPTY")
+
+/// The value the file pads with spaces.
+valueTrimmed: String = read("env:FIXTURE_TRIMMED")
+
+/// The value the file starts with a space.
+valueLeading: String = read("env:FIXTURE_LEADING")
+
+/// The value the file leaves blank.
+valueBlank: String = read("env:FIXTURE_BLANK")
+
+/// The value the fixture validates, before the validation.
+hidden rawConstrained: String = read("env:FIXTURE_CONSTRAINED")
+
+/// A value with a constraint. The constraint is strict on purpose: a value
+/// with a space at the end of it is NOT the value it looks like, and the
+/// evaluation has to say so.
+class Constrained {
+  value: String(matches(Regex("https://[a-z.]+")))
+}
+
+/// The validated value, or null when the build supplies none.
+valueConstrained: Constrained? =
+  if (rawConstrained.isEmpty) null
+  else new Constrained { value = rawConstrained }
 """
 
 #: The checkout's file of the fixture: every form of the format in one file,
@@ -296,10 +358,27 @@ FIXTURE_PROPERTIES = (
     "# a comment the channel must ignore\n"
     "fixture.commented=from-the-file\n"
     "fixture.environment=from-the-file\n"
+    "fixture.empty=from-the-file\n"
+    # A value that is VALIDATED, and that carries a space at the end of the
+    # line: the validation has to see the value without it.
+    "fixture.constrained=https://example.supabase.co \n"
+    # A value with a space at the end of the line: the parser of the format
+    # keeps it, and the channel is what removes it.
+    "fixture.trimmed=from-the-file \n"
+    # A value that starts with a space: the space is escaped, because the
+    # format would otherwise skip it.
+    "fixture.leading=\\ leading-space\n"
+    # A value that is nothing but a space.
+    "fixture.blank=\\ \n"
 )
 
 #: What the environment says about the one variable the file also carries.
 ENVIRONMENT_VALUE = "from-the-environment"
+
+#: The environment of the base evaluation. One variable the environment
+#: declares, and one variable the environment EMPTIES — the empty one says
+#: nothing, and it must not hide the value the file carries.
+BASE_ENVIRONMENT = {"FIXTURE_ENVIRONMENT": ENVIRONMENT_VALUE, "FIXTURE_EMPTY": ""}
 
 
 @unittest.skipUnless(
@@ -309,13 +388,19 @@ ENVIRONMENT_VALUE = "from-the-environment"
 class LocalPropertiesChannelTest(unittest.TestCase):
     """What the build does with the checkout's own file."""
 
-    def setUp(self):
-        self.workspace = pathlib.Path(tempfile.mkdtemp(prefix="app-config-channel-"))
-        self.addCleanup(shutil.rmtree, self.workspace, True)
-        config = self.workspace / "config"
+    #: The evaluations this class produced, by the question they answered.
+    #: Two tests that ask the build the same thing ask it ONCE: the build is
+    #: the expensive part, and a CI lane has a clock.
+    _evaluations: dict = {}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.workspace = pathlib.Path(tempfile.mkdtemp(prefix="app-config-channel-"))
+        cls._evaluations = {}
+        config = cls.workspace / "config"
         config.mkdir()
         (config / "AppConfig.pkl").write_text(FIXTURE_MODULE, encoding="utf-8")
-        allowlist = self.workspace / "approved-environment.tsv"
+        allowlist = cls.workspace / "approved-environment.tsv"
         allowlist.write_text(
             "".join(
                 f"{name}\tpublic-identifier\t{what}\t{key}\n"
@@ -323,11 +408,31 @@ class LocalPropertiesChannelTest(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        self.properties = self.workspace / "local.properties"
-        self.properties.write_text(FIXTURE_PROPERTIES, encoding="utf-8")
+        cls.properties = cls.workspace / "local.properties"
+        cls.properties.write_text(FIXTURE_PROPERTIES, encoding="utf-8")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.workspace, True)
+        cls._evaluations = {}
 
     def _evaluate(self, properties: pathlib.Path, output: str, environment: dict[str, str]):
-        """Evaluate the fixture, and return what the evaluation carried."""
+        """Evaluate the fixture, and return what the evaluation carried.
+
+        The evaluation is remembered: the questions that ask the same thing
+        ask the build ONCE, and the build is what costs the time.
+        """
+        key = (str(properties), tuple(sorted(environment.items())))
+        if key not in self._evaluations:
+            result = self._run(properties, output, environment)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            evaluated = self.workspace / output / "AppConfig.json"
+            self.assertTrue(evaluated.is_file(), f"the evaluation wrote nothing: {result.stdout}")
+            self._evaluations[key] = json.loads(evaluated.read_text(encoding="utf-8"))
+        return self._evaluations[key]
+
+    def _run(self, properties: pathlib.Path, output: str, environment: dict[str, str]):
+        """Evaluate the fixture, and return what the build said."""
         result = subprocess.run(
             [
                 WRAPPER,
@@ -345,16 +450,13 @@ class LocalPropertiesChannelTest(unittest.TestCase):
             timeout=GRADLE_TIMEOUT,
             check=False,
         )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        evaluated = self.workspace / output / "AppConfig.json"
-        self.assertTrue(evaluated.is_file(), f"the evaluation wrote nothing: {result.stdout}")
-        return json.loads(evaluated.read_text(encoding="utf-8"))
+        return result
 
     def test_the_file_reaches_the_evaluated_configuration(self):
         evaluated = self._evaluate(
             self.properties,
             "out",
-            {"FIXTURE_ENVIRONMENT": ENVIRONMENT_VALUE},
+            BASE_ENVIRONMENT,
         )
 
         self.assertEqual(evaluated.get("valueEquals"), "from-the-file")
@@ -367,8 +469,8 @@ class LocalPropertiesChannelTest(unittest.TestCase):
     def test_the_environment_wins_over_the_file(self):
         evaluated = self._evaluate(
             self.properties,
-            "out-environment",
-            {"FIXTURE_ENVIRONMENT": ENVIRONMENT_VALUE},
+            "out",
+            BASE_ENVIRONMENT,
         )
 
         self.assertEqual(
@@ -386,6 +488,97 @@ class LocalPropertiesChannelTest(unittest.TestCase):
 
         self.assertEqual(evaluated.get("valueEquals"), "")
         self.assertEqual(evaluated.get("valueColon"), "")
+
+    def test_the_values_of_the_file_are_trimmed(self):
+        evaluated = self._evaluate(
+            self.properties,
+            "out",
+            BASE_ENVIRONMENT,
+        )
+
+        self.assertEqual(
+            evaluated.get("valueTrimmed"),
+            "from-the-file",
+            "the value the file pads with a space at the end of the line kept the "
+            "space — a value with a space at the end of it is not the value it looks "
+            "like",
+        )
+        self.assertEqual(
+            evaluated.get("valueLeading"),
+            "leading-space",
+            "the value the file starts with a space kept the space",
+        )
+        self.assertEqual(
+            evaluated.get("valueBlank"),
+            "",
+            "a value that is nothing but a space became a value — an empty value is "
+            "not a configuration",
+        )
+
+    def test_an_empty_environment_variable_falls_back_to_the_file(self):
+        evaluated = self._evaluate(
+            self.properties,
+            "out",
+            BASE_ENVIRONMENT,
+        )
+
+        self.assertEqual(
+            evaluated.get("valueEmpty"),
+            "from-the-file",
+            "an environment variable that is set to nothing hid the value the "
+            "checkout carries — a variable that says nothing must not be the answer",
+        )
+
+    def test_a_value_the_environment_declares_is_not_masked_by_the_file(self):
+        result = self._run(
+            self.properties,
+            "out-wrong-value",
+            {"FIXTURE_CONSTRAINED": "not-a-url", "FIXTURE_ENVIRONMENT": ENVIRONMENT_VALUE},
+        )
+
+        self.assertNotEqual(
+            result.returncode,
+            0,
+            "a value the environment declares was replaced by the value of the file — "
+            "a wrong value has to fail the validation loudly, not to be masked by a "
+            "fallback",
+        )
+        diagnostics = result.stdout + result.stderr
+        self.assertTrue(
+            any(marker in diagnostics for marker in ("valueConstrained", "Constrained", "onstraint")),
+            "the build failed for a reason that has nothing to do with the value the "
+            f"environment declared:\n{diagnostics}",
+        )
+
+    def test_a_value_with_a_space_at_the_end_of_it_passes_the_validation(self):
+        evaluated = self._evaluate(
+            self.properties,
+            "out",
+            BASE_ENVIRONMENT,
+        )
+
+        self.assertEqual(
+            (evaluated.get("valueConstrained") or {}).get("value"),
+            "https://example.supabase.co",
+            "the value with a space at the end of it did not reach the validation as "
+            "the value it is — the space has to go before the value is validated",
+        )
+
+    def test_a_key_that_neither_channel_carries_is_no_configuration(self):
+        properties = self.workspace / "local-without-the-keys.properties"
+        properties.write_text("fixture.equals=from-the-file\n", encoding="utf-8")
+
+        evaluated = self._evaluate(
+            properties,
+            "out-without-the-keys",
+            {"FIXTURE_ENVIRONMENT": ENVIRONMENT_VALUE},
+        )
+
+        self.assertEqual(evaluated.get("valueColon"), "")
+        self.assertIsNone(
+            evaluated.get("valueConstrained"),
+            "a value that neither channel carries became a configuration",
+        )
 
 
 if __name__ == "__main__":
