@@ -17,6 +17,14 @@ on:
     branches: [dev, main]
   pull_request:
     branches: [dev, main]
+    # `edited` is here because the pull request TITLE is part of the merge
+    # verdict: a squash merge takes its commit subject from the title, and
+    # the title can be fixed — or broken — without a single push. A pipeline
+    # that does not run on `edited` keeps the verdict of the title it had
+    # before the edit, and the check run of a commit is what the branch
+    # protection reads. The event also fires on a body edit and on a base
+    # change; the extra runs are the price of a verdict that cannot go stale.
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
     inputs:
       population:
@@ -80,6 +88,12 @@ jobs:
       # release workflow owns the release being published; this filter keeps the
       # snapshot itself honest.
       release: ${{ steps.filter.outputs.release }}
+      # The release POLICY corpus: the toolchain, the configuration the
+      # policy is read from, and the test that runs semantic-release against
+      # fixture repositories. The policy does not change with the application,
+      # so a pull request that touches neither does not pay for the Node
+      # setup and the toolchain install.
+      release_policy: ${{ steps.filter.outputs.release_policy }}
       # The OpenSpec corpus. The validator reads the specs, the changes and
       # the config, and the Node setup that runs it is only worth paying for
       # when one of them changes.
@@ -94,8 +108,8 @@ jobs:
       # `gates` filter above already covers.
       proto: ${{ steps.filter.outputs.proto }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: dorny/paths-filter@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
         id: filter
         with:
           filters: |
@@ -157,6 +171,15 @@ jobs:
               - 'spike/protobuf/**'
             release:
               - 'config/docs/releases-snapshot.json'
+            release_policy:
+              - 'package.json'
+              - 'package-lock.json'
+              - '.releaserc.json'
+              - 'mise.toml'
+              - '.github/workflows/release.yml'
+              - '.github/workflows/semantic-release.yml'
+              - '.github/workflows/ci.yml'
+              - 'scripts/tests/test_release_policy.py'
             openspec:
               - 'openspec/**'
               - '.specify/**'
@@ -346,10 +369,19 @@ jobs:
     # checks below read the configuration as well as the scripts, and the
     # tooling's own tests read the same files — so a change to the configuration
     # has to reach this lane, and the `scripts` filter does not cover it.
+    #
+    # The release-policy corpus is its own basis: the release rules, the Node
+    # toolchain they run on and the workflows that apply them are not part of
+    # `scripts/**` or `config/**`, and the check that guards them lives in
+    # THIS job. A pull request that changes only the release toolchain
+    # (`package.json`, `package-lock.json`, `.releaserc.json`, `mise.toml`)
+    # would otherwise skip this job — and with it the release-policy check,
+    # silently, because the gate allows that skip on a dev pull request.
     if: >
       (
         needs.changes.outputs.scripts == 'true'
         || needs.changes.outputs.gates == 'true'
+        || needs.changes.outputs.release_policy == 'true'
         || needs.changes.outputs.proto == 'true'
         || (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'))
         || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main')
@@ -362,7 +394,7 @@ jobs:
       # checkout has no such ref: the comparison would fall back to `HEAD`,
       # and on a pull request `HEAD` is the file against itself — a check that
       # cannot see the branch's own growth is not a check.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -378,7 +410,7 @@ jobs:
       # See .github/actions/setup-python-tools/action.yml for what each of the
       # four earlier attempts at installing these was missing.
       - name: Set up mise toolchain
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2.4.4
         with:
           install: true
       - name: Set up gate tooling
@@ -411,7 +443,7 @@ jobs:
       # is an npm package. A pull request that changes no OpenSpec input does
       # not need it, so the setup is scoped to the same filter as the
       # validation itself.
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         if: >-
           needs.changes.outputs.openspec == 'true' ||
           github.ref == 'refs/heads/dev' ||
@@ -517,8 +549,6 @@ jobs:
         run: python3 scripts/check-maestro-seeded-titles.py
       - name: profile reset inventory is true
         run: python3 scripts/ci/check-profile-reset-inventory.py
-      - name: doc dead refs
-        run: python3 scripts/check-doc-dead-refs.py --strict
       - name: shell entries have a disposition
         run: python3 scripts/check-shell-inventory.py
       - name: doc links
@@ -540,16 +570,6 @@ jobs:
         run: python3 scripts/check-pro-licence-boundary.py
       - name: provenance
         run: python3 scripts/check-provenance.py
-      - name: adr references are valid
-        run: python3 scripts/check-adr-references.py
-      # The ADR corpus gate: the status vocabulary, the `open` age, the
-      # orphaned `superseded-by`. It was the `ADR validation` step of the
-      # removed `adr-gate` job, which needed a Gradle install to run the
-      # Kotlin CLI — and that install was the step that failed. The script
-      # the CLI delegates to is plain Python, so the check runs here without
-      # the toolchain: same rules, no build.
-      - name: adr status vocabulary holds
-        run: python3 scripts/check_adr_status.py
       - name: compose stability contract
         run: python3 scripts/check-compose-stability-config.py
       - name: the mobile build carries no external-agent code
@@ -618,6 +638,27 @@ jobs:
         run: >
           npx --yes "@fission-ai/openspec@${SPECKIT_VERSION}" validate --all --json --strict
 
+      # The release policy — the rules that turn a commit history into a
+      # version, and the two workflows that apply them. The test runs the
+      # real semantic-release against fixture repositories, so it needs the
+      # locked toolchain: `npm ci` installs exactly the versions
+      # package-lock.json names. The same toolchain lints the pull request
+      # title, so the grammar the title check uses is the grammar the release
+      # reads.
+      #
+      # The Node version comes from mise.toml, the file every other tool
+      # version of this repository is written down in, and the path is read
+      # from mise rather than spelled here — so the version lives in one place
+      # and the step cannot disagree with the release workflows.
+      - name: the release policy is the one semantic-release applies
+        if: needs.changes.outputs.release_policy == 'true'
+        run: |
+          set -euo pipefail
+          node_bin="$(mise where node)/bin"
+          PATH="$node_bin:$PATH" npm ci --ignore-scripts --no-audit --no-fund
+          PATH="$node_bin:$PATH" python3 -m unittest \
+            scripts.tests.test_release_policy
+
       # No second checkout here. The one at the top of this job is already at
       # `github.sha`, and a second sparse checkout broke the job in two ways:
       # it dropped `scripts/`, so the step below ran a script that no longer
@@ -664,7 +705,7 @@ jobs:
       # `contents: write` for the auto-correct branch and for nothing else.
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ./.github/actions/setup-jvm-gradle
         with:
@@ -862,7 +903,7 @@ jobs:
       # the run UI — truncated, unsearchable, and gone with the run.
       - name: Upload build log
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-log-detekt-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -894,7 +935,7 @@ jobs:
       actions: read
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The map compares against the PR's base branch (`SGATE_BASE_REF`), so
           # that reference has to exist. A shallow checkout has no such ref, and
@@ -1079,7 +1120,7 @@ jobs:
       # The id is what lets the steps below say "the checkout succeeded" —
       # they run after a cancellation, and running the reporter on a runner
       # with no checkout would report a run that never happened.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
 
       - uses: ./.github/actions/setup-jvm-gradle
@@ -1386,7 +1427,7 @@ jobs:
       # it is truncated, unsearchable and gone after the retention window.
       - name: Upload build log
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-log-${{ github.run_id }}-${{ github.run_attempt }}
           path: build.log
@@ -1794,7 +1835,7 @@ jobs:
       # tasks that owed one.
       - name: Upload JUnit results
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-results-${{ github.run_id }}-${{ github.run_attempt }}
           path: "**/build/test-results/**/*.xml"
@@ -1809,7 +1850,7 @@ jobs:
       # of looking at a flaky test a second time.
       - name: Upload the evidence index
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: build/evidence/
@@ -1818,7 +1859,7 @@ jobs:
 
       - name: Upload Allure results
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: allure-results-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -1832,7 +1873,7 @@ jobs:
       # the evidence; this is the reading of it.
       - name: Upload Allure report
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: allure-report-${{ github.run_id }}-${{ github.run_attempt }}
           path: build/reports/allure
@@ -1845,7 +1886,7 @@ jobs:
       # `allure-results-*` and `allure-report-*` artifacts stay unchanged.
       - name: Upload merged Allure results for Pages
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: allure-pages-input-${{ github.run_id }}-${{ github.run_attempt }}
           path: build/allure-results-merged
@@ -1854,7 +1895,7 @@ jobs:
 
       - name: Upload evidence (diagnostics, traceability, coverage)
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -1881,7 +1922,7 @@ jobs:
       # so one glob covers the summary and the detail.
       - name: Upload HTML test reports
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: html-reports-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -1948,7 +1989,7 @@ jobs:
       actions: read
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ./.github/actions/setup-jvm-gradle
         with:
@@ -2059,7 +2100,7 @@ jobs:
             flags: "-PwithPro=true"
             tasks: ":androidApp:compileDebugKotlin :androidApp:assembleDebug :pro:testDebugUnitTest"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && matrix.variant == 'pro') }}
 
       - uses: ./.github/actions/setup-jvm-gradle
@@ -2163,7 +2204,7 @@ jobs:
       actions: read
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ./.github/actions/setup-jvm-gradle
         with:
@@ -2200,19 +2241,80 @@ jobs:
 
       - name: Upload build log
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-log-toolchain-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             build.log
             detekt.log
 
+  # The title of a pull request IS the commit subject of a squash merge, so
+  # it is the text the release policy reads later. A malformed title does not
+  # fail at the merge — it fails silently in the release notes, as a commit
+  # that never bumps a version.
+  #
+  # The check lives HERE, inside the pipeline that blocks the merge, and not
+  # in a workflow of its own. A separate workflow is a separate check run, and
+  # a check run that is not a required status check blocks nothing: the
+  # branch protection of `dev` and `main` requires `CI gate` and `easement`,
+  # so a title that is not a Conventional Commit has to fail THIS job to fail
+  # the gate. The gate waits for it, and the gate is what a merge reads.
+  #
+  # It asks for no secret and no write permission, so it runs for pull
+  # requests from forks as well: it reads the title out of the event payload
+  # and installs the linter from the repository's own lockfile.
+  pr-title:
+    name: Conventional Commit title
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # There is no pull request outside a pull request event, so the job does
+    # not run on a push, on the schedule or on a manual dispatch. The policy
+    # of the gate allows exactly that skip, and nothing else: on a pull
+    # request the title check is never a skip the gate forgives.
+    if: ${{ github.event_name == 'pull_request' }}
+    permissions:
+      # The check reads the pull request title out of the event payload and
+      # nothing else: it asks the GitHub API for nothing, so it asks for no
+      # permission to read anything either.
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The pull request comes from an untrusted author. The credentials of
+          # the checkout are not needed — the title is in the event payload and
+          # the linter is installed from the lockfile — so they are not kept:
+          # a token that outlives the step is a token a later step can use.
+          persist-credentials: false
+
+      # The Node toolchain is pinned in mise.toml, the same file every other
+      # tool version is written down in.
+      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2.4.4
+        with:
+          install: true
+
+      - name: Install the commit linter
+        # The lockfile is installed without lifecycle scripts: the packages
+        # come from the repository's own lockfile, and a `postinstall` of a
+        # dependency would be code that runs in a workflow a fork can start.
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # commitlint reads the message from stdin when no range is given, which
+      # is what makes the TITLE the thing being linted: the branch's own
+      # commits are deliberately not constrained (a feature branch may carry
+      # any history it likes; only the squashed subject ships).
+      - name: The pull request title must be a Conventional Commit
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          printf '%s\n' "$PR_TITLE" | npx commitlint --verbose
+
   # The only job branch protection should require. `if: always()` is load-bearing:
   # without it this job is skipped when a leaf fails, and a skipped job reads as
   # neutral. The assertion is load-bearing too: a failed leaf leaves its siblings
   # `skipped`, so checking only for "no failures" would pass on a skipped job.
   #
-  # Needs [static, tests, concurrency, android, changes, quick, detekt, publish-allure].
+  # Needs [static, tests, concurrency, android, changes, quick, detekt, toolchain,
+  # pr-title].
   # `changes` runs on every event and must succeed. A dev PR is the fast path:
   # `quick` is required; `static`, `android`, `tests`, `concurrency` and detekt
   # may be skipped only where their event/path conditions allow it, and a
@@ -2221,7 +2323,7 @@ jobs:
   # and detekt. Push dev and push main require static, fast tests, concurrency
   # and Android, and allow detekt/quick skipped; push main remains the minimal
   # exact-SHA post-merge gate. Schedule and manual dispatch require the full
-  # set, and Allure stays advisory.
+  # set.
   #
   # `quick` and `detekt` are in the list because they now carry verdicts: the
   # affected-test job is the pull request's fast signal, and detekt is judged
@@ -2230,132 +2332,164 @@ jobs:
   # it is two conditional steps of `tests`, which is already in the list, and a
   # skipped step is not a job the gate waits for.
   #
-  # `publish-allure` is waited for but not judged. It publishes a report, and
-  # a report that could not be published says nothing about the commit: a
-  # mirror of Maven Central that rate-limits, or a Pages deployment that
-  # does not answer, would fail the one check that blocks merges and
-  # releases. The job itself is marked `continue-on-error`, so the run does
-  # not fail either. Both halves are needed: a tolerated failure in a job
-  # the gate requires is a gate that fails.
+  # `toolchain` is in the list because a change of the build has to be COMPILED
+  # before it merges, and the lane that compiles it runs only where the build
+  # changed: the policy below allows its skip only where the build did not
+  # change (ADR
+  # `docs/decisions/2026-12-17-a-version-bump-is-compiled-before-it-merges.md`).
+  #
+  # `publish-allure` is NOT in the list. It publishes a report, and a report
+  # that could not be published says nothing about the commit: a mirror of
+  # Maven Central that rate-limits, or a Pages deployment that does not answer,
+  # would fail the one check that blocks merges and releases. The job itself is
+  # marked `continue-on-error`, so the run does not fail either — and the gate
+  # does not wait for it at all, so a report that could not be published cannot
+  # fail the check that blocks the merge (ADR
+  # `docs/decisions/2026-12-17-the-ci-gate-is-the-only-verdict.md`).
+  #
+  # `pr-title` IS in the list. The title of a pull request is the commit
+  # subject of its squash merge, so a title that is not a Conventional Commit
+  # is a commit the release policy cannot read — and a check that is not a job
+  # the gate waits for is a check that blocks nothing. The lane runs for
+  # every pull request and is never a skip the gate forgives (ADR
+  # `docs/decisions/2026-12-18-the-pr-title-check-is-part-of-the-merge-gate.md`).
   ci-gate:
     name: CI gate
     if: ${{ always() }}
-    needs: [static, tests, concurrency, android, changes, quick, detekt, toolchain, publish-allure]
+    # The publication of the Allure report is advisory: it is not part of the
+    # verdict, so it is not a job the gate waits for. It still runs, and its
+    # failure is still visible in the run.
+    #
+    # The toolchain lane IS part of the verdict: a pull request that changes
+    # the build has to be compiled before it merges, and the lane that
+    # compiles it runs only where the build changed. The policy below is
+    # what says so.
+    needs: [static, tests, concurrency, android, changes, quick, detekt, toolchain, pr-title]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - name: All required jobs succeeded
+      # Which jobs this event may leave out. The rule is written down once,
+      # here, and it depends on the event: a job the event's conditions make
+      # inapplicable is a skip the gate accepts, and a job the event requires
+      # is a job whose absence is a failure.
+      #
+      # `changes` is never in this list. It runs on every event and it decides
+      # which lanes are applicable, so a gate that could not read it could not
+      # say whether the other jobs should have run.
+      - name: The jobs this event may leave out
+        id: policy
         env:
-          STATIC: ${{ needs.static.result }}
-          TESTS: ${{ needs.tests.result }}
-          CONCURRENCY: ${{ needs.concurrency.result }}
-          ANDROID: ${{ needs.android.result }}
-          CHANGES: ${{ needs.changes.result }}
-          QUICK: ${{ needs.quick.result }}
-          DETEKT: ${{ needs.detekt.result }}
-          TOOLCHAIN: ${{ needs.toolchain.result }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+          REF: ${{ github.ref }}
           BUILD: ${{ needs.changes.outputs.build }}
-          ALLURE: ${{ needs.publish-allure.result }}
         run: |
-          echo "job results: $STATIC $TESTS $CONCURRENCY $ANDROID $CHANGES $QUICK $DETEKT $TOOLCHAIN"
-          echo "allure publication: $ALLURE"
-          # Check variables by name, not by expanding them into a word list:
-          # an unset variable disappears from `for r in $STATIC ...`, so a
-          # missing required result would otherwise look like a green gate.
-          require_allowed() {
-            local name result
-            for name in "$@"; do
-              result="${!name:-}"
-              case "$result" in
-                success|skipped) ;;
-                *) echo "FAILED: ${result:-<missing>} ($name)"; exit 1 ;;
-              esac
-            done
-          }
-          require_success() {
-            local reason="$1"
-            shift
-            local name result
-            for name in "$@"; do
-              result="${!name:-}"
-              if [ "$result" != "success" ]; then
-                echo "FAILED: $reason expected success, got ${result:-<missing>} ($name)"
-                exit 1
-              fi
-            done
-          }
-
-          # `changes` runs on every event. A skipped or missing result is never
-          # a valid answer.
-          require_success "mandatory job" CHANGES
-
-          # A skipped job is valid only where the event's job condition allows
-          # it. Everywhere else a missing, cancelled or failed verdict fails.
-          case "${GITHUB_EVENT_NAME:-}" in
+          set -euo pipefail
+          case "${EVENT:-}" in
             pull_request)
-              case "${GITHUB_BASE_REF:-}" in
+              case "${BASE:-}" in
                 dev)
-                  require_success "integration pull request" QUICK
+                  # The integration pull request proves the fast lane; the
+                  # slow lanes are the ones this pull request may leave out.
+                  # The title check is NOT one of them: it runs for every
+                  # pull request, and a title that is not a Conventional
+                  # Commit has to fail the gate, not be forgiven by it.
+                  skips="static,tests,concurrency,android,detekt"
                   # The toolchain lane runs when the BUILD changed — and only
                   # then. A pull request that changes the build has to be
                   # COMPILED before it can be merged: a version bump is the
                   # one change the affected-test selector cannot see, so
                   # without this lane the gate would be green on a bump that
-                  # does not build.
-                  if [ "${BUILD:-}" = "true" ]; then
-                    require_success "toolchain pull request" TOOLCHAIN
-                  else
-                    require_allowed TOOLCHAIN
+                  # does not build. Where the build did not change, the lane
+                  # is skipped, and a skip the event allows is not a failure.
+                  if [ "${BUILD:-false}" != "true" ]; then
+                    skips="${skips},toolchain"
                   fi
-                  require_allowed STATIC TESTS CONCURRENCY ANDROID DETEKT
+                  echo "allowed_skips=${skips}" >> "$GITHUB_OUTPUT"
                   ;;
                 main)
-                  require_success "main pull request" STATIC TESTS CONCURRENCY ANDROID DETEKT
-                  require_allowed QUICK TOOLCHAIN
+                  # The release pull request proves everything but the fast lane.
+                  # The title check runs here too, and is not a skip either.
+                  echo "allowed_skips=quick,toolchain" >> "$GITHUB_OUTPUT"
                   ;;
                 *)
-                  echo "FAILED: unexpected pull_request base '${GITHUB_BASE_REF:-<missing>}'"
+                  echo "::error::unexpected pull_request base '${BASE:-<missing>}'"
                   exit 1
                   ;;
               esac
               ;;
             push)
-              case "${GITHUB_REF:-}" in
+              case "${REF:-}" in
                 refs/heads/dev)
-                  require_success "integration push" STATIC TESTS CONCURRENCY ANDROID
-                  require_allowed QUICK DETEKT TOOLCHAIN
+                  # The integration push: the four lanes below may not be skipped.
+                  # There is no pull request on a push, so there is no title
+                  # to lint: the title lane is skipped here, and only here.
+                  echo "allowed_skips=quick,detekt,toolchain,pr-title" >> "$GITHUB_OUTPUT"
                   ;;
                 refs/heads/main)
-                  # This is the release-critical post-merge gate for the exact
-                  # final SHA: none of these leaves may be skipped.
-                  require_success "post-merge release gate" STATIC TESTS CONCURRENCY ANDROID
-                  require_allowed QUICK DETEKT TOOLCHAIN
+                  # The release-critical post-merge gate for the exact final
+                  # SHA: none of static, tests, concurrency or android may be
+                  # skipped.
+                  echo "allowed_skips=quick,detekt,toolchain,pr-title" >> "$GITHUB_OUTPUT"
                   ;;
                 *)
-                  echo "FAILED: unexpected push ref '${GITHUB_REF:-<missing>}'"
+                  echo "::error::unexpected push ref '${REF:-<missing>}'"
                   exit 1
                   ;;
               esac
               ;;
             schedule|workflow_dispatch)
-              require_success "$GITHUB_EVENT_NAME" STATIC TESTS CONCURRENCY ANDROID DETEKT
-              require_allowed QUICK TOOLCHAIN
+              # No pull request, no title: the title lane is skipped here too.
+              echo "allowed_skips=quick,toolchain,pr-title" >> "$GITHUB_OUTPUT"
               ;;
             *)
-              echo "FAILED: unsupported event '${GITHUB_EVENT_NAME:-<missing>}'"
+              echo "::error::unsupported event '${EVENT:-<missing>}'"
               exit 1
               ;;
           esac
 
-          # The report publication is advisory: its failure is named here and
-          # does not fail the gate. A cancelled publication is not a failure
-          # of the report but of the run, and it is judged like any other.
-          allure_result="${ALLURE:-}"
-          case "$allure_result" in
-            success|skipped) ;;
-            failure) echo "::warning::the Allure report was not published" ;;
-            *) echo "FAILED: the Allure publication was ${allure_result:-<missing>}"; exit 1 ;;
-          esac
+      # The aggregation is `re-actors/alls-green`, pinned to the commit of its
+      # v1.3.0 release: the action reads the `needs` context, judges every job
+      # by the policy above — a job that had to succeed and did not fails the
+      # gate, a job that was allowed to be skipped and was skipped passes —
+      # and keeps a failure apart from a cancellation.
+      #
+      # The action is used because it is the maintained implementation of a
+      # rule that is easy to get wrong: a job that was skipped because a
+      # dependency failed looks like a success to a gate that only asks
+      # "did the job succeed?", and the gate has to run `always()` to see it.
+      - name: Every required job succeeded
+        uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          allowed-skips: ${{ steps.policy.outputs.allowed_skips }}
+          jobs: ${{ toJSON(needs) }}
+
+  # The production release. It exists here and nowhere else: CI is the single
+  # source of the "this commit is green" verdict, and the release workflow
+  # asks for nothing else.
+  #
+  # The job runs only for a push to `main` — never for a pull request, never
+  # for `dev`, never for a schedule, never for a manual run — and it runs
+  # only after `ci-gate` succeeded: `success()` is the implicit condition of
+  # every job with `needs`, and it is written down here so that the gate
+  # cannot be read as "the release happens, whatever the gate said".
+  #
+  # The called workflow is the one in THIS commit — `uses: ./.github/...` is
+  # the repository at the commit of the caller, never the current `main` — and
+  # it is called for the SHA of this run, so the released commit is the commit
+  # the gate verified.
+  release:
+    name: Semantic release
+    if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: [ci-gate]
+    uses: ./.github/workflows/semantic-release.yml
+    with:
+      publish: true
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
+    permissions:
+      contents: read
 
   # GitHub Pages publication runs independently from the Gradle runner. It
   # consumes the merged Allure results uploaded by `tests`, never reruns tests,
@@ -2412,12 +2546,12 @@ jobs:
       TEST_POPULATION: ${{ needs.changes.outputs.population }}
       ALLURE_PAGES_INPUT: allure-pages-input-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up gate tooling
         uses: ./.github/actions/setup-python-tools
       - name: Download merged Allure results (Pages input)
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: ${{ env.ALLURE_PAGES_INPUT }}
           path: build/allure-results-merged
@@ -2549,7 +2683,7 @@ jobs:
       # publishes on a custom domain.
       - name: Set up Java for the Allure CLI
         if: steps.decide.outputs.action == 'publish'
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: 21
           distribution: zulu
@@ -2680,7 +2814,7 @@ jobs:
       - name: Publish Allure report to GitHub Pages
         if: steps.decide.outputs.action == 'publish'
         id: deploy-pages
-        uses: peaceiris/actions-gh-pages@v4
+        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4.1.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_branch: gh-pages

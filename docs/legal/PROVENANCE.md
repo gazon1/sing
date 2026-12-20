@@ -229,7 +229,7 @@ while a transitive dependency put the vendor classes in the free APK anyway.
 exists in `docs/decisions/` or its archive. The migration is `v15 → v16`, adding
 `remote_configs`. The comment is corrected to name what the design actually is — a
 single-remote configuration, a plain statement about this project's own schema.
-`check-adr-references.py` did not catch it because the reference is a bare slug with
+The ADR-reference check did not catch it because the reference is a bare slug with
 no date, and that check only resolves dated tokens.
 
 ## What was checked, and what was not
