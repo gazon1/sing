@@ -34,6 +34,21 @@ storage limit when their callers require it.
 test fixtures call the shared runner. Long-lived duplex protocol sessions still
 use their existing streaming interfaces.
 
+The build logic of the integration suite is outside that boundary: the build
+time of the application and the runtime of the application are different
+boundaries, and a build step that needs the product's modules to run a command
+breaks the first one. The unpacking of the CLI archive is therefore bounded by
+the build script itself: the archive is unpacked under a deadline, its output
+goes to a file (a file cannot block the writer, so the build never waits for a
+reader), a command that does not finish in time is killed and waited for
+bounded, the binary is looked for in a staging directory and moved into place
+only after it was found, and the stamp of the artifact is written last — after
+the unpack succeeded and after the binary it names was verified. A failed
+unpack leaves neither a partial binary nor a stamp behind. The task
+`verifySupabaseCliUnpacking` checks that behaviour against controlled commands:
+one that never finishes, one that fails, one that leaves a part of the binary
+behind, one without a binary, and one that succeeds.
+
 `LinuxProcessGroup` implements the same command contract in the migration suite.
 It uses zt-exec's asynchronous execution and output pumps, observing the leader's
 exit separately so session cleanup precedes waiting for the complete result.
@@ -72,6 +87,9 @@ version catalog.
   descendants and explicitly reports its weaker guarantee.
 - The Supabase output storage limit remains two MiB with a truncation marker.
   A stalled reader reports timeout after its bounded drain wait.
+- The build logic of the migration suite bounds its own commands the same way,
+  without borrowing the runner of the application: the boundary between build
+  time and runtime is a boundary, not an inconvenience.
 - The migration replay, its placement in CI and the PostgreSQL assertions remain
   governed by the earlier migration ADRs.
 

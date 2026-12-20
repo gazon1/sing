@@ -6,6 +6,7 @@ import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicReference
@@ -14,6 +15,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 @Tag("fast")
@@ -74,6 +76,44 @@ class StandardProcessRunnerTest {
         assertFailsWith<IOException> {
             runner.run(listOf(tempDir.resolve("missing").toString()), TIMEOUT)
         }
+    }
+
+    @Test
+    fun `an empty input reaches the command as the end of the input`() {
+        val result = runner.run(listOf("sh", "-c", "cat"), TIMEOUT, stdin = "")
+        assertEquals(0, result.exitCode)
+        assertEquals("", result.stdout)
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `a command without input does not inherit the input of the caller`() {
+        // The input of the caller is the input of the BUILD: a command that
+        // reads it takes the bytes the build was going to read. The runner is
+        // for finite commands, so the absence of an input is the end of the
+        // input — and the end of the input belongs to the command alone.
+        val result = runner.run(listOf("sh", "-c", "readlink /proc/self/fd/0"), TIMEOUT)
+        assertEquals(0, result.exitCode)
+        val command = result.stdout.trim()
+        val caller = ownInput()
+        assertNotEquals(
+            caller,
+            command,
+            "the command inherited the input of the caller ($caller) — a command that reads it " +
+                "takes the bytes the caller was going to read",
+        )
+    }
+
+    /** The input of this JVM, as the kernel sees it. */
+    private fun ownInput(): String =
+        runCatching { Files.readSymbolicLink(Path.of("/proc/self/fd/0")).toString() }.getOrElse { "unknown" }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `a command without input reads the end of the input instead of waiting for it`() {
+        val result = runner.run(listOf("sh", "-c", "cat; echo done"), TIMEOUT)
+        assertEquals(0, result.exitCode)
+        assertEquals("done", result.stdout.trim())
     }
 
     @Test

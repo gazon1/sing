@@ -1,6 +1,11 @@
+import java.io.File
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.time.Duration
 import java.util.Properties
+import java.util.concurrent.TimeUnit
 
 plugins {
     alias(libs.plugins.kotlinJvm)
@@ -105,6 +110,26 @@ val supabaseCliStamp = supabaseCliDir.map { it.file("supabase.stamp") }
 // script — the configuration cache can serialise a string and not a script.
 val supabaseCliStampContent = "$supabaseCliVersion\n$supabaseCliUrl\n$supabaseCliSha256\n"
 
+// ── The unpacking of the archive ───────────────────────────────────────
+//
+// The archive is unpacked by `tar`, and the unpack is a COMMAND: it runs as
+// long as it likes, it writes on two streams, and it can leave a process behind
+// that holds those streams open. The first version of this task read the
+// streams to the end and waited for the process AFTERWARDS — an order with two
+// ways to hang forever, and a wait that had no deadline to interrupt it.
+//
+// The unpack has a deadline of its own now, its output goes to a FILE (a file
+// cannot block the writer, so the build never waits for a reader), and the
+// process is KILLED when the deadline passes. A build that waits for a `tar`
+// that will not finish says nothing about the artifact.
+//
+// The unpack happens in a staging directory, and only a VERIFIED binary moves
+// into place: a failed unpack leaves no file behind that the next run could
+// take for the artifact it asked for.
+//
+// The stamp is written LAST — after the unpack succeeded and after the binary
+// it names has been verified — because the stamp is the record that says the
+// artifact on the disk is the one this build asked for.
 val downloadSupabaseCli =
     tasks.register("downloadSupabaseCli") {
         group = "build setup"
@@ -119,6 +144,13 @@ val downloadSupabaseCli =
         // A local copy: a closure that reads a value of the script captures
         // the script, and the configuration cache cannot serialise a script.
         val expectedStamp = supabaseCliStampContent
+
+        // The two limits of the unpacking are read by the action of the task,
+        // so they are copies of values and not the values themselves: a closure
+        // that reads a value of the script captures the script, and the
+        // configuration cache cannot serialise a script.
+        val unpackTimeout: Duration = Duration.ofMinutes(5)
+        val unpackKillGrace: Duration = Duration.ofSeconds(10)
 
         // The three values that decide WHAT is downloaded are INPUTS of the
         // task. Without them the task's up-to-date check cannot see a change
@@ -179,21 +211,14 @@ val downloadSupabaseCli =
             }
 
             target.parentFile.mkdirs()
-            val extract =
-                ProcessBuilder("tar", "-xzf", archiveFile.absolutePath, "-C", target.parentFile.absolutePath)
-                    .redirectErrorStream(true)
-                    .start()
-            val output = extract.inputStream.bufferedReader().readText()
-            if (extract.waitFor() != 0) {
-                throw GradleException("extracting the Supabase CLI failed: $output")
-            }
-            if (!target.isFile) {
-                throw GradleException(
-                    "the Supabase CLI archive did not contain a `supabase` binary — $output",
-                )
-            }
-            target.setExecutable(true)
-            stampFile.writeText(expectedStamp)
+            CliArchive.install(
+                archive = archiveFile,
+                target = target,
+                stamp = stampFile,
+                stampContent = expectedStamp,
+                timeout = unpackTimeout,
+                killGrace = unpackKillGrace,
+            )
             logger.lifecycle("supabase CLI $version is at ${target.absolutePath}")
         }
     }
@@ -289,4 +314,320 @@ detekt {
     buildUponDefaultConfig = true
     ignoreFailures = false
     source.setFrom("src/test/kotlin")
+}
+
+// ── The unpacking of the CLI archive ───────────────────────────────────────
+//
+// The object below is the whole of the unpacking: the command that does it,
+// and the place the result ends up in. It lives here and not in a module of
+// the product, because a build script cannot depend on the product's own
+// modules for the sake of a build step — and the build script is where the
+// unpacking happens.
+object CliArchive {
+    /**
+     * Unpacks an archive into a directory, with a deadline and without a pipe.
+     *
+     * The command writes its output to a FILE. A file cannot block the process
+     * that writes to it, so the build learns what happened by reading a file and
+     * not by reading a stream that a process nobody waits for could hold open.
+     * The wait has a deadline, and a command that does not end in time is killed
+     * and waited for — briefly — before the failure is reported.
+     *
+     * The output of the command is returned, so that a failure can name what the
+     * command said. A failure that says only "exit code 2" is a failure nobody
+     * can act on.
+     */
+    fun unpack(
+        archive: File,
+        destination: File,
+        timeout: Duration,
+        killGrace: Duration,
+        command: List<String> = listOf("tar"),
+    ): String {
+        val transcript = Files.createTempFile(destination.parentFile.toPath(), "unpack-", ".log").toFile()
+        try {
+            val process =
+                ProcessBuilder(command + listOf("-xzf", archive.absolutePath, "-C", destination.absolutePath))
+                    .redirectErrorStream(true)
+                    .redirectOutput(transcript)
+                    .start()
+            val finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)
+            val output = runCatching { transcript.readText() }.getOrDefault("")
+            if (!finished) {
+                // The command is killed, not merely abandoned: a `tar` that is
+                // still running when the build gives up on it is a `tar` that
+                // writes into the build directory while the next build reads it.
+                process.destroyForcibly()
+                process.waitFor(killGrace.toMillis(), TimeUnit.MILLISECONDS)
+                throw GradleException(
+                    "unpacking $archive did not finish within ${timeout.toMillis()} ms — " +
+                        "the command was killed:\n$output",
+                )
+            }
+            val exit = process.exitValue()
+            if (exit != 0) {
+                throw GradleException("unpacking $archive failed with exit code $exit:\n$output")
+            }
+            return output
+        } finally {
+            runCatching { transcript.delete() }
+        }
+    }
+
+    /**
+     * Unpacks the CLI archive into the place the build expects it, and records
+     * the artifact only when the result is the artifact.
+     *
+     * The unpack happens in a staging directory: the binary is moved into place
+     * only after it has been found there and verified, so a failed unpack leaves
+     * nothing behind that the next run could take for the artifact it asked for.
+     * The stamp is written last, because the stamp is the record that says the
+     * artifact on the disk is the one this build asked for.
+     */
+    fun install(
+        archive: File,
+        target: File,
+        stamp: File,
+        stampContent: String,
+        timeout: Duration,
+        killGrace: Duration,
+        command: List<String> = listOf("tar"),
+    ): String {
+        val staging = Files.createTempDirectory(target.parentFile.toPath(), "unpack-").toFile()
+        var thrown: Throwable? = null
+        try {
+            val output = unpack(archive, staging, timeout, killGrace, command)
+            val unpacked = File(staging, target.name)
+            if (!unpacked.isFile) {
+                throw GradleException("the archive did not contain a `${target.name}` binary — $output")
+            }
+            unpacked.setExecutable(true)
+            Files.move(unpacked.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            stamp.writeText(stampContent)
+            return output
+        } catch (failure: Throwable) {
+            thrown = failure
+            // The artifact that is on the disk cannot be trusted after a
+            // failed install: it is either a leftover of an earlier run or a
+            // piece of this one. Either way it is not the artifact the stamp
+            // would name.
+            runCatching { Files.deleteIfExists(target.toPath()) }.onFailure(failure::addSuppressed)
+            throw failure
+        } finally {
+            val cleanup = runCatching { staging.deleteRecursively() }.exceptionOrNull()
+            val pending = thrown
+            when {
+                pending != null && cleanup != null -> pending.addSuppressed(cleanup)
+                pending == null && cleanup != null -> throw cleanup
+            }
+        }
+    }
+}
+
+// ── The behaviour of the unpacking ─────────────────────────────────────────
+//
+// The unpacking is a command, and a command can hang, fail, and leave a file
+// behind. All three are checked here, against commands that are controlled:
+// the fixtures are shell scripts that do exactly what the check needs them to
+// do, in a directory of their own, and they never touch the network.
+//
+// The check is a task of this build and not a test of the suite because the
+// code it exercises lives in this build script: a test in the test JVM cannot
+// call it, and a check that cannot call the code it checks checks nothing.
+val verifySupabaseCliUnpacking =
+    tasks.register("verifySupabaseCliUnpacking") {
+        group = "verification"
+        description =
+            "Checks that the unpacking of the Supabase CLI archive is bounded and leaves no artifact behind."
+
+        doLast {
+            val workspace = Files.createTempDirectory("supabase-cli-unpacking-").toFile()
+            var thrown: Throwable? = null
+            try {
+                val archive = File(workspace, "supabase_linux_amd64.tar.gz")
+                archive.writeText("a fixture: the command under test never reads the archive\n")
+
+                /** A command that does exactly what the check needs it to do. */
+                fun fixture(
+                    name: String,
+                    body: String,
+                ): File {
+                    val pidFile = File(workspace, "$name.pid")
+                    val file = File(workspace, name)
+                    file.writeText(
+                        """
+                        #!/bin/sh
+                        destination=""
+                        while [ ${'$'}# -gt 0 ]; do
+                          case "${'$'}1" in
+                            -C) destination="${'$'}2"; shift 2 ;;
+                            *) shift ;;
+                          esac
+                        done
+                        echo ${'$'}${'$'} > '${pidFile.absolutePath}'
+                        $body
+                        """.trimIndent() + "\n",
+                    )
+                    check(file.setExecutable(true)) { "the fixture $name is not executable" }
+                    return file
+                }
+
+                /** The PID the fixture wrote, if it wrote one. */
+                fun pidOf(fixture: File): Long? =
+                    runCatching { File(workspace, "${fixture.name}.pid").readText().trim().toLong() }.getOrNull()
+
+                /** Whether the process with this number is still running. */
+                fun isAlive(pid: Long): Boolean = ProcessHandle.of(pid).map { it.isAlive }.orElse(false)
+
+                /** The install of the archive, and the failure it produced. */
+                fun install(
+                    name: String,
+                    command: File,
+                    timeout: Duration = Duration.ofSeconds(2),
+                ): Pair<Throwable?, Duration> {
+                    val directory = File(workspace, "$name-install")
+                    directory.mkdirs()
+                    val target = File(directory, "supabase")
+                    val stamp = File(workspace, "$name.stamp")
+                    val started = System.nanoTime()
+                    val failure =
+                        runCatching {
+                            CliArchive.install(
+                                archive = archive,
+                                target = target,
+                                stamp = stamp,
+                                stampContent = "$name\n",
+                                timeout = timeout,
+                                killGrace = Duration.ofSeconds(5),
+                                command = listOf(command.absolutePath),
+                            )
+                        }.exceptionOrNull()
+                    return failure to Duration.ofNanos(System.nanoTime() - started)
+                }
+
+                // 1. The command that does not finish. The install has to give
+                //    up on it, and it has to give up on it QUICKLY: a build
+                //    that waits for a `tar` that will not finish says nothing
+                //    about the artifact.
+                // The command that does not finish. `exec` replaces the shell
+                // with the process that hangs, so the PID the fixture recorded
+                // IS the process the deadline has to kill: a command that
+                // hangs BEHIND a shell would leave the shell's child behind
+                // when the shell is killed, and the check would be looking at
+                // the wrong process.
+                val hanging = fixture("hanging-tar", "exec tail -f /dev/null")
+                val (hangingFailure, hangingElapsed) = install("hanging", hanging)
+                check(hangingFailure != null) {
+                    "the unpacking of a command that never finishes returned as if it had succeeded"
+                }
+                check(hangingElapsed < Duration.ofSeconds(8)) {
+                    "the unpacking waited ${hangingElapsed.toMillis()} ms for a command that never " +
+                        "finishes — the deadline does not bound the wait"
+                }
+                check(!File(workspace, "hanging-install/supabase").exists()) {
+                    "the unpacking of a command that never finishes left the binary behind"
+                }
+                check(!File(workspace, "hanging.stamp").exists()) {
+                    "the unpacking of a command that never finishes wrote the stamp"
+                }
+                val hangingPid = pidOf(hanging)
+                check(hangingPid == null || !isAlive(hangingPid)) {
+                    "the command the deadline passed on is still running — the deadline stopped the " +
+                        "waiting, not the process"
+                }
+
+                // 2. The command that fails. The failure has to say what the
+                //    command said: a failure that says only "exit code 2" is a
+                //    failure nobody can act on.
+                val failing = fixture("failing-tar", "echo 'tar: unexpected EOF in archive' >&2\nexit 2")
+                val (failingFailure, _) = install("failing", failing)
+                check(
+                    failingFailure != null,
+                ) { "the unpacking of a command that fails returned as if it had succeeded" }
+                check(failingFailure!!.message.orEmpty().contains("unexpected EOF in archive")) {
+                    "the failure does not say what the command said: ${failingFailure.message}"
+                }
+                check(!File(workspace, "failing-install/supabase").exists()) {
+                    "the unpacking of a command that fails left the binary behind"
+                }
+                check(!File(workspace, "failing.stamp").exists()) {
+                    "the unpacking of a command that fails wrote the stamp"
+                }
+
+                // 3. The command that leaves a PART of the binary behind and
+                //    then fails. The piece it left is not the artifact: a
+                //    later run that found it could take it for the artifact it
+                //    asked for.
+                val partial =
+                    fixture(
+                        "partial-tar",
+                        "printf '#!/bin/sh\\n' > \"${'$'}destination/supabase\"\n" +
+                            "chmod +x \"${'$'}destination/supabase\"\n" +
+                            "echo 'tar: write error' >&2\nexit 2",
+                    )
+                val (partialFailure, _) = install("partial", partial)
+                check(
+                    partialFailure != null,
+                ) { "the unpacking of a command that fails returned as if it had succeeded" }
+                check(!File(workspace, "partial-install/supabase").exists()) {
+                    "the unpacking of a command that fails left a PART of the binary behind — a later " +
+                        "run could take it for the artifact it asked for"
+                }
+                check(!File(workspace, "partial.stamp").exists()) {
+                    "the unpacking of a command that fails wrote the stamp"
+                }
+
+                // 4. The archive without the binary in it. The install has to
+                //    refuse it, and it has to leave nothing behind.
+                val empty = fixture("empty-tar", "exit 0")
+                val (emptyFailure, _) = install("empty", empty)
+                check(
+                    emptyFailure != null,
+                ) { "the unpacking of an archive without a binary returned as if it had succeeded" }
+                check(emptyFailure!!.message.orEmpty().contains("did not contain")) {
+                    "the failure does not say that the archive held no binary: ${emptyFailure.message}"
+                }
+                check(!File(workspace, "empty-install/supabase").exists()) {
+                    "the unpacking of an archive without a binary left the binary behind"
+                }
+                check(!File(workspace, "empty.stamp").exists()) {
+                    "the unpacking of an archive without a binary wrote the stamp"
+                }
+
+                // 5. The archive with the binary in it. The install has to put
+                //    the binary where the build expects it, make it
+                //    executable, and record it.
+                val good =
+                    fixture(
+                        "good-tar",
+                        "printf '#!/bin/sh\\necho supabase\\n' > \"${'$'}destination/supabase\"\n" +
+                            "chmod +x \"${'$'}destination/supabase\"\nexit 0",
+                    )
+                val (goodFailure, _) = install("good", good)
+                check(goodFailure == null) { "the unpacking of a good archive failed: $goodFailure" }
+                val installed = File(workspace, "good-install/supabase")
+                check(installed.isFile) { "the binary is not where the build expects it: ${installed.absolutePath}" }
+                check(installed.canExecute()) { "the binary at ${installed.absolutePath} cannot be executed" }
+                check(File(workspace, "good.stamp").readText() == "good\n") {
+                    "the stamp does not record the artifact that was installed"
+                }
+            } catch (failure: Throwable) {
+                thrown = failure
+                throw failure
+            } finally {
+                val cleanup = runCatching { workspace.deleteRecursively() }.exceptionOrNull()
+                val pending = thrown
+                when {
+                    pending != null && cleanup != null -> pending.addSuppressed(cleanup)
+                    pending == null && cleanup != null -> throw cleanup
+                }
+            }
+        }
+    }
+
+// The unpacking is part of what the suite needs to run, so the check of the
+// unpacking runs with the suite: a check that only runs when somebody
+// remembers it is a check that does not run.
+tasks.withType<Test>().configureEach {
+    dependsOn(verifySupabaseCliUnpacking)
 }
