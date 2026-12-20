@@ -144,6 +144,13 @@ private fun payloadFailure(error: BackupPayloadError): BackupFailure =
             BackupFailure(UNSUPPORTED_PAYLOAD_SCHEMA_VERSION, "That archive's data format is newer than this app")
         }
 
+        is BackupPayloadError.UnknownProtobufField -> {
+            BackupFailure(
+                UNKNOWN_PROTOBUF_FIELD,
+                "That archive's contents carry something this app does not read — nothing was changed",
+            )
+        }
+
         is BackupPayloadError.UnknownPayloadEncoding -> {
             BackupFailure(
                 UNKNOWN_PAYLOAD_ENCODING,
@@ -276,6 +283,9 @@ const val INCONSISTENT_SNAPSHOT = "backup.inconsistent_snapshot"
 
 /** The payload is written in a version of the wire format this app does not read. */
 const val UNSUPPORTED_PAYLOAD_SCHEMA_VERSION = "backup.unsupported_payload_schema_version"
+
+/** The payload carries a field this app does not read. */
+const val UNKNOWN_PROTOBUF_FIELD = "backup.unknown_protobuf_field"
 
 /** The archive names an encoding this app does not know. */
 const val UNKNOWN_PAYLOAD_ENCODING = "backup.unknown_payload_encoding"

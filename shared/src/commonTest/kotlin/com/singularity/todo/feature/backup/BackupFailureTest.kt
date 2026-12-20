@@ -217,6 +217,7 @@ class BackupFailureTest {
                 BackupPayloadError.UnknownPayloadEncoding("yaml") to UNKNOWN_PAYLOAD_ENCODING,
                 BackupPayloadError.UnsupportedPayloadSchemaVersion(2, 1) to
                     UNSUPPORTED_PAYLOAD_SCHEMA_VERSION,
+                BackupPayloadError.UnknownProtobufField(999) to UNKNOWN_PROTOBUF_FIELD,
                 BackupPayloadError.MalformedPayload("the bytes do not hold together") to MALFORMED_PAYLOAD,
                 BackupPayloadError.ForeignProfileOwnership("chat_messages", "m-1", "other", "it is not ours") to
                     FOREIGN_PROFILE_OWNERSHIP,

@@ -112,6 +112,29 @@ sealed class BackupPayloadError(message: String, cause: Throwable? = null) : Bac
         )
 
     /**
+     * The payload carries a field this build cannot read.
+     *
+     * The wire library drops a field it does not know and reads the rest of
+     * the message as if that field had never been there. So the payload would
+     * be read, the rows would come back, and the field that was in the archive
+     * would not be in the rows — and the next export would not carry it either.
+     * Nobody would be told: the restore would say it worked.
+     *
+     * So the payload is refused instead, while its bytes are read — before the
+     * rows are migrated and before a single row of them is written, so the
+     * account is left exactly as it was found.
+     *
+     * The version of the payload's schema does not close this: the version
+     * says which schema the payload is written in, and an archive may carry a
+     * field that is not in that schema at all. An archive is not trusted
+     * because it says the right version.
+     */
+    class UnknownProtobufField(val fieldNumber: Int) :
+        BackupPayloadError(
+            "the payload carries a field this build cannot read (field $fieldNumber)",
+        )
+
+    /**
      * The manifest and the payload do not agree about the shape of the rows.
      *
      * The manifest says what shape the rows of the archive are, and the

@@ -4,6 +4,7 @@ package com.singularity.todo.core.backup
 
 import com.singularity.todo.core.format.LocalTimeFormats
 import kotlinx.datetime.LocalTime
+import okio.Buffer
 import okio.IOException
 
 /**
@@ -36,7 +37,16 @@ internal object BackupPayloadProtobuf {
     /** The payload, as bytes. */
     fun encode(payload: BackupPayload): ByteArray = BackupPayloadProto.ADAPTER.encode(payload.toProto())
 
-    /** The payload, from bytes. */
+    /**
+     * The payload, from bytes.
+     *
+     * The bytes are read by a reader that refuses a field this build does not
+     * know: the wire library would drop such a field and read the rest of the
+     * payload as if it had never been there, and the row that carries it would
+     * come back without it — a loss nobody is told about. The refusal happens
+     * here, before the payload is turned into rows and long before a row is
+     * written.
+     */
     fun decode(bytes: ByteArray): BackupPayload {
         val proto = decodeProto(bytes)
         checkWireVersion(proto)
@@ -54,7 +64,7 @@ internal object BackupPayloadProtobuf {
      */
     private fun decodeProto(bytes: ByteArray): BackupPayloadProto =
         try {
-            BackupPayloadProto.ADAPTER.decode(bytes)
+            BackupPayloadProto.ADAPTER.decode(BackupProtobufStrictReader(Buffer().write(bytes)))
         } catch (failure: IOException) {
             throw BackupPayloadError.MalformedPayload("the payload is not a Protobuf payload", failure)
         }

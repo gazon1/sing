@@ -385,4 +385,61 @@ class BackupProtobufArchiveRefusalTest : BackupProtobufArchiveFixture() {
                 "a refused archive leaves the account alone",
             )
         }
+
+    /**
+     * An archive whose payload carries a field this build does not know is
+     * refused, and the account is left alone.
+     *
+     * The wire library would drop such a field and read the rest of the
+     * payload as if it had never been there: the task would come back, and
+     * the field that was in the archive would not be in it — and the next
+     * export would not carry it either. Nobody would be told, so the archive
+     * is refused while its payload is read, before the first row of it is
+     * written.
+     */
+    @Test
+    fun `an archive whose payload carries a field this build does not know is refused`() =
+        runTest {
+            val path =
+                writeArchive(
+                    name = "unknown-field.zip",
+                    payloadBytes =
+                        BackupPayloadProtobuf.encode(payloadWithATask()) +
+                            unknownFieldBytes(number = 999, value = 1),
+                    encoding = BackupPayloadEncoding.PROTOBUF.wireName,
+                    payloadSchemaVersion = BackupFormat.protobuf_schema_version,
+                )
+
+            val restored = importer().import(ImportOptions(sourcePath = path, targetUserId = owner))
+
+            assertTrue(restored.isFailure, "the archive must be refused: it carries a field this build cannot read")
+            val failure = assertIs<BackupPayloadError.UnknownProtobufField>(restored.exceptionOrNull())
+            assertEquals(999, failure.fieldNumber)
+            assertTrue(
+                targetDb.taskDao().listAllForUser(owner.value).isEmpty(),
+                "a refused archive leaves the account alone",
+            )
+        }
+}
+
+/**
+ * The bytes of a field this build does not know: field [number], as a varint.
+ *
+ * The tag is the field number shifted left by three bits (the wire type
+ * follows it) and the value is one, so the field is a varint of one.
+ */
+private fun unknownFieldBytes(
+    number: Int,
+    value: Long,
+): ByteArray {
+    val tag = number.toLong() shl 3
+    val bytes = mutableListOf<Byte>()
+    var rest = tag
+    while (rest and 0x7FL != 0L) {
+        bytes += ((rest and 0x7FL).toInt() or 0x80).toByte()
+        rest = rest shr 7
+    }
+    bytes += rest.toInt().toByte()
+    bytes += value.toInt().toByte()
+    return bytes.toByteArray()
 }

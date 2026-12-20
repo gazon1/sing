@@ -248,27 +248,136 @@ class BackupPayloadProtobufTest {
     }
 
     /**
-     * A field this build does not know is dropped, and the payload is read anyway.
+     * A field this build does not know is refused, and not dropped.
      *
-     * This is what makes the version check load-bearing: an unknown field is
-     * not an error, it is a silent loss — the row comes back without it. So
-     * the only thing standing between an archive from the future and a restore
-     * that quietly drops what it cannot read is the version of the payload
-     * schema, checked before the bytes are read.
+     * The wire library would drop such a field and read the rest of the
+     * payload as if it had never been there: the rows would come back, and the
+     * field that was in the archive would not be in them — and the next export
+     * would not carry it either. Nobody would be told, so the payload is
+     * refused while its bytes are read.
      */
     @Test
-    fun aFieldThisBuildDoesNotKnowIsDroppedAndThePayloadIsReadAnyway() {
+    fun aFieldThisBuildDoesNotKnowIsRefused() {
         val bytes = BackupPayloadProtobuf.encode(payloadWithANote(color = null))
 
         val withAnUnknownField = bytes + unknownField(number = 999, value = 1)
 
-        val restored = BackupPayloadProtobuf.decode(withAnUnknownField)
+        val failure =
+            assertFailsWith<BackupPayloadError.UnknownProtobufField> {
+                BackupPayloadProtobuf.decode(withAnUnknownField)
+            }
 
-        assertEquals(
-            "note-1",
-            restored.notes.single().id,
-            "the unknown field is dropped and the row around it is read",
-        )
+        assertEquals(999, failure.fieldNumber)
+    }
+
+    /**
+     * The version of the payload's schema does not make an unknown field
+     * readable.
+     *
+     * The version says which schema the payload is written in, and an archive
+     * may carry a field that is not in that schema at all: the version is not
+     * a promise about the bytes, it is a number in the bytes. So a payload
+     * that says the current version and carries a field this build does not
+     * know is refused all the same.
+     */
+    @Test
+    fun aFieldThisBuildDoesNotKnowIsRefusedEvenWhenThePayloadSaysTheCurrentVersion() {
+        val bytes =
+            BackupPayloadProto.ADAPTER.encode(
+                BackupPayloadProto(
+                    schema_version = BackupFormat.json_schema_version,
+                    payload_schema_version = BackupFormat.protobuf_schema_version,
+                    unknownFields = unknownFieldBytes(number = 999, value = 1),
+                ),
+            )
+
+        assertFailsWith<BackupPayloadError.UnknownProtobufField> {
+            BackupPayloadProtobuf.decode(bytes)
+        }
+    }
+
+    /**
+     * A field this build does not know is refused inside a row too.
+     *
+     * The rows are read by the reader that reads the payload, so there is no
+     * path around the check: a row that carries a field this build does not
+     * know is a row this build cannot read, and the payload that carries it is
+     * refused before a row of it is written.
+     */
+    @Test
+    fun aFieldThisBuildDoesNotKnowInsideARowIsRefused() {
+        val bytes = payloadBytesWithAnUnknownFieldInARow()
+
+        val failure =
+            assertFailsWith<BackupPayloadError.UnknownProtobufField> {
+                BackupPayloadProtobuf.decode(bytes)
+            }
+
+        assertEquals(999, failure.fieldNumber)
+    }
+
+    /**
+     * A field this build does not know is refused in the second row of a kind
+     * as well as in the first.
+     *
+     * The rows of a kind travel one after another, and the reader reads them
+     * one after another: a field this build does not know is refused wherever
+     * in the payload it sits, and not only where the first row is.
+     */
+    @Test
+    fun aFieldThisBuildDoesNotKnowInTheSecondRowOfAKindIsRefused() {
+        val bytes =
+            BackupPayloadProto.ADAPTER.encode(
+                BackupPayloadProto(
+                    schema_version = BackupFormat.json_schema_version,
+                    payload_schema_version = BackupFormat.protobuf_schema_version,
+                    notes =
+                        listOf(
+                            NoteProto(id = "note-1"),
+                            NoteProto(
+                                id = "note-2",
+                                unknownFields = unknownFieldBytes(number = 999, value = 1),
+                            ),
+                        ),
+                ),
+            )
+
+        val failure =
+            assertFailsWith<BackupPayloadError.UnknownProtobufField> {
+                BackupPayloadProtobuf.decode(bytes)
+            }
+
+        assertEquals(999, failure.fieldNumber)
+    }
+
+    /**
+     * A field this build does not know is refused in the removals too.
+     *
+     * The removals are rows of their own, and they travel under the payload
+     * like the rows do. A removal that carries a field this build does not
+     * know is a removal this build cannot read.
+     */
+    @Test
+    fun aFieldThisBuildDoesNotKnowInARemovalIsRefused() {
+        val bytes =
+            BackupPayloadProto.ADAPTER.encode(
+                BackupPayloadProto(
+                    schema_version = BackupFormat.json_schema_version,
+                    payload_schema_version = BackupFormat.protobuf_schema_version,
+                    removals =
+                        listOf(
+                            RemovalProto(
+                                kind = "task",
+                                ids = listOf("task-1"),
+                                unknownFields = unknownFieldBytes(number = 999, value = 1),
+                            ),
+                        ),
+                ),
+            )
+
+        assertFailsWith<BackupPayloadError.UnknownProtobufField> {
+            BackupPayloadProtobuf.decode(bytes)
+        }
     }
 }
 
@@ -308,6 +417,33 @@ private fun unknownField(
     bytes += value.toInt().toByte()
     return bytes.toByteArray()
 }
+
+/**
+ * The bytes of a field this build does not know, as the wire library keeps
+ * them: the tag of the field and its value, and nothing else.
+ */
+private fun unknownFieldBytes(
+    number: Int,
+    value: Long,
+): okio.ByteString = okio.Buffer().write(unknownField(number, value)).readByteString()
+
+/**
+ * A payload of one note, whose note carries a field this build does not know.
+ */
+private fun payloadBytesWithAnUnknownFieldInARow(): ByteArray =
+    BackupPayloadProto.ADAPTER.encode(
+        BackupPayloadProto(
+            schema_version = BackupFormat.json_schema_version,
+            payload_schema_version = BackupFormat.protobuf_schema_version,
+            notes =
+                listOf(
+                    NoteProto(
+                        id = "note-1",
+                        unknownFields = unknownFieldBytes(number = 999, value = 1),
+                    ),
+                ),
+        ),
+    )
 
 // ─── The payload with every field of every row set ────────────────────────────
 

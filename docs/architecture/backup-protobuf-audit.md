@@ -31,25 +31,33 @@
 
 ## Unknown fields
 
-**The target strategy: refuse by payload schema version, and keep DTO and schema in
-mechanical parity. Carrying unknown fields through the whole path is not a goal.**
+**The target strategy: refuse a payload that carries a field this build cannot read, and
+keep DTO and schema in mechanical parity. Carrying unknown fields through the whole path is
+not a goal.**
 
 Why the strategy is what it is, and what was checked before it was chosen:
 
-- **Wire 7.2.2 has no API for unknown fields.** The runtime jar
-  (`com.squareup.wire:wire-runtime-jvm:7.2.2`) contains no `UnknownField*` type and
-  `ProtoAdapter` exposes no such member. There is nothing to build the "keep the unknown"
-  path on, and nothing is built "just in case".
+- **Wire 7.2.2 has the hook, but no way to carry the fields out.**
+  `ProtoReader.readUnknownField(tag)` is public and `open`, and the generated code calls it for
+  every field it does not know — so a reader can refuse there. What the library does not offer
+  is a cheap path that carries such a field through a DTO and back out; there is nothing to
+  build the "keep the unknown" path on, and nothing is built "just in case".
 - **Decoding drops an unknown field silently.** `BackupPayloadProtobufTest` carries a payload
   with an extra field number the schema does not know: it decodes without an error and the
-  field is gone. A silent loss is exactly what a version check has to prevent — which is why
-  the check is on the version and not on the fields.
+  field is gone. A silent loss is exactly what a refusal has to prevent.
+- **The version is not a promise about the bytes.** A payload that says the current
+  `payload_schema_version` and carries a field that is not in the current schema passes a
+  version check: the version is a number inside the bytes, and the bytes may say anything. So
+  the payload is checked by its content as well — the reader refuses a field it cannot read
+  while the bytes are read (`BackupProtobufStrictReader`).
 - **A DTO that carried the unknown data would break the model.** The rows are converted to DTOs
   and back; a DTO that also carried opaque wire data would no longer be "the row of the
   account", and the room schema would have to know about the wire format.
 - **A payload of a version this build does not read is refused whole.** Unknown fields only
   exist in a payload of another version, and that payload is refused before a byte of it is
-  read (`BackupPayloadReader.decodeProtobufPayload`).
+  read (`BackupPayloadReader.decodeProtobufPayload`); a payload that carries an unknown field
+  inside the current version is refused by the same reader, before the rows are migrated and
+  before a row is written.
 
 What keeps the strategy honest is mechanical, not deliberate: `BackupProtoDtoParityTest`
 compares the fields of every DTO with the fields of `backup.proto` in both directions, so a
