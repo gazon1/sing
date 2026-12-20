@@ -1,0 +1,16 @@
+Unused dependencies which should be removed:
+  commonTest.dependencies {
+    implementation(libs.junit.jupiter)
+  }
+
+These transitive dependencies should be declared directly:
+  commonMain.dependencies {
+    api("org.jetbrains.kotlinx:kotlinx-serialization-core:1.13.0")
+  }
+
+Existing dependencies which should be modified to be as indicated:
+  commonMain.dependencies {
+    api(libs.kotlinx.collections.immutable) (was commonMainImplementation)
+    api(libs.kotlinx.datetime) (was commonMainImplementation)
+    api(libs.kotlinx.serialization.json) (was commonMainImplementation)
+  }

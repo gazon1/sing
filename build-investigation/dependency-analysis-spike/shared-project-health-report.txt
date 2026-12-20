@@ -1,0 +1,169 @@
+Unused dependencies which should be removed:
+  androidHostTest.dependencies {
+    implementation(libs.androidx.testExt.junit)
+  }
+  androidMain.dependencies {
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.lifecycle.viewmodel.navigation3)
+    implementation(libs.compose.ui.tooling)
+  }
+  commonMain.dependencies {
+    implementation(libs.coil.core)
+    implementation(libs.ktor.client.content.negotiation)
+    implementation(libs.ktor.client.json)
+    implementation(libs.ktor.client.logging)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.navigation3)
+    implementation(libs.compose.material3.adaptive.navigation.suite)
+    implementation(libs.compose.runtime)
+  }
+  commonTest.dependencies {
+    implementation(libs.koin.test)
+    implementation(libs.kotest.assertions.core)
+    implementation(libs.allure.kotlin.junit5)
+    implementation(libs.kotlin.test.junit5)
+    implementation(libs.junit.jupiter)
+  }
+  jvmDev.dependencies {
+    implementation("org.jetbrains.compose.desktop:desktop-jvm-linux-x64:1.13.0")
+    implementation("org.jetbrains.compose.hot-reload:hot-reload-runtime-api:1.3.0")
+  }
+  jvmMain.dependencies {
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.kermit.koin)
+    implementation(libs.kotlin.sdk)
+    implementation(libs.androidx.lifecycle.viewmodel.navigation3)
+  }
+  jvmTest.dependencies {
+    implementation(libs.androidx.room3.testing)
+  }
+
+These transitive dependencies should be declared directly:
+  androidDeviceTest.dependencies {
+    runtimeOnly("io.qameta.allure:allure-junit-platform:2.35.6")
+    runtimeOnly("io.qameta.allure:allure-jupiter:2.35.6")
+  }
+  androidHostTest.dependencies {
+    implementation("androidx.lifecycle:lifecycle-common:2.11.0")
+    implementation("androidx.lifecycle:lifecycle-runtime:2.11.0")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("io.ktor:ktor-http:3.6.2")
+    runtimeOnly("io.qameta.allure:allure-junit-platform:2.35.6")
+    runtimeOnly("io.qameta.allure:allure-jupiter:2.35.6")
+    implementation("org.jetbrains.kotlin:kotlin-test-junit:2.5.0")
+    implementation("org.robolectric:annotations:4.18.1")
+    implementation("org.robolectric:shadows-framework:4.18.1")
+  }
+  androidMain.dependencies {
+    implementation(libs.androidx.activity.compose)
+    implementation("androidx.compose.material3:material3-adaptive-navigation-suite:1.5.0")
+    implementation("androidx.core:core-ktx:1.18.0")
+    implementation(libs.androidx.sqlite)
+  }
+  commonMain.dependencies {
+    implementation(libs.androidx.activity)
+    implementation("androidx.compose.animation:animation-core:1.13.0")
+    api("androidx.compose.animation:animation:1.13.0")
+    api("androidx.compose.foundation:foundation-layout:1.13.0")
+    api("androidx.compose.foundation:foundation:1.13.0")
+    api("androidx.compose.material3:material3:1.5.0")
+    implementation("androidx.compose.material:material-icons-core:1.7.6")
+    implementation("androidx.compose.material:material-icons-extended:1.7.6")
+    implementation("androidx.compose.runtime:runtime-annotation:1.13.0")
+    api("androidx.compose.runtime:runtime-saveable:1.13.0")
+    api("androidx.compose.runtime:runtime:1.13.0")
+    api("androidx.compose.ui:ui-geometry:1.13.0")
+    api("androidx.compose.ui:ui-graphics:1.13.0")
+    api("androidx.compose.ui:ui-text:1.13.0")
+    implementation("androidx.compose.ui:ui-tooling-preview:1.13.0")
+    api("androidx.compose.ui:ui-unit:1.13.0")
+    api("androidx.compose.ui:ui:1.13.0")
+    implementation("androidx.core:core:1.18.0")
+    api("androidx.datastore:datastore-core:1.3.0")
+    implementation("androidx.lifecycle:lifecycle-common:2.11.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-navigation3:2.11.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel:2.11.0")
+    implementation("androidx.navigation3:navigation3-ui:1.2.0")
+    api("androidx.savedstate:savedstate:1.5.0")
+    api("co.touchlab:kermit-core:2.2.1")
+    implementation("com.materialkolor:material-color-utilities:5.0.1")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("io.coil-kt.coil3:coil-compose-core:3.6.3")
+    api("io.github.jan-tennert.supabase:supabase-kt:3.9.0")
+    implementation("io.github.mirzemehdi:kmpauth-core:3.0.6")
+    implementation("io.github.vinceglb:filekit-dialogs:0.17.1")
+    implementation("io.insert-koin:koin-core-viewmodel:4.2.2")
+    implementation("io.ktor:ktor-http:3.6.2")
+    implementation("io.ktor:ktor-io:3.6.2")
+    implementation("io.ktor:ktor-utils:3.6.2")
+    implementation("org.jetbrains.compose.animation:animation-core:1.13.0")
+    api("org.jetbrains.compose.animation:animation:1.13.0")
+    api("org.jetbrains.compose.foundation:foundation-layout:1.13.0")
+    implementation("org.jetbrains.compose.material:material-icons-core:1.7.3")
+    api("org.jetbrains.compose.ui:ui-geometry:1.13.0")
+    api("org.jetbrains.compose.ui:ui-graphics:1.13.0")
+    api("org.jetbrains.compose.ui:ui-text:1.13.0")
+    api("org.jetbrains.compose.ui:ui-unit:1.13.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-io-core:0.9.3")
+    api("org.jetbrains.kotlinx:kotlinx-serialization-core:1.13.0")
+    implementation("org.jetbrains:markdown:0.7.17")
+    api(project(":core-base"))
+  }
+  commonTest.dependencies {
+    implementation("androidx.room3:room3-common:3.0.3")
+    implementation("io.qameta.allure:allure-java-commons:2.35.6")
+    implementation("org.jetbrains.kotlin:kotlin-test-junit:2.5.0")
+  }
+  jvmMain.dependencies {
+    implementation(libs.androidx.sqlite)
+    implementation("com.github.ajalt.clikt:clikt-core:5.2.1")
+    api("io.modelcontextprotocol:kotlin-sdk-core:0.16.0")
+    api("io.modelcontextprotocol:kotlin-sdk-server:0.16.0")
+  }
+  jvmTest.dependencies {
+    implementation("androidx.annotation:annotation:1.9.1")
+    implementation(libs.androidx.room3.runtime)
+    implementation(libs.androidx.sqlite)
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("io.github.jan-tennert.supabase:supabase-kt:3.9.0")
+    implementation("io.ktor:ktor-http:3.6.2")
+    implementation("io.ktor:ktor-utils:3.6.2")
+    implementation("io.modelcontextprotocol:kotlin-sdk-core:0.16.0")
+    implementation("io.modelcontextprotocol:kotlin-sdk-server:0.16.0")
+    implementation("org.junit.platform:junit-platform-engine:1.12.2")
+  }
+
+Existing dependencies which should be modified to be as indicated:
+  androidHostTest.dependencies {
+    implementation(libs.koin.android) (was androidMainImplementation)
+  }
+  androidMain.dependencies {
+    api(libs.androidx.work.runtime) (was androidMainImplementation)
+  }
+  commonMain.dependencies {
+    api(libs.androidx.datastore.preferences.core) (was commonMainImplementation)
+    api(libs.androidx.navigation3.runtime) (was commonMainImplementation)
+    api(libs.kermit) (was commonMainImplementation)
+    api(libs.rich.editor.compose) (was commonMainImplementation)
+    api(libs.okio) (was commonMainImplementation)
+    api(libs.vanniktech.emoji) (was commonMainImplementation)
+    api(libs.auth.kt) (was commonMainImplementation)
+    api(libs.postgrest.kt) (was commonMainImplementation)
+    api(libs.kmpauth.supabase) (was commonMainImplementation)
+    api(libs.koin.core) (was commonMainImplementation)
+    api(libs.ktor.client.core) (was commonMainImplementation)
+    api(libs.compose.components.resources) (was commonMainImplementation)
+    api(libs.compose.foundation) (was commonMainImplementation)
+    api(libs.compose.material3) (was commonMainImplementation)
+    api(libs.compose.ui) (was commonMainImplementation)
+    api(libs.kotlinx.coroutines.core) (was commonMainImplementation)
+    api(libs.kotlinx.datetime) (was commonMainImplementation)
+    api(libs.kotlinx.serialization.json) (was commonMainImplementation)
+    api(project(":core-database")) (was commonMainImplementation)
+  }
+  jvmMain.dependencies {
+    api(libs.acp) (was jvmMainImplementation)
+  }

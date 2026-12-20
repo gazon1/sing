@@ -1,0 +1,5 @@
+Existing dependencies which should be modified to be as indicated:
+  commonMain.dependencies {
+    api(libs.kotlinx.coroutines.core) (was commonMainImplementation)
+    api(libs.kotlinx.datetime) (was commonMainImplementation)
+  }

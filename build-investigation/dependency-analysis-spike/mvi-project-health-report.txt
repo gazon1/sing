@@ -1,0 +1,15 @@
+Unused dependencies which should be removed:
+  commonMain.dependencies {
+    api(libs.androidx.lifecycle.viewmodel)
+  }
+  commonTest.dependencies {
+    implementation(libs.junit.jupiter)
+  }
+
+These transitive dependencies should be declared directly:
+  androidMain.dependencies {
+    runtimeOnly(libs.kotlinx.coroutines.android)
+  }
+  commonMain.dependencies {
+    api("androidx.lifecycle:lifecycle-viewmodel:2.11.0")
+  }

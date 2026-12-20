@@ -1,0 +1,15 @@
+These transitive dependencies should be declared directly:
+  commonMain.dependencies {
+    implementation("androidx.room3:room3-common:3.0.3")
+    api(libs.kotlinx.coroutines.core)
+    api("org.jetbrains.kotlinx:kotlinx-serialization-core:1.13.0")
+  }
+  jvmMain.dependencies {
+    implementation("co.touchlab:kermit-core:2.2.1")
+  }
+
+Existing dependencies which should be modified to be as indicated:
+  commonMain.dependencies {
+    api(libs.androidx.sqlite) (was commonMainImplementation)
+    api(libs.kotlinx.datetime) (was commonMainImplementation)
+  }
