@@ -207,9 +207,9 @@ def parse_argv(argv: list[str]) -> None:
 
 
 # Root documents that answer "where do I look", with the question each one answers.
-# Existence is not checked here on purpose — `check-doc-dead-refs` already resolves every
-# backticked path in the repo, so a pointer to a file that stops existing is caught there,
-# and duplicating that resolution here would be a second rule to keep in step.
+# Existence is not checked here on purpose — a pointer to a file that stops existing is a
+# documentation problem, not a digest problem, and resolving it here would be a second
+# rule to keep in step.
 # The labels are the part that cannot be derived from the filesystem, and they are the
 # entire reason this section is prose rather than generated names.
 ROOT_POINTERS = (

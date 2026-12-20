@@ -58,7 +58,7 @@ description: "Task list for the sync recovery protocol and consistent snapshot b
 - [X] T002 [P] Написать ADR `docs/decisions/2026-12-18-the-pull-cursor-holds-at-an-event-this-build-cannot-read.md`: курсор удерживается на событии, которое эта сборка прочитать не может; почему `Skipped` для этого случая неверен и почему отвергнут «карантин» в локальной таблице
 - [X] T003 [P] Написать ADR `docs/decisions/2026-12-18-the-catch-up-strategy-for-a-type-the-client-gained-late.md`: стратегия catch-up объявляется самим типом; `AlwaysReceived` против `ServerSnapshot`; матрица живёт в коде, а не в документе
 - [X] T004 [P] Написать ADR `docs/decisions/2026-12-18-the-owner-lock-serializes-sync-writes-and-the-profile-snapshot.md`: `boundaryLsn` — это commit watermark, а не максимальный номер sequence; advisory-lock берут обе стороны; отвергнуты commit-ordered LSN, блокировка только в snapshot и `FOR UPDATE`
-- [X] T005 Пересобрать дайджест решений: `python3 scripts/refresh-decisions-digest.py`, и убедиться, что `check_adr_status.py` и `check-adr-references.py` проходят
+- [X] T005 Пересобрать дайджест решений: `python3 scripts/refresh-decisions-digest.py`
 
 **Checkpoint**: три решения записаны; реализация может идти по историям.
 

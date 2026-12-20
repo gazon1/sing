@@ -8,6 +8,15 @@ issue: "#3398"
 
 # Android updates come from GitHub Releases, Fedora updates from a signed DNF repository
 
+> **Two parts superseded on 2026-12-16.** The channels, the Obtainium path and
+> the signed DNF repository with its staging and rollback stand. The *version
+> code* does not: it is derived from the commit count instead of read from
+> `config/release/version-code.txt`, and the *version* itself is owned by
+> semantic-release instead of `scripts/release_version.py`. See
+> `docs/decisions/2026-12-16-the-android-version-code-comes-from-the-commit-count.md`
+> and
+> `docs/decisions/2026-12-16-semantic-release-owns-the-version-tag-and-notes.md`.
+
 ## Context
 
 The release workflow already builds and verifies a signed Android APK, a Debian
