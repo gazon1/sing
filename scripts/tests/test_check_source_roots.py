@@ -112,6 +112,59 @@ class SourceRootsGateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('matches the build', result.stdout)
 
+    def _conditional_directory(self, *, active: bool, declared: bool) -> None:
+        self.fixture.excluded.append(
+            ':app\tmain\tapp/src/pro/kotlin\t:pro\tcompiled by pro CI, excluded from the selector',
+        )
+        self.fixture.source_dir('app', 'pro')
+        self.fixture.make_dir('pro')
+        self.fixture.excluded.append(':pro\tnot mapped by decision\tconditional module')
+        if declared:
+            self.fixture.model[-1] += ',app/src/pro/kotlin'
+        if active:
+            self.fixture.model.append(':pro\tpro\t-\t-\t-')
+
+    def test_a_conditional_directory_is_judged_in_both_builds(self):
+        self._conditional_directory(active=False, declared=False)
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.fixture.model[-1] += ',app/src/pro/kotlin'
+        self.fixture.model.append(':pro\tpro\t-\t-\t-')
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Conditional compiled directories excluded from the selector', result.stdout)
+        self.assertIn('app/src/pro/kotlin', result.stdout)
+
+    def test_a_conditional_directory_cannot_be_silently_omitted_or_added(self):
+        self._conditional_directory(active=True, declared=False)
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('must be declared exactly when', result.stdout)
+        self.fixture.model.pop()
+        self.fixture.model[-1] += ',app/src/pro/kotlin'
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('must be declared exactly when', result.stdout)
+
+    def test_a_conditional_exclusion_does_not_hide_other_directories(self):
+        self._conditional_directory(active=True, declared=True)
+        self.fixture.source_dir('app', 'other')
+        self.fixture.model[-2] += ',app/src/other/kotlin'
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('app/src/other/kotlin', result.stdout)
+
+    def test_conditional_directory_may_be_absent_only_in_the_free_build(self):
+        self._conditional_directory(active=False, declared=False)
+        shutil.rmtree(self.fixture.root / 'app/src/pro')
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.fixture.model[-1] += ',app/src/pro/kotlin'
+        self.fixture.model.append(':pro\tpro\t-\t-\t-')
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('Conditional directory `app/src/pro/kotlin` does not exist', result.stdout)
+
     def test_a_quiet_run_says_nothing(self) -> None:
         self.fixture.write()
         result = self.fixture.run('--quiet')
