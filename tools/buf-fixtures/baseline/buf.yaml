@@ -1,0 +1,4 @@
+# The fixture's own workspace: the directory below it is the module.
+version: v2
+modules:
+  - path: .

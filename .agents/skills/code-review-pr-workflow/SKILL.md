@@ -42,12 +42,12 @@ For anything wider than one file or one subsystem, work in a dedicated worktree
 ```bash
 ./check.sh --fast      # the fast lane: the checks this change can break
 just tcheck-evals     # agent workflow evals
-just docs-audit       # frontmatter + doc sizes + dead refs + DIGEST
+just docs-audit       # licence boundary + provenance + DIGEST
 ```
 
 All three must be green. `just docs-audit` is the one most often skipped and the one that
-catches the errors that actually reach a reviewer: a dead file reference, an ADR whose
-frontmatter drifted, a skill that outgrew its size budget.
+catches the errors that actually reach a reviewer: a licence boundary violation, a
+provenance entry that drifted, a DIGEST that no longer matches the decision log.
 
 `./check.sh --fast` is the **fast lane**: it compiles the app, runs the test classes this
 change can break, lints the files it touched, and runs the tree-level static gates. It

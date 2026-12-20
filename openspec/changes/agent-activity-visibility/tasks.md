@@ -18,7 +18,7 @@ Module prefixes: `shared/`.
 ## 3. The built-in agent
 
 - [ ] shared/ Rewrite the loop to emit activity, and rewrite the KDoc section that says tool calls are not the reader's business. `shared/src/commonMain/kotlin/com/singularity/todo/core/ai/ToolCallLoop.kt`
-- [ ] shared/ Map the model's frames onto the activity vocabulary. `shared/src/commonMain/kotlin/com/singularity/todo/feature/ai/KoogAgentService.kt`
+- [ ] shared/ Map the model's frames onto the activity vocabulary. `shared/src/commonMain/kotlin/com/singularity/todo/feature/ai/AiAgentService.kt`
 - [ ] shared/ Pass activity through while preserving the usage accounting. `shared/src/commonMain/kotlin/com/singularity/todo/feature/ai/chat/UsageRecordingTextGen.kt`
 
 ## 4. The chat

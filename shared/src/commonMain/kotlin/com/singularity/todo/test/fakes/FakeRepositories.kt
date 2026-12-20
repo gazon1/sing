@@ -92,6 +92,7 @@ import com.singularity.todo.feature.checklist.ChecklistItemId
 import com.singularity.todo.feature.checklist.domain.port.ChecklistRepository
 import com.singularity.todo.feature.profile.Profile
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.profile.ProfileDocument
 import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
@@ -241,8 +242,8 @@ class FakeSettingsRepository(initialUserId: String = TestUsers.DEFAULT.value) : 
     // ── AI (flat — AiSettingsStore reads via SettingsReader) ────────────────
 
     private val _aiProvider = MutableStateFlow("openai")
-    private val _aiModel = MutableStateFlow("gpt-4o-mini")
-    private val _aiBaseUrl = MutableStateFlow("https://api.openai.com/v1")
+    private val _aiModel = MutableStateFlow(SettingsDefaults.Ai.MODEL)
+    private val _aiBaseUrl = MutableStateFlow(SettingsDefaults.Ai.BASE_URL)
     private val _aiSystemPrompt = MutableStateFlow(SettingsRepository.DEFAULT_SYSTEM_PROMPT)
 
     override val aiProvider: Flow<String> = _aiProvider
@@ -3916,6 +3917,40 @@ class FakeProfileRepository : ProfileRepository {
         }
         return Result.success(ProfileDeleteOutcome.Deleted)
     }
+
+    /**
+     * Applies a profile document that arrived from the server.
+     *
+     * The same decision the real repository makes: a document without a tombstone
+     * creates or updates the profile, and a document with one removes it. The
+     * default profile is not applied — it does not travel.
+     */
+    override suspend fun applyRemote(document: ProfileDocument): Result<Unit> =
+        runCatchingCancellable {
+            if (document.isDefault || document.id == ProfileId.default) {
+                return@runCatchingCancellable
+            }
+            if (document.deletedAt != null) {
+                _profiles.value = _profiles.value.filter { it.id != document.id }
+                if (_activeProfileId.value == document.id) {
+                    _activeProfileId.value = _profiles.value.first().id
+                }
+            } else {
+                val profile =
+                    Profile(
+                        id = document.id,
+                        name = document.name,
+                        emoji = document.emoji,
+                        colorIdx = document.colorIdx,
+                        isDefault = document.isDefault,
+                        createdAt = document.createdAt,
+                        updatedAt = document.updatedAt,
+                    )
+                _profiles.value =
+                    _profiles.value
+                        .filter { it.id != document.id } + profile
+            }
+        }
 
     /**
      * Runs just before the queue is counted at delete time.

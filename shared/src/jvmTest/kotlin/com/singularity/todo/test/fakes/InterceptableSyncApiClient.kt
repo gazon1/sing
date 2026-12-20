@@ -2,6 +2,7 @@ package com.singularity.todo.test.fakes
 
 import com.singularity.todo.core.sync.BatchPushRequest
 import com.singularity.todo.core.sync.BatchPushResponse
+import com.singularity.todo.core.sync.ProfileSnapshot
 import com.singularity.todo.core.sync.SyncApiClient
 import com.singularity.todo.core.sync.SyncEvent
 import com.singularity.todo.core.sync.SyncOutboxEntity
@@ -64,6 +65,11 @@ class InterceptableSyncApiClient(private val delegate: SyncApiClient, val authen
         sinceLsn: Long,
         limit: Int,
     ): List<SyncEvent> = delegate.getEventsSince(sinceLsn, limit)
+
+    override suspend fun getProfileSnapshot(): ProfileSnapshot {
+        failWith?.let { throw it }
+        return delegate.getProfileSnapshot()
+    }
 
     override suspend fun testConnection(): Result<Unit> {
         failWith?.let { throw it }

@@ -172,12 +172,17 @@ Android-specific licences that do not appear in the shipped graph).
 
 ### Permissive — no action
 
-Kotlin 2.4, Compose Multiplatform 1.12, Room 3, Koin 4.2.2, Kermit 2.1, Koog 1.1.1,
+Kotlin 2.4, Compose Multiplatform 1.12, Room 3, Koin 4.2.2, Kermit 2.1,
+the OpenAI Kotlin client,
 kotlinx-coroutines / serialization / datetime, Ktor, OkHttp, Okio, Coil 3,
 FileKit, multiplatform-markdown-renderer, Robolectric, Konsist, Turbine, Kotest.
-Apache-2.0 or MIT. `ai.koog:*` ships no `<licenses>` block in its POMs; Koog is
-Apache-2.0 per its repository, and it is the one dependency whose licence is asserted
-from outside the artefact metadata. Recorded here rather than treated as verified.
+Apache-2.0 or MIT.
+
+**Koog was here.** The list above was written on 2026-10-05 and named Koog 1.1.1, whose
+POMs ship no `<licenses>` block — the one dependency whose licence had to be asserted from
+outside the artefact metadata. The agent framework was removed on 2026-12-16 (ADR
+`2026-12-16-koog-removal-migration`); the OpenAI Kotlin client replaced it, and it is
+Apache-2.0 per its own metadata.
 
 ### Resolved — moved to the FSL catalogue
 
@@ -224,7 +229,7 @@ while a transitive dependency put the vendor classes in the free APK anyway.
 exists in `docs/decisions/` or its archive. The migration is `v15 → v16`, adding
 `remote_configs`. The comment is corrected to name what the design actually is — a
 single-remote configuration, a plain statement about this project's own schema.
-`check-adr-references.py` did not catch it because the reference is a bare slug with
+The ADR-reference check did not catch it because the reference is a bare slug with
 no date, and that check only resolves dated tokens.
 
 ## What was checked, and what was not

@@ -35,7 +35,7 @@ sqlite = "2.7.0"
 sqliteJdbc = "3.55.0.0"
 
 # Networking / Ktor
-ktor = "3.6.2"
+ktor = "3.6.3"
 
 # DI / Koin
 koin = "4.2.2"
@@ -57,8 +57,11 @@ tracer = "1.6.1"
 # Markdown
 markdown-renderer = "0.46.0"
 
-# AI / OpenAI
-openai-client = "4.2.0"
+# AI / Google ADK — the agent runtime (#3777, #3778).
+# 2.1.0 is the line the Desktop spike measured and the line the maintained
+# provider integrations publish against (the OpenAI-compatible one is
+# `google-adk-kotlin-integrations-openai`, and it ships JVM and Android variants).
+google-adk = "2.1.0"
 
 # Theme / MaterialKolor
 # 5.0.1 is built against Compose Multiplatform 1.12.0 + material3 1.12.0-alpha03,
@@ -99,7 +102,7 @@ kotlinxCollectionsImmutable = "0.5.2"
 filekit = "0.17.1"
 
 # Rich Text Editor
-rich-editor = "1.2.1"
+rich-editor = "1.3.0"
 
 # Vanniktech Emoji — the KMP core: emoji catalog, search and text analysis, shared
 # by Android and JVM Desktop. Apache-2.0. On Android this same coordinate brings the
@@ -115,9 +118,6 @@ java-keyring = "1.0.4"
 # Play In-App Updates
 play-app-update = "2.1.0"
 
-# AI Agent Framework (JetBrains Koog)
-koog = "1.3.0"
-
 # Agent Client Protocol — the client half of the ACP protocol.
 #
 # EXACT PIN on purpose: this is a 0.x SDK (ten releases in the version list when
@@ -127,7 +127,7 @@ koog = "1.3.0"
 #
 # Only the v1 packages are used (`com.agentclientprotocol.model`, not `model.v2`):
 # v2 is draft, and every v2 type this feature would want is @UnstableApi.
-acp = "0.34.0"
+acp = "0.36.0"
 
 # Coil
 coil = "3.7.0"
@@ -192,6 +192,11 @@ datafaker = "3.0.0"
 # Dual-licensed LGPL-2.1-or-later / EPL-2.0; we consume it as an unmodified Maven
 # dependency under EPL-2.0 (see dependency review in the issue/PR). No snapshot.
 jgrapht = "1.5.3"
+
+# Square Wire — the Protobuf generator the spike (#3753) measures. The plugin's
+# own version lives in gradle.properties (a build plugin, not a library); this is
+# the runtime the generated Kotlin compiles against.
+wire = "7.2.2"
 
 [libraries]
 # Kotlin / Build
@@ -298,8 +303,11 @@ tracer-crash-report = { module = "ru.ok.tracer:tracer-crash-report", version.ref
 markdown-renderer = { module = "com.mikepenz:multiplatform-markdown-renderer", version.ref = "markdown-renderer" }
 markdown-renderer-m3 = { module = "com.mikepenz:multiplatform-markdown-renderer-m3", version.ref = "markdown-renderer" }
 
-# OpenAI
-openai-client = { module = "com.aallam.openai:openai-client", version.ref = "openai-client" }
+# Google ADK — the agent runtime. The core owns the run loop, the tool-call
+# sequencing and the run lifecycle; the OpenAI-compatible integration owns the
+# provider transport, so the app keeps no transport of its own.
+google-adk-core = { module = "com.google.adk:google-adk-kotlin-core", version.ref = "google-adk" }
+google-adk-integrations-openai = { module = "com.google.adk:google-adk-kotlin-integrations-openai", version.ref = "google-adk" }
 
 # Emoji
 # The core carries the catalog/search/text API; `emoji-google` carries the data. Its
@@ -390,14 +398,6 @@ play-app-update = { module = "com.google.android.play:app-update", version.ref =
 play-app-update-ktx = { module = "com.google.android.play:app-update-ktx", version.ref = "play-app-update" }
 kotlinx-coroutines-play-services = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-play-services", version.ref = "coroutines" }
 
-# Koog AI Agent
-koog-agents = { module = "ai.koog:koog-agents", version.ref = "koog" }
-koog-prompt-executor-openai-client = { module = "ai.koog:prompt-executor-openai-client", version.ref = "koog" }
-koog-prompt-executor-openai-client-jvm = { module = "ai.koog:prompt-executor-openai-client-jvm", version.ref = "koog" }
-koog-prompt-llm = { module = "ai.koog:prompt-llm", version.ref = "koog" }
-koog-prompt-executor-model = { module = "ai.koog:prompt-executor-model", version.ref = "koog" }
-koog-http-client-okhttp = { module = "ai.koog:http-client-okhttp", version.ref = "koog" }
-
 # Agent Client Protocol — client half. JVM-only: the SDK needs JDK 21, and this
 # project keeps the Android target at JVM_11 bytecode.
 acp = { module = "com.agentclientprotocol:acp", version.ref = "acp" }
@@ -422,6 +422,10 @@ detekt-test-utils = { module = "dev.detekt:detekt-test-utils", version.ref = "de
 # Kotlin code generator (`org.pkl.codegen.kotlin.Main`). It is a BUILD-TIME
 # dependency of `:shared` only: it never reaches an application artifact.
 pkl-tools = { module = "org.pkl-lang:pkl-tools", version.ref = "pkl" }
+
+# Square Wire — the runtime of the generated Protobuf types. Only the spike
+# module (:spike:protobuf) consumes it; no production module does.
+wire-runtime = { module = "com.squareup.wire:wire-runtime", version.ref = "wire" }
 
 [bundles]
 # Koin — core DI + Compose integration + annotations, always together

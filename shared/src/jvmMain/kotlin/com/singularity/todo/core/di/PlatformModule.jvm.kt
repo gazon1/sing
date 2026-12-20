@@ -41,7 +41,9 @@ import com.singularity.todo.core.observability.JvmFileToolCallLog
 import com.singularity.todo.core.observability.ToolCallLog
 import com.singularity.todo.core.observability.ToolCallRecorder
 import com.singularity.todo.core.observability.crashReportingFailureHandler
+import com.singularity.todo.core.platform.DeviceMetadata
 import com.singularity.todo.core.platform.HostEnvironmentPort
+import com.singularity.todo.core.platform.JvmDeviceMetadata
 import com.singularity.todo.core.platform.JvmHostEnvironment
 import com.singularity.todo.core.platform.haptics.Haptic
 import com.singularity.todo.core.platform.haptics.createHaptic
@@ -253,6 +255,8 @@ fun jvmPlatformModule(applicationRoot: File): Module =
         single<FileSystem> { JvmFileSystem() }
 
         single<HostEnvironmentPort> { JvmHostEnvironment(userHome = applicationRoot.absolutePath) }
+
+        single<DeviceMetadata> { JvmDeviceMetadata() }
 
         // The tool-call records. The same writer serves the desktop app and the MCP server,
         // which is why it lives in the platform module rather than in one of them: two

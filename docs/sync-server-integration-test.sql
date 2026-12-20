@@ -266,22 +266,34 @@ begin
     -- literal. `anyelement` will not pair a bigint with an integer literal and says
     -- so at run time rather than coercing, which is the helper refusing to guess.
     --
-    -- The four entry points are the only `sync_*` functions `authenticated` may run.
+    -- The entry points are the only `sync_*` functions `authenticated` may run.
     -- A helper that is reachable is a hole — a client could write a row without
     -- going through the merge. Asserted as a count, not as a per-function list, so
-    -- that adding a fifth entry point is a deliberate edit to the expected number
+    -- that adding an entry point is a deliberate edit to the expected number
     -- rather than something the check quietly tolerates.
+    --
+    -- Eight after the capabilities/device and profile-snapshot migrations: the
+    -- original entry points, the sync_events_since replacement, the three device
+    -- RPCs, and sync_profile_snapshot.
     v_scenario := 'SQ-11 entry points';
     perform pg_temp.sq_check(v_scenario, 'entry points reachable by authenticated',
         (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
           where n.nspname = 'public' and p.proname like 'sync\_%'
             and has_function_privilege('authenticated', p.oid, 'EXECUTE')),
-        4::bigint);
+        8::bigint);
     perform pg_temp.sq_check(v_scenario, 'entry points reachable by anon',
         (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
           where n.nspname = 'public' and p.proname like 'sync\_%'
             and has_function_privilege('anon', p.oid, 'EXECUTE')),
-        0);
+        0::bigint);
+    perform pg_temp.sq_check(v_scenario, 'one sync_events_since overload remains',
+        (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'public' and p.proname = 'sync_events_since'),
+        1::bigint);
+    perform pg_temp.sq_check(v_scenario, 'sync_events_since has four parameters',
+        (select max(p.pronargs)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'public' and p.proname = 'sync_events_since'),
+        4::int);
 
     -- The half that was missing. The ADR says "Direct table access is revoked. The
     -- clients call four functions and nothing else", and the test plan's RL-05
@@ -320,6 +332,297 @@ begin
             and table_name = 'sync_field_allowlist'
             and privilege_type in ('INSERT', 'UPDATE', 'DELETE')),
         0::bigint);
+end
+$$;
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- SQ-12..SQ-24: capabilities-aware pull and the device registry.
+-- ═══════════════════════════════════════════════════════════════════════════
+do $$
+declare
+    v_r jsonb;
+    v_scenario text;
+    v_base bigint;
+    v_next bigint;
+    v_profile2_lsn bigint;
+    v_task_lsn bigint;
+    v_legacy_caps jsonb := '["task","note","project","tag","tag_group","time_entry"]'::jsonb;
+    v_current_caps jsonb := '["task","note","project","tag","tag_group","time_entry","profile"]'::jsonb;
+    v_owner_a text := '11111111-1111-1111-1111-111111111111';
+    v_owner_b text := '22222222-2222-2222-2222-222222222222';
+begin
+    perform set_config('role', 'authenticated', true);
+    perform set_config('request.jwt.claims', json_build_object('sub', v_owner_a)::text, true);
+
+    -- Existing feed for account A: remember the cursor before this block.
+    select coalesce(max((e ->> 'serverLsn')::bigint), 0) into v_base
+    from jsonb_array_elements(sync_events_since(0, 500)) e;
+
+    -- Two profile events (unsupported by legacy) followed by one task event.
+    v_r := sync_batch_apply(jsonb_build_array(
+        jsonb_build_object(
+            'patchId', 'cap-profile-1', 'entityType', 'profile', 'entityId', 'cap-profile', 'profileId', '',
+            'ops', jsonb_build_array(jsonb_build_object('field', 'name', 'op', 'set', 'value', 'P1')),
+            'hlc', jsonb_build_object('p', 1001, 'c', 0, 'n', 'a')),
+        jsonb_build_object(
+            'patchId', 'cap-profile-2', 'entityType', 'profile', 'entityId', 'cap-profile', 'profileId', '',
+            'ops', jsonb_build_array(jsonb_build_object('field', 'name', 'op', 'set', 'value', 'P2')),
+            'hlc', jsonb_build_object('p', 1002, 'c', 0, 'n', 'a')),
+        jsonb_build_object(
+            'patchId', 'cap-task-1', 'entityType', 'task', 'entityId', 'cap-task', 'profileId', 'prof-1',
+            'ops', jsonb_build_array(jsonb_build_object('field', 'title', 'op', 'set', 'value', 'Capability task')),
+            'hlc', jsonb_build_object('p', 1003, 'c', 0, 'n', 'a'))
+    ));
+    v_scenario := 'SQ-12 fixture';
+    -- Two profile patches create the profile row once and update it once; the
+    -- task patch creates one row.
+    perform pg_temp.sq_check(v_scenario, 'created', v_r ->> 'created', '2');
+    perform pg_temp.sq_check(v_scenario, 'applied', v_r ->> 'applied', '1');
+
+    -- Capture the actual LSNs of the profile events and the task event from the
+    -- current-capabilities feed; the LSN is global, so its numeric value is not
+    -- assumed to be contiguous with v_base.
+    select (e ->> 'serverLsn')::bigint
+    into v_task_lsn
+    from jsonb_array_elements(sync_events_since(v_base, 50, '', v_current_caps) -> 'events') e
+    where e ->> 'entityId' = 'cap-task'
+    limit 1;
+
+    select (e ->> 'serverLsn')::bigint
+    into v_profile2_lsn
+    from jsonb_array_elements(sync_events_since(v_base, 50, '', v_current_caps) -> 'events') e
+    where e ->> 'entityType' = 'profile'
+    order by (e ->> 'serverLsn')::bigint desc
+    limit 1;
+
+    -- SQ-13: the old call (no capabilities) keeps the old array shape and gets
+    -- only legacy types.
+    v_scenario := 'SQ-13 legacy call';
+    v_r := sync_events_since(v_base, 50);
+    perform pg_temp.sq_check(v_scenario, 'shape', jsonb_typeof(v_r), 'array');
+    perform pg_temp.sq_check(v_scenario, 'count', jsonb_array_length(v_r), 1);
+    perform pg_temp.sq_check(
+        v_scenario, 'no profile event',
+        (select count(*) from jsonb_array_elements(v_r) e where e ->> 'entityType' = 'profile')::int,
+        0
+    );
+    perform pg_temp.sq_check(v_scenario, 'task delivered', v_r #>> '{0,entityId}', 'cap-task');
+
+    -- SQ-14: a capabilities-aware legacy caller gets the object page with only the
+    -- task, while nextLsn advances past the two filtered profile rows.
+    v_scenario := 'SQ-14 legacy capabilities page';
+    v_r := sync_events_since(v_base, 50, '', v_legacy_caps);
+    perform pg_temp.sq_check(v_scenario, 'shape', jsonb_typeof(v_r), 'object');
+    perform pg_temp.sq_check(v_scenario, 'events', jsonb_array_length(v_r -> 'events'), 1);
+    perform pg_temp.sq_check(v_scenario, 'only task', v_r #>> '{events,0,entityId}', 'cap-task');
+    perform pg_temp.sq_check(v_scenario, 'nextLsn', (v_r ->> 'nextLsn')::bigint, v_task_lsn);
+    perform pg_temp.sq_check(v_scenario, 'hasMore', (v_r ->> 'hasMore')::boolean, false);
+
+    -- SQ-15: current capabilities receive both profiles and the task.
+    v_scenario := 'SQ-15 current capabilities page';
+    v_r := sync_events_since(v_base, 50, '', v_current_caps);
+    perform pg_temp.sq_check(v_scenario, 'events', jsonb_array_length(v_r -> 'events'), 3);
+    perform pg_temp.sq_check(
+        v_scenario, 'profile events',
+        (select count(*) from jsonb_array_elements(v_r -> 'events') e where e ->> 'entityType' = 'profile')::int,
+        2
+    );
+
+    -- SQ-16: a window containing only unsupported events returns no events but
+    -- advances the cursor rather than looping forever.
+    v_scenario := 'SQ-16 filtered-only page';
+    v_r := sync_events_since(v_base, 2, '', v_legacy_caps);
+    perform pg_temp.sq_check(v_scenario, 'events', jsonb_array_length(v_r -> 'events'), 0);
+    perform pg_temp.sq_check(v_scenario, 'nextLsn', (v_r ->> 'nextLsn')::bigint, v_profile2_lsn);
+    perform pg_temp.sq_check(v_scenario, 'hasMore', (v_r ->> 'hasMore')::boolean, true);
+    v_next := (v_r ->> 'nextLsn')::bigint;
+
+    -- SQ-17: the next page from that cursor reaches the supported task.
+    v_scenario := 'SQ-17 next page after filtered';
+    v_r := sync_events_since(v_next, 2, '', v_legacy_caps);
+    perform pg_temp.sq_check(v_scenario, 'events', jsonb_array_length(v_r -> 'events'), 1);
+    perform pg_temp.sq_check(v_scenario, 'task', v_r #>> '{events,0,entityId}', 'cap-task');
+    perform pg_temp.sq_check(v_scenario, 'nextLsn', (v_r ->> 'nextLsn')::bigint, v_task_lsn);
+    perform pg_temp.sq_check(v_scenario, 'hasMore', (v_r ->> 'hasMore')::boolean, false);
+
+    -- SQ-18: retrying the same cursor is stable; mixed events are filtered in order.
+    v_scenario := 'SQ-18 retry and mixed page';
+    v_r := sync_events_since(v_base, 3, '', v_legacy_caps);
+    perform pg_temp.sq_check(v_scenario, 'mixed events', jsonb_array_length(v_r -> 'events'), 1);
+    perform pg_temp.sq_check(v_scenario, 'mixed task', v_r #>> '{events,0,entityId}', 'cap-task');
+    perform pg_temp.sq_check(v_scenario, 'mixed nextLsn', (v_r ->> 'nextLsn')::bigint, v_task_lsn);
+    v_r := sync_events_since(v_base, 3, '', v_legacy_caps);
+    perform pg_temp.sq_check(v_scenario, 'retry events', jsonb_array_length(v_r -> 'events'), 1);
+
+    -- Unknown capability keys are ignored, never widen the event filter.
+    v_scenario := 'SQ-18b unknown capabilities';
+    v_r := sync_events_since(v_base, 50, '', '["task","future_type"]'::jsonb);
+    perform pg_temp.sq_check(v_scenario, 'events', jsonb_array_length(v_r -> 'events'), 1);
+    perform pg_temp.sq_check(v_scenario, 'only known task', v_r #>> '{events,0,entityId}', 'cap-task');
+
+    -- SQ-19: register a legacy-capability device and inspect its status.
+    v_scenario := 'SQ-19 register device';
+    v_r := sync_register_device('device-1', 'Phone', 'android', '1.0', 1, v_legacy_caps);
+    perform pg_temp.sq_check(v_scenario, 'registered', v_r ->> 'registered', 'true');
+    v_r := sync_list_devices();
+    perform pg_temp.sq_check(v_scenario, 'devices', jsonb_array_length(v_r -> 'devices'), 1);
+    perform pg_temp.sq_check(v_scenario, 'name', v_r #>> '{devices,0,deviceName}', 'Phone');
+    perform pg_temp.sq_check(v_scenario, 'platform', v_r #>> '{devices,0,platform}', 'android');
+    perform pg_temp.sq_check(v_scenario, 'needsUpdate', (v_r #>> '{devices,0,needsUpdate}')::boolean, true);
+    perform pg_temp.sq_check(v_scenario, 'active', (v_r #>> '{devices,0,active}')::boolean, true);
+    perform pg_temp.sq_check(
+        v_scenario, 'missing profile',
+        jsonb_exists(v_r #> '{devices,0,missingCapabilities}', 'profile'),
+        true
+    );
+
+    -- SQ-20: re-registering the same device updates capabilities, name and activity
+    -- without duplicating the row; legacy observation stays a separate fact.
+    v_scenario := 'SQ-20 upsert device';
+    v_r := sync_register_device('device-1', 'Phone Pro', 'android', '2.0', 1, v_current_caps);
+    v_r := sync_list_devices();
+    perform pg_temp.sq_check(v_scenario, 'devices', jsonb_array_length(v_r -> 'devices'), 1);
+    perform pg_temp.sq_check(v_scenario, 'name', v_r #>> '{devices,0,deviceName}', 'Phone Pro');
+    perform pg_temp.sq_check(v_scenario, 'appVersion', v_r #>> '{devices,0,appVersion}', '2.0');
+    perform pg_temp.sq_check(v_scenario, 'needsUpdate', (v_r #>> '{devices,0,needsUpdate}')::boolean, false);
+    perform pg_temp.sq_check(v_scenario, 'missing', jsonb_array_length(v_r #> '{devices,0,missingCapabilities}'), 0);
+    perform pg_temp.sq_check(v_scenario, 'legacy observation', jsonb_typeof(v_r -> 'legacyObservation'), 'object');
+
+    v_r := sync_register_device('device-2', 'Tablet', 'android', '1.0', 1, v_legacy_caps);
+    v_r := sync_register_device('device-1', 'Phone Pro', 'android', '2.0', 1, v_current_caps);
+    v_r := sync_register_device('device-1', 'Phone Pro', 'android', '2.0', 1, v_current_caps);
+    v_r := sync_list_devices();
+    perform pg_temp.sq_check(v_scenario, 'repeated registration does not duplicate', jsonb_array_length(v_r -> 'devices'), 2);
+    perform pg_temp.sq_check(v_scenario, 'legacy observation after another handshake', jsonb_typeof(v_r -> 'legacyObservation'), 'object');
+
+    -- A separate current installation's handshake is another registry row and
+    -- still does not erase or turn into a device row the aggregate legacy fact.
+    v_r := sync_register_device('device-3', 'New install', 'desktop', '3.0', 1, v_current_caps);
+    v_r := sync_list_devices();
+    perform pg_temp.sq_check(v_scenario, 'third installation is a device', jsonb_array_length(v_r -> 'devices'), 3);
+    perform pg_temp.sq_check(v_scenario, 'legacy observation survives handshake', jsonb_typeof(v_r -> 'legacyObservation'), 'object');
+    v_r := sync_delete_device('device-3');
+    perform pg_temp.sq_check(v_scenario, 'temporary installation deleted', (v_r ->> 'deleted')::boolean, true);
+    v_r := sync_list_devices();
+    perform pg_temp.sq_check(v_scenario, 'legacy observation survives delete', jsonb_typeof(v_r -> 'legacyObservation'), 'object');
+    perform pg_temp.sq_check(v_scenario, 'devices restored', jsonb_array_length(v_r -> 'devices'), 2);
+
+    -- SQ-21: another account cannot read or delete this account's devices.
+    v_scenario := 'SQ-21 account isolation';
+    perform set_config('request.jwt.claims', json_build_object('sub', v_owner_b)::text, true);
+    v_r := sync_list_devices();
+    perform pg_temp.sq_check(v_scenario, 'other account devices', jsonb_array_length(v_r -> 'devices'), 0);
+    v_r := sync_register_device('device-b', 'Other', 'desktop', '1.0', 1, v_current_caps);
+    v_r := sync_delete_device('device-1');
+    perform pg_temp.sq_check(v_scenario, 'foreign delete refused', (v_r ->> 'deleted')::boolean, false);
+    v_r := sync_list_devices();
+    perform pg_temp.sq_check(v_scenario, 'own device only', v_r #>> '{devices,0,deviceId}', 'device-b');
+
+    -- SQ-22: deleting own device removes only the named row, not documents or events.
+    v_scenario := 'SQ-22 delete own device';
+    perform set_config('request.jwt.claims', json_build_object('sub', v_owner_a)::text, true);
+    v_r := sync_delete_device('device-2');
+    perform pg_temp.sq_check(v_scenario, 'deleted', (v_r ->> 'deleted')::boolean, true);
+    v_r := sync_list_devices();
+    perform pg_temp.sq_check(v_scenario, 'remaining devices', jsonb_array_length(v_r -> 'devices'), 1);
+    perform pg_temp.sq_check(v_scenario, 'remaining id', v_r #>> '{devices,0,deviceId}', 'device-1');
+    v_r := sync_events_since(v_base, 50, '', v_current_caps);
+    perform pg_temp.sq_check(v_scenario, 'events survive delete', jsonb_array_length(v_r -> 'events'), 3);
+
+    -- SQ-23: unauthenticated callers cannot register, list or delete.
+    v_scenario := 'SQ-23 unauthenticated';
+    perform set_config('request.jwt.claims', '{}'::text, true);
+    begin
+        v_r := sync_list_devices();
+        raise exception 'SQ FAIL %: unauthenticated list succeeded', v_scenario;
+    exception
+        when raise_exception then
+            raise;
+        when others then
+            perform pg_temp.sq_check(v_scenario, 'message', sqlerrm, 'not authenticated');
+            perform pg_temp.sq_check(v_scenario, 'sqlstate', sqlstate, '42501');
+    end;
+    perform set_config('request.jwt.claims', json_build_object('sub', v_owner_a)::text, true);
+
+    -- SQ-24: legacy observation expires and an offline device is inactive until it
+    -- returns; returning legacy capabilities makes it outdated again, current
+    -- capabilities clear that.
+    v_scenario := 'SQ-24 expiry and return';
+    v_r := sync_register_device('device-1', 'Phone Pro', 'android', '2.0', 1, v_legacy_caps);
+    execute 'reset role';
+    update public.sync_legacy_clients
+    set last_seen_at = now() - interval '31 days'
+    where owner_id = v_owner_a::uuid;
+    update public.sync_devices
+    set last_seen_at = now() - interval '31 days'
+    where owner_id = v_owner_a::uuid and device_id = 'device-1';
+    perform set_config('role', 'authenticated', true);
+
+    v_r := sync_list_devices();
+    perform pg_temp.sq_check(v_scenario, 'legacy observation expired', jsonb_typeof(v_r -> 'legacyObservation'), 'null');
+    perform pg_temp.sq_check(v_scenario, 'device inactive', (v_r #>> '{devices,0,active}')::boolean, false);
+    perform pg_temp.sq_check(v_scenario, 'inactive keeps capability gap', (v_r #>> '{devices,0,needsUpdate}')::boolean, true);
+
+    v_r := sync_register_device('device-1', 'Phone Pro', 'android', '2.0', 1, v_legacy_caps);
+    v_r := sync_list_devices();
+    perform pg_temp.sq_check(v_scenario, 'return active', (v_r #>> '{devices,0,active}')::boolean, true);
+    perform pg_temp.sq_check(v_scenario, 'return legacy outdated', (v_r #>> '{devices,0,needsUpdate}')::boolean, true);
+
+    v_r := sync_register_device('device-1', 'Phone Pro', 'android', '2.0', 1, v_current_caps);
+    v_r := sync_list_devices();
+    perform pg_temp.sq_check(v_scenario, 'updated current', (v_r #>> '{devices,0,needsUpdate}')::boolean, false);
+
+    -- SQ-25: the recovery snapshot contains live profile documents and tombstones,
+    -- and is scoped to the authenticated owner.
+    v_scenario := 'SQ-25 profile snapshot';
+    v_r := sync_batch_apply(jsonb_build_array(
+        jsonb_build_object(
+            'patchId', 'cap-profile-deleted', 'entityType', 'profile', 'entityId', 'cap-deleted',
+            'profileId', '',
+            'ops', jsonb_build_array(
+                jsonb_build_object('field', 'name', 'op', 'set', 'value', 'Deleted'),
+                jsonb_build_object('field', 'emoji', 'op', 'set', 'value', ''),
+                jsonb_build_object('field', 'colorIdx', 'op', 'set', 'value', 0),
+                jsonb_build_object('field', 'isDefault', 'op', 'set', 'value', false),
+                jsonb_build_object('field', 'createdAt', 'op', 'set', 'value', '2026-01-01T00:00:00Z'),
+                jsonb_build_object('field', 'updatedAt', 'op', 'set', 'value', '2026-01-01T00:00:00Z'),
+                jsonb_build_object('field', 'deletedAt', 'op', 'set', 'value', '2026-01-02T00:00:00Z')
+            ),
+            'hlc', jsonb_build_object('p', 2001, 'c', 0, 'n', 'a')
+        )
+    ));
+    v_r := sync_profile_snapshot();
+    perform pg_temp.sq_check(v_scenario, 'shape', jsonb_typeof(v_r -> 'profiles'), 'array');
+    perform pg_temp.sq_check(
+        v_scenario, 'live profile present',
+        (select count(*) from jsonb_array_elements(v_r -> 'profiles') p where p ->> 'id' = 'cap-profile')::int,
+        1
+    );
+    perform pg_temp.sq_check(
+        v_scenario, 'tombstone present with deletedAt',
+        (select count(*) from jsonb_array_elements(v_r -> 'profiles') p
+          where p ->> 'id' = 'cap-deleted' and p ->> 'deletedAt' = '2026-01-02T00:00:00Z')::int,
+        1
+    );
+    perform set_config('request.jwt.claims', json_build_object('sub', v_owner_b)::text, true);
+    v_r := sync_profile_snapshot();
+    perform pg_temp.sq_check(v_scenario, 'other account snapshot empty', jsonb_array_length(v_r -> 'profiles'), 0);
+    perform set_config('request.jwt.claims', json_build_object('sub', v_owner_a)::text, true);
+
+    -- SQ-26: deleting a device is not permanent against a still-running client;
+    -- its next heartbeat registers it again. Repeated delete is a no-op.
+    v_scenario := 'SQ-26 delete and re-register device';
+    v_r := sync_delete_device('device-1');
+    perform pg_temp.sq_check(v_scenario, 'deleted', (v_r ->> 'deleted')::boolean, true);
+    v_r := sync_delete_device('device-1');
+    perform pg_temp.sq_check(v_scenario, 'repeated delete false', (v_r ->> 'deleted')::boolean, false);
+    v_r := sync_list_devices();
+    perform pg_temp.sq_check(v_scenario, 'no devices after delete', jsonb_array_length(v_r -> 'devices'), 0);
+    v_r := sync_register_device('device-1', 'Phone Pro', 'android', '3.0', 1, v_current_caps);
+    v_r := sync_list_devices();
+    perform pg_temp.sq_check(v_scenario, 'heartbeat registers again', jsonb_array_length(v_r -> 'devices'), 1);
+    perform pg_temp.sq_check(v_scenario, 'app version refreshed', v_r #>> '{devices,0,appVersion}', '3.0');
+    perform pg_temp.sq_check(v_scenario, 're-registered device active', (v_r #>> '{devices,0,active}')::boolean, true);
 end
 $$;
 

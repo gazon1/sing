@@ -71,6 +71,12 @@ pluginManagement {
         id(
             "org.jetbrains.kotlinx.kover.aggregation",
         ).version(providers.gradleProperty("koverVersion").get()).apply(false)
+        // Square Wire — the Protobuf generator. The version is a build-plugin
+        // version, so it lives in gradle.properties with the other plugin
+        // versions, and not in the version catalogue.
+        id(
+            "com.squareup.wire",
+        ).version(providers.gradleProperty("wireVersion").get()).apply(false)
     }
     // Map plugin id "koin" → module "io.insert-koin:koin-gradle-plugin".
     // Koin 4.x publishes the compiler as a plain Gradle plugin JAR without a
@@ -118,8 +124,6 @@ dependencyResolutionManagement {
             url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
         }
         mavenCentral()
-        // JetBrains Koog AI agent framework
-        maven { url = uri("https://packages.jetbrains.team/maven/p/ij/intellij-dependencies") }
     }
 }
 
@@ -222,7 +226,7 @@ plugins {
 //
 // The `includedClasses` filter is the same one the per-project blocks used, and for the
 // same reason (ADR 2026-09-25-test-jvm-heap-default): the IntelliJ coverage runtime
-// keeps one ClassData entry per loaded class, and the Koog classpath alone contributes
+// keeps one ClassData entry per loaded class, and the model-client classpath alone contributes
 // 3000+ of them.
 //
 // ── The switch itself ─────────────────────────────────────────────────────────
@@ -517,6 +521,16 @@ kover {
         ":adr-cli",
         ":tools:unwritten-properties",
         ":import-cli",
+        // The test fixtures of `:shared` (#2686). A double is not application code,
+        // and the report would score it 0% while the reader assumes the app is
+        // measured. The fixtures are exercised by the tests of the modules that use
+        // them, not by a suite of their own.
+        ":shared-test-fixtures",
+        // The Protobuf toolchain spike (#3753). The module holds a schema and the
+        // code a generator writes from it — neither is application code, and the
+        // coverage report of the app must not score a measurement of the
+        // generator's output.
+        ":spike:protobuf",
     )
     instrumentation {
         includedClasses.add("com.singularity.todo.*")
@@ -577,6 +591,12 @@ kover {
 include(":androidApp")
 include(":desktopApp")
 include(":shared")
+// The test fixtures of `:shared` — the doubles more than one test module needs
+// (#2686). A module and not a source set of `:shared`: the Kotlin Multiplatform
+// plugin does not publish a consumable test-fixtures variant out of an Android
+// Multiplatform library, so a cross-project consumer resolves the production
+// variant and never sees the fixture. See `shared-test-fixtures/build.gradle.kts`.
+include(":shared-test-fixtures")
 // The reusable MVI runtime (#3270). `:shared` depends on it; it depends on nothing of the
 // application's — no Compose, Koin, Room, Navigation or app error types.
 include(":mvi")
@@ -586,7 +606,7 @@ include(":mvi")
 include(":mvi-consumer")
 // The ADR toolchain's dependency chain, innermost first. `:adr-cli` depends on
 // `:adr-core` and never on `:shared` — that edge is what made a markdown lister ship
-// Compose, Room, SQLite and Koog (#522 follow-up). See ADR
+// Compose, Room, SQLite and the model client (#522 follow-up). See ADR
 // 2026-10-11-adr-storage-outlives-the-application.
 include(":core-base")
 include(":core-domain")
@@ -599,6 +619,11 @@ include(":detekt-rules")
 // A KSP processor, its own module: a detekt rule is handed one file at a
 // time and this question spans files. Not yet applied to :shared.
 include(":tools:unwritten-properties")
+// The Protobuf toolchain spike (#3753): a module that takes a tiny schema,
+// generates Kotlin from it with Square Wire and compiles the result for the two
+// targets the product ships. The decision it backs is written down in
+// `docs/architecture/protobuf-spike.md`.
+include(":spike:protobuf")
 
 // The source-available `pro` catalogue (FSL-1.1-ALv2, see LICENSE.pro).
 //

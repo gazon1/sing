@@ -1,0 +1,403 @@
+"""Tests for `scripts/evaluate-app-config.py` — the policy of the Pkl evaluation.
+
+The evaluation is the one place where the build touches the outside world, and
+the policy is what keeps that touch small. The properties asserted here are:
+
+* the APPROVED variables are the ones the repository declares, and a name
+  that is not declared is not readable — not by the policy, and not by the
+  evaluation, which runs with a sanitized environment;
+* a value classified as a secret is refused outright: a secret has no
+  business in a generated source file, in a build cache entry or in a build
+  scan;
+* an unknown classification is refused too — a value nobody classified is not
+  a public value until somebody says it is;
+* the evaluation reads no module and no resource from outside the
+  configuration directory, and no package and no network module;
+* the `prop:` scheme is closed, with the one exception Pkl's own renderer
+  needs;
+* a diagnostic never prints the value of an approved variable.
+"""
+
+import importlib.util
+import pathlib
+import sys
+import tempfile
+import unittest
+
+SCRIPTS = pathlib.Path(__file__).resolve().parent.parent
+
+_spec = importlib.util.spec_from_file_location(
+    "evaluate_app_config", SCRIPTS / "evaluate-app-config.py"
+)
+policy = importlib.util.module_from_spec(_spec)
+sys.modules["evaluate_app_config"] = policy
+_spec.loader.exec_module(policy)
+
+
+class AllowlistTest(unittest.TestCase):
+    """What the repository declares, and what is refused."""
+
+    def _write(self, text: str) -> pathlib.Path:
+        directory = tempfile.mkdtemp()
+        path = pathlib.Path(directory) / "approved-environment.tsv"
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_the_approved_variables_are_read(self):
+        path = self._write(
+            "# a comment\n"
+            "\n"
+            "SUPABASE_URL\tpublic-identifier\tthe project url\n"
+            "GOOGLE_CLIENT_ID\tpublic-identifier\tthe OAuth client\n"
+        )
+
+        approved = policy.read_allowlist(path)
+
+        self.assertEqual(
+            [variable.name for variable in approved],
+            ["SUPABASE_URL", "GOOGLE_CLIENT_ID"],
+        )
+
+    def test_a_secret_is_refused(self):
+        path = self._write("SERVICE_ROLE_KEY\tsecret\tthe server key\n")
+
+        with self.assertRaises(policy.PolicyError) as failure:
+            policy.read_allowlist(path)
+
+        self.assertIn("SERVICE_ROLE_KEY", str(failure.exception))
+        self.assertIn("secret", str(failure.exception))
+
+    def test_an_unknown_classification_is_refused(self):
+        path = self._write("SOMETHING\tprobably-fine\twho knows\n")
+
+        with self.assertRaises(policy.PolicyError) as failure:
+            policy.read_allowlist(path)
+
+        self.assertIn("SOMETHING", str(failure.exception))
+
+    def test_a_variable_approved_twice_is_refused(self):
+        path = self._write(
+            "NAME\tpublic-identifier\tone\nNAME\tpublic-identifier\ttwo\n"
+        )
+
+        with self.assertRaises(policy.PolicyError) as failure:
+            policy.read_allowlist(path)
+
+        self.assertIn("NAME", str(failure.exception))
+
+    def test_a_line_without_a_classification_is_refused(self):
+        path = self._write("NAME\n")
+
+        with self.assertRaises(policy.PolicyError):
+            policy.read_allowlist(path)
+
+    def test_the_production_allowlist_declares_no_secret(self):
+        path = (
+            pathlib.Path(__file__).resolve().parent.parent.parent
+            / "config"
+            / "app-config"
+            / "approved-environment.tsv"
+        )
+
+        approved = policy.read_allowlist(path)
+
+        self.assertEqual(
+            [variable.name for variable in approved],
+            [],
+            "the environment inputs stay out of the static configuration — the ADR says so",
+        )
+
+
+class EnvironmentTest(unittest.TestCase):
+    """What the evaluation may read, and what it may not."""
+
+    def test_only_the_approved_variables_are_collected(self):
+        approved = [
+            policy.ApprovedVariable(name="APPROVED", classification="public-identifier")
+        ]
+        environment = {"APPROVED": "yes", "OTHER": "no"}
+
+        values = policy.collect_values(approved, environment)
+
+        self.assertEqual(values, {"APPROVED": "yes"})
+
+    def test_an_approved_variable_that_is_not_set_is_absent(self):
+        approved = [
+            policy.ApprovedVariable(name="APPROVED", classification="public-identifier")
+        ]
+
+        self.assertEqual(policy.collect_values(approved, {}), {})
+
+
+class CommandTest(unittest.TestCase):
+    """The command the evaluation runs."""
+
+    def test_the_flags_refuse_everything_the_policy_forbids(self):
+        command = policy.build_command(
+            mode="eval",
+            java="/usr/bin/java",
+            pkl_classpath="/tmp/pkl-tools.jar",
+            root_dir="/checkout/config/app-config",
+            module="/checkout/config/app-config/AppConfig.pkl",
+            output="/checkout/build/AppConfig.json",
+        )
+
+        self.assertIn("--no-project", command)
+        self.assertIn("--allowed-modules=file:", command)
+        self.assertIn("--allowed-resources=env:,prop:pkl.outputFormat", command)
+        self.assertIn("--root-dir", command)
+        self.assertNotIn("--allowed-modules=package:", command)
+
+
+class RedactionTest(unittest.TestCase):
+    """A diagnostic never prints a value."""
+
+    def test_a_value_in_a_diagnostic_is_replaced(self):
+        text = "the value https://example.supabase.co is not acceptable"
+
+        redacted = policy.redact(text, {"SUPABASE_URL": "https://example.supabase.co"})
+
+        self.assertNotIn("https://example.supabase.co", redacted)
+        self.assertIn("<redacted>", redacted)
+
+    def test_a_diagnostic_without_a_value_is_left_alone(self):
+        text = "Refusing to read resource `prop:user.name`"
+
+        self.assertEqual(policy.redact(text, {"NAME": "value"}), text)
+
+
+class SecretShapeTest(unittest.TestCase):
+    """A declaration that looks like a secret is refused.
+
+    The shape is the evidence: a NAME that says "secret" and a VALUE that
+    has the shape of a key are both refused, and a public identifier — a
+    client id, a project id — is neither and stays.
+    """
+
+    def _write(self, text: str) -> pathlib.Path:
+        directory = tempfile.mkdtemp()
+        path = pathlib.Path(directory) / "Module.pkl"
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_a_property_named_like_a_secret_is_found(self):
+        path = self._write('apiKey: String = "a-value-that-looks-public"\n')
+
+        findings = policy.find_secret_declarations(path)
+
+        self.assertEqual(len(findings), 1)
+        self.assertIn("apiKey", findings[0])
+
+    def test_a_property_holding_a_secret_shape_is_found(self):
+        path = self._write('defaultModelId: String = "sk-0123456789abcdef0123"\n')
+
+        findings = policy.find_secret_declarations(path)
+
+        self.assertEqual(len(findings), 1)
+        self.assertIn("defaultModelId", findings[0])
+
+    def test_a_public_identifier_is_not_a_secret(self):
+        path = self._write('supabaseProjectId: String = "abcdefghijklmnopqrst"\n')
+
+        findings = policy.find_secret_declarations(path)
+
+        self.assertEqual(findings, [])
+
+    def test_a_commented_declaration_is_not_a_declaration(self):
+        path = self._write('// apiKey: String = "sk-0123456789abcdef0123"\n')
+
+        findings = policy.find_secret_declarations(path)
+
+        self.assertEqual(findings, [])
+
+    def test_a_module_without_a_value_is_scanned_for_its_name(self):
+        path = self._write("password: String\n")
+
+        findings = policy.find_secret_declarations(path)
+
+        self.assertEqual(len(findings), 1)
+        self.assertIn("password", findings[0])
+
+
+class SecretShapeOfTheEnvironmentTest(unittest.TestCase):
+    """The value of an approved variable is checked like a declaration.
+
+    The classification says what a variable is FOR. It does not make a
+    key-shaped value a public identifier — and a value that has the shape of
+    a secret has no business in the output, in the diagnostics or in the
+    build cache.
+    """
+
+    def test_a_public_identifier_passes(self):
+        findings = policy.find_secret_values(
+            {"SUPABASE_URL": "https://example.supabase.co"}
+        )
+
+        self.assertEqual(findings, [])
+
+    def test_an_openai_style_secret_is_refused(self):
+        findings = policy.find_secret_values(
+            {"PUBLIC_TOKEN": "sk-0123456789abcdef01234567"}
+        )
+
+        self.assertEqual(len(findings), 1)
+        self.assertIn("PUBLIC_TOKEN", findings[0])
+        self.assertIn("OpenAI-style", findings[0])
+
+    def test_a_github_token_is_refused(self):
+        findings = policy.find_secret_values(
+            {"PUBLIC_TOKEN": "ghp_0123456789abcdefghijklmnop"}
+        )
+
+        self.assertEqual(len(findings), 1)
+        self.assertIn("PUBLIC_TOKEN", findings[0])
+        self.assertIn("GitHub", findings[0])
+
+    def test_the_value_is_not_in_the_diagnostic(self):
+        secret = "sk-0123456789abcdef01234567"
+
+        findings = policy.find_secret_values({"PUBLIC_TOKEN": secret})
+
+        self.assertNotIn(secret, "\n".join(findings))
+
+    def test_an_absent_variable_is_absent_and_is_not_a_finding(self):
+        values = policy.collect_values(
+            [policy.ApprovedVariable(name="APPROVED", classification="public-identifier")],
+            {},
+        )
+
+        self.assertEqual(values, {})
+        self.assertEqual(policy.find_secret_values(values), [])
+
+    def test_an_unapproved_variable_never_reaches_the_evaluator(self):
+        values = policy.collect_values(
+            [policy.ApprovedVariable(name="APPROVED", classification="public-identifier")],
+            {"APPROVED": "yes", "SERVICE_ROLE_KEY": "sk-0123456789abcdef01234567"},
+        )
+
+        self.assertEqual(values, {"APPROVED": "yes"})
+        self.assertEqual(policy.find_secret_values(values), [])
+
+
+class TheCheckRunsBeforeTheEvaluatorTest(unittest.TestCase):
+    """A refused value never reaches the evaluator.
+
+    The check is before the subprocess and not inside it: a value that has
+    the shape of a secret is refused before the evaluation reads it, because
+    the moment the evaluator reads it, it is in the output, in the
+    diagnostics and in the build cache.
+    """
+
+    def _checkout(self) -> tuple[pathlib.Path, pathlib.Path]:
+        directory = pathlib.Path(tempfile.mkdtemp())
+        modules = directory / "app-config"
+        modules.mkdir()
+        (modules / "AppConfig.pkl").write_text(
+            "module com.example.AppConfig\n", encoding="utf-8"
+        )
+        allowlist = directory / "approved-environment.tsv"
+        allowlist.write_text(
+            "PUBLIC_TOKEN\tpublic-identifier\tthe public token\n", encoding="utf-8"
+        )
+        return modules, allowlist
+
+    def test_a_refused_value_never_starts_the_evaluator(self):
+        modules, allowlist = self._checkout()
+        calls = []
+        original = policy.run
+        policy.run = lambda *args, **kwargs: calls.append(args) or 0
+        self.addCleanup(setattr, policy, "run", original)
+
+        with self.assertRaises(policy.PolicyError) as failure:
+            policy.evaluate(
+                mode="eval",
+                pkl_classpath="/tmp/pkl-tools.jar",
+                modules_dir=modules,
+                root_module="AppConfig.pkl",
+                root_dir=str(modules),
+                allowlist=allowlist,
+                output=modules / "AppConfig.json",
+                output_dir=None,
+                java="/usr/bin/java",
+                working_dir=str(modules),
+                environment={"PUBLIC_TOKEN": "sk-0123456789abcdef01234567"},
+            )
+
+        self.assertEqual(calls, [], "the evaluator ran before the values were checked")
+        self.assertIn("PUBLIC_TOKEN", str(failure.exception))
+        self.assertNotIn("sk-0123456789abcdef01234567", str(failure.exception))
+
+    def test_the_evaluator_sees_the_approved_variables_and_nothing_else(self):
+        modules, allowlist = self._checkout()
+        seen = []
+        original = policy.run
+
+        def record(command, environment, values, working_dir):
+            seen.append(dict(environment))
+            return 0
+
+        policy.run = record
+        self.addCleanup(setattr, policy, "run", original)
+
+        policy.evaluate(
+            mode="eval",
+            pkl_classpath="/tmp/pkl-tools.jar",
+            modules_dir=modules,
+            root_module="AppConfig.pkl",
+            root_dir=str(modules),
+            allowlist=allowlist,
+            output=modules / "AppConfig.json",
+            output_dir=None,
+            java="/usr/bin/java",
+            working_dir=str(modules),
+            environment={
+                "PUBLIC_TOKEN": "a-public-token",
+                "SERVICE_ROLE_KEY": "a-value-nobody-approved",
+            },
+        )
+
+        self.assertEqual(seen, [{"PUBLIC_TOKEN": "a-public-token"}])
+
+
+class GeneratedTreeTest(unittest.TestCase):
+    """The generated tree holds exactly what the modules declare.
+
+    A declaration that was removed leaves its generated Kotlin behind, and
+    stale Kotlin that still compiles is a value the application can still
+    use — so the tree is emptied before the generator writes into it.
+    """
+
+    def test_the_stale_file_is_gone_and_the_tree_is_recreated(self):
+        directory = pathlib.Path(tempfile.mkdtemp()) / "generated"
+        directory.mkdir()
+        stale = directory / "Removed.kt"
+        stale.write_text("class Removed", encoding="utf-8")
+
+        policy.clean_output_dir(directory)
+
+        self.assertFalse(stale.exists())
+        self.assertTrue(directory.is_dir())
+        self.assertEqual(list(directory.iterdir()), [])
+
+    def test_a_tree_that_does_not_exist_yet_is_created(self):
+        directory = pathlib.Path(tempfile.mkdtemp()) / "generated"
+
+        policy.clean_output_dir(directory)
+
+        self.assertTrue(directory.is_dir())
+
+    def test_a_cleanup_that_fails_is_a_failure(self):
+        directory = pathlib.Path(tempfile.mkdtemp()) / "generated"
+        directory.mkdir()
+        # A file where the tree is expected: the cleanup cannot remove it,
+        # and a cleanup that fails is a failure, not a warning.
+        blocker = directory / "blocker"
+        blocker.write_text("not a directory", encoding="utf-8")
+        target = blocker / "generated"
+
+        with self.assertRaises(policy.PolicyError):
+            policy.clean_output_dir(target)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,6 +1,6 @@
 package com.singularity.todo
 
-import ai.koog.agents.core.tools.Tool
+import com.singularity.todo.core.ai.AppTool
 import com.singularity.todo.core.di.coreLoggingModule
 import com.singularity.todo.core.di.domainModule
 import com.singularity.todo.feature.ai.McpToolCatalog
@@ -55,10 +55,10 @@ class ToolSurfaceWiringTest {
                 )
             }
         try {
-            val tools: List<Tool<*, *>> = app.koin.get()
+            val tools: List<AppTool> = app.koin.get()
             val declared = McpToolCatalog.catalog
 
-            val wiredNames = tools.map { it.descriptor.name }
+            val wiredNames = tools.map { it.name }
             val declaredNames = declared.map { it.name }
 
             assertEquals(
@@ -73,7 +73,7 @@ class ToolSurfaceWiringTest {
                 "two wired tools answer to the same name; the second one wins silently",
             )
 
-            val classByName = tools.associate { it.descriptor.name to it::class.simpleName }
+            val classByName = tools.associate { it.name to it::class.simpleName }
             for (entry in declared) {
                 assertEquals(
                     entry.toolClass.simpleName,
@@ -85,8 +85,8 @@ class ToolSurfaceWiringTest {
 
             for (tool in tools) {
                 assertTrue(
-                    tool.descriptor.description.isNotBlank(),
-                    "${tool.descriptor.name} has no description; the agent would be told nothing",
+                    tool.description.isNotBlank(),
+                    "${tool.name} has no description; the agent would be told nothing",
                 )
             }
 

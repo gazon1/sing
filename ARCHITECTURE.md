@@ -177,9 +177,8 @@ Room DAO (*Dao) + SQLite (jvmMain: sqlite-jdbc, androidMain: sqlite-bundled)
 | `createHttpClient()` | OkHttp | OkHttp |
 | `createBackgroundScope()` | `CoroutineScope(Dispatchers.Default)` | `CoroutineScope(Dispatchers.Default)` |
 | `initLogging()` | Kermit + Logback | Kermit + Logcat |
-| `createKoogPromptExecutor()` | MultiLLMPromptExecutor + OkHttp | AndroidKoogFactory (error stub) |
 | `platformModule()` | все platform bindings | все platform bindings |
-| `aiToolsModule()` | 32 Koog tools | 32 Koog tools |
+| `aiToolsModule()` | app-owned AI tools | app-owned AI tools |
 | `onSecondaryClick()` | AWT secondary click | desktop only |
 | `systemTimeZone` | expect val | expect val |
 
@@ -226,26 +225,34 @@ BackupImporter: ZIP file → BackupCodec.import() → validate → migrate (Map 
 
 ---
 
-## 6. AI Pipeline (Koog 1.1.1)
+## 6. AI Pipeline
 
 ```
-ChatScreen → KoogAgentService → AIAgent.builder()
-    + ToolRegistry(16 SimpleTool<T>)
-    + PromptExecutor (JVM only)
+ChatScreen → AdkTextGen (core/adk) → Google ADK (рантайм + OpenAI-совместимый транспорт)
+    + CompletionPort (core/llm/contract)
+    + AppTool list (core/ai/AppTool)
     + system prompt (Prompts.kt)
     + user message
 → LLM response → tools → JSON output → UseCase.decode → Result<String>
 ```
 
-**32 tools** (registered via `single<List<Tool<*, *>>>` в `AiToolsModule.{jvm,android}.kt`, НЕ через `@IntoSet`):
+Контракты принадлежат приложению: `core/llm/contract` (`ChatMessage`,
+`ToolDefinition`, `ModelId`, `CompletionPort`), `core/ai/AppTool` (имя, описание,
+JSON-Schema аргументов, `execute(JsonElement)`). Рантайм и транспорт — Google ADK
+(`core/adk`, ADR `2026-12-18-the-agent-runtime-is-google-adk`): ADK ведёт
+прогон, вызовы инструментов и поток ответа, а его OpenAI-совместимая интеграция
+говорит с провайдерами по Chat Completions. Koog в проекте нет (ADR
+`2026-12-16-koog-removal-migration`).
+
+**45 tools** (registered via `single<List<AppTool>>` в `AiToolsModule.{jvm,android}.kt`, НЕ через `@IntoSet`):
 
 Write: `CreateTaskTool`, `UpdateTaskTool`, `DeleteTaskTool`, `CreateNoteTool`, `UpdateNoteTool`, `DeleteNoteTool`, `CreateProjectTool`, `UpdateProjectTool`, `DeleteProjectTool`, `CreateTagTool`, `DeleteTagTool`, `DecomposeAndCreateTool`, `WriteAdrTool`.
 
-Read/List: `GetTaskTool`, `GetNoteTool`, `GetProjectTool`, `ListTasksTool`, `ListLinkedTasksTool`, `SearchTasksTool`, `ListProjectsTool`, `ListAdrsTool`, `ReadAdrTool`.
+Read/List: `GetTaskTool`, `GetNoteTool`, `GetProjectTool`, `ListTasksTool`, `ListLinkedTasksTool`, `SearchTasksTool`, `ListProjectsTool`, `ListAdrsTool`, `ReadAdrTool`, `ListOpenDeferredTool`, `SearchDecisionsTool`, `SearchDocsTool`.
 
-AI Gen: `RefineTaskTool`, `SmartRewriteTool`, `GenerateDescriptionTool`, `DecomposeTaskTool`, `GenerateChecklistTool`, `PickTimeTool`, `ClusterTasksTool`, `ClusterNotesTool`, `ProjectReviewTool`, `WeeklyPlanTool`, `ImproveNoteTool`.
+AI Gen: `RefineTaskTool`, `SmartRewriteTool`, `GenerateDescriptionTool`, `DecomposeTaskTool`, `GenerateChecklistTool`, `PickTimeTool`, `ClusterTasksTool`, `ClusterNotesTool`, `ProjectReviewTool`, `WeeklyPlanTool`, `ImproveNoteTool`, `FirstStepTool`, `SummarizeNoteTool`, `ExtractActionsTool`, `RewriteNoteTool`, `SuggestTagsTool`, `WriteTaskProposalTool`.
 
-**Koog PromptExecutor** — `expect/actual`; JVM реализация использует `MultiLLMPromptExecutor` + `OpenAILLMClient` + OkHttp. Android бросает `error("...")`.
+**CompletionPort** — app-owned контракт в `core/llm/contract`; реализация — `AdkCompletionPort` поверх OpenAI-совместимой интеграции Google ADK, доступна на обеих платформах.
 
 ---
 
@@ -507,7 +514,7 @@ App() (shared/App.kt)
     ↓ startKoin(modules(platformModule(), aiToolsModule(), domainModule()))
 platformModule() → DAOs, SecureStoragePort, NotificationPort, FileSystem, BackupCodec,
                    createBackgroundScope, createSqlDriver, initLogging, createHttpClient
-aiToolsModule() → 32 Koog SimpleTools (single<List<Tool>>)
+aiToolsModule() → 32 AppTool (single<List<AppTool>>)
 domainModule()
     ├── SettingsRepository → DataStoreSettingsRepository
     ├── AuthRepository → SupabaseAuthRepository
@@ -526,5 +533,4 @@ domainModule()
 DI модули разнесены по 13 файлам в `core/di/`:
 `CoreDiModule.kt`, `TasksDiModule.kt`, `NotesDiModule.kt`, `ProjectsDiModule.kt`,
 `TagsDiModule.kt`, `CalendarDiModule.kt`, `AiToolsModule.{jvm,android}.kt`, `PlatformModule.kt`,
-`Modules.kt` (оркестратор), `KoinBridge.kt`, `KoogPromptExecutorFactory.kt`,
-`KoogPromptExecutorPort.kt`, `PromptExecutorPort.kt`.
+`Modules.kt` (оркестратор), `KoinBridge.kt`, `AiToolsModule.{jvm,android}.kt`.

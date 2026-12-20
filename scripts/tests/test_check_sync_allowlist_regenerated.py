@@ -125,6 +125,32 @@ def generated_seed(export: dict) -> str:
 
 GENERATED = generated_seed(EXPORT)
 
+#: The export with the profile among the client's types. The profile used to be
+#: the server's own table — the profile record did not travel, so the server
+#: held it beside the document tables and the client had no type to send it
+#: under. The profile travels now (ADR
+#: `2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope`), so
+#: it is a client type and the gate checks its fields like any other.
+EXPORT_WITH_PROFILE = {
+    "version": 1,
+    "docTypes": {
+        "task": {
+            "wire": ["id", "title", "notes"],
+            "serverWritable": ["title", "notes"],
+        },
+        "note": {
+            "wire": ["id", "body"],
+            "serverWritable": ["body"],
+        },
+        "profile": {
+            "wire": ["id", "name"],
+            "serverWritable": ["name"],
+        },
+    },
+}
+
+GENERATED_WITH_PROFILE = generated_seed(EXPORT_WITH_PROFILE)
+
 SERVER_MIGRATION = """\
 -- The server's schema, with the table that says which field a patch may write.
 insert into sync_field_allowlist (entity_type, field, writable) values
@@ -311,8 +337,16 @@ class ServerTableTest(AllowlistTreeTest):
         self.assertIn("has no row for a type the client syncs", output)
         self.assertIn("note", output)
 
-    def test_a_row_of_a_type_the_server_has_of_its_own_is_the_servers_own(self):
-        """The server's profile table is the server's business."""
+    def test_a_row_of_a_type_the_server_has_of_its_own_is_reported(self):
+        """The server has no types of its own: a row of one is a row nobody reads.
+
+        The server used to hold the profile table beside the document tables — the
+        profile record did not travel, so the gate called `profile` the server's own
+        type and said nothing about its fields. The profile travels now (ADR
+        `2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope`),
+        so a client that does not send profiles has no type by that name, and a row
+        under it is a row the server never reads.
+        """
         self.write_seed(GENERATED)
         self.migration.write_text(
             SERVER_MIGRATION
@@ -322,7 +356,37 @@ class ServerTableTest(AllowlistTreeTest):
             encoding="utf-8",
         )
         code, output = self.run_gate()
+        self.assertEqual(1, code, output)
+        self.assertIn("neither the client nor the server has", output)
+
+    def test_a_row_of_the_profile_type_is_the_clients_business(self):
+        """A profile row of a field the client sends is a row the server may write."""
+        self.export.write_text(json.dumps(EXPORT_WITH_PROFILE, indent=4), encoding="utf-8")
+        self.write_seed(GENERATED_WITH_PROFILE)
+        self.migration.write_text(
+            SERVER_MIGRATION
+            + "insert into sync_field_allowlist (entity_type, field, writable) values\n"
+            "    ('profile', 'name', true)\n"
+            "on conflict (entity_type, field) do nothing;\n",
+            encoding="utf-8",
+        )
+        code, output = self.run_gate()
         self.assertEqual(0, code, output)
+
+    def test_a_row_of_the_profile_type_naming_a_field_the_client_does_not_send_fails(self):
+        """The profile's fields are the client's fields, and the gate checks them."""
+        self.export.write_text(json.dumps(EXPORT_WITH_PROFILE, indent=4), encoding="utf-8")
+        self.write_seed(GENERATED_WITH_PROFILE)
+        self.migration.write_text(
+            SERVER_MIGRATION
+            + "insert into sync_field_allowlist (entity_type, field, writable) values\n"
+            "    ('profile', 'ghostField', true)\n"
+            "on conflict (entity_type, field) do nothing;\n",
+            encoding="utf-8",
+        )
+        code, output = self.run_gate()
+        self.assertEqual(1, code, output)
+        self.assertIn("profile.ghostField", output)
 
     def test_a_row_that_refuses_a_field_the_client_expects_fails(self):
         """The server may not refuse a field the client expects it to write."""

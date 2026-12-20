@@ -1,7 +1,6 @@
 # Tasks — ci-gate-coverage
 
-- [ ] Wire `check-adr-references.py`, `check_adr_status.py`,
-      `check_skill_frontmatter.py` and `check-detekt-registrations.sh` into
+- [ ] Wire `check_skill_frontmatter.py` and `check-detekt-registrations.sh` into
       `.github/workflows/ci.yml` as blocking steps. Measure each one's exit code
       on a clean `main` first: a gate wired in and already red is a different
       task from a gate wired in and green, and the first one needs its findings

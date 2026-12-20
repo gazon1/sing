@@ -68,13 +68,18 @@ The specification orders stories by user value; the plan orders parts by build d
 
 ### Tests for User Story 1
 
-- [X] T013 [P] [US1] Create `shared/src/commonTest/kotlin/com/singularity/todo/core/ai/ToolCallActivityTest.kt` (`@Tag("fast")`): assert `ToolCallLoop` emits RUNNING before a call, COMPLETED with a summary after it, FAILED with a summary when the tool throws, and `TurnCompleted` at normal end — tagged `fast`
+The completed tasks below describe the original runtime. PR #3781 migrated
+the in-app agent to ADK and removed ToolCallActivityTest, ToolCallLoop and
+AiAgentService. The current runtime and HTTP behavior tests are documented in
+[specification 017](../017-ai-agent-architecture/spec.md).
+
+- [X] T013 [P] [US1] Create `ToolCallActivityTest` (historical test) (`@Tag("fast")`): assert `ToolCallLoop` emits RUNNING before a call, COMPLETED with a summary after it, FAILED with a summary when the tool throws, and `TurnCompleted` at normal end — tagged `fast`
 - [X] T014 [P] [US1] Create `shared/src/commonTest/kotlin/com/singularity/todo/feature/ai/chat/ChatTurnOutcomeTest.kt` (`@Tag("fast")`) using the `testVm` harness from `shared/src/commonTest/kotlin/com/singularity/todo/test/helpers/RunVmTest.kt`: assert exactly one terminal outcome for success, for a stream that ends without completion (failed, never completed), for cancellation, and that a late event after the outcome is ignored
 
 ### Implementation for User Story 1
 
-- [X] T015 [US1] Rewrite `shared/src/commonMain/kotlin/com/singularity/todo/core/ai/ToolCallLoop.kt`: change `run(...)` to return `Flow<AgentEvent>`; emit `ToolCallUpdated(RUNNING)` before executing a call, COMPLETED or FAILED after, and `TurnCompleted` at normal end. **Rewrite the "What is emitted" KDoc section** (currently lines 58-62) to state the reversed principle and why
-- [X] T016 [US1] Update `shared/src/commonMain/kotlin/com/singularity/todo/feature/ai/KoogAgentService.kt` so `streamChat` returns the loop's activity flow and `generate()` keeps returning text
+- [X] T015 [US1] Rewrite `ToolCallLoop` (historical runtime): change `run(...)` to return `Flow<AgentEvent>`; emit `ToolCallUpdated(RUNNING)` before executing a call, COMPLETED or FAILED after, and `TurnCompleted` at normal end. **Rewrite the "What is emitted" KDoc section** (currently lines 58-62) to state the reversed principle and why
+- [X] T016 [US1] Update `AiAgentService` (historical runtime) so `streamChat` returns the loop's activity flow and `generate()` keeps returning text
 - [X] T017 [US1] Update `shared/src/commonMain/kotlin/com/singularity/todo/feature/ai/chat/UsageRecordingTextGen.kt` to pass events through untouched while preserving the usage accounting it performs today — assert the accounting is unchanged in T014's coverage
 - [X] T018 [US1] Update `shared/src/commonMain/kotlin/com/singularity/todo/feature/ai/chat/ChatViewModel.kt`: add turn state (activity, outcome, truncation note) to `State`, accumulate deltas into message text, keep `isLoading` false on every terminal path, resolve the turn in `finally` so cancellation cannot leave it set
 - [X] T019 [US1] Update `shared/src/commonMain/kotlin/com/singularity/todo/feature/ai/chat/ChatScreen.kt` to render one `AgentActivityCard` per tool-call id and one plan card, using the shared renderer — no second presentation

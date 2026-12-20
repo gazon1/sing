@@ -34,8 +34,7 @@ class RenderTest(unittest.TestCase):
     def test_every_command_is_read(self):
         commands = renderer.commands()
         names = [c[0] for c in commands]
-        for expected in ('new', 'list', 'list-open', 'read', 'update', 'stale',
-                         'prune', 'validate'):
+        for expected in ('new', 'list', 'list-open', 'read', 'update', 'stale'):
             self.assertIn(expected, names)
 
     def test_every_adr_domain_mcp_tool_is_read(self):

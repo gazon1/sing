@@ -475,6 +475,12 @@ class AcpExternalAgentViewModel(
             AgentEvent.TurnCompleted -> {
                 Unit
             }
+
+            is AgentEvent.Retry -> {
+                // A retry belongs to the runtime that retries. This one asks the agent over
+                // its own protocol, and the agent reports its own retries in its own words.
+                Unit
+            }
         }
     }
 

@@ -27,7 +27,7 @@ import kotlin.test.assertEquals
  * text the app no longer holds.
  *
  * This test needs a model, and a real one is not available: the JVM binds
- * [com.singularity.todo.feature.ai.KoogAgentService], which would reach for a
+ * [com.singularity.todo.core.adk.AdkTextGen], which would reach for a
  * configured provider and — worse — leave a call in flight, so the Compose clock never
  * goes idle. The test substitutes a fake, and the substitution is what makes the screen
  * testable at all: the reply is instant and local.
