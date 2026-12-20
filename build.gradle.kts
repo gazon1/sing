@@ -1,27 +1,21 @@
 import com.android.build.api.dsl.ApplicationExtension
 import com.android.build.api.dsl.LibraryExtension
 import com.android.build.api.variant.AndroidComponentsExtension
+import com.singularity.build.coverage.CoverageVerification
+import com.singularity.build.testing.AndroidTestSources
+import com.singularity.build.testing.TestCompilation
+import com.singularity.build.testing.TestVerification
 import dev.detekt.gradle.Detekt
 import dev.detekt.gradle.DetektCreateBaselineTask
 import dev.detekt.gradle.extensions.DetektExtension
-import groovy.json.JsonOutput
 import org.gradle.api.Transformer
 import org.gradle.api.file.Directory
 import org.gradle.api.file.FileSystemLocation
-import org.gradle.api.internal.tasks.testing.filter.DefaultTestFilter
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
 import org.gradle.api.specs.Spec
 import org.gradle.api.tasks.Delete
-import org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions
-import org.gradle.api.tasks.testing.logging.TestExceptionFormat
-import org.gradle.build.event.BuildEventsListenerRegistry
-import org.gradle.tooling.events.FinishEvent
-import org.gradle.tooling.events.OperationCompletionListener
-import org.gradle.tooling.events.task.TaskFinishEvent
-import org.gradle.tooling.events.task.TaskSkippedResult
-import org.gradle.tooling.events.task.TaskSuccessResult
 import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidExtension
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.dsl.KotlinProjectExtension
@@ -35,14 +29,11 @@ import org.jlleitschuh.gradle.ktlint.tasks.BaseKtLintCheckTask
 import org.jlleitschuh.gradle.ktlint.tasks.GenerateReportsTask
 import org.jlleitschuh.gradle.ktlint.tasks.KtLintFormatTask
 import java.io.File
-import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
-import java.util.HexFormat
-import javax.inject.Inject
 
 plugins {
+    id("sing.test-verification")
+    id("sing.coverage-conventions")
     // this is necessary to avoid the plugins to be loaded multiple times
     // in each subproject's classloader
     id("com.android.application") apply false
@@ -218,328 +209,6 @@ gradle.projectsEvaluated {
 }
 
 // ---------------------------------------------------------------------------
-// The test population, and the manifest of every run
-// ---------------------------------------------------------------------------
-//
-// A POPULATION is a name: `-Ptest.population=fast` or `-Ptest.population=full`.
-// The tags each name selects live in `config/test-populations.properties` —
-// one file, read here, in settings.gradle.kts (which picks the coverage floors
-// by population) and by the Python gates (which compare what a job's
-// invocations asked for). Before this file existed the selection was the
-// literal string "fast,slow", written in the workflow, in settings.gradle.kts
-// and in a gate, and nothing said which of them was the definition.
-//
-// The name is turned into the tag list ONCE, here, and handed to every module
-// as the `test.tags` property the modules already read. A module's build script
-// does not know about populations: it reads a tag list, and this block is what
-// puts the list there.
-//
-// The mapping itself is read by `settings.gradle.kts` and handed over through
-// `gradle.extra` — the channel this repository already uses between a settings
-// script and a module's build script (see the detekt coverage floor in
-// `detekt-rules/build.gradle.kts`). Two readers of one file are two answers to
-// "which populations exist", and they were: the settings script read the file
-// with Java's Properties parser, which reads the `:` separator as well as the
-// `=`, so it saw each population's PROPERTIES as populations of their own.
-//
-// `-Ptest.tags` still works and still wins: it is the raw knob, for a local
-// run that wants a selection no population names. What does NOT work is
-// passing both — two spellings of one selection is how they drift apart.
-// Bind the JVM path and its content fingerprint in one declaration. A raw
-// checkout-external system property is rejected by verifyTestExternalInputs.
-private fun Test.bindExternalTestPath(
-    property: String,
-    locations: List<File>,
-    content: FileCollection,
-) {
-    val value = locations.joinToString(File.pathSeparator) { it.absolutePath }
-    systemProperty(property, value)
-    inputs.files(content).withPropertyName("externalTestPath.$property").withPathSensitivity(PathSensitivity.RELATIVE)
-    extra["externalTestPath.$property"] = value
-}
-
-fun Test.externalTestPath(
-    property: String,
-    locations: List<File>,
-) = bindExternalTestPath(property, locations, project.files(locations))
-
-fun Test.externalTestPath(
-    property: String,
-    location: File,
-) = externalTestPath(property, listOf(location))
-
-fun Test.externalTestPath(
-    property: String,
-    collection: FileCollection,
-) = bindExternalTestPath(property, collection.files.toList(), collection)
-
-// For a filtered scan, expose the tree's own base directory to the JVM and
-// fingerprint the very same tree. The caller cannot supply an unrelated root.
-fun Test.externalTestTree(
-    property: String,
-    tree: ConfigurableFileTree,
-) = bindExternalTestPath(property, listOf(tree.dir), tree)
-
-project(":shared") {
-    val checkout = rootProject.projectDir
-    tasks.withType<Test>().matching { it.name in setOf("jvmTest", "archTest") }.configureEach {
-        externalTestPath("mvi.root", checkout.resolve("mvi/src/commonMain/kotlin"))
-        externalTestPath("coreDomain.root", checkout.resolve("core-domain/src/commonMain/kotlin"))
-        externalTestPath("coreDatabase.root", checkout.resolve("core-database/src/commonMain/kotlin"))
-        externalTestPath("searchQueryGrammar.spec", checkout.resolve("docs/specs/search-query-grammar.md"))
-        externalTestPath("backupDoc", checkout.resolve("docs/architecture/backup.md"))
-        externalTestPath(
-            "backupBucketPolicy.migration",
-            checkout.resolve("infra/supabase/migrations/2026-10-24-backup_storage_bucket.sql"),
-        )
-        // JvmReminderSchedulerLauncherPathTest is in the regular JVM suite.
-        externalTestPath("desktopApp.buildScript", checkout.resolve("desktopApp/build.gradle.kts"))
-        if (name == "archTest") {
-            externalTestPath("adrCoreCommonMain.root", checkout.resolve("adr-core/src/commonMain/kotlin"))
-            externalTestPath("desktopAppJvmTest.root", checkout.resolve("desktopApp/src/jvmTest/kotlin"))
-            externalTestPath("maestro.root", checkout.resolve("Maestro"))
-            externalTestPath("skills.root", checkout.resolve(".agents/skills"))
-            externalTestPath(
-                "platformProductionRoots",
-                listOf(
-                    "shared/src/androidMain/kotlin",
-                    "shared/src/jvmMain/kotlin",
-                    "shared/src/jvmAndroidMain/kotlin",
-                    "desktopApp/src/main/kotlin",
-                ).map(checkout::resolve),
-            )
-            // KoogRemovalGateTest reads Kotlin and Gradle source throughout the
-            // repository. Match its scan, excluding generated and hidden trees.
-            externalTestTree(
-                "repo.root",
-                rootProject.fileTree(checkout) {
-                    include("**/*.kt", "**/*.gradle.kts", "**/*.gradle", "**/libs.versions.toml")
-                    exclude(
-                        "**/build/**",
-                        "**/build-cache/**",
-                        "**/node_modules/**",
-                        "**/out/**",
-                        "**/target/**",
-                        "**/.*/**",
-                    )
-                },
-            )
-        }
-    }
-}
-
-project(":mvi-consumer") {
-    val sources = rootProject.file("mvi/src")
-    tasks.withType<Test>().configureEach {
-        externalTestPath("mvi.consumer.mviSourceRoot", sources)
-    }
-}
-
-project(":import-cli") {
-    tasks.withType<Test>().configureEach {
-        val runtime =
-            project.extensions
-                .getByType<JavaPluginExtension>()
-                .sourceSets
-                .getByName("test")
-                .runtimeClasspath
-        // The converter tests launch a separate JVM with the same classpath.
-        externalTestPath("synthetic.test.classpath", runtime)
-    }
-}
-
-// Task result metadata belongs to the invocation, including when Gradle
-// restores or reuses XML. It must stay outside cacheable Test outputs.
-object TestRunEvents {
-    interface Parameters : BuildServiceParameters {
-        val directory: DirectoryProperty
-        val reportDirectories: MapProperty<String, String>
-    }
-
-    abstract class Listener :
-        BuildService<Parameters>,
-        OperationCompletionListener {
-        override fun onFinish(event: FinishEvent) {
-            if (event !is TaskFinishEvent) return
-            val task = event.descriptor.taskPath
-            val resultDirectory = parameters.reportDirectories.get()[task] ?: return
-            val result = event.result
-            val outcome =
-                when (result) {
-                    is TaskSuccessResult -> {
-                        when {
-                            result.isFromCache -> "FROM-CACHE"
-                            result.isUpToDate -> "UP-TO-DATE"
-                            else -> "EXECUTED"
-                        }
-                    }
-
-                    is TaskSkippedResult -> {
-                        if (result.skipMessage == "NO-SOURCE") "NO-SOURCE" else "SKIPPED"
-                    }
-
-                    else -> {
-                        "FAILED"
-                    }
-                }
-            val file =
-                parameters.directory
-                    .get()
-                    .asFile
-                    .resolve(task.removePrefix(":").replace(':', '/') + ".properties")
-            file.parentFile.mkdirs()
-            val temporary = Files.createTempFile(file.parentFile.toPath(), "outcome-", ".tmp")
-            val manifest = File(resultDirectory).resolve("run-manifest.properties")
-            val digest =
-                if (resultDirectory.isNotEmpty() && manifest.isFile) {
-                    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(manifest.readBytes()))
-                } else {
-                    ""
-                }
-            temporary.toFile().writeText(
-                "task=$task\noutcome=$outcome\nstartedAt=${result.startTime}\nfinishedAt=${result.endTime}\n" +
-                    "resultDirectory=$resultDirectory\nmanifestSha256=$digest\n",
-            )
-            Files.move(temporary, file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        }
-    }
-
-    class Registration
-        @Inject
-        constructor(private val events: BuildEventsListenerRegistry) :
-        Plugin<Project> {
-            override fun apply(project: Project) {
-                val listener =
-                    project.gradle.sharedServices.registerIfAbsent("testRunEvents", Listener::class.java) {
-                        parameters.directory.set(project.layout.buildDirectory.dir("test-run-outcomes"))
-                        parameters.reportDirectories.set(emptyMap())
-                    }
-                events.onTaskCompletion(listener)
-            }
-        }
-}
-
-apply<TestRunEvents.Registration>()
-val testRunEvents =
-    gradle.sharedServices.registrations
-        .named(
-            "testRunEvents",
-        ).get()
-        .parameters as TestRunEvents.Parameters
-
-// All Test tasks use the measured budget, including tasks registered by plugins.
-val memoryBudget =
-    java.util.Properties().apply {
-        load(
-            providers
-                .fileContents(
-                    layout.projectDirectory.file("config/docs/gradle-memory-budget.properties"),
-                ).asText
-                .get()
-                .reader(),
-        )
-    }
-val defaultTestHeap =
-    memoryBudget.getProperty("test.heap.default")
-        ?: throw GradleException("The memory budget declares no test.heap.default")
-
-subprojects {
-    val populations =
-        (gradle.extra["test.populations"] as? Map<*, *>)
-            ?.entries
-            ?.associate { (name, tags) -> name.toString() to tags.toString() }
-            ?: emptyMap()
-    val population = providers.gradleProperty("test.population").orNull
-    val explicitTags = providers.gradleProperty("test.tags").orNull
-
-    if (population != null && explicitTags != null) {
-        throw GradleException(
-            "-Ptest.population=$population and -Ptest.tags=$explicitTags were both given. " +
-                "One selection, one spelling: name a population, or spell the tags.",
-        )
-    }
-    if (population != null) {
-        val tags = populations[population]
-        if (tags == null) {
-            throw GradleException(
-                "unknown test population '$population' — the known ones are: " +
-                    populations.keys.sorted().joinToString(", ") +
-                    " (config/test-populations.properties)",
-            )
-        }
-        // The modules read `project.findProperty("test.tags")`. Handing them the
-        // resolved list here is what lets six build scripts stay free of the
-        // population vocabulary.
-        extra["test.tags"] = tags
-    }
-    extra["test.population"] = population ?: ""
-
-    val moduleKey = path.removePrefix(":").replace(':', '.')
-    val heap = memoryBudget.getProperty("test.heap.module.$moduleKey", defaultTestHeap)
-    val forkCeiling = memoryBudget.getProperty("test.forks.module.$moduleKey")?.toInt()
-    extra["test.heap"] = heap
-    tasks.withType<Test>().configureEach {
-        maxHeapSize = heap
-        if (forkCeiling != null && (project.path != ":shared" || name == "jvmTest")) {
-            maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, forkCeiling)
-        }
-    }
-
-    // The result manifest describes the report contents. It is restored with
-    // the XML; the separate completion listener records the current outcome.
-    tasks.withType<Test>().configureEach {
-        // Snapshot configuration-time report metadata by value. Mapping the
-        // Report output provider directly would attach task-output provenance
-        // to the build service parameters and break Configuration Cache.
-        val xmlReport = reports.junitXml
-        val resultDirectory =
-            providers.provider {
-                if (xmlReport.required.get()) {
-                    xmlReport.outputLocation
-                        .get()
-                        .asFile.absolutePath
-                } else {
-                    ""
-                }
-            }
-        testRunEvents.reportDirectories.put(path, resultDirectory)
-        val selectedPopulation = (project.findProperty("test.population") as String?) ?: ""
-        val selectedTags = (project.findProperty("test.tags") as String?) ?: ""
-        inputs.property("runManifestTaskPath", path)
-        inputs.property("runManifestPopulation", selectedPopulation)
-        inputs.property("runManifestTags", selectedTags)
-        doLast {
-            if (!reports.junitXml.required.get()) return@doLast
-            // Gradle separates --tests patterns from the suite's configured filter.
-            // The latter partitions the regular and architecture tasks by design.
-            val filters = (filter as DefaultTestFilter).commandLineIncludePatterns
-            val tagOptions = options as? JUnitPlatformOptions
-            val runDir =
-                reports.junitXml.outputLocation
-                    .get()
-                    .asFile
-            runDir.mkdirs()
-            val executed = runDir.listFiles()?.count { it.name.startsWith("TEST-") && it.name.endsWith(".xml") } ?: 0
-            runDir.resolve("run-manifest.properties").writeText(
-                """
-                task=$name
-                taskPath=$path
-                partial=${filters.isNotEmpty()}
-                filters=${filters.joinToString(",")}
-                configuredFilters=${filter.includePatterns.joinToString(",")}
-                configuredExcludes=${filter.excludePatterns.joinToString(",")}
-                effectiveIncludeTags=${tagOptions?.includeTags.orEmpty().sorted().joinToString(",")}
-                effectiveExcludeTags=${tagOptions?.excludeTags.orEmpty().sorted().joinToString(",")}
-                population=$selectedPopulation
-                tags=$selectedTags
-                executedClasses=$executed
-                finishedAt=${System.currentTimeMillis()}
-                """.trimIndent() + "\n",
-            )
-        }
-    }
-}
-
 // detektChanged — the scoped lint: the same detekt, over the changed files
 // ---------------------------------------------------------------------------
 // WHY
@@ -1696,79 +1365,6 @@ subprojects {
     }
 }
 
-// Test tasks are never served from the build cache
-// ---------------------------------------------------------------------------
-//
-// The build cache is what makes the JVM job reusable: compiling `shared`,
-// `desktopApp` and `androidApp` is the same work on every run of the same
-// commit, and re-doing it is a large share of the job's half hour. A cache
-// entry for a compilation task is exactly what the cache is for.
-//
-// A test task is a different thing. Served from the cache, it did not run — and
-// the gate that measures how many tests ran (`scripts/check-test-runs.py`) has to
-// be able to tell a real run from a restored one. A restored run is not evidence
-// about today; it is evidence about the last run of the same commit, on a
-// machine nobody is watching.
-//
-// So the exclusion lives here, in the build, rather than in the CI step. The step
-// used to pass `--no-build-cache`, which excluded *everything* — the compilation
-// included — while the comment next to it claimed the cache stayed "warm for
-// configuration and compilation tasks". A flag is a property of the invocation;
-// this is a property of the task, and it holds in every invocation: CI, the
-// CI, and a local run.
-allprojects {
-    tasks.withType<Test>().configureEach {
-        outputs.cacheIf { false }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// The report every test task writes
-// ---------------------------------------------------------------------------
-//
-// Four settings that decide what a failed test LOOKS like, and that every
-// module has to agree on — because the reporters read the reports, and a
-// report whose shape depends on which module produced it is a report that
-// has to be understood twice.
-//
-// 1. `mergeReruns` — a retried test is ONE testcase with a `<flakyFailure>`
-//    child, not two testcases. Without it the XML holds a failed testcase and
-//    a passed one under the same name, the count floor sees two tests where
-//    there is one, and the CI reporter cannot tell "passed on retry" from
-//    "failed and then somebody ran it again". The reader in
-//    `scripts/src/traceability/junit_xml.py` reads `<flakyFailure>` as retry
-//    HISTORY, so a module that does not merge its reruns reports a retried
-//    failure as a plain failure. Two modules set this by hand; it belongs to
-//    every test task.
-//
-// 2. `events("failed", "skipped")` — a failed testcase prints its identity and
-//    full trace; a skipped testcase prints as SKIPPED, never as a failure.
-//
-// 3. `exceptionFormat = FULL` — Gradle's default prints the exception's
-//    `toString()` and a truncated trace. The trace is the evidence: a
-//    developer who reads the CI log has to find the failing frame in it, and
-//    a summary where the evidence is is the defect this audit found.
-//
-// 4. There is no third knob: Gradle's `maxStackTraceLines` is gone from the
-//    `Test` task (it was a Gradle 2.x property, and `FULL` prints the whole
-//    trace without a cap). The audit that proposed it had remembered a
-//    property that no longer exists.
-//
-// The tag selection is NOT here, and cannot be: a module whose test classes
-// are untagged would discover nothing under an explicit tag list, and a
-// module whose only class is `@Tag("slow")` discovers nothing without one.
-// The selection stays where the module knows the shape of its own tests.
-allprojects {
-    tasks.withType<Test>().configureEach {
-        reports.junitXml.mergeReruns.set(true)
-        testLogging {
-            events("failed", "skipped")
-            exceptionFormat = TestExceptionFormat.FULL
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // The Allure report
 // ---------------------------------------------------------------------------
 //
@@ -2843,405 +2439,52 @@ gradle.projectsEvaluated {
     sourceRootsModel.set(modelText(collectedRows))
 }
 
-// The coverage denominator follows live project dependencies and the already
-// collected source-set model, including plugin-created Android test tasks.
-// The verifier runs independently of the expensive instrumented test suite.
-abstract class VerifyCoverageTaskList : DefaultTask() {
-    @get:Input
-    abstract val denominator: SetProperty<String>
-
-    @get:Input
-    abstract val measured: SetProperty<String>
-
-    @get:Input
-    abstract val requiredTests: MapProperty<String, List<String>>
-
-    @get:Input
-    abstract val testRoots: MapProperty<String, List<String>>
-
-    @get:Internal
-    abstract val checkout: DirectoryProperty
-
-    @get:InputFiles
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val testSources: ConfigurableFileCollection
-
-    @TaskAction
-    fun verify() {
-        val root = checkout.get().asFile
-        val measuredTests = measured.get()
-        val missing =
-            denominator.get().flatMap { module ->
-                val hasSources =
-                    testRoots.get().getValue(module).any { directory ->
-                        root.resolve(directory).walkTopDown().any { it.isFile && it.extension in setOf("kt", "java") }
-                    }
-                if (!hasSources) {
-                    emptyList()
-                } else {
-                    val required = requiredTests.get().getValue(module)
-                    if (required.isEmpty()) listOf("$module (no test task)") else required - measuredTests
-                }
-            }
-        check(missing.isEmpty()) {
-            "koverReport does not run tests of projects in the coverage denominator: ${missing.sorted()}"
+// Adapt the pinned Kotlin and Android plugin models to the included build's
+// Gradle-only verification types. The source-root collector remains the owner
+// of source membership and the root plugin classpath remains the owner of AGP/KGP.
+fun testCompilations(module: Project): List<TestCompilation> {
+    val kotlin = module.extensions.findByType(KotlinProjectExtension::class.java)
+    val targets =
+        when (kotlin) {
+            is KotlinMultiplatformExtension -> kotlin.targets.toList()
+            is KotlinSingleTargetExtension<*> -> listOf(kotlin.target)
+            else -> emptyList()
         }
-        logger.lifecycle(
-            "Coverage task list: measured ${measured.get().sorted()}, denominator ${denominator.get().sorted()}",
-        )
-    }
+    return targets
+        .flatMap { it.compilations }
+        .filter { it.target.platformType != KotlinPlatformType.common }
+        .map { compilation ->
+            TestCompilation(compilation.output.classesDirs.files, compilation.allKotlinSourceSets.map { it.name })
+        }
 }
 
-fun Task.testsIn(module: Project): Set<Test> {
-    val pending = ArrayDeque<Task>()
-    val visited = mutableSetOf<Task>()
-    val tests = mutableSetOf<Test>()
-    pending.add(this)
-    while (pending.isNotEmpty()) {
-        val task = pending.removeFirst()
-        if (!visited.add(task)) continue
-        if (task is Test && task.enabled) tests += task
-        pending.addAll(task.taskDependencies.getDependencies(task).filter { it.project == module })
-    }
-    return tests
+fun androidTestSources(module: Project): AndroidTestSources {
+    val variants = androidVariants[module.path].orEmpty()
+    val unit =
+        variants
+            .mapNotNull { variant ->
+                val test = (variant as? com.android.build.api.variant.HasUnitTest)?.unitTest ?: return@mapNotNull null
+                variant.computeTaskName("test", "UnitTest") to variantDirectories(module, test)
+            }.toMap()
+    val device =
+        variants
+            .mapNotNull { variant ->
+                val test =
+                    (variant as? com.android.build.api.variant.HasAndroidTest)?.androidTest ?: return@mapNotNull null
+                val name = variant.computeTaskName("connected", "AndroidTest")
+                if (module.tasks.findByName(name) == null) return@mapNotNull null
+                name to variantDirectories(module, test)
+            }.toMap()
+    return AndroidTestSources(unit, device)
 }
 
 gradle.projectsEvaluated {
-    tasks.register<VerifyCoverageTaskList>("verifyCoverageTaskList") {
-        group = "verification"
-        description = "Checks the coverage measurement against the live Gradle model."
-        val report = rootProject.tasks.named("koverReport").get()
-        val declared = report.taskDependencies.getDependencies(report)
-        check(declared.any { it.path == ":koverXmlReport" && it.enabled }) {
-            "koverReport does not write the XML report"
-        }
-        val testDependencies = declared.filter { it.path != ":koverXmlReport" }
-        val reportTests = testDependencies.associateWith { it.testsIn(it.project) }
-        val stale = reportTests.filterValues { it.isEmpty() }.keys
-        check(stale.isEmpty()) { "koverReport does not run tests through declared tasks: ${stale.map { it.path }}" }
-        val measuredModules = testDependencies.map { it.project.path }.toSet()
-        check(measuredModules.isNotEmpty()) { "koverReport has no enabled test tasks" }
-        val skipProjects = gradle.extra["coverage.skippedProjects"] as Provider<*>
-        val skipped = (skipProjects.get() as Set<*>).map { it.toString() }.toSet()
-        val modules = rootProject.allprojects.associateBy { it.path }
-        val pending = ArrayDeque<String>()
-        pending.addAll(measuredModules)
-        pending.addAll(modules.values.filter { it.plugins.hasPlugin("com.android.application") }.map { it.path })
-        val built = mutableSetOf<String>()
-        while (pending.isNotEmpty()) {
-            val path = pending.removeFirst()
-            if (!built.add(path)) continue
-            val module = modules.getValue(path)
-            pending.addAll(
-                module.configurations
-                    .filterNot { it.name.startsWith("kover", ignoreCase = true) }
-                    .flatMap { configuration ->
-                        configuration.allDependencies.withType<ProjectDependency>().map { it.path }
-                    },
-            )
-        }
-        val roots =
-            collectedRows.groupBy { it.substringBefore('\t') }.mapValues { (_, rows) ->
-                rows
-                    .map { it.split('\t') }
-                    .filter { it[3] == "no" && it[4] != "-" }
-                    .flatMap { it[4].split(',') }
-                    .distinct()
-            }
-        val scope = built - skipped - ":"
-        denominator.set(scope)
-        measured.set(
-            reportTests.values
-                .flatten()
-                .map { it.path }
-                .toSet(),
-        )
-        requiredTests.set(
-            scope.associateWith { path ->
-                val tests =
-                    modules
-                        .getValue(path)
-                        .tasks
-                        .withType<Test>()
-                        .toList()
-                // A separately filtered task over the same compiled suite (e.g.
-                // architecture tests) does not replace the suite's regular task.
-                val suites = tests.groupBy { it.testClassesDirs.files }
-                suites.values
-                    .flatMap { suite ->
-                        val regular = suite.filter { it.filter.includePatterns.isEmpty() }
-                        (regular.ifEmpty { suite }).map { it.path }
-                    }.sorted()
-            },
-        )
-        testRoots.set(roots)
-        checkout.set(rootProject.layout.projectDirectory)
-        testSources.from(roots.values.flatten().map { rootDirectory.resolve(it) })
-    }
-}
-
-// Inspect the final Test configuration, including module and plugin overrides.
-abstract class VerifyTestContract : DefaultTask() {
-    @get:Input
-    abstract val findings: ListProperty<String>
-
-    @get:Input
-    abstract val counts: MapProperty<String, Int>
-
-    @get:Optional
-    @get:OutputFile
-    abstract val verdictFile: RegularFileProperty
-
-    init {
-        counts.convention(emptyMap())
-        outputs.upToDateWhen { false }
-    }
-
-    @TaskAction
-    fun verify() {
-        val errors = findings.get()
-        verdictFile.orNull?.asFile?.let { file ->
-            file.parentFile.mkdirs()
-            val verdict =
-                mapOf("passed" to errors.isEmpty(), "blocking_errors" to errors, "findings" to errors) + counts.get()
-            file.writeText(JsonOutput.toJson(verdict))
-        }
-        check(errors.isEmpty()) { errors.joinToString("\n") }
-        logger.lifecycle("$name: all configured Test tasks satisfy the contract")
-    }
-}
-
-gradle.projectsEvaluated {
-    tasks.register<VerifyTestContract>("verifyTestMemoryBudget") {
-        group = "verification"
-        val problems = mutableListOf<String>()
-        var taskCount = 0
-        rootProject.subprojects.forEach { module ->
-            val key = module.path.removePrefix(":").replace(':', '.')
-            val heap = memoryBudget.getProperty("test.heap.module.$key")
-            val forks = memoryBudget.getProperty("test.forks.module.$key")?.toInt() ?: 1
-            val testTasks = module.tasks.withType<Test>().toList()
-            taskCount += testTasks.size
-            val hasTestSources =
-                collectedRows.any { row ->
-                    val fields = row.split('\t')
-                    fields[0] == module.path && fields[3] == "no" && fields[4] != "-" &&
-                        fields[4].split(',').any { path ->
-                            rootDirectory.resolve(path).walkTopDown().any {
-                                it.isFile &&
-                                    it.extension in setOf("kt", "java")
-                            }
-                        }
-                }
-            if (testTasks.isNotEmpty() && hasTestSources && heap == null) {
-                problems += "${module.path}: missing test.heap.module.$key in the memory budget"
-            }
-            testTasks.forEach { test ->
-                val expectedHeap = heap ?: defaultTestHeap
-                if (test.maxHeapSize != expectedHeap) {
-                    problems += "${test.path}: heap ${test.maxHeapSize}, expected $expectedHeap"
-                }
-                if (test.maxParallelForks > forks) {
-                    problems += "${test.path}: ${test.maxParallelForks} forks exceed budget $forks"
-                }
-            }
-        }
-        if (taskCount == 0) problems += "The build model declares no Test tasks"
-        findings.set(problems)
-    }
-}
-
-gradle.projectsEvaluated {
-    tasks.register<VerifyTestContract>("verifyTestExternalInputs") {
-        group = "verification"
-        val problems = mutableListOf<String>()
-        var taskCount = 0
-        var pathProperties = 0
-        var checkedRoots = 0
-        rootProject.subprojects.forEach { module ->
-            val modulePath = module.projectDir.toPath()
-            module.tasks.withType<Test>().forEach { test ->
-                taskCount++
-                test.extra.properties.filterKeys { it.startsWith("externalTestPath.") }.forEach { (key, declared) ->
-                    val property = key.removePrefix("externalTestPath.")
-                    if (test.systemProperties[property]?.toString() != declared) {
-                        problems += "${test.path}: $property overrides its declared external test input"
-                    }
-                }
-                test.systemProperties.forEach { (property, raw) ->
-                    val value = raw.toString()
-                    val segments = value.split(File.pathSeparator).map(::File)
-                    val paths = if (segments.all { it.isAbsolute }) segments else listOf(File(value))
-                    // Path-valued properties use an absolute path or a list of
-                    // absolute paths. URI and other scalar values are not paths.
-                    val pathProperty = paths.all { it.isAbsolute }
-                    if (pathProperty) pathProperties++
-                    val external = pathProperty && paths.any { !it.toPath().normalize().startsWith(modulePath) }
-                    if (external) checkedRoots++
-                    if (external &&
-                        (
-                            !test.extra.has("externalTestPath.$property") ||
-                                test.extra["externalTestPath.$property"] != value
-                        )
-                    ) {
-                        problems += "${test.path}: $property must declare its external input with externalTestPath"
-                    }
-                }
-            }
-        }
-        if (taskCount == 0) problems += "The build model declares no Test tasks"
-        counts.set(mapOf("checked_roots" to checkedRoots, "path_properties" to pathProperties))
-        verdictFile.set(rootProject.layout.buildDirectory.file("test-task-model/external-inputs-verdict.json"))
-        findings.set(problems)
-    }
-}
-
-// Export only build-owned facts. The profile registry and historical result
-// policies stay in the Python readers. Associate a Test with the compilation
-// whose classes it actually executes, including separately filtered tasks.
-fun testTaskModel(): String =
-    buildString {
-        append(
-            "# task-model-v1: path, kind, enabled, reports, roots, includes, excludes, filter-in, filter-out\n",
-        )
-        rootProject.allprojects.sortedBy { it.path }.forEach { module ->
-            append("${module.path}\tproject\ttrue\t\t\t\t\t\t\n")
-            val sourceSets = collectedRows.map { it.split('\t') }.filter { it[0] == module.path && it[3] == "no" }
-            val rootsBySet = sourceSets.associate { it[2] to it[4].split(',').filter { path -> path != "-" } }
-            rootsBySet.forEach { (name, roots) ->
-                append("${module.path}#$name\tsource\ttrue\t\t${roots.sorted().joinToString(",")}\t\t\t\t\n")
-            }
-            val kotlin = module.extensions.findByType(KotlinProjectExtension::class.java)
-            val targets =
-                when (kotlin) {
-                    is KotlinMultiplatformExtension -> kotlin.targets.toList()
-                    is KotlinSingleTargetExtension<*> -> listOf(kotlin.target)
-                    else -> emptyList()
-                }
-            val compilations =
-                targets.flatMap { it.compilations }.filter {
-                    it.target.platformType !=
-                        KotlinPlatformType.common
-                }
-            val android = androidVariants[module.path].orEmpty()
-            val androidRoots =
-                android
-                    .mapNotNull { variant ->
-                        val test =
-                            (variant as? com.android.build.api.variant.HasUnitTest)?.unitTest ?: return@mapNotNull null
-                        variant.computeTaskName("test", "UnitTest") to variantDirectories(module, test)
-                    }.toMap()
-            val testTasks = module.tasks.withType<Test>().toList()
-            val rootsByTask =
-                testTasks.associateWith { test ->
-                    val classes = test.testClassesDirs.files
-                    val roots =
-                        compilations
-                            .filter { compilation ->
-                                compilation.output.classesDirs.files
-                                    .any { it in classes }
-                            }.flatMap { compilation ->
-                                compilation.allKotlinSourceSets.flatMap { rootsBySet[it.name].orEmpty() }
-                            }.toSet()
-                    val allRoots = roots + androidRoots[test.name].orEmpty()
-                    check(allRoots.isNotEmpty() || classes.isEmpty() || !test.enabled) {
-                        "${test.path}: no source roots of a live compilation match the test class directories $classes"
-                    }
-                    allRoots
-                }
-
-            fun row(
-                task: Task,
-                kind: String,
-                reports: Set<String>,
-                roots: Set<String>,
-                test: Test? = null,
-            ) {
-                val fields =
-                    listOf(
-                        task.path,
-                        kind,
-                        task.enabled.toString(),
-                        reports.sorted().joinToString(","),
-                        roots.sorted().joinToString(","),
-                        test
-                            ?.includes
-                            .orEmpty()
-                            .sorted()
-                            .joinToString(","),
-                        test
-                            ?.excludes
-                            .orEmpty()
-                            .sorted()
-                            .joinToString(","),
-                        test
-                            ?.filter
-                            ?.includePatterns
-                            .orEmpty()
-                            .sorted()
-                            .joinToString(","),
-                        test
-                            ?.filter
-                            ?.excludePatterns
-                            .orEmpty()
-                            .sorted()
-                            .joinToString(","),
-                    )
-                append(fields.joinToString("\t")).append('\n')
-            }
-
-            fun reports(test: Test) =
-                if (test.reports.junitXml.required
-                        .get()
-                ) {
-                    setOf(
-                        relativePathOf(
-                            test.reports.junitXml.outputLocation
-                                .get()
-                                .asFile,
-                        ),
-                    )
-                } else {
-                    emptySet()
-                }
-            testTasks.sortedBy { it.path }.forEach { test ->
-                row(test, "jvm", reports(test), rootsByTask.getValue(test), test)
-            }
-            // AGP's test lifecycle refers to the enabled unit test tasks of its variants.
-            val aggregate = module.tasks.findByName("test")
-            if (aggregate != null && aggregate !is Test) {
-                val children = aggregate.testsIn(module)
-                row(
-                    aggregate,
-                    "jvm",
-                    children.flatMap(::reports).toSet(),
-                    children.flatMap { rootsByTask.getValue(it) }.toSet(),
-                )
-            }
-            android.forEach { variant ->
-                val device = (variant as? com.android.build.api.variant.HasAndroidTest)?.androidTest ?: return@forEach
-                val task =
-                    module.tasks.findByName(variant.computeTaskName("connected", "AndroidTest")) ?: return@forEach
-                row(task, "device", emptySet(), variantDirectories(module, device))
-            }
-        }
-    }
-
-gradle.projectsEvaluated {
-    tasks.register("writeTestTaskModel") {
-        group = "verification"
-        val model = testTaskModel()
-        val destination = rootProject.layout.buildDirectory.file("test-task-model/model.tsv")
-        inputs.property("model", model)
-        outputs.file(destination)
-        outputs.upToDateWhen { false }
-        doLast {
-            destination.get().asFile.apply {
-                parentFile.mkdirs()
-                writeText(model)
-            }
-        }
-    }
+    rootProject.extensions.getByType<CoverageVerification>().register(collectedRows)
+    rootProject.extensions.getByType<TestVerification>().register(
+        collectedRows,
+        ::testCompilations,
+        ::androidTestSources,
+    )
 }
 
 val writeSourceRootsModel =

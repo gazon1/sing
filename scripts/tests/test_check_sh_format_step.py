@@ -83,6 +83,7 @@ class KtlintGradleTest(unittest.TestCase):
             init = pathlib.Path(directory) / 'inventory.gradle'
             init.write_text('''
 gradle.projectsEvaluated {
+    if (gradle.rootProject.name != 'singularity-todo') return
     gradle.rootProject.tasks.register('inspectKtlintInputs') {
         doLast {
             gradle.rootProject.allprojects.each { project ->
@@ -231,6 +232,7 @@ gradle.projectsEvaluated {
             init = root / 'baseline.gradle'
             init.write_text(f'''
 gradle.projectsEvaluated {{
+    if (gradle.rootProject.name != 'singularity-todo') return
     gradle.rootProject.extensions.getByName('ktlint').baseline.set(new File('{baseline.as_posix()}'))
 }}
 ''', encoding='utf-8')

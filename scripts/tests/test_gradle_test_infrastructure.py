@@ -51,11 +51,39 @@ class GradleTestInfrastructureTest(unittest.TestCase):
         self.assertIn('androidApp/src/test/kotlin', model[':androidApp:test'].roots)
         self.assertNotIn(':mvi:testAndroidHostTest', model)
 
+    def test_included_build_owns_the_live_verification_tasks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            init = pathlib.Path(tmp) / 'ownership.gradle'
+            init.write_text('''gradle.projectsEvaluated {
+    if (gradle.rootProject.name != 'singularity-todo') return
+    assert gradle.includedBuilds.any { it.projectDir == rootProject.file('build-logic') }
+    assert rootProject.plugins.hasPlugin('sing.test-verification')
+    assert rootProject.plugins.hasPlugin('sing.coverage-conventions')
+    assert rootProject.allprojects.every { it.plugins.hasPlugin('sing.test-conventions') }
+    def expected = [
+        verifyTestMemoryBudget: 'com.singularity.build.testing.VerifyTestContract',
+        verifyTestExternalInputs: 'com.singularity.build.testing.VerifyTestContract',
+        writeTestTaskModel: 'com.singularity.build.testing.WriteTestTaskModel',
+        verifyCoverageTaskList: 'com.singularity.build.coverage.VerifyCoverageTaskList',
+    ]
+    rootProject.tasks.configureEach { task ->
+        if (expected.containsKey(task.name)) {
+            assert task.class.name.startsWith(expected[task.name])
+        }
+    }
+}
+''', encoding='utf-8')
+            self.gradle(
+                'verifyTestMemoryBudget', 'verifyTestExternalInputs', 'writeTestTaskModel',
+                'verifyCoverageTaskList', '--init-script', str(init),
+            )
+
     def test_real_task_overrides_and_undeclared_external_input_fail(self):
         with tempfile.TemporaryDirectory() as tmp:
             init = pathlib.Path(tmp) / 'violation.gradle'
             init.write_text('''
 gradle.projectsEvaluated {
+    if (gradle.rootProject.name != 'singularity-todo') return
     def task = rootProject.project(':tools:unwritten-properties').tasks.named('test').get()
     task.maxHeapSize = '2g'
     task.maxParallelForks = 8
@@ -81,6 +109,7 @@ gradle.projectsEvaluated {
             init = pathlib.Path(tmp) / 'reports.gradle'
             init.write_text(f'''
 gradle.projectsEvaluated {{
+    if (gradle.rootProject.name != 'singularity-todo') return
     rootProject.project(':tools:unwritten-properties').tasks.named('test').get()
         .reports.junitXml.outputLocation.set(new File('{report.as_posix()}'))
 }}

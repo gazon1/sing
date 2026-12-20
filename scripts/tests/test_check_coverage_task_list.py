@@ -30,6 +30,7 @@ class CoverageTaskListTest(unittest.TestCase):
             init = pathlib.Path(directory) / 'omit.gradle'
             init.write_text('''
 gradle.projectsEvaluated {
+    if (gradle.rootProject.name != 'singularity-todo') return
     def report = gradle.rootProject.tasks.named('koverReport').get()
     report.setDependsOn(report.dependsOn.findAll { it != ':adr-core:jvmTest' })
 }
@@ -44,6 +45,7 @@ gradle.projectsEvaluated {
             init = pathlib.Path(directory) / 'disabled.gradle'
             init.write_text('''
 gradle.projectsEvaluated {
+    if (gradle.rootProject.name != 'singularity-todo') return
     gradle.rootProject.project(':adr-core').tasks.named('jvmTest').get().enabled = false
 }
 ''', encoding='utf-8')
@@ -63,6 +65,7 @@ gradle.projectsEvaluated {
                 with self.subTest(missing=missing, replacement=replacement):
                     init.write_text(f'''
 gradle.projectsEvaluated {{
+    if (gradle.rootProject.name != 'singularity-todo') return
     def report = gradle.rootProject.tasks.named('koverReport').get()
     report.setDependsOn(report.dependsOn.findAll {{ it != '{missing}' }})
     {f"report.dependsOn('{replacement}')" if replacement else ''}
@@ -78,6 +81,7 @@ gradle.projectsEvaluated {{
             init = pathlib.Path(directory) / 'disable-xml.gradle'
             init.write_text('''
 gradle.projectsEvaluated {
+    if (gradle.rootProject.name != 'singularity-todo') return
     gradle.rootProject.tasks.named('koverXmlReport').get().enabled = false
 }
 ''', encoding='utf-8')
@@ -90,9 +94,11 @@ gradle.projectsEvaluated {
             init = pathlib.Path(directory) / 'exclude.gradle'
             init.write_text('''
 gradle.settingsEvaluated { settings ->
+    if (settings.rootProject.name != 'singularity-todo') return
     settings.extensions.getByName('kover').skipProjects(':adr-core')
 }
 gradle.projectsEvaluated {
+    if (gradle.rootProject.name != 'singularity-todo') return
     def report = gradle.rootProject.tasks.named('koverReport').get()
     report.setDependsOn(report.dependsOn.findAll { it != ':adr-core:jvmTest' })
 }
@@ -105,6 +111,7 @@ gradle.projectsEvaluated {
             init = pathlib.Path(directory) / 'missing.gradle'
             init.write_text('''
 gradle.projectsEvaluated {
+    if (gradle.rootProject.name != 'singularity-todo') return
     gradle.rootProject.tasks.named('koverReport').get().setDependsOn([':missing:tests'])
 }
 ''', encoding='utf-8')
