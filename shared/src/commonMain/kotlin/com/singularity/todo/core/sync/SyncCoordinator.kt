@@ -80,7 +80,15 @@ internal class SyncCoordinator(
             for (ignored in triggers) {
                 val outcome = runCycleCatching()
                 lastOutcome.value = outcome
-                completedCycles.value += 1
+                // The close sentinel lives on this counter, so the counter must not
+                // move past it: `Long.MAX_VALUE + 1` wraps to `Long.MIN_VALUE`, and a
+                // waiter that reads the wrapped value sees a number that is not
+                // "after" the one it waits for. Such a waiter parks forever in a
+                // coordinator that is already closed and will never run another
+                // cycle - the opposite of what the close promised it.
+                if (completedCycles.value != CLOSE_SENTINEL) {
+                    completedCycles.value += 1
+                }
             }
         }
     }
@@ -108,12 +116,12 @@ internal class SyncCoordinator(
         // Release anyone waiting on a cycle that will now never come. `first` sees
         // the new value and returns; the id being MAX_VALUE cannot be reached by
         // the counter, so this is unambiguous.
-        completedCycles.value = Long.MAX_VALUE
+        completedCycles.value = CLOSE_SENTINEL
     }
 
     private suspend fun awaitCycleAfter(seen: Long): SyncOutcome {
         val completed = completedCycles.first { it > seen }
-        if (completed == Long.MAX_VALUE) {
+        if (completed == CLOSE_SENTINEL) {
             return SyncOutcome.NothingToDo
         }
         return lastOutcome.value ?: SyncOutcome.NothingToDo
@@ -143,4 +151,16 @@ internal class SyncCoordinator(
             log.e(e) { "Sync cycle threw; continuing" }
             SyncOutcome.CouldNotStart(e.toAppError())
         }
+
+    private companion object {
+        /**
+         * The value the completed-cycle counter takes when the coordinator is closed.
+         *
+         * It is the largest value a `Long` holds, so no cycle can ever count up to
+         * it - which is what makes it unambiguous - and the counter must stop there:
+         * one more increment would wrap it to the smallest value a `Long` holds, and
+         * a waiter that reads that value would wait for a cycle that cannot come.
+         */
+        const val CLOSE_SENTINEL = Long.MAX_VALUE
+    }
 }

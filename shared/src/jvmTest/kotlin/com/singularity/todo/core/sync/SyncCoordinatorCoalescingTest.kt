@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -241,5 +242,43 @@ class SyncCoordinatorCoalescingTest {
 
             // Without the release, this suspends forever.
             assertIs<SyncOutcome.NothingToDo>(waiter.await())
+        }
+
+    /**
+     * A cycle that finishes *after* the coordinator was closed must not strand a waiter.
+     *
+     * The close publishes the release sentinel on the completed-cycle counter, and the
+     * in-flight cycle still bumps that counter when it finishes. If the bump is not
+     * guarded, the counter moves past the sentinel and a waiter that has not yet looked
+     * at it sees a value that is not "after" the one it is waiting for — and it waits
+     * forever, in a coordinator that is already closed and will never run another cycle.
+     *
+     * The ordering is deterministic: the cycle's completion is queued first and the
+     * close second, so the counter is bumped before the waiter reads it.
+     */
+    @Test
+    fun `a waiter survives a cycle that completes after the coordinator closed`() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val coordinator =
+                SyncCoordinator(
+                    runCycle = {
+                        gate.await()
+                        success
+                    },
+                    scope = scope(),
+                )
+
+            val waiter = async { coordinator.request() }
+            runCurrent()
+            assertTrue(!waiter.isCompleted)
+
+            gate.complete(Unit)
+            coordinator.close()
+            advanceUntilIdle()
+
+            // Without the release, this suspends forever: the cycle is over and the
+            // coordinator is closed, so no further completion can arrive.
+            assertIs<SyncOutcome.NothingToDo>(withTimeout(1_000) { waiter.await() })
         }
 }
