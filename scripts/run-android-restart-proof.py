@@ -40,8 +40,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent  # works from any cwd
 GRADLEW = ROOT / "gw"
-if not GRADLEW.exists():
-    GRADLEW = ROOT / "gradlew"
 
 APP_ID = "com.singularity.todo"
 TEST_ID = f"{APP_ID}.test"

@@ -44,8 +44,8 @@
 # per-Gradle-version state that two worktrees must not share.
 #
 # The symlinks are created on first use and are idempotent, so there is no
-# separate setup step to remember. Set GRADLE_USER_HOME yourself (or use
-# direnv via .envrc) and you get the same result without this wrapper.
+# separate setup step to remember. Set GRADLE_USER_HOME yourself to supply
+# the home explicitly, or use direnv via .envrc for automatic isolation.
 #
 # WHAT DOES NOT WORK — don't reach for these
 #
@@ -63,15 +63,17 @@
 #
 # Every worktree raises its own daemon, and concurrent builds saturate CPUs and
 # memory on shared hosts. This wrapper routes heavy builds through the
-# machine-wide `heavy` semaphore (installed via `mise`), unless already wrapped
-# (`HEAVY_HELD`/`GW_HEAVY_WRAPPED`) or running in CI.
+# machine-wide `heavy` semaphore (installed via `mise`). All local Gradle
+# invocations use one per-user pool, independent of TMPDIR and worktree.
+# `./gw --heavy-status` shows its occupancy. For deliberately isolated
+# diagnostics, `GW_SKIP_HEAVY=1 ./gw ...` bypasses the pool visibly.
 #
 # Memory budget is separate from concurrency limiting: see heap settings in
 # `gradle.properties`, each test task's `maxHeapSize`, and
 # `docs/decisions/2026-10-22-gradle-memory-budget.md`.
 #
-# NOT COVERED: Android Studio's own Gradle sync and a bare `./gradlew`. Both
-# bypass `gw` on purpose — see the ADR.
+# Android Studio's Tooling API invokes Gradle directly; use this launcher for
+# command-line builds (the checked-in POSIX gradlew delegates here locally).
 #
 # Proof the boundary holds: with GRADLE_USER_HOME pointed at a private
 # directory, `./gradlew --stop` takes the daemon count from 3 to 2 — exactly its
@@ -79,19 +81,57 @@
 #
 set -euo pipefail
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Route heavy builds through the machine-wide semaphore unless already wrapped.
-if command -v heavy >/dev/null 2>&1 && [[ -z "${CI:-}" ]] && [[ -z "${HEAVY_HELD:-}" ]] && [[ -z "${GW_HEAVY_WRAPPED:-}" ]]; then
-  export GW_HEAVY_WRAPPED=1
-  exec heavy -- "$0" "$@"
+# Keep this pool separate from generic heavy commands (which have their own
+# defaults and can run on hook timeout). A nested gw inherits only a slot
+# acquired by this launcher, not an arbitrary HEAVY_HELD from another pool.
+pool=singularity-gradle
+slots=2
+wait_seconds=1800
+pool_dir="/tmp/singularity-heavy-$(id -u)"
+
+if [[ "${1:-}" == --heavy-status || -z "${CI:-}" && "${GW_SKIP_HEAVY:-}" != 1 ]]; then
+    if ! command -v heavy >/dev/null 2>&1; then
+        echo 'gw: heavy is required; run mise install (or just setup). For isolated diagnostics only: GW_SKIP_HEAVY=1.' >&2
+        exit 1
+    fi
+    # /tmp is host-wide even when agents set TMPDIR. Never use another user's
+    # directory or a symlink in this shared parent.
+    mkdir -m 700 "$pool_dir" 2>/dev/null || true
+    if [[ ! -d "$pool_dir" || -L "$pool_dir" || ! -O "$pool_dir" ]]; then
+        echo "gw: cannot use private semaphore directory $pool_dir" >&2
+        exit 1
+    fi
+    chmod 700 "$pool_dir"
+    heavy_args=(--dir "$pool_dir" --pool "$pool" --slots "$slots")
+    if [[ "${1:-}" == --heavy-status ]]; then
+        exec heavy "${heavy_args[@]}" --status
+    fi
+    if [[ "${GW_HEAVY_WRAPPED:-}" != 1 || "${HEAVY_HELD:-}" != "$pool" || ! "${HEAVY_SLOT:-}" =~ ^[0-9]+$ ]]; then
+        unset HEAVY_HELD HEAVY_SLOT
+        echo "gw: pool $pool ($slots slots, wait up to ${wait_seconds}s); inspect with ./gw --heavy-status" >&2
+        exec heavy "${heavy_args[@]}" --timeout "$wait_seconds" --on-timeout fail -- env GW_HEAVY_WRAPPED=1 "$root/gw" "$@"
+    fi
+elif [[ -z "${CI:-}" ]]; then
+    echo 'gw: GW_SKIP_HEAVY=1 — running without the local semaphore' >&2
 fi
 
-# An explicit GRADLE_USER_HOME wins — that is how someone opts out of the
-# wrapper entirely and keeps a hand-managed home, and it is also the case in CI,
-# where setup-gradle has already set one pointing at a cached directory.
-if [[ -z "${GRADLE_USER_HOME:-}" ]]; then
-    export GRADLE_USER_HOME="$("$root/scripts/setup-gradle-home.py")"
+# An explicit GRADLE_USER_HOME wins. A nested invocation in another worktree
+# must replace a home automatically selected by its parent gw or direnv, or it
+# would share that worktree's daemon registry and keystore. CI's setup-gradle
+# supplies its own cached home.
+if [[ -z "${GRADLE_USER_HOME:-}" ||
+      "${GRADLE_USER_HOME:-}" == "${GW_AUTO_GRADLE_HOME:-}" &&
+      "${GW_AUTO_GRADLE_HOME:-}" != "$root/.gradle-user-home" ]]; then
+    GRADLE_USER_HOME="$("$root/scripts/setup-gradle-home.py")"
+    if [[ -z "$GRADLE_USER_HOME" ]]; then
+        echo 'gw: Gradle home setup returned an empty path' >&2
+        exit 1
+    fi
+    export GRADLE_USER_HOME
+    export GW_AUTO_GRADLE_HOME="$GRADLE_USER_HOME"
 fi
 
+export GW_GRADLEW_ENTRY="$root"
 exec "$root/gradlew" "$@"

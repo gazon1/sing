@@ -212,6 +212,11 @@ subprojects {
         val runDir = layout.buildDirectory.dir("test-results/$name")
         val selectedPopulation = (project.findProperty("test.population") as String?) ?: ""
         val selectedTags = (project.findProperty("test.tags") as String?) ?: ""
+        // The manifest records these even on tasks whose JUnit filters are the
+        // same for two populations. Gradle must refresh that evidence when the
+        // selection changes.
+        inputs.property("runManifest.population", selectedPopulation)
+        inputs.property("runManifest.tags", selectedTags)
         doLast {
             val filters = filter.includePatterns
             val partial = filters.isNotEmpty()
@@ -1417,11 +1422,11 @@ subprojects {
 // used to pass `--no-build-cache`, which excluded *everything* — the compilation
 // included — while the comment next to it claimed the cache stayed "warm for
 // configuration and compilation tasks". A flag is a property of the invocation;
-// this is a property of the task, and it holds in every invocation: CI, the
-// CI, and a local run.
+// this is a property of the task, and it holds in every invocation. Every
+// repository Test task participates in the run-manifest contract (#3830).
 allprojects {
     tasks.withType<Test>().configureEach {
-        outputs.cacheIf { false }
+        outputs.doNotCacheIf("Test reports and run manifests are fresh-execution evidence") { true }
     }
 }
 

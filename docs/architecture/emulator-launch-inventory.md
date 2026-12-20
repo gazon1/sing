@@ -87,6 +87,10 @@ the agent's supplementary group set — not merely add a new account.
 
 ### 1.5 `heavy` — the installed version, and its pool/slot/lock configuration
 
+The measurements in this section are historical. The local Gradle launcher
+now selects a fixed per-user pool, documented in
+[One local Gradle slot pool and fresh test evidence](../decisions/2026-12-21-gradle-slots-and-test-evidence.md).
+
 `heavy` is the machine-wide counting semaphore the repository uses for builds. Verified
 against the **installed** binary, not assumed from the README.
 

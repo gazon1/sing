@@ -238,7 +238,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument(
         '--gradle',
-        default='./gradlew',
+        default='./gradlew' if os.environ.get('CI') else './gw',
         help='The Gradle command that runs the build: ./gw locally, ./gradlew in CI.',
     )
     args = parser.parse_args(argv)

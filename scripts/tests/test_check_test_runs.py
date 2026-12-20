@@ -125,9 +125,59 @@ class TestBaselineParsing(unittest.TestCase):
 class TestFreshness(unittest.TestCase):
     """A floor satisfied by yesterday's XML is not evidence about today."""
 
+    def test_restored_reports_cannot_satisfy_fresh_execution_evidence(self):
+        saved = (ctr.ROOT, ctr.BASELINE, ctr.SOURCE_SETS, ctr.EXPECTED_CLASS_SOURCES, sys.argv)
+        with tempfile.TemporaryDirectory() as temporary:
+            tmp = pathlib.Path(temporary)
+            ctr.ROOT = tmp
+            ctr.BASELINE = tmp / "baseline.txt"
+            ctr.SOURCE_SETS = {"shared:jvmTest": "results/jvmTest"}
+            ctr.EXPECTED_CLASS_SOURCES = {}
+            try:
+                write_suite(tmp / "results/jvmTest", "A", tests=50)
+                ctr.BASELINE.write_text("shared:jvmTest 50 0\n", encoding="utf-8")
+                log = tmp / "build.log"
+                sys.argv = ["check-test-runs.py", "--quiet", "--require", "shared:jvmTest",
+                            "--since", str(time.time() - 10), "--gradle-log", str(log)]
+                # Even restored XML with a fresh mtime and a sufficient count
+                # is not evidence of execution. An unrelated compile cache hit is fine.
+                log.write_text("> Task :shared:compileKotlinJvm FROM-CACHE\n> Task :shared:jvmTest\n")
+                self.assertEqual(0, ctr.main())
+                log.write_text("> Task :shared:jvmTest FROM-CACHE\n")
+                self.assertEqual(1, ctr.main())
+                log.write_text("> Task :mvi-consumer:testAndroidHostTest FROM-CACHE\n")
+                self.assertEqual(1, ctr.main())
+
+                # A local UP-TO-DATE report may satisfy a tolerant window.
+                # It cannot satisfy a stricter window as fresh execution.
+                manifest = tmp / "results/jvmTest/run-manifest.properties"
+                manifest.write_text(f"finishedAt={int((time.time() - 120) * 1000)}\n")
+                log.write_text("> Task :shared:jvmTest UP-TO-DATE\n")
+                self.assertEqual(1, ctr.main())  # strict --since, old report present
+                sys.argv[4:6] = ["--max-age", "3600"]
+                self.assertEqual(0, ctr.main())
+                sys.argv[5] = "60"
+                self.assertEqual(1, ctr.main())
+                log.unlink()
+                self.assertEqual(2, ctr.main())
+            finally:
+                ctr.ROOT, ctr.BASELINE, ctr.SOURCE_SETS, ctr.EXPECTED_CLASS_SOURCES, sys.argv = saved
+
     def test_newest_report_is_none_when_absent(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertIsNone(ctr.newest_report(pathlib.Path(tmp)))
+
+    def test_fresh_xml_mtime_cannot_replace_old_manifest_finish_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = pathlib.Path(tmp)
+            now = time.time()
+            write_suite(directory, "A", tests=10)
+            manifest = directory / "run-manifest.properties"
+            manifest.write_text(f"finishedAt={int((now - 7200) * 1000)}\n")
+            self.assertIsNone(ctr.count(directory, since=now - 3600))
+            self.assertEqual(ctr.count(directory, since=now - 10800), (1, 10, 0))
+            manifest.write_text("finishedAt=invalid\n")
+            self.assertIsNone(ctr.count(directory, since=now - 3600))
 
     def test_count_ignores_results_older_than_since(self):
         with tempfile.TemporaryDirectory() as tmp:

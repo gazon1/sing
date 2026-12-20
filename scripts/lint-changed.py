@@ -43,7 +43,6 @@ import argparse
 import importlib.util
 import os
 import pathlib
-import shutil
 import subprocess
 import sys
 
@@ -159,7 +158,7 @@ def gradle_command(files: list[pathlib.Path]) -> list[str]:
     """The Gradle invocation that lints exactly these files."""
     launcher = os.environ.get("LINT_CHANGED_GRADLE")
     if not launcher:
-        launcher = "./gw" if (ROOT / "gw").is_file() else "./gradlew"
+        launcher = "./gw"
 
     paths = [str(path.relative_to(ROOT)) for path in files]
     # The list travels as a Gradle property. It is a comma-separated list
@@ -180,10 +179,7 @@ def gradle_command(files: list[pathlib.Path]) -> list[str]:
     else:
         property = "-PdetektChangedFiles=" + ",".join(paths)
 
-    cmd = [launcher, *TASKS, property, "--console=plain"]
-    if os.environ.get("LINT_CHANGED_NO_HEAVY") == "1" or not shutil.which("heavy"):
-        return cmd
-    return ["heavy", "--timeout", "300", "--on-timeout", "run", "--", *cmd]
+    return [launcher, *TASKS, property, "--console=plain"]
 
 
 import xml.etree.ElementTree as ET

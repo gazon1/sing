@@ -78,10 +78,13 @@ Two options, because one of them is wrong in a way that only shows up locally:
   perfectly valid run as stale. Two consecutive `check.sh` invocations would fail the
   second one for having reused correct results.
 
-**`--gradle-log PATH`** — passes the Gradle build log. Any source set whose test
-task appears in it with `UP-TO-DATE` or `FROM-CACHE` has its XML from a *previous*
-run and is exempt from the freshness check. This prevents a cached task from being
-falsely flagged as stale on a second consecutive run.
+When a run manifest records `finishedAt`, that execution timestamp also bounds
+freshness. Copying or restoring an old XML file cannot refresh the execution time.
+
+**`--gradle-log PATH`** — passes the Gradle build log. A source set whose test
+task is `UP-TO-DATE` can retain its local reports within the requested freshness
+window. `FROM-CACHE` is a policy
+violation: restored reports cannot be evidence of a test execution.
 
 `./check.sh` uses `--max-age`; CI uses `--since`.
 
@@ -200,30 +203,25 @@ _TASK_PATH_TO_LABEL: dict[str, str] = {
 #: "> Task :shared:jvmTest UP-TO-DATE"
 #: "> Task :desktopApp:test FROM-CACHE"
 TASK_OUTCOME_RE = re.compile(r"^> Task (?P<path>:[\w:.-]+)\s+(?P<outcome>UP-TO-DATE|FROM-CACHE)\s*$")
+TEST_TASK_NAME_RE = re.compile(r"(?:test|jvmTest|archTest|testAndroidHostTest|test\w+UnitTest)")
 
-NOT_EXECUTED = {"UP-TO-DATE", "FROM-CACHE"}
 
-
-def parse_gradle_log_up_to_date(log_path: pathlib.Path) -> set[str]:
-    """Return the set of source-set labels whose test task went UP-TO-DATE or FROM-CACHE.
-
-    When a test task is served from Gradle's cache, it does not rewrite its output
-    directory. The XML on disk is therefore older than the job's start time, and a
-    freshness check that does not account for this would report every cached task as
-    stale — even though the cached result is valid and the staleness is expected.
-    """
-    up_to_date: set[str] = set()
-    try:
-        text = log_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return up_to_date
+def parse_gradle_log_outcomes(log_path: pathlib.Path) -> dict[str, set[str]]:
+    """Distinguish local up-to-date results from restored Build Cache results."""
+    outcomes: dict[str, set[str]] = {"UP-TO-DATE": set(), "FROM-CACHE": set()}
+    text = log_path.read_text(encoding="utf-8", errors="replace")
     for line in text.splitlines():
         m = TASK_OUTCOME_RE.match(line)
         if m:
-            label = _TASK_PATH_TO_LABEL.get(m.group("path"))
-            if label and m.group("outcome") in NOT_EXECUTED:
-                up_to_date.add(label)
-    return up_to_date
+            path, outcome = m.group("path", "outcome")
+            label = _TASK_PATH_TO_LABEL.get(path)
+            if label:
+                outcomes[outcome].add(label)
+            elif outcome == "FROM-CACHE" and TEST_TASK_NAME_RE.fullmatch(path.rsplit(":", 1)[-1]):
+                # Tooling/consumer tests contribute to the CI evidence bundle
+                # too, even when they have no separate historical count floor.
+                outcomes[outcome].add(path.removeprefix(":"))
+    return outcomes
 
 
 #: Gradle writes suite names in two shapes and this gate has to read both:
@@ -528,11 +526,26 @@ def read_run_manifest(detail_dir: pathlib.Path):
 
 
 def newest_report(detail_dir: pathlib.Path):
-    """Epoch mtime of the most recent JUnit XML, or None when there is none."""
+    """Freshness of the JUnit output, bounded by the recorded execution time.
+
+    Restoring or copying reports can refresh their filesystem timestamps. The
+    manifest's finish time is written by the Test task only when it executes.
+    Older reports without a finish time retain the XML timestamp fallback.
+    """
     if not detail_dir.is_dir():
         return None
     stamps = [xml.stat().st_mtime for xml in detail_dir.glob("**/*.xml")]
-    return max(stamps) if stamps else None
+    if not stamps:
+        return None
+    newest = max(stamps)
+    manifest = read_run_manifest(detail_dir)
+    if manifest and "finishedAt" in manifest:
+        try:
+            finished = int(manifest["finishedAt"]) / 1000
+        except ValueError:
+            return 0.0  # A malformed finish time cannot prove recent execution.
+        return min(newest, finished)
+    return newest
 
 
 def count(detail_dir: pathlib.Path, since: float | None = None, max_age: float | None = None):
@@ -660,9 +673,9 @@ EXIT_NO_RUN = 3
     default=None,
     metavar="PATH",
     help="path to the Gradle build log. When a source set's test task appears here "
-         "with UP-TO-DATE or FROM-CACHE, its JUnit XML is not rewritten and the "
-         "--since freshness check is skipped for that set. This prevents a cached "
-         "task from being incorrectly flagged as stale.",
+         "with UP-TO-DATE, its local reports may be retained within the requested "
+         "freshness window. FROM-CACHE is "
+         "rejected because restored reports are not fresh execution evidence.",
 )
 @click.pass_context
 def cli(
@@ -681,13 +694,24 @@ def cli(
 
     required = {r.strip() for r in require.split(",") if r.strip()}
 
-    # Which source sets went UP-TO-DATE or FROM-CACHE in this Gradle run. Their XML
-    # on disk is from a previous run and is legitimately older — do not flag as stale.
-    up_to_date: set[str] = set()
+    # A local UP-TO-DATE result may retain its report. A cross-home restore
+    # cannot satisfy an execution floor, even if its files look recent.
     if gradle_log:
-        up_to_date = parse_gradle_log_up_to_date(gradle_log)
+        try:
+            outcomes = parse_gradle_log_outcomes(gradle_log)
+        except OSError as error:
+            click.echo(f"cannot read Gradle log: {error}", err=True)
+            raise ctx.exit(2)
+        restored = outcomes["FROM-CACHE"]
+        if restored:
+            click.echo(
+                f"FROM-CACHE test reports cannot prove execution: {', '.join(sorted(restored))}",
+                err=True,
+            )
+            raise ctx.exit(1)
+        up_to_date = outcomes["UP-TO-DATE"]
         if up_to_date:
-            print(f"  note: UP-TO-DATE in log: {', '.join(sorted(up_to_date))} — freshness check skipped for these")
+            print(f"  note: UP-TO-DATE in log: {', '.join(sorted(up_to_date))} — retained reports must meet the freshness window")
 
     observed = {}
     stale = []
@@ -695,13 +719,10 @@ def cli(
         detail_dir = ROOT / rel
         newest = newest_report(detail_dir)
         if newest is not None:
-            # A set that went UP-TO-DATE/FROM-CACHE in the log has a legitimately older
-            # XML file and must not be flagged as stale.
-            if label not in up_to_date:
-                if since is not None and newest < since:
-                    stale.append(label)
-                elif max_age is not None and newest < time.time() - max_age:
-                    stale.append(label)
+            if since is not None and newest < since:
+                stale.append(label)
+            elif max_age is not None and newest < time.time() - max_age:
+                stale.append(label)
         found = count(detail_dir, since=since, max_age=max_age)
         if found:
             observed[label] = found
@@ -880,8 +901,9 @@ def cli(
             # step failed, so silence elsewhere means "not this job's source set".
             if label in required:
                 if label in stale:
+                    freshness_option = "--since" if since is not None else "--max-age"
                     regressions.append(
-                        f"{label}: results on disk are older than --since — they are "
+                        f"{label}: results on disk are older than {freshness_option} — they are "
                         f"from an earlier run, not this one"
                     )
                 else:

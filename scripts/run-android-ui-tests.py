@@ -29,7 +29,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent  # works from any cwd
 SCRIPT_DIR = ROOT / "scripts"
 SRC = SCRIPT_DIR / "src"
-GRADLEW = ROOT / "gradlew"
+GRADLEW = ROOT / ("gradlew" if os.environ.get("CI") else "gw")
 APP_ID = "com.singularity.todo"
 
 # The emulator module is the owner of the device preparation, and this runner

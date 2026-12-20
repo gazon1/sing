@@ -189,7 +189,7 @@ class GradleCompileTest(unittest.TestCase):
         with unittest.mock.patch.object(rebase, "run_cmd", run_cmd):
             self.assertTrue(rebase.gradle_compile([":shared:compileKotlinJvm"], quiet=False))
         self.assertEqual(
-            ["./gradlew", ":shared:compileKotlinJvm", "--no-configuration-cache", "--no-daemon"],
+            ["./gw", ":shared:compileKotlinJvm", "--no-configuration-cache", "--no-daemon"],
             seen["cmd"],
         )
 
