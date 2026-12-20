@@ -2,6 +2,7 @@ package com.singularity.todo.feature.ai.chat
 
 import com.singularity.todo.core.llm.AgentEvent
 import com.singularity.todo.core.llm.TextGenPort
+import com.singularity.todo.core.llm.contract.AgentSession
 import com.singularity.todo.feature.genui.engine.AnswerText
 import com.singularity.todo.feature.genui.engine.SurfaceTurn
 import kotlinx.coroutines.flow.Flow
@@ -17,10 +18,17 @@ import kotlinx.coroutines.flow.flow
  * there is exactly one place where the model is asked — and therefore exactly one place where a
  * second call could grow.
  *
+ * ## The conversation is the runtime's memory
+ *
+ * The turn does not paste the conversation in front of the question: it hands the runtime the
+ * [session] the conversation belongs to, and the runtime remembers it. The app's own transcript
+ * travels with the session as its restoration — the words the conversation is rebuilt from when
+ * the runtime's memory is empty — and never as a block of text in front of the question.
+ *
  * ## The screen is part of the answer
  *
- * The model is told, in that one call, that it may draw a screen; the answer's text carries
- * the screen as JSON Lines; and the screen's own rules decide what was drawn and what was
+ * The model is told, in that one call, that it may draw a screen; the answer's text carries the
+ * screen as JSON Lines; and the screen's own rules decide what was drawn and what was
  * rejected. A screen that was rejected is asked for again, with the question named again and
  * the rejections named one by one.
  *
@@ -43,8 +51,8 @@ internal class ChatTurn(
     private val agent: TextGenPort,
     /** The screen this answer may draw, or null when the answer draws nothing. */
     private val surface: SurfaceTurn?,
-    /** The conversation this turn belongs to. */
-    private val history: List<ChatTurnRecord>,
+    /** The conversation this turn belongs to: the runtime's memory of it. */
+    private val session: AgentSession?,
 ) {
     /**
      * Runs the turn and emits its activity.
@@ -58,7 +66,7 @@ internal class ChatTurn(
             // The filter exists only where there is something to hide: with no screen, a line that
             // opens with a brace is the answer, not a message.
             val answer: AnswerText? = if (surface != null) AnswerText() else null
-            var request: String = historyBlock() + prompt
+            var request: String = prompt
             var attempt: Int = 0
             // Whether the attempt that is running finished. The agent completes a *call*, and a
             // turn may be several calls: only the last attempt's completion says the turn is
@@ -69,29 +77,42 @@ internal class ChatTurn(
             while (true) {
                 surface?.beginAttempt()
                 completed = false
-                agent.streamChat(request, instructions = surface?.instructions.orEmpty()).collect { event: AgentEvent ->
-                    when (event) {
-                        is AgentEvent.TextDelta -> {
-                            surface?.accept(event.text)
-                            val shown: String = answer?.accept(event.text) ?: event.text
-                            if (shown.isNotEmpty()) emit(AgentEvent.TextDelta(shown))
-                        }
+                agent
+                    .streamChat(
+                        request,
+                        instructions = surface?.instructions.orEmpty(),
+                        session = session,
+                    ).collect { event: AgentEvent ->
+                        when (event) {
+                            is AgentEvent.TextDelta -> {
+                                surface?.accept(event.text)
+                                val shown: String = answer?.accept(event.text) ?: event.text
+                                if (shown.isNotEmpty()) emit(AgentEvent.TextDelta(shown))
+                            }
 
-                        is AgentEvent.TurnCompleted -> {
-                            completed = true
-                        }
+                            is AgentEvent.TurnCompleted -> {
+                                completed = true
+                            }
 
-                        else -> {
-                            emit(event)
+                            else -> {
+                                emit(event)
+                            }
                         }
                     }
-                }
                 surface?.finish()
 
                 val rejections = surface?.rejections.orEmpty()
                 if (rejections.isEmpty() || attempt >= MAX_CORRECTIONS) break
                 attempt++
-                request = historyBlock() + prompt + surface!!.correctionRequest()
+                // With a session the runtime already holds the question and the rejected attempt,
+                // so the correction is asked for on its own. Without one there is nothing to
+                // correct against, and the question is named again.
+                request =
+                    if (session != null) {
+                        surface!!.correctionRequest()
+                    } else {
+                        prompt + surface!!.correctionRequest()
+                    }
             }
 
             // The turn completes once, and it completes on the strength of the last attempt: an
@@ -103,36 +124,6 @@ internal class ChatTurn(
             surface?.report()
         }
 
-    /**
-     * The conversation so far, in a form a model can use.
-     *
-     * The user's words, and the answer's words. An answer that drew only a screen has no words,
-     * and it is named as "(showed a screen)": replaying whole screens would put a JSON document
-     * into the conversation that the model might copy from, which is exactly how a surface
-     * starts repeating the last one instead of being built for the new question.
-     */
-    private fun historyBlock(): String {
-        if (history.isEmpty()) return ""
-        val lines: List<String> =
-            history.takeLast(MAX_HISTORY).map { record: ChatTurnRecord ->
-                val answer: String =
-                    when {
-                        record.answer.isBlank() -> "(showed a screen)"
-                        else -> record.answer.take(REPLY_EXCERPT)
-                    }
-                "user: ${record.user.take(REPLY_EXCERPT)}\nassistant: $answer"
-            }
-        return buildString {
-            append("Conversation so far:\n")
-            lines.forEach { line: String ->
-                append("- ")
-                append(line)
-                append('\n')
-            }
-            append("\nNow answer this:\n")
-        }
-    }
-
     private companion object {
         /**
          * How many times a rejected screen may be asked for again.
@@ -142,20 +133,5 @@ internal class ChatTurn(
          * worth.
          */
         const val MAX_CORRECTIONS: Int = 2
-
-        /** Turns kept for context. Enough for "and now only overdue", not enough to grow forever. */
-        const val MAX_HISTORY: Int = 6
-
-        private const val REPLY_EXCERPT: Int = 200
     }
 }
-
-/**
- * One turn of the conversation, as the next turn needs to hear it.
- *
- * @param user what the reader asked.
- * @param answer what the agent answered, in words. An answer that drew only a screen has no
- *   words: it is told about as "showed a screen" rather than as the screen itself, so the
- *   model is not handed a JSON document it might copy from.
- */
-internal data class ChatTurnRecord(val user: String, val answer: String)

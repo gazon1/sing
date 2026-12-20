@@ -5,6 +5,7 @@ package com.singularity.todo.feature.ai.chat
 import co.touchlab.kermit.Logger
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.llm.AgentEvent
+import com.singularity.todo.core.llm.contract.AgentSession
 import com.singularity.todo.feature.ai.TextGenPort
 import com.singularity.todo.feature.genui.catalog.SingularityCatalog
 import com.singularity.todo.feature.genui.core.A2uiMessageProcessor
@@ -31,6 +32,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.singularity.todo.core.llm.contract.ChatMessage as ContractChatMessage
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @Tag("fast")
@@ -147,7 +149,14 @@ class ChatViewModelTest {
             assertEquals(2, agent.requests.size, "The press reached the model")
             val followUp = agent.requests[1]
             assertTrue("open_task" in followUp, "By the name the model gave the control: $followUp")
-            assertTrue("show my tasks" in followUp, "In the context of the conversation: $followUp")
+            // The conversation itself is the runtime's memory, not a block of text in front of
+            // the press.
+            val said: List<String> =
+                agent.sessions[1]
+                    ?.history
+                    .orEmpty()
+                    .map { it.words() }
+            assertTrue("show my tasks" in said, "In the context of the conversation: $said")
 
             // The press is not something the user typed, so it does not become their message.
             val userMessages =
@@ -251,6 +260,7 @@ class ChatViewModelTest {
  */
 private class ScriptedScreenTextGen(private val answers: List<String>) : TextGenPort {
     val requests: MutableList<String> = mutableListOf()
+    val sessions: MutableList<AgentSession?> = mutableListOf()
 
     override suspend fun generate(
         prompt: String,
@@ -261,9 +271,11 @@ private class ScriptedScreenTextGen(private val answers: List<String>) : TextGen
     override fun streamChat(
         message: String,
         instructions: String,
+        session: AgentSession?,
     ): Flow<AgentEvent> =
         flow {
             requests += message
+            sessions += session
             emit(AgentEvent.TextDelta(answers.getOrElse(requests.size - 1) { "" }))
             emit(AgentEvent.TurnCompleted)
         }
@@ -285,6 +297,7 @@ private class ScriptedTextGen(private val scripted: Flow<AgentEvent>) : TextGenP
     override fun streamChat(
         message: String,
         instructions: String,
+        session: AgentSession?,
     ): Flow<AgentEvent> = scripted
 
     override suspend fun listModels(
@@ -292,3 +305,11 @@ private class ScriptedTextGen(private val scripted: Flow<AgentEvent>) : TextGenP
         apiKey: String,
     ): Result<List<String>> = Result.success(emptyList())
 }
+
+/** The words of a message of the conversation, whatever its role is. */
+private fun ContractChatMessage.words(): String =
+    when (this) {
+        is ContractChatMessage.System -> content
+        is ContractChatMessage.User -> content
+        is ContractChatMessage.Assistant -> text
+    }

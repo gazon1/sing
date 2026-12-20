@@ -11,12 +11,13 @@ and the arguments the tool accepts cannot drift apart. The tool's `execute` retu
 string**; the use case decodes it.
 
 ```
-User message → AiAgentService → ToolCallLoop → AppTool.execute(json) → JSON string → UseCase.decode → Result
+User message → AdkTextGen → Google ADK's run → AppTool.execute(json) → JSON string → UseCase.decode → Result
 ```
 
-There is no agent framework in the tree: no `SimpleTool`, no `TypeToken`, no prompt DSL. See
+There is no Koog in the tree: no `SimpleTool`, no `TypeToken`, no prompt DSL. The run around
+the tool is Google ADK's, behind the app's own `AppTool` contract. See
 `singularity-todo-ai-agent` for the agent around the tool, and
-`docs/decisions/2026-12-16-koog-removal-migration.md` for why.
+`docs/decisions/2026-12-18-the-agent-runtime-is-google-adk.md` for why.
 
 ## The pieces
 
@@ -193,7 +194,7 @@ the tools are addressed by name, and a list that says which tools exist in one p
 the runtime wiring test (`ToolSurfaceWiringTest`, on JVM and on Android) proves the two lists
 agree with the catalogue.
 
-`AiAgentService` takes `allTools: List<AppTool>` and filters them by the remote config's tool
+`AdkTextGen` takes `allTools: List<AppTool>` and filters them by the remote config's tool
 flags; the MCP server's `ToolRegistrar` takes the same list and applies the same rule
 (`core/ai/AiToolFilters.kt` — a missing flag means enabled; the switch fails open).
 
