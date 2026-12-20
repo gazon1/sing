@@ -51,10 +51,27 @@ import kotlin.coroutines.CoroutineContext
  * and a host can display notifications and schedule nothing; collapsing the two into one
  * flag hides which half is missing.
  *
- * The probe runs **once**, lazily. It shells out to `--version`, which writes to stdout
- * and never touches a bus, so it cannot hang on a headless host the way `notify-send`
- * itself can; the bus is checked by looking for its socket, which asks the filesystem and
- * nothing else.
+ * ## Which half is measured when
+ *
+ * The two facts above have different lifetimes, and measuring them the same way is what
+ * made this class wrong twice:
+ *
+ * - the **binary** is installed on this host, and an installed binary stays installed.
+ *   It is measured **once**, lazily, and remembered;
+ * - the **session bus** is a property of the *running session*. The user logs out and the
+ *   bus is gone; the user logs in again and it is back. It is measured **at every check**.
+ *
+ * A single cached answer for the pair froze the capability at whatever the environment
+ * happened to be when the app started: a host whose session bus appeared later kept
+ * reporting that it could not show notifications until the app was restarted, and a host
+ * whose session went away kept reporting that it could — and then every delivery attempt
+ * failed with nothing to show for it. The two halves are therefore measured separately:
+ * the immutable one once, the mutable one as often as it is asked about.
+ *
+ * The bus check is cheap: the bus is a socket on the filesystem, so asking whether it is
+ * there asks the filesystem and nothing else. The binary check shells out to `--version`,
+ * which writes to stdout and never touches a bus, so it cannot hang on a headless host
+ * the way `notify-send` itself can — and it runs once, not on every check.
  */
 class JvmNotifier(
     private val runCommand: suspend (List<String>) -> Int = { argv ->
@@ -63,19 +80,37 @@ class JvmNotifier(
     /** Where the blocking subprocess runs. Injected so a test can run it inline. */
     private val ioContext: CoroutineContext = Dispatchers.IO,
     /**
-     * Whether this host can attempt a notification at all. Injected so a test can declare a
-     * host rather than inherit whatever machine the build happens to run on.
+     * The **immutable** half of the capability: is `notify-send` installed on this host?
+     *
+     * Measured once and remembered — an installed binary does not uninstall itself while
+     * the app runs. Injected so a test can declare a host rather than inherit whatever
+     * machine the build happens to run on.
      *
      * Separate from [runCommand] because the probe runs **outside** any coroutine — it is
      * a blocking call reachable from the non-suspending `isSupported` — and routing it
      * through the suspending runner would mean the first assertion of this class depended
      * on whether the developer had `notify-send` installed.
      */
-    private val hostCanAttemptDelivery: () -> Boolean = ::probeNotifySend,
+    private val notifySendInstalled: () -> Boolean = ::probeNotifySendBinary,
+    /**
+     * The **mutable** half of the capability: is a session bus this app can reach
+     * advertised *right now*?
+     *
+     * Read at every check, because the answer belongs to the running session: the bus
+     * appears with the session and disappears with it. A cached answer here is what made a
+     * host that gained a bus keep reporting that it could not show notifications, and a
+     * host that lost one keep reporting that it could.
+     */
+    private val sessionBusReachable: () -> Boolean = ::sessionBusAvailable,
 ) : Notifier {
-    private val available: Boolean by lazy { hostCanAttemptDelivery() }
+    /** The immutable half, measured once. */
+    private val binaryInstalled: Boolean by lazy { notifySendInstalled() }
 
-    override val isSupported: Boolean get() = available
+    /**
+     * The capability as it is *now*: the binary (remembered) and the session bus (read
+     * afresh).
+     */
+    override val isSupported: Boolean get() = binaryInstalled && sessionBusReachable()
 
     /**
      * Shows the notification, or fails loudly.
@@ -92,7 +127,13 @@ class JvmNotifier(
         body: String,
         viewId: String?,
     ) {
-        if (!available) return
+        // Only the immutable half is consulted here, deliberately.
+        //
+        // A host without the binary can never attempt a delivery, so there is nothing to
+        // run. The mutable half — the session bus — is *not* consulted: `notify-send`'s
+        // exit code is the honest answer about a bus that has gone away, and a silent
+        // return would report a delivery that never happened as a delivery that did.
+        if (!binaryInstalled) return
         // Desktop fire is a one-shot process: the notification must be delivered (or fail)
         // before the caller treats the reminder as posted. Running the command here makes
         // delivery observable and lets ReminderDelivery keep one-shot rows when notify-send
@@ -162,6 +203,24 @@ internal fun probeNotifySend(
     },
     busCheck: () -> Boolean = ::sessionBusAvailable,
 ): Boolean = binaryCheck() && busCheck()
+
+/**
+ * Whether the `notify-send` binary is installed on this host.
+ *
+ * The **immutable** half of the capability: an installed binary stays installed, so this
+ * is measured once and remembered. `--version` prints and exits; it never contacts a bus,
+ * so it cannot hang on a headless host the way `notify-send` itself can. Exit code 0 is
+ * the signal — anything else, including a missing binary, means this host cannot be
+ * relied on to display anything.
+ *
+ * The mutable half — the session bus — is [sessionBusAvailable], and it is read at every
+ * check rather than once.
+ */
+internal fun probeNotifySendBinary(): Boolean =
+    Subprocess.runQuietly(
+        listOf(NOTIFY_SEND_BINARY, "--version"),
+        Subprocess.HOST_COMMAND_TIMEOUT_MS,
+    ) == 0
 
 /** The session bus address, when the environment advertises one. */
 internal const val DBUS_SESSION_BUS_ADDRESS_ENV = "DBUS_SESSION_BUS_ADDRESS"

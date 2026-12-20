@@ -74,20 +74,29 @@ class JvmNotifierTest {
 
     private fun notifier(
         runner: RecordingRunner,
-        hostCanDisplay: Boolean = true,
+        binaryInstalled: Boolean = true,
+        busReachable: Boolean = true,
     ) = JvmNotifier(
         runCommand = { argv -> runner.run(argv) },
         // Unconfined so the command body runs inline in tests that do not need real threads.
         ioContext = Dispatchers.Unconfined,
-        hostCanAttemptDelivery = { hostCanDisplay },
+        // The two halves of the capability, injected separately because they have
+        // different lifetimes: the binary is installed for the lifetime of the host, the
+        // session bus belongs to the running session.
+        notifySendInstalled = { binaryInstalled },
+        sessionBusReachable = { busReachable },
     )
 
     @Test
     fun `the host decides support, and it is not a constant`() {
-        assertTrue(notifier(RecordingRunner(), hostCanDisplay = true).isSupported)
+        assertTrue(notifier(RecordingRunner()).isSupported)
         assertFalse(
-            notifier(RecordingRunner(), hostCanDisplay = false).isSupported,
+            notifier(RecordingRunner(), binaryInstalled = false).isSupported,
             "a host without notify-send must not claim it can show notifications",
+        )
+        assertFalse(
+            notifier(RecordingRunner(), busReachable = false).isSupported,
+            "a host whose session bus is gone must not claim it can show notifications",
         )
     }
 
@@ -109,7 +118,8 @@ class JvmNotifierTest {
                 // blocking command on that worker. An IO pool dispatcher is the production
                 // default, but hardcoding it here is the un-injected dispatcher detekt flags.
                 ioContext = Dispatchers.Unconfined,
-                hostCanAttemptDelivery = { true },
+                notifySendInstalled = { true },
+                sessionBusReachable = { true },
             )
 
         val worker =
@@ -160,7 +170,10 @@ class JvmNotifierTest {
     fun `nothing is posted when the host cannot attempt a delivery`() {
         val runner = RecordingRunner()
 
-        notifier(runner, hostCanDisplay = false)
+        // The binary is missing: nothing can ever be attempted on this host, so there is
+        // nothing to run. The session bus is not consulted here — a bus that vanished is
+        // `notify-send`'s business, and its exit code is the honest answer about it.
+        notifier(runner, binaryInstalled = false)
             .post(tag = "t", title = "x", body = "y", viewId = null)
 
         assertTrue(
@@ -179,7 +192,8 @@ class JvmNotifierTest {
                     1
                 },
                 ioContext = Dispatchers.Unconfined,
-                hostCanAttemptDelivery = { true },
+                notifySendInstalled = { true },
+                sessionBusReachable = { true },
             )
 
         val error =
@@ -206,7 +220,8 @@ class JvmNotifierTest {
                     -1
                 },
                 ioContext = Dispatchers.Unconfined,
-                hostCanAttemptDelivery = { true },
+                notifySendInstalled = { true },
+                sessionBusReachable = { true },
             )
 
         val error =
