@@ -110,10 +110,4 @@ tasks.register<JavaExec>("generatorBench") {
 tasks.withType<Test>().configureEach {
     failOnNoDiscoveredTests = true
     useJUnitPlatform()
-    systemProperty(
-        "synthetic.test.classpath",
-        sourceSets.test
-            .get()
-            .runtimeClasspath.asPath,
-    )
 }

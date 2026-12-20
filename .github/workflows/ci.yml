@@ -448,8 +448,6 @@ jobs:
         run: python3 scripts/check-memory-budget.py
       - name: gradle invocations keep one test population
         run: python3 scripts/check-gradle-test-population.py
-      - name: test-task external inputs declared
-        run: python3 scripts/check-test-task-inputs.py
       - name: room schema integrity
         run: python3 scripts/check-room-schema-integrity.py
       - name: tag entity constructions include nameNormalized
@@ -474,9 +472,11 @@ jobs:
       - name: the coverage contract holds
         run: |
           python3 scripts/check-coverage-contract.py
-          ./gradlew verifyCoverageTaskList
+          ./gradlew verifyCoverageTaskList verifyTestMemoryBudget verifyTestExternalInputs writeTestTaskModel
       - name: Coverage task list model controls
         run: COVERAGE_MODEL_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_check_coverage_task_list.py' -v
+      - name: Test infrastructure model controls
+        run: TEST_INFRA_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_gradle_test_infrastructure.py' -v
       - name: selectable text coverage
         run: python3 scripts/check-selectable-text-coverage.py --quiet --check
       - name: resource bundles stay in parity
@@ -700,7 +700,7 @@ jobs:
       # of a stale inventory is a SMALLER selection, not a red build.
       - name: Source roots inventory matches the build
         run: |
-          ./gradlew verifySourceRootsInventory -PwithPro=true --quiet
+          ./gradlew verifySourceRootsInventory verifyTestMemoryBudget verifyTestExternalInputs -PwithPro=true --quiet
           ./gradlew verifySourceRootsInventory --quiet
 
       # The facts only the build can answer, checked against the model the
@@ -1220,9 +1220,8 @@ jobs:
       # records the measurement that says the flag costs nothing measurable).
       # The CLI flag overrides the property; determinism is worth the lost
       # cross-project parallelism.
-      # The Gradle log is captured so check-test-runs.py can exempt UP-TO-DATE tasks
-      # from the freshness check (a second consecutive run would otherwise falsely flag
-      # a legitimately cached task as stale).
+      # Gradle writes test completion events for the freshness check, including
+      # UP-TO-DATE tasks. Keep the console log for diagnostics.
       # Test properties are passed as -D on the Gradle command line, NOT via
       # GRADLE_OPTS: that reaches the Gradle client JVM only, and worked before
       # solely because --no-daemon ran the build inside it. desktopApp's harness
@@ -1249,7 +1248,7 @@ jobs:
       # 109 findings, and the suite job on that same commit is green. The 109 findings
       # were invisible because nothing that read them could fail.
       #
-      # `check-test-runs.py --gradle-log build.log` did not catch it either: it reads
+      # `check-test-runs.py` did not catch it either: it reads
       # the log to exempt UP-TO-DATE tasks from its freshness floor, and a failed task
       # has run and produced XML just as a passing one has.
       #
@@ -1296,6 +1295,7 @@ jobs:
             --no-parallel \
             :mcp-server:jar \
             :shared:verifyToolSurface \
+            writeTestTaskModel \
             :shared:jvmTest \
             :core-domain:jvmTest \
             :shared:archTest \
@@ -1433,10 +1433,8 @@ jobs:
       # Three separate invocations, not one comma-separated list: each one names
       # its own targets, and a merged list would make the report say which
       # population ran, which is the question the three answers differ on.
-      # --gradle-log build.log: exempts any source set whose test task went UP-TO-DATE
-      # or FROM-CACHED from the freshness check. A test task is never FROM-CACHED
-      # (the root build file says so), but it can be UP-TO-DATE in a local run, and
-      # the exemption is what keeps that from being reported as staleness.
+      # The task completion manifest proves the age of each test result, including
+      # results Gradle reused without rewriting XML.
       # Every invocation's exit code is kept and every target is measured,
       # because the two verdicts are different investigations (check-test-runs.py
       # documents them): exit 3 = "no report at all", so no floor was compared and
@@ -1459,14 +1457,14 @@ jobs:
           # the invocation above, and a task whose suite silently stopped being
           # selected must not stay green because nobody compared its count with a
           # floor.
-          python3 scripts/check-test-runs.py --require shared:jvmTest,shared:archTest,core-domain:jvmTest,desktopApp:test,androidApp:test --since "$RUN_STARTED" --gradle-log build.log || jvm=$?
-          python3 scripts/check-test-runs.py --require shared:testAndroidHostTest --since "$RUN_STARTED" --gradle-log build.log || host=$?
+          python3 scripts/check-test-runs.py --require shared:jvmTest,shared:archTest,core-domain:jvmTest,desktopApp:test,androidApp:test --since "$RUN_STARTED" || jvm=$?
+          python3 scripts/check-test-runs.py --require shared:testAndroidHostTest --since "$RUN_STARTED" || host=$?
           # The mcp-server module keeps ONE test: the end-to-end one, which spawns the
           # jar. It is slow, so the fast population has nothing to run in that module —
           # and "nothing ran" is not a failure of a source set that has nothing to run
           # in this population. The floor is therefore compared where the test runs.
           if [ "$TEST_POPULATION" = "full" ]; then
-            python3 scripts/check-test-runs.py --require mcp-server:test --since "$RUN_STARTED" --gradle-log build.log || mcp=$?
+            python3 scripts/check-test-runs.py --require mcp-server:test --since "$RUN_STARTED" || mcp=$?
           fi
           echo "test-run verdicts — jvm/desktop: $jvm, android-host: $host, mcp-server: $mcp"
           failed=0
@@ -1753,7 +1751,7 @@ jobs:
             echo "the population '$TEST_POPULATION' does not include the slow half — it owes the reader no slow class"
             exit 0
           fi
-          python3 scripts/check-slow-tests-ran.py
+          python3 scripts/check-slow-tests-ran.py --since "$RUN_STARTED"
 
       # Detekt passed before this point — if DI/import files changed in a rebase,
       # this catches a compile break that `jvmTest` (already green) might miss.
@@ -2188,7 +2186,13 @@ jobs:
       # declares, so a module that joins the build is compiled here without
       # anybody writing its task down.
       - name: Verify coverage task list for build changes
-        run: ./gradlew verifyCoverageTaskList
+        run: ./gradlew verifyCoverageTaskList verifyTestMemoryBudget verifyTestExternalInputs writeTestTaskModel
+      # A build-only PR can change the task model without selecting static gates.
+      - uses: ./.github/actions/setup-python-tools
+        if: needs.changes.outputs.scripts != 'true' && needs.changes.outputs.gates != 'true' && needs.changes.outputs.proto != 'true'
+      - name: Verify test profiles for build-only changes
+        if: needs.changes.outputs.scripts != 'true' && needs.changes.outputs.gates != 'true' && needs.changes.outputs.proto != 'true'
+        run: python3 scripts/check-test-profiles.py
 
       - name: Compile every module
         run: |

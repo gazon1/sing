@@ -1,105 +1,9 @@
 #!/usr/bin/env python3
-"""check-memory-budget.py — every test task runs with the heap the record holds.
+"""Check the recorded daemon heap, module budget keys and Kover floor bindings.
 
-What went wrong
----------------
-The heap of a test fork was a literal string in five build scripts, and the
-heap of the Gradle daemon was a literal string in `gradle.properties`:
-
-    shared/build.gradle.kts        maxHeapSize = "1536m"   (twice)
-    desktopApp/build.gradle.kts    maxHeapSize = "1536m"
-    mcp-server/build.gradle.kts    maxHeapSize = "1536m"
-    detekt-rules/build.gradle.kts  maxHeapSize = "3g"
-    adr-cli/build.gradle.kts       maxHeapSize = "1g"
-    gradle.properties              org.gradle.jvmargs=-Xmx6144M …
-
-Six literals in five files, and the ADR that records the measurement behind
-them (`docs/decisions/2026-10-22-gradle-memory-budget.md`) was read by nobody:
-no build read it and no gate checked it. The number was a claim in prose, and
-the claim was made six times over.
-
-This is the shape the coverage floor had before its declaration was moved to
-the place Kover reads it: **a number that nobody can check is a number nobody
-enforces**. A module that raised its heap to 3 GB would still have been green
-everywhere — and the measurement behind 1536 MB would have quietly stopped
-describing the build.
-
-The rule
---------
-There is ONE record of the budget — `config/docs/gradle-memory-budget.properties`
-— and the tree is checked against it:
-
-1. Every module that declares a test task, and every module that names a heap
-   of its own, is listed in the record, under `test.heap.module.<project>`. A
-   module that is not listed has no budget, and that is a finding rather than
-   a silence. The test is the module's own build script: a module that writes
-   `maxHeapSize` at all is a module whose heap the record has to hold, whether
-   or not the script's wording happens to look like a test-task declaration.
-2. A module's `maxHeapSize` is the recorded value — either the literal, or a
-   read of the record's own line for that module. A module that hardcodes a
-   different number is a finding, and the finding names the file, the line and
-   BOTH numbers.
-3. A module that declares no heap of its own takes the record's default, and
-   the root build script has to apply that default — otherwise such a module
-   runs with whatever Gradle's default is, which is not a budget at all.
-4. The daemon heap in `gradle.properties` is the recorded one.
-   `gradle.properties` cannot interpolate a value from another file — Gradle
-   reads it before it reads anything else — so the number is written there as
-   well, and this gate is what keeps the two copies in step.
-5. Every line of the record names a module the build HAS. A line left over
-   from a module that was removed is a budget nobody checks and nobody reads,
-   and it is as dead as any other leftover — so the record is checked against
-   the build in both directions, not only one.
-
-The second half of the rule
----------------------------
-A floor is a number, and a number that lives in a place nobody reads is not a
-floor. The app coverage floor lives in `settings.gradle.kts`, because the
-aggregation plugin reads its rules from there — that half is
-`scripts/check-coverage-floor-declaration.py`'s job, and this gate does not
-repeat it.
-
-What this gate covers is the MODULE floors: a floor that measures one module
-is read by that module's own Kover extension, so its RULE lives in that
-module's own build script, and the constant it binds has to be declared
-somewhere this gate can see — in that same file, or in the settings file that
-declares every floor of this repository. A floor that is declared in the root
-build script is read by NOBODY: the root project has no Kover extension of its
-own to configure, and the aggregation plugin owns the aggregate. That is
-exactly how the app coverage floor went unenforced for months.
-
-The detekt-rules floor is a MODULE floor, and since 2026-10-23 it is declared
-in `settings.gradle.kts` like every other floor, while its RULE stays in
-`detekt-rules/build.gradle.kts` where Kover reads it. The declaration and the
-rule are two different things: the number lives in one place, the rule that
-enforces it lives where the module's Kover reads it, and the module binds the
-declared constant. What this gate checks is that the rule is where its Kover
-reads it — that the constant it binds is declared, and that no floor constant
-is declared in the root build script, where no task would ever evaluate it.
-
-What this does not do
----------------------
-It does not run Gradle, and it does not measure a byte. What it proves is the
-cheap half: that every test task in the tree runs with the heap the record
-declares, that the record itself exists, and that the floors are declared
-where their Kover reads them.
-
-The scan is textual, like the sibling gates: the repository has no Kotlin-DSL
-parser, and a comment that mentions `maxHeapSize` is stripped before the
-scan, so prose about the heap does not count as the heap.
-
-Usage:
-    python3 scripts/check-memory-budget.py            # report
-    python3 scripts/check-memory-budget.py --quiet
-    python3 scripts/check-memory-budget.py --root DIR  # another tree
-    python3 scripts/check-memory-budget.py --json
-
-Exit codes:
-    0 — every test task runs with the recorded heap, and the floors are
-        declared where their Kover reads them
-    1 — a finding
-    3 — the tree could not be read (a configuration error)
-    5 — an internal error
+Gradle's verifyTestMemoryBudget verifies the effective heap and fork ceiling
+of the live Test tasks. The daemon heap is configured before project evaluation
+and is checked here against config/docs/gradle-memory-budget.properties.
 """
 
 from __future__ import annotations
@@ -124,6 +28,7 @@ from sgate.commands.base import (  # noqa: PLC0415 — scripts are not a package
     VALIDATION_FAILURE,
     run,
 )
+from sgate.gatekit.gradle import modules
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -148,18 +53,6 @@ ROOT_BUILD_SCRIPT = "build.gradle.kts"
 
 #: The settings script — the one place the aggregation plugin reads.
 SETTINGS_SCRIPT = "settings.gradle.kts"
-
-#: A module declares a test task when its build script says so.
-_TEST_TASK = re.compile(r"(?:withType|named|register)\s*<\s*Test\s*>|useJUnitPlatform")
-
-#: `maxHeapSize = "1536m"` — a heap written as a literal.
-_MAX_HEAP_ASSIGNMENT = re.compile(r"maxHeapSize\s*=\s*([^\n]+)")
-
-#: A whole expression that is one quoted string.
-_LITERAL = re.compile(r'^"([^"]*)"$')
-
-#: `include(":shared")` — a project of the build.
-_INCLUDE = re.compile(r'^include\("(:[^"]+)"\)', re.MULTILINE)
 
 #: `org.gradle.jvmargs=-Xmx6144M …` — the daemon's heap.
 _JVM_ARGS = re.compile(r"^org\.gradle\.jvmargs\s*=\s*(.*)$", re.MULTILINE)
@@ -262,101 +155,15 @@ def _module_key(project: str) -> str:
 
 
 def _modules(tree: pathlib.Path) -> list[tuple[str, pathlib.Path]]:
-    """The projects of the build: the project path and its build script.
-
-    Only the UNCONDITIONAL includes count. `:pro` is included behind
-    `-PwithPro=true`, and the free configuration — the one the gates and the
-    coverage job run — does not contain it.
-    """
-    settings = tree / SETTINGS_SCRIPT
-    if not settings.is_file():
-        return []
-    found: list[tuple[str, pathlib.Path]] = []
-    for project in _INCLUDE.findall(settings.read_text(encoding="utf-8")):
-        directory = tree.joinpath(*project.lstrip(":").split(":"))
-        found.append((project, directory / ROOT_BUILD_SCRIPT))
-    return found
-
-
-def _declares_test_task(script: pathlib.Path) -> bool:
-    """Does this build script declare a test task?"""
-    if not script.is_file():
-        return False
-    return bool(_TEST_TASK.search(_strip_comments(script.read_text(encoding="utf-8"))))
-
-
-def _heap_declarations(script: pathlib.Path) -> list[tuple[int, str | None, str]]:
-    """The `maxHeapSize` declarations of a build script.
-
-    Each is the line it is on, the literal value (None when the heap is READ
-    rather than written), and the expression it was assigned.
-    """
-    if not script.is_file():
-        return []
-    text = _strip_comments(script.read_text(encoding="utf-8"))
-    declarations: list[tuple[int, str | None, str]] = []
-    for match in _MAX_HEAP_ASSIGNMENT.finditer(text):
-        line = text.count("\n", 0, match.start()) + 1
-        expression = match.group(1).strip()
-        literal = _LITERAL.match(expression)
-        if literal is not None:
-            declarations.append((line, literal.group(1), expression))
-        else:
-            declarations.append((line, None, expression))
-    return declarations
-
-
-def _val_statements(text: str) -> dict[str, tuple[str, int]]:
-    """The `val NAME = …` declarations of a Kotlin script.
-
-    The initializer continues on the lines below it, and every one of them is
-    indented — a top-level statement starts at column zero.
-    """
-    declarations: dict[str, tuple[str, int]] = {}
-    lines = text.split("\n")
-    for index, line in enumerate(lines):
-        match = _VAL_DECLARATION.match(line)
-        if match is None:
-            continue
-        parts = [match.group(2)]
-        for continuation in lines[index + 1:]:
-            if not continuation.strip() or not continuation[:1].isspace():
-                break
-            parts.append(continuation)
-        declarations[match.group(1)] = (" ".join(part.strip() for part in parts), index + 1)
-    return declarations
-
-
-def _read_key(text: str) -> str | None:
-    """The budget key this text reads out of the record, when it reads one."""
-    match = re.search(
-        rf"(?:getProperty\(\s*\"|\[\s*\")({re.escape(MODULE_KEY_PREFIX)}[A-Za-z0-9_.\-]+)",
-        text,
-    )
-    return match.group(1) if match else None
-
-
-def _budget_reads(text: str) -> dict[str, str]:
-    """The values that hold a budget: the name → the record key it reads.
-
-    A module reads the record into a value and hands that value to the test
-    task, so the link between the record and the heap is a name. Following the
-    name is what makes the check more than a search for a string.
-    """
-    reads: dict[str, str] = {}
-    for name, (initializer, _line) in _val_statements(text).items():
-        key = _read_key(initializer)
-        if key is not None:
-            reads[name] = key
-    return reads
+    """The project declarations, including optional modules such as Pro."""
+    return [(f":{name}", tree.joinpath(*name.split(":"), ROOT_BUILD_SCRIPT)) for name in modules(tree)]
 
 
 def _budget_findings(
     tree: pathlib.Path, record: dict[str, tuple[str, int]]
 ) -> list[str]:
-    """The findings about the test tasks' heaps and the daemon's heap."""
+    """Compare the recorded daemon heap with gradle.properties."""
     findings: list[str] = []
-    default = record.get(DEFAULT_KEY)
     daemon = record.get(DAEMON_KEY)
 
     # ── The daemon's heap ────────────────────────────────────────────────────
@@ -394,116 +201,7 @@ def _budget_findings(
                     f"heap is what the whole worktree's ceiling is made of."
                 )
 
-    # ── The test tasks' heaps ────────────────────────────────────────────────
-    root_script = tree / ROOT_BUILD_SCRIPT
-    root_text = _strip_comments(root_script.read_text(encoding="utf-8")) if root_script.is_file() else ""
-    root_applies_default = (
-        "maxHeapSize" in root_text and _reads_key(root_text, DEFAULT_KEY)
-    )
-
-    for project, script in _modules(tree):
-        declarations = _heap_declarations(script)
-        declares_test_task = _declares_test_task(script)
-        if not declarations and not declares_test_task:
-            # Neither a heap of its own nor a test task it declares: the module
-            # says nothing about a heap, so there is nothing to check.
-            continue
-        relative = script.relative_to(tree).as_posix()
-        key = _module_key(project)
-        if key not in record:
-            if declarations:
-                findings.append(
-                    f"{relative}: the module {project} names a heap of its own, and the "
-                    f"record ({RECORD}) holds no budget for it — no `{key}` line. A heap "
-                    f"that is written down in a build script and not in the record is a "
-                    f"heap nobody can check, and the record is the one place the budget "
-                    f"is written down."
-                )
-            else:
-                findings.append(
-                    f"{relative}: the module {project} declares a test task, and the record "
-                    f"({RECORD}) holds no budget for it — no `{key}` line. A module that runs "
-                    f"tests with no recorded heap is a module whose heap nobody can check, and "
-                    f"the record is the one place the budget is written down."
-                )
-            continue
-        recorded = record[key][0]
-
-        if not declarations:
-            # No heap of its own: the module takes the default, and the root
-            # has to apply it — otherwise it runs with Gradle's default, which
-            # is not a budget.
-            if default is None:
-                findings.append(
-                    f"{relative}: the module {project} declares a test task and no heap of "
-                    f"its own, and the record ({RECORD}) declares no {DEFAULT_KEY} for it to "
-                    f"take."
-                )
-            elif recorded != default[0]:
-                findings.append(
-                    f"{relative}: the module {project} declares a test task and no heap of "
-                    f"its own, and the record declares {recorded} for it — which is not the "
-                    f"default ({default[0]}). A module with no heap of its own runs with "
-                    f"the default, so the record and the build disagree about what it runs "
-                    f"with."
-                )
-            elif not root_applies_default:
-                findings.append(
-                    f"{relative}: the module {project} declares a test task and no heap of "
-                    f"its own, and {ROOT_BUILD_SCRIPT} does not apply the recorded default "
-                    f"({DEFAULT_KEY}={default[0]}) to the build's test tasks. Without it "
-                    f"this module runs with Gradle's own default heap, which is not the "
-                    f"budget the record declares."
-                )
-            continue
-
-        script_text = _strip_comments(script.read_text(encoding="utf-8"))
-        reads = _budget_reads(script_text)
-        for line, literal, expression in declarations:
-            if literal is not None:
-                if literal != recorded:
-                    findings.append(
-                        f"{relative}:{line}: the module {project} runs its test tasks with a "
-                        f"heap of {literal}, and the record declares {recorded} "
-                        f"({RECORD}, {key}). One of the two is wrong, and the measurement "
-                        f"behind the record does not describe this build any more."
-                    )
-                continue
-            # The heap is READ. It has to be the record's line for THIS module.
-            read = reads.get(expression)
-            if read is None:
-                read = _read_key(expression)
-            if read == key:
-                continue
-            if read is not None:
-                findings.append(
-                    f"{relative}:{line}: the module {project} reads the budget of another "
-                    f"module ({read}) instead of its own ({key}). A module that runs with "
-                    f"another module's heap is a module whose heap nobody checked."
-                )
-                continue
-            findings.append(
-                f"{relative}:{line}: the module {project} sets its test tasks' heap from "
-                f"{expression!r}, and not from the record ({RECORD}, {key}). A heap that is "
-                f"written anywhere but the record is a heap nobody can check against the "
-                f"measurement behind it."
-            )
     return findings
-
-
-def _reads_key(text: str, key: str) -> bool:
-    """Does the text read this key out of the record?
-
-    A read is a `getProperty("…")` or an index — the two shapes a properties
-    file is read with. A mention of the key in a message is not a read: the
-    build scripts name the key they expect in the error they throw when it is
-    missing, and that mention is not a read of the record.
-    """
-    pattern = re.escape(key)
-    return bool(
-        re.search(rf"getProperty\(\s*\"{pattern}\"\s*\)", text)
-        or re.search(rf"\[\s*\"{pattern}\"\s*\]", text)
-    )
 
 
 def _blocks(text: str, opener: re.Pattern[str]) -> list[tuple[str, int, int]]:
@@ -758,16 +456,16 @@ def cli(ctx: click.Context, quiet: bool, root: str | None, emit_json: bool) -> N
     if findings:
         click.echo("")
         click.echo(
-            "check-memory-budget: the heap of every test task, and the daemon's heap, have "
-            f"to be the ones {RECORD} declares — and every coverage floor has to be "
+            "check-memory-budget: the daemon heap has "
+            f"to be the one {RECORD} declares — and every coverage floor has to be "
             "declared where its Kover reads it."
         )
         raise ctx.exit(VALIDATION_FAILURE)
 
     if not quiet:
         click.echo(
-            "check-memory-budget: OK — every test task in the tree runs with the heap "
-            f"{RECORD} declares, the daemon's heap is the recorded one, and every coverage "
+            "check-memory-budget: OK — the daemon heap and module keys agree with "
+            f"{RECORD}, and every coverage "
             "floor is declared where its Kover reads it."
         )
     raise ctx.exit(CLEAN)

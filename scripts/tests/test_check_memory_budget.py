@@ -1,28 +1,6 @@
-"""Tests for check-memory-budget.py.
+"""Controls of the static daemon memory declaration and Kover floor binding.
 
-The gate exists because the heap of a test fork and the heap of the Gradle
-daemon were literal strings in five build scripts and in `gradle.properties`,
-and the measurement behind them lived in an ADR that no build read and no gate
-checked. The record is now a file — `config/docs/gradle-memory-budget.properties`
-— and the gate checks the tree against it.
-
-So the cases that matter are the ones a clean tree never shows:
-
-  - a module that hardcodes a heap other than the recorded one is a finding,
-    and the finding names the file, the line and BOTH numbers;
-  - a module that declares a test task and has no budget in the record at all
-    is a finding, not a silence;
-  - a module that declares no heap of its own takes the recorded default, and
-    the root build script has to apply that default — otherwise the module runs
-    with Gradle's own default, which is not a budget;
-  - a module that reads ANOTHER module's budget is a finding;
-  - the daemon's heap in `gradle.properties` has to be the recorded one —
-    `gradle.properties` cannot interpolate a value from another file, so the
-    number is written twice and the gate is what keeps the copies in step;
-  - a coverage floor has to be declared where its Kover reads it: a module
-    floor in that module's own build script, and never in the root build
-    script, where the root project has no Kover extension of its own;
-  - and a tree that satisfies every rule produces no findings at all.
+The effective Test heap and fork ceiling are checked by Gradle's model controls.
 """
 
 import importlib.util
@@ -187,101 +165,6 @@ class MemoryBudgetTest(unittest.TestCase):
     def test_a_tree_that_satisfies_the_rule_has_no_findings(self) -> None:
         self.assertEqual(self.findings(), [])
 
-    def test_a_module_with_no_heap_of_its_own_takes_the_default(self) -> None:
-        """`:adr-core` declares no `maxHeapSize` — the root applies the default.
-
-        The alternative is a module that runs with Gradle's own default heap,
-        which is not a budget at all, and nobody would notice.
-        """
-        self.assertNotIn('maxHeapSize', (self.root / 'adr-core/build.gradle.kts').read_text())
-        self.assertEqual(self.findings(), [])
-
-    # ── the heap of a test task ─────────────────────────────────────────────
-
-    def test_a_module_with_a_different_heap_is_a_finding(self) -> None:
-        """POSITIVE CONTROL: the module hardcodes a heap of its own.
-
-        The finding has to name the file, the line and BOTH numbers — the one
-        the module runs with and the one the record declares.
-        """
-        self.write(
-            'shared/build.gradle.kts',
-            SHARED_BUILD.replace('maxHeapSize = testTaskHeap', 'maxHeapSize = "2g"'),
-        )
-        findings = self.findings()
-        self.assertEqual(len(findings), 1, findings)
-        finding = findings[0]
-        self.assertIn('shared/build.gradle.kts:', finding)
-        self.assertIn('2g', finding)
-        self.assertIn('1536m', finding)
-        self.assertIn('test.heap.module.shared', finding)
-
-    def test_a_module_with_no_budget_in_the_record_is_a_finding(self) -> None:
-        """POSITIVE CONTROL: the module runs tests and the record says nothing.
-
-        This is the "a module that declares a test task and has no budget at
-        all" case: the budget is not wrong, it is absent.
-        """
-        self.write(
-            'config/docs/gradle-memory-budget.properties',
-            RECORD.replace('test.heap.module.adr-core=1536m\n', ''),
-        )
-        findings = self.findings()
-        self.assertEqual(len(findings), 1, findings)
-        self.assertIn('adr-core/build.gradle.kts', findings[0])
-        self.assertIn('no budget for it', findings[0])
-        self.assertIn('test.heap.module.adr-core', findings[0])
-
-    def test_a_module_that_reads_another_modules_budget_is_a_finding(self) -> None:
-        """POSITIVE CONTROL: the module reads the wrong line of the record."""
-        self.write(
-            'shared/build.gradle.kts',
-            SHARED_BUILD.replace('test.heap.module.shared', 'test.heap.module.desktopApp'),
-        )
-        findings = self.findings()
-        self.assertEqual(len(findings), 1, findings)
-        self.assertIn('test.heap.module.desktopApp', findings[0])
-        self.assertIn('test.heap.module.shared', findings[0])
-
-    def test_a_module_that_writes_its_heap_outside_the_record_is_a_finding(self) -> None:
-        """POSITIVE CONTROL: the heap is read from somewhere that is not the record."""
-        self.write(
-            'shared/build.gradle.kts',
-            SHARED_BUILD.replace('maxHeapSize = testTaskHeap', 'maxHeapSize = "1536m" * 2'),
-        )
-        findings = self.findings()
-        self.assertEqual(len(findings), 1, findings)
-        self.assertIn('not from the record', findings[0])
-
-    def test_a_module_that_names_a_heap_without_declaring_a_test_task_is_a_finding(self) -> None:
-        """A module's heap is checked whatever wording its script uses.
-
-        The rule used to be "the module declares a test task", read off the
-        script's wording — `withType<Test>`, `named<Test>`, `register<Test>`,
-        `useJUnitPlatform`. A module whose test tasks come from a plugin, and
-        which writes its heap inside a `tasks.named("testDebugUnitTest", …)`
-        block, says none of those words: the gate skipped the module whole,
-        and its heap was never read. A heap nobody reads is a heap nobody can
-        check, and the wording of the script is not the fact.
-        """
-        self.write(
-            'settings.gradle.kts',
-            SETTINGS + 'include(":androidApp")\n',
-        )
-        self.write(
-            'androidApp/build.gradle.kts',
-            """\
-tasks.named("testDebugUnitTest", Test::class) {
-    maxHeapSize = "8g"
-}
-""",
-        )
-        findings = self.findings()
-        self.assertEqual(len(findings), 1, findings)
-        self.assertIn('androidApp/build.gradle.kts', findings[0])
-        self.assertIn('names a heap of its own', findings[0])
-        self.assertIn('test.heap.module.androidApp', findings[0])
-
     def test_a_record_line_for_a_module_the_build_does_not_have_is_a_finding(self) -> None:
         """The record is checked against the build in both directions.
 
@@ -308,25 +191,6 @@ tasks.named("testDebugUnitTest", Test::class) {
         self.assertEqual(len(findings), 1, findings)
         self.assertIn('test.heap.module.adr-core', findings[0])
         self.assertIn('no such module', findings[0])
-
-    def test_a_root_that_does_not_apply_the_default_is_a_finding(self) -> None:
-        """POSITIVE CONTROL: a module with no heap of its own has no budget.
-
-        The root build script is what applies the recorded default to the
-        modules that name no budget of their own. Without it, those modules run
-        with Gradle's own default heap.
-        """
-        self.write(
-            'build.gradle.kts',
-            ROOT_BUILD.replace('    val defaultTestHeap = memoryBudget.getProperty("test.heap.default")\n', '')
-            .replace('        maxHeapSize = defaultTestHeap\n', ''),
-        )
-        findings = self.findings()
-        self.assertTrue(findings)
-        self.assertIn('does not apply the recorded default', findings[0])
-        self.assertIn('adr-core', findings[0])
-
-    # ── the daemon's heap ───────────────────────────────────────────────────
 
     def test_a_daemon_heap_that_is_not_the_recorded_one_is_a_finding(self) -> None:
         """POSITIVE CONTROL: `gradle.properties` carries another heap.
@@ -429,8 +293,8 @@ tasks.named("testDebugUnitTest", Test::class) {
         self.assertIn('OK', result.output)
 
         self.write(
-            'shared/build.gradle.kts',
-            SHARED_BUILD.replace('maxHeapSize = testTaskHeap', 'maxHeapSize = "2g"'),
+            'gradle.properties',
+            'org.gradle.jvmargs=-Xmx2g\n',
         )
         result = runner.invoke(mod.cli, ['--root', str(self.root)])
         self.assertEqual(result.exit_code, 1, result.output)
@@ -451,8 +315,8 @@ tasks.named("testDebugUnitTest", Test::class) {
         self.assertEqual(verdict['warnings'], [])
 
         self.write(
-            'shared/build.gradle.kts',
-            SHARED_BUILD.replace('maxHeapSize = testTaskHeap', 'maxHeapSize = "2g"'),
+            'gradle.properties',
+            'org.gradle.jvmargs=-Xmx2g\n',
         )
         result = runner.invoke(mod.cli, ['--root', str(self.root), '--json'])
         self.assertEqual(result.exit_code, 1, result.output)

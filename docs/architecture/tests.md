@@ -566,6 +566,18 @@ warn`): шаг с `always()` выполняется и тогда, когда о
 место. Без этого `python3 scripts/test-evidence.py --profile e2e` рапортовал бы «доказательств
 нет» при прогоне, где они лежат.
 
+Gradle экспортирует фактические задачи, source roots, фильтры и каталоги JUnit
+отчётов командой `./gw writeTestTaskModel`. Модель хранится в
+`build/test-task-model/model.tsv` и используется `check-test-profiles.py` и
+`check-slow-tests-ran.py`. В CI и `hk` модель строится перед её чтением.
+
+`./gw verifyTestMemoryBudget verifyTestExternalInputs` проверяет конечную
+конфигурацию `Test`. Heap и потолок числа fork-процессов задаёт
+`config/docs/gradle-memory-budget.properties`. Свойство тестовой JVM, которое
+указывает на внешний корень, объявляется через `externalTestPath` вместе с
+соответствующим входом задачи. Для ограниченной выборки файлов используется
+`externalTestTree`. Чтение файлов другими способами требует явных task inputs.
+
 Правила, которые держит гейт `scripts/check-test-profiles.py`:
 
 1. Словарь закрыт: ровно `fast`, `full`, `device`, `e2e`, `all`.
@@ -587,6 +599,13 @@ warn`): шаг с `always()` выполняется и тогда, когда о
 не запускали, — это свидетельство о другом исполнении.
 
 ## Доказательства прогона
+
+`run-manifest.properties` рядом с JUnit XML описывает результат тестовой
+задачи. Gradle отдельно записывает её исход, время начала и завершения в
+`build/test-run-outcomes/`. `check-test-runs.py --since` и
+`check-slow-tests-ran.py --since` проверяют актуальное событие успешного
+выполнения и принадлежность результата задаче. `UP-TO-DATE` позволяет
+использовать уже существующий JUnit XML при подтверждённом новом событии.
 
 **`scripts/test-evidence.py`** собирает из JUnit-отчётов индекс: что запускалось, чем
 закончилось и где лежит бандл упавшего теста. Он пишет два файла — `index.md` (человек) и

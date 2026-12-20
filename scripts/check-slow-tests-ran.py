@@ -35,6 +35,7 @@ repository keeps paying for; a missing report is reported as a missing
 report.
 
 Usage:
+    ./gw writeTestTaskModel                            # live model first
     python3 scripts/check-slow-tests-ran.py            # report
     python3 scripts/check-slow-tests-ran.py --quiet
 """
@@ -43,6 +44,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 import sys
 
 import click
@@ -52,14 +54,14 @@ import click
 _SCRIPTS_SRC = str(pathlib.Path(__file__).resolve().parent / 'src')
 if _SCRIPTS_SRC not in sys.path:
     sys.path.insert(0, _SCRIPTS_SRC)
-# The architecture suite's declaration lives next to this script, and the
-# reader of it is the one implementation of "what the arch suite is".
-_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
-
-import arch_suite  # noqa: PLC0415 — scripts are not a package
+import workflow_gradle as wg  # noqa: PLC0415 — scripts are not a package
+from scanners.source_text import strip_code
 from sgate.commands.base import run
+from sgate.gatekit.gradle import (
+    read_test_result_manifest,
+    read_test_task_model,
+    results_in_window,
+)
 from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file_raw
 
 CLEAN = 0
@@ -67,24 +69,30 @@ VALIDATION_FAILURE = 1
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-#: Where a source root's tests report, and where their source lives.
-#: The report of a `slow` class that never ran is a missing file, and a
-#: missing file is what this gate is about.
-SOURCES = (
-    ('shared/src/commonTest/kotlin', 'shared/build/test-results/jvmTest'),
-    # The architecture gates have a task of their own, so their report lands in
-    # its own directory — and they live inside this source root. Both
-    # directories are read: a slow class ran if a report of it exists in
-    # either. The architecture directory is the one the DECLARATION holds
-    # (`config/docs/arch-suite.properties`), the same one the build writes to.
-    ('shared/src/jvmTest/kotlin', ('shared/build/test-results/jvmTest', arch_suite.report_dir())),
-    ('shared/src/androidHostTest/kotlin', 'shared/build/test-results/testAndroidHostTest'),
-    ('desktopApp/src/jvmTest/kotlin', 'desktopApp/build/test-results/test'),
-    ('mcp-server/src/test/kotlin', 'mcp-server/build/test-results/test'),
-    ('detekt-rules/src/test/kotlin', 'detekt-rules/build/test-results/test'),
-    ('adr-cli/src/test/kotlin', 'adr-cli/build/test-results/test'),
-    ('adr-core/src/jvmTest/kotlin', 'adr-core/build/test-results/jvmTest'),
-)
+def source_reports(root: pathlib.Path, since: float | None = None) -> dict[str, tuple[str, ...]]:
+    """Map the full profile's live source roots to their actual report directories."""
+    model = read_test_task_model(root)
+    tasks = wg.profile_tasks("full", root / "config/test-profiles.properties")
+    mapped: dict[str, set[str]] = {}
+    for name in tasks:
+        task = model.get(f":{name}")
+        if task is None or not task.enabled or task.kind != "jvm":
+            raise RuntimeError(f"full profile task {name} is absent or disabled in the Gradle model")
+        for source in task.roots:
+            reports = mapped.setdefault(source, set())
+            for report in task.reports:
+                if since is not None:
+                    directory = root / report
+                    manifest = read_test_result_manifest(directory) or {}
+                    actual = manifest.get("taskPath", "")
+                    actual_task = model.get(actual)
+                    if actual_task is None or report not in actual_task.reports:
+                        continue
+                    if not results_in_window(root, actual, directory, since):
+                        continue
+                reports.add(report)
+    return {source: tuple(sorted(reports)) for source, reports in mapped.items()}
+
 
 #: The fewest slow classes the check must look at. It is a backstop, not the
 #: completeness guard: a module dropping out of the mapping is caught by
@@ -143,20 +151,6 @@ def is_slow(tags: list[str]) -> bool:
     return SLOW_TAG in tags
 
 
-def slow_classes(source_root: pathlib.Path) -> set[str]:
-    """The names of the slow classes a source root declares."""
-    if not source_root.is_dir():
-        return set()
-    scanner = _scanner()
-    names: set[str] = set()
-    for source_file in sorted(source_root.rglob('*Test.kt')):
-        source = source_file.read_text(encoding='utf-8', errors='replace')
-        for name in scanner.test_classes_in(source):
-            if is_slow(scanner.read_tags(source, name)):
-                names.add(name)
-    return names
-
-
 def reported_suites(results_dir: pathlib.Path) -> dict[str, int]:
     """Class name -> number of skipped tests, from the JUnit report."""
     suites: dict[str, int] = {}
@@ -169,16 +163,20 @@ def reported_suites(results_dir: pathlib.Path) -> dict[str, int]:
             continue
         if root.tag != 'testsuite':
             continue
-        name = root.get('name')
-        if not name:
+        if int(root.get('tests', 0) or 0) == 0:
             continue
-        # A Kotlin Multiplatform suite is named `<ClassName>[<target>]` —
-        # `ArchitectureTest[jvm]` — while the scanner yields the bare class
-        # name. Without stripping the target suffix, every slow class in a
-        # KMP module reads as "did not run" although it ran, and the gate
-        # fails on every run of the very tree it is meant to protect.
-        key = name.rsplit('.', 1)[-1].split('[')[0]
-        suites[key] = suites.get(key, 0) + int(root.get('skipped', 0) or 0)
+        # KMP's suite display name may omit the package, while each testcase
+        # has the JVM class name. Gradle also uses that name in its XML filename.
+        cases = root.findall('testcase')
+        classes = {case.get('classname', '').split('[')[0] for case in cases if case.get('classname')}
+        if len(classes) <= 1:
+            name = next(iter(classes), xml.stem.removeprefix('TEST-').split('[')[0])
+            suites[name] = suites.get(name, 0) + int(root.get('skipped', 0) or 0)
+        else:
+            for case in cases:
+                name = case.get('classname', '').split('[')[0]
+                if name:
+                    suites[name] = suites.get(name, 0) + (case.find('skipped') is not None)
     return suites
 
 
@@ -189,9 +187,11 @@ def test_roots(tree: pathlib.Path) -> list[pathlib.Path]:
     included builds, and a slow class in one of them runs nowhere in CI —
     the same hole the mapping once had in two top-level modules.
     """
-    roots: list[pathlib.Path] = []
+    roots: set[pathlib.Path] = set()
+    if (tree / "build/test-task-model/model.tsv").is_file():
+        roots.update(tree / path for row in read_test_task_model(tree).values() if row.kind == "source" for path in row.roots)
     for dirpath, dirnames, filenames in os.walk(tree):
-        dirnames[:] = [d for d in dirnames if d not in ('build', '.gradle', '.git')]
+        dirnames[:] = [d for d in dirnames if d not in ('build', 'build-cache', '.gradle', '.git', '.gradle-user-home')]
         if 'build.gradle.kts' not in filenames:
             continue
         sources = pathlib.Path(dirpath) / 'src'
@@ -204,8 +204,8 @@ def test_roots(tree: pathlib.Path) -> list[pathlib.Path]:
                 continue
             kotlin = candidate / 'kotlin'
             if kotlin.is_dir():
-                roots.append(kotlin)
-    return roots
+                roots.add(kotlin)
+    return sorted(roots)
 
 
 def unmapped_slow_classes(root: pathlib.Path, mapped: set[str]) -> list[str]:
@@ -222,49 +222,53 @@ def unmapped_slow_classes(root: pathlib.Path, mapped: set[str]) -> list[str]:
             relative = str(source_root.relative_to(root))
         except ValueError:
             continue
-        if relative in mapped:
-            continue
         for source_file in sorted(source_root.rglob('*Test.kt')):
+            if any(source_file.relative_to(root).is_relative_to(candidate) for candidate in mapped):
+                continue
             source = source_file.read_text(encoding='utf-8', errors='replace')
             for name in scanner.test_classes_in(source):
                 if is_slow(scanner.read_tags(source, name)):
                     unmapped.append(f'{relative}:{name}')
-    return sorted(unmapped)
+    return sorted(set(unmapped))
 
 
-def find_problems(root: pathlib.Path) -> tuple[list[str], list[str]]:
+def find_problems(root: pathlib.Path, mapping: dict[str, tuple[str, ...]] | None = None) -> tuple[list[str], list[str]]:
     """The slow classes that did not run, and the ones that were skipped."""
     problems: list[str] = []
     checked: list[str] = []
 
-    for source_rel, results_rel in SOURCES:
-        source_root = root / source_rel
-        results_dirs = results_rel if isinstance(results_rel, tuple) else (results_rel,)
-        expected = slow_classes(source_root)
-        if not expected:
+    mapping = source_reports(root) if mapping is None else mapping
+    candidates: dict[pathlib.Path, set[str]] = {}
+    for source_rel, results_dirs in mapping.items():
+        for source_file in (root / source_rel).rglob('*Test.kt'):
+            candidates.setdefault(source_file, set()).update(results_dirs)
+    scanner = _scanner()
+    reports = {
+        directory: reported_suites(root / directory)
+        for directory in {directory for dirs in candidates.values() for directory in dirs}
+    }
+    for source_file, directories in sorted(candidates.items()):
+        source = source_file.read_text(encoding='utf-8', errors='replace')
+        names = {name for name in scanner.test_classes_in(source) if is_slow(scanner.read_tags(source, name))}
+        if not names:
             continue
-
+        package = re.search(r"(?m)^\s*package\s+([\w.]+)", strip_code(source))
+        prefix = f"{package.group(1)}." if package else ""
+        expected = {prefix + name for name in names}
+        results_dirs = tuple(sorted(directories))
         if not any((root / one).is_dir() for one in results_dirs):
-            problems.append(
-                f'no report at {results_rel} — the slow classes of {source_rel} '
-                f'({", ".join(sorted(expected))}) cannot be seen'
-            )
+            problems.append(f'no report at {results_dirs} — the slow classes of {source_file.relative_to(root)} cannot be seen')
             continue
-
         suites: dict[str, int] = {}
         for one in results_dirs:
-            for name, skipped in reported_suites(root / one).items():
+            for name, skipped in reports[one].items():
                 suites[name] = suites.get(name, 0) + skipped
         for name in sorted(expected):
             checked.append(name)
             if name not in suites:
-                problems.append(
-                    f'{name} is tagged slow and did not run: no suite in {results_rel}'
-                )
+                problems.append(f'{name} is tagged slow and did not run: no suite in {results_dirs}')
             elif suites[name]:
-                problems.append(
-                    f'{name} is tagged slow and {suites[name]} of its tests were skipped'
-                )
+                problems.append(f'{name} is tagged slow and {suites[name]} of its tests were skipped')
 
     return problems, checked
 
@@ -276,15 +280,21 @@ def find_problems(root: pathlib.Path) -> tuple[list[str], list[str]]:
     default=None,
     help='the tree to read (default: the repository this script lives in)',
 )
+@click.option("--since", type=float, default=None, help="Require a successful Gradle completion since this epoch time.")
 @click.pass_context
-def cli(ctx: click.Context, quiet: bool, root: str | None) -> None:
+def cli(ctx: click.Context, quiet: bool, root: str | None, since: float | None) -> None:
     tree = pathlib.Path(root).resolve() if root else ROOT
-    problems, checked = find_problems(tree)
+    try:
+        mapping = source_reports(tree, since)
+        problems, checked = find_problems(tree, mapping)
+    except (OSError, RuntimeError) as exc:
+        click.echo(f"ERROR: {exc}")
+        raise ctx.exit(VALIDATION_FAILURE)
 
     for problem in problems:
         click.echo(f'ERROR: {problem}')
 
-    unmapped = unmapped_slow_classes(tree, {source for source, _ in SOURCES})
+    unmapped = unmapped_slow_classes(tree, set(mapping))
     for entry in unmapped:
         click.echo(
             f'ERROR: {entry} is tagged slow and lives in a root the gate does not map — '

@@ -10,6 +10,7 @@ are the answer to that.
 """
 
 import contextlib
+import hashlib
 import importlib.util
 import io
 import os
@@ -123,6 +124,45 @@ class TestBaselineParsing(unittest.TestCase):
 
 
 class TestFreshness(unittest.TestCase):
+    def test_completion_events_distinguish_reused_and_stale_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = pathlib.Path(tmp)
+            report = tree / 'results'
+            write_suite(report, 'A', 50)
+            task = ':shared:jvmTest'
+            event_file = tree / 'build/test-run-outcomes/shared/jvmTest.properties'
+            event_file.parent.mkdir(parents=True)
+            # The XML and result manifest are an older successful result.
+            (report / 'run-manifest.properties').write_text(
+                f'taskPath={task}\nfinishedAt=1000\npartial=false\n', encoding='utf-8',
+            )
+            def write_event(outcome: str) -> None:
+                digest = hashlib.sha256((report / 'run-manifest.properties').read_bytes()).hexdigest()
+                event_file.write_text(
+                    f'task={task}\noutcome={outcome}\nstartedAt=2000\nfinishedAt=3000\n'
+                    f'resultDirectory={report}\nmanifestSha256={digest}\n', encoding='utf-8',
+                )
+
+            for outcome, expected in (
+                ('UP-TO-DATE', True), ('FROM-CACHE', True), ('EXECUTED', False),
+                ('NO-SOURCE', False), ('SKIPPED', False), ('FAILED', False),
+            ):
+                with self.subTest(outcome=outcome):
+                    write_event(outcome)
+                    self.assertEqual(ctr.results_in_window(tree, task, report, 2), expected)
+                    self.assertFalse(ctr.results_in_window(tree, task, report, 4))
+            (report / 'run-manifest.properties').write_text(f'taskPath={task}\nfinishedAt=2500\n')
+            write_event('EXECUTED')
+            self.assertTrue(ctr.results_in_window(tree, task, report, 2))
+            self.assertFalse(ctr.results_in_window(tree, ':shared:archTest', report, 2))
+            redirected = tree / 'redirected'
+            redirected.mkdir()
+            (redirected / 'run-manifest.properties').write_bytes((report / 'run-manifest.properties').read_bytes())
+            self.assertFalse(ctr.results_in_window(tree, task, redirected, 2))
+            (report / 'run-manifest.properties').write_text(f'taskPath={task}\nfinishedAt=2500\npopulation=full\n')
+            self.assertFalse(ctr.results_in_window(tree, task, report, 2))
+
+
     """A floor satisfied by yesterday's XML is not evidence about today."""
 
     def test_newest_report_is_none_when_absent(self):
@@ -181,6 +221,29 @@ class TestFreshness(unittest.TestCase):
             self.assertEqual(ctr.main(), 1)
         finally:
             ctr.ROOT, ctr.BASELINE, ctr.SOURCE_SETS, ctr.EXPECTED_CLASS_SOURCES, sys.argv = saved
+
+    def test_freshness_counts_the_actual_redirected_report(self):
+        saved = (ctr.ROOT, ctr.BASELINE, ctr.SOURCE_SETS, ctr.EXPECTED_CLASS_SOURCES, sys.argv)
+        with tempfile.TemporaryDirectory() as tmp:
+            ctr.ROOT = pathlib.Path(tmp)
+            ctr.BASELINE = ctr.ROOT / "baseline.txt"
+            ctr.SOURCE_SETS = {"shared:jvmTest": "old-results"}
+            ctr.EXPECTED_CLASS_SOURCES = {}
+            try:
+                write_suite(ctr.ROOT / "old-results", "Old", tests=1)
+                actual = ctr.ROOT / "redirected"
+                write_suite(actual, "Actual", tests=50)
+                (actual / "run-manifest.properties").write_text("taskPath=:shared:jvmTest\nfinishedAt=2500\npartial=false\n")
+                digest = hashlib.sha256((actual / "run-manifest.properties").read_bytes()).hexdigest()
+                event = ctr.ROOT / "build/test-run-outcomes/shared/jvmTest.properties"
+                event.parent.mkdir(parents=True)
+                event.write_text(f"task=:shared:jvmTest\noutcome=EXECUTED\nstartedAt=2000\nfinishedAt=3000\n"
+                                 f"resultDirectory={actual}\nmanifestSha256={digest}\n")
+                ctr.BASELINE.write_text("shared:jvmTest 1 50 0\n")
+                sys.argv = ["check-test-runs.py", "--quiet", "--require", "shared:jvmTest", "--since", "2"]
+                self.assertEqual(ctr.main(), 0)
+            finally:
+                ctr.ROOT, ctr.BASELINE, ctr.SOURCE_SETS, ctr.EXPECTED_CLASS_SOURCES, sys.argv = saved
 
     def test_since_and_max_age_are_mutually_exclusive(self):
         saved = sys.argv

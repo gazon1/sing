@@ -59,29 +59,20 @@ pass/fail without reporting *how much ran* is not a baseline.
 
 ## Freshness
 
-The gate reads whatever JUnit XML is on disk, and Gradle only rewrites a source
-set's directory when that task actually runs. A partial run therefore leaves the
-other sets' results from hours or days earlier, and the floor is satisfied by a run
-that never happened — which is the same defect as the one this script exists to
-catch, one level down. It bit while recording this baseline: `desktopApp:test` read
-27 classes / 77 tests from a leftover `-Ptest.tags=fast,slow` run while a plain
-`./gradlew :desktopApp:test` executes 10 / 30.
+Gradle only rewrites JUnit XML when a test task actually runs. A local
+incremental run may reuse valid XML, while a partial invocation may leave
+unrelated tasks' reports from an earlier run. The separate Gradle completion
+manifest resolves the difference.
 
-Two options, because one of them is wrong in a way that only shows up locally:
+- `--since <epoch-seconds>` requires a successful completion since the start
+  of the current job.
+- `--max-age <seconds>` requires a successful completion within the local
+  freshness window.
 
-- `--since <epoch-seconds>` — **strict**: a source set whose newest report predates
-  the instant is reported as produced nothing. Correct in CI, where the checkout is
-  fresh and every test task runs.
-- `--max-age <seconds>` — **tolerant**: the same check with a window. Correct for a
-  local loop, and it exists because of a measured failure mode: when a test task is
-  UP-TO-DATE, Gradle does not rewrite its results directory, so `--since` marks a
-  perfectly valid run as stale. Two consecutive `check.sh` invocations would fail the
-  second one for having reused correct results.
-
-**`--gradle-log PATH`** — passes the Gradle build log. Any source set whose test
-task appears in it with `UP-TO-DATE` or `FROM-CACHE` has its XML from a *previous*
-run and is exempt from the freshness check. This prevents a cached task from being
-falsely flagged as stale on a second consecutive run.
+The event records EXECUTED, UP-TO-DATE or FROM-CACHE and its timestamp outside
+the test output directory. A recent successful event permits reading the
+matching XML even when Gradle reused it. Missing, stale, failed or skipped
+events cannot satisfy a required freshness window.
 
 `./check.sh` uses `--max-age`; CI uses `--since`.
 
@@ -163,6 +154,7 @@ if _SCRIPTS_DIR not in sys.path:
 
 import arch_suite  # noqa: PLC0415 — scripts are not a package
 from sgate.commands.base import run  # noqa: PLC0415 — scripts are not a package
+from sgate.gatekit.gradle import read_test_outcome, read_test_result_manifest, results_in_window
 from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file_raw  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -184,46 +176,9 @@ SOURCE_SETS = {
 
 SUITE_RE = re.compile(r'tests="(\d+)"')
 
-# Reverse index: Gradle task path -> SOURCE_SETS label (built from SOURCE_SETS below).
-_TASK_PATH_TO_LABEL: dict[str, str] = {
-    ":shared:jvmTest": "shared:jvmTest",
-    ":shared:archTest": "shared:archTest",
-    ":shared:testAndroidHostTest": "shared:testAndroidHostTest",
-    ":core-domain:jvmTest": "core-domain:jvmTest",
-    ":desktopApp:test": "desktopApp:test",
-    ":mcp-server:test": "mcp-server:test",
-    ":androidApp:test": "androidApp:test",
-    ":androidApp:testDebugUnitTest": "androidApp:test",
-}
-
-#: Pattern matching a Gradle task outcome line in the build log.
-#: "> Task :shared:jvmTest UP-TO-DATE"
-#: "> Task :desktopApp:test FROM-CACHE"
-TASK_OUTCOME_RE = re.compile(r"^> Task (?P<path>:[\w:.-]+)\s+(?P<outcome>UP-TO-DATE|FROM-CACHE)\s*$")
-
-NOT_EXECUTED = {"UP-TO-DATE", "FROM-CACHE"}
-
-
-def parse_gradle_log_up_to_date(log_path: pathlib.Path) -> set[str]:
-    """Return the set of source-set labels whose test task went UP-TO-DATE or FROM-CACHE.
-
-    When a test task is served from Gradle's cache, it does not rewrite its output
-    directory. The XML on disk is therefore older than the job's start time, and a
-    freshness check that does not account for this would report every cached task as
-    stale — even though the cached result is valid and the staleness is expected.
-    """
-    up_to_date: set[str] = set()
-    try:
-        text = log_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return up_to_date
-    for line in text.splitlines():
-        m = TASK_OUTCOME_RE.match(line)
-        if m:
-            label = _TASK_PATH_TO_LABEL.get(m.group("path"))
-            if label and m.group("outcome") in NOT_EXECUTED:
-                up_to_date.add(label)
-    return up_to_date
+# The Android aggregate is a lifecycle task; the variant writes the report.
+def result_task(label: str) -> str:
+    return ":androidApp:testDebugUnitTest" if label == "androidApp:test" else f":{label}"
 
 
 #: Gradle writes suite names in two shapes and this gate has to read both:
@@ -449,7 +404,9 @@ def expected_slow_classes(label: str):
     return expected_classes_with_tag(label, "slow")
 
 
-def population_includes_slow(label: str, executed: set[str], slow_expected: set[str]) -> bool:
+def population_includes_slow(
+    label: str, executed: set[str], slow_expected: set[str], detail_dir: pathlib.Path | None = None,
+) -> bool:
     """Did this run measure a population that includes `@Tag("slow")` classes?
 
     Two signals, in order of authority:
@@ -468,7 +425,7 @@ def population_includes_slow(label: str, executed: set[str], slow_expected: set[
     class at all is indistinguishable from a deliberate fast-only run. That is
     why signal 1 exists, and why the manifest writes the selector down.
     """
-    manifest = read_run_manifest(ROOT / SOURCE_SETS[label])
+    manifest = read_run_manifest(detail_dir if detail_dir is not None else ROOT / SOURCE_SETS[label])
     if manifest:
         population = manifest.get("population", "")
         if population:
@@ -508,23 +465,8 @@ def missing_classes(expected: set[str], executed: set[str]) -> list[str]:
 
 
 def read_run_manifest(detail_dir: pathlib.Path):
-    """The manifest the root build script writes beside the XML, or None.
-
-    Absent is normal and means "before this existed", not "filtered": a tree whose test
-    task predates the manifest must not be reported as a filtered run. So this returns None
-    and every caller treats missing as unknown rather than as a verdict.
-    """
-    path = detail_dir / "run-manifest.properties"
-    if not path.is_file():
-        return None
-    fields = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        fields[key.strip()] = value.strip()
-    return fields
+    """Read result metadata alongside the XML, including legacy reports."""
+    return read_test_result_manifest(detail_dir)
 
 
 def newest_report(detail_dir: pathlib.Path):
@@ -654,16 +596,6 @@ EXIT_NO_RUN = 3
     help="comma-separated source sets that MUST have produced results in this job "
          "(e.g. shared:jvmTest,desktopApp:test); others are skipped when absent",
 )
-@click.option(
-    "--gradle-log",
-    type=click.Path(path_type=pathlib.Path),
-    default=None,
-    metavar="PATH",
-    help="path to the Gradle build log. When a source set's test task appears here "
-         "with UP-TO-DATE or FROM-CACHE, its JUnit XML is not rewritten and the "
-         "--since freshness check is skipped for that set. This prevents a cached "
-         "task from being incorrectly flagged as stale.",
-)
 @click.pass_context
 def cli(
     ctx: click.Context,
@@ -673,7 +605,6 @@ def cli(
     update_baseline: bool,
     allow_drop: bool,
     require: str,
-    gradle_log: pathlib.Path | None,
 ) -> None:
     if since is not None and max_age is not None:
         click.echo("--since and --max-age are mutually exclusive", err=True)
@@ -681,30 +612,25 @@ def cli(
 
     required = {r.strip() for r in require.split(",") if r.strip()}
 
-    # Which source sets went UP-TO-DATE or FROM-CACHE in this Gradle run. Their XML
-    # on disk is from a previous run and is legitimately older — do not flag as stale.
-    up_to_date: set[str] = set()
-    if gradle_log:
-        up_to_date = parse_gradle_log_up_to_date(gradle_log)
-        if up_to_date:
-            print(f"  note: UP-TO-DATE in log: {', '.join(sorted(up_to_date))} — freshness check skipped for these")
-
+    cutoff = since if since is not None else (time.time() - max_age if max_age is not None else None)
     observed = {}
+    observed_dirs = {}
     stale = []
     for label, rel in SOURCE_SETS.items():
         detail_dir = ROOT / rel
-        newest = newest_report(detail_dir)
-        if newest is not None:
-            # A set that went UP-TO-DATE/FROM-CACHE in the log has a legitimately older
-            # XML file and must not be flagged as stale.
-            if label not in up_to_date:
-                if since is not None and newest < since:
+        if cutoff is not None:
+            task = result_task(label)
+            event = read_test_outcome(ROOT, task)
+            if event and event.get("resultDirectory"):
+                detail_dir = pathlib.Path(event["resultDirectory"])
+            if not results_in_window(ROOT, task, detail_dir, cutoff):
+                if newest_report(detail_dir) is not None or newest_report(ROOT / rel) is not None:
                     stale.append(label)
-                elif max_age is not None and newest < time.time() - max_age:
-                    stale.append(label)
-        found = count(detail_dir, since=since, max_age=max_age)
+                continue
+        found = count(detail_dir)
         if found:
             observed[label] = found
+            observed_dirs[label] = detail_dir
 
     if update_baseline:
         # Only the block between the markers is generated. Everything outside it is
@@ -881,8 +807,8 @@ def cli(
             if label in required:
                 if label in stale:
                     regressions.append(
-                        f"{label}: results on disk are older than --since — they are "
-                        f"from an earlier run, not this one"
+                        f"{label}: no successful Gradle test completion in the requested window; "
+                        f"results on disk do not prove this run"
                     )
                 else:
                     nothing_ran.append(
@@ -965,7 +891,7 @@ def cli(
             continue
         if expected is None:
             continue
-        detail_dir = ROOT / SOURCE_SETS[label]
+        detail_dir = observed_dirs[label]
         executed = executed_classes(detail_dir)
         missing = missing_classes(expected, executed)
         if missing:
@@ -990,7 +916,7 @@ def cli(
             continue
         if not slow_expected:
             continue
-        if not population_includes_slow(label, executed, slow_expected):
+        if not population_includes_slow(label, executed, slow_expected, detail_dir):
             # A fast-only population: slow classes were not supposed to run.
             continue
         missing_slow = missing_classes(slow_expected, executed)
@@ -1027,7 +953,7 @@ def cli(
             print(f"  {line}", file=sys.stderr)
 
         partial = [
-            (label, read_run_manifest(ROOT / SOURCE_SETS[label]))
+            (label, read_run_manifest(observed_dirs[label]))
             for label in sorted(observed)
             if label in SOURCE_SETS
         ]
@@ -1059,8 +985,7 @@ def cli(
                 )
             print(
                 "Re-run without --tests before reading anything into the numbers above.\n"
-                "Gradle leaves no other trace of a narrowed run, which is why "
-                "shared/build.gradle.kts writes the manifest next to the XML.",
+                "The root build writes the test filter in the manifest next to the XML.",
                 file=sys.stderr,
             )
             raise ctx.exit(1)

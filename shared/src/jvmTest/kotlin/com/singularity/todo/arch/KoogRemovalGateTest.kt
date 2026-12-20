@@ -209,6 +209,6 @@ class KoogRemovalGateTest {
         const val SELF_FILE_NAME = "KoogRemovalGateTest.kt"
 
         val EXCLUDED_DIRECTORIES =
-            setOf("build", "node_modules", "out", "target")
+            setOf("build", "build-cache", "node_modules", "out", "target")
     }
 }

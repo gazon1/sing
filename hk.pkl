@@ -80,11 +80,6 @@ hooks {
         check = "python3 scripts/check-gradle-test-population.py"
       }
 
-      ["gate: test-task external inputs declared"] {
-        exclusive = true
-        check = "python3 scripts/check-test-task-inputs.py"
-      }
-
       ["gate: room schema integrity"] {
         exclusive = true
         check = "python3 scripts/check-room-schema-integrity.py"
@@ -338,7 +333,7 @@ hooks {
 
       ["gate: the test profiles agree with the repository"] {
         exclusive = true
-        check = "python3 scripts/check-test-profiles.py"
+        check = "./gw verifyTestMemoryBudget verifyTestExternalInputs writeTestTaskModel --quiet && python3 scripts/check-test-profiles.py"
       }
 
       ["ktlint (formatting)"] {

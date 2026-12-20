@@ -107,6 +107,8 @@ class SlowTestsRanTest(unittest.TestCase):
         self.source.mkdir(parents=True)
         self.results = self.root / 'shared' / 'build' / 'test-results' / 'jvmTest'
         self.results.mkdir(parents=True)
+        self.mapping = {str(self.source.relative_to(self.root)): (str(self.results.relative_to(self.root)),)}
+
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -122,20 +124,20 @@ class SlowTestsRanTest(unittest.TestCase):
     def test_a_slow_class_without_a_suite_is_a_finding(self) -> None:
         self._source('SlowTest.kt', SLOW_SOURCE)
 
-        problems, checked = mod.find_problems(self.root)
+        problems, checked = mod.find_problems(self.root, self.mapping)
 
         self.assertEqual(1, len(problems), 'a slow class that did not run is the gap')
         self.assertIn('SlowTest', problems[0])
-        self.assertEqual(['SlowTest'], checked)
+        self.assertEqual(['com.singularity.todo.SlowTest'], checked)
 
     def test_a_slow_class_that_ran_is_clean(self) -> None:
         self._source('SlowTest.kt', SLOW_SOURCE)
         self._suite('com.singularity.todo.SlowTest')
 
-        problems, checked = mod.find_problems(self.root)
+        problems, checked = mod.find_problems(self.root, self.mapping)
 
         self.assertEqual([], problems)
-        self.assertEqual(['SlowTest'], checked)
+        self.assertEqual(['com.singularity.todo.SlowTest'], checked)
 
     def test_a_kotlin_multiplatform_suite_name_is_recognised(self) -> None:
         # A KMP suite is named `<ClassName>[<target>]` — `SlowTest[jvm]` — while
@@ -146,12 +148,22 @@ class SlowTestsRanTest(unittest.TestCase):
         # protect. The regression test is here so that the suffix cannot be
         # dropped without a red test.
         self._source('SlowTest.kt', SLOW_SOURCE)
-        self._suite('com.singularity.todo.SlowTest[jvm]')
+        self._suite('com.singularity.todo.SlowTest')
+        path = self.results / 'TEST-com.singularity.todo.SlowTest.xml'
+        path.write_text(path.read_text().replace('name="com.singularity.todo.SlowTest" tests=', 'name="SlowTest[jvm]" tests='))
 
-        problems, checked = mod.find_problems(self.root)
+        problems, checked = mod.find_problems(self.root, self.mapping)
 
         self.assertEqual([], problems, 'a KMP suite name is the same class')
-        self.assertEqual(['SlowTest'], checked)
+        self.assertEqual(['com.singularity.todo.SlowTest'], checked)
+
+    def test_identical_simple_names_in_different_packages_require_both_reports(self) -> None:
+        self._source('SlowTest.kt', SLOW_SOURCE)
+        self._source('OtherSlowTest.kt', SLOW_SOURCE.replace('package com.singularity.todo', 'package example.other'))
+        self._suite('com.singularity.todo.SlowTest')
+        findings, _ = mod.find_problems(self.root, self.mapping)
+        self.assertEqual(1, len(findings))
+        self.assertIn('example.other.SlowTest', findings[0])
 
     def test_a_slow_class_with_a_sub_tag_is_still_slow(self) -> None:
         # Since 2026-10-22 a slow class carries two tags: the primary `slow`,
@@ -163,11 +175,11 @@ class SlowTestsRanTest(unittest.TestCase):
         # the presence of the primary tag, not on which annotation is last.
         self._source('SlowTest.kt', SLOW_SUBTAG_SOURCE)
 
-        problems, checked = mod.find_problems(self.root)
+        problems, checked = mod.find_problems(self.root, self.mapping)
 
         self.assertEqual(1, len(problems), 'a slow class with a sub-tag is still slow')
         self.assertIn('SlowTest', problems[0])
-        self.assertEqual(['SlowTest'], checked)
+        self.assertEqual(['com.singularity.todo.SlowTest'], checked)
 
     def test_an_aliased_tag_annotation_is_recognised(self) -> None:
         # A file whose short name `Tag` is taken by a domain entity imports the
@@ -178,11 +190,11 @@ class SlowTestsRanTest(unittest.TestCase):
         # convention resolves the alias; the scanner now does the same.
         self._source('SlowTest.kt', ALIASED_TAG_SOURCE)
 
-        problems, checked = mod.find_problems(self.root)
+        problems, checked = mod.find_problems(self.root, self.mapping)
 
         self.assertEqual(1, len(problems), 'an aliased @Tag("slow") is still slow')
         self.assertIn('SlowTest', problems[0])
-        self.assertEqual(['SlowTest'], checked)
+        self.assertEqual(['com.singularity.todo.SlowTest'], checked)
 
     def test_a_class_with_only_a_sub_tag_is_not_this_rules_business(self) -> None:
         # The repository's rule is that the primary tag is always there: CI
@@ -193,7 +205,7 @@ class SlowTestsRanTest(unittest.TestCase):
         # requiring it here would invent a failure another rule already owns.
         self._source('SlowTest.kt', SUBTAG_ONLY_SOURCE)
 
-        problems, checked = mod.find_problems(self.root)
+        problems, checked = mod.find_problems(self.root, self.mapping)
 
         self.assertEqual([], problems)
         self.assertEqual([], checked)
@@ -202,7 +214,7 @@ class SlowTestsRanTest(unittest.TestCase):
         self._source('SlowTest.kt', SLOW_SOURCE)
         self._suite('com.singularity.todo.SlowTest', skipped=1)
 
-        problems, _ = mod.find_problems(self.root)
+        problems, _ = mod.find_problems(self.root, self.mapping)
 
         self.assertEqual(1, len(problems))
         self.assertIn('skipped', problems[0])
@@ -214,7 +226,7 @@ class SlowTestsRanTest(unittest.TestCase):
         # `excludeTags("slow")`.
         self._source('FastTest.kt', FAST_SOURCE)
 
-        problems, checked = mod.find_problems(self.root)
+        problems, checked = mod.find_problems(self.root, self.mapping)
 
         self.assertEqual([], problems)
         self.assertEqual([], checked)
@@ -223,35 +235,37 @@ class SlowTestsRanTest(unittest.TestCase):
         self._source('SlowTest.kt', SLOW_SOURCE)
         (self.root / 'shared' / 'build' / 'test-results' / 'jvmTest').rmdir()
 
-        problems, _ = mod.find_problems(self.root)
+        problems, _ = mod.find_problems(self.root, self.mapping)
 
         self.assertEqual(1, len(problems))
         self.assertIn('no report', problems[0])
 
     def test_a_tree_without_slow_classes_is_clean(self) -> None:
-        problems, checked = mod.find_problems(self.root)
+        problems, checked = mod.find_problems(self.root, self.mapping)
 
         self.assertEqual([], problems)
         self.assertEqual([], checked)
 
     # ── the mapping is complete ─────────────────────────────────────────────────
 
-    def test_every_test_root_with_a_slow_class_is_mapped(self) -> None:
-        # The gate's first version mapped five source roots and reported 96
-        # slow classes; the repository had 98. The two it could not see were in
-        # `adr-cli` and `adr-core` — modules whose test tasks ran nowhere, so
-        # nothing noticed that they were not running either. The rule says
-        # *every* slow class; this test is what makes the word true, and it
-        # fails the day a slow class appears in a root the gate does not map.
-        repo = pathlib.Path(__file__).resolve().parent.parent.parent
-
-        unmapped = mod.unmapped_slow_classes(repo, {source for source, _ in mod.SOURCES})
-
+    def test_unmapped_slow_class_in_nested_project_fails(self) -> None:
+        module = self.root / "tools" / "example"
+        source = module / "src" / "test" / "kotlin"
+        source.mkdir(parents=True)
+        (module / "build.gradle.kts").touch()
+        (source / "SlowTest.kt").write_text(SLOW_SOURCE, encoding="utf-8")
         self.assertEqual(
-            [],
-            unmapped,
-            'a slow class in a root the gate does not map is a class nobody checks',
+            ["tools/example/src/test/kotlin:SlowTest"],
+            mod.unmapped_slow_classes(self.root, set(self.mapping)),
         )
+
+    def test_overlapping_source_roots_share_their_report_candidates(self) -> None:
+        nested = self.source / "nested"
+        nested.mkdir()
+        (nested / "SlowTest.kt").write_text(SLOW_SOURCE, encoding="utf-8")
+        self._suite("com.singularity.todo.SlowTest")
+        self.mapping[str(nested.relative_to(self.root))] = ("no-other-report",)
+        self.assertEqual(([], ["com.singularity.todo.SlowTest"]), mod.find_problems(self.root, self.mapping))
 
 
 if __name__ == '__main__':
