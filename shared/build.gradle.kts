@@ -121,13 +121,22 @@ val appConfigPolicy = rootProject.layout.projectDirectory.file("scripts/evaluate
 val appConfigChannel = rootProject.layout.projectDirectory.file("scripts/app-config-values.py")
 
 /**
- * The names of the approved environment variables, as the allowlist declares
- * them.
+ * One approved variable, as the allowlist declares it.
  *
- * The file is tab-separated: the name, the classification, and what the
- * value is. The build reads the NAMES only — the values come from the
- * environment, and the script that evaluates the configuration reads the
- * SAME file, so the two cannot disagree about what is approved.
+ * @param name the name of the environment variable the evaluator reads.
+ * @param localKey the key the checkout's own file uses, or empty when the
+ *   variable has none.
+ */
+data class AppConfigVariable(val name: String, val localKey: String)
+
+/**
+ * The approved environment variables, as the allowlist declares them.
+ *
+ * The file is tab-separated: the name, the classification, what the value
+ * is, and the key the checkout's own `local.properties` uses. The build
+ * reads the NAMES and the KEYS; the values come from the environment or
+ * from the checkout, and the script that evaluates the configuration reads
+ * the SAME file, so the two cannot disagree about what is approved.
  *
  * The file is read through a PROVIDER, and not at configuration time. A
  * name that was read while the build script was evaluated is captured by the
@@ -135,26 +144,75 @@ val appConfigChannel = rootProject.layout.projectDirectory.file("scripts/app-con
  * of the allowlist as it was BEFORE the change, and the variable that was
  * approved by the change would stay invisible.
  */
-fun appConfigEnvNames(text: String): List<String> =
+fun appConfigEnvVariables(text: String): List<AppConfigVariable> =
     text
         .lineSequence()
         .map { it.trim() }
         .filter { it.isNotEmpty() && !it.startsWith("#") }
-        .map { line -> line.split('\t').first().trim() }
-        .toList()
+        .map { line ->
+            val fields = line.split('\t')
+            AppConfigVariable(
+                name = fields[0].trim(),
+                localKey = fields.getOrNull(3)?.trim().orEmpty(),
+            )
+        }.toList()
 
 /**
- * The values of the approved variables, as the environment has them.
+ * The checkout's own values, from `local.properties`.
+ *
+ * The file is the per-checkout channel: it is not committed, and it is
+ * where a developer puts the project their build talks to. It is read
+ * through a PROVIDER, for the same reason the allowlist is: a value read
+ * while the build script was evaluated is captured by the configuration
+ * cache, and a build that reused the entry would keep the value of the
+ * build before it.
+ *
+ * The file is optional — a checkout without one is a supported checkout —
+ * and a missing file is an empty set of values, not a failure.
+ */
+val appConfigLocalProperties: Provider<String> =
+    providers
+        .fileContents(rootProject.layout.projectDirectory.file("local.properties"))
+        .asText
+        .orElse("")
+
+/**
+ * The values of the approved variables, as the build finds them.
+ *
+ * Two channels, in one order: the ENVIRONMENT first, and the checkout's own
+ * file second. The environment is the channel CI and a packager use; the
+ * file is the channel a developer uses. A value in the environment wins,
+ * because a build that says what it wants says it louder than a file that
+ * says what it usually wants.
  *
  * The provider is read when the task's inputs are snapshotted, and not when
  * the build script is evaluated: a value read at configuration time would be
  * captured by the configuration cache, and a build that reused the entry
  * would keep the value of the build before it.
  */
-fun appConfigEnvValues(text: String): Map<String, String> =
-    appConfigEnvNames(text)
-        .mapNotNull { name -> providers.environmentVariable(name).orNull?.let { name to it } }
-        .toMap()
+fun appConfigEnvValues(text: String): Map<String, String> {
+    val local =
+        appConfigLocalProperties
+            .get()
+            .lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .mapNotNull { line ->
+                val separator = line.indexOf('=')
+                if (separator < 0) {
+                    null
+                } else {
+                    line.substring(0, separator).trim() to line.substring(separator + 1).trim()
+                }
+            }.toMap()
+    return appConfigEnvVariables(text)
+        .mapNotNull { (name, localKey) ->
+            val value =
+                providers.environmentVariable(name).orNull
+                    ?: localKey.takeIf { it.isNotEmpty() }?.let { local[it] }
+            if (value.isNullOrEmpty()) null else name to value
+        }.toMap()
+}
 
 // The allowlist, as a provider: the file is read when the tasks' inputs are
 // snapshotted, and the read is tracked as an input of the build.

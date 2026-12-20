@@ -4,7 +4,7 @@ date: 2026-12-16
 status: accepted
 tags: ["config", "pkl", "build", "architecture"]
 issue: 3664
-updated: 2026-12-17
+updated: 2026-12-20
 ---
 
 # The Pkl app-config boundary: what Pkl owns, what it does not, and the order of the migration
@@ -44,10 +44,11 @@ in #3665 is the evidence for that, and the outcome is recorded in the same decis
 - Migrate only the *static application default* — the values the application itself
   ships with, and only when a value can be read from a generated Kotlin API without a
   Pkl runtime.
-- Keep the environment inputs (Supabase, Google client id) as they are: they are
-  per-checkout and per-install, they are read through platform code that already
-  exists, and their precedence is a security decision that a static default would
-  only obscure.
+- Keep the environment inputs (Supabase, Google client id) OUT of the static
+  defaults: they are per-checkout and per-install values, and a static default
+  would replace their precedence with a number. What they get is the SHAPE and
+  the validation — Pkl declares what a build-time configuration is, and the build
+  passes the reviewed names to it explicitly (#3668).
 - Keep the compatibility contracts (Room schema version, backup payload version, sync
   protocol version) where they are. They are not configuration; they are promises to
   data that already exists in the field.
@@ -66,7 +67,7 @@ it.
 | --- | --- | --- |
 | **Static application default / policy** | the application code, generated from Pkl | yes — this is the target |
 | **Build / toolchain** | `gradle/libs.versions.toml`, `mise.toml` | no — Pkl cannot pin the tool that runs it |
-| **Environment input** | the checkout (`local.properties`) and the platform | no — it is not in the tree |
+| **Environment input** | the checkout (`local.properties`), the environment and the platform | the SHAPE and the validation, for the reviewed names only (#3668) |
 | **User setting** | DataStore / Room (`core/settings`) | no — it belongs to the user |
 | **Secret** | the platform keystore (`core/security`) | no — it must never be generated into source |
 | **Protocol / persistence contract** | the data itself (Room, backup, sync) | no — it is a promise to data in the field |
@@ -97,9 +98,9 @@ the category, not by the directory, because the category is the decision.
 | 6 | `core/config/RemoteConfigSnapshot.kt` — `updateStoreType` | static app default / policy | `GOOGLE_PLAY` | the remote payload | yes | public | the in-app update flow | the update tests |
 | 7 | `core/llm/OpenAiConfig.kt` — `KEY_OPENAI` | secret location (the *value* is a secret) | none | secure storage | yes | **secret** | `core/llm`, `feature/ai` | `core/security` tests, `PlaintextTokenIsolationTest` |
 | 8 | `core/auth/SupabaseConfig.kt` — `KEY_URL`, `KEY_ANON_KEY` | secret location (the anon key is publishable) | none | see the Supabase section | yes | anon key is publishable, the *service-role* key never appears | `core/auth`, `core/sync` | `core/auth/SupabaseConfigResolverTest` |
-| 9 | `core/auth/SupabaseConfig.kt` — `buildTimeSupabaseConfig()` | environment input | none | see the Supabase section | yes | public | `SupabaseConfigResolver` | `core/auth/SupabaseConfigResolverTest` |
-| 10 | `androidApp/build.gradle.kts` — `SUPABASE_URL`, `SUPABASE_ANON_KEY` | environment input | empty | `local.properties` | yes | public | `core/auth/SupabaseConfig.android.kt` (reflective `BuildConfig` read) | `core/auth/SupabaseConfigResolverTest` |
-| 11 | `androidApp/build.gradle.kts` — `GOOGLE_CLIENT_ID` | environment input | empty | `local.properties` | yes | public | `feature/calendarSync/auth/GoogleClientIdConfig.android.kt` | `feature/calendarSync/auth/GoogleClientIdResolverTest` |
+| 9 | `core/auth/SupabaseConfig.kt` — `buildTimeSupabaseConfig()` | environment input | none | see the Supabase section | yes | public | `SupabaseConfigResolver` | `core/auth/SupabaseConfigResolverTest`, `core/auth/BuildTimeSupabaseConfigTest` |
+| 10 | `config/app-config/parts/Supabase.pkl` — the Supabase endpoints (was: `androidApp/build.gradle.kts` — `SUPABASE_URL`, `SUPABASE_ANON_KEY`) | environment input | none | `SUPABASE_URL` / `SUPABASE_ANON_KEY`, then `local.properties` | yes | public | `core/auth/SupabaseConfig.android.kt` (the generated contract) | `core/auth/BuildTimeSupabaseConfigTest` |
+| 11 | `config/app-config/parts/Google.pkl` — the OAuth client id (was: `androidApp/build.gradle.kts` — `GOOGLE_CLIENT_ID`) | environment input | none | `GOOGLE_CLIENT_ID`, then `local.properties` | yes | public | `feature/calendarSync/auth/GoogleClientIdConfig.android.kt` (the generated contract) | `feature/calendarSync/auth/BuildTimeGoogleClientIdTest` |
 | 12 | `feature/calendarSync/auth/GoogleClientIdConfig.kt` — `KEY_CLIENT_ID` | user setting (namespaced, not secret) | none | see the Google section | yes | public | `feature/calendarSync/auth` | `GoogleClientIdResolverTest` |
 | 13 | `androidApp/build.gradle.kts` — `TEST_AUTH_BYPASS` | build flag | `true` in debug, `false` in release | `-PtestAuthBypass` | yes | public | `androidApp` only | E2E smoke flows |
 | 14 | `gradle/libs.versions.toml` | build / toolchain | — | — | no | public | every module | the catalog gates |
@@ -142,10 +143,11 @@ two different questions, and the second one is the one that decides whether the 
 can start.
 
 - **Sources.** (a) the secure store, under `supabase.url` / `supabase.anon_key`;
-  (b) the build-time value, which on Android is `BuildConfig.SUPABASE_URL` /
-  `SUPABASE_ANON_KEY` (read reflectively, so that `:shared` can compile before
-  `:androidApp` has generated its `BuildConfig`) and on the JVM is the system
-  properties `singularity.supabase.url` / `singularity.supabase.anonKey`.
+  (b) the build-time value, which is the GENERATED contract of
+  `config/app-config/parts/Supabase.pkl` on every platform — the build evaluates
+  the module with the two approved names and the generated Kotlin carries the
+  pair; and on the JVM the runtime override, the system properties
+  `singularity.supabase.url` / `singularity.supabase.anonKey`, comes before it.
 - **Precedence.** The stored value wins. A value in the secure store is the user's own
   project — a self-hosted or a private one — and a developer's leftover
   `local.properties` must not hijack it. The build-time value is a *fallback*, which
@@ -156,10 +158,11 @@ can start.
   failure arrives as a network error that looks like a server problem. The build-time
   half is only accepted when both fields are non-blank. When neither source produces a
   pair, the resolver returns null and the app asks for a server.
-- **Absence is a build-time property, not a flag.** The release build type leaves both
-  `BuildConfig` fields empty and the packaged desktop app sets no system properties,
-  so a shipped artifact physically cannot produce a build-time configuration. There is
-  no is-this-a-development-build flag that could disagree with that.
+- **Absence is a build-time property, not a flag.** A build that supplies no complete
+  pair produces no build-time configuration at all: the schema declares the pair as
+  ONE nullable value, so a half-pair is not a configuration and not a
+  half-configuration either. There is no is-this-a-development-build flag that
+  could disagree with that.
 - **The anon key is not a secret.** It is a publishable identifier, shipped in every
   copy of the app and meant to be readable. The service-role key never appears in the
   config object, in the transport or in any build configuration. This is why the
@@ -172,9 +175,10 @@ The opposite order from Supabase, on purpose, and the reason is a security decis
 rather than a convenience one.
 
 - **Sources.** (a) the secure store, under `google.calendar_client_id`; (b) the
-  build-time value: `BuildConfig.GOOGLE_CLIENT_ID` on Android (from
-  `local.properties`, empty when the file is absent), the system property
-  `singularity.google.clientId` on the JVM.
+  build-time value: the GENERATED contract of `config/app-config/parts/Google.pkl`
+  on every platform — the build evaluates the module with the one approved name
+  and the generated Kotlin carries the id; and on the JVM the runtime override,
+  the system property `singularity.google.clientId`, comes before it.
 - **Precedence.** The stored value wins — the user's paste beats the build-time id.
   A user who pastes a client id is standing in front of a *specific Google Cloud
   project*, usually their own, with its own calendars. The id baked into the build
@@ -207,11 +211,12 @@ generated API.
 
 **Intentional — the environment inputs are projected onto two platforms.** Supabase
 and the Google client id each exist as a common resolver plus a platform actual
-(`BuildConfig` on Android, a system property on the JVM). That is a projection of ONE
-environment input onto two platforms, not two declarations of a value: there is no
-value in the tree to duplicate, and the projection is the point — a developer who
-types `-Dsingularity.supabase.url=…` and a developer who puts `supabase.url=…` in
-`local.properties` are supplying the same thing by different means.
+(the generated contract on Android, a system property on the JVM). That is a
+projection of ONE environment input onto two platforms, not two declarations of a
+value: there is no value in the tree to duplicate, and the projection is the point —
+a developer who types `-Dsingularity.supabase.url=…` and a developer who puts
+`supabase.url=…` in `local.properties` are supplying the same thing by different
+means.
 
 **Also intentional — the two Pkl versions.** `mise.toml` pins the Pkl CLI `0.28.2`
 that evaluates `hk.pkl`, and `gradle/libs.versions.toml` pins the Pkl `0.33.1` whose
@@ -379,12 +384,22 @@ place and is executed by one program cannot drift from the program that applies 
   `publishable-client-config`. A name classified `secret` is refused outright, and a
   name with an unknown classification is refused too: an unknown classification is not
   a public value until somebody says it is.
-- The allowlist is **empty today**. The Supabase URL, the Supabase publishable anon
-  key and the Google OAuth client id are candidates, and the sections above keep them
-  out of Pkl: they are per-checkout and per-install inputs whose precedence is a
-  security decision, and a static configuration would replace that decision with a
-  number. The mechanism exists for the day a reviewed decision says otherwise; the
-  empty list is not a promise to fill it.
+- The allowlist names **three reviewed variables** (#3668): `SUPABASE_URL`,
+  `SUPABASE_ANON_KEY` and `GOOGLE_CLIENT_ID`. They are the build-time
+  configuration of the application, and they are here because the Pkl modules
+  declare the SHAPE of that configuration — a shape that is not read cannot be
+  validated. A name that is not in the file is still not readable, and a name that
+  is classified `secret` is still refused outright.
+- **An approved variable that is NOT set is passed as an EMPTY value.** Pkl's
+  `read("env:NAME")` is a FAILING read when the variable is not there, and a
+  module cannot catch a failure — so the empty value is what lets a module declare
+  an OPTIONAL value, and the module is what says what an empty value means.
+- **A PUBLISHABLE key is the one value the shape scan lets through.** The anon
+  key and the service-role key of a Supabase project are both JSON web tokens, so
+  the shape alone cannot tell them apart — the payload can. A token that claims the
+  `anon` role is the publishable key and it ships in every copy of the app; a token
+  that claims any other role — or none — is refused, whatever the classification
+  says.
 - The **resource schemes** are restricted to `env:` and to the one property Pkl's own
   renderer reads (`prop:pkl.outputFormat`); the **module schemes** are restricted to
   `file:`, and the root directory is the configuration directory. A package module, a
@@ -441,6 +456,63 @@ behind a symlink out of the root, an empty endpoint, a missing required value, a
 malformed module, a value of the wrong type), and each refusal has to name the thing
 it refused. The positive fixtures are what make the negative ones mean something: a
 policy that refuses everything would pass every refusal.
+
+### The build-time configuration in Pkl (#3668)
+
+The decision that was reopened is the one this section records: Pkl owns the SHAPE
+and the VALIDATION of the build-time configuration, and the build owns the
+ACQUISITION of its values. The values themselves stay out of the static defaults,
+so nothing about the precedence below changed.
+
+**Why the shape is worth moving.** The Supabase configuration is a pair and the
+Google client id is an identifier, and neither of them had a declaration anywhere:
+they were two strings in a Gradle file, a reflection lookup, and a system
+property. A pair that is half-present was a pair the application had to notice at
+runtime. In Pkl the pair is ONE nullable value, and the schema says what a
+complete pair is — so a build that supplies half a pair produces no configuration
+at all, and a malformed value fails the build with the name of the property
+instead of failing at the first request.
+
+**The matrix.** One table, because the whole decision is about which value wins.
+
+| Source | Android | JVM / Desktop | Precedence |
+| --- | --- | --- | --- |
+| the secure store (the user's own project) | yes | yes | **highest** — the user's choice wins |
+| the runtime override (`-Dsingularity.supabase.url=…`, `-Dsingularity.google.clientId=…`) | no | yes | above the build-time value, and only on the JVM: it is what lets a developer point the packaged desktop app at a project without rebuilding it |
+| the build-time value (the generated contract) | yes | yes | the fallback of the fallback — it exists so a fresh clone runs |
+| nothing | the application asks the user | the application asks the user | — |
+
+**The channels of the build-time value, and their order.** Two channels, one order:
+
+1. the ENVIRONMENT (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `GOOGLE_CLIENT_ID`) — the
+   channel CI and a packager use;
+2. the checkout's own `local.properties` (`supabase.url`, `supabase.anonKey`,
+   `google.client.id`) — the channel a developer uses.
+
+The environment wins, because a build that says what it wants says it louder than
+a file that says what it usually wants. The keys of the second channel are declared
+in the fourth column of the allowlist file, so the two channels cannot drift apart.
+
+**What the evaluation may read.** Exactly the approved names, and nothing else: the
+evaluator runs with a sanitized environment that holds the approved names and no
+PATH, no HOME and no variable of the shell that started the build. The values are
+a `MapProperty` of the task, so a changed value invalidates UP-TO-DATE and the
+build cache key — and the fingerprint gate proves it.
+
+**What was removed, and what was kept.** The `BuildConfig` fields (`SUPABASE_URL`,
+`SUPABASE_ANON_KEY`, `GOOGLE_CLIENT_ID`) and the reflective reads of them are GONE:
+the generated contract replaced their responsibility, and the reflection existed only
+because `:shared` compiles before `:androidApp` has generated its `BuildConfig`. The
+platform adapters are KEPT, because they still own something the generated contract
+cannot: the runtime override of the JVM.
+
+**The rollback boundary.** Everything this decision adds is build-time: the two
+Pkl modules, the allowlist entries, the channel that reads `local.properties`, and
+the generated contract. Rolling it back is removing those and restoring the
+`BuildConfig` fields — one commit, and no runtime artifact, no persisted value and
+no protocol is involved, because nothing the channel produces is ever stored. The
+user's own project keeps winning either way, and the desktop application keeps
+asking the user for a project when no build supplied one.
 
 ### The shape of a secret, and the shape of the generated tree
 
@@ -688,9 +760,10 @@ does not start the next one.
 
 - Migrating the toolchain: `gradle/libs.versions.toml`, `mise.toml`, `hk.pkl` and
   the tool-native configuration files keep their owners.
-- Migrating environment inputs. The Supabase and Google values are read at runtime
-  from a checkout or an installation; there is nothing static to migrate, and their
-  precedence is a decision, not a default.
+- Migrating environment inputs into the STATIC defaults. The Supabase and Google
+  values are read at build time from a checkout, an environment or an installation;
+  there is nothing static to migrate, and their precedence is a decision, not a
+  default. What moved is their SHAPE (#3668), and not their values.
 - Migrating user settings, secrets, the Room schema version, the backup payload
   version or the sync protocol version.
 - Migrating the remote configuration: the server owns it, and the local copy is a
@@ -710,9 +783,13 @@ does not start the next one.
   sections; a section is a module of its own under `parts/`, and the package naming
   follows the module name, which the generator derives. The policy check proves that
   a nested import inside the configuration root is resolved and materialized.
-- **Whether the environment inputs should ever be Pkl modules with defaults.** A Pkl
-  module could carry the *shape* of the Supabase configuration and the empty default
-  it has today. That is only worth it if the shape is more than two strings.
+- **Whether the environment inputs should ever be Pkl modules with defaults.**
+  RESOLVED for the shape, and not for the values (#3668): the Supabase and the
+  Google modules declare what a build-time configuration IS, and the values arrive
+  through the reviewed names of the allowlist. What is still open is whether a
+  DEFAULT for those values ever makes sense — and it does not, because a default
+  for a per-checkout value is a value the tree would own and the tree does not
+  own it.
 - **Whether `hk.pkl` and the application configuration should share a Pkl version.**
   Today they do not (`0.28.2` for the CLI, `0.33.1` for the generator), and the
   decision is that they do not have to. If the two ever converge, the CLI version in
@@ -739,7 +816,8 @@ reasonable; generating the *value* is impossible (and for the secrets, wrong).
 decision.** Supabase prefers the user's project over the developer's leftover;
 Google prefers the user's project over the packager's. Both were decided with a
 reason attached, and a static default would have replaced those reasons with a
-number.
+number. Moving their SHAPE into Pkl did not move that decision: the schema says
+what a complete configuration is, and the precedence stays where it was.
 
 **The official generator without the official plugin is the narrowest thing that
 works.** The plugin's only incompatible requirement is a JVM `SourceSet`, and every
@@ -787,7 +865,14 @@ reused; a checkout copied to a different path generates the same files; and
   and the guard fails when one of them does not exist or holds no Kotlin.
 - An approved environment variable whose VALUE has the shape of a secret is refused
   before the evaluator starts, and the refusal names the variable and the shape
-  without ever printing the value.
+  without ever printing the value. The publishable Supabase key is the one value
+  the scan lets through, and only when the payload of the token claims the `anon`
+  role — the service-role key of the same project is refused.
+- The build-time configuration of the application is ONE generated contract that
+  both platforms read, and the pair rule of the Supabase configuration lives in
+  the schema: a build that supplies half a pair supplies nothing. The `BuildConfig`
+  fields and the reflection that read them are gone, and the JVM runtime override
+  is kept — it is the one thing the platform still owns.
 - The production schema (`config/app-config/AppConfig.pkl` plus its sections)
   replaced the proof module. It is a real module in the tree, and it compiles on both
   targets, so a change to the integration breaks a build rather than a document.
@@ -809,6 +894,7 @@ reused; a checkout copied to a different path generates the same files; and
 - #3663 (epic), #3664 (this inventory), #3665 (the spike whose outcome this decision records)
 - `config/app-config/AppConfig.pkl` — the ROOT module of the production schema
 - `config/app-config/parts/Llm.pkl` — the language-model section of the production schema
+- `config/app-config/parts/Supabase.pkl`, `config/app-config/parts/Google.pkl` — the build-time sections of the production schema (#3668)
 - `config/test-fixtures/app-config/` — the fixtures of the policy check: the nested import, the out-of-root module, the symlink escape, the empty endpoint, the two-generation sequence
 - `scripts/check-app-config-policy.py` — the policy check and its scenarios
 - `scripts/check-app-config-env-fingerprint.py` — the gate that proves the fingerprint of the approved environment

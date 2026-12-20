@@ -91,7 +91,7 @@ class AllowlistTest(unittest.TestCase):
         with self.assertRaises(policy.PolicyError):
             policy.read_allowlist(path)
 
-    def test_the_production_allowlist_declares_no_secret(self):
+    def test_the_production_allowlist_declares_exactly_the_build_time_configuration(self):
         path = (
             pathlib.Path(__file__).resolve().parent.parent.parent
             / "config"
@@ -103,8 +103,26 @@ class AllowlistTest(unittest.TestCase):
 
         self.assertEqual(
             [variable.name for variable in approved],
+            ["SUPABASE_URL", "SUPABASE_ANON_KEY", "GOOGLE_CLIENT_ID"],
+            "the approved environment is the build-time configuration of the application, "
+            "and nothing else",
+        )
+
+    def test_the_production_allowlist_declares_no_secret(self):
+        path = (
+            pathlib.Path(__file__).resolve().parent.parent.parent
+            / "config"
+            / "app-config"
+            / "approved-environment.tsv"
+        )
+
+        approved = policy.read_allowlist(path)
+
+        self.assertEqual(
+            [variable.name for variable in approved if variable.classification == "secret"],
             [],
-            "the environment inputs stay out of the static configuration — the ADR says so",
+            "a secret never reaches a generated source file, a build cache entry or a "
+            "build scan",
         )
 
 
@@ -121,12 +139,16 @@ class EnvironmentTest(unittest.TestCase):
 
         self.assertEqual(values, {"APPROVED": "yes"})
 
-    def test_an_approved_variable_that_is_not_set_is_absent(self):
+    def test_an_approved_variable_that_is_not_set_is_empty(self):
         approved = [
             policy.ApprovedVariable(name="APPROVED", classification="public-identifier")
         ]
 
-        self.assertEqual(policy.collect_values(approved, {}), {})
+        # The value is empty and not absent: Pkl's `read("env:NAME")` is a
+        # FAILING read when the variable is not there, and a module cannot catch
+        # a failure — so the empty value is what lets a module declare an
+        # OPTIONAL value.
+        self.assertEqual(policy.collect_values(approved, {}), {"APPROVED": ""})
 
 
 class CommandTest(unittest.TestCase):
@@ -260,13 +282,13 @@ class SecretShapeOfTheEnvironmentTest(unittest.TestCase):
 
         self.assertNotIn(secret, "\n".join(findings))
 
-    def test_an_absent_variable_is_absent_and_is_not_a_finding(self):
+    def test_an_absent_variable_is_empty_and_is_not_a_finding(self):
         values = policy.collect_values(
             [policy.ApprovedVariable(name="APPROVED", classification="public-identifier")],
             {},
         )
 
-        self.assertEqual(values, {})
+        self.assertEqual(values, {"APPROVED": ""})
         self.assertEqual(policy.find_secret_values(values), [])
 
     def test_an_unapproved_variable_never_reaches_the_evaluator(self):
@@ -277,6 +299,91 @@ class SecretShapeOfTheEnvironmentTest(unittest.TestCase):
 
         self.assertEqual(values, {"APPROVED": "yes"})
         self.assertEqual(policy.find_secret_values(values), [])
+
+
+class PublishableKeyTest(unittest.TestCase):
+    """A publishable key is the one value the shape scan lets through.
+
+    The anon key of a Supabase project and the service-role key of the same
+    project are both JSON web tokens, so the shape alone cannot tell them
+    apart. The payload can: the publishable one claims the `anon` role, and
+    the other one claims `service_role`.
+
+    So a token is allowed exactly when it claims the publishable role, and a
+    token that claims any other role — or none — is refused, whatever the
+    classification says.
+    """
+
+    #: A token that claims the publishable role of a Supabase project.
+    ANON_TOKEN = (
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
+        "eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBsYWNlaG9sZGVyIiwicm9sZSI6ImFub24iLCJpYXQiOjE2NDAxMDEwMDAwLCJleHAiOjE5NTU2NzUwMDAwfQ."
+        "placeholder"
+    )
+
+    #: The same token, claiming the role of the server key.
+    SERVICE_ROLE_TOKEN = (
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
+        "eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBsYWNlaG9sZGVyIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTY0MDEwMTAwMDAsImV4cCI6MTk1NTY3NTAwMDB9."
+        "placeholder"
+    )
+
+    def _token_with_role(self, role: str) -> str:
+        import base64
+        import json
+
+        payload = base64.urlsafe_b64encode(
+            json.dumps({"iss": "supabase", "role": role}).encode()
+        ).decode().rstrip("=")
+        return "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9." + payload + ".placeholder"
+
+    def test_the_publishable_key_is_read_as_a_publishable_key(self):
+        self.assertTrue(policy.is_publishable_token(self.ANON_TOKEN))
+
+    def test_the_service_role_key_is_not_a_publishable_key(self):
+        self.assertFalse(policy.is_publishable_token(self.SERVICE_ROLE_TOKEN))
+
+    def test_a_token_that_claims_no_role_is_not_a_publishable_key(self):
+        self.assertFalse(policy.is_publishable_token(self._token_with_role("")))
+
+    def test_a_value_that_is_not_a_token_is_not_a_publishable_key(self):
+        self.assertFalse(policy.is_publishable_token("sb_publishable_not-a-token"))
+
+    def test_the_publishable_key_is_not_a_finding(self):
+        findings = policy.find_secret_values(
+            {"SUPABASE_ANON_KEY": self.ANON_TOKEN},
+            {"SUPABASE_ANON_KEY": policy.PUBLISHABLE_CLASSIFICATION},
+        )
+
+        self.assertEqual(findings, [])
+
+    def test_the_service_role_key_is_a_finding_even_when_it_is_classified_as_publishable(self):
+        findings = policy.find_secret_values(
+            {"SUPABASE_ANON_KEY": self.SERVICE_ROLE_TOKEN},
+            {"SUPABASE_ANON_KEY": policy.PUBLISHABLE_CLASSIFICATION},
+        )
+
+        self.assertEqual(len(findings), 1)
+        self.assertIn("SUPABASE_ANON_KEY", findings[0])
+
+    def test_a_token_without_the_publishable_classification_is_a_finding(self):
+        findings = policy.find_secret_values(
+            {"SOME_ID": self.ANON_TOKEN},
+            {"SOME_ID": "public-identifier"},
+        )
+
+        self.assertEqual(len(findings), 1)
+        self.assertIn("SOME_ID", findings[0])
+
+    def test_the_google_oauth_client_secret_is_refused(self):
+        findings = policy.find_secret_values(
+            {"GOOGLE_CLIENT_ID": "GOCSPX-0123456789abcdefghij"},
+            {"GOOGLE_CLIENT_ID": "public-identifier"},
+        )
+
+        self.assertEqual(len(findings), 1)
+        self.assertIn("GOOGLE_CLIENT_ID", findings[0])
+        self.assertIn("client secret", findings[0])
 
 
 class TheCheckRunsBeforeTheEvaluatorTest(unittest.TestCase):

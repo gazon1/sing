@@ -1,31 +1,14 @@
 package com.singularity.todo.core.auth
 
 /**
- * Android: reads the development configuration from `BuildConfig`.
+ * Android: the build-time configuration the Pkl configuration declares.
  *
- * The release build type leaves both fields empty, so a shipped APK cannot produce a
- * [BuildTimeSupabaseConfig] and the app has to handle "no server configured" as a
- * state. That is the intended behaviour: a release build reaches a server the user
- * names, never one baked in at build time.
+ * The build evaluates the Pkl modules of `config/app-config` and generates
+ * the Kotlin of them, and the generated value is the one both platforms
+ * read. There is no `BuildConfig` field to read and no reflection to do: the
+ * value the build supplied is the value the application gets.
  *
- * `Class.forName` rather than a direct import, for the same reason `appVersion()`
- * does it — `shared` compiles before `androidApp` has generated its `BuildConfig`.
+ * A release build that supplies none has none: the absence is a property of
+ * the build, and not a flag that could disagree with it.
  */
-actual fun buildTimeSupabaseConfig(): BuildTimeSupabaseConfig? {
-    val url =
-        runCatching {
-            Class
-                .forName("com.singularity.todo.BuildConfig")
-                .getField("SUPABASE_URL")
-                .get(null) as? String
-        }.getOrNull()
-    val key =
-        runCatching {
-            Class
-                .forName("com.singularity.todo.BuildConfig")
-                .getField("SUPABASE_ANON_KEY")
-                .get(null) as? String
-        }.getOrNull()
-    if (url.isNullOrBlank() || key.isNullOrBlank()) return null
-    return BuildTimeSupabaseConfig(url = url, anonKey = key)
-}
+actual fun buildTimeSupabaseConfig(): BuildTimeSupabaseConfig? = generatedSupabaseConfig()

@@ -34,6 +34,16 @@ The policy, in full
   classification says what a variable is FOR; it does not make a key-shaped
   value a public identifier. The check runs before the evaluator starts, so
   a secret never reaches the output, the diagnostics or the build cache.
+* A PUBLISHABLE key is the one value the shape scan lets through, and only
+  when the payload agrees: a JSON web token that claims the `anon` role is
+  the publishable key of a Supabase project. A token that claims any other
+  role — the service-role key claims `service_role` — is refused, and so is
+  a token that claims none.
+* An approved variable that is not set is passed to the evaluator as an
+  EMPTY value. Pkl's `read("env:NAME")` fails when the variable is not
+  there, and a module cannot catch a failure — so the empty value is what
+  lets a module declare an OPTIONAL value, and the module is what says what
+  an empty value means.
 * The generated tree is emptied before the generator writes into it, so the
   output is exactly what the modules declare. A declaration that was removed
   leaves no Kotlin behind, and a cleanup that fails is a failure.
@@ -55,6 +65,7 @@ Exit code is 1 when anything is wrong, so it can fail a build.
 from __future__ import annotations
 
 import argparse
+import base64
 import collections
 import dataclasses
 import json
@@ -88,6 +99,9 @@ CLASSIFICATIONS: dict[str, str] = {
     'publishable-client-config': 'a client-side configuration value that ships in every copy',
 }
 
+#: The classification of a value that ships in every copy of the application.
+PUBLISHABLE_CLASSIFICATION = 'publishable-client-config'
+
 #: The classification that is refused outright.
 SECRET_CLASSIFICATION = 'secret'
 
@@ -119,10 +133,23 @@ SECRET_VALUE_PATTERNS: tuple[tuple[str, str], ...] = (
     ('a GitHub token', r'\bgh[pousr]_[A-Za-z0-9]{20,}\b'),
     ('an AWS access key id', r'\bAKIA[0-9A-Z]{16}\b'),
     ('a Google API key', r'\bAIza[0-9A-Za-z_\-]{20,}'),
+    ('a Google OAuth client secret', r'\bGOCSPX-[A-Za-z0-9_\-]{10,}\b'),
     ('a JSON web token', r'\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}'),
     ('a Slack token', r'\bxox[baprs]-[A-Za-z0-9-]{10,}'),
     ('a long hexadecimal secret', r'\b[0-9a-fA-F]{40,}\b'),
 )
+
+#: The role a PUBLISHABLE Supabase key claims in its payload.
+#:
+#: The anon key and the service-role key are both JSON web tokens, so the
+#: shape alone cannot tell them apart — and the shape is all the scan has
+#: when it looks at a value. The payload says which one it is: the anon key
+#: claims the `anon` role, and the service-role key claims `service_role`.
+#:
+#: So a token is allowed exactly when it claims the publishable role, and a
+#: token that claims any other role — or none — is refused. A key that is
+#: publishable stays; a key that is not never reaches the output.
+PUBLISHABLE_JWT_ROLE = 'anon'
 
 #: A declaration of a Pkl module: the name, the type, and the string value
 #: when the declaration has one.
@@ -201,11 +228,51 @@ def collect_values(
 ) -> dict[str, str]:
     """The values of the approved variables that are set.
 
-    A variable that is approved and NOT set is absent: the evaluation sees
-    no variable at all, and a module that reads it fails closed rather than
-    reading an empty string.
+    A variable that is approved and NOT set is passed as an EMPTY value: the
+    evaluation sees the variable, and the module decides what an empty value
+    means. The module is the only place that can say so — and it says it in
+    the schema, where the rule belongs: an absent Supabase endpoint is no
+    endpoint, not a malformed one.
+
+    The alternative — passing nothing — was tried first, and it does not
+    work: Pkl's `read("env:NAME")` is a FAILING read when the variable is
+    not there, and a module cannot catch a failure. A module that reads an
+    optional value would therefore fail the whole evaluation of a checkout
+    that has no Supabase configuration, which is a supported checkout.
     """
-    return {variable.name: environment[variable.name] for variable in approved if variable.name in environment}
+    return {variable.name: environment.get(variable.name, '') for variable in approved}
+
+
+def jwt_role(value: str) -> str | None:
+    """The role a JSON web token claims, or None when it claims none.
+
+    The payload of a token is base64url without padding. A value that is not
+    a token, or a token whose payload cannot be read, claims no role: the
+    caller then treats it as a secret, which is the safe direction.
+    """
+    parts = value.split('.')
+    if len(parts) != 3:
+        return None
+    payload = parts[1]
+    try:
+        decoded = base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4))
+        claims = json.loads(decoded)
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return None
+    role = claims.get('role') if isinstance(claims, dict) else None
+    return role if isinstance(role, str) else None
+
+
+def is_publishable_token(value: str) -> bool:
+    """Whether a JSON web token is a PUBLISHABLE key.
+
+    A token that claims the `anon` role is the publishable key of a Supabase
+    project: it ships in every copy of the application and is meant to be
+    read. A token that claims any other role — the service-role key claims
+    `service_role` — is a secret, and a token that claims no role at all is
+    treated as one too: a key nobody can classify is a key nobody may ship.
+    """
+    return jwt_role(value) == PUBLISHABLE_JWT_ROLE
 
 
 def find_secret_declarations(path: pathlib.Path) -> list[str]:
@@ -254,7 +321,10 @@ def find_secret_declarations(path: pathlib.Path) -> list[str]:
     return findings
 
 
-def find_secret_values(values: Mapping[str, str]) -> list[str]:
+def find_secret_values(
+    values: Mapping[str, str],
+    classifications: Mapping[str, str] | None = None,
+) -> list[str]:
     """The approved variables whose VALUE looks like a secret.
 
     The declarations of the modules are scanned for the shape of a secret,
@@ -263,14 +333,27 @@ def find_secret_values(values: Mapping[str, str]) -> list[str]:
     secret whatever the classification says. A public identifier — a client
     id, a project id — is neither, and it stays.
 
+    A PUBLISHABLE key is the one exception, and it is an exception the
+    classification and the payload agree on: a JSON web token that claims
+    the `anon` role is the publishable key of a Supabase project, and a
+    project ships it in every copy of the application. A token that claims
+    any other role is refused, whatever the classification says.
+
     The finding names the variable and the shape, and never the value: a
     diagnostic that quotes the value would put the secret into a log, a
     build scan and a test report.
     """
+    classified = classifications or {}
     findings: list[str] = []
     for name, value in values.items():
         for label, pattern in SECRET_VALUE_PATTERNS:
             if re.search(pattern, value):
+                if (
+                    label == 'a JSON web token'
+                    and classified.get(name) == PUBLISHABLE_CLASSIFICATION
+                    and is_publishable_token(value)
+                ):
+                    break
                 findings.append(
                     f'the environment variable {name!r} holds {label} — a secret never reaches '
                     'a generated source file, a build cache entry or a build scan'
@@ -300,6 +383,8 @@ def find_secret_values_in_data(data: object) -> list[str]:
         if isinstance(node, str):
             for label, pattern in SECRET_VALUE_PATTERNS:
                 if re.search(pattern, node):
+                    if label == 'a JSON web token' and is_publishable_token(node):
+                        break
                     findings.append(
                         f'a value in the evaluated configuration holds {label} — a secret never '
                         'reaches a generated source file, a build cache entry or a build scan'
@@ -528,7 +613,10 @@ def evaluate(
     # The values of the approved variables are checked BEFORE anything runs:
     # a value that has the shape of a secret reaches the output, the
     # diagnostics and the build cache the moment the evaluator reads it.
-    secret_values = find_secret_values(values)
+    secret_values = find_secret_values(
+        values,
+        {variable.name: variable.classification for variable in approved},
+    )
     if secret_values:
         raise PolicyError('\n'.join(secret_values))
 

@@ -1,5 +1,6 @@
 package com.singularity.todo.core.auth
 
+import com.singularity.todo.core.config.AppConfigValues
 import com.singularity.todo.core.ids.IdGenerator
 
 /**
@@ -26,24 +27,68 @@ data class SupabaseConfig(val url: String, val anonKey: String) {
 }
 
 /**
- * Build-time configuration, present only for development.
+ * Build-time configuration, present only for development and for builds whose
+ * packager chose to bake the project in.
  *
  * The **only** place a URL and key are allowed to come from without the user having
  * entered them. It exists so a developer can run the app against a real project
- * without typing a URL on first launch, and it returns null in a release build so
- * that "the app cannot reach the server" is a state the app has to handle rather than
- * one it can never enter.
+ * without typing a URL on first launch, and it is null in a build that supplied no
+ * project so that "the app cannot reach the server" is a state the app has to handle
+ * rather than one it can never enter.
  *
- * The distinction is the reason this is a separate type from [SupabaseConfig]: a
- * release build physically cannot produce one of these.
+ * The distinction is the reason this is a separate type from [SupabaseConfig]: the
+ * build-time value is a fallback, and the user may replace it at any time.
  */
 data class BuildTimeSupabaseConfig(val url: String, val anonKey: String)
 
 /**
+ * The build-time configuration the Pkl configuration declares, or null when
+ * the build declared none.
+ *
+ * The values come from the generated application configuration: the build
+ * evaluates the Pkl modules of `config/app-config`, and the Pkl modules read
+ * the two values the allow-list approves. Both platforms read the SAME
+ * contract, so a checkout that configures a project configures it for the
+ * Android application and for the desktop one alike.
+ *
+ * The pair is all-or-nothing, and the pair rule is in the schema: the Pkl
+ * module declares the two values as ONE value, and a checkout with half a
+ * pair has no build-time configuration at all.
+ */
+fun generatedSupabaseConfig(): BuildTimeSupabaseConfig? =
+    AppConfigValues.config.supabase.endpoints?.let { endpoints ->
+        buildTimeSupabaseConfigOf(endpoints.url, endpoints.anonKey)
+    }
+
+/**
+ * The build-time configuration the given values describe, or null when they do not
+ * describe one.
+ *
+ * The pair is all-or-nothing, and the rule is here as well as in the schema: a URL
+ * without a key is not a configuration, and it is not a half-configuration either. A
+ * build that supplied half a pair has supplied nothing, and the application asks the
+ * user for a configuration instead of failing at the first request.
+ *
+ * The rule is a FUNCTION and not a value: it is the one thing both platforms read, and
+ * a test can therefore say what a half-pair does without a build that supplies one.
+ */
+fun buildTimeSupabaseConfigOf(
+    url: String?,
+    anonKey: String?,
+): BuildTimeSupabaseConfig? =
+    if (url.isNullOrBlank() || anonKey.isNullOrBlank()) {
+        null
+    } else {
+        BuildTimeSupabaseConfig(url = url, anonKey = anonKey)
+    }
+
+/**
  * The build-time configuration, or null when there is none.
  *
- * Android: `BuildConfig` fields, which the release build type leaves empty.
- * JVM/Desktop: system properties, which the packaged app does not set.
+ * The platform owns the part it still owns: a runtime override on the JVM,
+ * where a developer points the desktop application at a project without
+ * rebuilding it. Everything else is the generated contract, on every
+ * platform.
  */
 expect fun buildTimeSupabaseConfig(): BuildTimeSupabaseConfig?
 

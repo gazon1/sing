@@ -1,0 +1,44 @@
+// The build-time Supabase configuration (#3668).
+//
+// The module reads the two values the build approves, and it declares
+// them as ONE value: the pair. The pair is all-or-nothing — a URL without a
+// key is not a configuration, it is half of one — and the shape says so: the
+// property is a nullable object, and the object holds both halves. A
+// checkout with neither, or with one of the two, has no build-time
+// configuration, and the application asks the user for one.
+//
+// The values are NOT declared here: they come from the environment, through
+// the allow-list (`config/app-config/approved-environment.tsv`), and the
+// build passes them to the evaluator explicitly. The properties that carry
+// them are `hidden`, so the raw values are neither rendered nor generated:
+// what the application reads is the pair, and only the pair.
+//
+// The anon key is a PUBLISHABLE identifier: it ships inside every copy of
+// the application and is meant to be read. The service-role key is a
+// secret, and the policy refuses it before the evaluation starts.
+
+module com.singularity.todo.core.config.Supabase
+
+/// The URL the build supplies. Empty when the build supplies none.
+hidden rawUrl: String = read("env:SUPABASE_URL")
+
+/// The publishable anon key the build supplies. Empty when it supplies none.
+hidden rawAnonKey: String = read("env:SUPABASE_ANON_KEY")
+
+/// The two halves of the configuration, and the constraints they answer to.
+class Endpoints {
+  /// The endpoint of the Supabase project. A local stack speaks plain HTTP,
+  /// so both schemes are accepted; what is refused is a value that is not a
+  /// URL at all.
+  url: String(matches(Regex("https?://.+?")))
+
+  /// The publishable key of that project.
+  anonKey: String(length > 0)
+}
+
+/// The build-time configuration, or null when the build supplies no complete
+/// pair. A half-pair is not a configuration: it is the state in which the
+/// application cannot tell "not configured" from "configured wrongly".
+endpoints: Endpoints? =
+  if (rawUrl.isEmpty || rawAnonKey.isEmpty) null
+  else new Endpoints { url = rawUrl; anonKey = rawAnonKey }

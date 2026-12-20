@@ -6,10 +6,11 @@
 // `commonMain` reads the generated Kotlin. No Pkl runtime reaches an
 // application artifact, and nothing here is read at runtime.
 //
-// The scope is the static application defaults of the language-model client,
-// which the ADR `2026-12-16-the-pkl-app-config-boundary` names as the first
-// migration slice. A user setting always wins over these values: they are
-// the fallback for a user who has expressed no preference, and nothing else.
+// The scope is the static application defaults of the language-model client
+// and the shape of the build-time configuration the build may supply
+// (the Supabase endpoints and the Google OAuth client id). A user setting
+// always wins over these values: they are the fallback for a user who has
+// expressed no preference, and nothing else.
 //
 // The shape is deliberate: one module per section, and inside a section only
 // scalars. The value channel turns an evaluated module into Kotlin values,
@@ -17,7 +18,15 @@
 
 module com.singularity.todo.core.config.AppConfig
 
+import "parts/Google.pkl"
 import "parts/Llm.pkl"
+import "parts/Supabase.pkl"
 
 /// The defaults of the language-model client.
 llm: Llm = new Llm {}
+
+/// The build-time Supabase configuration, when the build supplies one.
+supabase: Supabase = new Supabase {}
+
+/// The build-time Google Calendar configuration, when the build supplies one.
+google: Google = new Google {}

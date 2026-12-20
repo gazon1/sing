@@ -1,0 +1,29 @@
+// The build-time Google Calendar configuration (#3668).
+//
+// The module reads the OAuth client id the build approves. The id is a
+// PUBLIC identifier: it names the application to Google, it ships inside
+// every copy of the application, and Google's own guidance says that the
+// client secret of an installed application is not confidential either — a
+// native app cannot keep one.
+//
+// The value is optional: a build without one produces no client id, and the
+// application asks the user for one. The constraint is what refuses a paste
+// of the wrong thing: a client secret does not end in the domain an OAuth
+// client id ends in, and a client id that is not one is refused at build time
+// rather than at the first sign-in attempt.
+
+module com.singularity.todo.core.config.Google
+
+/// The client id the build supplies. Empty when the build supplies none.
+hidden rawClientId: String = read("env:GOOGLE_CLIENT_ID")
+
+/// The client id, and the constraint it answers to.
+class ClientId {
+  /// The OAuth client id of the Google Cloud project the build points at.
+  value: String(matches(Regex(".+\\.googleusercontent\\.com")))
+}
+
+/// The build-time client id, or null when the build supplies none.
+clientId: ClientId? =
+  if (rawClientId.isEmpty) null
+  else new ClientId { value = rawClientId }

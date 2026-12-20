@@ -1,25 +1,14 @@
 package com.singularity.todo.feature.calendarSync.auth
 
 /**
- * Android: reads the client id baked in by the build, if any.
+ * Android: the client id the build-time configuration declares.
  *
- * `buildConfigField` in `androidApp/build.gradle.kts` populates this from
- * `local.properties` (`google.client.id`), which is not committed. A build made without
- * that file leaves the field as an empty string, so this returns null and the app asks
- * the user to paste an id instead.
+ * The build evaluates the Pkl modules of `config/app-config` and generates the Kotlin of
+ * them, and the generated value is the one both platforms read. There is no `BuildConfig`
+ * field to read and no reflection to do: the value the build supplied is the value the
+ * application gets.
  *
- * `Class.forName` rather than a direct import, for the same reason
- * `buildTimeSupabaseConfig()` does it — `shared` compiles before `androidApp` has
- * generated its `BuildConfig`.
+ * A build that supplies no client id has none: the absence is a property of the build,
+ * and not a flag that could disagree with it.
  */
-actual fun buildTimeGoogleClientId(): BuildTimeGoogleClientConfig? {
-    val clientId =
-        runCatching {
-            Class
-                .forName("com.singularity.todo.BuildConfig")
-                .getField("GOOGLE_CLIENT_ID")
-                .get(null) as? String
-        }.getOrNull()
-    if (clientId.isNullOrBlank()) return null
-    return BuildTimeGoogleClientConfig(clientId)
-}
+actual fun buildTimeGoogleClientId(): BuildTimeGoogleClientConfig? = generatedGoogleClientId()
