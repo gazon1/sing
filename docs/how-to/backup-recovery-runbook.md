@@ -77,13 +77,15 @@ One **ZIP file**. Inside it:
 | Entry | What it is |
 |---|---|
 | `manifest.json` | The header: container version, app version, creation time, payload schema version, per-entity counts, SHA-256 checksum of the payload. |
-| `payload.json` | The content: the rows of your account, in the encoding the manifest names — Protobuf in a new archive, JSON in an archive written before the rollout. The entry kept its name; the bytes inside it changed. |
+| `payload.pb` | The content: the rows of your account, in Protobuf. Every new archive carries it here. |
+| `payload.json` | The content of an archive written before the rollout: JSON then, Protobuf during the rollout. Such archives are still restored — the manifest says which encoding the bytes are in. |
 | `attachments/` | The bytes of your attachments, one file each. |
 
 Four version numbers travel in that file, and they mean different things:
 
-- **Container version (currently 1)** — the ZIP layout: which entries exist and how
-  they are named.
+- **Container version (currently 2)** — the ZIP layout: which entries exist and how
+  they are named. Version 1 is the layout with the content in `payload.json`,
+  version 2 is the layout with it in `payload.pb`.
 - **Payload schema version (currently 9)** — the *shape of the content*: which
   fields a task record carries, how an enum is spelled, whether the payload can say
   a row was removed.
@@ -125,7 +127,8 @@ is to find out that your backup does not work while there is still time to fix i
 - [ ] Copy the file **off the device** (cable, cloud drive, SD card). A file that only
       exists in the app's own storage is not a backup.
 - [ ] Verify the copy: the file opens as a ZIP, it contains `manifest.json`,
-      `payload.json` and `attachments/`, and the payload checksum in the manifest
+      `payload.pb` (or `payload.json` in an archive made before the rollout) and
+      `attachments/`, and the payload checksum in the manifest
       matches the payload (the restore refuses a mismatch, so a successful restore
       is itself the proof).
 - [ ] Restore it into a **separate profile** or a **test install** and compare:
@@ -195,6 +198,9 @@ The app names the reason. Here is what each one means and what you can do:
 | What the app says | What happened | What to do |
 |---|---|---|
 | "That archive's format is newer than this app" | the container version of the file is newer than this build reads | install a newer build of the app, or restore on a device that has one |
+| "That archive does not hold the contents its manifest promises" | the archive does not carry the entry its own manifest says carries the payload | the copy is damaged — copy the file again from the source |
+| "That archive holds its contents under more than one name" | the archive carries the payload twice, under two names | the copy is damaged or was edited — copy it again |
+| "That archive's format and its contents do not go together" | the container version and the encoding of the payload are not a pair this build reads | the file is not a backup this app wrote; do not force it |
 | "That archive's data is newer than this app" | the shape of the rows is newer than this build reads | same: a newer build, or an older archive |
 | "That archive is too old for this app to restore" | the archive is older than the oldest shape this build still reads | use the build that wrote it, or an archive made by a newer build |
 | "That archive's data format is newer than this app" | the payload's own wire version is newer than this build reads | a newer build; the archive itself is fine |

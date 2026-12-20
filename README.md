@@ -172,8 +172,12 @@ Inside the archive:
 | Entry | What it is |
 |---|---|
 | `manifest.json` | Container/payload versions, app version, creation time, per-entity counts, SHA-256 checksum of the payload |
-| `payload.json` | Your account's content, in the encoding the manifest names — Protobuf in a new archive, JSON in an archive written before the rollout |
+| `payload.pb` | Your account's content, in Protobuf — the format every new archive is written in |
 | `attachments/` | The bytes of your attachments |
+
+An archive written before the rollout carries its content in `payload.json`
+instead — JSON then, Protobuf during the rollout — and it is still restored:
+the manifest says which encoding the bytes are in, and the reader believes it.
 
 The archive carries your **account's content** — tasks, notes, projects, tags,
 reminders, saved views, attachments and chat history, among others. Pending AI

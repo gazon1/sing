@@ -291,10 +291,13 @@ class SyntheticBackupPublicationTest {
             SyntheticDatasetPublisher().publishArchive(archive, archivePath, sidecarBytes(archive), sidecarPath)
 
             val read = JvmBackupCodec().import(archivePath, JvmFileSystem()).getOrThrow()
-            SyntheticBackupArchive.verifyDatasetBytes(read.manifestBytes, read.payloadBytes)
+            SyntheticBackupArchive.verifyDatasetBytes(
+                read.manifestBytes,
+                read.payloadEntries.getValue(BackupFormat.ENTRY_JSON_PAYLOAD),
+            )
             SyntheticBackupArchive.verifySidecarMatches(
                 read.manifestBytes,
-                read.payloadBytes,
+                read.payloadEntries.getValue(BackupFormat.ENTRY_JSON_PAYLOAD),
                 File(sidecarPath).readBytes(),
             )
             assertNoStagedFiles(dir)
@@ -370,11 +373,11 @@ class SyntheticBackupPublicationTest {
             SyntheticDatasetPublisher().publishDirectory(archive, target.path, sidecarBytes(archive))
 
             assertTrue(File(target, BackupFormat.ENTRY_MANIFEST).isFile)
-            assertTrue(File(target, BackupFormat.ENTRY_PAYLOAD).isFile)
+            assertTrue(File(target, BackupFormat.ENTRY_JSON_PAYLOAD).isFile)
             assertTrue(File(target, SIDECAR_NAME).isFile, "the sidecar travels with the directory")
             SyntheticBackupArchive.verifySidecarMatches(
                 File(target, BackupFormat.ENTRY_MANIFEST).readBytes(),
-                File(target, BackupFormat.ENTRY_PAYLOAD).readBytes(),
+                File(target, BackupFormat.ENTRY_JSON_PAYLOAD).readBytes(),
                 File(target, SIDECAR_NAME).readBytes(),
             )
             assertNoStagedFiles(dir)
@@ -394,7 +397,7 @@ class SyntheticBackupPublicationTest {
                 }
 
             assertTrue(failure.isFailure, "a dataset directory is not overwritten by accident")
-            assertTrue(File(target, BackupFormat.ENTRY_PAYLOAD).isFile, "the first dataset must survive")
+            assertTrue(File(target, BackupFormat.ENTRY_JSON_PAYLOAD).isFile, "the first dataset must survive")
             assertNoStagedFiles(dir)
         }
 
@@ -453,7 +456,7 @@ class SyntheticBackupPublicationTest {
             val read = JvmBackupCodec().import(archivePath, JvmFileSystem()).getOrThrow()
             SyntheticBackupArchive.verifySidecarMatches(
                 read.manifestBytes,
-                read.payloadBytes,
+                read.payloadEntries.getValue(BackupFormat.ENTRY_JSON_PAYLOAD),
                 File(sidecarPath).readBytes(),
             )
             assertNoStagedFiles(dir)
@@ -474,7 +477,7 @@ class SyntheticBackupPublicationTest {
                 runCatching {
                     SyntheticBackupArchive.verifySidecarMatches(
                         read.manifestBytes,
-                        read.payloadBytes,
+                        read.payloadEntries.getValue(BackupFormat.ENTRY_JSON_PAYLOAD),
                         sidecarBytes(other),
                     )
                 }
@@ -559,7 +562,7 @@ class SyntheticBackupPublicationTest {
             val read = JvmBackupCodec().import(archivePath, JvmFileSystem()).getOrThrow()
             SyntheticBackupArchive.verifySidecarMatches(
                 read.manifestBytes,
-                read.payloadBytes,
+                read.payloadEntries.getValue(BackupFormat.ENTRY_JSON_PAYLOAD),
                 File(sidecarPath).readBytes(),
             )
             assertTrue(

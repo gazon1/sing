@@ -190,6 +190,7 @@ class UnusedBackupCodec : BackupCodec {
     override suspend fun export(
         manifestBytes: ByteArray,
         payloadBytes: ByteArray,
+        payloadEntryName: String,
         attachments: List<Pair<String, String>>,
         destPath: String,
         fs: FileSystem,

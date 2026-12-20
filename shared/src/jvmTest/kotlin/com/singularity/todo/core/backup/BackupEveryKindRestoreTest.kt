@@ -244,7 +244,15 @@ class BackupEveryKindRestoreTest {
                     ),
                 ).encodeToByteArray()
         val path = File(tempDir, name).absolutePath
-        JvmBackupCodec().export(manifest, payloadBytes, attachments, path, fs).getOrThrow()
+        JvmBackupCodec()
+            .export(
+                manifest,
+                payloadBytes,
+                BackupFormat.ENTRY_PROTOBUF_PAYLOAD,
+                attachments,
+                path,
+                fs,
+            ).getOrThrow()
         return path
     }
 

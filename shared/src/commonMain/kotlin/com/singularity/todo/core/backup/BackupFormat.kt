@@ -1,7 +1,41 @@
 package com.singularity.todo.core.backup
 
 object BackupFormat {
-    const val FORMAT_VERSION = 1 // zip layout version
+    /**
+     * The version of the container — the layout of the zip.
+     *
+     * ## The two versions there are
+     *
+     * **v1** is the layout every archive had until the payload got an entry
+     * of its own: `manifest.json`, `payload.json`, `attachments/`. The entry
+     * of the payload was called `payload.json` whatever the bytes in it were —
+     * a JSON payload in the first archives, a Protobuf payload in the ones the
+     * rollout wrote, because the manifest said which encoding the bytes were
+     * in and the name of the entry said nothing.
+     *
+     * **v2** is the layout a new archive has: `manifest.json`, `payload.pb`,
+     * `attachments/`. The payload of a new archive is Protobuf, and it says so
+     * in the name of its entry: `payload.pb` is the binary of a Protobuf, and
+     * `payload.proto` is the file that describes the schema — a name that would
+     * have meant the second thing to anybody who opened the archive.
+     *
+     * ## What the version is for
+     *
+     * The version is the layout, and it moves when the layout moves: the
+     * name of an entry is part of the layout, so renaming it is a new version
+     * and not a detail. The archives of v1 stay readable — the reader knows
+     * both layouts — and the archives of v2 are the ones this build writes.
+     */
+    const val FORMAT_VERSION = 2
+
+    /**
+     * The container version before the payload had an entry of its own.
+     *
+     * Every archive written before the Protobuf rollout is of this version,
+     * and so is every archive the rollout wrote while the payload still lived
+     * in `payload.json` — the Protobuf bytes under a name that says JSON.
+     */
+    const val LEGACY_FORMAT_VERSION = 1
 
     /**
      * The version of the **JSON** row shape — what a row looks like.
@@ -101,14 +135,61 @@ object BackupFormat {
     const val ENTRY_MANIFEST = "manifest.json"
 
     /**
-     * The entry the payload lives in.
+     * The entry the payload of a legacy archive lives in.
      *
-     * The name stays `payload.json` even though a new archive's payload is
-     * Protobuf: the entry name is part of the container's layout, and the
-     * container is a thing of its own. What the bytes in it are is said by the
-     * manifest (`payloadEncoding`), not by the name of the entry.
+     * The name is the name of the bytes that were in it when the name was
+     * given: JSON. An archive of v1 may carry Protobuf under this name — the
+     * archives of the rollout did — and the manifest, not the name, says what
+     * the bytes are.
      */
-    const val ENTRY_PAYLOAD = "payload.json"
+    const val ENTRY_JSON_PAYLOAD = "payload.json"
+
+    /**
+     * The entry the payload of a new archive lives in.
+     *
+     * `payload.pb` is the binary of a Protobuf payload. The name says what the
+     * bytes are, the way `payload.json` said it before — and the manifest still
+     * says it too, and is still what the reader is routed by: the name is a
+     * convenience for a person who opens the archive, not the contract.
+     */
+    const val ENTRY_PROTOBUF_PAYLOAD = "payload.pb"
+
     const val DIR_ATTACHMENTS = "attachments/"
     const val APP_NAME = "singularity-todo"
+
+    /**
+     * The container version an archive of this encoding is written in.
+     *
+     * The two versions go with the two encodings: a JSON payload is written
+     * in the layout of v1, and a Protobuf payload in the layout of v2. The
+     * version follows the encoding rather than the other way round, because
+     * the encoding is the thing that is written down — the version is what the
+     * layout of that writing is.
+     */
+    fun containerVersionFor(encoding: BackupPayloadEncoding): Int =
+        when (encoding) {
+            BackupPayloadEncoding.JSON -> LEGACY_FORMAT_VERSION
+            BackupPayloadEncoding.PROTOBUF -> FORMAT_VERSION
+        }
+
+    /**
+     * The entry the payload of this encoding is written in.
+     *
+     * The archive is written in the layout of its encoding, and the payload
+     * goes into the entry that layout gives it.
+     */
+    fun payloadEntryFor(encoding: BackupPayloadEncoding): String =
+        when (encoding) {
+            BackupPayloadEncoding.JSON -> ENTRY_JSON_PAYLOAD
+            BackupPayloadEncoding.PROTOBUF -> ENTRY_PROTOBUF_PAYLOAD
+        }
+
+    /**
+     * Whether this build reads a container of this version.
+     *
+     * The one place the question is answered: the versions this build reads
+     * are the versions of the layouts it knows, and a version outside them is
+     * refused before anything is written.
+     */
+    fun containerVersionIsSupported(version: Int): Boolean = version in LEGACY_FORMAT_VERSION..FORMAT_VERSION
 }

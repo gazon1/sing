@@ -667,7 +667,15 @@ class BackupRestoreRollbackTest {
                 .encodeToString(BackupManifest.serializer(), manifest)
                 .encodeToByteArray()
         val path = File(fixture.directory(), name).absolutePath
-        val written = JvmBackupCodec().export(manifestBytes, payloadBytes, attachments, path, fs)
+        val written =
+            JvmBackupCodec().export(
+                manifestBytes,
+                payloadBytes,
+                BackupFormat.ENTRY_JSON_PAYLOAD,
+                attachments,
+                path,
+                fs,
+            )
         assertTrue(written.isSuccess, "the archive was not written: ${written.exceptionOrNull()}")
         return path
     }

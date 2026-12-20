@@ -173,7 +173,15 @@ class BackupRemovalPathTest {
                 .encodeToString(BackupManifest.serializer(), manifest)
                 .encodeToByteArray()
         val path = File(fixture.directory(), name).absolutePath
-        val written = JvmBackupCodec().export(manifestBytes, payloadBytes, emptyList(), path, fs)
+        val written =
+            JvmBackupCodec().export(
+                manifestBytes,
+                payloadBytes,
+                BackupFormat.ENTRY_JSON_PAYLOAD,
+                emptyList(),
+                path,
+                fs,
+            )
         assertTrue(written.isSuccess, "the archive was not written: ${written.exceptionOrNull()}")
         return path
     }

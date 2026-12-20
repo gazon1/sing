@@ -115,7 +115,7 @@ class DatasetDirectoryRestoreTest {
 
         val directory = File(fixture.directory(), "dataset").apply { mkdirs() }
         File(directory, BackupFormat.ENTRY_MANIFEST).writeBytes(manifestBytes)
-        File(directory, BackupFormat.ENTRY_PAYLOAD).writeBytes(payloadBytes)
+        File(directory, BackupFormat.ENTRY_JSON_PAYLOAD).writeBytes(payloadBytes)
         return directory
     }
 

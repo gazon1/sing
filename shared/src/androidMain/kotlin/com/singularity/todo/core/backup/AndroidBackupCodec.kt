@@ -26,6 +26,7 @@ class AndroidBackupCodec : BackupCodec {
     override suspend fun export(
         manifestBytes: ByteArray,
         payloadBytes: ByteArray,
+        payloadEntryName: String,
         attachments: List<Pair<String, String>>,
         destPath: String,
         fs: FileSystem,
@@ -41,7 +42,7 @@ class AndroidBackupCodec : BackupCodec {
                     zos.write(manifestBytes)
                     zos.closeEntry()
 
-                    zos.putNextEntry(ZipEntry(BackupFormat.ENTRY_PAYLOAD))
+                    zos.putNextEntry(ZipEntry(payloadEntryName))
                     zos.write(payloadBytes)
                     zos.closeEntry()
 
@@ -77,7 +78,7 @@ class AndroidBackupCodec : BackupCodec {
 
     private fun decodeZip(stream: java.io.InputStream): BackupCodec.CodecReadResult {
         var manifest: ByteArray? = null
-        var payload: ByteArray? = null
+        val payloadEntries = mutableMapOf<String, ByteArray>()
         val attachments = mutableMapOf<String, ByteArray>()
 
         ZipInputStream(stream).use { zis ->
@@ -98,8 +99,14 @@ class AndroidBackupCodec : BackupCodec {
                         manifest = data
                     }
 
-                    BackupFormat.ENTRY_PAYLOAD -> {
-                        payload = data
+                    // Both names of the payload entry are collected: which one
+                    // is the payload is said by the manifest, and the codec
+                    // does not read the manifest to find out. An archive that
+                    // carries both is refused by the layer that routes it.
+                    BackupFormat.ENTRY_JSON_PAYLOAD,
+                    BackupFormat.ENTRY_PROTOBUF_PAYLOAD,
+                    -> {
+                        payloadEntries[entry.name] = data
                     }
 
                     else -> {
@@ -116,9 +123,11 @@ class AndroidBackupCodec : BackupCodec {
             manifestBytes =
                 manifest
                     ?: throw BackupPayloadError.MalformedManifest("missing manifest.json"),
-            payloadBytes =
-                payload
-                    ?: throw BackupPayloadError.MalformedManifest("missing payload.json"),
+            // The archive may carry no payload entry at all. Which entry it
+            // has to carry is said by its manifest, and the manifest is read
+            // by the layer above: a codec that refused here would be deciding
+            // the layout of the archive on its own.
+            payloadEntries = payloadEntries,
             attachments = attachments,
         )
     }

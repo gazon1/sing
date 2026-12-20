@@ -73,7 +73,17 @@ class ConvertCommand : CliktCommand(name = "convert") {
 
         val fs = JvmFileSystem()
         val codec = JvmBackupCodec()
-        runBlocking { codec.export(manifestBytes, payloadBytes, emptyList(), output, fs).getOrThrow() }
+        runBlocking {
+            codec
+                .export(
+                    manifestBytes,
+                    payloadBytes,
+                    BackupFormat.payloadEntryFor(BackupPayloadEncoding.JSON),
+                    emptyList(),
+                    output,
+                    fs,
+                ).getOrThrow()
+        }
         System.err.println("\r[4/4] Done.                    ")
 
         println(
@@ -127,7 +137,17 @@ class VerifyCommand : CliktCommand(name = "verify") {
         val codec = JvmBackupCodec()
         val read = runBlocking { codec.import(input, fs).getOrThrow() }
         val manifest = StableJson.decodeFromString(BackupManifest.serializer(), read.manifestBytes.decodeToString())
-        val payload = StableJson.decodeFromString(BackupPayload.serializer(), read.payloadBytes.decodeToString())
+        // The verifier reads the datasets it publishes: their payload is JSON,
+        // in the entry of the layout of v1. An archive of the app — the one
+        // with a Protobuf payload in `payload.pb` — is not a dataset, and the
+        // verifier says so instead of failing to decode it.
+        val payloadBytes =
+            read.payloadEntries[BackupFormat.ENTRY_JSON_PAYLOAD]
+                ?: throw IllegalStateException(
+                    "the archive carries no ${BackupFormat.ENTRY_JSON_PAYLOAD} entry: " +
+                        "it is not one of the JSON datasets the verifier reads",
+                )
+        val payload = StableJson.decodeFromString(BackupPayload.serializer(), payloadBytes.decodeToString())
         println(
             "manifest appName=${manifest.appName} appVersion=${manifest.appVersion} " +
                 "formatVersion=${manifest.formatVersion} schemaVersion=${manifest.schemaVersion} " +
@@ -144,7 +164,7 @@ class VerifyCommand : CliktCommand(name = "verify") {
         if (sidecarPath != null) {
             SyntheticBackupArchive.verifySidecarMatches(
                 read.manifestBytes,
-                read.payloadBytes,
+                payloadBytes,
                 File(sidecarPath).readBytes(),
             )
             println("Sidecar: matches the archive")

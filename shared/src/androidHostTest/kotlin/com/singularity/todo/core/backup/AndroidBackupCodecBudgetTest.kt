@@ -55,7 +55,7 @@ class AndroidBackupCodecBudgetTest {
         runTest {
             val fs = MapFileSystem()
             val codec = AndroidBackupCodec()
-            fs.writeBytes("/tmp/big.zip", zipWithEntry(BackupFormat.ENTRY_PAYLOAD, oversizedEntry()))
+            fs.writeBytes("/tmp/big.zip", zipWithEntry(BackupFormat.ENTRY_JSON_PAYLOAD, oversizedEntry()))
 
             val failure =
                 runCatchingCancellable { codec.import("/tmp/big.zip", fs).getOrThrow() }

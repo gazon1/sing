@@ -474,6 +474,45 @@ Markdown-файлам и `python3 scripts/check_adr_status.py`.
 
 ---
 
+### Фаза 6: Раскладка контейнера — запись нагрузки называет то, что в ней
+
+- [x] T069 Поднять версию формата архива: `BackupFormat.FORMAT_VERSION` 1 → 2 и добавить
+  `BackupFormat.LEGACY_FORMAT_VERSION` = 1; версия раскладки контейнера не смешивается с
+  `protobuf_schema_version` (форма провода не менялась) — FR-004, FR-045
+- [x] T070 Заменить единую `ENTRY_PAYLOAD` на две константы раскладки:
+  `ENTRY_JSON_PAYLOAD = "payload.json"` и `ENTRY_PROTOBUF_PAYLOAD = "payload.pb"`; `.pb` —
+  бинарные данные Protobuf, `.proto` — файл схемы
+- [x] T071 Новый экспорт пишет нагрузку в `payload.pb` и не создаёт `payload.json`:
+  `BackupExporter` получает имя записи из `BackupFormat.payloadEntryFor(encoding)`; манифест
+  нового архива объявляет `formatVersion = 2` — FR-042
+- [x] T072 Читатель выбирает запись нагрузки по версии формата и кодировке манифеста, без
+  фолбэка и без обнюхивания байтов: `BackupPayloadLocator` (`expectedEntry`, `payloadBytes`);
+  версия 1 + `protobuf` → `payload.json` (архивы раскатки PR #3779), версия 2 + `protobuf` →
+  `payload.pb`, версия 2 + `json` → отказ — FR-043
+- [x] T073 Отказы раскладки — отдельные и адресуемые: `MissingPayloadEntry`,
+  `AmbiguousPayloadEntries`, `UnsupportedContainerEncoding` в `BackupPayloadError` и свои коды
+  (`backup.missing_payload_entry`, `backup.ambiguous_payload_entries`,
+  `backup.unsupported_container_encoding`) в `feature/backup/BackupFailure.kt`; все три отказа —
+  до первой записи — FR-044, FR-039
+- [x] T074 Кодек (`BackupCodec`, `JvmBackupCodec`, `AndroidBackupCodec`) не решает, какая запись
+  является нагрузкой: он получает имя записи для записи и отдаёт все найденные записи
+  нагрузки по именам (`CodecReadResult.payloadEntries`)
+- [x] T075 Тесты раскладки — `shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/BackupContainerLayoutTest.kt`:
+  экспорт пишет `payload.pb` и не пишет `payload.json`; манифест объявляет версию 2; контрольная
+  сумма считается по содержимому `payload.pb`; восстановление legacy JSON, Protobuf версии 1 из
+  PR #3779 и нового Protobuf версии 2; отказы — версия 2 с `payload.json`, версия 2 с JSON,
+  нет ожидаемой записи, обе записи сразу, неверная контрольная сумма, неизвестная версия
+  контейнера — и каждый отказ оставляет данные и файлы вложений нетронутыми
+- [x] T076 Зафиксировать решение в ADR
+  `docs/decisions/2026-12-20-the-payload-entry-is-named-after-its-encoding.md` (ADR 2026-09-18 о
+  формате архива помечен как заменённый) и привести `spec.md` (FR-002, FR-042…FR-045), `plan.md`
+  (4.2.5, потоки данных, таблица проверок, прослеживаемость), `data-model.md`,
+  `contracts/backup-archive-format.md` (разделы 1 и 1.2, каталог отказов), `quickstart.md`,
+  `docs/architecture/backup.md` и `docs/architecture/backup-protobuf-audit.md` к реализованному
+  правилу; пересобрать digest решений
+
+---
+
 ## Dependencies & Execution Order
 
 ### Phase Dependencies

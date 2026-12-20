@@ -16,7 +16,7 @@ BackupImporter:  BackupCodec.import() → validate → migrate → DAOs upsert
 
 **Key files** (all under `shared/src/commonMain/kotlin/com/singularity/todo/`):
 
-- `core/backup/BackupFormat.kt` — constants (FORMAT_VERSION=1, json_schema_version=9, protobuf_schema_version=1, MIN_SUPPORTED_SCHEMA_VERSION=1, entry names)
+- `core/backup/BackupFormat.kt` — constants (FORMAT_VERSION=2, LEGACY_FORMAT_VERSION=1, json_schema_version=9, protobuf_schema_version=1, MIN_SUPPORTED_SCHEMA_VERSION=1, entry names)
 - `core/backup/BackupManifest.kt` — `@Serializable`; compatibility is checked by `BackupDomain.validateManifest()`, not by the manifest itself
 - `core/backup/BackupPayload.kt` — `@Serializable` wrapper with schemaVersion, all DTO lists, and `removals` (the rows an archive says are gone)
 - `core/backup/BackupTaskDtos.kt` — the task rows and the rows that hang off a task; the other domains have a file each (`core/backup/BackupNoteDtos.kt`, `core/backup/BackupProjectDtos.kt`, `core/backup/BackupTagDtos.kt`, `core/backup/BackupAttachmentDtos.kt`, `core/backup/BackupSavedViewDtos.kt`, `core/backup/BackupProfileDtos.kt`, `core/backup/BackupChatDtos.kt`). **Sync metadata stripped on toDto()**
@@ -26,7 +26,7 @@ BackupImporter:  BackupCodec.import() → validate → migrate → DAOs upsert
 - `core/backup/BackupMigrations.kt` — `Map<Int, (JsonObject) → JsonObject>` chain via `fold()`
 - `core/backup/BackupError.kt` — sealed root of the failures; catching it catches every family
 - `core/backup/ArchiveEnvelopeError.kt` — the container: NotEncrypted, WrongPassword, UnsupportedArchiveVersion, Unusable, BrokenChain, MissingPassword, ChainTooLong
-- `core/backup/BackupPayloadError.kt` — the payload: UnsupportedFormatVersion, UnsupportedSchemaVersion, SchemaTooOld, ChecksumMismatch, MalformedManifest, SchemaVersionMismatch (the manifest and the payload disagree about the shape of the rows)
+- `core/backup/BackupPayloadError.kt` — the payload: UnsupportedFormatVersion, UnsupportedSchemaVersion, SchemaTooOld, ChecksumMismatch, MalformedManifest, SchemaVersionMismatch (the manifest and the payload disagree about the shape of the rows), MissingPayloadEntry, AmbiguousPayloadEntries, UnsupportedContainerEncoding (the layout of the container)
 - `core/backup/BackupStorageError.kt` — the device's own files: FileNotFound, DeviceNotAuthorized
 - `core/backup/BackupCodec.kt` — interface with `export()` / `import()`, `CodecReadResult` data class
 - `core/backup/BackupOptions.kt` — `@DslMarker` + `ExportOptionsBuilder` / `ImportOptionsBuilder` with nullable `var userId: UserId?` (value classes can't be lateinit)
@@ -271,7 +271,9 @@ try {
     ZipOutputStream(SinkOutputStream(sink)).use { zos ->
         zos.putNextEntry(ZipEntry(BackupFormat.ENTRY_MANIFEST))
         zos.write(manifestBytes); zos.closeEntry()
-        zos.putNextEntry(ZipEntry(BackupFormat.ENTRY_PAYLOAD))
+        // The name of the payload entry comes from the caller: it is the
+        // layout's name, and the layout is what the manifest says.
+        zos.putNextEntry(ZipEntry(payloadEntryName))
         zos.write(payloadBytes); zos.closeEntry()
         for ((name, sourcePath) in attachments) {
             zos.putNextEntry(ZipEntry(BackupFormat.DIR_ATTACHMENTS + name))
@@ -290,7 +292,9 @@ ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
         val data = zis.readBytes()
         when (entry.name) {
             BackupFormat.ENTRY_MANIFEST -> manifest = data
-            BackupFormat.ENTRY_PAYLOAD -> payload = data
+            BackupFormat.ENTRY_JSON_PAYLOAD,
+            BackupFormat.ENTRY_PROTOBUF_PAYLOAD,
+            -> payloadEntries[entry.name] = data
             else -> if (entry.name.startsWith(BackupFormat.DIR_ATTACHMENTS))
                 attachments[entry.name.removePrefix(BackupFormat.DIR_ATTACHMENTS)] = data
         }
@@ -354,8 +358,16 @@ the next attempt.
 
 ## Dual Versioning
 
-- `FORMAT_VERSION` — zip container format (currently 1)
+- `FORMAT_VERSION` — zip container layout (currently 2); version 1 is read, not written: it is the
+  layout whose payload entry is `payload.json` and which holds both JSON and Protobuf
 - `json_schema_version` — the shape of a row as JSON carries it (currently 9); `protobuf_schema_version` — the shape of the Protobuf wire format (currently 1). `MIN_SUPPORTED_SCHEMA_VERSION` is 1, and a payload below it is rejected with `BackupPayloadError.SchemaTooOld`
 - The **remote** container has versions of its own (`ArchiveFormat`): 1 is a full snapshot, 2 is a chain, 3 is a chain sealed under a device key
 - `validateManifest()` checks: formatVersion ≤ current, schemaVersion ≤ current, schemaVersion ≥ MIN_SUPPORTED_SCHEMA_VERSION, payload checksum
 - **The manifest and the payload must agree about the shape of the rows.** The manifest's `schemaVersion` and the payload's declared row shape (`schema_version` in Protobuf, `schemaVersion` in JSON) are the same number in the same numbering system; a mismatch is refused as `BackupPayloadError.SchemaVersionMismatch` before the migration and before the first write (ADR `2026-12-19-the-manifest-and-the-payload-must-agree-on-the-shape`)
+- **The payload entry is named after the layout, and the layout is routed by the manifest.** A new
+  archive is a container of version 2: `manifest.json`, `payload.pb`, `attachments/`. A container of
+  version 1 keeps its payload in `payload.json`, and that entry holds both the JSON of the old
+  archives and the Protobuf of the rollout ones — which of the two it is, the manifest says. The
+  routing lives in `BackupPayloadLocator`, and there is no fallback: an archive without the entry
+  its layout names is refused (`MissingPayloadEntry`), and an archive with the payload under both
+  names is refused (`AmbiguousPayloadEntries`)

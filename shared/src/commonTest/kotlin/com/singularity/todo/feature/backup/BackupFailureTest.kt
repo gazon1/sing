@@ -228,6 +228,10 @@ class BackupFailureTest {
                 BackupPayloadError.ManifestCountsMismatch(EntityCounts(tasks = 2), EntityCounts(tasks = 1)) to
                     MANIFEST_COUNTS_MISMATCH,
                 BackupPayloadError.SchemaVersionMismatch(8, 9) to SCHEMA_VERSION_MISMATCH,
+                BackupPayloadError.MissingPayloadEntry("payload.pb") to MISSING_PAYLOAD_ENTRY,
+                BackupPayloadError.AmbiguousPayloadEntries(listOf("payload.json", "payload.pb")) to
+                    AMBIGUOUS_PAYLOAD_ENTRIES,
+                BackupPayloadError.UnsupportedContainerEncoding(2, "json") to UNSUPPORTED_CONTAINER_ENCODING,
             )
 
         val failures =

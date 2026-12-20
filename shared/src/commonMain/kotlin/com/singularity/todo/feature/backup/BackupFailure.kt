@@ -141,10 +141,7 @@ private fun payloadFailure(error: BackupPayloadError): BackupFailure =
         }
 
         is BackupPayloadError.UnsupportedPayloadSchemaVersion -> {
-            BackupFailure(
-                UNSUPPORTED_PAYLOAD_SCHEMA_VERSION,
-                "That archive's data format is newer than this app",
-            )
+            BackupFailure(UNSUPPORTED_PAYLOAD_SCHEMA_VERSION, "That archive's data format is newer than this app")
         }
 
         is BackupPayloadError.UnknownPayloadEncoding -> {
@@ -155,10 +152,7 @@ private fun payloadFailure(error: BackupPayloadError): BackupFailure =
         }
 
         is BackupPayloadError.MalformedPayload -> {
-            BackupFailure(
-                MALFORMED_PAYLOAD,
-                "That archive's contents are damaged",
-            )
+            BackupFailure(MALFORMED_PAYLOAD, "That archive's contents are damaged")
         }
 
         is BackupPayloadError.ForeignProfileOwnership -> {
@@ -169,10 +163,7 @@ private fun payloadFailure(error: BackupPayloadError): BackupFailure =
         }
 
         is BackupPayloadError.UnknownChatRole -> {
-            BackupFailure(
-                UNKNOWN_CHAT_ROLE,
-                "That archive's chat carries a speaker this app does not know",
-            )
+            BackupFailure(UNKNOWN_CHAT_ROLE, "That archive's chat carries a speaker this app does not know")
         }
 
         is BackupPayloadError.UnknownChatStatus -> {
@@ -183,10 +174,7 @@ private fun payloadFailure(error: BackupPayloadError): BackupFailure =
         }
 
         is BackupPayloadError.InvalidChatTranscript -> {
-            BackupFailure(
-                INVALID_CHAT_TRANSCRIPT,
-                "That archive's chat does not hold together — nothing was changed",
-            )
+            BackupFailure(INVALID_CHAT_TRANSCRIPT, "That archive's chat does not hold together — nothing was changed")
         }
 
         is BackupPayloadError.ManifestCountsMismatch -> {
@@ -201,6 +189,18 @@ private fun payloadFailure(error: BackupPayloadError): BackupFailure =
                 SCHEMA_VERSION_MISMATCH,
                 "That archive's manifest does not match the version of the data in it — nothing was changed",
             )
+        }
+
+        is BackupPayloadError.MissingPayloadEntry -> {
+            BackupFailure(MISSING_PAYLOAD_ENTRY, "That archive does not hold the contents its manifest promises")
+        }
+
+        is BackupPayloadError.AmbiguousPayloadEntries -> {
+            BackupFailure(AMBIGUOUS_PAYLOAD_ENTRIES, "That archive holds its contents under more than one name")
+        }
+
+        is BackupPayloadError.UnsupportedContainerEncoding -> {
+            BackupFailure(UNSUPPORTED_CONTAINER_ENCODING, "That archive's format and its contents do not go together")
         }
     }
 
@@ -297,6 +297,15 @@ const val INVALID_CHAT_TRANSCRIPT = "backup.invalid_chat_transcript"
 
 /** The manifest's counts and the payload's rows do not agree. */
 const val MANIFEST_COUNTS_MISMATCH = "backup.manifest_counts_mismatch"
+
+/** The archive does not carry the payload entry its layout promises. */
+const val MISSING_PAYLOAD_ENTRY = "backup.missing_payload_entry"
+
+/** The archive carries its payload under more than one name. */
+const val AMBIGUOUS_PAYLOAD_ENTRIES = "backup.ambiguous_payload_entries"
+
+/** The container version and the encoding of the payload do not go together. */
+const val UNSUPPORTED_CONTAINER_ENCODING = "backup.unsupported_container_encoding"
 
 /** The manifest and the payload do not agree about the shape of the rows. */
 const val SCHEMA_VERSION_MISMATCH = "backup.schema_version_mismatch"

@@ -46,14 +46,14 @@ class BackupCodecContractTest {
                     "note-2.md" to "/attach/note-2.md",
                 )
 
-            sut.export(manifest, payload, attachments, backupPath, fs)
+            sut.export(manifest, payload, BackupFormat.ENTRY_JSON_PAYLOAD, attachments, backupPath, fs)
             val result = sut.import(backupPath, fs)
 
             assertTrue(result.isSuccess)
             val read = result.getOrThrow()
 
             assertContentEquals(manifest, read.manifestBytes)
-            assertContentEquals(payload, read.payloadBytes)
+            assertContentEquals(payload, read.payloadEntries.getValue(BackupFormat.ENTRY_JSON_PAYLOAD))
             assertEquals(2, read.attachments.size)
             assertContentEquals("Hello world".toByteArray(), read.attachments["note-1.md"])
             assertContentEquals("# Title".toByteArray(), read.attachments["note-2.md"])
@@ -75,12 +75,12 @@ class BackupCodecContractTest {
             val manifest = """{"v":1}""".toByteArray()
             val payload = """{}""".toByteArray()
 
-            sut.export(manifest, payload, emptyList(), backupPath, fs)
+            sut.export(manifest, payload, BackupFormat.ENTRY_JSON_PAYLOAD, emptyList(), backupPath, fs)
             val result = sut.import(backupPath, fs)
 
             assertTrue(result.isSuccess)
             assertContentEquals(manifest, result.getOrThrow().manifestBytes)
-            assertContentEquals(payload, result.getOrThrow().payloadBytes)
+            assertContentEquals(payload, result.getOrThrow().payloadEntries.getValue(BackupFormat.ENTRY_JSON_PAYLOAD))
             assertTrue(result.getOrThrow().attachments.isEmpty())
             fs.delete(backupPath)
         }
@@ -90,7 +90,10 @@ class BackupCodecContractTest {
         runTest {
             // An archive whose manifest entry was lost: there is nothing in it
             // that says what the payload contains, so the import must refuse it.
-            fs.writeBytes(backupPath, zipOf(BackupFormat.ENTRY_PAYLOAD to """{"tasks":[]}""".toByteArray()))
+            fs.writeBytes(
+                backupPath,
+                zipOf(BackupFormat.ENTRY_JSON_PAYLOAD to """{"tasks":[]}""".toByteArray()),
+            )
 
             val result = sut.import(backupPath, fs)
 
@@ -101,15 +104,19 @@ class BackupCodecContractTest {
         }
 
     @Test
-    fun `import fails with MalformedManifest when payload entry is missing`() =
+    fun `import reads an archive without a payload entry instead of refusing it`() =
         runTest {
+            // Which entry the payload is in is said by the manifest, and the
+            // manifest is read by the layer above the codec. A codec that
+            // refused here would be deciding the layout of the archive on its
+            // own — so it hands back what it found, and the refusal of an
+            // archive without the entry it promises belongs to that layer.
             fs.writeBytes(backupPath, zipOf(BackupFormat.ENTRY_MANIFEST to """{"v":1}""".toByteArray()))
 
             val result = sut.import(backupPath, fs)
 
-            assertTrue(result.isFailure)
-            val error = assertIs<BackupPayloadError.MalformedManifest>(result.exceptionOrNull())
-            assertContains(error.message.orEmpty(), "missing payload.json")
+            assertTrue(result.isSuccess)
+            assertTrue(result.getOrThrow().payloadEntries.isEmpty())
             fs.delete(backupPath)
         }
 
@@ -119,12 +126,12 @@ class BackupCodecContractTest {
             val manifest = """{"v":1}""".toByteArray()
             val payload = """{"tasks":[]}""".toByteArray()
 
-            sut.export(manifest, payload, emptyList(), backupPath, fs)
+            sut.export(manifest, payload, BackupFormat.ENTRY_JSON_PAYLOAD, emptyList(), backupPath, fs)
             val result = sut.import(backupPath, fs)
 
             assertTrue(result.isSuccess)
             assertContentEquals(manifest, result.getOrThrow().manifestBytes)
-            assertContentEquals(payload, result.getOrThrow().payloadBytes)
+            assertContentEquals(payload, result.getOrThrow().payloadEntries.getValue(BackupFormat.ENTRY_JSON_PAYLOAD))
             fs.delete(backupPath)
         }
 
@@ -133,7 +140,7 @@ class BackupCodecContractTest {
         runTest {
             val manifest = """{"v":1}""".toByteArray()
             val payload = """{"tasks":[]}""".toByteArray()
-            sut.export(manifest, payload, emptyList(), backupPath, fs)
+            sut.export(manifest, payload, BackupFormat.ENTRY_JSON_PAYLOAD, emptyList(), backupPath, fs)
             val zipBytes = fs.readBytes(backupPath)
 
             val source = TrackingFileSource(zipBytes, maxChunk = 5)
@@ -143,7 +150,7 @@ class BackupCodecContractTest {
             assertTrue(result.isSuccess)
             val read = result.getOrThrow()
             assertContentEquals(manifest, read.manifestBytes)
-            assertContentEquals(payload, read.payloadBytes)
+            assertContentEquals(payload, read.payloadEntries.getValue(BackupFormat.ENTRY_JSON_PAYLOAD))
             assertEquals(1, source.opened, "the source must be opened exactly once")
             val input = source.lastOpened ?: error("source was never opened")
             assertTrue(input.readCalls > 1, "zip decode must consume the source in multiple reads")
@@ -156,7 +163,7 @@ class BackupCodecContractTest {
         runTest {
             val manifest = """{"v":1}""".toByteArray()
             val payload = """{"tasks":[]}""".toByteArray()
-            sut.export(manifest, payload, emptyList(), backupPath, fs)
+            sut.export(manifest, payload, BackupFormat.ENTRY_JSON_PAYLOAD, emptyList(), backupPath, fs)
             val truncated = fs.readBytes(backupPath).let { it.copyOf(it.size / 2) }
 
             val input = ChunkedByteSource(truncated, maxChunk = 4)

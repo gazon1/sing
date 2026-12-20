@@ -119,7 +119,15 @@ class BackupTagNameCollisionTest {
                 .encodeToString(BackupManifest.serializer(), manifest)
                 .encodeToByteArray()
         val path = File(fixture.directory(), name).absolutePath
-        JvmBackupCodec().export(manifestBytes, payloadBytes, emptyList(), path, fs).getOrThrow()
+        JvmBackupCodec()
+            .export(
+                manifestBytes,
+                payloadBytes,
+                BackupFormat.ENTRY_JSON_PAYLOAD,
+                emptyList(),
+                path,
+                fs,
+            ).getOrThrow()
 
         val restored =
             importer().import(

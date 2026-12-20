@@ -299,7 +299,15 @@ class BackupAnnotationRoundTripTest {
                             payloadEncoding = BackupPayloadEncoding.JSON,
                         ),
                     ).encodeToByteArray()
-            codec.export(manifest, payload, emptyList(), zipPath("legacy.zip"), fs).getOrThrow()
+            codec
+                .export(
+                    manifest,
+                    payload,
+                    BackupFormat.ENTRY_JSON_PAYLOAD,
+                    emptyList(),
+                    zipPath("legacy.zip"),
+                    fs,
+                ).getOrThrow()
 
             val result =
                 importer(targetDb)

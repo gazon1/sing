@@ -25,7 +25,10 @@ object BackupDomain {
         payloadEncoding: BackupPayloadEncoding,
     ): BackupManifest =
         BackupManifest(
-            formatVersion = BackupFormat.FORMAT_VERSION,
+            // The container version follows the encoding: the layout of the
+            // archive is the layout the encoding is written in — v1 for the
+            // JSON payload, v2 for the Protobuf one.
+            formatVersion = BackupFormat.containerVersionFor(payloadEncoding),
             appName = BackupFormat.APP_NAME,
             appVersion = appVersion,
             createdAtEpochMillis = nowEpochMillis,
@@ -80,7 +83,11 @@ object BackupDomain {
         payloadBytes: ByteArray,
     ): Result<Unit> =
         runCatching {
-            if (manifest.formatVersion > BackupFormat.FORMAT_VERSION) {
+            // The container version is asked in the one place that knows the
+            // versions this build reads. The payload entry is chosen by the
+            // same version, so an archive of a version this build does not
+            // read is refused before its entries are looked at.
+            if (!BackupFormat.containerVersionIsSupported(manifest.formatVersion)) {
                 throw BackupPayloadError.UnsupportedFormatVersion(
                     manifest.formatVersion,
                     BackupFormat.FORMAT_VERSION,

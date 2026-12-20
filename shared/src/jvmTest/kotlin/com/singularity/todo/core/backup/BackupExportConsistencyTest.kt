@@ -678,8 +678,9 @@ class BackupExportConsistencyTest {
                 read.manifestBytes.decodeToString(),
             )
         // The way the restore reads it: the manifest says which encoding the
-        // payload is in, and the reader is routed by that and by nothing else.
-        return BackupPayloadReader.decode(manifest, read.payloadBytes)
+        // payload is in, the version says which entry carries it, and the
+        // reader is routed by that and by nothing else.
+        return BackupPayloadReader.decode(manifest, BackupPayloadLocator.payloadBytes(manifest, read.payloadEntries))
     }
 }
 

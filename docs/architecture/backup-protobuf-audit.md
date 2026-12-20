@@ -2,8 +2,10 @@
 
 ## Container
 
-- ZIP archive (container format version 1), `ArchiveFormat.FORMAT_VERSION`.
-- Entries: `manifest.json`, `payload.json`, `attachments/`.
+- ZIP archive (container format version 2), `BackupFormat.FORMAT_VERSION`; version 1 is read, not
+  written.
+- Entries: `manifest.json`, `payload.pb`, `attachments/` — in version 1 the payload entry was
+  `payload.json` and held either JSON or Protobuf.
 - Encryption/signing: encrypted archive (`EncryptedArchive`), password or device key (`ArchiveSealer`), chain of frames (`ArchiveChain*`).
 - Compression/checksum: SHA-256 per manifest; the payload is JSON or Protobuf, and the container does not know which.
 
@@ -11,7 +13,8 @@
 
 - `BackupFormat.json_schema_version = 9`, `MIN_SUPPORTED_SCHEMA_VERSION = 1`.
 - `BackupPayload` kotlinx-serializable data class with all entity DTO lists + removals map.
-- JSON entry name `payload.json` (ENTRY_PAYLOAD).
+- Entry names: `BackupFormat.ENTRY_JSON_PAYLOAD` (`payload.json`) and
+  `BackupFormat.ENTRY_PROTOBUF_PAYLOAD` (`payload.pb`).
 
 ## Versions
 
@@ -20,7 +23,7 @@
 - The payload format has a version of its own: `BackupFormat.protobuf_schema_version = 1`
   is the version of the Protobuf wire format, and it moves for reasons of its own.
 - Four versions are independent of each other, and none of them is the version of the app:
-  the container version (`ArchiveFormat.FORMAT_VERSION`), the row schema
+  the container version (`BackupFormat.FORMAT_VERSION`), the row schema
   (`BackupFormat.json_schema_version`), the payload wire schema
   (`BackupFormat.protobuf_schema_version`) and the app version (`appVersion` in the manifest,
   which never takes part in reading). Any change to `shared/src/commonMain/proto/backup.proto`
@@ -71,8 +74,25 @@ requirement. That would be a separate decision with an ADR, not a quiet extensio
   because every archive written before the rollout is JSON and #3768 asks that the legacy
   readers remain; it is removed only when the format's own floor
   (`BackupFormat.MIN_SUPPORTED_SCHEMA_VERSION`) moves above the oldest archive in the wild.
-- The container is unchanged: the entry is still named `payload.json`, the checksum is still
-  SHA-256 over the payload bytes, and the export and the import keep their atomicity.
+- The container's layout has moved, and the layout has its own version: the payload of a new
+  archive is in `payload.pb`, and the container version is 2. The archives of version 1 — JSON,
+  and the Protobuf ones the rollout wrote under the name `payload.json` — are still read: the
+  reader routes by the manifest's container version and encoding, never by the bytes. The
+  checksum is still SHA-256 over the payload bytes, and the export and the import keep their
+  atomicity (ADR `2026-12-20-the-payload-entry-is-named-after-its-encoding`).
+
+## The layout of the container
+
+| `formatVersion` | `payloadEncoding` | The entry the payload is in |
+|---|---|---|
+| 1 | absent or `json` | `payload.json` |
+| 1 | `protobuf` | `payload.json` — the archives of the rollout |
+| 2 | `protobuf` | `payload.pb` |
+| 2 | `json` | refused: the layout of v2 has no JSON payload |
+
+The routing lives in one place (`BackupPayloadLocator`), the codec hands back every payload entry
+it found, and there is no fallback: an archive without the entry its layout names is refused, and
+an archive with the payload under both names is refused as ambiguous.
 
 ## Data categories
 
@@ -92,15 +112,16 @@ Every check that can say "this archive is not ours" runs **before the first writ
 | Step | Checked | Refused as |
 |---|---|---|
 | 1 | container: structure, encryption, chain limits | `ArchiveEnvelopeError` |
-| 2 | manifest: format version, row schema version (and too old), app name, SHA-256 | `UnsupportedFormatVersion`, `UnsupportedSchemaVersion`, `SchemaTooOld`, `ForeignArchive`, `ChecksumMismatch` |
-| 3 | encoding and payload schema version — **by the manifest, never by the bytes** | `UnknownPayloadEncoding`, `UnsupportedPayloadSchemaVersion` |
-| 4 | decoding: the row shape the body declares against the one the manifest declares, then the migration of the rows | `MalformedPayload`, `SchemaVersionMismatch` |
-| 5 | the manifest's counts against the rows the payload actually holds | `ManifestCountsMismatch` |
-| 6 | the transaction: rows, links, removals, attachments | rollback, nothing changed |
+| 2 | manifest: container version, row schema version (and too old), app name | `UnsupportedFormatVersion`, `UnsupportedSchemaVersion`, `SchemaTooOld`, `ForeignArchive` |
+| 3 | the layout: the entry the container version and the encoding name, and that it is the only one | `MissingPayloadEntry`, `AmbiguousPayloadEntries`, `UnsupportedContainerEncoding` |
+| 4 | checksum of the payload, and encoding with payload schema version — **by the manifest, never by the bytes** | `ChecksumMismatch`, `UnknownPayloadEncoding`, `UnsupportedPayloadSchemaVersion` |
+| 5 | decoding: the row shape the body declares against the one the manifest declares, then the migration of the rows | `MalformedPayload`, `SchemaVersionMismatch` |
+| 6 | the manifest's counts against the rows the payload actually holds | `ManifestCountsMismatch` |
+| 7 | the transaction: rows, links, removals, attachments | rollback, nothing changed |
 
 Step 4 refuses an archive whose manifest and whose payload do not agree about the shape of the rows: the manifest schemaVersion and the body schema_version (Protobuf) or schemaVersion (JSON) are the same number in the same numbering system, and an archive whose two numbers differ does not hold together (`BackupPayloadError.SchemaVersionMismatch`, ADR `2026-12-19-the-manifest-and-the-payload-must-agree-on-the-shape`). The refusal comes before the migration and before the first write, and it names both numbers.
 
-Step 5 was a gap in the implementation and is now closed: `BackupDomain.validateCounts`
+Step 6 was a gap in the implementation and is now closed: `BackupDomain.validateCounts`
 compares every kind of `EntityCounts` with the payload's own rows and refuses the archive
 before anything is written, naming the kinds that disagree ("tasks: the manifest says 7, the
 payload holds 1").

@@ -14,9 +14,49 @@ package com.singularity.todo.core.backup
  * which sent the person to their password when their password was fine.
  */
 sealed class BackupPayloadError(message: String, cause: Throwable? = null) : BackupError(message, cause) {
-    /** The archive's own format version is newer than this build's. */
+    /** The archive's own container version is not one this build reads. */
     class UnsupportedFormatVersion(val version: Int, val supported: Int) :
-        BackupPayloadError("formatVersion $version > current $supported")
+        BackupPayloadError("formatVersion $version is not one this build reads (this build reads up to $supported)")
+
+    /**
+     * The archive does not carry the payload entry its layout promises.
+     *
+     * The manifest says which encoding the payload is in, and the container
+     * version says which entry carries it. An archive that does not carry that
+     * entry is an archive that does not hold together, and there is no other
+     * entry to read instead: reading whatever the archive happens to carry
+     * would be a guess about which half of it is the payload.
+     *
+     * The refusal happens before a byte of the payload is read, and before the
+     * first row of the archive is written.
+     */
+    class MissingPayloadEntry(val expected: String) : BackupPayloadError("the archive has no '$expected' entry")
+
+    /**
+     * The archive carries its payload under more than one name.
+     *
+     * Two entries that both claim to be the payload do not say which one is
+     * it, and a reader that picked one would be deciding the archive's
+     * contents on its own. So the archive is refused — before the first row of
+     * it is written.
+     */
+    class AmbiguousPayloadEntries(val entries: List<String>) :
+        BackupPayloadError(
+            "the archive carries its payload under more than one name: " + entries.joinToString(),
+        )
+
+    /**
+     * The container version and the encoding of the payload do not go together.
+     *
+     * The layout of v2 has one payload entry, and it is the entry of the
+     * Protobuf payload: a JSON payload in that layout is a promise the layout
+     * does not keep. The archive is refused rather than read, and the refusal
+     * happens before a byte of the payload is read.
+     */
+    class UnsupportedContainerEncoding(val formatVersion: Int, val encoding: String) :
+        BackupPayloadError(
+            "a container of version $formatVersion does not carry a '$encoding' payload",
+        )
 
     /** The payload's schema version is newer than this build's. */
     class UnsupportedSchemaVersion(val version: Int, val supported: Int) :

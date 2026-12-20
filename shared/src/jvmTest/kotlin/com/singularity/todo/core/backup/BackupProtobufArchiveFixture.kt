@@ -152,7 +152,11 @@ open class BackupProtobufArchiveFixture {
 
     /** The payload bytes of the archive at [path]. */
     protected suspend fun payloadBytesOf(path: String): ByteArray =
-        JvmBackupCodec().import(path, fs).getOrThrow().payloadBytes
+        JvmBackupCodec()
+            .import(path, fs)
+            .getOrThrow()
+            .payloadEntries.values
+            .single()
 
     /**
      * An archive that says which encoding it is written in.
@@ -168,18 +172,26 @@ open class BackupProtobufArchiveFixture {
         payloadSchemaVersion: Int,
         checksum: String = BackupDomain.sha256Hex(payloadBytes),
         shape: ManifestShape = ManifestShape(),
+        entryName: String? = null,
     ): String {
+        val formatVersion = shape.formatVersion ?: containerVersionOf(encoding)
         val manifest =
             """
-            {"formatVersion":${shape.formatVersion},"appName":"${shape.appName}","appVersion":"test",
+            {"formatVersion":$formatVersion,"appName":"${shape.appName}","appVersion":"test",
             "createdAtEpochMillis":1,"userIdHash":"hash","schemaVersion":${shape.schemaVersion},
             "entityCounts":${shape.entityCounts},"payloadChecksum":"$checksum",
             "payloadEncoding":"$encoding","payloadSchemaVersion":$payloadSchemaVersion}
             """.trimIndent()
         val path = File(tempDir, name).absolutePath
         JvmBackupCodec()
-            .export(manifest.encodeToByteArray(), payloadBytes, emptyList(), path, fs)
-            .getOrThrow()
+            .export(
+                manifest.encodeToByteArray(),
+                payloadBytes,
+                entryName ?: entryNameOf(formatVersion),
+                emptyList(),
+                path,
+                fs,
+            ).getOrThrow()
         return path
     }
 
@@ -197,8 +209,14 @@ open class BackupProtobufArchiveFixture {
     ): String {
         val path = File(tempDir, name).absolutePath
         JvmBackupCodec()
-            .export(manifestBytes, payloadBytes, emptyList(), path, fs)
-            .getOrThrow()
+            .export(
+                manifestBytes,
+                payloadBytes,
+                BackupFormat.ENTRY_JSON_PAYLOAD,
+                emptyList(),
+                path,
+                fs,
+            ).getOrThrow()
         return path
     }
 
@@ -211,7 +229,7 @@ open class BackupProtobufArchiveFixture {
      * nobody can read in the right order.
      */
     protected data class ManifestShape(
-        val formatVersion: Int = BackupFormat.FORMAT_VERSION,
+        val formatVersion: Int? = null,
         val schemaVersion: Int = BackupFormat.json_schema_version,
         val appName: String = BackupFormat.APP_NAME,
         val entityCounts: String = ONE_TASK,
@@ -224,7 +242,7 @@ open class BackupProtobufArchiveFixture {
     protected suspend fun writeLegacyArchive(
         name: String,
         payloadBytes: ByteArray,
-        formatVersion: Int = BackupFormat.FORMAT_VERSION,
+        formatVersion: Int = BackupFormat.LEGACY_FORMAT_VERSION,
         schemaVersion: Int = BackupFormat.json_schema_version,
         appName: String = BackupFormat.APP_NAME,
         entityCounts: String = ONE_TASK,
@@ -237,12 +255,40 @@ open class BackupProtobufArchiveFixture {
             """.trimIndent()
         val path = File(tempDir, name).absolutePath
         JvmBackupCodec()
-            .export(manifest.encodeToByteArray(), payloadBytes, emptyList(), path, fs)
-            .getOrThrow()
+            .export(
+                manifest.encodeToByteArray(),
+                payloadBytes,
+                entryNameOf(formatVersion),
+                emptyList(),
+                path,
+                fs,
+            ).getOrThrow()
         return path
     }
 
     protected companion object {
+        /**
+         * The container version an archive of this encoding is written in.
+         *
+         * The same rule the writer follows: the layout follows the encoding.
+         * An encoding nobody knows is written in the layout of v1 — the reader
+         * refuses it on the encoding, not on the layout.
+         */
+        fun containerVersionOf(encoding: String): Int =
+            if (encoding == BackupPayloadEncoding.PROTOBUF.wireName) {
+                BackupFormat.FORMAT_VERSION
+            } else {
+                BackupFormat.LEGACY_FORMAT_VERSION
+            }
+
+        /** The entry the payload of a container of this version is in. */
+        fun entryNameOf(formatVersion: Int): String =
+            if (formatVersion == BackupFormat.LEGACY_FORMAT_VERSION) {
+                BackupFormat.ENTRY_JSON_PAYLOAD
+            } else {
+                BackupFormat.ENTRY_PROTOBUF_PAYLOAD
+            }
+
         /**
          * The counts of an archive that carries one task.
          *

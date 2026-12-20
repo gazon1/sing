@@ -2,6 +2,7 @@ package com.singularity.todo.importer
 
 import com.singularity.todo.core.backup.ArchiveBudget
 import com.singularity.todo.core.backup.BackupDomain
+import com.singularity.todo.core.backup.BackupFormat
 import com.singularity.todo.core.backup.BackupManifest
 import com.singularity.todo.core.backup.BackupPayload
 import com.singularity.todo.core.backup.BackupPayloadEncoding
@@ -437,7 +438,15 @@ class SyntheticBackupGeneratorTest {
             val codec = JvmBackupCodec()
             val tmp = Files.createTempFile("synthetic-backup", ".zip")
             try {
-                codec.export(manifestBytes, payloadBytes, emptyList(), tmp.toString(), fs).getOrThrow()
+                codec
+                    .export(
+                        manifestBytes,
+                        payloadBytes,
+                        BackupFormat.payloadEntryFor(BackupPayloadEncoding.JSON),
+                        emptyList(),
+                        tmp.toString(),
+                        fs,
+                    ).getOrThrow()
                 val read = codec.import(tmp.toString(), fs).getOrThrow()
                 val decodedManifest =
                     StableJson.decodeFromString(
@@ -447,9 +456,13 @@ class SyntheticBackupGeneratorTest {
                 val decodedPayload =
                     StableJson.decodeFromString(
                         BackupPayload.serializer(),
-                        read.payloadBytes.decodeToString(),
+                        read.payloadEntries.getValue(BackupFormat.ENTRY_JSON_PAYLOAD).decodeToString(),
                     )
-                BackupDomain.validateManifest(decodedManifest, read.payloadBytes).getOrThrow()
+                BackupDomain
+                    .validateManifest(
+                        decodedManifest,
+                        read.payloadEntries.getValue(BackupFormat.ENTRY_JSON_PAYLOAD),
+                    ).getOrThrow()
                 SyntheticBackupValidator.validate(decodedPayload)
                 assertEquals(payload.tasks, decodedPayload.tasks)
                 assertEquals(payload.taskDependencies, decodedPayload.taskDependencies)
