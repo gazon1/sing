@@ -57,8 +57,14 @@ its kernel PID, PGID and SID before `exec`. A failed confirmation rejects the
 launch and cleans up the possible session. Cleanup sends TERM to the verified
 process groups of the session, waits a bounded grace period, sends KILL to remaining
 groups and checks for survivors. Observed detached descendants are tracked by
-handle. The session of the JVM is excluded, and a released group stays released
-on repeated cleanup. Cleanup errors accompany the original failure.
+handle — and so is every descendant that was observed inside the session, since
+a child seen there may leave it afterwards and its handle is then the only
+thing that still names it. A process that left both the session and the
+observed tree is found by the output it holds: the inode numbers of the pipes
+of the CLI are read from `/proc` while the CLI is alive, the processes holding
+those pipes are released, and the release is reported in the result. The
+session of the JVM is excluded, and a released group stays released on
+repeated cleanup. Cleanup errors accompany the original failure.
 
 ## Rationale
 
@@ -81,7 +87,10 @@ version catalog.
   collected separately by default, with a deadline for the complete execution.
 - The standard runner guarantees termination of the process it started on failure;
   descendants require session ownership. An escaped process outside both the
-  session and the observed tree is outside the Linux guarantee as well.
+  session and the observed tree is released when it holds the output of the
+  CLI — the pipe that keeps the command from coming back is what names it. A
+  process that holds nothing is outside the Linux guarantee, and that limit is
+  stated rather than implied.
 - Linux session ownership is available when a suitable `setsid`, `/proc` and the
   group signalling executable are available. Pre-launch fallback uses observed
   descendants and explicitly reports its weaker guarantee.

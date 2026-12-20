@@ -121,6 +121,50 @@ class LinuxProcessGroupTest {
         }
     }
 
+    /**
+     * The race the polling watcher cannot win.
+     *
+     * A descendant that leaves the session AND the tree of the CLI between two
+     * polls is a descendant nobody asked about: it is not in the session the
+     * kill reaches, and it is not in the tree the watcher observed. The only
+     * thing that still names it is the output it holds open — and a command
+     * that has already finished must not wait for it.
+     *
+     * The watcher polls once a minute here on purpose: the descendant is born
+     * and detached long after the first poll, so it is never observed.
+     */
+    @Test
+    fun `a descendant that left the session and the observed tree is released`() {
+        val rootPid = tempDir.resolve("root.pid")
+        val escapedPid = tempDir.resolve("escaped.pid")
+        val root =
+            script(
+                "root.sh",
+                """
+            echo ${'$'}${'$'} > '$rootPid'
+            sleep 1
+            setsid sh -c 'echo ${'$'}${'$'} > "$escapedPid"; exec sleep 300' &
+            while [ ! -s '$escapedPid' ]; do sleep 0.02; done
+            exit 0
+            """,
+            )
+        try {
+            val result =
+                LinuxProcessGroup(pollIntervalMillis = 60_000).run(
+                    listOf(root.toString()),
+                    Duration.ofSeconds(30),
+                )
+            assertEquals(0, result.exitCode)
+            assertDead(rootPid, escapedPid)
+            assertTrue(
+                result.note.orEmpty().contains("left the managed session"),
+                "the release of the escaped process must be reported: ${result.note}",
+            )
+        } finally {
+            cleanupFixture(rootPid, escapedPid)
+        }
+    }
+
     @Test
     fun `repeated cleanup leaves another session running`() {
         val first = ProcessGroups.start(listOf("sleep", "300"))

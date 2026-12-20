@@ -25,6 +25,7 @@ import java.util.concurrent.TimeoutException
 internal class LinuxProcessGroup(
     private val mergeError: Boolean = false,
     private val beforeOutputWait: (Thread) -> Unit = {},
+    private val pollIntervalMillis: Long = POLL_INTERVAL_MILLIS,
 ) : ProcessRunner {
     override fun run(
         command: List<String>,
@@ -47,6 +48,12 @@ internal class LinuxProcessGroup(
                 .exitValueAny()
         val descendants = ConcurrentHashMap.newKeySet<ProcessHandle>()
         val cli = ProcessGroups.start(command, executor)
+        // The pipes of the CLI, read while the CLI is alive: they are the only
+        // trace of a process that left both the managed session and the tree
+        // the watcher observed. Such a process keeps the output open, and the
+        // run waits for the output.
+        val pipes = ProcessGroups.pipeInodes(cli.process.pid())
+        val escaped = mutableListOf<Long>()
         var watcher: Thread? = null
         var cleanupAttempted = false
         var cleanupFailure: Throwable? = null
@@ -55,7 +62,7 @@ internal class LinuxProcessGroup(
             watcher = watchDescendants(cli, descendants)
             cli.process.onExit().get(remaining(deadline), TimeUnit.NANOSECONDS)
             cleanupAttempted = true
-            cleanupFailure = runCatching { release(cli, descendants, watcher) }.exceptionOrNull()
+            cleanupFailure = runCatching { release(cli, descendants, watcher, pipes, escaped) }.exceptionOrNull()
             streams.reader()?.let(beforeOutputWait)
             val remaining = remaining(deadline)
             if (remaining > READ_GRACE_NANOS) failureTimeout = Duration.ofNanos(READ_GRACE_NANOS)
@@ -64,6 +71,9 @@ internal class LinuxProcessGroup(
             val note =
                 listOfNotNull(
                     cleanupFailure?.message,
+                    escaped.takeIf { it.isNotEmpty() }?.let { pids ->
+                        "processes that left the managed session and held the output were released: ${pids.joinToString()}"
+                    },
                     if (cli.group ==
                         null
                     ) {
@@ -76,9 +86,19 @@ internal class LinuxProcessGroup(
         } catch (caught: Throwable) {
             val failure = if (caught is ExecutionException) caught.cause ?: caught else caught
             if (!cleanupAttempted) {
-                runCatching { release(cli, descendants, watcher) }.onFailure(failure::addSuppressed)
+                runCatching { release(cli, descendants, watcher, pipes, escaped) }.onFailure(failure::addSuppressed)
             } else {
                 cleanupFailure?.takeIf { it !== failure }?.let(failure::addSuppressed)
+            }
+            // The processes that were found by the output they hold are named
+            // in the failure too: a reader of a failed run must not have to
+            // guess what kept the command from coming back.
+            escaped.takeIf { it.isNotEmpty() }?.let { pids ->
+                failure.addSuppressed(
+                    IllegalStateException(
+                        "processes that left the managed session and held the output were released: ${pids.joinToString()}",
+                    ),
+                )
             }
             cli.future.cancel(true)
             throw if (failure is TimeoutException) {
@@ -109,7 +129,7 @@ internal class LinuxProcessGroup(
             try {
                 while (!Thread.currentThread().isInterrupted && cli.process.isAlive) {
                     collectDescendants(cli, descendants)
-                    Thread.sleep(50)
+                    Thread.sleep(pollIntervalMillis)
                 }
             } catch (stopped: InterruptedException) {
                 Thread.currentThread().interrupt()
@@ -119,21 +139,25 @@ internal class LinuxProcessGroup(
             start()
         }
 
+    /**
+     * Every descendant the watcher has seen, whether it is in the managed
+     * session or not. A child that is seen inside the session and leaves it
+     * afterwards is still ours to release: the session no longer holds it, and
+     * the handle is the only thing that still names it.
+     */
     private fun collectDescendants(
         cli: CliProcess,
         descendants: MutableSet<ProcessHandle>,
     ) {
-        cli.process.descendants().forEach { child ->
-            if (cli.group == null || ProcessGroups.sessionOf(child.pid()) != cli.group.session) {
-                descendants.add(child)
-            }
-        }
+        cli.process.descendants().forEach { child -> descendants.add(child) }
     }
 
     private fun release(
         cli: CliProcess,
         descendants: MutableSet<ProcessHandle>,
         watcher: Thread?,
+        pipes: Set<Long>,
+        escaped: MutableList<Long>,
     ) {
         val collectionFailure = runCatching { collectDescendants(cli, descendants) }.exceptionOrNull()
         watcher?.interrupt()
@@ -157,6 +181,20 @@ internal class LinuxProcessGroup(
             runCatching {
                 ProcessGroups.stopHandles(known + nested.getOrDefault(emptyList()) + cli.process.toHandle())
             }.exceptionOrNull()
+        // The processes that still hold the output of the CLI. The session does
+        // not reach them — they left it — and the tree the watcher observed
+        // does not either: they were never in it. The pipe does: a process
+        // that holds the writing end of the output keeps the command from
+        // coming back, and a command that has finished must not wait for it.
+        val holderFailure =
+            runCatching {
+                val holders = ProcessGroups.pipeHolders(pipes)
+                val handles = holders.mapNotNull { pid -> ProcessHandle.of(pid).orElse(null) }
+                if (handles.isNotEmpty()) {
+                    escaped.addAll(holders)
+                    ProcessGroups.stopHandles(handles)
+                }
+            }.exceptionOrNull()
         val failures =
             listOfNotNull(
                 collectionFailure,
@@ -164,6 +202,7 @@ internal class LinuxProcessGroup(
                 watcherFailure?.takeUnless { it is InterruptedException },
                 nested.exceptionOrNull(),
                 treeFailure,
+                holderFailure,
             )
         failures.firstOrNull()?.let { failure ->
             failures.drop(1).forEach(failure::addSuppressed)
@@ -182,6 +221,7 @@ internal class LinuxProcessGroup(
 
     private companion object {
         const val OUTPUT_LIMIT = 2 * 1024 * 1024
+        const val POLL_INTERVAL_MILLIS = 50L
         val READ_GRACE_NANOS = TimeUnit.SECONDS.toNanos(10)
     }
 }

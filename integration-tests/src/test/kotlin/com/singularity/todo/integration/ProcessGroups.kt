@@ -275,6 +275,67 @@ internal object ProcessGroups {
 
     fun sessionOf(pid: Long): Long? = statOf(pid)?.session
 
+    /**
+     * The pipes the CLI writes its output to. The number is the inode of the
+     * pipe END, and the end the CLI holds is the writing one: the reading end
+     * lives in this JVM, and it is the reading end that waits for the writing
+     * one to be closed everywhere.
+     */
+    internal fun pipeInodes(pid: Long): Set<Long> =
+        listOf(1, 2)
+            .mapNotNull { descriptor ->
+                pipeInode(procRoot.resolve(pid.toString()).resolve("fd").resolve(descriptor.toString()))
+            }.toSet()
+
+    /**
+     * The processes that still hold the writing end of one of the pipes. A
+     * process that inherited the descriptor of the CLI holds its output open
+     * after the CLI is gone, and it is the reason a command that has already
+     * finished does not come back.
+     *
+     * The session of this JVM is never returned: a process of our own session
+     * is released by the tree the watcher observed, not by a signal sent from
+     * the outside.
+     */
+    internal fun pipeHolders(inodes: Set<Long>): List<Long> {
+        if (inodes.isEmpty()) return emptyList()
+        val own = ProcessHandle.current().pid()
+        val ownSession = ownSessionId()
+        return procRoot
+            .toFile()
+            .listFiles()
+            .orEmpty()
+            .mapNotNull { entry -> entry.name.toLongOrNull() }
+            .filter { pid -> pid != own && pid > 1 }
+            .filter { pid -> ownSession == null || sessionOf(pid) != ownSession }
+            .filter { pid -> holdsPipe(pid, inodes) }
+    }
+
+    private fun holdsPipe(
+        pid: Long,
+        inodes: Set<Long>,
+    ): Boolean {
+        val descriptors =
+            procRoot
+                .resolve(pid.toString())
+                .resolve("fd")
+                .toFile()
+                .listFiles() ?: return false
+        return descriptors.any { descriptor -> pipeInode(descriptor.toPath())?.let { it in inodes } == true }
+    }
+
+    private fun pipeInode(descriptor: Path): Long? =
+        try {
+            val target = Files.readSymbolicLink(descriptor).toString()
+            if (target.startsWith("pipe:[") && target.endsWith("]")) {
+                target.removePrefix("pipe:[").removeSuffix("]").toLongOrNull()
+            } else {
+                null
+            }
+        } catch (ignored: IOException) {
+            null
+        }
+
     fun ownSessionId(): Long? = sessionOf(ProcessHandle.current().pid())
 
     private fun statOf(pid: Long): ProcStat? =
