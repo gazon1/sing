@@ -168,7 +168,11 @@ class JvmReminderSchedulerEnsureArmedTest {
                 host.calls += argv
                 host.capturedFor(argv)
             },
-            userSystemdAvailable = { true },
+            hostCapability =
+                SystemdHostCapability(
+                    installed = { true },
+                    managerReachable = { true },
+                ),
         )
 
     private fun reminder(

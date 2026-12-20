@@ -344,8 +344,10 @@ fun jvmPlatformModule(applicationRoot: File): Module =
         }
 
         // ─── Notifications ────────────────────────────────────────────────
-        // `JvmNotifier` probes `notify-send` once, lazily, so `isSupported` reflects the
-        // host rather than a constant. The scheduler's own capability is the conjunction of
+        // `JvmNotifier` probes the host rather than reporting a constant: the
+        // `notify-send` binary is measured once (an installed binary stays installed) and
+        // the session bus is read at every check (the bus belongs to the running session
+        // and comes and goes with it). The scheduler's own capability is the conjunction of
         // this and systemd's, so a headless box correctly reports no reminders.
         single<Notifier> { JvmNotifier() }
 

@@ -98,7 +98,14 @@ class JvmReminderSchedulerCapabilityTest {
         sessionBusAddress = "unix:path=/run/user/1000/bus",
         launcherPath = "/usr/bin/singularity-todo",
         runCommand = { argv -> runner.run(argv) },
-        userSystemdAvailable = { systemdPresent },
+        // Both halves of the scheduling capability. The binary is immutable and the user
+        // manager is not, so they are injected separately — one flag for the host that
+        // has systemd, one for the manager that answers.
+        hostCapability =
+            SystemdHostCapability(
+                installed = { systemdPresent },
+                managerReachable = { systemdPresent },
+            ),
     )
 
     private fun reminder(
@@ -185,15 +192,20 @@ class JvmReminderSchedulerCapabilityTest {
                     sessionBusAddress = "unix:path=/run/user/1000/bus",
                     launcherPath = REMINDER_LAUNCHER_PATH,
                     runCommand = { argv -> runner.run(argv) },
-                    userSystemdAvailable = {
-                        JvmReminderScheduler.probeUserSystemd { argv ->
-                            when (argv) {
-                                listOf("systemd-run", "--user", "--version") -> 0
-                                listOf("systemctl", "--user", "show-environment") -> 1
-                                else -> 1
-                            }
-                        }
-                    },
+                    // The binary is installed; the manager does not answer. The two halves
+                    // have different lifetimes, so they are injected separately.
+                    hostCapability =
+                        SystemdHostCapability(
+                            installed = { true },
+                            managerReachable = {
+                                probeUserManagerReachable { argv ->
+                                    when (argv) {
+                                        listOf("systemctl", "--user", "show-environment") -> 1
+                                        else -> 1
+                                    }
+                                }
+                            },
+                        ),
                 )
 
             assertFalse(
@@ -224,15 +236,19 @@ class JvmReminderSchedulerCapabilityTest {
                     sessionBusAddress = "unix:path=/run/user/1000/bus",
                     launcherPath = REMINDER_LAUNCHER_PATH,
                     runCommand = { argv -> runner.run(argv) },
-                    userSystemdAvailable = {
-                        JvmReminderScheduler.probeUserSystemd { argv ->
-                            when (argv) {
-                                listOf("systemd-run", "--user", "--version") -> 0
-                                listOf("systemctl", "--user", "show-environment") -> -1
-                                else -> -1
-                            }
-                        }
-                    },
+                    // The binary is installed; the manager does not answer in time.
+                    hostCapability =
+                        SystemdHostCapability(
+                            installed = { true },
+                            managerReachable = {
+                                probeUserManagerReachable { argv ->
+                                    when (argv) {
+                                        listOf("systemctl", "--user", "show-environment") -> -1
+                                        else -> -1
+                                    }
+                                }
+                            },
+                        ),
                 )
 
             assertFalse(scheduler.isSupported, "a timed-out probe must not report the manager available")

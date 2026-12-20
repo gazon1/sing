@@ -97,18 +97,43 @@ class JvmReminderScheduler(
     private val runCommandCapturing: suspend (List<String>) -> Subprocess.CapturedCommand = { argv ->
         withContext(Dispatchers.IO) { Subprocess.captureOutput(argv, SUBPROCESS_TIMEOUT_MS) }
     },
-    private val userSystemdAvailable: () -> Boolean = ::probeUserSystemd,
+    /**
+     * The host facts the scheduling capability is made of.
+     *
+     * They have different lifetimes, so they are measured differently — see
+     * [SystemdHostCapability].
+     */
+    private val hostCapability: SystemdHostCapability = SystemdHostCapability(),
 ) : ReminderArming {
     /**
      * Whether this host can arm a **timer** at all.
      *
-     * One host fact: a systemd user manager that answers. It is read separately from the
-     * delivery capability because the two fail independently, and a cancellation must not
-     * be refused just because notifications stopped working: a unit that was armed while
-     * the notifier was healthy has to be stoppable after the notifier goes away, or the
-     * alarm outlives the reminder it was armed for.
+     * The immutable half of the scheduling capability: an installed binary stays installed,
+     * so this is measured once and remembered.
      */
-    private val schedulingAvailable: Boolean by lazy { userSystemdAvailable() }
+    private val systemdAvailable: Boolean by lazy { hostCapability.installed() }
+
+    /**
+     * Whether a timer can be armed on this host, measured now.
+     *
+     * The immutable half is remembered; the mutable half — a user manager that answers —
+     * is asked about every time, because the manager comes and goes with the login
+     * session.
+     *
+     * The mutable probe is a subprocess (`systemctl --user show-environment`), so this is
+     * not free: it is paid once per capability read, and a capability read happens where
+     * the platform is about to act — arming a timer, cancelling a unit — not on a hot
+     * path. The half that would be wasteful to re-measure (the installed binary) is the
+     * half that is remembered.
+     *
+     * It is read separately from the delivery capability because the two fail
+     * independently, and a cancellation must not be refused just because notifications
+     * stopped working: a unit that was armed while the notifier was healthy has to be
+     * stoppable after the notifier goes away, or the alarm outlives the reminder it was
+     * armed for.
+     */
+    private val schedulingAvailable: Boolean
+        get() = systemdAvailable && hostCapability.managerReachable()
 
     /**
      * Whether this host can actually arm a reminder that will be seen.
@@ -122,7 +147,8 @@ class JvmReminderScheduler(
      * attempted* on this host — not that one will appear. See [JvmNotifier] for the
      * honest limits of that claim and for what happens when the attempt fails.
      */
-    private val armable: Boolean by lazy { schedulingAvailable && notifier.isSupported }
+    private val armable: Boolean
+        get() = schedulingAvailable && notifier.isSupported
 
     override val isSupported: Boolean get() = armable
 
@@ -719,6 +745,10 @@ class JvmReminderScheduler(
     ): ReminderCancelOutcome {
         // The scheduling capability alone, not the conjunction: a unit that was armed while
         // notifications worked must still be stoppable after they stopped working.
+        //
+        // Measured now, not remembered: a manager that came back with the next login
+        // session must be addressed, and a cancellation that answered "cancelled" from a
+        // cached answer would have skipped the unit that was still armed.
         if (!schedulingAvailable) return ReminderCancelOutcome.Cancelled
         val unit = unitName(userId, id)
         // Same lock as schedule: an arm and a cancel for one unit must not interleave their
@@ -930,22 +960,60 @@ class JvmReminderScheduler(
                     .getenv(XDG_RUNTIME_DIR_ENV)
                     ?.takeIf { it.isNotBlank() }
                     ?.let { "unix:path=$it/bus" }
-
-        /**
-         * Whether a `systemd --user` manager is actually reachable on this host.
-         *
-         * `systemd-run --user --version` proves the binary exists but does not contact the
-         * user manager. `systemctl --user show-environment` is a read-only request that does
-         * contact the manager, so it distinguishes "binary installed" from "user session
-         * unavailable" (container/SSH session without a user manager).
-         */
-        internal fun probeUserSystemd(
-            runCommand: (List<String>) -> Int = { Subprocess.runQuietly(it, SUBPROCESS_TIMEOUT_MS) },
-        ): Boolean =
-            runCommand(listOf(SYSTEMD_RUN, "--user", "--version")) == 0 &&
-                runCommand(listOf(SYSTEMCTL, "--user", "show-environment")) == 0
     }
 }
+
+/**
+ * The two host facts the Desktop scheduling capability is made of.
+ *
+ * ## Why they are two facts and not one
+ *
+ * They have different lifetimes, and measuring them the same way is what made the
+ * capability wrong in both directions:
+ *
+ * - [installed] — are the systemd binaries on this host? An installed binary stays
+ *   installed, so this is measured **once** and remembered;
+ * - [managerReachable] — does the `systemd --user` manager answer *now*? The manager
+ *   belongs to the login session: it is gone when the user logs out and back when they
+ *   log in again, so this is measured **at every check**.
+ *
+ * A single cached answer froze the capability at the state of the environment when the
+ * app started: a host that regained its manager kept reporting that it could not arm
+ * anything — and a cancellation answered "cancelled" without ever addressing the
+ * manager that was there — while a host that lost its manager kept reporting that it
+ * could.
+ */
+class SystemdHostCapability(
+    /** The immutable half: are the systemd binaries installed? Measured once. */
+    val installed: () -> Boolean = ::probeSystemdInstalled,
+    /** The mutable half: does the user manager answer right now? Measured at every check. */
+    val managerReachable: () -> Boolean = ::probeUserManagerReachable,
+)
+
+/**
+ * Whether the systemd binaries are installed on this host.
+ *
+ * `systemd-run --user --version` proves the binary exists but does not contact the user
+ * manager. The answer cannot change while the app runs, so this half is measured once.
+ */
+internal fun probeSystemdInstalled(
+    runCommand: (List<String>) -> Int = { Subprocess.runQuietly(it, JvmReminderScheduler.SUBPROCESS_TIMEOUT_MS) },
+): Boolean = runCommand(listOf(JvmReminderScheduler.SYSTEMD_RUN, "--user", "--version")) == 0
+
+/**
+ * Whether a `systemd --user` manager is actually reachable on this host, right now.
+ *
+ * `systemctl --user show-environment` is a read-only request that does contact the
+ * manager, so it distinguishes "binary installed" from "user session unavailable"
+ * (container/SSH session without a user manager).
+ *
+ * The answer belongs to the login session: the manager goes away with the session and
+ * comes back with the next one. It is therefore measured at every check, not remembered
+ * for the lifetime of the process.
+ */
+internal fun probeUserManagerReachable(
+    runCommand: (List<String>) -> Int = { Subprocess.runQuietly(it, JvmReminderScheduler.SUBPROCESS_TIMEOUT_MS) },
+): Boolean = runCommand(listOf(JvmReminderScheduler.SYSTEMCTL, "--user", "show-environment")) == 0
 
 /**
  * Where a `systemd --user` reminder unit finds the launcher.

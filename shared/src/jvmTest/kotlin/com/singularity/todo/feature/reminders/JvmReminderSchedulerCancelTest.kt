@@ -64,7 +64,13 @@ class JvmReminderSchedulerCancelTest {
         sessionBusAddress = "unix:path=/run/user/1000/bus",
         launcherPath = "/opt/singularity-todo/bin/singularity-todo",
         runCommand = { argv -> runner.run(argv) },
-        userSystemdAvailable = { systemdPresent },
+        // Both halves of the scheduling capability: the installed binary (immutable) and
+        // the user manager that answers (mutable).
+        hostCapability =
+            SystemdHostCapability(
+                installed = { systemdPresent },
+                managerReachable = { systemdPresent },
+            ),
     )
 
     private fun reminder(

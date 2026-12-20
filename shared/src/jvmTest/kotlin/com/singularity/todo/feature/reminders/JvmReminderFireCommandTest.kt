@@ -145,7 +145,11 @@ class JvmReminderFireCommandTest {
                     sessionBusAddress = null,
                     launcherPath = REMINDER_LAUNCHER_PATH,
                     runCommand = { argv -> runner.run(argv) },
-                    userSystemdAvailable = { true },
+                    hostCapability =
+                        SystemdHostCapability(
+                            installed = { true },
+                            managerReachable = { true },
+                        ),
                 )
             val reminder =
                 Reminder(

@@ -568,7 +568,11 @@ class JvmReminderRearmTest {
                         host.calls += argv
                         Subprocess.CapturedCommand(0, "")
                     },
-                    userSystemdAvailable = { true },
+                    hostCapability =
+                        SystemdHostCapability(
+                            installed = { true },
+                            managerReachable = { true },
+                        ),
                 )
             val seen = mutableListOf<String>()
 
