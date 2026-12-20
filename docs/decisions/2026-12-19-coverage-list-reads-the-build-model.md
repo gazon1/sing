@@ -31,7 +31,11 @@ Each required JVM test task in the denominator must be reached. Test tasks that
 share the same compiled test directories are examined together: a task with a
 restricted test-name filter (such as `archTest`) cannot replace the regular task
 of that suite. Android host and JVM suites compile to different directories and
-both must be measured. The XML report itself must be enabled.
+both must be measured. The XML report itself must be enabled. When the settings
+include `:pro`, `koverReport` depends on `:pro:testDebugUnitTest`, so the Pro
+classes and their suite enter the measurement together. The Free build has no
+Pro test dependency. The integration controls verify both configurations and
+reject an omitted Pro suite.
 
 The coverage contract step in static CI runs the Gradle task as well as the
 remaining Python policy checks. The existing toolchain lane also verifies the
