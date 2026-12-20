@@ -371,15 +371,19 @@ class AlarmReceiver : BroadcastReceiver(), KoinComponent {
   that is not there is created, and a user manager that does not answer leaves the unit
   alone and fails the arm: an unknown state is not an absent unit. See
   `docs/decisions/2026-12-16-the-desktop-re-arm-keeps-the-timer-that-is-already-armed.md`.
-- Before the re-arm replaces a unit, it asks about the unit's **service**. An inactive
-  timer does not mean that nothing is running: a timer that has fired goes inactive while
-  its service — the delivery — keeps running, and stopping that unit kills a delivery
-  that is on its way to showing the notification (the reminder then stays in the database
-  with no notification). A running service is therefore left alone and the arm fails with
-  a report of the state it found; the re-arm does not wait for the service to finish,
-  because the delivery may be waiting for the very lock the re-arm holds. A service whose
-  state cannot be read is unknown, not absent, and stops nothing either. The conservative
-  policy belongs to the re-arm alone: an explicit `schedule()` still replaces the unit.
+- Before the re-arm replaces a unit, it stops the unit's **timer** first and only then asks
+  about the unit's **service**. The timer is the only thing that starts the service, so
+  once the timer is confirmed stopped no new delivery of that reminder can begin — and a
+  service that started in the meantime is caught by the second look. An inactive timer does
+  not mean that nothing is running: a timer that has fired goes inactive while its service
+  — the delivery — keeps running, and stopping that unit kills a delivery that is on its
+  way to showing the notification (the reminder then stays in the database with no
+  notification). The service is therefore stopped only after it is confirmed not running;
+  a running service — or a service whose state cannot be read, which is unknown, not absent
+  — is left alone, the arm fails with a report of the state it found, and nothing is
+  created. The re-arm does not wait for the service to finish, because the delivery may be
+  waiting for the very lock the re-arm holds. The conservative policy belongs to the re-arm
+  alone: an explicit `schedule()` still replaces the unit.
 
 Limitations (current, by implementation):
 
