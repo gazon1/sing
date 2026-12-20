@@ -407,6 +407,14 @@ place and is executed by one program cannot drift from the program that applies 
   `anon` role is the publishable key and it ships in every copy of the app; a token
   that claims any other role — or none — is refused, whatever the classification
   says.
+- **The NEW format of the Supabase keys says the same thing in the shape of the key.**
+  `sb_publishable_…` is the publishable key of a project and ships; `sb_secret_…` is
+  the secret key of the same project and never ships. The shape scan knows both, and
+  the secret one is refused wherever the other secrets are refused: in the value of an
+  approved variable, in a declaration of a module, and in the evaluated configuration.
+  The classification does not excuse it — a variable that is classified as the
+  publishable key and carries the secret one is exactly the case where the
+  classification lies.
 - The **resource schemes** are restricted to `env:` and to the one property Pkl's own
   renderer reads (`prop:pkl.outputFormat`); the **module schemes** are restricted to
   `file:`, and the root directory is the configuration directory. A package module, a
@@ -430,7 +438,8 @@ place and is executed by one program cannot drift from the program that applies 
 - **The VALUE of an approved variable is checked like a declaration.** The
   classification says what a variable is FOR; it does not make a key-shaped value a
   public identifier. A variable whose value has the shape of a secret (`sk-…`,
-  `ghp_…`, `AKIA…`, a PEM private key, a JWT, a long hexadecimal blob) is refused
+  `ghp_…`, `AKIA…`, a PEM private key, a JWT, an `sb_secret_…` key, a long
+  hexadecimal blob) is refused
   BEFORE the evaluator starts — the moment the evaluator reads it, the value is in the
   output, in the diagnostics and in the build cache. The refusal names the variable
   and the shape it found, and never the value: a diagnostic that quotes a secret

@@ -1,0 +1,247 @@
+"""The schema of the application configuration, proven by a REAL evaluation.
+
+`test_evaluate_app_config.py` proves the POLICY of the evaluation: what it
+may read, what it refuses, and what it never prints. This file proves the
+SCHEMA — the constraints the Pkl modules declare — and it proves it the only
+way a constraint can be proven: by evaluating the real modules with the real
+Pkl tools.
+
+A constraint that is only read by a regular expression is a constraint
+nobody runs. The URL of a Supabase project is the one value of the
+configuration that a developer types by hand, and the rule that refuses a
+malformed one has to hold at the moment the build evaluates the schema — not
+at the moment the application makes its first request.
+
+The check needs the Pkl tools and a JVM. A lane that has neither SKIPS it,
+and a lane that says it wants the check (`APP_CONFIG_SCHEMA_PKL=1`) FAILS
+without them: a check that cannot run must not read as a check that passed.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import pathlib
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+
+SCRIPTS = pathlib.Path(__file__).resolve().parent.parent
+REPO = SCRIPTS.parent
+CONFIG = REPO / "config" / "app-config"
+ALLOWLIST = CONFIG / "approved-environment.tsv"
+
+_spec = importlib.util.spec_from_file_location(
+    "evaluate_app_config_schema", SCRIPTS / "evaluate-app-config.py"
+)
+policy = importlib.util.module_from_spec(_spec)
+sys.modules["evaluate_app_config_schema"] = policy
+_spec.loader.exec_module(policy)
+
+#: The publishable key of the NEW format. It ships, and it stays.
+PUBLISHABLE_KEY = (
+    "sb_publishable_abcdefghijklmnopqrst_1a2B3c4D5e6F7g8H9i0J1k2L3m4N5o6P7q8R9s0"
+)
+
+#: The secret key of the NEW format. It never ships.
+SECRET_KEY = (
+    "sb_secret_abcdefghijklmnopqrst_1a2B3c4D5e6F7g8H9i0J1k2L3m4N5o6P7q8R9s0"
+)
+
+
+def declared_pkl_version() -> str:
+    """The version of the Pkl tools the build declares."""
+
+    text = (REPO / "gradle" / "libs.versions.toml").read_text(encoding="utf-8")
+    match = re.search(r'^\s*pkl\s*=\s*"([^"]+)"', text, re.MULTILINE)
+    if match is None:
+        raise RuntimeError("the version of the Pkl tools is not declared")
+    return match.group(1)
+
+
+def find_pkl_jar() -> pathlib.Path | None:
+    """The jar of the Pkl tools, as the build resolved it.
+
+    The jar is a build-time dependency of `:shared`, so it lives in the
+    Gradle cache. The version is the one the repository declares, so a check
+    never runs against tools the build does not use.
+    """
+
+    override = os.environ.get("APP_CONFIG_PKL_CLASSPATH")
+    if override:
+        candidate = pathlib.Path(override)
+        return candidate if candidate.is_file() else None
+
+    version = declared_pkl_version()
+    roots = []
+    gradle_home = os.environ.get("GRADLE_USER_HOME")
+    if gradle_home:
+        roots.append(pathlib.Path(gradle_home))
+    roots.append(pathlib.Path.home() / ".gradle")
+    for root in roots:
+        base = root / "caches" / "modules-2" / "files-2.1" / "org.pkl-lang" / "pkl-tools"
+        if not base.is_dir():
+            continue
+        for candidate in sorted(base.glob(f"{version}/*/pkl-tools-*.jar")):
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def find_java() -> str | None:
+    """The JVM the evaluation runs with.
+
+    The build runs the Pkl tools with the JVM that runs the build itself, and
+    so does this check: the `JAVA_HOME` of the lane is the JVM the lane has,
+    and a shim that needs a version of its own is not a JVM.
+    """
+
+    override = os.environ.get("APP_CONFIG_JAVA")
+    if override:
+        return override if pathlib.Path(override).is_file() else None
+
+    java_home = os.environ.get("JAVA_HOME")
+    if java_home:
+        candidate = pathlib.Path(java_home) / "bin" / "java"
+        if candidate.is_file():
+            return str(candidate)
+    return shutil.which("java")
+
+
+def evaluate(values: dict[str, str]) -> tuple[int, str, dict | None]:
+    """Evaluate the production schema with the given values.
+
+    The production modules and the production allowlist are the ones under
+    test: a fixture of this test would prove a schema nobody ships.
+    """
+
+    jar = find_pkl_jar()
+    if jar is None:
+        raise unittest.SkipTest("the Pkl tools are not in the Gradle cache")
+    java = find_java()
+    if java is None:
+        raise unittest.SkipTest("no java executable was found")
+
+    output = pathlib.Path(tempfile.mkdtemp()) / "AppConfig.json"
+    diagnostics = io.StringIO()
+    with contextlib.redirect_stderr(diagnostics):
+        code = policy.evaluate(
+            mode="eval",
+            pkl_classpath=str(jar),
+            modules_dir=CONFIG,
+            root_module="AppConfig.pkl",
+            root_dir=str(CONFIG),
+            allowlist=ALLOWLIST,
+            output=output,
+            output_dir=None,
+            java=java,
+            working_dir=tempfile.gettempdir(),
+            environment=values,
+        )
+    evaluated = None
+    if code == 0 and output.is_file():
+        evaluated = json.loads(output.read_text(encoding="utf-8"))
+    return code, diagnostics.getvalue(), evaluated
+
+
+class TheToolsAreThereTest(unittest.TestCase):
+    """The check itself has to be honest about what it ran."""
+
+    def test_the_tools_are_there_when_the_lane_says_it_wants_the_check(self):
+        if os.environ.get("APP_CONFIG_SCHEMA_PKL") != "1":
+            self.skipTest("the lane does not ask for the schema check")
+
+        self.assertIsNotNone(find_pkl_jar(), "the Pkl tools are not in the Gradle cache")
+        self.assertIsNotNone(find_java(), "no java executable was found")
+
+
+class SupabaseUrlTest(unittest.TestCase):
+    """The URL of a Supabase project, as the schema accepts it.
+
+    The value is the one of the configuration a developer types by hand, and
+    the schema is where the rule about it belongs: a local stack speaks plain
+    HTTP on a port, a hosted project speaks HTTPS on a domain, and anything
+    that is neither is refused before the application makes a request.
+    """
+
+    def _accepts(self, url: str) -> None:
+        code, diagnostics, evaluated = evaluate(
+            {"SUPABASE_URL": url, "SUPABASE_ANON_KEY": PUBLISHABLE_KEY}
+        )
+
+        self.assertEqual(code, 0, f"{url!r} was refused: {diagnostics}")
+        self.assertIsNotNone(evaluated)
+        self.assertEqual(evaluated["supabase"]["endpoints"]["url"], url)
+
+    def _refuses(self, url: str) -> None:
+        code, diagnostics, _ = evaluate(
+            {"SUPABASE_URL": url, "SUPABASE_ANON_KEY": PUBLISHABLE_KEY}
+        )
+
+        self.assertNotEqual(code, 0, f"{url!r} was accepted")
+        self.assertIn("url", diagnostics)
+
+    def test_a_https_endpoint_is_accepted(self):
+        self._accepts("https://example.supabase.co")
+
+    def test_a_local_http_endpoint_is_accepted(self):
+        self._accepts("http://localhost:54321")
+
+    def test_an_ip_endpoint_with_a_port_is_accepted(self):
+        self._accepts("http://127.0.0.1:54321")
+
+    def test_an_endpoint_with_a_path_is_accepted(self):
+        self._accepts("https://example.supabase.co/rest/v1")
+
+    def test_an_ipv6_endpoint_is_accepted(self):
+        self._accepts("http://[::1]:8000")
+
+    def test_a_url_without_a_scheme_is_refused(self):
+        self._refuses("example.supabase.co")
+
+    def test_a_url_without_an_authority_is_refused(self):
+        self._refuses("https://")
+
+    def test_a_url_with_a_space_in_the_authority_is_refused(self):
+        self._refuses("https://exa mple.supabase.co")
+
+    def test_a_url_with_junk_after_the_scheme_is_refused(self):
+        self._refuses("https://%%%")
+
+
+class SupabaseKeyTest(unittest.TestCase):
+    """The keys of a Supabase project, through the real schema."""
+
+    def test_the_publishable_key_of_the_new_format_reaches_the_configuration(self):
+        code, diagnostics, evaluated = evaluate(
+            {
+                "SUPABASE_URL": "https://example.supabase.co",
+                "SUPABASE_ANON_KEY": PUBLISHABLE_KEY,
+            }
+        )
+
+        self.assertEqual(code, 0, diagnostics)
+        self.assertEqual(
+            evaluated["supabase"]["endpoints"]["anonKey"], PUBLISHABLE_KEY
+        )
+
+    def test_the_secret_key_of_the_new_format_never_reaches_the_evaluator(self):
+        with self.assertRaises(policy.PolicyError) as failure:
+            evaluate(
+                {
+                    "SUPABASE_URL": "https://example.supabase.co",
+                    "SUPABASE_ANON_KEY": SECRET_KEY,
+                }
+            )
+
+        self.assertIn("SUPABASE_ANON_KEY", str(failure.exception))
+        self.assertNotIn(SECRET_KEY, str(failure.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

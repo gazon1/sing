@@ -54,8 +54,26 @@ UNAPPROVED_VALUE = 'fixture-unapproved-value-must-not-leak'
 #: value a public identifier.
 SECRET_SHAPED_VALUE = 'sk-0123456789abcdef01234567'
 
+#: The value of an APPROVED variable that carries the SECRET key of a
+#: Supabase project in the NEW format. The shape of the key says what it is,
+#: and the shape is what the scan reads.
+SUPABASE_SECRET_VALUE = 'sb_secret_abcdefghijklmnopqrst_1a2B3c4D5e6F7g8H9i0J1k2L3m4N5o6P7q8R9s0'
+
+#: The value of an APPROVED variable that carries the PUBLISHABLE key of a
+#: Supabase project in the NEW format. It ships in every copy of the
+#: application, and it is not a secret.
+SUPABASE_PUBLISHABLE_VALUE = (
+    'sb_publishable_abcdefghijklmnopqrst_1a2B3c4D5e6F7g8H9i0J1k2L3m4N5o6P7q8R9s0'
+)
+
 #: The allowlist of the positive scenario: one name, one classification.
 APPROVED_ALLOWLIST = f'{APPROVED_VARIABLE}\tpublic-identifier\tthe fixture identifier\n'
+
+#: The allowlist of the Supabase scenarios: the classification says what the
+#: variable is FOR, and it does not make a secret-shaped value public.
+PUBLISHABLE_ALLOWLIST = (
+    f'{APPROVED_VARIABLE}\tpublishable-client-config\tthe publishable client configuration\n'
+)
 
 #: The allowlist of the negative scenarios: nothing is approved.
 EMPTY_ALLOWLIST = '# nothing is approved\n'
@@ -131,6 +149,23 @@ SCENARIOS: tuple[Scenario, ...] = (
         succeeds=False,
         diagnostics_mention=(APPROVED_VARIABLE,),
         diagnostics_exclude=(SECRET_SHAPED_VALUE,),
+    ),
+    Scenario(
+        name='the publishable key of the new Supabase format is not a secret',
+        fixture='ApprovedEnv.pkl',
+        allowlist=PUBLISHABLE_ALLOWLIST,
+        environment={APPROVED_VARIABLE: SUPABASE_PUBLISHABLE_VALUE},
+        succeeds=True,
+        output_contains=(SUPABASE_PUBLISHABLE_VALUE,),
+    ),
+    Scenario(
+        name='the secret key of the new Supabase format is refused',
+        fixture='ApprovedEnv.pkl',
+        allowlist=PUBLISHABLE_ALLOWLIST,
+        environment={APPROVED_VARIABLE: SUPABASE_SECRET_VALUE},
+        succeeds=False,
+        diagnostics_mention=(APPROVED_VARIABLE,),
+        diagnostics_exclude=(SUPABASE_SECRET_VALUE,),
     ),
     Scenario(
         name='a system property is refused',

@@ -30,7 +30,22 @@ class Endpoints {
   /// The endpoint of the Supabase project. A local stack speaks plain HTTP,
   /// so both schemes are accepted; what is refused is a value that is not a
   /// URL at all.
-  url: String(matches(Regex("https?://.+?")))
+  ///
+  /// The rule is a HOST, and not "a scheme and something after it": a value
+  /// like `https://` or `https://exa mple.co` is accepted by a loose rule
+  /// and refused by the network later, at the first request, where the
+  /// developer sees a stack trace instead of a build failure. So the rule
+  /// names the scheme, then a host — a name, an IPv4 address or a bracketed
+  /// IPv6 address — then an optional port, and then an optional path.
+  ///
+  /// Nothing is lost of what a Supabase endpoint really looks like: HTTPS,
+  /// the plain HTTP of a local stack, `localhost`, an IP address, a port and
+  /// a path are all there.
+  url: String(
+    matches(
+      Regex("https?://(?:[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*|\\[[0-9A-Fa-f:.]+\\])(?::[0-9]+)?(?:[/?#][^\\s]*)?")
+    )
+  )
 
   /// The publishable key of that project.
   anonKey: String(length > 0)

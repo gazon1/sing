@@ -39,6 +39,11 @@ The policy, in full
   the publishable key of a Supabase project. A token that claims any other
   role — the service-role key claims `service_role` — is refused, and so is
   a token that claims none.
+* The NEW format of the Supabase keys says the same thing in the shape of
+  the key: `sb_publishable_...` ships and `sb_secret_...` never does. The
+  shape scan knows both, and the secret one is refused wherever the others
+  are refused — the value of an approved variable, a declaration of a
+  module, and the evaluated configuration alike.
 * An approved variable that is not set is passed to the evaluator as an
   EMPTY value. Pkl's `read("env:NAME")` fails when the variable is not
   there, and a module cannot catch a failure — so the empty value is what
@@ -134,6 +139,7 @@ SECRET_VALUE_PATTERNS: tuple[tuple[str, str], ...] = (
     ('an AWS access key id', r'\bAKIA[0-9A-Z]{16}\b'),
     ('a Google API key', r'\bAIza[0-9A-Za-z_\-]{20,}'),
     ('a Google OAuth client secret', r'\bGOCSPX-[A-Za-z0-9_\-]{10,}\b'),
+    ('a Supabase secret key', r'\bsb_secret_[A-Za-z0-9_\-]{16,}'),
     ('a JSON web token', r'\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}'),
     ('a Slack token', r'\bxox[baprs]-[A-Za-z0-9-]{10,}'),
     ('a long hexadecimal secret', r'\b[0-9a-fA-F]{40,}\b'),

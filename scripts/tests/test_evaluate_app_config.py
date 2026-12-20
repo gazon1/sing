@@ -401,6 +401,206 @@ class PublishableKeyTest(unittest.TestCase):
         self.assertIn("client secret", findings[0])
 
 
+class SupabaseKeyFormatTest(unittest.TestCase):
+    """The keys of a Supabase project, in the format they come in.
+
+    A Supabase project has two kinds of key, and the NEW format says which
+    is which in the shape of the key itself: `sb_publishable_...` is the key
+    that ships in every copy of the application, and `sb_secret_...` is the
+    key that never may.
+
+    The OLD format says it in the payload of a JSON web token, and the scan
+    reads the payload: the anon key claims the `anon` role and ships, the
+    service-role key claims `service_role` and never does.
+
+    So the policy has to know both formats, and it has to know them at EVERY
+    boundary: a new-format secret key that the shape scan does not recognize
+    is a secret that reaches the generated source file, the build cache
+    entry and the build scan with it.
+    """
+
+    #: The publishable key of the NEW format. It ships, and it stays.
+    PUBLISHABLE_KEY = (
+        "sb_publishable_abcdefghijklmnopqrst_"
+        "1a2B3c4D5e6F7g8H9i0J1k2L3m4N5o6P7q8R9s0"
+    )
+
+    #: The secret key of the NEW format. It never ships, and it never ships
+    #: by accident either.
+    SECRET_KEY = (
+        "sb_secret_abcdefghijklmnopqrst_"
+        "1a2B3c4D5e6F7g8H9i0J1k2L3m4N5o6P7q8R9s0"
+    )
+
+    #: A token whose payload cannot be read: not a base64url payload, not a
+    #: JSON document, and therefore a key nobody may classify.
+    BROKEN_TOKEN = "eyJhbGciOiJIUzI1NiJ9.bm90LWEtcGF5bG9hZA.placeholder"
+
+    def _token_with_role(self, role: str) -> str:
+        import base64
+        import json
+
+        payload = base64.urlsafe_b64encode(
+            json.dumps({"iss": "supabase", "role": role}).encode()
+        ).decode().rstrip("=")
+        return "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9." + payload + ".placeholder"
+
+    def test_the_publishable_key_of_the_new_format_is_not_a_finding(self):
+        findings = policy.find_secret_values(
+            {"SUPABASE_ANON_KEY": self.PUBLISHABLE_KEY},
+            {"SUPABASE_ANON_KEY": policy.PUBLISHABLE_CLASSIFICATION},
+        )
+
+        self.assertEqual(findings, [])
+
+    def test_the_secret_key_of_the_new_format_is_a_finding(self):
+        findings = policy.find_secret_values(
+            {"SUPABASE_ANON_KEY": self.SECRET_KEY},
+            {"SUPABASE_ANON_KEY": policy.PUBLISHABLE_CLASSIFICATION},
+        )
+
+        self.assertEqual(len(findings), 1)
+        self.assertIn("SUPABASE_ANON_KEY", findings[0])
+
+    def test_the_finding_does_not_name_the_value(self):
+        findings = policy.find_secret_values(
+            {"SUPABASE_ANON_KEY": self.SECRET_KEY},
+            {"SUPABASE_ANON_KEY": policy.PUBLISHABLE_CLASSIFICATION},
+        )
+
+        self.assertEqual(len(findings), 1)
+        self.assertNotIn(self.SECRET_KEY, findings[0])
+
+    def test_the_publishable_classification_does_not_excuse_the_secret_key(self):
+        """The classification says what a variable is FOR.
+
+        It does not turn a key-shaped value into a public identifier — and a
+        variable that holds the SECRET key of a project is exactly the case
+        where the classification lies: the variable is classified as the
+        publishable key, and it carries the other one.
+        """
+
+        for classification in (
+            policy.PUBLISHABLE_CLASSIFICATION,
+            "public-identifier",
+            "",
+        ):
+            with self.subTest(classification=classification):
+                findings = policy.find_secret_values(
+                    {"SUPABASE_ANON_KEY": self.SECRET_KEY},
+                    {"SUPABASE_ANON_KEY": classification},
+                )
+
+                self.assertEqual(len(findings), 1)
+
+    def test_the_secret_key_of_the_new_format_is_a_finding_in_the_evaluated_output(self):
+        findings = policy.find_secret_values_in_data(
+            {"supabase": {"endpoints": {"anonKey": self.SECRET_KEY}}}
+        )
+
+        self.assertEqual(len(findings), 1)
+        self.assertNotIn(self.SECRET_KEY, findings[0])
+
+    def test_the_publishable_key_of_the_new_format_is_not_a_finding_in_the_output(self):
+        findings = policy.find_secret_values_in_data(
+            {"supabase": {"endpoints": {"anonKey": self.PUBLISHABLE_KEY}}}
+        )
+
+        self.assertEqual(findings, [])
+
+    def test_a_declaration_that_holds_the_secret_key_is_a_finding(self):
+        path = pathlib.Path(tempfile.mkdtemp()) / "Module.pkl"
+        path.write_text(
+            "module com.example.Module\n\nkey: String = \"" + self.SECRET_KEY + "\"\n",
+            encoding="utf-8",
+        )
+
+        findings = policy.find_secret_declarations(path)
+
+        self.assertEqual(len(findings), 1)
+        self.assertNotIn(self.SECRET_KEY, findings[0])
+
+    def test_the_legacy_publishable_key_is_not_a_finding(self):
+        token = self._token_with_role("anon")
+
+        findings = policy.find_secret_values(
+            {"SUPABASE_ANON_KEY": token},
+            {"SUPABASE_ANON_KEY": policy.PUBLISHABLE_CLASSIFICATION},
+        )
+
+        self.assertEqual(findings, [])
+
+    def test_the_legacy_service_role_key_is_a_finding(self):
+        token = self._token_with_role("service_role")
+
+        findings = policy.find_secret_values(
+            {"SUPABASE_ANON_KEY": token},
+            {"SUPABASE_ANON_KEY": policy.PUBLISHABLE_CLASSIFICATION},
+        )
+
+        self.assertEqual(len(findings), 1)
+
+    def test_a_legacy_token_with_an_unknown_role_is_a_finding(self):
+        token = self._token_with_role("authenticated")
+
+        findings = policy.find_secret_values(
+            {"SUPABASE_ANON_KEY": token},
+            {"SUPABASE_ANON_KEY": policy.PUBLISHABLE_CLASSIFICATION},
+        )
+
+        self.assertEqual(len(findings), 1)
+
+    def test_a_legacy_token_with_a_broken_payload_is_a_finding(self):
+        findings = policy.find_secret_values(
+            {"SUPABASE_ANON_KEY": self.BROKEN_TOKEN},
+            {"SUPABASE_ANON_KEY": policy.PUBLISHABLE_CLASSIFICATION},
+        )
+
+        self.assertEqual(len(findings), 1)
+
+    def test_the_secret_key_never_starts_the_evaluator(self):
+        """The check is BEFORE the subprocess, and not inside it.
+
+        The moment the evaluator reads a secret, it is in the output, in the
+        diagnostics and in the build cache.
+        """
+
+        directory = pathlib.Path(tempfile.mkdtemp())
+        modules = directory / "app-config"
+        modules.mkdir()
+        (modules / "AppConfig.pkl").write_text(
+            "module com.example.AppConfig\n", encoding="utf-8"
+        )
+        allowlist = directory / "approved-environment.tsv"
+        allowlist.write_text(
+            "SUPABASE_ANON_KEY\tpublishable-client-config\tthe anon key\n",
+            encoding="utf-8",
+        )
+        calls = []
+        original = policy.run
+        policy.run = lambda *args, **kwargs: calls.append(args) or 0
+        self.addCleanup(setattr, policy, "run", original)
+
+        with self.assertRaises(policy.PolicyError) as failure:
+            policy.evaluate(
+                mode="eval",
+                pkl_classpath="/tmp/pkl-tools.jar",
+                modules_dir=modules,
+                root_module="AppConfig.pkl",
+                root_dir=str(modules),
+                allowlist=allowlist,
+                output=modules / "AppConfig.json",
+                output_dir=None,
+                java="/usr/bin/java",
+                working_dir=str(modules),
+                environment={"SUPABASE_ANON_KEY": self.SECRET_KEY},
+            )
+
+        self.assertEqual(calls, [], "the evaluator ran before the values were checked")
+        self.assertIn("SUPABASE_ANON_KEY", str(failure.exception))
+        self.assertNotIn(self.SECRET_KEY, str(failure.exception))
+
+
 class TheCheckRunsBeforeTheEvaluatorTest(unittest.TestCase):
     """A refused value never reaches the evaluator.
 
