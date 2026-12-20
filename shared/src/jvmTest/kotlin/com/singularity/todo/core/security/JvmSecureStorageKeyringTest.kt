@@ -50,7 +50,7 @@ class JvmSecureStorageKeyringTest {
                 object : JvmSecureStorage() {
                     override val fallbackFile: Path = this@JvmSecureStorageKeyringTest.secureBin
 
-                    override fun keyMaterial(): String = KEY_MATERIAL
+                    override fun keyMaterial(): String = this@JvmSecureStorageKeyringTest.tempDir.toString()
 
                     override fun secretToolAvailable() = true
 
@@ -85,6 +85,8 @@ class JvmSecureStorageKeyringTest {
                 object : JvmSecureStorage() {
                     override val fallbackFile: Path = this@JvmSecureStorageKeyringTest.secureBin
 
+                    override fun keyMaterial(): String = this@JvmSecureStorageKeyringTest.tempDir.toString()
+
                     override fun secretToolAvailable() = true
 
                     override fun secretToolRead(key: String): String? = keyring[key]
@@ -117,6 +119,8 @@ class JvmSecureStorageKeyringTest {
             val storage =
                 object : JvmSecureStorage() {
                     override val fallbackFile: Path = this@JvmSecureStorageKeyringTest.secureBin
+
+                    override fun keyMaterial(): String = this@JvmSecureStorageKeyringTest.tempDir.toString()
 
                     override fun secretToolAvailable() = true
 
@@ -163,7 +167,7 @@ class JvmSecureStorageKeyringTest {
                 object : JvmSecureStorage() {
                     override val fallbackFile: Path = this@JvmSecureStorageKeyringTest.secureBin
 
-                    override fun keyMaterial(): String = KEY_MATERIAL
+                    override fun keyMaterial(): String = this@JvmSecureStorageKeyringTest.tempDir.toString()
 
                     override fun secretToolAvailable() = keyringUp
 
@@ -214,7 +218,7 @@ class JvmSecureStorageKeyringTest {
                 object : JvmSecureStorage() {
                     override val fallbackFile: Path = this@JvmSecureStorageKeyringTest.secureBin
 
-                    override fun keyMaterial(): String = KEY_MATERIAL
+                    override fun keyMaterial(): String = this@JvmSecureStorageKeyringTest.tempDir.toString()
 
                     override fun secretToolAvailable() = keyringUp
 
@@ -250,6 +254,8 @@ class JvmSecureStorageKeyringTest {
                 object : JvmSecureStorage() {
                     override val fallbackFile: Path = this@JvmSecureStorageKeyringTest.secureBin
 
+                    override fun keyMaterial(): String = this@JvmSecureStorageKeyringTest.tempDir.toString()
+
                     override fun secretToolAvailable() = false
                 }
 
@@ -272,7 +278,7 @@ class JvmSecureStorageKeyringTest {
                 object : JvmSecureStorage() {
                     override val fallbackFile: Path = this@JvmSecureStorageKeyringTest.secureBin
 
-                    override fun keyMaterial(): String = KEY_MATERIAL
+                    override fun keyMaterial(): String = this@JvmSecureStorageKeyringTest.tempDir.toString()
 
                     // No keyring: the value goes to the file, and the file's
                     // key is the one this test pinned.
@@ -298,14 +304,4 @@ class JvmSecureStorageKeyringTest {
                 }
             }
         }
-
-    private companion object {
-        /**
-         * The key material of this test's store.
-         *
-         * Pinned, so that the store's key is this test's own and no other test
-         * in the same JVM can change it under the store's feet.
-         */
-        const val KEY_MATERIAL = "jvm-secure-storage-keyring-test"
-    }
 }

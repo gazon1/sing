@@ -961,9 +961,27 @@ kotlin {
             // connect-time DNS check needs to stay meaningful. The shared JVM client
             // stays on CIO (declared in jvmMain below).
             implementation(libs.ktor.client.okhttp)
+
+            // Google ADK — the agent runtime (#3777, #3778). It owns the run loop,
+            // the model/tool-call sequencing and the run lifecycle; the app keeps
+            // the tools, the policy and the persistence.
+            //
+            // The artifacts live in `jvmAndroidMain` and not in `commonMain`: ADK
+            // publishes JVM and Android variants (and a common metadata one), and
+            // the adapter that speaks ADK is JVM-and-Android bytecode. ADK's types
+            // therefore never reach a `commonMain` contract.
+            implementation(libs.google.adk.core)
+            // The maintained OpenAI-compatible provider integration: MiniMax and
+            // CommandCode both answer on Chat Completions, and this is ADK's own
+            // transport for them — the app keeps none.
+            implementation(libs.google.adk.integrations.openai)
         }
         jvmMain.get().dependsOn(jvmAndroidMain)
         androidMain.get().dependsOn(jvmAndroidMain)
+
+        // The ADK wire tests use the JDK loopback HTTP server. Run the same suite
+        // against both the JVM and the Android host compilation of the adapter.
+        getByName("androidHostTest").kotlin.srcDir("src/jvmTest/kotlin/com/singularity/todo/core/adk")
 
         commonMain.dependencies {
             // The MVI runtime (#3270): `MviViewModel`, `EventBus`, the intent/event markers
@@ -1066,8 +1084,6 @@ kotlin {
 
             // Rich Text Editor
             implementation(libs.rich.editor.compose)
-
-            implementation(libs.openai.client)
 
             // Vanniktech Emoji — the catalog, search and text analysis the project
             // icon picker reads (#2919).
@@ -2443,6 +2459,7 @@ afterEvaluate {
         // ~2600 tests already covered by :shared:jvmTest. Narrow to this source
         // set's own classes only (Robolectric platform seams).
         include(
+            "com/singularity/todo/core/adk/AdkCancellationAndroidTest.class",
             "com/singularity/todo/mcp/ToolSurfaceWiringTest.class",
             "com/singularity/todo/core/di/AndroidGraphResolutionTest.class",
             "com/singularity/todo/core/notifications/AndroidNotifierTest.class",

@@ -4805,6 +4805,9 @@ private class FakeChatConversationDao(
 
     override suspend fun ownerOfConversation(id: String): String? = store.value[id]?.userId
 
+    override fun observeConversationOwners(): Flow<List<ChatOwnerRow>> =
+        store.map { rows -> rows.values.sortedBy { it.id }.map { ChatOwnerRow(id = it.id, userId = it.userId) } }
+
     override suspend fun ownersOfConversations(ids: List<String>): List<ChatOwnerRow> =
         ids.distinct().mapNotNull { id -> store.value[id]?.let { ChatOwnerRow(id = it.id, userId = it.userId) } }
 
