@@ -322,12 +322,17 @@ gradle.projectsEvaluated {{
 @unittest.skipUnless(os.environ.get('WORKTREE_BUILD_CACHE') == '1', 'requires two fresh worktrees and Gradle')
 class WorktreeBuildCacheTest(unittest.TestCase):
     def test_real_tasks_have_independent_local_build_caches(self):
+        # Each fixture owns its daemon registry even when the caller supplied a
+        # Gradle user home. Stop those daemons before removing their worktrees.
+        gradle_env = dict(os.environ)
+        gradle_env.pop('GRADLE_USER_HOME', None)
         with contextlib.ExitStack() as stack:
             directory = stack.enter_context(tempfile.TemporaryDirectory(prefix='sing-build-cache-', dir=ROOT.parent))
             for name in ('first', 'second'):
                 tree = pathlib.Path(directory) / name
                 subprocess.run(['git', 'worktree', 'add', '--detach', str(tree), 'HEAD'], cwd=ROOT, check=True)
                 stack.callback(subprocess.run, ['git', 'worktree', 'remove', '--force', str(tree)], cwd=ROOT, check=True)
+                stack.callback(subprocess.run, ['./gw', '--stop'], cwd=tree, env=gradle_env, check=True, timeout=1800)
 
             first = pathlib.Path(directory) / 'first'
             second = pathlib.Path(directory) / 'second'
@@ -338,7 +343,7 @@ class WorktreeBuildCacheTest(unittest.TestCase):
             def execute(tree, label):
                 result = subprocess.run(
                     ['./gw', *tasks, '--build-cache', '--info', '--console=plain'],
-                    cwd=tree, capture_output=True, text=True, timeout=1800,
+                    cwd=tree, env=gradle_env, capture_output=True, text=True, timeout=1800,
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 lines = [line for line in result.stdout.splitlines() if line.startswith('> Task ') or 'local directory build cache' in line]
@@ -370,7 +375,7 @@ class WorktreeBuildCacheTest(unittest.TestCase):
             probe.write_text(DEFECT, encoding='utf-8')
             bad = subprocess.run(
                 ['./gw', ':ktlintCheck', '--build-cache', '--info', '--console=plain'],
-                cwd=second, capture_output=True, text=True, timeout=1800,
+                cwd=second, env=gradle_env, capture_output=True, text=True, timeout=1800,
             )
             self.assertNotEqual(bad.returncode, 0, bad.stdout + bad.stderr)
             self.assertIn(str(probe), bad.stdout + bad.stderr)
@@ -399,3 +404,4 @@ class WorktreeBuildCacheTest(unittest.TestCase):
             self.assertIn(b'worktree-cache-probe', (second / report).read_bytes())
             self.assertEqual(git_status(second), status)
             self.assertEqual(git_status(first), b'')
+        self.assertFalse(pathlib.Path(directory).exists())
