@@ -9,6 +9,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.io.path.readText
 import kotlin.test.assertEquals
@@ -55,6 +56,45 @@ class StandardProcessRunnerTest {
         assertEquals(0, result.exitCode)
         assertEquals("xxxx", result.stdout)
         assertTrue(result.note.orEmpty().contains("output truncated"))
+    }
+
+    @Test
+    fun `the truncation notice names the exact number of dropped bytes`() {
+        val result =
+            StandardProcessRunner(outputLimit = 4).run(
+                listOf("sh", "-c", "printf 0123456789"),
+                TIMEOUT,
+            )
+        assertEquals("0123", result.stdout)
+        assertEquals("output truncated: 6 more bytes (limit is 4 bytes)", result.note)
+    }
+
+    @Test
+    fun `a bounded error stream still drains and the command finishes`() {
+        // The limit belongs to the STORAGE, not to the reading: a stream that
+        // has reached it keeps being read, so the command that fills it does
+        // not wait for a reader that stopped reading.
+        val result =
+            StandardProcessRunner(outputLimit = 4).run(
+                listOf("sh", "-c", "head -c 300000 /dev/zero | tr '\\0' x >&2; printf done"),
+                TIMEOUT,
+            )
+        assertEquals(0, result.exitCode)
+        assertEquals("xxxx", result.stderr)
+        assertEquals("done", result.stdout)
+        assertTrue(result.note.orEmpty().contains("output truncated: 299996 more bytes (limit is 4 bytes)"))
+    }
+
+    @Test
+    fun `merged streams keep both diagnostics in the output`() {
+        val result =
+            StandardProcessRunner(mergeError = true).run(
+                listOf("sh", "-c", "printf result; printf diagnostic >&2"),
+                TIMEOUT,
+            )
+        assertEquals(0, result.exitCode)
+        assertEquals("resultdiagnostic", result.stdout)
+        assertEquals("", result.stderr)
     }
 
     @Test
@@ -126,6 +166,7 @@ class StandardProcessRunnerTest {
                     runner.run(waitingCommand(pidFile), Duration.ofSeconds(1))
                 }
             assertEquals("ready", failure.stdout)
+            assertIs<TimeoutException>(failure.cause)
             assertTrue(Duration.ofNanos(System.nanoTime() - started) < Duration.ofSeconds(10))
             assertFalse(isAlive(awaitPid(pidFile)))
         } finally {
