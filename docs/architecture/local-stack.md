@@ -115,7 +115,7 @@ done
 |---|---|---|
 | Docker | любой с работающим daemon | — |
 | Образ базы | `supabase/postgres:15.8.1.085` | `integration-tests/.../SupabasePostgres.kt` |
-| Supabase CLI | `2.122.1` (SHA-256 архива проверяется) | `integration-tests/build.gradle.kts` |
+| Supabase CLI | `2.122.1` (SHA-256 архива проверяется) | `integration-tests/gradle/supabase-cli.gradle.kts` |
 
 CLI скачивается задачей Gradle в `integration-tests/build/supabase-cli/` и не
 попадает в репозиторий. Образ тянется Docker-ом и кэшируется локально. Задача
