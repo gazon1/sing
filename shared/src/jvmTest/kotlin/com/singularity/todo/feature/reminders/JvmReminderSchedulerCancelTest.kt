@@ -54,7 +54,8 @@ class JvmReminderSchedulerCancelTest {
 
     private fun scheduler(
         runner: ScriptedRunner,
-        systemdPresent: Boolean = true,
+        systemdInstalled: Boolean = true,
+        managerReachable: Boolean? = null,
         notifier: FakeNotifier = FakeNotifier(supported = true),
         repo: FakeReminderRepository = FakeReminderRepository(),
     ) = JvmReminderScheduler(
@@ -68,8 +69,8 @@ class JvmReminderSchedulerCancelTest {
         // the user manager that answers (mutable).
         hostCapability =
             SystemdHostCapability(
-                installed = { systemdPresent },
-                managerReachable = { systemdPresent },
+                installed = { systemdInstalled },
+                managerReachable = { managerReachable ?: systemdInstalled },
             ),
     )
 
@@ -327,20 +328,149 @@ class JvmReminderSchedulerCancelTest {
         }
 
     /**
-     * A host with no systemd manager has nothing armed and nothing to stop.
+     * A host without the systemd binaries cannot answer for its units.
+     *
+     * The binaries are missing — but the *manager* that holds the units this app armed
+     * earlier may still be running, and the unit it holds may still be armed. Nothing was
+     * asked and nothing was found, so the cancellation is **not confirmed**: reporting it
+     * as cancelled would be a claim nobody checked.
+     *
+     * This is the case the old code got wrong: it answered `Cancelled` without sending a
+     * single command, and the caller went on believing the alarm was gone.
      */
     @Test
-    fun `a host without a systemd manager is not shelled out at all`() =
+    fun `a host without the systemd binaries reports an unconfirmed cancellation`() =
         runTest {
             val runner = ScriptedRunner { 0 }
             val r = reminder()
 
-            val outcome = scheduler(runner, systemdPresent = false).cancel(r.id, r.userId)
+            val outcome =
+                scheduler(runner, systemdInstalled = false).cancel(r.id, r.userId)
 
-            assertEquals(ReminderCancelOutcome.Cancelled, outcome)
+            assertTrue(
+                outcome is ReminderCancelOutcome.Unconfirmed,
+                "a host that cannot be asked cannot confirm a cancellation; got $outcome",
+            )
             assertTrue(
                 runner.calls.isEmpty(),
                 "an unsupported host must not shell out at all, not even to stop nothing",
+            )
+        }
+
+    /**
+     * A manager that is not there is the same unknown state.
+     *
+     * The binaries are installed, the user manager is gone — the login session ended, or
+     * the app runs in a container without one. The unit this app armed while the manager
+     * was there may still be armed: the manager that owns it simply does not answer.
+     */
+    @Test
+    fun `an unreachable user manager reports an unconfirmed cancellation`() =
+        runTest {
+            val runner = ScriptedRunner { 0 }
+            val r = reminder()
+
+            val outcome =
+                scheduler(runner, managerReachable = false).cancel(r.id, r.userId)
+
+            assertTrue(
+                outcome is ReminderCancelOutcome.Unconfirmed,
+                "an unreachable manager cannot confirm a cancellation; got $outcome",
+            )
+            assertTrue(
+                runner.calls.isEmpty(),
+                "a manager that does not answer must not be shelled out to",
+            )
+        }
+
+    /**
+     * A capability probe that timed out is an unreachable manager, not an absent unit.
+     *
+     * The probe is a subprocess like any other, and it has a bounded wait of its own. A
+     * probe that ran out of time says the same thing as a probe that failed: nobody
+     * answered, so nobody knows.
+     */
+    @Test
+    fun `a capability probe that timed out reports an unconfirmed cancellation`() =
+        runTest {
+            val runner = ScriptedRunner { -1 }
+            val r = reminder()
+            val scheduler =
+                JvmReminderScheduler(
+                    clock = FakeClock(),
+                    reminderRepo = FakeReminderRepository(),
+                    notifier = FakeNotifier(supported = true),
+                    sessionBusAddress = "unix:path=/run/user/1000/bus",
+                    launcherPath = "/opt/singularity-todo/bin/singularity-todo",
+                    runCommand = { argv -> runner.run(argv) },
+                    hostCapability =
+                        SystemdHostCapability(
+                            installed = { true },
+                            // The probe answers the same way the platform does: only a
+                            // zero exit means the manager answered.
+                            managerReachable = {
+                                runner.run(listOf("systemctl", "--user", "show-environment")) == 0
+                            },
+                        ),
+                )
+
+            val outcome = scheduler.cancel(r.id, r.userId)
+
+            assertTrue(
+                outcome is ReminderCancelOutcome.Unconfirmed,
+                "a timed-out probe cannot confirm a cancellation; got $outcome",
+            )
+            assertTrue(
+                runner.calls.none { it.isStop() || it.isProbe() },
+                "no unit command may be sent while the manager is unknown; calls=${runner.calls}",
+            )
+        }
+
+    /**
+     * The same rule for a whole task: its units are unknown, not confirmed gone.
+     */
+    @Test
+    fun `cancelling a task without a reachable manager is unconfirmed`() =
+        runTest {
+            val runner = ScriptedRunner { 0 }
+            val repo = FakeReminderRepository()
+            repo.seed(reminder(id = ReminderId("r1"), taskId = TaskId("t1")))
+
+            val outcome =
+                scheduler(runner, managerReachable = false, repo = repo)
+                    .cancelByTask(TaskId("t1"), TestUsers.DEFAULT)
+
+            assertTrue(
+                outcome is ReminderCancelOutcome.Unconfirmed,
+                "the units of a task are unknown without a manager; got $outcome",
+            )
+            assertTrue(
+                runner.calls.isEmpty(),
+                "no unit command may be sent while the manager is unknown; calls=${runner.calls}",
+            )
+        }
+
+    /**
+     * Cancelling again is still a confirmed cancellation.
+     *
+     * The unit was confirmed gone, so the second attempt finds the same state and
+     * answers the same way: an idempotent success, not an unknown one.
+     */
+    @Test
+    fun `cancelling a unit that is gone again is still a confirmed cancellation`() =
+        runTest {
+            val runner =
+                ScriptedRunner { argv ->
+                    if (argv.isStop()) 5 else 4 // nothing to stop, and no such unit
+                }
+            val r = reminder()
+            val scheduler = scheduler(runner)
+
+            assertEquals(ReminderCancelOutcome.Cancelled, scheduler.cancel(r.id, r.userId))
+            assertEquals(
+                ReminderCancelOutcome.Cancelled,
+                scheduler.cancel(r.id, r.userId),
+                "a confirmed absence stays confirmed when the cancellation is repeated",
             )
         }
 }

@@ -724,6 +724,7 @@ class JvmReminderScheduler(
      * | a stop failed and `is-active` says inactive or "no such unit" | there was nothing to stop, or it is not running | confirmed (idempotent) |
      * | a stop failed and `is-active` says active | the unit is still armed | unconfirmed |
      * | a stop failed and the manager did not answer | nobody knows | unconfirmed |
+     * | the user manager is unreachable before any command is sent | nobody was asked | unconfirmed |
      *
      * The distinction that matters is between "confirmed not armed" and "not known". A
      * missing unit is a successful cancellation — the state being asked for is already
@@ -749,43 +750,55 @@ class JvmReminderScheduler(
         // Measured now, not remembered: a manager that came back with the next login
         // session must be addressed, and a cancellation that answered "cancelled" from a
         // cached answer would have skipped the unit that was still armed.
-        if (!schedulingAvailable) return ReminderCancelOutcome.Cancelled
         val unit = unitName(userId, id)
+        // An unreachable manager is an **unknown** state, not an absent unit. The timer
+        // this app armed earlier may still be armed, and answering "cancelled" without
+        // having addressed anybody would be a claim the platform cannot back: the caller
+        // would go on believing the alarm is gone while it is still live. So the answer
+        // is `Unconfirmed` — the same answer the stop path gives when the manager does
+        // not answer, reached before any command is sent.
         // Same lock as schedule: an arm and a cancel for one unit must not interleave their
         // stop/create calls.
-        return unitMutationMutex
-            .withLock {
-                val result = stopUnit(unit)
-                when (result.state) {
-                    StopState.STOPPED, StopState.ABSENT -> {
-                        ReminderCancelOutcome.Cancelled
-                    }
+        val outcome =
+            if (!schedulingAvailable) {
+                ReminderCancelOutcome.Unconfirmed(
+                    "the systemd user manager is unavailable, so the stopped state of '$unit' " +
+                        "could not be confirmed; the unit may still be armed",
+                )
+            } else {
+                unitMutationMutex.withLock {
+                    val result = stopUnit(unit)
+                    when (result.state) {
+                        StopState.STOPPED, StopState.ABSENT -> {
+                            ReminderCancelOutcome.Cancelled
+                        }
 
-                    StopState.STILL_ARMED -> {
-                        ReminderCancelOutcome.Unconfirmed(
-                            "systemctl stop failed for '$unit' and the unit is still active " +
-                                "(timerExit=${result.timerExit}, serviceExit=${result.serviceExit}, " +
-                                "timerIsActiveExit=${result.timerIsActiveExit}, " +
-                                "serviceIsActiveExit=${result.serviceIsActiveExit}); " +
-                                "the unit may still be armed.",
-                        )
-                    }
+                        StopState.STILL_ARMED -> {
+                            ReminderCancelOutcome.Unconfirmed(
+                                "systemctl stop failed for '$unit' and the unit is still active " +
+                                    "(timerExit=${result.timerExit}, serviceExit=${result.serviceExit}, " +
+                                    "timerIsActiveExit=${result.timerIsActiveExit}, " +
+                                    "serviceIsActiveExit=${result.serviceIsActiveExit}); " +
+                                    "the unit may still be armed.",
+                            )
+                        }
 
-                    StopState.UNKNOWN -> {
-                        ReminderCancelOutcome.Unconfirmed(
-                            "systemctl stop failed for '$unit' and its stopped state could not be " +
-                                "confirmed (timerExit=${result.timerExit}, serviceExit=${result.serviceExit}, " +
-                                "timerIsActiveExit=${result.timerIsActiveExit}, " +
-                                "serviceIsActiveExit=${result.serviceIsActiveExit}); the systemd user " +
-                                "manager may be unreachable and the unit may still be armed.",
-                        )
+                        StopState.UNKNOWN -> {
+                            ReminderCancelOutcome.Unconfirmed(
+                                "systemctl stop failed for '$unit' and its stopped state could not be " +
+                                    "confirmed (timerExit=${result.timerExit}, serviceExit=${result.serviceExit}, " +
+                                    "timerIsActiveExit=${result.timerIsActiveExit}, " +
+                                    "serviceIsActiveExit=${result.serviceIsActiveExit}); the systemd user " +
+                                    "manager may be unreachable and the unit may still be armed.",
+                            )
+                        }
                     }
-                }
-            }.also { outcome ->
-                if (outcome is ReminderCancelOutcome.Unconfirmed) {
-                    logger.e { "Reminder cancel for '$unit' was not confirmed: ${outcome.reason}" }
                 }
             }
+        if (outcome is ReminderCancelOutcome.Unconfirmed) {
+            logger.e { "Reminder cancel for '$unit' was not confirmed: ${outcome.reason}" }
+        }
+        return outcome
     }
 
     /**
@@ -915,7 +928,16 @@ class JvmReminderScheduler(
         taskId: TaskId,
         userId: UserId,
     ): ReminderCancelOutcome {
-        if (!schedulingAvailable) return ReminderCancelOutcome.Cancelled
+        // Same rule as the single-unit cancellation: without a manager nobody can say
+        // whether the units of this task are still armed.
+        if (!schedulingAvailable) {
+            val reason =
+                "the systemd user manager is unavailable, so the stopped state of the " +
+                    "reminders of task $taskId could not be confirmed; their units may " +
+                    "still be armed"
+            logger.e { "Reminder cancel for task $taskId was not confirmed: $reason" }
+            return ReminderCancelOutcome.Unconfirmed(reason)
+        }
         val outcomes =
             reminderRepo
                 .watchByTask(taskId)
