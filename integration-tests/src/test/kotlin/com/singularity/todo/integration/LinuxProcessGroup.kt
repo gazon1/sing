@@ -39,79 +39,93 @@ internal class LinuxProcessGroup(
         val stdout = ProcessOutputBuffer(OUTPUT_LIMIT)
         val stderr = ProcessOutputBuffer(OUTPUT_LIMIT)
         val streams = CliStreams(stdout, stderr, stdin?.byteInputStream())
-        val executor =
-            ProcessExecutor()
-                .directory(workingDirectory?.toFile())
-                .environment(environment)
-                .redirectErrorStream(mergeError)
-                .streams(streams)
-                .exitValueAny()
-        val descendants = ConcurrentHashMap.newKeySet<ProcessHandle>()
-        val cli = ProcessGroups.start(command, executor)
+        val cli = ProcessGroups.start(command, executor(workingDirectory, environment, streams))
         // The pipes of the CLI, read while the CLI is alive: they are the only
         // trace of a process that left both the managed session and the tree
         // the watcher observed. Such a process keeps the output open, and the
         // run waits for the output.
-        val pipes = ProcessGroups.pipeInodes(cli.process.pid())
-        val escaped = mutableListOf<Long>()
-        var watcher: Thread? = null
-        var cleanupAttempted = false
-        var cleanupFailure: Throwable? = null
+        val owned = Owned(cli, ProcessGroups.pipeInodes(cli.process.pid()))
         var failureTimeout = timeout
         try {
-            watcher = watchDescendants(cli, descendants)
+            owned.watcher = watchDescendants(cli, owned.descendants)
             cli.process.onExit().get(remaining(deadline), TimeUnit.NANOSECONDS)
-            cleanupAttempted = true
-            cleanupFailure = runCatching { release(cli, descendants, watcher, pipes, escaped) }.exceptionOrNull()
+            owned.cleanupAttempted = true
+            owned.cleanupFailure = runCatching { release(owned) }.exceptionOrNull()
             streams.reader()?.let(beforeOutputWait)
             val remaining = remaining(deadline)
             if (remaining > READ_GRACE_NANOS) failureTimeout = Duration.ofNanos(READ_GRACE_NANOS)
             val result = cli.future.get(minOf(remaining, READ_GRACE_NANOS), TimeUnit.NANOSECONDS)
-            checkCompletion(result.exitValue, cleanupFailure)
-            val note =
-                listOfNotNull(
-                    cleanupFailure?.message,
-                    escaped.takeIf { it.isNotEmpty() }?.let { pids ->
-                        "processes that left the managed session and held the output were released: ${pids.joinToString()}"
-                    },
-                    if (cli.group ==
-                        null
-                    ) {
-                        "Linux session ownership unavailable; descendant tracking was used"
-                    } else {
-                        null
-                    },
-                ).joinToString("\n").ifEmpty { null }
+            checkCompletion(result.exitValue, owned.cleanupFailure)
+            val note = noteOf(cli, owned.cleanupFailure, owned.escaped)
             return CommandResult(result.exitValue, stdout.text(), stderr.text(), note)
         } catch (caught: Throwable) {
-            val failure = if (caught is ExecutionException) caught.cause ?: caught else caught
-            if (!cleanupAttempted) {
-                runCatching { release(cli, descendants, watcher, pipes, escaped) }.onFailure(failure::addSuppressed)
-            } else {
-                cleanupFailure?.takeIf { it !== failure }?.let(failure::addSuppressed)
-            }
-            // The processes that were found by the output they hold are named
-            // in the failure too: a reader of a failed run must not have to
-            // guess what kept the command from coming back.
-            escaped.takeIf { it.isNotEmpty() }?.let { pids ->
-                failure.addSuppressed(
-                    IllegalStateException(
-                        "processes that left the managed session and held the output were released: ${pids.joinToString()}",
-                    ),
-                )
-            }
-            cli.future.cancel(true)
-            throw if (failure is TimeoutException) {
-                val timedOut = ProcessTimeoutException(failureTimeout, stdout.text(), stderr.text(), failure)
-                failure.suppressed.forEach(timedOut::addSuppressed)
-                timedOut
-            } else {
-                failure
-            }
+            throw failed(caught, owned, stdout, stderr, failureTimeout)
         } finally {
-            watcher?.interrupt()
+            owned.watcher?.interrupt()
         }
     }
+
+    private fun executor(
+        workingDirectory: Path?,
+        environment: Map<String, String>,
+        streams: CliStreams,
+    ): ProcessExecutor =
+        ProcessExecutor()
+            .directory(workingDirectory?.toFile())
+            .environment(environment)
+            .redirectErrorStream(mergeError)
+            .streams(streams)
+            .exitValueAny()
+
+    /**
+     * The failure of the run, with everything that was cleaned up on the way
+     * to it: the cleanup error never hides the cause, and the cause is never
+     * reported without the processes that were released because of it.
+     */
+    private fun failed(
+        caught: Throwable,
+        owned: Owned,
+        stdout: ProcessOutputBuffer,
+        stderr: ProcessOutputBuffer,
+        failureTimeout: Duration,
+    ): Throwable {
+        val failure = if (caught is ExecutionException) caught.cause ?: caught else caught
+        if (!owned.cleanupAttempted) {
+            runCatching { release(owned) }.onFailure(failure::addSuppressed)
+        } else {
+            owned.cleanupFailure?.takeIf { it !== failure }?.let(failure::addSuppressed)
+        }
+        owned.escaped.takeIf { it.isNotEmpty() }?.let { pids ->
+            failure.addSuppressed(escapedFailure(pids))
+        }
+        owned.cli.future.cancel(true)
+        if (failure !is TimeoutException) return failure
+        val timedOut = ProcessTimeoutException(failureTimeout, stdout.text(), stderr.text(), failure)
+        failure.suppressed.forEach(timedOut::addSuppressed)
+        return timedOut
+    }
+
+    /**
+     * What a reader of the result needs to know: the cleanup error, the
+     * processes that were found by the output they held, and the weaker
+     * guarantee of the fallback when the session is unavailable.
+     */
+    private fun noteOf(
+        cli: CliProcess,
+        cleanupFailure: Throwable?,
+        escaped: List<Long>,
+    ): String? =
+        listOfNotNull(
+            cleanupFailure?.message,
+            escaped.takeIf { it.isNotEmpty() }?.let { pids -> escapedMessage(pids) },
+            if (cli.group == null) FALLBACK_NOTE else null,
+        ).joinToString("\n").ifEmpty { null }
+
+    private fun escapedMessage(pids: List<Long>): String =
+        "processes that left the managed session and held the output were released: " +
+            pids.joinToString()
+
+    private fun escapedFailure(pids: List<Long>): IllegalStateException = IllegalStateException(escapedMessage(pids))
 
     private fun checkCompletion(
         exitCode: Int,
@@ -152,13 +166,12 @@ internal class LinuxProcessGroup(
         cli.process.descendants().forEach { child -> descendants.add(child) }
     }
 
-    private fun release(
-        cli: CliProcess,
-        descendants: MutableSet<ProcessHandle>,
-        watcher: Thread?,
-        pipes: Set<Long>,
-        escaped: MutableList<Long>,
-    ) {
+    private fun release(owned: Owned) {
+        val cli = owned.cli
+        val descendants = owned.descendants
+        val watcher = owned.watcher
+        val pipes = owned.pipes
+        val escaped = owned.escaped
         val collectionFailure = runCatching { collectDescendants(cli, descendants) }.exceptionOrNull()
         watcher?.interrupt()
         val sessionFailure =
@@ -219,9 +232,22 @@ internal class LinuxProcessGroup(
         fun reader(): Thread? = outputThread
     }
 
+    /** The processes this run owns, and the state of their cleanup. */
+    private class Owned(
+        val cli: CliProcess,
+        val pipes: Set<Long>,
+        val descendants: MutableSet<ProcessHandle> = ConcurrentHashMap.newKeySet(),
+        val escaped: MutableList<Long> = mutableListOf(),
+    ) {
+        var watcher: Thread? = null
+        var cleanupAttempted: Boolean = false
+        var cleanupFailure: Throwable? = null
+    }
+
     private companion object {
         const val OUTPUT_LIMIT = 2 * 1024 * 1024
         const val POLL_INTERVAL_MILLIS = 50L
+        const val FALLBACK_NOTE = "Linux session ownership unavailable; descendant tracking was used"
         val READ_GRACE_NANOS = TimeUnit.SECONDS.toNanos(10)
     }
 }
