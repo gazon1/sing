@@ -32,12 +32,15 @@ backup restores its old id. Ordinary updates retain the existing token.
 Account-scoped and default-profile writes retain their existing semantics.
 
 The profile deletion transaction removes the profile's content, state,
-shadow and shelf rows for the exact owner/profile. It retains the
-account-scoped deletion announcement and the outbox rules for the delete.
+shadow, shelf and queue rows for the exact owner/profile. It retains the
+account-scoped deletion announcement and the outbox rules for the delete:
+the announcement is queued in the account scope, and the account scope's
+rows survive the delete of a profile.
 The user's confirmation of unsent changes must cover any outbound shelf
-entries removed with that profile. Legacy unassigned rows cannot be assigned
-to a deleted profile by guessing. Account erasure removes all metadata of
-that exact owner, including rows of removed profiles.
+entries removed with that profile and the queued patches that go with it.
+Legacy unassigned rows cannot be assigned to a deleted profile by guessing.
+Account erasure removes all metadata of that exact owner, including rows of
+removed profiles.
 
 The commit of deletion is its linearization point. For each inbound write,
 the checked transaction's commit is the other point. A write committed
@@ -60,6 +63,14 @@ The incarnation check adds a small durable value and a comparison to the
 existing transactions. It needs no network-spanning transaction and no
 process-global lock. The implementation must preserve unrelated profiles'
 ability to make progress and use SQLite's existing short write transactions.
+
+The queued patches of a deleted profile go with it for the same reason the
+cursor goes: the push takes the rows of the active profile only, so a row
+that outlives its profile is never sent. The pending snapshot reads the
+whole owner's queue, so such a row would keep the account reporting work
+that can never be delivered — a stuck state that no amount of syncing
+resolves. The deletion is where the user is told that unsent changes are
+lost, so it is where they are lost.
 
 ## Consequences
 

@@ -25,17 +25,18 @@ The cursor and the successful-sync mark SHALL advance only for accepted work.
 
 ### Requirement: REQ-OS-036 Profile deletion removes its sync history atomically
 
-Deletion of a named profile SHALL erase its content, cursor, shadow and shelf
-rows in the same commit, keyed to its exact owner and profile. Its account
-scope deletion announcement SHALL survive. Unrelated owners and profiles
-SHALL retain their data and sync histories. Entries whose profile is unknown
-SHALL remain owner-scoped until account erasure.
+Deletion of a named profile SHALL erase its content, cursor, shadow, shelf
+and queued patch rows in the same commit, keyed to its exact owner and
+profile. Its account scope deletion announcement SHALL survive. Unrelated
+owners and profiles SHALL retain their data and sync histories. Entries
+whose profile is unknown SHALL remain owner-scoped until account erasure.
 
 #### Scenario: The inbound write commits before the delete
 
 - **Given** an inbound write and its metadata commit for a named profile
 - **When** the user confirms deletion and the delete commits
 - **Then** the profile and its content and scoped sync metadata are gone
+- **And** the profile's queued patches are gone with it
 - **And** the account can still announce the deletion
 - **And** another profile retains its cursor, shadow and shelf rows
 

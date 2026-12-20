@@ -12,6 +12,7 @@ import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.ProfileScopeGoneException
 import com.singularity.todo.core.sync.FakeSyncRepository
 import com.singularity.todo.core.sync.SyncDeadLetterEntity
+import com.singularity.todo.core.sync.SyncOutboxEntity
 import com.singularity.todo.core.sync.SyncScope
 import com.singularity.todo.core.sync.SyncStateEntity
 import com.singularity.todo.core.wipe.ContentResetResult
@@ -26,6 +27,7 @@ import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.AutoClose
@@ -230,8 +232,9 @@ class ProfileDeleteSyncStateTest {
     }
 
     /** The delete, through the production repository. */
-    private suspend fun deleteTheProfile() {
-        val outcome = repository().deleteWithUnsentChanges(ProfileId.fromString(WORK), 0)
+    private suspend fun deleteTheProfile(expectedUnsentChanges: Int = 0) {
+        val outcome =
+            repository().deleteWithUnsentChanges(ProfileId.fromString(WORK), expectedUnsentChanges)
 
         assertEquals(
             ProfileDeleteOutcome.Deleted,
@@ -302,6 +305,43 @@ class ProfileDeleteSyncStateTest {
             assertNull(db.syncShadowDao().get(OWNER, WORK, "task", "e-1"))
             assertNull(db.syncStateDao().get(OWNER, WORK))
             assertTrue(db.syncDeadLetterDao().getAll().isEmpty())
+        }
+
+    /**
+     * The queue of a deleted profile goes with the profile.
+     *
+     * The queue is per scope and the push takes the rows of the active profile
+     * only, so the rows of a deleted profile are rows nobody will ever push
+     * again. Left behind they are not inert: the pending snapshot reads the whole
+     * owner's queue, so a stranded row keeps the account reporting work that can
+     * never be sent — a stuck state no amount of syncing resolves.
+     *
+     * The account scope's rows are a different matter: the deletion announcement
+     * lives there, and it has to survive the delete it announces.
+     */
+    @Test
+    fun `the delete takes the queue of the deleted profile with it`() =
+        runTest {
+            seedProfiles()
+            db.syncOutboxDao().insert(queuedRow(patchId = "patch-of-the-profile", profileId = WORK))
+            db.syncOutboxDao().insert(queuedRow(patchId = "patch-of-the-account", profileId = ""))
+
+            deleteTheProfile(expectedUnsentChanges = 1)
+
+            assertTheProfileAndItsContentAreGone()
+            assertNull(
+                db.syncOutboxDao().getByPatchId("patch-of-the-profile"),
+                "the deleted profile's queue row is gone with the profile",
+            )
+            assertNotNull(
+                db.syncOutboxDao().getByPatchId("patch-of-the-account"),
+                "the account scope's rows survive: the deletion announcement lives there",
+            )
+            val pending = db.syncOutboxDao().watchPendingDocuments(OWNER).first()
+            assertTrue(
+                pending.none { it.profileId == WORK },
+                "nothing of the deleted profile is pending any more: $pending",
+            )
         }
 
     // -- the helpers ---------------------------------------------------------
@@ -409,6 +449,20 @@ class ProfileDeleteSyncStateTest {
             profileId = WORK,
             deviceId = "device-1",
         )
+
+    /** A queued patch of one scope. */
+    private fun queuedRow(
+        patchId: String,
+        profileId: String,
+    ) = SyncOutboxEntity(
+        patchId = patchId,
+        ownerId = OWNER,
+        profileId = profileId,
+        entityId = "e-$patchId",
+        entityType = "task",
+        payload = "{}",
+        createdAt = 0L,
+    )
 
     /**
      * The wipe, standing in for the real one.

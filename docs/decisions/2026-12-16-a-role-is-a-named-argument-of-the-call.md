@@ -79,6 +79,7 @@ there. The nesting is what tells the two apart.
   `role` is now a violation to fix.
 
 ## Links
+
 - Issue [#2104](https://github.com/gazon1/sing/issues/2104)
 - Issue [#2105](https://github.com/gazon1/sing/issues/2105)
 - `docs/decisions/2026-12-16-a-tag-row-is-the-switch-it-draws.md`

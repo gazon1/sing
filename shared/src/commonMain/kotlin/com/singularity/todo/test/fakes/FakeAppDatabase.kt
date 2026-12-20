@@ -239,7 +239,7 @@ class FakeAppDatabase : AppDatabase() {
     override fun llmUsageDao(): LlmUsageDao = FakeLlmUsageDao(_llmUsage)
 
     override fun profileDao(): ProfileDao =
-        FakeProfileDao(_profiles, _deletedProfiles, lifetimes, _syncState, _syncShadow, _deadLetter)
+        FakeProfileDao(_profiles, _deletedProfiles, lifetimes, _syncState, _syncShadow, _deadLetter, _outbox)
 
     override fun agendaViewDao(): AgendaViewDao = FakeAgendaViewDao(_agendaViews)
 
@@ -3670,6 +3670,7 @@ private class FakeProfileDao(
     private val syncState: MutableStateFlow<Map<SyncScope, SyncStateEntity>>,
     private val syncShadow: MutableStateFlow<Map<SyncShadowKey, SyncShadowEntity>>,
     private val shelf: MutableStateFlow<Map<String, SyncDeadLetterEntity>>,
+    private val outbox: MutableStateFlow<Map<String, SyncOutboxEntity>>,
 ) : ProfileDao {
     override fun all(): Flow<List<ProfileEntity>> = store.map { it.values.sortedBy { p -> p.createdAt } }
 
@@ -3727,6 +3728,16 @@ private class FakeProfileDao(
         profileId: String,
     ) {
         shelf.update { rows -> rows.filterValues { it.ownerId != ownerId || it.profileId != profileId } }
+    }
+
+    /** The queue rows of one scope — the same statement the real erase runs. */
+    override suspend fun deleteScopedQueue(
+        ownerId: String,
+        profileId: String,
+    ) {
+        outbox.update { rows ->
+            rows.filterValues { it.ownerId != ownerId || it.profileId != profileId }
+        }
     }
 
     override suspend fun deleteById(id: String) {

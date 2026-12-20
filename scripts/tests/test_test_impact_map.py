@@ -415,7 +415,11 @@ class CommandTest(unittest.TestCase):
             impact.changed_paths('origin/no-such-base-ref')
 
         stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
+        # The map answers on stdout, and the answer over this repository is
+        # thousands of lines long: a test that prints it drowns the runner's
+        # own output — and the gate reads that output to see that the file ran
+        # its tests. The answer is not what these tests assert on.
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
             code = impact.main(['--command', '--base', 'origin/no-such-base-ref'])
         self.assertNotEqual(0, code)
         self.assertIn('origin/no-such-base-ref', stderr.getvalue())
@@ -425,7 +429,7 @@ class CommandTest(unittest.TestCase):
             impact.changed_paths('')
 
         stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
             code = impact.main(['--command', '--base', ''])
         self.assertNotEqual(0, code)
         self.assertIn('does not resolve', stderr.getvalue())
@@ -439,7 +443,7 @@ class CommandTest(unittest.TestCase):
         could not resolve.
         """
         stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
             impact.main(['--command', '--base', '0' * 40])
         self.assertIn('zero revision', stderr.getvalue())
         self.assertNotIn('0' * 40, stderr.getvalue())
@@ -1629,7 +1633,7 @@ class SelectorRefusesBrokenInventoryTest(unittest.TestCase):
         impact.INVENTORY_PROBLEMS = ('config/source-roots.tsv is missing',)
         errors = io.StringIO()
         try:
-            with contextlib.redirect_stderr(errors):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
                 code = impact.main([])
         finally:
             impact.INVENTORY_PROBLEMS = old
