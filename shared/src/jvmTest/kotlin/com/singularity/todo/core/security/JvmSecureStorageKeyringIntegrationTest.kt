@@ -27,7 +27,7 @@ class JvmSecureStorageKeyringIntegrationTest {
     fun `fallback round-trips a value through the real secret-tool`() =
         runTest {
             storage =
-                object : JvmSecureStorage() {
+                object : JvmSecureStorage(storageDirectory = this@JvmSecureStorageKeyringIntegrationTest.tempDir) {
                     override val fallbackFile: Path = this@JvmSecureStorageKeyringIntegrationTest.secureBin
                     override val fallbackKeyName: String = this@JvmSecureStorageKeyringIntegrationTest.uniqueKey
                 }

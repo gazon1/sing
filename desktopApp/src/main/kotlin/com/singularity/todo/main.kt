@@ -20,6 +20,7 @@ import com.singularity.todo.core.coroutines.loggingBackgroundFailureHandler
 import com.singularity.todo.core.di.coreLoggingModule
 import com.singularity.todo.core.di.domainModule
 import com.singularity.todo.core.di.platformModule
+import com.singularity.todo.core.di.resolveApplicationRoot
 import com.singularity.todo.core.log.initLogging
 import com.singularity.todo.core.mcp.McpServerCommandProvider
 import com.singularity.todo.core.version.appVersion
@@ -155,7 +156,7 @@ fun main(args: Array<String>) {
         initLogging(
             isDebug = System.getProperty("singularity.debug") == "true",
             version = appVersion().name,
-            logDirectory = System.getProperty("user.home")!!.toPath() / ".singularity-todo" / "logs",
+            logDirectory = resolveApplicationRoot().absolutePath.toPath() / ".singularity-todo" / "logs",
         )
         startKoin {
             modules(desktopAppModules())
@@ -341,7 +342,7 @@ private fun fireReminder(request: JvmReminderFireCommand.Request) =
         initLogging(
             isDebug = System.getProperty("singularity.debug") == "true",
             version = appVersion().name,
-            logDirectory = System.getProperty("user.home")!!.toPath() / ".singularity-todo" / "logs",
+            logDirectory = resolveApplicationRoot().absolutePath.toPath() / ".singularity-todo" / "logs",
         )
         // Deliberately the same module list the GUI uses, minus `gateModule`: a fire is a
         // database read and one notification, and reaching the release gate to do it would add
@@ -361,7 +362,7 @@ private fun fireReminder(request: JvmReminderFireCommand.Request) =
 
 /** Created before anything opens the database; both entry paths need the same three. */
 private fun prepareDataDirectory() {
-    val dataDir = File("${System.getProperty("user.home")}/.singularity-todo")
+    val dataDir = File(resolveApplicationRoot(), ".singularity-todo")
     dataDir.mkdirs()
     File("$dataDir/attachments").mkdirs()
     File("$dataDir/backups").mkdirs()

@@ -24,15 +24,15 @@ import kotlin.test.assertNull
  *    value from **before** — an old API key, an old refresh token, with no
  *    error anywhere.
  *
- * ## Why the key material is pinned here
+ * ## Why the store is given its own directory
  *
- * The fallback file's key is derived from `user.home` by default, and
- * `user.home` is process-global: the test suite runs classes concurrently in
- * one JVM, and another test that redirects it changes the key under a store
- * that is in use. The read that follows the write then cannot decrypt what
- * the write encrypted, and the store reports corruption where there is none.
- * The sibling test `JvmSecureStorageRecoveryTest` pins the material for the
- * same reason; this one pins it too.
+ * The fallback file's key is derived from the directory the store was given, so a
+ * store rooted at a temporary directory has a key of its own. The store used to
+ * resolve `user.home` for itself, and `user.home` is process-global: the suite runs
+ * classes concurrently in one JVM, and another test that redirected it changed the
+ * key under a store that was in use. The read that followed the write then could
+ * not decrypt what the write encrypted, and the store reported corruption where
+ * there was none.
  */
 @Tag("fast")
 class JvmSecureStorageKeyringTest {
@@ -47,10 +47,8 @@ class JvmSecureStorageKeyringTest {
             val keyring = mutableMapOf<String, String>()
 
             fun make() =
-                object : JvmSecureStorage() {
+                object : JvmSecureStorage(storageDirectory = this@JvmSecureStorageKeyringTest.tempDir) {
                     override val fallbackFile: Path = this@JvmSecureStorageKeyringTest.secureBin
-
-                    override fun keyMaterial(): String = this@JvmSecureStorageKeyringTest.tempDir.toString()
 
                     override fun secretToolAvailable() = true
 
@@ -82,10 +80,8 @@ class JvmSecureStorageKeyringTest {
         runTest {
             val keyring = mutableMapOf<String, String>()
             val storage =
-                object : JvmSecureStorage() {
+                object : JvmSecureStorage(storageDirectory = this@JvmSecureStorageKeyringTest.tempDir) {
                     override val fallbackFile: Path = this@JvmSecureStorageKeyringTest.secureBin
-
-                    override fun keyMaterial(): String = this@JvmSecureStorageKeyringTest.tempDir.toString()
 
                     override fun secretToolAvailable() = true
 
@@ -117,10 +113,8 @@ class JvmSecureStorageKeyringTest {
         runTest {
             val keyring = mutableMapOf<String, String>()
             val storage =
-                object : JvmSecureStorage() {
+                object : JvmSecureStorage(storageDirectory = this@JvmSecureStorageKeyringTest.tempDir) {
                     override val fallbackFile: Path = this@JvmSecureStorageKeyringTest.secureBin
-
-                    override fun keyMaterial(): String = this@JvmSecureStorageKeyringTest.tempDir.toString()
 
                     override fun secretToolAvailable() = true
 
@@ -164,10 +158,8 @@ class JvmSecureStorageKeyringTest {
             var keyringUp = false
 
             fun make() =
-                object : JvmSecureStorage() {
+                object : JvmSecureStorage(storageDirectory = this@JvmSecureStorageKeyringTest.tempDir) {
                     override val fallbackFile: Path = this@JvmSecureStorageKeyringTest.secureBin
-
-                    override fun keyMaterial(): String = this@JvmSecureStorageKeyringTest.tempDir.toString()
 
                     override fun secretToolAvailable() = keyringUp
 
@@ -215,10 +207,8 @@ class JvmSecureStorageKeyringTest {
             var keyringUp = false
 
             fun make() =
-                object : JvmSecureStorage() {
+                object : JvmSecureStorage(storageDirectory = this@JvmSecureStorageKeyringTest.tempDir) {
                     override val fallbackFile: Path = this@JvmSecureStorageKeyringTest.secureBin
-
-                    override fun keyMaterial(): String = this@JvmSecureStorageKeyringTest.tempDir.toString()
 
                     override fun secretToolAvailable() = keyringUp
 
@@ -251,10 +241,8 @@ class JvmSecureStorageKeyringTest {
     fun `a key that was never written is absent`() =
         runTest {
             val storage =
-                object : JvmSecureStorage() {
+                object : JvmSecureStorage(storageDirectory = this@JvmSecureStorageKeyringTest.tempDir) {
                     override val fallbackFile: Path = this@JvmSecureStorageKeyringTest.secureBin
-
-                    override fun keyMaterial(): String = this@JvmSecureStorageKeyringTest.tempDir.toString()
 
                     override fun secretToolAvailable() = false
                 }
@@ -263,45 +251,46 @@ class JvmSecureStorageKeyringTest {
         }
 
     /**
-     * The store's key does not follow the global `user.home`.
+     * The store's key follows the directory it was given.
      *
      * The failure this guards against is a test that fails only when it runs
-     * next to another test: the other test redirects `user.home`, the key
-     * under this store changes, and the read that follows the write cannot
-     * decrypt what the write encrypted. The store is this test's own, and
-     * nothing outside it can change the key.
+     * next to another test: the other test redirected `user.home`, the key
+     * under this store changed, and the read that follows the write could not
+     * decrypt what the write encrypted. The store used to resolve the home
+     * itself; it is now told where it writes, and the key is derived from that
+     * directory. A store rooted somewhere else therefore has a different key —
+     * which is what makes two stores in one JVM independent of each other, and
+     * of whatever else is running in that JVM.
      */
     @Test
-    fun `the store's key does not follow the global user home`() =
+    fun `the store's key follows its own directory`() =
         runTest {
-            fun make() =
-                object : JvmSecureStorage() {
-                    override val fallbackFile: Path = this@JvmSecureStorageKeyringTest.secureBin
+            val otherDirectory = this@JvmSecureStorageKeyringTest.tempDir.resolve("other-store")
 
-                    override fun keyMaterial(): String = this@JvmSecureStorageKeyringTest.tempDir.toString()
+            fun make(
+                directory: Path,
+                fallback: Path,
+            ) = object : JvmSecureStorage(storageDirectory = directory) {
+                override val fallbackFile: Path = fallback
 
-                    // No keyring: the value goes to the file, and the file's
-                    // key is the one this test pinned.
-                    override fun secretToolAvailable() = false
-                }
-
-            make().write("other", "other credential")
-
-            val previousHome = System.getProperty("user.home")
-            try {
-                System.setProperty("user.home", tempDir.resolve("somebody-elses-home").toString())
-
-                assertEquals(
-                    "other credential",
-                    make().read("other"),
-                    "the key followed the process-global user.home",
-                )
-            } finally {
-                if (previousHome != null) {
-                    System.setProperty("user.home", previousHome)
-                } else {
-                    System.clearProperty("user.home")
-                }
+                // No keyring: the value goes to the file, and the file's
+                // key is the one this store's directory gives it.
+                override fun secretToolAvailable() = false
             }
+
+            val own = make(this@JvmSecureStorageKeyringTest.tempDir, this@JvmSecureStorageKeyringTest.secureBin)
+            val other = make(otherDirectory, otherDirectory.resolve("secure.bin"))
+
+            own.write("other", "other credential")
+
+            assertEquals(
+                "other credential",
+                own.read("other"),
+                "the store could not read back what it wrote",
+            )
+            assertNull(
+                other.read("other"),
+                "a store rooted in another directory read this store's value",
+            )
         }
 }
