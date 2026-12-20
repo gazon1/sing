@@ -47,17 +47,28 @@ This preserves coverage of a Git-selected tree including fixtures, without
 building generated sources or running a formatter twice on overlapping roots.
 The plugin baseline is rejected because the CLI policy has no baseline.
 
-Plugin intermediate errors serialize absolute file paths, and formatting rewrites
-inputs. Their reports and intermediate results are checkout-local, so those tasks
-opt out of the Build Cache while retaining Configuration Cache and up-to-date
-checks. Nested editorconfigs are declared as inputs alongside the plugin's existing
-ancestor editorconfig discovery. A change in the Git path membership invalidates
-the incremental input set: the plugin otherwise retains a finding for a deleted
-source when there is no file left to analyse. The formatter reruns the current partition on content changes so all remaining
-findings are reported. In version 15.0.1 its local snapshot can retain files
+The local Gradle Build Cache is `rootDir/build-cache`, ignored by Git. It belongs
+to the worktree even when the Gradle user home shares dependency and wrapper
+caches. Plugin intermediate errors serialize absolute file paths. The check
+worker therefore declares the selected files with absolute path sensitivity,
+and report tasks declare their project directory as an input. This also prevents
+restoration of old paths if the worktree is moved. Nested editorconfig files must
+retain their location in the fingerprint: moving the same bytes between two
+directories can change which source files a rule applies to. Both check and
+format workers re-evaluate their partition on input changes, including membership
+changes. The plugin otherwise retains a finding for a deleted source when there
+is no file left to analyse.
+
+`runKtlintFormatOver*` rewrites source inputs while its declared output is the
+serialized error file. A cache hit would restore that file without applying the
+edits, so format workers opt out of the Build Cache even in one worktree. Check
+workers, reporter loading, and check/format report tasks may restore their
+declared outputs. The controls remove task outputs to exercise `FROM-CACHE` and
+verify that cached findings still fail the report. In version 15.0.1 the format snapshot can retain files
 that still exist but have been ignored by Git. The task clears that snapshot
 after its up-to-date predicate reads it, so the worker only formats the
-current selected sources. The membership controls exercise both failures.
+current selected sources. The membership controls exercise both failures. The
+baseline contract is checked after module configuration, including custom paths.
 
 # Consequences
 

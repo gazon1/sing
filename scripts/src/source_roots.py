@@ -493,8 +493,6 @@ def load(root: pathlib.Path, known_trees: set[str] | None = None) -> Inventory:
             problems.append(f'{label} has an exclusion conditional on unknown module {exclusion.when_module}')
         for problem in path_problems(exclusion.path):
             problems.append(f'{label} excludes `{exclusion.path}`: {problem}')
-        if not (root / exclusion.path).is_dir():
-            problems.append(f'{label} excludes `{exclusion.path}`, which does not exist')
 
     if problems:
         raise InventoryError(problems)

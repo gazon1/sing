@@ -182,6 +182,14 @@ plugins {
     id("org.jetbrains.kotlinx.kover.aggregation")
 }
 
+// Task outputs belong to this checkout, even when Gradle's dependency and
+// wrapper caches are shared by several Git worktrees.
+buildCache {
+    local {
+        directory = File(rootDir, "build-cache")
+    }
+}
+
 // Coverage is measured across every test JVM in the build, not per project.
 //
 // The reason is a measured one: `desktopApp` has 27 Compose flow tests that render the

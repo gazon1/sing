@@ -154,6 +154,17 @@ class SourceRootsGateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('app/src/other/kotlin', result.stdout)
 
+    def test_conditional_directory_may_be_absent_only_in_the_free_build(self):
+        self._conditional_directory(active=False, declared=False)
+        shutil.rmtree(self.fixture.root / 'app/src/pro')
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.fixture.model[-1] += ',app/src/pro/kotlin'
+        self.fixture.model.append(':pro\tpro\t-\t-\t-')
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('Conditional directory `app/src/pro/kotlin` does not exist', result.stdout)
+
     def test_a_quiet_run_says_nothing(self) -> None:
         self.fixture.write()
         result = self.fixture.run('--quiet')

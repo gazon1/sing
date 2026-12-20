@@ -122,15 +122,17 @@ allprojects {
     pluginManager.apply("org.jlleitschuh.gradle.ktlint")
     extensions.configure<KtlintExtension> {
         version.set(ktlintVersion)
-        // The standalone CLI has no baseline. Refuse to silently activate the
-        // plugin's conventional baseline file.
-        require(!baseline.get().asFile.exists()) { "ktlint baselines are not part of the repository formatting policy" }
     }
 }
 // Source-set tasks are registered by Kotlin and Android plugins as those plugins
 // configure their model. Replace sources after their registration actions have run.
 gradle.projectsEvaluated {
     allprojects {
+        // Check the effective baseline after the module has configured the plugin.
+        // The standalone CLI has no baseline.
+        val baseline = extensions.getByType<KtlintExtension>().baseline
+        require(!baseline.get().asFile.exists()) { "ktlint baselines are not part of the repository formatting policy" }
+        baseline.disallowChanges()
         val moduleDir = projectDir
         val checkoutRoot = lintRoot
         val projectDirs = lintProjectDirs
@@ -152,13 +154,15 @@ gradle.projectsEvaluated {
                         files.map { it.relativeTo(checkoutRoot).invariantSeparatorsPath }.sorted()
                     },
                 )
+                // The plugin's relative source collection contains individual files.
+                // Preserve file identity even when two paths have the same name.
+                // Absolute path sensitivity also prevents a cache entry created
+                // before a worktree move from restoring serialized old paths.
+                lint.inputs
+                    .files(ownedFiles)
+                    .withPropertyName("gitKotlinFileContents")
+                    .withPathSensitivity(PathSensitivity.ABSOLUTE)
                 if (lint is KtLintFormatTask) {
-                    // A change to the formatter's inputs must recheck all remaining
-                    // findings in the partition, rather than only the changed files.
-                    lint.inputs
-                        .files(ownedFiles)
-                        .withPropertyName("formatSourceContents")
-                        .withPathSensitivity(PathSensitivity.RELATIVE)
                     // 15.0.1 also adds paths from its previous-run snapshot to
                     // the format work, even after a source disappears from Git's
                     // selection. The snapshot is plugin local state; clear it
@@ -183,17 +187,18 @@ gradle.projectsEvaluated {
                                 }.distinct()
                                 .filter { it.isFile }
                         },
-                    ).withPathSensitivity(PathSensitivity.RELATIVE)
+                    ).withPathSensitivity(PathSensitivity.ABSOLUTE)
             } else {
                 lint.setSource(emptyList<File>())
             }
-            // The plugin serializes absolute File paths in its intermediate errors;
-            // format tasks additionally rewrite their inputs. Neither output can
-            // safely be restored in a different linked worktree.
-            lint.outputs.doNotCacheIf("ktlint results are checkout-local") { true }
+            // A cache hit cannot replay the formatter's changes to its input files.
+            if (lint is KtLintFormatTask) {
+                lint.outputs.doNotCacheIf("ktlint format rewrites its inputs") { true }
+            }
         }
         tasks.withType<GenerateReportsTask>().configureEach {
-            outputs.doNotCacheIf("ktlint reports are checkout-local") { true }
+            // The plugin uses the project directory for paths in its reports.
+            inputs.property("reportProjectDirectory", moduleDir.absolutePath)
         }
     }
 }
@@ -2664,6 +2669,9 @@ abstract class VerifyCoverageTaskList : DefaultTask() {
     abstract val measured: SetProperty<String>
 
     @get:Input
+    abstract val requiredTests: MapProperty<String, List<String>>
+
+    @get:Input
     abstract val testRoots: MapProperty<String, List<String>>
 
     @get:Internal
@@ -2676,12 +2684,19 @@ abstract class VerifyCoverageTaskList : DefaultTask() {
     @TaskAction
     fun verify() {
         val root = checkout.get().asFile
+        val measuredTests = measured.get()
         val missing =
-            denominator.get().filter { module ->
-                module !in measured.get() &&
+            denominator.get().flatMap { module ->
+                val hasSources =
                     testRoots.get().getValue(module).any { directory ->
                         root.resolve(directory).walkTopDown().any { it.isFile && it.extension in setOf("kt", "java") }
                     }
+                if (!hasSources) {
+                    emptyList()
+                } else {
+                    val required = requiredTests.get().getValue(module)
+                    if (required.isEmpty()) listOf("$module (no test task)") else required - measuredTests
+                }
             }
         check(missing.isEmpty()) {
             "koverReport does not run tests of projects in the coverage denominator: ${missing.sorted()}"
@@ -2692,17 +2707,18 @@ abstract class VerifyCoverageTaskList : DefaultTask() {
     }
 }
 
-fun Task.runsTestsIn(module: Project): Boolean {
+fun Task.testsIn(module: Project): Set<Test> {
     val pending = ArrayDeque<Task>()
     val visited = mutableSetOf<Task>()
+    val tests = mutableSetOf<Test>()
     pending.add(this)
     while (pending.isNotEmpty()) {
         val task = pending.removeFirst()
-        if (!visited.add(task) || !task.enabled) continue
-        if (task is Test) return true
+        if (!visited.add(task)) continue
+        if (task is Test && task.enabled) tests += task
         pending.addAll(task.taskDependencies.getDependencies(task).filter { it.project == module })
     }
-    return false
+    return tests
 }
 
 gradle.projectsEvaluated {
@@ -2711,9 +2727,12 @@ gradle.projectsEvaluated {
         description = "Checks the coverage measurement against the live Gradle model."
         val report = rootProject.tasks.named("koverReport").get()
         val declared = report.taskDependencies.getDependencies(report)
-        check(declared.any { it.path == ":koverXmlReport" }) { "koverReport does not write the XML report" }
+        check(declared.any { it.path == ":koverXmlReport" && it.enabled }) {
+            "koverReport does not write the XML report"
+        }
         val testDependencies = declared.filter { it.path != ":koverXmlReport" }
-        val stale = testDependencies.filterNot { it.runsTestsIn(it.project) }
+        val reportTests = testDependencies.associateWith { it.testsIn(it.project) }
+        val stale = reportTests.filterValues { it.isEmpty() }.keys
         check(stale.isEmpty()) { "koverReport does not run tests through declared tasks: ${stale.map { it.path }}" }
         val measuredModules = testDependencies.map { it.project.path }.toSet()
         check(measuredModules.isNotEmpty()) { "koverReport has no enabled test tasks" }
@@ -2744,8 +2763,32 @@ gradle.projectsEvaluated {
                     .flatMap { it[4].split(',') }
                     .distinct()
             }
-        denominator.set(built - skipped - ":")
-        measured.set(measuredModules)
+        val scope = built - skipped - ":"
+        denominator.set(scope)
+        measured.set(
+            reportTests.values
+                .flatten()
+                .map { it.path }
+                .toSet(),
+        )
+        requiredTests.set(
+            scope.associateWith { path ->
+                val tests =
+                    modules
+                        .getValue(path)
+                        .tasks
+                        .withType<Test>()
+                        .toList()
+                // A separately filtered task over the same compiled suite (e.g.
+                // architecture tests) does not replace the suite's regular task.
+                val suites = tests.groupBy { it.testClassesDirs.files }
+                suites.values
+                    .flatMap { suite ->
+                        val regular = suite.filter { it.filter.includePatterns.isEmpty() }
+                        (regular.ifEmpty { suite }).map { it.path }
+                    }.sorted()
+            },
+        )
         testRoots.set(roots)
         checkout.set(rootProject.layout.projectDirectory)
         testSources.from(roots.values.flatten().map { rootDirectory.resolve(it) })

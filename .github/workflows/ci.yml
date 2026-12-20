@@ -2187,6 +2187,9 @@ jobs:
       # The compile. The LIST is read from the module graph the build
       # declares, so a module that joins the build is compiled here without
       # anybody writing its task down.
+      - name: Verify coverage task list for build changes
+        run: ./gradlew verifyCoverageTaskList
+
       - name: Compile every module
         run: |
           set -o pipefail

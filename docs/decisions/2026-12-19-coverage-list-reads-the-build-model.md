@@ -27,8 +27,15 @@ collector supplies test roots, including conditional projects and explicit roles
 The verification task receives values and file inputs, and runs without
 instrumenting application tests.
 
+Each required JVM test task in the denominator must be reached. Test tasks that
+share the same compiled test directories are examined together: a task with a
+restricted test-name filter (such as `archTest`) cannot replace the regular task
+of that suite. Android host and JVM suites compile to different directories and
+both must be measured. The XML report itself must be enabled.
+
 The coverage contract step in static CI runs the Gradle task as well as the
-remaining Python policy checks. The local source roots step invokes the two
+remaining Python policy checks. The existing toolchain lane also verifies the
+task list for build-only integration PRs. The local source roots step invokes the two
 Gradle verifiers together. The old textual coverage task-list reader is removed.
 The coverage floor declaration, external test-root declaration, test population
 and timeout policies remain in their existing owners. The script tooling audit

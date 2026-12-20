@@ -503,6 +503,8 @@ def compare(
                     f'{exclusion.when_module} is present in the build.',
                 ))
             elif active:
+                if exclusion.path not in existing:
+                    report.invalid.append((label, f'Conditional directory `{exclusion.path}` does not exist.'))
                 report.excluded_directories.append((f'{label}: {exclusion.path}', exclusion.reason))
                 existing = [directory for directory in existing if directory != exclusion.path]
         outside = [

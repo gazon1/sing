@@ -16,6 +16,10 @@ Gradle version's cache stays private, because it is opened under a lock). A
 detail, but on a machine with several
 checkouts it is the difference between 5 and 40 minutes.
 
+The Gradle Build Cache is separate from the shared dependency caches: settings
+select `build-cache/` inside the worktree. Deleting task outputs and seeing
+`FROM-CACHE` verifies restoration. `UP-TO-DATE` verifies task history reuse.
+
 ```bash
 just gate         # every gate: check.sh → detekt → just cr → just gm agenda (SKIP_MAESTRO=1 — no flows)
 ./check.sh        # the gates + tests + Android + detekt

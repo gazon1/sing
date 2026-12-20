@@ -52,6 +52,39 @@ gradle.projectsEvaluated {
             self.assertIn('koverReport does not run tests', result.stdout + result.stderr)
             self.assertIn(':adr-core', result.stdout + result.stderr)
 
+    def test_each_shared_suite_must_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            init = pathlib.Path(directory) / 'suite.gradle'
+            for missing, replacement in (
+                (':shared:jvmTest', None),
+                (':shared:testAndroidHostTest', None),
+                (':shared:jvmTest', ':shared:archTest'),
+            ):
+                with self.subTest(missing=missing, replacement=replacement):
+                    init.write_text(f'''
+gradle.projectsEvaluated {{
+    def report = gradle.rootProject.tasks.named('koverReport').get()
+    report.setDependsOn(report.dependsOn.findAll {{ it != '{missing}' }})
+    {f"report.dependsOn('{replacement}')" if replacement else ''}
+}}
+''', encoding='utf-8')
+                    result = self.gradle('--init-script', str(init))
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn('koverReport does not run tests', result.stdout + result.stderr)
+                    self.assertIn(missing, result.stdout + result.stderr)
+
+    def test_disabled_xml_report_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            init = pathlib.Path(directory) / 'disable-xml.gradle'
+            init.write_text('''
+gradle.projectsEvaluated {
+    gradle.rootProject.tasks.named('koverXmlReport').get().enabled = false
+}
+''', encoding='utf-8')
+            result = self.gradle('--init-script', str(init))
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('koverReport does not write the XML report', result.stdout + result.stderr)
+
     def test_the_actual_kover_exclusions_define_the_denominator(self):
         with tempfile.TemporaryDirectory() as directory:
             init = pathlib.Path(directory) / 'exclude.gradle'

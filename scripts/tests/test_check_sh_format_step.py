@@ -1,7 +1,9 @@
 """The full local formatting gate and the explicit-file CLI have distinct owners."""
 
+import contextlib
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -220,3 +222,180 @@ gradle.projectsEvaluated {
         check = self.gradle(':ktlintCheck')
         self.assertNotEqual(check.returncode, 0, check.stdout + check.stderr)
         self.assertIn('ktlint baselines are not part', check.stdout + check.stderr)
+
+    def test_a_module_cannot_override_the_baseline_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            baseline = root / 'custom-baseline.xml'
+            baseline.write_text('<baseline/>', encoding='utf-8')
+            init = root / 'baseline.gradle'
+            init.write_text(f'''
+gradle.projectsEvaluated {{
+    gradle.rootProject.extensions.getByName('ktlint').baseline.set(new File('{baseline.as_posix()}'))
+}}
+''', encoding='utf-8')
+            check = self.gradle(':ktlintCheck', '--init-script', str(init))
+            self.assertNotEqual(check.returncode, 0, check.stdout + check.stderr)
+            self.assertIn('ktlint baselines are not part', check.stdout + check.stderr)
+
+    def test_build_cache_restores_checks_but_never_format_mutations(self):
+        intermediate = ROOT / 'build/intermediates/ktLint'
+        reports = ROOT / 'build/reports/ktlint'
+
+        def remove_check_outputs():
+            (intermediate / 'runKtlintCheckOverKotlinScripts_errors.bin').unlink()
+            shutil.rmtree(reports / 'ktlintKotlinScriptCheck')
+
+        with tempfile.TemporaryDirectory(prefix='ktlint-cache-', dir=ROOT / 'scripts') as directory:
+            root = pathlib.Path(directory)
+            left = root / 'left'
+            right = root / 'right'
+            left.mkdir()
+            right.mkdir()
+            source = left / 'Probe.kt'
+            source.write_text(DEFECT.replace(' \n', '\n'), encoding='utf-8')
+            (right / 'Probe.kt').write_text('package probe\n\nval other = 43\n', encoding='utf-8')
+            checked = self.gradle(':ktlintCheck', '--build-cache')
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            checked = self.gradle(':ktlintCheck', '--build-cache')
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            self.assertIn(':runKtlintCheckOverKotlinScripts UP-TO-DATE', checked.stdout)
+            remove_check_outputs()
+            checked = self.gradle(':ktlintCheck', '--build-cache')
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            self.assertIn(':runKtlintCheckOverKotlinScripts FROM-CACHE', checked.stdout)
+            self.assertIn(':ktlintKotlinScriptCheck FROM-CACHE', checked.stdout)
+            self.assertIn('Reusing configuration cache', checked.stdout)
+
+            # A worker with findings can be restored, but its report must still fail.
+            source.write_text(DEFECT, encoding='utf-8')
+            checked = self.gradle(':ktlintCheck', '--build-cache')
+            self.assertNotEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            self.assertIn(str(source), checked.stdout + checked.stderr)
+
+            remove_check_outputs()
+            checked = self.gradle(':ktlintCheck', '--build-cache')
+            self.assertNotEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            self.assertIn(':runKtlintCheckOverKotlinScripts FROM-CACHE', checked.stdout)
+            self.assertIn(str(source), checked.stdout + checked.stderr)
+
+            # The same editorconfig bytes at another path change which file is linted.
+            config = left / '.editorconfig'
+            config.write_text('[*.kt]\nktlint_standard_no-trailing-spaces = disabled\n', encoding='utf-8')
+            checked = self.gradle(':ktlintCheck', '--build-cache')
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            config.rename(right / config.name)
+            checked = self.gradle(':ktlintCheck', '--build-cache')
+            self.assertNotEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            self.assertIn(str(source), checked.stdout + checked.stderr)
+
+            # Two individual file roots with the same basename can exchange bytes.
+            # The rule override belongs to the right directory, not to those bytes.
+            other = right / 'Probe.kt'
+            good = other.read_text(encoding='utf-8')
+            source.write_text(good, encoding='utf-8')
+            other.write_text(DEFECT, encoding='utf-8')
+            checked = self.gradle(':ktlintCheck', '--build-cache')
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            source.write_text(DEFECT, encoding='utf-8')
+            other.write_text(good, encoding='utf-8')
+            checked = self.gradle(':ktlintCheck', '--build-cache')
+            self.assertNotEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            self.assertIn(str(source), checked.stdout + checked.stderr)
+
+            for attempt in range(2):
+                if attempt:
+                    shutil.rmtree(reports / 'ktlintKotlinScriptFormat')
+                source.write_text(DEFECT, encoding='utf-8')
+                formatted = self.gradle(':ktlintFormat', '--build-cache')
+                self.assertEqual(formatted.returncode, 0, formatted.stdout + formatted.stderr)
+                self.assertNotIn(':runKtlintFormatOverKotlinScripts FROM-CACHE', formatted.stdout)
+                if attempt:
+                    self.assertIn(':ktlintKotlinScriptFormat FROM-CACHE', formatted.stdout)
+                self.assertEqual(source.read_text(encoding='utf-8'), DEFECT.replace(' \n', '\n'))
+
+            source.unlink()
+            checked = self.gradle(':ktlintCheck', '--no-build-cache')
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+
+
+@unittest.skipUnless(os.environ.get('WORKTREE_BUILD_CACHE') == '1', 'requires two fresh worktrees and Gradle')
+class WorktreeBuildCacheTest(unittest.TestCase):
+    def test_real_tasks_have_independent_local_build_caches(self):
+        with contextlib.ExitStack() as stack:
+            directory = stack.enter_context(tempfile.TemporaryDirectory(prefix='sing-build-cache-', dir=ROOT.parent))
+            for name in ('first', 'second'):
+                tree = pathlib.Path(directory) / name
+                subprocess.run(['git', 'worktree', 'add', '--detach', str(tree), 'HEAD'], cwd=ROOT, check=True)
+                stack.callback(subprocess.run, ['git', 'worktree', 'remove', '--force', str(tree)], cwd=ROOT, check=True)
+
+            first = pathlib.Path(directory) / 'first'
+            second = pathlib.Path(directory) / 'second'
+            # Use the actual project's root check and cacheable Pkl evaluation.
+            tasks = (':ktlintCheck', ':shared:evaluateAppConfig')
+            report = 'shared/build/generated/pkl/appConfig/AppConfig.json'
+
+            def execute(tree, label):
+                result = subprocess.run(
+                    ['./gw', *tasks, '--build-cache', '--info', '--console=plain'],
+                    cwd=tree, capture_output=True, text=True, timeout=1800,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                lines = [line for line in result.stdout.splitlines() if line.startswith('> Task ') or 'local directory build cache' in line]
+                print(f'\n{tree} [{label}]\n' + '\n'.join(lines), flush=True)
+                self.assertTrue((tree / 'build-cache').is_dir())
+                self.assertIn(str(tree / 'build-cache'), result.stdout)
+                return result.stdout
+
+            def clear_outputs(tree):
+                shutil.rmtree(tree / 'build/intermediates/ktLint')
+                shutil.rmtree(tree / 'build/reports/ktlint')
+                (tree / report).unlink()
+
+            for tree in (first, second):
+                self.assertFalse((tree / 'build-cache').exists())
+                initial = execute(tree, 'cold')
+                self.assertNotIn('FROM-CACHE', initial)
+                subprocess.run(['git', 'check-ignore', 'build-cache/'], cwd=tree, check=True)
+                repeated = execute(tree, 'unchanged')
+                self.assertIn(':runKtlintCheckOverKotlinScripts UP-TO-DATE', repeated)
+                clear_outputs(tree)
+                restored = execute(tree, 'outputs removed')
+                for task in (':runKtlintCheckOverKotlinScripts', ':ktlintKotlinScriptCheck', ':loadKtlintReporters', ':shared:evaluateAppConfig'):
+                    self.assertIn(f'{task} FROM-CACHE', restored)
+
+            original = (first / report).read_bytes()
+            self.assertEqual((second / report).read_bytes(), original)
+            probe = second / 'scripts/worktree-cache-probe.kt'
+            probe.write_text(DEFECT, encoding='utf-8')
+            bad = subprocess.run(
+                ['./gw', ':ktlintCheck', '--build-cache', '--info', '--console=plain'],
+                cwd=second, capture_output=True, text=True, timeout=1800,
+            )
+            self.assertNotEqual(bad.returncode, 0, bad.stdout + bad.stderr)
+            self.assertIn(str(probe), bad.stdout + bad.stderr)
+            self.assertNotIn(':runKtlintCheckOverKotlinScripts FROM-CACHE', bad.stdout)
+            print(f'\n{second} [new invalid Kotlin input] detected {probe.name}', flush=True)
+            probe.unlink()
+            pkl = second / 'config/app-config/parts/Llm.pkl'
+            content = pkl.read_text(encoding='utf-8')
+            self.assertIn('"gpt-4o-mini"', content)
+            pkl.write_text(content.replace('"gpt-4o-mini"', '"worktree-cache-probe"', 1), encoding='utf-8')
+            changed = execute(second, 'changed Pkl input')
+            self.assertNotIn(':shared:evaluateAppConfig FROM-CACHE', changed)
+            self.assertIn(b'worktree-cache-probe', (second / report).read_bytes())
+            self.assertEqual((first / report).read_bytes(), original)
+
+            def git_status(tree):
+                return subprocess.check_output(['git', 'status', '--porcelain'], cwd=tree)
+
+            status = git_status(second)
+            shutil.rmtree(second / 'build-cache')
+            self.assertEqual(git_status(second), status)
+            self.assertTrue((first / 'build-cache').is_dir())
+            clear_outputs(second)
+            rebuilt = execute(second, 'local cache removed')
+            self.assertNotIn('FROM-CACHE', rebuilt)
+            self.assertIn(b'worktree-cache-probe', (second / report).read_bytes())
+            self.assertEqual(git_status(second), status)
+            self.assertEqual(git_status(first), b'')

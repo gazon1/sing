@@ -13,6 +13,13 @@
   ``/.gradle` — общий лок кэша и общий реестр демонов (5 минут против 40).
   Исключение — `cc-keystore/` каждой версии Gradle: он приватный на worktree,
   иначе второй worktree не откроет keystore под локом.
+- **Gradle Build Cache** — `build-cache/` в корне каждого worktree, задан в
+  `settings.gradle.kts`, включён в `gradle.properties` и исключён из Git.
+  Dependency cache и Wrapper остаются общими. `FROM-CACHE` означает
+  восстановление outputs, `UP-TO-DATE` означает повторное использование локального
+  состояния задачи. Форматирующие ktlint tasks меняют inputs и кеш не используют.
+  Проверка двух чистых worktree запускается из закоммиченного состояния командой
+  `WORKTREE_BUILD_CACHE=1 python3 -m unittest discover -s scripts/tests -p 'test_check_sh_format_step.py' -v`.
 - **Локальный цикл — точка входа, а не программа.** `./check.sh` (без флагов — полный
   цикл, `--fast`, `--affected`) выбирает профиль и запускает `hk check --all`; шаги
   объявлены в `hk.pkl`. Устройство — отдельный хук: `hk run device`
