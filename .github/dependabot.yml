@@ -67,3 +67,12 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
+  # The release toolchain (semantic-release, commitlint) is pinned in
+  # package.json/package-lock.json; dependabot keeps the lockfile current so
+  # `npm ci` in the workflows stays reproducible.
+  - package-ecosystem: "npm"
+    directory: "/"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10

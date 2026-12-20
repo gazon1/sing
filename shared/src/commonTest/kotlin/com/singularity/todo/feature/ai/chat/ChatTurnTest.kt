@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.ai.chat
 
 import com.singularity.todo.core.llm.AgentEvent
+import com.singularity.todo.core.llm.contract.AgentSession
 import com.singularity.todo.feature.ai.TextGenPort
 import com.singularity.todo.feature.genui.catalog.SingularityCatalog
 import com.singularity.todo.feature.genui.catalog.UiNode
@@ -20,6 +21,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.singularity.todo.core.llm.contract.ChatMessage as ContractChatMessage
 
 /**
  * The turn, end to end, against a model that fragments its output the way a real streaming
@@ -120,11 +122,17 @@ class ChatTurnTest {
         runTest {
             val agent = ScriptedTextGen(answers(badSurface(), validSurface()))
             val screen = screen(surface)
+            val session = AgentSession(id = "chat-1")
 
-            turn(agent, screen).run("show my tasks").collect { }
+            turn(agent, screen, session).run("show my tasks").collect { }
 
             assertTrue(screen.rejections.isEmpty(), screen.readerFeedback())
             assertEquals(2, agent.requests.size, "Exactly one correction")
+            assertEquals(
+                listOf<AgentSession?>(session, session),
+                agent.sessions.toList(),
+                "The correction must retain the live conversation",
+            )
             assertTrue(
                 "UNKNOWN_COMPONENT" in agent.requests[1],
                 "The model is told what was wrong: ${agent.requests[1]}",
@@ -308,42 +316,49 @@ class ChatTurnTest {
     // ─── context ──────────────────────────────────────────────────────────
 
     @Test
-    fun aFollowUpCarriesWhatCameBefore() =
+    fun theTurnHandsTheRuntimeTheSessionItWasGiven() =
         runTest {
             val agent = ScriptedTextGen(fragments(validSurface(), 9))
-            val history = listOf(ChatTurnRecord("show my tasks", "Here are your tasks"))
+            val session =
+                AgentSession(
+                    id = "chat-1",
+                    history =
+                        listOf(
+                            ContractChatMessage.User("show my tasks"),
+                            ContractChatMessage.Assistant("Here are your tasks"),
+                        ),
+                )
 
-            turn(agent, screen(SurfaceId("second")), history).run("now only overdue").collect { }
+            turn(agent, screen(SurfaceId("second")), session).run("now only overdue").collect { }
 
-            val second: String = agent.requests.first()
-            assertTrue("show my tasks" in second, "The model needs the earlier turn: $second")
-            assertTrue("now only overdue" in second, second)
+            val seen: AgentSession? = agent.sessions.first()
+            assertNotNull(seen, "The turn must hand the runtime the conversation it belongs to")
+            assertEquals("chat-1", seen.id)
+            assertEquals(2, seen.history.size)
         }
 
     @Test
-    fun anAnswerThatDrewAScreenIsRememberedAsSuch() =
+    fun theRequestCarriesTheQuestionAlone() =
         runTest {
             val agent = ScriptedTextGen(fragments(validSurface(), 9))
-            val history = listOf(ChatTurnRecord("show my tasks", ""))
+            val session =
+                AgentSession(
+                    id = "chat-1",
+                    history =
+                        listOf(
+                            ContractChatMessage.User("show my tasks"),
+                            ContractChatMessage.Assistant("Here are your tasks"),
+                        ),
+                )
 
-            turn(agent, screen(SurfaceId("second")), history).run("now only overdue").collect { }
+            turn(agent, screen(SurfaceId("second")), session).run("now only overdue").collect { }
 
-            assertTrue("(showed a screen)" in agent.requests.first(), agent.requests.first())
-        }
-
-    @Test
-    fun historyIsBoundedSoAConversationCannotGrowWithoutLimit() =
-        runTest {
-            val agent = ScriptedTextGen(fragments(validSurface(), 9))
-            val history =
-                (0 until 12).map { index: Int ->
-                    ChatTurnRecord("question $index", "answer $index")
-                }
-
-            turn(agent, screen(surface), history).run("now").collect { }
-
-            val last: String = agent.requests.first()
-            assertTrue("question 0" !in last, "The oldest turn falls out: $last")
+            val request: String = agent.requests.first()
+            assertTrue("now only overdue" in request, request)
+            assertTrue(
+                "Conversation so far" !in request,
+                "The conversation is the runtime's memory, not a block of text: $request",
+            )
         }
 
     // ─── harness ───────────────────────────────────────────────────────────
@@ -383,8 +398,8 @@ class ChatTurnTest {
     private fun turn(
         agent: TextGenPort,
         screen: SurfaceTurn,
-        history: List<ChatTurnRecord> = emptyList(),
-    ): ChatTurn = ChatTurn(agent = agent, surface = screen, history = history)
+        session: AgentSession? = null,
+    ): ChatTurn = ChatTurn(agent = agent, surface = screen, session = session)
 
     private fun validSurface(): String =
         """{"createSurface":{"surfaceId":"test","rootId":"root","components":[""" +
@@ -424,6 +439,7 @@ class ChatTurnTest {
     private class ScriptedTextGen(private val answers: List<List<String>>) : TextGenPort {
         val requests: MutableList<String> = mutableListOf()
         val instructionsSeen: MutableList<String> = mutableListOf()
+        val sessions: MutableList<AgentSession?> = mutableListOf()
 
         override suspend fun generate(
             prompt: String,
@@ -434,10 +450,12 @@ class ChatTurnTest {
         override fun streamChat(
             message: String,
             instructions: String,
+            session: AgentSession?,
         ): Flow<AgentEvent> =
             flow {
                 requests += message
                 instructionsSeen += instructions
+                sessions += session
                 val answer: List<String> = answers.getOrElse(requests.size - 1) { emptyList() }
                 answer.forEach { chunk: String -> emit(AgentEvent.TextDelta(chunk)) }
                 emit(AgentEvent.TurnCompleted)

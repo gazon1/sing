@@ -34,9 +34,9 @@ class ModelResolverTest {
         }
     }
 
-    @Test fun unknownIdFallsBackToGpt4oMini() {
-        assertEquals(expected = "gpt-4o-mini", actual = resolveModel("claude-3").model)
+    @Test fun selectedModelIdIsPreservedAndBlankIdUsesDefault() {
+        assertEquals(expected = "claude-3", actual = resolveModel("claude-3").model)
         assertEquals(expected = "gpt-4o-mini", actual = resolveModel("").model)
-        assertEquals(expected = "gpt-4o-mini", actual = resolveModel("???").model)
+        assertEquals(expected = "provider/model", actual = resolveModel("provider/model").model)
     }
 }

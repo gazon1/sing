@@ -4,11 +4,7 @@ import com.singularity.todo.core.llm.ModelResolver
 import com.singularity.todo.core.llm.contract.ChatMessage
 import com.singularity.todo.core.llm.contract.CompletionPort
 import com.singularity.todo.core.llm.contract.ModelId
-import com.singularity.todo.core.llm.contract.ModelStreamFrame
-import com.singularity.todo.core.llm.contract.ToolDefinition
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 
 /**
  * A [CompletionPort] that answers with a fixed text.
@@ -59,27 +55,18 @@ class FakeCompletionPort(
                     is ChatMessage.System -> message.content
                     is ChatMessage.User -> message.content
                     is ChatMessage.Assistant -> message.text
-                    is ChatMessage.ToolResult -> message.content
                 }
             }
 
     override suspend fun complete(
         messages: List<ChatMessage>,
         model: ModelId,
-        tools: List<ToolDefinition>,
     ): ChatMessage.Assistant {
         lastMessages = messages
         failure?.let { throw it }
         if (delayMillis > 0) delay(delayMillis)
         return ChatMessage.Assistant(text = answer)
     }
-
-    /** The tool does not stream, so there is nothing to stream. */
-    override fun stream(
-        messages: List<ChatMessage>,
-        model: ModelId,
-        tools: List<ToolDefinition>,
-    ): Flow<ModelStreamFrame> = flow { emit(ModelStreamFrame.TextDelta(answer)) }
 }
 
 /**

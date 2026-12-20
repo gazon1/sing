@@ -16,9 +16,9 @@ coverage check is what stops the next gate from inheriting this silently, and it
 SHALL refuse to pass when it inspected zero scripts — the same rule
 `check-test-task-inputs.py` follows, for the same reason.
 
-**Rationale:** four scripts are currently in exactly this state at `953b802e` —
-`check-adr-references.py`, `check_adr_status.py`, `check_skill_frontmatter.py` at
-zero invocations, and `check-detekt-registrations.sh` reachable only from
+**Rationale:** two scripts are currently in exactly this state at `953b802e` —
+`check_skill_frontmatter.py` at zero invocations, and
+`check-detekt-registrations.sh` reachable only from
 `check.sh`. All four are tested, which is why the gap survived: `scripts/tests/`
 proves each gate detects its own failure and says nothing about whether anything
 calls it. `check-detekt-registrations.sh` is the only check that a custom detekt

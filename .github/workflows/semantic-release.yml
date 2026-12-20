@@ -1,0 +1,271 @@
+name: Semantic release
+
+# semantic-release owns the version, the tag and the release notes. It is the
+# only thing that decides what the next release is called.
+#
+# The workflow is REUSABLE, and production runs of it are started by
+# `.github/workflows/ci.yml`: a job that `needs: [ci-gate]` and that exists
+# only on a push to `main`. CI is therefore the single source of the "this
+# commit is green" verdict — the release workflow never asks GitHub whether
+# CI passed, never polls for a run, and never compares run ids. It has no
+# second opinion that could disagree with the first.
+#
+# The caller is the one that owns the SHA: inside a called workflow the
+# `github` context is the caller's, so `github.sha` is the commit the CI run
+# verified. The workflow checks out that commit — not the branch tip, not the
+# current `main` — so the release is computed from the state CI tested.
+#
+# `workflow_dispatch` is the manual path, and the manual path is a dry run: it
+# analyses the commits, prints the version and the notes, and writes nothing
+# — no tag, no release, no credential. There is no input that turns it into a
+# publication.
+#
+# The tag is pushed with a GitHub App installation token, not with
+# `GITHUB_TOKEN`: a tag pushed with `GITHUB_TOKEN` does NOT trigger another
+# workflow, so the release would never build itself.
+#
+# `release.yml` attaches the built artifacts to the draft this workflow
+# created and publishes it after every production check has passed. Neither
+# workflow creates a release on its own.
+
+on:
+  workflow_call:
+    inputs:
+      publish:
+        description: "Publish the release. Only the CI pipeline may set this."
+        type: boolean
+        default: false
+    secrets:
+      RELEASE_APP_PRIVATE_KEY:
+        required: true
+      RELEASE_APP_ID:
+        # The App id may live in the repository as a variable or as a secret.
+        # Both are read: the number identifies the App, and the key is the
+        # credential that speaks for it.
+        required: false
+  workflow_dispatch:
+    # A manual run is always a dry run. There is no input that turns it into
+    # a release: the production release is the CI pipeline's job alone.
+
+permissions:
+  contents: read
+
+concurrency:
+  # Serialised on the branch: two runs must never calculate a version for the
+  # same commits at the same time. A retry of the same commit finds the tag
+  # the first run pushed and does nothing.
+  group: semantic-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      # The workflow reads the repository and nothing else. The only write in
+      # the file is the token of the GitHub App, which is not a permission of
+      # the workflow.
+      contents: read
+    steps:
+      # A publication may only come from the CI pipeline, on a push to main.
+      # The check fails the run instead of quietly doing nothing: a release
+      # that was asked for and did not happen is a failure, not a success that
+      # published nothing.
+      #
+      # It needs nothing but the event, so it runs BEFORE the checkout and
+      # before the token is minted: a run that may not publish never gets a
+      # credential at all.
+      - name: Only a push to main may publish
+        if: inputs.publish == true
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          [ "$EVENT" = "push" ] \
+            || { echo "::error::a release may only be published from a push to main, not from $EVENT"; exit 1; }
+          [ "$REF" = "refs/heads/main" ] \
+            || { echo "::error::a release may only be published from main, not from $REF"; exit 1; }
+
+      # The token that pushes the tag and creates the draft release. It comes
+      # from a GitHub App with the narrowest permissions that still work:
+      # contents (write) for the tag, and the releases it owns. It carries no
+      # signing key and no repository credential.
+      #
+      # The token is minted BEFORE the checkout, not after it, and that order
+      # is the point of this step. `actions/checkout` saves the credential it
+      # was given in the local Git configuration, and semantic-release pushes
+      # the tag to the remote of that checkout: a checkout that happened
+      # first would leave the credential of the WORKFLOW's own token in that
+      # configuration, and the tag would be pushed with it. The workflow's
+      # token has `contents: read` — it cannot create a tag at all, and a tag
+      # pushed with it does not trigger the release workflow. So the
+      # credential handed to the checkout has to be the App token, and the App
+      # token has to exist before the checkout runs.
+      #
+      # The token is also minted BEFORE the two checks below, not after them.
+      # Those checks are the last thing that happens before the release
+      # starts, and every step between the last check and the tag push is a
+      # step in which main can move on. A run that fails a check throws the
+      # token away with the job.
+      #
+      # A missing App fails this step, and the step failing means no tag and no
+      # release: the pipeline fails closed. There is no fallback to
+      # `GITHUB_TOKEN`: a tag pushed with `GITHUB_TOKEN` does not trigger the
+      # release workflow, so the fallback would publish a version whose
+      # artifacts nobody ever builds.
+      - id: app-token
+        if: inputs.publish == true
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          # The App id is read from the repository variable first and from the
+          # repository secret second. The App id is a number, not a credential
+          # — but a number that identifies the credential holder is still
+          # something worth keeping out of a public place, and both storages
+          # are read so that the App works whichever one holds it.
+          app-id: ${{ vars.RELEASE_APP_ID || secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+      # The credential of the checkout below is this token, and this step is
+      # what makes that a promise instead of a hope: an empty token would
+      # make the checkout fall back to the workflow's own read-only token, and
+      # a tag pushed with that token is a tag nobody ever builds. So the
+      # empty token stops the run HERE — before the checkout, before the tag
+      # and before the release.
+      - name: A publication holds no other credential
+        if: inputs.publish == true
+        env:
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          [ -n "$APP_TOKEN" ] \
+            || { echo "::error::the GitHub App token is empty — no tag is pushed and no release is created"; exit 1; }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history: the release is calculated from the commits since
+          # the previous tag, and the commit has to be provably ON main.
+          fetch-depth: 0
+          # The App token for a publication, the workflow's own read-only
+          # token for the dry run. A dry run writes nothing, so it needs
+          # nothing to write with; a publication pushes a tag, and the only
+          # credential that may push it is the App token. The step above
+          # refuses to let a publication continue with an empty App token, so
+          # the `github.token` branch is reachable only by the dry run.
+          token: ${{ inputs.publish == true && steps.app-token.outputs.token || github.token }}
+
+      # The Node toolchain is pinned in mise.toml — the same file every other
+      # tool version of this repository is written down in.
+      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2.4.4
+        with:
+          install: true
+
+      - name: Install the release toolchain
+        run: npm ci
+
+      # The commit has to be main's tip, and it has to be the commit CI
+      # verified — which is the commit this workflow was called for.
+      #
+      # "On main" means two things now, and both of them are checked.
+      #
+      # 1. Membership: the commit is CONTAINED IN main. The direction
+      #    matters: `git merge-base --is-ancestor origin/main "$SHA"`
+      #    asks whether main's tip is an ancestor of the commit, which is
+      #    true only for a commit main has not reached yet.
+      #
+      # 2. Freshness: main's tip IS the commit. Membership alone is not
+      #    enough. While CI was running, main could have advanced, and
+      #    releasing the commit then would publish a version for a branch that
+      #    has already moved past it. The check is repeated right before the
+      #    tag is pushed, to shrink the window.
+      #
+      # A stale run does not switch itself to the newer commit: it ends,
+      # without a tag and without a release. The next push to main runs this
+      # workflow again, and that run computes the version from the commits
+      # since the last tag — the stale commit included.
+      #
+      # WHAT THESE TWO CHECKS PROMISE, AND WHAT THEY DO NOT
+      #
+      # They promise: the commit is contained in main, and the commit was
+      # main's tip at the moment the check ran.
+      #
+      # They do NOT promise: that the commit was still main's tip when the tag
+      # was pushed. The two checks and the tag push are sequential steps, not
+      # one atomic act, and this repository has no mechanism that makes them
+      # one:
+      #
+      # * semantic-release creates the tag at the commit that is checked out
+      #   (the SHA of this run) and pushes it with `git push --tags` — an
+      #   unconditional update of a ref;
+      # * GitHub offers no "create this tag only while main still points at
+      #   this commit". The REST API can create a tag from a branch name, but
+      #   that tags main's CURRENT tip — a different commit from the one CI
+      #   verified, which is a worse race, not a closed one;
+      # * `git push --force-with-lease` is a compare-and-swap on the ref being
+      #   written (the tag), not on the branch being read. It cannot say
+      #   "push this tag only while main is still here".
+      #
+      # So the window between the last check and the push is real. It is a few
+      # seconds wide — the analysis of the commits and the generation of the
+      # notes happen inside it — and it is narrowed as far as this workflow
+      # can narrow it: the last check is the step right before the release.
+      # Closing it completely would need the merge policy of this repository
+      # to change (main must not advance while a release is in flight), which
+      # is an operator's decision and not something a workflow may decide for
+      # itself. The limitation is recorded in `docs/how-to/release.md`.
+      #
+      # What survives the window is the part that matters most: the tag points
+      # at the commit that is checked out, which is the commit CI verified,
+      # and the publisher refuses to publish a tag whose commit does not have
+      # a green CI gate of its own.
+      - name: The commit must be the tip of main
+        if: inputs.publish == true
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --prune --force origin +refs/heads/main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$SHA" origin/main \
+            || { echo "::error::$SHA is not contained in main"; exit 1; }
+          tip=$(git rev-parse origin/main)
+          [ "$tip" = "$SHA" ] \
+            || { echo "::error::main is at $tip, not at $SHA — releasing $SHA would publish a stale version; no release is created"; exit 1; }
+
+      # The commit was main's tip when the gate above ran; main may have moved
+      # on since, while CI was running. The check is repeated here, right
+      # before the tag is pushed, so that the window between the last check and
+      # the tag is as small as this workflow can make it. It is not zero: see
+      # the note above about what these checks do and do not promise.
+      #
+      # A mismatch ends the run: no tag, no release. The next push to main
+      # computes the version from the commits since the last tag, and this
+      # commit is one of them.
+      - name: main must still be at this commit
+        if: inputs.publish == true
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --prune --force origin +refs/heads/main:refs/remotes/origin/main
+          tip=$(git rev-parse origin/main)
+          [ "$tip" = "$SHA" ] \
+            || { echo "::error::main moved to $tip while the release was waiting — no tag, no release"; exit 1; }
+
+      # The release itself. semantic-release decides the version, creates the
+      # tag at the commit that is checked out — the commit CI verified — pushes
+      # it, and creates the draft that carries the notes.
+      - name: Create the release
+        if: inputs.publish == true
+        env:
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: npx semantic-release
+
+      # The validation mode: the same analysis, the same version, the same
+      # notes — and no tag, no release, no write of any kind. `--no-ci` keeps
+      # the branch check, so a validation run from a branch that is not main
+      # reports that no release would be published.
+      - name: Validate the release without publishing it
+        if: inputs.publish != true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: npx semantic-release --dry-run --no-ci
