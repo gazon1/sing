@@ -134,7 +134,10 @@ So the sequence is:
    workflow, and the lane runs on the tree the merge would produce.
 3. The name of the check run is read from the API of that commit and compared
    with the required context. The job is named `Migrations` and the context is
-   `Migrations`, but the name is read, not assumed.
+   `Migrations`, but the name is read, not assumed. The naming is the house
+   convention and it is visible in the repository: the required contexts
+   `CI gate` and `easement` are the NAMES of the jobs `ci-gate` and
+   `easement`, so the name of a job is the name of the context.
 4. A pull request into `main` that carries a broken migration is refused. The
    pattern is pull request #3657, which proved the rule of the previous
    required context.
