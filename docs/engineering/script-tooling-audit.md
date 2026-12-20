@@ -243,7 +243,6 @@ one of:
 
 | Entry point | Purpose | I/O | Callers | Test | Disposition |
 |---|---|---|---|---|---|
-| `scripts/check-adr-references.py` | check_adr_references.py — find references to ADRs that no longer exist. | --update-baseline, --baseline, --list-cited | ci.yml; hk.pkl; other ×3; docs ×16; imported by 1 | yes | KEEP |
 | `scripts/check-baseline-ratchet.py` | check-baseline-ratchet.py — a detekt baseline may shrink, never grow. | --baseline, --config, --max-growth, --base, --root | ci.yml; hk.pkl; scripts ×2; other ×2; docs ×12; imported by 1 | yes | KEEP |
 | `scripts/check-build-output-readers.py` | check-build-output-readers.py — a step that reads build output must read it first. | --verbose, --check, --json | ci.yml; hk.pkl; scripts ×1; docs ×10 | yes | KEEP |
 | `scripts/check-build-toolchain-matrix.py` | check-build-toolchain-matrix.py — pinned Kotlin/Gradle/AGP contract is explicit. | --verbose, --json | ci.yml; hk.pkl; docs ×2; imported by 1 | yes | KEEP |
@@ -256,7 +255,6 @@ one of:
 | `scripts/check-dead-settings.py` | Find persisted settings that are collected, displayed, and read by no feature. | --quiet | ci.yml; hk.pkl; docs ×5 | yes | KEEP |
 | `scripts/check-detekt-registrations.py` | check-detekt-registrations.py — validate the custom detekt rule registry. | — | ci.yml; hk.pkl; mod.just; scripts ×1; skills ×3; other ×3; docs ×3 | yes | KEEP |
 | `scripts/check-di-fixture-sync.py` | check-di-fixture-sync.py — the DI fixture table must match the Koin definitions. | — | ci.yml; hk.pkl; scripts ×1; docs ×1; imported by 1 | yes | KEEP |
-| `scripts/check-doc-dead-refs.py` | check-doc-dead-refs.py — find references to files that no longer exist. | --include-adr, --max, --strict, --baseline, --update-baseline, --force, --quiet-generated | ci.yml; hk.pkl; scripts ×3; skills ×3; other ×3; docs ×27; imported by 1 | yes | KEEP |
 | `scripts/check-flaky-tests.py` | check-flaky-tests.py — classify a test run against the previous one. | --current, --previous, --baseline, --summary, --allow-missing-previous | ci.yml, flake.yml; scripts ×1; skills ×2; other ×3; docs ×9; imported by 1 | yes | KEEP |
 | `scripts/check-gate-tooling-origin.py` | check-gate-tooling-origin.py — the gate CLI must serve THIS checkout. | --quiet | scripts ×1; docs ×4 | yes | KEEP |
 | `scripts/check-git-environment.py` | check-git-environment.py — a git command that reads a tree must not inherit GIT_DIR, | --quiet, --root | ci.yml; hk.pkl; scripts ×1; docs ×6; imported by 1 | yes | KEEP |
@@ -270,7 +268,6 @@ one of:
 | `scripts/check-maestro-smoke-suite.py` | check-maestro-smoke-suite.py — the smoke suite is what the doc says it is. | --list, --json, --check | ci.yml, e2e.yml; hk.pkl; docs ×3; imported by 1 | yes | KEEP |
 | `scripts/check-memory-budget.py` | check-memory-budget.py — every test task runs with the heap the record holds. | --quiet, --root, --json | ci.yml; hk.pkl; other ×10; docs ×1; imported by 1 | yes | KEEP |
 | `scripts/check-mobile-isolation.py` | check-mobile-isolation.py — the mobile build carries no external-agent code. | --check, --json, --root | ci.yml; hk.pkl; docs ×1 | yes | KEEP |
-| `scripts/check-openspec-stale.py` | Warn when an active OpenSpec change is older than 14 days. | — | action.yml; docs ×5 | yes | KEEP |
 | `scripts/check-pro-licence-boundary.py` | check-pro-licence-boundary.py — prove the Apache-2.0 half contains no `pro` code. | --self-test, --verify-apk, --expect | ci.yml; hk.pkl; mod.just; scripts ×1; other ×7; docs ×4; imported by 1 | yes | KEEP |
 | `scripts/check-provenance.py` | check-provenance.py — a derivation marker in production code must be registered. | --self-test | ci.yml; hk.pkl; mod.just; docs ×5; imported by 1 | yes | KEEP |
 | `scripts/check-rebase-compiles.py` | Post-rebase compile gate for DI and import-sensitive modules. | --quiet | ci.yml; other ×1; docs ×1 | yes | KEEP |
@@ -579,7 +576,7 @@ That difference is policy, and each caller still decides it.
 
 Named by hk, CI, Just or a hook, and by no test file:
 `check-coverage-contract.py`, `check-selectable-text-coverage.py`,
-`check_adr_status.py`, `ci/check-tag-entity-normalized.py`,
+`ci/check-tag-entity-normalized.py`,
 `dependabot_bump.py`, `dependency_decision.py`,
 `instrumented-run-summary.py`, `print-source-tree.py`,
 `refresh-issues-snapshot.py`, `release/install-and-smoke-msi.ps1`,
@@ -705,7 +702,6 @@ The work this audit implemented was checked at this commit, not by reading:
 | `just scripts::docs-backtest HEAD~2..HEAD` | prints the CSV (`fd46b2e2,10,koin`) |
 | `easement check` | `easement passed: 0 violation(s), 0 stale, 0 legalized; 3441 files` |
 | `rumdl check docs/engineering/script-tooling-audit.md` | no issues |
-| `python3 scripts/check-doc-dead-refs.py` | exit 0 |
 
 Changing `junit_xml.TestCaseResult` is a change to a shared contract, so the
 full suite was re-run rather than only the touched modules.

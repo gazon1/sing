@@ -130,11 +130,11 @@ behaviour of the gate cannot change under the repository.
   run and fail rather than silently disappear — and the release job, which
   needs the gate, does not start.
 - `scripts/tests/test_allure_publication_workflow.py` runs the policy step
-  of the gate with the event it reads, and
-  `scripts/tests/test_semantic_release_workflow.py` runs the publisher's
-  verdict step against a controlled `gh` answer: an old success does not
-  pass for a newer failure, and a missing, unfinished, cancelled or failed
-  check does not pass either.
+  of the gate with the event it reads. The module that ran the publisher's
+  verdict step against a controlled `gh` answer — an old success does not pass
+  for a newer failure, a missing, unfinished, cancelled or failed check does
+  not pass either — was removed in PR #3674, so that half of the verdict is no
+  longer checked automatically.
 
 ## Links
 

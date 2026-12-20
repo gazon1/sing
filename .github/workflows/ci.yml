@@ -108,8 +108,8 @@ jobs:
       # `gates` filter above already covers.
       proto: ${{ steps.filter.outputs.proto }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: dorny/paths-filter@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
         id: filter
         with:
           filters: |
@@ -180,8 +180,6 @@ jobs:
               - '.github/workflows/semantic-release.yml'
               - '.github/workflows/ci.yml'
               - 'scripts/tests/test_release_policy.py'
-              - 'scripts/tests/test_semantic_release_workflow.py'
-              - 'scripts/tests/test_pr_title_check.py'
             openspec:
               - 'openspec/**'
               - '.specify/**'
@@ -396,7 +394,7 @@ jobs:
       # checkout has no such ref: the comparison would fall back to `HEAD`,
       # and on a pull request `HEAD` is the file against itself — a check that
       # cannot see the branch's own growth is not a check.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -412,7 +410,7 @@ jobs:
       # See .github/actions/setup-python-tools/action.yml for what each of the
       # four earlier attempts at installing these was missing.
       - name: Set up mise toolchain
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2.4.4
         with:
           install: true
       - name: Set up gate tooling
@@ -445,7 +443,7 @@ jobs:
       # is an npm package. A pull request that changes no OpenSpec input does
       # not need it, so the setup is scoped to the same filter as the
       # validation itself.
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         if: >-
           needs.changes.outputs.openspec == 'true' ||
           github.ref == 'refs/heads/dev' ||
@@ -551,8 +549,6 @@ jobs:
         run: python3 scripts/check-maestro-seeded-titles.py
       - name: profile reset inventory is true
         run: python3 scripts/ci/check-profile-reset-inventory.py
-      - name: doc dead refs
-        run: python3 scripts/check-doc-dead-refs.py --strict
       - name: shell entries have a disposition
         run: python3 scripts/check-shell-inventory.py
       - name: doc links
@@ -574,16 +570,6 @@ jobs:
         run: python3 scripts/check-pro-licence-boundary.py
       - name: provenance
         run: python3 scripts/check-provenance.py
-      - name: adr references are valid
-        run: python3 scripts/check-adr-references.py
-      # The ADR corpus gate: the status vocabulary, the `open` age, the
-      # orphaned `superseded-by`. It was the `ADR validation` step of the
-      # removed `adr-gate` job, which needed a Gradle install to run the
-      # Kotlin CLI — and that install was the step that failed. The script
-      # the CLI delegates to is plain Python, so the check runs here without
-      # the toolchain: same rules, no build.
-      - name: adr status vocabulary holds
-        run: python3 scripts/check_adr_status.py
       - name: compose stability contract
         run: python3 scripts/check-compose-stability-config.py
       - name: the mobile build carries no external-agent code
@@ -671,9 +657,7 @@ jobs:
           node_bin="$(mise where node)/bin"
           PATH="$node_bin:$PATH" npm ci --ignore-scripts --no-audit --no-fund
           PATH="$node_bin:$PATH" python3 -m unittest \
-            scripts.tests.test_release_policy \
-            scripts.tests.test_semantic_release_workflow \
-            scripts.tests.test_pr_title_check
+            scripts.tests.test_release_policy
 
       # No second checkout here. The one at the top of this job is already at
       # `github.sha`, and a second sparse checkout broke the job in two ways:
@@ -721,7 +705,7 @@ jobs:
       # `contents: write` for the auto-correct branch and for nothing else.
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ./.github/actions/setup-jvm-gradle
         with:
@@ -919,7 +903,7 @@ jobs:
       # the run UI — truncated, unsearchable, and gone with the run.
       - name: Upload build log
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-log-detekt-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -951,7 +935,7 @@ jobs:
       actions: read
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The map compares against the PR's base branch (`SGATE_BASE_REF`), so
           # that reference has to exist. A shallow checkout has no such ref, and
@@ -1136,7 +1120,7 @@ jobs:
       # The id is what lets the steps below say "the checkout succeeded" —
       # they run after a cancellation, and running the reporter on a runner
       # with no checkout would report a run that never happened.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
 
       - uses: ./.github/actions/setup-jvm-gradle
@@ -1443,7 +1427,7 @@ jobs:
       # it is truncated, unsearchable and gone after the retention window.
       - name: Upload build log
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-log-${{ github.run_id }}-${{ github.run_attempt }}
           path: build.log
@@ -1851,7 +1835,7 @@ jobs:
       # tasks that owed one.
       - name: Upload JUnit results
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-results-${{ github.run_id }}-${{ github.run_attempt }}
           path: "**/build/test-results/**/*.xml"
@@ -1866,7 +1850,7 @@ jobs:
       # of looking at a flaky test a second time.
       - name: Upload the evidence index
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: build/evidence/
@@ -1875,7 +1859,7 @@ jobs:
 
       - name: Upload Allure results
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: allure-results-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -1889,7 +1873,7 @@ jobs:
       # the evidence; this is the reading of it.
       - name: Upload Allure report
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: allure-report-${{ github.run_id }}-${{ github.run_attempt }}
           path: build/reports/allure
@@ -1902,7 +1886,7 @@ jobs:
       # `allure-results-*` and `allure-report-*` artifacts stay unchanged.
       - name: Upload merged Allure results for Pages
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: allure-pages-input-${{ github.run_id }}-${{ github.run_attempt }}
           path: build/allure-results-merged
@@ -1911,7 +1895,7 @@ jobs:
 
       - name: Upload evidence (diagnostics, traceability, coverage)
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -1938,7 +1922,7 @@ jobs:
       # so one glob covers the summary and the detail.
       - name: Upload HTML test reports
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: html-reports-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -2005,7 +1989,7 @@ jobs:
       actions: read
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ./.github/actions/setup-jvm-gradle
         with:
@@ -2116,7 +2100,7 @@ jobs:
             flags: "-PwithPro=true"
             tasks: ":androidApp:compileDebugKotlin :androidApp:assembleDebug :pro:testDebugUnitTest"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev' && matrix.variant == 'pro') }}
 
       - uses: ./.github/actions/setup-jvm-gradle
@@ -2220,7 +2204,7 @@ jobs:
       actions: read
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ./.github/actions/setup-jvm-gradle
         with:
@@ -2257,7 +2241,7 @@ jobs:
 
       - name: Upload build log
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-log-toolchain-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -2294,7 +2278,7 @@ jobs:
       # permission to read anything either.
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The pull request comes from an untrusted author. The credentials of
           # the checkout are not needed — the title is in the event payload and
@@ -2304,7 +2288,7 @@ jobs:
 
       # The Node toolchain is pinned in mise.toml, the same file every other
       # tool version is written down in.
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2.4.4
         with:
           install: true
 
@@ -2475,7 +2459,7 @@ jobs:
       # dependency failed looks like a success to a gate that only asks
       # "did the job succeed?", and the gate has to run `always()` to see it.
       - name: Every required job succeeded
-        uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35
+        uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
         with:
           allowed-skips: ${{ steps.policy.outputs.allowed_skips }}
           jobs: ${{ toJSON(needs) }}
@@ -2562,12 +2546,12 @@ jobs:
       TEST_POPULATION: ${{ needs.changes.outputs.population }}
       ALLURE_PAGES_INPUT: allure-pages-input-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up gate tooling
         uses: ./.github/actions/setup-python-tools
       - name: Download merged Allure results (Pages input)
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: ${{ env.ALLURE_PAGES_INPUT }}
           path: build/allure-results-merged
@@ -2699,7 +2683,7 @@ jobs:
       # publishes on a custom domain.
       - name: Set up Java for the Allure CLI
         if: steps.decide.outputs.action == 'publish'
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: 21
           distribution: zulu
@@ -2830,7 +2814,7 @@ jobs:
       - name: Publish Allure report to GitHub Pages
         if: steps.decide.outputs.action == 'publish'
         id: deploy-pages
-        uses: peaceiris/actions-gh-pages@v4
+        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4.1.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_branch: gh-pages

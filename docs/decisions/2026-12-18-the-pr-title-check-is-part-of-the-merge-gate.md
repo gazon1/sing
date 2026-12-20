@@ -112,11 +112,12 @@ against a merge that a stale green verdict would have allowed.
   `docs/architecture/ci.md` describe the title check as part of the gate, and
   the `gh api` call that would have added a third required context is gone:
   the rule it wrote down was never true.
-- `scripts/tests/test_pr_title_check.py` proves the merge-blocking property
+- `scripts/tests/test_pr_title_check.py` proved the merge-blocking property
   and not only the lint: the job is one of the jobs the gate waits for, the
   policy never forgives its skip on a pull request, the aggregation forbids no
   failure, and the job may not fail without a verdict (`continue-on-error`).
-  The same module runs the real linter over the examples the convention names.
+  The module was removed in PR #3674, so those properties are no longer
+  checked automatically.
 - The release-policy corpus names the new test module, so a change to it
   still selects the lane that runs the release-policy check.
 
@@ -124,7 +125,6 @@ against a merge that a stale green verdict would have allowed.
 
 - Issue #3639; parent #3584; epic #3576
 - `.github/workflows/ci.yml`
-- `scripts/tests/test_pr_title_check.py`
 - `docs/architecture/registering-a-gate.md`, `docs/how-to/release.md`,
   `docs/architecture/ci.md`
 - `docs/decisions/2026-12-17-the-ci-gate-is-the-only-verdict.md`

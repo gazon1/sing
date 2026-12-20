@@ -100,10 +100,10 @@ is also what makes an unreadable remote a refusal instead of a silent pass.
 
 - `.github/workflows/release.yml` has two new steps in the `publish` job and a
   wider rollback condition. The publisher checks out the whole history.
-- `scripts/tests/test_release_update_channels.py` runs the shell of both
-  checkpoints against a real git repository - a real `origin`, real tags, and
-  a checkout that was taken before the newer release existed - and proves that
-  a superseded release is refused, that a state that cannot be read is not a
+- The module `scripts/tests/test_release_update_channels.py` used to run the
+  shell of both checkpoints against a real git repository - a real `origin`,
+  real tags, and a checkout that was taken before the newer release existed -
+  and proved that a superseded release is refused, that a state that cannot be read is not a
   pass, and that an incomplete history cannot prove currency.
 - The requirement register of the release system (`specs/017-release-pipeline`)
   carries **FR-043**: a superseded release is not published, the check is made

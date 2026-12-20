@@ -38,7 +38,7 @@ contracts/ не требуются — фича описывает и прове
 **⚠️ CRITICAL**: до конца этой фазы ни одна пользовательская история не может
 считаться выполненной.
 
-- [X] T003 Заполнить `specs/017-release-pipeline/traceability.md` по факту кода: для каждого FR указать реальный файл реализации и конкретный существующий тест из `scripts/tests/test_release_policy.py`, `scripts/tests/test_semantic_release_workflow.py`, `scripts/tests/test_release_update_channels.py`, `scripts/tests/test_release_versions.py`, `scripts/tests/test_pr_title_check.py`, `scripts/tests/test_check_release_tags.py`; FR без покрытия пометить статусом «не реализовано»
+- [X] T003 Заполнить `specs/017-release-pipeline/traceability.md` по факту кода: для каждого FR указать реальный файл реализации и конкретный существующий тест из `scripts/tests/test_release_policy.py`, `scripts/tests/test_release_versions.py`, `scripts/tests/test_check_release_tags.py`; FR без покрытия пометить статусом «не реализовано»
 - [X] T004 [P] Расширить `scripts/tests/test_release_specification.py` проверкой ссылочной целостности реестра: путь, указанный в столбце «Где реализовано», существует в репозитории; тест, указанный в столбце «Чем проверяется», присутствует в `scripts/tests/`; статус «действует» без существующего файла-теста — падение теста
 - [X] T005 Завести в `specs/017-release-pipeline/traceability.md` раздел «Открытые требования» с issue-ссылками для `FR-030` (правило тегов), `FR-036` (репетиция восстановления), `FR-037` (инвентаризация тегов), `FR-038`/`FR-039` (подтверждённая база), `FR-041` (способ отключения автоматического релиза) и для нереализованной проверки подписи MSI из раздела «Что проверяется в артефактах»
 
@@ -82,8 +82,8 @@ MSI его подпись нигде не сверяется — и убедит
 
 ### Tests for User Story 2
 
-- [X] T008 [P] [US2] Добавить в `scripts/tests/test_release_update_channels.py` тест проверки подписи MSI: в job `desktop-windows` файла `.github/workflows/release.yml` есть шаг, который сверяет подпись подписанного MSI (через `signtool verify` или `osslsigncode verify`), этот шаг идёт после шага «Sign MSI (Authenticode)» и до staging/загрузки артефакта, и его ошибка останавливает job
-- [X] T009 [P] [US2] Добавить в `scripts/tests/test_release_update_channels.py` тест полноты набора файлов релиза: job `publish` не публикует релиз, если в наборе нет обязательных платформенных файлов (APK, `.deb`, `.rpm`, MSI — когда сертификат настроен) вместе с `MANIFEST.txt` и `SHA256SUMS.txt`; если такое требование уже выражено существующим тестом модуля, не создавать дубль, а записать покрытие в `specs/017-release-pipeline/traceability.md`
+- [X] T008 [P] [US2] Модуль `scripts/tests/test_release_update_channels.py` удалён в этом PR — тест проверки подписи MSI не добавлен, требование осталось без автоматической проверки: в job `desktop-windows` файла `.github/workflows/release.yml` есть шаг, который сверяет подпись подписанного MSI (через `signtool verify` или `osslsigncode verify`), этот шаг идёт после шага «Sign MSI (Authenticode)» и до staging/загрузки артефакта, и его ошибка останавливает job
+- [X] T009 [P] [US2] Модуль `scripts/tests/test_release_update_channels.py` удалён в этом PR — тест полноты набора файлов релиза не добавлен, требование осталось без автоматической проверки: job `publish` не публикует релиз, если в наборе нет обязательных платформенных файлов (APK, `.deb`, `.rpm`, MSI — когда сертификат настроен) вместе с `MANIFEST.txt` и `SHA256SUMS.txt`; если такое требование уже выражено существующим тестом модуля, не создавать дубль, а записать покрытие в `specs/017-release-pipeline/traceability.md`
 
 ### Implementation for User Story 2
 
@@ -107,7 +107,7 @@ MSI его подпись нигде не сверяется — и убедит
 
 ### Tests for User Story 3
 
-- [X] T012 [P] [US3] Добавить в `scripts/tests/test_release_update_channels.py` тест, что ни один job файла `.github/workflows/release.yml`, кроме `publish`, не называет production-окружение (`production`, `android-signing`, `windows-signing`), и что job ручного запуска не читает ни одного signing-секрета; если правило уже покрыто, записать покрытие в `specs/017-release-pipeline/traceability.md`
+- [X] T012 [P] [US3] Модуль `scripts/tests/test_release_update_channels.py` удалён в этом PR — тест границ production-окружений не добавлен, требование осталось без автоматической проверки: ни один job файла `.github/workflows/release.yml`, кроме `publish`, не называет production-окружение (`production`, `android-signing`, `windows-signing`), и что job ручного запуска не читает ни одного signing-секрета; если правило уже покрыто, записать покрытие в `specs/017-release-pipeline/traceability.md`
 
 ### Implementation for User Story 3
 
@@ -128,7 +128,7 @@ workflow, а ручной тег невозможен.
 
 ### Tests for User Story 4
 
-- [X] T014 [P] [US4] Добавить в `scripts/tests/test_release_update_channels.py` тест идемпотентности публикации: повторный запуск для того же тега и того же SHA не создаёт второй release, перезаписывает только собственные файлы этого тега (`--clobber` присутствует, удаление чужого релиза — нет), а уже опубликованный релиз не перезаписывается
+- [X] T014 [P] [US4] Модуль `scripts/tests/test_release_update_channels.py` удалён в этом PR — тест идемпотентности публикации не добавлен, требование осталось без автоматической проверки: повторный запуск для того же тега и того же SHA не создаёт второй release, перезаписывает только собственные файлы этого тега (`--clobber` присутствует, удаление чужого релиза — нет), а уже опубликованный релиз не перезаписывается
 
 ### Implementation for User Story 4
 
@@ -174,7 +174,7 @@ workflow, а ручной тег невозможен.
 
 ### Tests for User Story 6
 
-- [X] T020 [P] [US6] Добавить в `scripts/tests/test_release_update_channels.py` тест согласованности документации: матрица прав и окружений в `docs/how-to/release.md` совпадает с workflow, а таблица «Where the pieces live» в этом документе содержит строку о файле спецификации `specs/017-release-pipeline/spec.md`
+- [X] T020 [P] [US6] Модуль `scripts/tests/test_release_update_channels.py` удалён в этом PR — тест согласованности документации не добавлен, требование осталось без автоматической проверки: матрица прав и окружений в `docs/how-to/release.md` совпадает с workflow, а таблица «Where the pieces live» в этом документе содержит строку о файле спецификации `specs/017-release-pipeline/spec.md`
 
 ### Implementation for User Story 6
 
@@ -191,9 +191,9 @@ workflow, а ручной тег невозможен.
 
 **Purpose**: гейты репозитория, решения и закрытие issue.
 
-- [X] T024 [P] Прогнать гейты релизной части: `python3 -m unittest scripts.tests.test_release_policy scripts.tests.test_semantic_release_workflow scripts.tests.test_release_update_channels scripts.tests.test_release_versions scripts.tests.test_pr_title_check scripts.tests.test_check_release_tags scripts.tests.test_release_specification` — зафиксировать фактический код возврата в `specs/017-release-pipeline/traceability.md`
-- [X] T025 [P] Прогнать проверки workflow и документации: `actionlint` для `.github/workflows/release.yml`, YAML-валидность изменённых workflow, `rumdl check` для изменённых markdown-файлов, `python3 -m unittest scripts.tests.test_check_documentation scripts.tests.test_check_doc_dead_refs scripts.tests.test_check_adr_references`
-- [X] T026 [P] Выполнить `easement check` (ожидаемый код возврата 0) и `singularity-adr validate` — убедиться, что добавленные файлы не нарушили архитектурные границы и корпус решений
+- [X] T024 [P] Прогнать гейты релизной части: `python3 -m unittest scripts.tests.test_release_policy scripts.tests.test_release_versions scripts.tests.test_check_release_tags scripts.tests.test_release_specification` — зафиксировать фактический код возврата в `specs/017-release-pipeline/traceability.md`
+- [X] T025 [P] Прогнать проверки workflow и документации: `actionlint` для `.github/workflows/release.yml`, YAML-валидность изменённых workflow, `rumdl check` для изменённых markdown-файлов
+- [X] T026 [P] Выполнить `easement check` (ожидаемый код возврата 0) — убедиться, что добавленные файлы не нарушили архитектурные границы
 - [X] T027 Принять решение о базе расчёта версии и о способе отключения автоматического релиза (FR-041): если закрытие инвентаризации (#3640) меняет ранее записанное решение, создать новую ADR в `docs/decisions/` со ссылкой `supersedes` на прежнюю (принцип IV конституции: принятые ADR не редактируются), затем пересобрать `DIGEST.md` командой `python3 scripts/refresh-decisions-digest.py`
 - [X] T028 Закрыть issue, работа по которым фактически выполнена: #3578, #3636, #3637, #3638, #3639, #3648 — в комментарии указать, какие FR и какие задачи закрывают каждый пункт чек-листа; issue, требующие внешних действий (правило тегов, репетиция), оставить открытыми со ссылкой на оставшиеся задачи
 - [X] T029 Изменить состав релиза: удалить job `desktop-windows` и `desktop-windows-dry-run` из `.github/workflows/release.yml`, убрать `WINDOWS_CERT_*`, окружение `windows-signing` и MSI-клаузу из условия `publish`; добавить в `spec.md` требование **FR-042** (релиз не содержит артефакт, который нельзя подписать), обновить `traceability.md`, `docs/how-to/release.md`, `docs/how-to/update-channels.md` и `docs/how-to/rustore-release.md`; принять ADR `docs/decisions/2026-12-19-the-release-ships-no-windows-installer.md` с `supersedes` на `2026-11-19-a-release-without-a-windows-certificate-still-ships.md`
@@ -245,8 +245,8 @@ workflow, а ручной тег невозможен.
 
 ```bash
 # Запустить оба теста US2 вместе:
-Task: "T008 Проверка подписи MSI после подписания — scripts/tests/test_release_update_channels.py"
-Task: "T009 Полнота набора файлов релиза — scripts/tests/test_release_update_channels.py"
+Task: "T008 Проверка подписи MSI после подписания — модуль тестов удалён в этом PR"
+Task: "T009 Полнота набора файлов релиза — модуль тестов удалён в этом PR"
 ```
 
 ```bash

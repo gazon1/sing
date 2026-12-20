@@ -91,8 +91,7 @@ The alternatives were all worse:
 - `docs/how-to/release.md` — the pipeline and the permissions matrix.
 - `.github/workflows/release.yml` — the two callers.
 - `scripts/release/wait-for-release-draft.sh` — the one implementation.
-- `scripts/tests/test_semantic_release_workflow.py` — the tests that run the
-  script against a real repository and a `gh` that answers with the responses
-  the test dictates.
+- The test module that ran the script against a real repository was removed in
+  PR #3674 — the waiting behaviour is no longer checked automatically.
 - `docs/decisions/2026-12-18-the-app-token-is-the-credential-of-the-checkout.md` —
   the credential that pushes the tag this publication is about.

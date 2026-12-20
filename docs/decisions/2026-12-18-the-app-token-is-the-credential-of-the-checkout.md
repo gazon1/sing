@@ -84,13 +84,12 @@ turns the fallback from a hole into a dead branch.
   create a tag: it has `contents: read`.
 - The dry run holds no write credential of any kind.
 - The step order is now load-bearing: the token step has to stay before the
-  checkout, and `scripts/tests/test_semantic_release_workflow.py` fails if it
-  does not.
+  checkout. The test that failed when it did not was removed in PR #3674, so
+  the order is kept by review, not by a gate.
 
 ## Links
 
 - `docs/how-to/release.md` — the pipeline, the token and the permissions
   matrix.
 - `.github/workflows/semantic-release.yml` — the order of the steps.
-- `scripts/tests/test_semantic_release_workflow.py` — the tests that hold the
-  order and the guard.
+- The test module that held the order and the guard was removed in PR #3674.

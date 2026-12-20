@@ -63,7 +63,7 @@ jobs:
       package_version: ${{ steps.v.outputs.package_version }}
       linux_package_version: ${{ steps.v.outputs.linux_package_version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -262,7 +262,7 @@ jobs:
       VERSION: ${{ needs.meta.outputs.version }}
       VERSION_CODE: ${{ needs.meta.outputs.version_code }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Provision a signing key. Fail-closed: if secrets are missing the build fails,
       # never silently falls back to a debug key. Split env/vs GITHUB_ENV to keep
@@ -426,7 +426,7 @@ jobs:
           mkdir -p dist
           cp "$apk" "dist/$APP_NAME-$VERSION-android.apk"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-android
           path: dist/*.apk
@@ -459,7 +459,7 @@ jobs:
       VERSION: ${{ needs.meta.outputs.version }}
       VERSION_CODE: ${{ needs.meta.outputs.version_code }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ./.github/actions/setup-jvm-gradle
 
@@ -560,7 +560,7 @@ jobs:
           mkdir -p dist
           cp "$apk" "dist/$APP_NAME-$VERSION-android.apk"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-android-dry-run
           path: dist/*.apk
@@ -587,7 +587,7 @@ jobs:
           - { os: ubuntu-24.04, label: linux-x64, fmt: deb }
           - { os: ubuntu-24.04, label: linux-x64, fmt: rpm }
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-jvm-gradle
 
       - name: Package
@@ -720,7 +720,7 @@ jobs:
             -e PACKAGE="/w/app.$FMT" \
             "$image" bash -c "$bootstrap && exec python3 /s/install-and-smoke.py"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-desktop-${{ matrix.label }}-${{ matrix.fmt }}
           path: dist/*
@@ -784,11 +784,11 @@ jobs:
       # one commit cannot answer that question. The checks fetch the remote
       # state again at every checkpoint, but a fetch cannot invent the history
       # that the checkout does not have.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: release-*
           merge-multiple: true
@@ -878,7 +878,7 @@ jobs:
       # Here it validates the release being published, from the very files that
       # release is made of. mise supplies the pinned uv release; the Python
       # project supplies the check from the same lockfile as local development.
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2.4.4
         with:
           install: true
       - name: Install the release check
@@ -900,7 +900,7 @@ jobs:
       # Build and verify the repository tree locally before any external channel
       # becomes visible. The gh-pages checkout is not pushed until the draft assets
       # are complete and checksum-verified.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: gh-pages
           path: gh-pages
@@ -1019,7 +1019,7 @@ jobs:
       # Deploy the staging tree first. Production rpm/ keeps serving the previous
       # release while this runs; a failed smoke leaves it untouched.
       - name: Publish the staged gh-pages tree
-        uses: peaceiris/actions-gh-pages@v4
+        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4.1.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_branch: gh-pages
@@ -1059,7 +1059,7 @@ jobs:
       - name: Publish the staging cleanup to gh-pages
         id: cleanup-staging
         if: always() && steps.remove-staging.outcome == 'success'
-        uses: peaceiris/actions-gh-pages@v4
+        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4.1.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_branch: gh-pages
@@ -1149,7 +1149,7 @@ jobs:
       - name: Publish the promoted gh-pages tree
         id: publish-production
         continue-on-error: true
-        uses: peaceiris/actions-gh-pages@v4
+        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4.1.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_branch: gh-pages
@@ -1219,7 +1219,7 @@ jobs:
           always()
           && steps.rollback-production.outcome == 'success'
         continue-on-error: true
-        uses: peaceiris/actions-gh-pages@v4
+        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4.1.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_branch: gh-pages
@@ -1331,11 +1331,11 @@ jobs:
       # The verifier is a script in the tagged revision. Checking out only
       # `gh-pages` leaves `scripts/release/verify-staging-gone.sh` absent, and
       # the cleanup job then fails with exit 127 instead of checking absence.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: gh-pages
           path: gh-pages
@@ -1367,7 +1367,7 @@ jobs:
         id: publish-cleanup
         if: steps.remove.outputs.removed == 'true'
         continue-on-error: true
-        uses: peaceiris/actions-gh-pages@v4
+        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4.1.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_branch: gh-pages

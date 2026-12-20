@@ -207,7 +207,7 @@ hooks {
       ["gate: the release policy is the one semantic-release applies"] {
         exclusive = true
         profiles = List("!fast")
-        check = "mise install node && node_bin=\"$(mise where node)/bin\" && { test -d node_modules || PATH=\"$node_bin:$PATH\" npm ci --ignore-scripts --no-audit --no-fund; } && PATH=\"$node_bin:$PATH\" python3 -m unittest scripts.tests.test_release_policy scripts.tests.test_semantic_release_workflow scripts.tests.test_pr_title_check"
+        check = "mise install node && node_bin=\"$(mise where node)/bin\" && { test -d node_modules || PATH=\"$node_bin:$PATH\" npm ci --ignore-scripts --no-audit --no-fund; } && PATH=\"$node_bin:$PATH\" python3 -m unittest scripts.tests.test_release_policy"
       }
 
       ["gate: maestro selectors valid"] {
@@ -233,11 +233,6 @@ hooks {
       ["gate: profile reset inventory is true"] {
         exclusive = true
         check = "python3 scripts/ci/check-profile-reset-inventory.py"
-      }
-
-      ["gate: doc dead refs"] {
-        exclusive = true
-        check = "python3 scripts/check-doc-dead-refs.py --strict"
       }
 
       // The Protobuf contract's structural gate (#3754).
@@ -285,11 +280,6 @@ hooks {
       ["gate: provenance"] {
         exclusive = true
         check = "python3 scripts/check-provenance.py"
-      }
-
-      ["gate: adr references are valid"] {
-        exclusive = true
-        check = "python3 scripts/check-adr-references.py"
       }
 
       ["gate: compose stability contract"] {

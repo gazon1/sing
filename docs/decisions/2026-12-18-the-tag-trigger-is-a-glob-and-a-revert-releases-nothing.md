@@ -109,10 +109,10 @@ defect would have looked fixed.
 - The regression tests are behavioural, not textual:
   `scripts/tests/test_release_policy.py` runs the installed
   `semantic-release` over fixture repositories and observes the version it
-  decides on; `scripts/tests/test_semantic_release_workflow.py` refuses a
-  tag trigger that is not a glob of the allowed shape, and runs
-  `scripts/release/release-versions.sh` to show that an invalid version is
-  refused before a build.
+  decides on. The module that refused a tag trigger that is not a glob of the
+  allowed shape, and ran `scripts/release/release-versions.sh` to show that an
+  invalid version is refused before a build, was removed in PR #3674 — those
+  two checks are no longer automated.
 - The limitation stays written down: no test pushes a tag to GitHub, so the
   matching of the trigger is proved against the documented semantics of the
   filter patterns, not against a live run.

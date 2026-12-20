@@ -464,6 +464,16 @@ The GitHub App that pushes the tag is a fifth, narrower identity: it can write
 contents and releases, and nothing else. It has no signing key, no package
 repository credential and no access to the environments.
 
+The third-party actions these workflows run are a sixth thing on the list: they
+run with the permissions of the workflow, and one of them — the one that
+mints the GitHub App token — runs with the identity that may create tags and
+drafts. They are therefore pinned to the commit of an upstream release, and
+the release they came from is named in a comment beside the SHA. A version tag
+is a promise the upstream repository may break between two runs of the
+pipeline; a commit is a fact. Dependabot still proposes the updates: it reads
+the SHA and the version comment and offers the next release as an ordinary
+version bump.
+
 ## The environments
 
 | Environment | Secrets | Jobs that name it |
@@ -871,10 +881,7 @@ opinion.
 | The version facts of a tag | `scripts/release/release-versions.sh` |
 | The wait for the release draft | `scripts/release/wait-for-release-draft.sh` |
 | The policy's own tests | `scripts/tests/test_release_policy.py` |
-| The version workflow's own tests | `scripts/tests/test_semantic_release_workflow.py` |
-| The title check's own tests | `scripts/tests/test_pr_title_check.py` |
 | The version facts' own tests | `scripts/tests/test_release_versions.py` |
-| The publisher's own tests | `scripts/tests/test_release_update_channels.py` |
 | The specification of the release system | `specs/017-release-pipeline/spec.md` — what the pipeline has to be, not how to run it |
 | The register of the specification | `specs/017-release-pipeline/traceability.md` — every requirement, the file that implements it and the test that checks it |
 | The decisions | `docs/decisions/2026-12-16-*.md`, `docs/decisions/2026-12-17-*.md`, `docs/decisions/2026-12-18-*.md` |

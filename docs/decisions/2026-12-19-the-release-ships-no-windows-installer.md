@@ -115,8 +115,9 @@ release whose file set nobody promised.
 - `.github/workflows/release.yml` has no `desktop-windows*` job, no
   `windows-signing` environment, and no `WINDOWS_CERT_*` secret. The
   regression test `test_the_release_ships_no_windows_installer` in
-  `scripts/tests/test_release_update_channels.py` holds that line: the job,
-  the environment and the secret must not come back silently.
+  `scripts/tests/test_release_update_channels.py` held that line: the job,
+  the environment and the secret must not come back silently. The module was
+  removed in PR #3674, so that line is no longer held by a gate.
 - `docs/how-to/release.md` and `docs/how-to/update-channels.md` describe a
   release of the APK, the `.deb` and the `.rpm`. The permission matrix and
   the environment table have one row less each.

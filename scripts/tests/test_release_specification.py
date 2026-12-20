@@ -125,7 +125,12 @@ class OpenRequirementTest(SpecificationTest):
     def test_an_open_requirement_names_an_issue_that_exists(self):
         # The issue numbers are the ones the specification itself names; a typo in a
         # register that no machine reads is how an open requirement gets forgotten.
-        known = {"#3578", "#3636", "#3637", "#3638", "#3639", "#3640", "#3648"}
+        known = {
+            "#3578", "#3636", "#3637", "#3638", "#3639", "#3640", "#3648",
+            # #3674 — the PR that removed the release-invariant test modules; the
+            # requirements they used to cover are now open against it.
+            "#3674",
+        }
         for fr, (issue, _) in sorted(self.open_items.items()):
             self.assertIn(issue, known, f"{fr}: неизвестный issue {issue}")
 

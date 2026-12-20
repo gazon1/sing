@@ -199,19 +199,14 @@ publisher makes at the end.
   enforces the same grammar before merge — inside the gate that blocks the
   merge, so a malformed title cannot silently disappear from the notes (ADR
   `docs/decisions/2026-12-18-the-pr-title-check-is-part-of-the-merge-gate.md`).
-- The two workflows are pinned by tests as well. `scripts/tests/test_semantic_release_workflow.py`
-  asserts that the release workflow is reusable and has no CI polling of its
-  own, that the production caller in `ci.yml` needs the `ci-gate` job and runs
-  only on a push to `main`, that the commit is contained in `main` and is
-  `main`'s tip, that the tag is pushed with the App token and that the dry run
-  publishes nothing. It also runs the publisher's verdict step against a
-  controlled `gh` answer: an old success does not pass for a newer failure, a
-  missing, unfinished, cancelled or failed check does not pass, a check of
-  another SHA does not pass, and an API that cannot answer does not release.
-  `scripts/tests/test_pr_title_check.py` runs the real linter over the
-  examples the convention names — `feat`, `fix`, `perf`, `docs`, `chore` and a
-  breaking change pass, a title that is not a Conventional Commit fails with a
-  message that says why.
+- The two workflows were pinned by tests as well. The modules that held
+  those properties — `scripts/tests/test_semantic_release_workflow.py` for the
+  shape of the two workflows and the publisher's verdict step, and
+  `scripts/tests/test_pr_title_check.py` for the real PR-title linter — were
+  removed in PR #3674, so the properties this decision describes are no longer
+  checked automatically. The behaviour itself did not change: the workflow is
+  still reusable, the production caller still needs the `ci-gate` job and runs
+  only on a push to `main`, and the tag is still pushed with the App token.
 - The version of the *next* release is not known before the release commits are
   merged. That is inherent to deriving the version from the commits, and it is
   why the Android `versionCode` is derived from the commit count rather than
@@ -236,7 +231,5 @@ publisher makes at the end.
 - `.github/workflows/semantic-release.yml`
 - `.releaserc.json`, `package.json`, `package-lock.json`, `mise.toml`
 - `scripts/tests/test_release_policy.py`
-- `scripts/tests/test_semantic_release_workflow.py`
-- `scripts/tests/test_pr_title_check.py`
 - `docs/how-to/release.md`
 - `docs/decisions/2026-12-16-the-release-pipeline-is-scoped-by-environments.md`

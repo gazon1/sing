@@ -457,7 +457,7 @@ lint-changed:
 # ---------------------------------------------------------------------------
 
 [group('docs')]
-[doc('Audit docs: frontmatter, size budgets, dead refs, supersede chains, DIGEST')]
+[doc('Audit docs: licence boundary, provenance registry, DIGEST')]
 [working-directory(justfile_directory())]
 docs-audit:
     #!/bin/bash

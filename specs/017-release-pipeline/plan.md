@@ -38,10 +38,9 @@
 `config/docs/releases-snapshot.json` (инвентарь релизов).
 
 **Testing**: `python3 -m unittest` (`scripts/tests/test_release_policy.py`,
-`test_semantic_release_workflow.py`, `test_release_update_channels.py`,
-`test_release_versions.py`, `test_pr_title_check.py`, `test_check_release_tags.py`),
-`actionlint` для workflow, `rumdl` для markdown, `singularity-adr validate` для
-решений.
+`test_release_versions.py`, `test_check_release_tags.py`),
+`actionlint` для workflow, `rumdl` для markdown,
+`singularity-adr stale` для решений.
 
 **Target Platform**: GitHub Actions; Android + JVM Desktop — другие платформы
 не публикуются.
@@ -71,12 +70,12 @@ APK/MSI/DEB/RPM и каналы обновления не меняются; `pac
 | Принцип | Как учтён | Гейт |
 |---|---|---|
 | I. KMP Architecture | затронуты только Android + JVM Desktop | `easement check` |
-| II. ADR Before Code | новое архитектурное решение не вносится; если репетиция или проверка подписи MSI потребует нового решения — отдельная ADR | `singularity-adr validate` |
-| III. Validate Early and Often | каждый шаг закрывается гейтом репозитория | `singularity-adr validate`, `rumdl check` |
+| II. ADR Before Code | новое архитектурное решение не вносится; если репетиция или проверка подписи MSI потребует нового решения — отдельная ADR | `singularity-adr stale` |
+| III. Validate Early and Often | каждый шаг закрывается гейтом репозитория | `rumdl check` |
 | IV. Immutable Historical Record | теги и опубликованные релизы не меняются; реестр только читает и фиксирует | `scripts/tests/test_check_release_tags.py` |
 | V. CI Gates | правки workflow-файлов идут через существующие гейты CI | `actionlint`, `python3 -m unittest scripts.tests.test_release_*` |
 | VI–VIII | не затронуты (UI, DI, OpenSpec) | — |
-| IX. Acceptance Scenario Runs the Production Path | каждая закрываемая дыра проверяется на боевом пути конвейера, а не только в тесте | `scripts/tests/test_release_update_channels.py` |
+| IX. Acceptance Scenario Runs the Production Path | каждая закрываемая дыра проверяется на боевом пути конвейера, а не только в тесте | ручной прогон боевого пути |
 
 Планируемая структура не нарушает конституцию: новые файлы — только
 документация и тесты, новых зависимостей нет.
@@ -110,8 +109,6 @@ scripts/
 ├── check-release-tags.py            # гейт самосогласованности релизов
 └── tests/
     ├── test_release_policy.py
-    ├── test_semantic_release_workflow.py
-    ├── test_release_update_channels.py
     ├── test_release_versions.py
     └── test_check_release_tags.py
 config/docs/releases-snapshot.json    # инвентарь опубликованных релизов

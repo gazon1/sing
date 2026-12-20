@@ -104,5 +104,5 @@ a build that had no credential, and it is never published.
   the environments and the least-privilege permissions this split refines.
 - `docs/decisions/2026-11-19-a-release-without-a-windows-certificate-still-ships.md` —
   why the MSI is optional for a release.
-- `scripts/tests/test_release_update_channels.py` — the tests that read the
-  workflow and prove the boundary.
+- The test module that read the workflow and proved the boundary was removed in
+  PR #3674 — the boundary is no longer checked automatically.
