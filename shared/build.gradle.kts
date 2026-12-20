@@ -1,5 +1,6 @@
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFile
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.CacheableTask
@@ -9,6 +10,7 @@ import org.gradle.process.ExecOperations
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.File
 import java.io.IOException
+import java.io.StringReader
 import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -169,10 +171,22 @@ fun appConfigEnvVariables(text: String): List<AppConfigVariable> =
  *
  * The file is optional — a checkout without one is a supported checkout —
  * and a missing file is an empty set of values, not a failure.
+ *
+ * The file is the one in the root of the checkout, unless a build points
+ * the channel at another one with the `appConfig.localProperties`
+ * property. A check that has to prove what the channel reads cannot use the
+ * developer's own file: it would have to write to it, and a check that
+ * writes to a developer's file is a check that breaks their checkout.
  */
+val appConfigLocalPropertiesFile: Provider<RegularFile> =
+    providers
+        .gradleProperty("appConfig.localProperties")
+        .map { rootProject.layout.projectDirectory.file(it) }
+        .orElse(rootProject.layout.projectDirectory.file("local.properties"))
+
 val appConfigLocalProperties: Provider<String> =
     providers
-        .fileContents(rootProject.layout.projectDirectory.file("local.properties"))
+        .fileContents(appConfigLocalPropertiesFile)
         .asText
         .orElse("")
 
@@ -189,22 +203,23 @@ val appConfigLocalProperties: Provider<String> =
  * the build script is evaluated: a value read at configuration time would be
  * captured by the configuration cache, and a build that reused the entry
  * would keep the value of the build before it.
+ *
+ * The checkout's own file is read as a Java PROPERTIES file, and not as a
+ * list of `key=value` lines. `local.properties` is the file the platform's
+ * own build reads, and it is read by `java.util.Properties` everywhere else
+ * in the ecosystem; a hand-written parser that accepts `=` and nothing else
+ * rejects the other forms of that format — `key: value`, `key value`, the
+ * escaped characters and the continued lines — and rejects them silently,
+ * which is the worst way to reject a file. The standard parser reads every
+ * form the format allows, and a malformed file is a failed build rather than
+ * an empty configuration.
  */
 fun appConfigEnvValues(text: String): Map<String, String> {
     val local =
-        appConfigLocalProperties
-            .get()
-            .lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("#") }
-            .mapNotNull { line ->
-                val separator = line.indexOf('=')
-                if (separator < 0) {
-                    null
-                } else {
-                    line.substring(0, separator).trim() to line.substring(separator + 1).trim()
-                }
-            }.toMap()
+        Properties()
+            .apply { load(StringReader(appConfigLocalProperties.get())) }
+            .entries
+            .associate { (key, value) -> key.toString() to value.toString() }
     return appConfigEnvVariables(text)
         .mapNotNull { (name, localKey) ->
             val value =

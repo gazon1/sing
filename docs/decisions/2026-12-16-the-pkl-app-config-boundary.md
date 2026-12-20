@@ -500,6 +500,23 @@ The environment wins, because a build that says what it wants says it louder tha
 a file that says what it usually wants. The keys of the second channel are declared
 in the fourth column of the allowlist file, so the two channels cannot drift apart.
 
+**The format of the checkout's own file.** `local.properties` is read as a Java
+PROPERTIES file — with `java.util.Properties`, the parser the Android plugin and
+every other tool of the ecosystem reads it with. The format has more than one
+spelling of a pair (`key=value`, `key: value`, `key value`), it has escaped
+characters, and it has continued lines. A parser that knows `=` and nothing else
+reads a SUBSET of the format, and the entries it does not read are values the
+build silently does not have — a build that runs against a configuration its author
+did not write, with nothing in the log to say so. A file the standard parser
+refuses is a FAILED build and not an empty configuration: an empty configuration
+is a build that runs against something nobody wrote.
+
+The channel can be pointed at another file with the `appConfig.localProperties`
+property — the same way the allowlist and the configuration directory are pointed
+elsewhere. A check that proves what the channel reads cannot use the checkout's own
+file: it would have to write to it, and a check that writes to the file of the
+developer who runs it breaks that developer's checkout.
+
 **What the evaluation may read.** Exactly the approved names, and nothing else: the
 evaluator runs with a sanitized environment that holds the approved names and no
 PATH, no HOME and no variable of the shell that started the build. The values are
