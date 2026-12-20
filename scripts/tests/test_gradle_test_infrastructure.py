@@ -51,6 +51,59 @@ class GradleTestInfrastructureTest(unittest.TestCase):
         self.assertIn('androidApp/src/test/kotlin', model[':androidApp:test'].roots)
         self.assertNotIn(':mvi:testAndroidHostTest', model)
 
+    def test_cross_process_classpath_preserves_the_source_set_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            init = pathlib.Path(tmp) / 'classpath.gradle'
+            init.write_text('''
+import java.lang.reflect.Proxy
+import java.lang.reflect.InvocationHandler
+import org.gradle.api.internal.file.FileCollectionInternal
+import org.gradle.api.tasks.testing.Test
+
+// A FileCollection can expose its unordered Set view in a different order
+// from its classpath. Keep the real source-set collection as the delegate.
+def reverseSetView = gradle.startParameter.projectProperties.containsKey('reverseClasspathSetView')
+gradle.beforeProject { project ->
+    if (project.path != ':import-cli') return
+    if (reverseSetView) {
+        project.pluginManager.withPlugin('java') {
+            def sourceSet = project.extensions.getByName('sourceSets').getByName('test')
+            def runtime = sourceSet.runtimeClasspath
+            sourceSet.runtimeClasspath = Proxy.newProxyInstance(
+                FileCollectionInternal.class.classLoader,
+                [FileCollectionInternal] as Class[],
+                { proxy, method, args ->
+                    if (method.name == 'getFiles') {
+                        return new LinkedHashSet(runtime.files.toList().reverse())
+                    }
+                    return method.invoke(runtime, args)
+                } as InvocationHandler,
+            )
+        }
+    }
+    project.tasks.withType(Test).configureEach { test ->
+        if (test.name != 'test') return
+        def runtime = project.extensions.getByName('sourceSets').getByName('test').runtimeClasspath
+        def expected = runtime.asPath
+        def actual = test.systemProperties['synthetic.test.classpath']
+        assert expected
+        if (reverseSetView) {
+            assert runtime.files.collect { it.absolutePath }.join(File.pathSeparator) != expected
+        }
+        if (actual != expected) {
+            throw new GradleException('synthetic.test.classpath differs from runtimeClasspath.asPath')
+        }
+        assert test.extensions.extraProperties.get('externalTestPath.synthetic.test.classpath') == expected
+    }
+}
+''', encoding='utf-8')
+            args = ('verifyTestExternalInputs', '--init-script', str(init))
+            self.gradle(*args)
+            self.assertIn('Reusing configuration cache', self.gradle(*args))
+            # The proxy is a configuration-time control with deliberately
+            # independent views. The ordinary invocation above proves cache reuse.
+            self.gradle(*args, '-PreverseClasspathSetView=true', '--no-configuration-cache')
+
     def test_real_task_overrides_and_undeclared_external_input_fail(self):
         with tempfile.TemporaryDirectory() as tmp:
             init = pathlib.Path(tmp) / 'violation.gradle'
