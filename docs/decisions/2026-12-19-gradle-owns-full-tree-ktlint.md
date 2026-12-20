@@ -28,6 +28,15 @@ projects without the Java plugin. The actual repository pins are Gradle 9.9.4,
 Kotlin 2.5.0 and AGP 9.4.1 (the issue was written against different Kotlin/AGP
 pins). Functional verification uses this repository build.
 
+Both the plugin marker and implementation are published on the Gradle Plugin
+Portal. Maven Central and its Google mirror return 404 for these coordinates.
+This adds a portal dependency beyond the JDK decision in
+`2026-12-17-the-build-needs-one-jdk-not-a-portal-plugin.md`: a cold CI runner
+failed to resolve the marker on 2026-12-20 even though the portal later returned
+HTTP 200. Settings resolve the marker's sole dependency,
+`org.jlleitschuh.gradle:ktlint-gradle`, directly with the requested catalog version.
+The portal still hosts that implementation and cold resolution is part of CI.
+
 A default plugin source-set sweep omits standalone builds, inactive conditional
 modules and some fixtures, and can request generated Compose sources. The
 plugin check/format source API receives Git's tracked and non-ignored untracked

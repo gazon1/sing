@@ -28,10 +28,9 @@ pluginManagement {
         // Central stays in the list as the fallback for whatever the mirror
         // does not carry.
         //
-        // The plugin portal stays last, as the fallback for whatever the
-        // mirror does not carry. Nothing in this build NEEDS it: the plugins
-        // that used to make the portal mandatory (the foojay toolchain
-        // resolver) are gone — see the ADR below.
+        // The plugin portal stays last. The ktlint implementation is published
+        // there, and the build resolves it directly below after a cold CI marker
+        // lookup failed. The JDK resolver remains removed (see the ADR below).
         maven {
             name = "MavenCentralGoogleMirror"
             url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
@@ -83,6 +82,11 @@ pluginManagement {
     // plugin-marker artifact, so the plugins DSL alone can't resolve it.
     resolutionStrategy {
         eachPlugin {
+            // The published marker's only dependency is this implementation.
+            // Resolve it directly using the version from the catalog.
+            if (requested.id.id == "org.jlleitschuh.gradle.ktlint") {
+                useModule("org.jlleitschuh.gradle:ktlint-gradle:${requested.version}")
+            }
             if (requested.id.id == "koin") {
                 useModule("io.insert-koin:koin-gradle-plugin:${requested.version}")
             }
