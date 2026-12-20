@@ -74,16 +74,25 @@ on:
     branches: [main]
 ```
 
-and the job's condition is where the pull request comes from:
+and the job's condition is where the pull request comes from — the branch AND
+the repository it lives in:
 
 ```yaml
-if: github.event.pull_request.head.ref == 'dev'
+if: >-
+  github.event.pull_request.head.ref == 'dev' &&
+  github.event.pull_request.head.repo.full_name == 'gazon1/sing'
 ```
 
 `head.ref` is the question that distinguishes the merge of `dev` from a hotfix
 into `main` — a hotfix is not this lane's merge, and it does not get this lane.
 For such a pull request the job is skipped, and a skipped check does not stand
 in the way of its merge.
+
+The name of the branch alone is not the whole question. A fork of this
+repository can carry a branch called `dev` as well, and a pull request from it
+is not this repository's merge of its own `dev` — it is somebody else's change
+wearing the same name. The lane reads the whole identity of the source: the
+branch is `dev` AND the branch lives in `gazon1/sing`.
 
 A push into `main` is NOT the trigger: a push does not say whether the push
 was the merge of `dev` or a hotfix, and a lane that runs for both runs for a
@@ -96,6 +105,41 @@ status context on `main` — `Migrations` — so GitHub refuses the merge while 
 is red. The checkout is the merge ref, the tree the merge would produce, so
 the lane judges the same tree the merge would land and not the tip of the
 pull request's head.
+
+**The requirement is a fact about the repository, and it is read, not
+assumed.** `gh api repos/gazon1/sing/branches/main/protection` answers
+`required_status_checks.contexts = ["CI gate", "easement", "Migrations"]`,
+`strict: true`, `enforce_admins: true`; the same call for `dev` answers
+`["CI gate", "easement"]`, and `gh api repos/gazon1/sing/rulesets` answers
+`[]` — the protection is the branch protection, and there is no ruleset beside
+it.
+
+**The enabling of the gate is a sequence, and every step of it is
+observable.** A required context that nobody reports is not an open gate, it is
+a closed one: GitHub holds the merge at "Expected — Waiting for status to be
+reported" until the check run arrives. The workflow alone is therefore not
+enough; the check run is what the protection reads.
+
+The workflow does not have to wait for `main`. GitHub resolves the workflow
+files of a `pull_request` event out of the merge ref of the pull request, so a
+workflow that arrives with the branch is a workflow that runs. The proof is in
+this repository: `.github/workflows/pr-title.yml` was introduced by pull
+request #3674, and its first run (2026-12-17, run 49976514082) happened while
+the file was not yet on `dev` — it arrived there on 2026-12-20.
+
+So the sequence is:
+
+1. The workflow is on `dev` — it arrives with this change.
+2. The pull request `dev` → `main` is opened; the merge ref carries the
+   workflow, and the lane runs on the tree the merge would produce.
+3. The name of the check run is read from the API of that commit and compared
+   with the required context. The job is named `Migrations` and the context is
+   `Migrations`, but the name is read, not assumed.
+4. A pull request into `main` that carries a broken migration is refused. The
+   pattern is pull request #3657, which proved the rule of the previous
+   required context.
+5. Only after that is the gate a gate. Until then it is configured, and this
+   record says so.
 
 **PostgreSQL is the authority on the application of the corpus.** The check that
 reported repeated declarations is gone. PostgreSQL can accept an index name
@@ -184,7 +228,15 @@ reports earlier than the merge, at the cost of every pull request.
   reports it uploaded.
 - `Migrations` is a required status context on `main`, next to `CI gate` and
   `easement`. A merge that carries a broken migration is refused by GitHub
-  until the lane is green.
+  until the lane is green — and a merge that carries a good migration is
+  refused too, until the lane has reported on it: a required context that
+  nobody reports is a closed door, not an open one.
+- The gate is configured on `main` before it has been observed. Until the
+  sequence above has run — the lane has produced a check run named
+  `Migrations` on a pull request into `main`, and a pull request with a broken
+  migration has been refused because of it — the arrangement is a requirement
+  without a proof, and this record says so rather than claiming a gate that
+  nobody has seen block a merge.
 - A pull request into `main` that does not come from `dev` — a hotfix — skips
   the job, and a skipped check does not stand in the way of its merge.
 - The quick lane's timeout is back to 25 minutes. It was 40 for the suite's
