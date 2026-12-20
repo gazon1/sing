@@ -61,7 +61,11 @@ object AdrSurface {
             AdrCommandSpec("read", "read <slug>", "one decision, with its body"),
             AdrCommandSpec("search", "search <query>", "find decisions by title, tags or body"),
             AdrCommandSpec("update", "update <slug> <status> [by]", "change status, never the body (#509)"),
-            AdrCommandSpec("stale", "stale [--days N] [--status S]", "decisions older than the review threshold (#521)"),
+            AdrCommandSpec(
+                "stale",
+                "stale [--days N] [--status S]",
+                "decisions older than the review threshold (#521)",
+            ),
             AdrCommandSpec("version", "version [--check]", "which build this is, and does it match the checkout"),
         )
 

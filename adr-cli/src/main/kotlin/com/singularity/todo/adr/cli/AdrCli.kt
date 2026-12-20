@@ -61,15 +61,10 @@ data class ParsedArgs(
                 val arg = argv[i]
                 when {
                     arg == "--json" -> json = true
-
                     arg == "--check" -> check = true
-
                     arg == "--days" -> days = argv.getOrNull(i + 1)?.toIntOrNull()
-
                     arg == "--status" -> status = argv.getOrNull(i + 1)
-
                     arg == "--review-by" -> reviewBy = argv.getOrNull(i + 1)
-
                     else -> rest += arg
                 }
                 // Skip the value of a flag that takes one; otherwise the value
@@ -488,4 +483,3 @@ data class StaleResult(val days: Int, val status: String, val entries: List<Stal
 
 @Serializable
 data class StaleEntry(val slug: String, val date: String, val ageDays: Int)
-
