@@ -41,7 +41,17 @@ jobs:
     # FROM `dev`. A hotfix into `main` is not this merge, and the lane is not
     # written for it. The job is skipped for such a pull request, and a
     # skipped check does not stand in the way of its merge.
-    if: github.event.pull_request.head.ref == 'dev'
+    #
+    # The name of the branch alone is not the question. A fork of this
+    # repository can carry a branch called `dev` too, and a pull request from
+    # it is not this repository's merge of its own `dev` — it is somebody
+    # else's change wearing the same name. The lane reads the whole identity
+    # of the source: the branch is `dev` AND the branch lives in
+    # `gazon1/sing`. A pull request from a fork is skipped, and a skipped
+    # check does not stand in the way of its merge either.
+    if: >-
+      github.event.pull_request.head.ref == 'dev' &&
+      github.event.pull_request.head.repo.full_name == 'gazon1/sing'
     runs-on: ubuntu-24.04
     # The suite starts five containers and applies the chain in each of them.
     # The ceiling is the job's own timeout: a lane that hangs is a lane that
