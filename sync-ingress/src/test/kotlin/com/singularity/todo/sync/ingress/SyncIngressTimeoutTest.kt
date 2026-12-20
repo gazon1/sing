@@ -151,43 +151,88 @@ class SyncIngressTimeoutTest {
         /** How many requests reached the database. */
         val requests = AtomicInteger()
 
+        /** Whether the database has been closed. */
+        @Volatile
+        private var closed = false
+
+        /** The thread that accepts the connections. */
+        private val worker: Thread
+
         init {
-            Thread {
-                while (!server.isClosed) {
-                    val socket =
-                        try {
-                            server.accept()
-                        } catch (_: IOException) {
-                            return@Thread
-                        }
-                    requests.incrementAndGet()
-                    // The socket is held open and silent: the connection is
-                    // there, the answer never comes. It is NOT closed after
-                    // the first bytes - a closed socket is a different
-                    // failure (a broken connection), and the failure under
-                    // test is a server that says nothing.
-                    try {
-                        socket.soTimeout = 60_000
-                        held += socket
-                        val input = socket.getInputStream()
-                        while (true) {
-                            val read = input.read(ByteArray(64))
-                            if (read < 0) break
-                        }
-                    } catch (_: Exception) {
-                        // The caller went away, or the read timed out.
-                    } finally {
-                        socket.close()
-                        held -= socket
-                    }
+            worker =
+                Thread { acceptLoop() }.apply {
+                    isDaemon = true
+                    start()
                 }
-            }.apply { isDaemon = true }.start()
+        }
+
+        /**
+         * The accepting loop.
+         *
+         * Every accepted socket is held open and silent: the connection is
+         * there, the answer never comes. It is NOT closed after the first
+         * bytes - a closed socket is a different failure (a broken
+         * connection), and the failure under test is a server that says
+         * nothing.
+         */
+        private fun acceptLoop() {
+            while (!closed && !server.isClosed) {
+                val socket =
+                    try {
+                        server.accept()
+                    } catch (_: IOException) {
+                        return
+                    }
+                requests.incrementAndGet()
+                try {
+                    socket.soTimeout = READ_TIMEOUT_MS
+                    held += socket
+                    val input = socket.getInputStream()
+                    while (!closed && !socket.isClosed) {
+                        val read = input.read(ByteArray(64))
+                        if (read < 0) break
+                    }
+                } catch (_: Exception) {
+                    // The caller went away, the socket was closed under the
+                    // read, or the read timed out.
+                } finally {
+                    runCatching { socket.close() }
+                    held -= socket
+                }
+            }
         }
 
         fun url(): String = "http://127.0.0.1:" + server.localPort + "/rest/v1"
 
+        /**
+         * Closes the database, and everything it is holding.
+         *
+         * Closing the server socket alone is not enough: the sockets it
+         * accepted are still open, and the thread reading from them is still
+         * blocked on a read that may not end for a minute. A test that leaves
+         * that behind leaves a background thread and an open connection behind
+         * with it, and a suite that runs the test many times leaves many.
+         *
+         * So the close closes the server, closes every socket it accepted - a
+         * closed socket ends the blocked read - and waits for the thread to
+         * finish, with a bounded wait: a thread that does not stop is a bug in
+         * the test, and waiting for it for ever would hide it.
+         */
         override fun close() {
-            server.close()
+            if (closed) return
+            closed = true
+            runCatching { server.close() }
+            val sockets = synchronized(held) { held.toList() }
+            sockets.forEach { socket -> runCatching { socket.close() } }
+            worker.join(JOIN_TIMEOUT_MS)
+        }
+
+        private companion object {
+            /** How long a held socket waits for bytes before giving up. */
+            const val READ_TIMEOUT_MS = 60_000
+
+            /** How long the close waits for the accepting thread to stop. */
+            const val JOIN_TIMEOUT_MS = 5_000L
         }
     }
 

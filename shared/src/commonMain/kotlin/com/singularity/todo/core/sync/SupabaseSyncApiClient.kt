@@ -67,7 +67,11 @@ class SupabaseSyncApiClient(
             }
         // A refused batch is a failure, not an empty answer: nothing in it was
         // applied, and the queued work is still queued.
-        return when (val outcome = readBatchPushOutcome(body.readObject("the batch push response"))) {
+        val outcome =
+            readAnswer(PUSH) {
+                readBatchPushOutcome(body.readObject("the batch push response"))
+            }
+        return when (outcome) {
             is BatchPushOutcome.Applied -> {
                 metrics.record(JSON_WIRE, PUSH, OK)
                 BatchPushResponse(results = outcome.results)
@@ -88,10 +92,13 @@ class SupabaseSyncApiClient(
             callRpc("sync_events_since") { function ->
                 rpc.call(function, legacyEventsSincePayload(sinceLsn, limit))
             }
-        val array =
-            body.readJson("the event feed") as? JsonArray
-                ?: throw malformed("the event feed was not a list; the cursor cannot advance past it")
-        val events = array.map { it.jsonObject.toSyncEvent() }
+        val events =
+            readAnswer(PULL) {
+                val array =
+                    body.readJson("the event feed") as? JsonArray
+                        ?: throw malformed("the event feed was not a list; the cursor cannot advance past it")
+                array.map { it.jsonObject.toSyncEvent() }
+            }
         metrics.record(JSON_WIRE, PULL, OK)
         return events
     }
@@ -105,15 +112,18 @@ class SupabaseSyncApiClient(
             callRpc("sync_events_since") { function ->
                 rpc.call(function, eventsSincePayload(sinceLsn, limit, capabilities))
             }
-        return readEventsPage(body, sinceLsn, limit)
+        return readAnswer(PULL) { readEventsPage(body, sinceLsn, limit) }
     }
 
     override suspend fun getProfileSnapshot(): ProfileSnapshot {
         val body =
             callRpc("sync_profile_snapshot") { function ->
                 rpc.call(function, profileSnapshotPayload())
-            }.readObject("the profile snapshot")
-        val snapshot = readProfileSnapshot(body)
+            }
+        val snapshot =
+            readAnswer(SNAPSHOT) {
+                readProfileSnapshot(body.readObject("the profile snapshot"))
+            }
         metrics.record(JSON_WIRE, SNAPSHOT, OK)
         return snapshot
     }
@@ -180,6 +190,11 @@ class SupabaseSyncApiClient(
     override suspend fun testConnection(): Result<Unit> =
         runCatchingCancellable {
             callRpc("sync_health") { function -> rpc.call(function, JsonObject(emptyMap())) }
+            // The health check succeeded: the server answered, and the answer
+            // was a health. The counter is recorded here, and not where the
+            // bytes arrived - an answer that cannot be read is not a health
+            // check that worked.
+            metrics.record(JSON_WIRE, HEALTH, OK)
         }
 
     /**
@@ -254,18 +269,57 @@ class SupabaseSyncApiClient(
             else -> HEALTH
         }
 
+    /**
+     * The answer, read - and counted as it went.
+     *
+     * An answer this build cannot read is a `malformed` outcome: the request
+     * reached the server and the server answered, but what it said is not
+     * what this endpoint answers with. That is a different failure from a
+     * call that never arrived, and the counters have to keep the two apart -
+     * the same way the binary transport keeps them apart.
+     *
+     * The success counter is NOT written here: it is written by the caller,
+     * after the answer was read and understood. A 2xx is not a successful sync,
+     * and a counter that says otherwise is a counter the rollout cannot trust.
+     */
+    private suspend inline fun <T> readAnswer(
+        operation: String,
+        read: () -> T,
+    ): T =
+        try {
+            read()
+        } catch (e: CancellationException) {
+            // A cancelled coroutine is not a malformed answer: the request
+            // was abandoned, and the counter must not say the server sent
+            // something unreadable.
+            throw e
+        } catch (e: AppError) {
+            if (e.code == SyncTransportMetrics.MALFORMED_RESPONSE_CODE) {
+                metrics.record(JSON_WIRE, operation, MALFORMED)
+            }
+            throw e
+        }
+
     private companion object {
-        /** The name this transport counts itself under. */
-        const val JSON_WIRE = "json"
+        /**
+         * The names this transport counts itself under.
+         *
+         * They are the shared vocabulary, not a copy of it: the outcome
+         * names live in [SyncTransportMetrics], so that the JSON wire and the
+         * binary wire cannot drift into two definitions of "success" - and
+         * then two tables where the rollout reads one.
+         */
+        const val JSON_WIRE = SyncTransportMetrics.JSON_WIRE
 
-        const val PUSH = "push"
-        const val PULL = "pull"
-        const val SNAPSHOT = "snapshot"
-        const val HEALTH = "health"
+        const val PUSH = SyncTransportMetrics.PUSH
+        const val PULL = SyncTransportMetrics.PULL
+        const val SNAPSHOT = SyncTransportMetrics.SNAPSHOT
+        const val HEALTH = SyncTransportMetrics.HEALTH
 
-        const val OK = "ok"
-        const val REJECTED = "rejected"
-        const val FAILED = "failed"
+        const val OK = SyncTransportMetrics.OK
+        const val REJECTED = SyncTransportMetrics.REJECTED
+        const val FAILED = SyncTransportMetrics.FAILED
+        const val MALFORMED = SyncTransportMetrics.MALFORMED
 
         /**
          * The code for the class that means "something else went wrong".
