@@ -18,7 +18,21 @@ import kotlinx.serialization.json.JsonObject
  */
 @Serializable
 data class BatchPushRequest(
-    val protocolVersion: Int = 1,
+    /**
+     * The protocol version this batch speaks, or `null` when the batch says
+     * nothing about it.
+     *
+     * The three states are three states: the field is absent, the field
+     * carries a version, or the field carries something the server cannot
+     * read. The server reads an absent version as a LEGACY batch - one that
+     * speaks the oldest version it still accepts - and reads an unreadable
+     * one as a request it cannot understand. A model that cannot say "absent"
+     * would have to pick one of them, and the pick would be silent.
+     *
+     * The default is the version this build speaks, so a batch built by the
+     * app says it, exactly as it always has.
+     */
+    val protocolVersion: Int? = 1,
     val deviceId: String,
     val profileId: String,
     val patches: List<DeltaPatch>,
@@ -45,7 +59,17 @@ data class DeltaPatch(
     val entityId: String,
     val entityType: DocType,
     val baseVersion: Long,
-    val protocolVersion: Int = 1,
+    /**
+     * The protocol version this patch speaks, or `null` when the patch says
+     * nothing about it.
+     *
+     * A patch that says nothing is a LEGACY patch, and the server gives it the
+     * oldest version it still accepts - which is not the same thing as a patch
+     * that claims the current version. The value is nullable so that the three
+     * states survive the trip from the wire to the server's arguments: absent,
+     * a version, and a version the server will refuse.
+     */
+    val protocolVersion: Int? = 1,
     val isDelete: Boolean = false,
     val ops: List<FieldChange> = emptyList(),
     /** Hybrid logical clock the server orders this patch by. */

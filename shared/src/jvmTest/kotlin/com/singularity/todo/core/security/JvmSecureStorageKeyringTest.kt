@@ -23,6 +23,16 @@ import kotlin.test.assertNull
  *    that came back and then went away again made the file answer with the
  *    value from **before** — an old API key, an old refresh token, with no
  *    error anywhere.
+ *
+ * ## Why the key material is pinned here
+ *
+ * The fallback file's key is derived from `user.home` by default, and
+ * `user.home` is process-global: the test suite runs classes concurrently in
+ * one JVM, and another test that redirects it changes the key under a store
+ * that is in use. The read that follows the write then cannot decrypt what
+ * the write encrypted, and the store reports corruption where there is none.
+ * The sibling test `JvmSecureStorageRecoveryTest` pins the material for the
+ * same reason; this one pins it too.
  */
 @Tag("fast")
 class JvmSecureStorageKeyringTest {
@@ -39,6 +49,8 @@ class JvmSecureStorageKeyringTest {
             fun make() =
                 object : JvmSecureStorage() {
                     override val fallbackFile: Path = this@JvmSecureStorageKeyringTest.secureBin
+
+                    override fun keyMaterial(): String = KEY_MATERIAL
 
                     override fun secretToolAvailable() = true
 
@@ -151,6 +163,8 @@ class JvmSecureStorageKeyringTest {
                 object : JvmSecureStorage() {
                     override val fallbackFile: Path = this@JvmSecureStorageKeyringTest.secureBin
 
+                    override fun keyMaterial(): String = KEY_MATERIAL
+
                     override fun secretToolAvailable() = keyringUp
 
                     override fun secretToolRead(key: String): String? = if (keyringUp) keyring[key] else null
@@ -200,6 +214,8 @@ class JvmSecureStorageKeyringTest {
                 object : JvmSecureStorage() {
                     override val fallbackFile: Path = this@JvmSecureStorageKeyringTest.secureBin
 
+                    override fun keyMaterial(): String = KEY_MATERIAL
+
                     override fun secretToolAvailable() = keyringUp
 
                     override fun secretToolRead(key: String): String? = if (keyringUp) keyring[key] else null
@@ -239,4 +255,57 @@ class JvmSecureStorageKeyringTest {
 
             assertNull(storage.read("never-written"))
         }
+
+    /**
+     * The store's key does not follow the global `user.home`.
+     *
+     * The failure this guards against is a test that fails only when it runs
+     * next to another test: the other test redirects `user.home`, the key
+     * under this store changes, and the read that follows the write cannot
+     * decrypt what the write encrypted. The store is this test's own, and
+     * nothing outside it can change the key.
+     */
+    @Test
+    fun `the store's key does not follow the global user home`() =
+        runTest {
+            fun make() =
+                object : JvmSecureStorage() {
+                    override val fallbackFile: Path = this@JvmSecureStorageKeyringTest.secureBin
+
+                    override fun keyMaterial(): String = KEY_MATERIAL
+
+                    // No keyring: the value goes to the file, and the file's
+                    // key is the one this test pinned.
+                    override fun secretToolAvailable() = false
+                }
+
+            make().write("other", "other credential")
+
+            val previousHome = System.getProperty("user.home")
+            try {
+                System.setProperty("user.home", tempDir.resolve("somebody-elses-home").toString())
+
+                assertEquals(
+                    "other credential",
+                    make().read("other"),
+                    "the key followed the process-global user.home",
+                )
+            } finally {
+                if (previousHome != null) {
+                    System.setProperty("user.home", previousHome)
+                } else {
+                    System.clearProperty("user.home")
+                }
+            }
+        }
+
+    private companion object {
+        /**
+         * The key material of this test's store.
+         *
+         * Pinned, so that the store's key is this test's own and no other test
+         * in the same JVM can change it under the store's feet.
+         */
+        const val KEY_MATERIAL = "jvm-secure-storage-keyring-test"
+    }
 }

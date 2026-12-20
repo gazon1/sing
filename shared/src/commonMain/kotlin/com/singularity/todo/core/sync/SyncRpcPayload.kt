@@ -88,7 +88,16 @@ fun BatchPushRequest.toWirePatches(): JsonArray =
                     put("entityId", JsonPrimitive(patch.entityId))
                     put("entityType", JsonPrimitive(patch.entityType.key))
                     put("profileId", JsonPrimitive(patch.profileId ?: profileId))
-                    put("protocolVersion", JsonPrimitive(patch.protocolVersion))
+                    // The version is written only when the patch states one. A
+                    // patch that says nothing about its version is a LEGACY
+                    // patch, and the server reads an absent key as such - the
+                    // oldest version it still accepts. Writing the current
+                    // version into it instead would turn a legacy patch into a
+                    // patch that claims to speak the current protocol, and the
+                    // two are not the same request.
+                    patch.protocolVersion?.let { version ->
+                        put("protocolVersion", JsonPrimitive(version))
+                    }
                     put("isDelete", JsonPrimitive(patch.isDelete))
                     put("ops", patch.toWireOps())
                     put("hlc", clock.toWire())

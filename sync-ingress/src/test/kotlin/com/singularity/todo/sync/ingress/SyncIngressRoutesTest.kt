@@ -3,6 +3,7 @@ package com.singularity.todo.sync.ingress
 import com.singularity.todo.core.sync.binary.SyncBinaryPaths
 import com.singularity.todo.sync.proto.v1.FieldOperation
 import com.singularity.todo.sync.proto.v1.HealthResponse
+import com.singularity.todo.sync.proto.v1.Hlc
 import com.singularity.todo.sync.proto.v1.Patch
 import com.singularity.todo.sync.proto.v1.PushRequest
 import com.singularity.todo.sync.proto.v1.PushResponse
@@ -16,6 +17,7 @@ import io.ktor.client.statement.bodyAsBytes
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
+import io.ktor.utils.io.ByteReadChannel
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Tag
@@ -222,6 +224,84 @@ class SyncIngressRoutesTest {
             )
         }
 
+    @Test
+    fun `a body within the limit is read and applied`() =
+        testApplication {
+            val backend = RecordingBackend()
+            application { syncIngressRoutes(SyncIngressCodec(backend)) }
+
+            val response =
+                client.post(SyncBinaryPaths.PUSH) {
+                    header(HttpHeaders.Authorization, AUTHORIZATION)
+                    setBody(pushRequestWithADocumentOf(WITHIN_LIMIT_BYTES))
+                }
+
+            assertEquals(HttpStatusCode.OK, response.status)
+            assertEquals(1, backend.calls.size)
+        }
+
+    @Test
+    fun `a body over the limit is refused with 413, and the database is not asked`() =
+        testApplication {
+            val backend = RecordingBackend()
+            application { syncIngressRoutes(SyncIngressCodec(backend)) }
+
+            val response =
+                client.post(SyncBinaryPaths.PUSH) {
+                    header(HttpHeaders.Authorization, AUTHORIZATION)
+                    setBody(ByteArray(MAX_REQUEST_BODY_BYTES + 1) { 7 })
+                }
+
+            assertEquals(HttpStatusCode.PayloadTooLarge, response.status)
+            assertEquals(
+                0,
+                backend.calls.size,
+                "the body was refused, and the database was still asked to apply it",
+            )
+        }
+
+    @Test
+    fun `a body over the limit is refused even when it declares no length`() =
+        testApplication {
+            val backend = RecordingBackend()
+            application { syncIngressRoutes(SyncIngressCodec(backend)) }
+
+            // A body sent as a stream has no Content-Length: the server learns
+            // its size only by reading it. A limit that trusted the header
+            // would let this one through, so the bytes that were really read
+            // are counted as well.
+            val response =
+                client.post(SyncBinaryPaths.PUSH) {
+                    header(HttpHeaders.Authorization, AUTHORIZATION)
+                    setBody(ByteReadChannel(ByteArray(MAX_REQUEST_BODY_BYTES + 1) { 7 }))
+                }
+
+            assertEquals(HttpStatusCode.PayloadTooLarge, response.status)
+            assertEquals(
+                0,
+                backend.calls.size,
+                "the body was refused, and the database was still asked to apply it",
+            )
+        }
+
+    @Test
+    fun `a body over the limit is refused before the credentials are used`() =
+        testApplication {
+            val backend = RecordingBackend()
+            application { syncIngressRoutes(SyncIngressCodec(backend)) }
+
+            // A request with no credentials is refused before the body is read
+            // at all - and that stays true when the body is too large: the
+            // refusal is 401, because the caller never got as far as the size.
+            val response =
+                client.post(SyncBinaryPaths.PUSH) {
+                    setBody(ByteArray(MAX_REQUEST_BODY_BYTES + 1) { 7 })
+                }
+
+            assertEquals(HttpStatusCode.Unauthorized, response.status)
+            assertEquals(0, backend.calls.size)
+        }
+
     /**
      * The backend, and the record of what it was asked.
      */
@@ -261,7 +341,47 @@ class SyncIngressRoutesTest {
     private companion object {
         const val AUTHORIZATION = "Bearer the-callers-own-token"
         const val OWNER = "11111111-1111-1111-1111-111111111111"
+
+        /** A body that is inside the limit, and big enough to be a real one. */
+        const val WITHIN_LIMIT_BYTES = 64 * 1024
     }
+
+    /**
+     * A push request whose one document is [size] bytes long.
+     *
+     * A real message, not a bag of bytes: the size limit is about how much the
+     * ingress is willing to read, and a body that cannot be decoded would be
+     * refused for a different reason and would prove nothing.
+     */
+    private fun pushRequestWithADocumentOf(size: Int): ByteArray =
+        PushRequest.ADAPTER.encode(
+            PushRequest(
+                device_id = "device-1",
+                profile_id = "profile-1",
+                patches =
+                    listOf(
+                        Patch(
+                            patch_id = "patch-1",
+                            entity_id = "task-1",
+                            entity_type = "task",
+                            hlc = Hlc(physical = 1_700_000_000_000L, counter = 0, node = "device-1"),
+                            ops =
+                                listOf(
+                                    FieldOperation(
+                                        field_name = "title",
+                                        set_operation =
+                                            SetOperation(
+                                                field_value =
+                                                    Value(
+                                                        string_value = "x".repeat(size),
+                                                    ),
+                                            ),
+                                    ),
+                                ),
+                        ),
+                    ),
+            ),
+        )
 
     /**
      * A backend that fails the way the thing behind it fails.

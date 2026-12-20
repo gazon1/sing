@@ -15,18 +15,22 @@ import com.singularity.todo.core.sync.SyncEvent
 import com.singularity.todo.core.sync.SyncEventType
 import com.singularity.todo.core.sync.SyncEventsPage
 import com.singularity.todo.core.sync.SyncProtocolViolation
+import com.singularity.todo.core.sync.toRpcPayload
 import com.singularity.todo.sync.proto.v1.toJsonOrNull
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonUnquotedLiteral
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.singularity.todo.sync.proto.v1.PushRequest as ProtoPushRequest
 
 /**
  * The protocol's own model, and the contract's.
@@ -386,7 +390,70 @@ class SyncProtoMapperTest {
         assertEquals(documents, roundTripped.documents)
     }
 
-    private fun patch(profileId: String?): com.singularity.todo.sync.proto.v1.Patch =
+    @Test
+    fun `a patch that says nothing about its version keeps saying nothing`() {
+        // The server reads an absent version as a LEGACY patch - one that
+        // speaks the oldest version it still accepts. Putting the current
+        // version in its place would be a claim the patch never made, and the
+        // two are different requests as soon as the oldest and the current
+        // version are not the same number.
+        val legacy = patch(protocolVersion = null)
+
+        assertNull(legacy.protocol_version, "the contract's patch says nothing about its version")
+        assertNull(legacy.toDeltaPatch().protocolVersion, "the model's patch says nothing about its version")
+
+        val arguments = batch(legacy.toDeltaPatch()).toRpcPayload()
+        val patchOnTheWire = arguments["p_patches"]!!.jsonArray.single().jsonObject
+        assertNull(
+            patchOnTheWire["protocolVersion"],
+            "the arguments must leave the version out, so the server reads the legacy rule",
+        )
+    }
+
+    @Test
+    fun `a patch that names its version keeps it`() {
+        val spoken = patch(protocolVersion = 1)
+
+        assertEquals(1, spoken.toDeltaPatch().protocolVersion)
+
+        val arguments = batch(spoken.toDeltaPatch()).toRpcPayload()
+        val patchOnTheWire = arguments["p_patches"]!!.jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive(1), patchOnTheWire["protocolVersion"])
+    }
+
+    @Test
+    fun `a patch that names a version the server will refuse keeps it`() {
+        // Zero is a version the server reads and refuses: it is outside the
+        // accepted range. It is not the same statement as a patch that says
+        // nothing, and the transport must not turn one into the other.
+        val refused = patch(protocolVersion = 0)
+
+        assertEquals(0, refused.toDeltaPatch().protocolVersion)
+
+        val arguments = batch(refused.toDeltaPatch()).toRpcPayload()
+        val patchOnTheWire = arguments["p_patches"]!!.jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive(0), patchOnTheWire["protocolVersion"])
+    }
+
+    @Test
+    fun `a request that says nothing about its version keeps saying nothing`() {
+        val legacy =
+            ProtoPushRequest(
+                device_id = "device-1",
+                profile_id = "profile-1",
+                patches = listOf(patch(protocolVersion = null)),
+            )
+
+        val model = legacy.toBatchPushRequest()
+
+        assertNull(model.protocolVersion, "the request says nothing about its version")
+        assertNull(model.toProto().protocol_version, "and it still says nothing on the way back")
+    }
+
+    private fun patch(
+        profileId: String? = null,
+        protocolVersion: Int? = null,
+    ): com.singularity.todo.sync.proto.v1.Patch =
         DeltaPatch(
             patchId = "patch-1",
             entityId = "task-1",
@@ -395,5 +462,19 @@ class SyncProtoMapperTest {
             ops = listOf(FieldChange("title", FieldOp.SET, JsonPrimitive("Buy milk"))),
             hlc = Hlc("1700000000000:0:device-1"),
             profileId = profileId,
+            protocolVersion = protocolVersion,
         ).toProto()
+
+    /**
+     * The batch the arguments are built from.
+     *
+     * The arguments the database reads are the arguments of a WHOLE batch,
+     * so a patch is put into one before it is looked at on the wire.
+     */
+    private fun batch(patch: DeltaPatch): BatchPushRequest =
+        BatchPushRequest(
+            deviceId = "device-1",
+            profileId = "profile-1",
+            patches = listOf(patch),
+        )
 }

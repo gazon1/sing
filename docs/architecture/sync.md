@@ -322,6 +322,12 @@ two merges drift.
 - **Nothing is logged.** The ingress logs no payload, no header and no token.
   The transport counts operations (`transport/operation/outcome`) and nothing
   else.
+- **The door is bounded.** The ingress reads at most 4 MiB of a request body:
+  a bigger one is answered with 413, is never decoded, and never reaches the
+  database. Its upstream has finite timeouts, so a database that goes quiet
+  ends the call instead of holding the request, its threads and the client's
+  connection for as long as it likes. See ADR
+  `2026-12-19-the-ingress-bounds-the-request-and-the-upstream.md`.
 - **The wire is chosen per request.** The app asks, before every sync call,
   whether the current project has a binary ingress. It has one: the ingress
   address sits beside the project URL and the anon key in the project's own

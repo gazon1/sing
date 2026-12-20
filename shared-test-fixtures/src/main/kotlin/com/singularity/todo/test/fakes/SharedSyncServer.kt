@@ -567,7 +567,11 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
                 data = data,
                 createdAt = this.clock.now().toEpochMilliseconds(),
                 hlc = clock,
-                protocolVersion = patch.protocolVersion,
+                // An event carries the version the SERVER speaks, not the one
+                // the patch claimed: a patch that says nothing about its
+                // version is a legacy patch, and the server answers it with
+                // its own version - which is what the real server writes.
+                protocolVersion = patch.protocolVersion ?: SyncContract.CURRENT_PROTOCOL_VERSION,
                 profileId = profileId,
             )
         prune(account, feed)

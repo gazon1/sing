@@ -93,10 +93,15 @@ fun BatchPushRequest.toProto(): ProtoPushRequest =
  * A patch whose document type this build does not know is refused rather than
  * guessed: the type names a table on the server, and a wrong guess would write
  * the user's data into the wrong row.
+ *
+ * A request that says nothing about its protocol version keeps saying
+ * nothing: the version is not filled in here. The server reads an absent
+ * version as a LEGACY request - the oldest version it still accepts - and
+ * filling the current version in would change what the request says.
  */
 fun ProtoPushRequest.toBatchPushRequest(): BatchPushRequest =
     BatchPushRequest(
-        protocolVersion = protocol_version ?: SyncContract.CURRENT_PROTOCOL_VERSION,
+        protocolVersion = protocol_version,
         deviceId = device_id,
         profileId = profile_id,
         patches = patches.map { it.toDeltaPatch() },
@@ -188,6 +193,10 @@ fun DeltaPatch.toProto(): ProtoPatch =
  * @throws AppError.Validation when the patch names a document type this build
  *   does not know. The type names a table on the server, and a guess would
  *   write the user's data into the wrong row.
+ *
+ * A patch that says nothing about its protocol version keeps saying nothing:
+ * the absence is the LEGACY state the server reads, and a version put in its
+ * place would be a claim the patch never made.
  */
 fun ProtoPatch.toDeltaPatch(): DeltaPatch =
     DeltaPatch(
@@ -195,7 +204,7 @@ fun ProtoPatch.toDeltaPatch(): DeltaPatch =
         entityId = entity_id,
         entityType = entity_type.toDocTypeOrThrow(),
         baseVersion = base_version,
-        protocolVersion = protocol_version ?: SyncContract.CURRENT_PROTOCOL_VERSION,
+        protocolVersion = protocol_version,
         isDelete = is_delete,
         ops = ops.map { it.toFieldChange() },
         hlc = hlc?.toHlc(),
