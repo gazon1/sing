@@ -2,8 +2,10 @@ package com.singularity.todo.feature.reminders
 
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.tasks.domain.model.TaskId
+import com.singularity.todo.test.fakes.FakeNotifier
 import com.singularity.todo.test.fakes.FakeReminderRepository
 import com.singularity.todo.test.fakes.FakeReminderScheduler
+import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.testReminderCleanup
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
@@ -216,6 +218,11 @@ class TaskReminderCleanupTest {
      * not have its alarm stopped is not a reason for the third member to keep its armed
      * alarm and its row: the cleanup that can be done is done, and the failure is reported
      * at the end.
+     *
+     * A cancellation that **failed outright** says even less than one that could not be
+     * confirmed, so it is treated the same way: the rows go, and the task goes with them.
+     * What would be left otherwise is a task in the active lists whose reminders were gone
+     * for good — a reminder the user asked to remove, removed without their task.
      */
     @Test
     fun `a failed cancellation does not stop the rest of the batch`() =
@@ -246,17 +253,72 @@ class TaskReminderCleanupTest {
                     wrote = true
                 }
 
-            assertTrue(result.isFailure, "the cleanup failed: $result")
-            assertFalse(wrote, "the task row is not written when the cleanup failed")
-            val failure = result.exceptionOrNull()
-            assertNotNull(failure, "the failure is reported")
-            assertEquals(ReminderCleanupStage.Cancel, (failure as ReminderCleanupFailedException).stage)
-            assertEquals("the manager stopped answering", failure.cause?.message)
+            assertTrue(result.isSuccess, "the cleanup succeeded: $result")
+            assertTrue(
+                wrote,
+                "the task row is written: a cancellation that failed does not keep the task " +
+                    "in the active lists without its reminders",
+            )
             assertNull(
                 failing.armedFor(ReminderId("r2"), userId),
                 "the alarm of the task after the failed one is stopped anyway",
             )
             assertEquals(0, repository.reminders.value.size, "the rows of every task are gone")
+        }
+
+    /**
+     * A cancellation that failed is not a reminder lost while the task stays.
+     *
+     * The defect this pins: the cleanup deleted the rows, kept the failure, and therefore
+     * did not write the task — a task left in the active lists whose reminders were gone for
+     * good. The user asked to remove the task, and the reminder was removed; the task was
+     * not, and there was no way to make the removal happen again.
+     *
+     * The alarm that may still be armed is harmless: it finds no row and shows nothing.
+     */
+    @Test
+    fun `a cancellation that failed does not leave the task behind without its reminders`() =
+        runTest {
+            val repository = FakeReminderRepository().apply { seed(reminder("r1")) }
+            val failing =
+                object : FakeReminderScheduler() {
+                    override suspend fun cancelByTask(
+                        taskId: TaskId,
+                        userId: UserId,
+                    ): ReminderCancelOutcome = error("the manager stopped answering")
+                }
+            failing.schedule(reminder("r1"))
+            val cleanup = testReminderCleanup(failing, repository)
+            var wrote = false
+
+            val result =
+                cleanup.withRemindersRemoved(taskId, userId) {
+                    wrote = true
+                }
+
+            assertTrue(result.isSuccess, "the cleanup succeeded: $result")
+            assertTrue(
+                wrote,
+                "the task row is written: the task must not stay behind without its reminders",
+            )
+            assertEquals(0, repository.reminders.value.size, "the reminder rows are gone")
+
+            // The alarm may still be armed — and it has nothing to deliver.
+            val notifier = FakeNotifier(supported = true)
+            val outcome =
+                ReminderDelivery(
+                    repository,
+                    FakeTaskRepository(),
+                    notifier,
+                    ReminderMutationCoordinator(),
+                ).fire(ReminderId("r1"), userId, 1_000L)
+
+            assertEquals(
+                ReminderDelivery.Outcome.NotFound,
+                outcome,
+                "the leftover alarm finds no row to deliver",
+            )
+            assertTrue(notifier.posts.isEmpty(), "nothing is shown for a reminder that is gone")
         }
 
     /**
@@ -350,6 +412,10 @@ class TaskReminderCleanupTest {
      * The first failure is the one that happened first, and its cause is the one that
      * explains the outcome. The failures after it are not dropped: they hang on it as
      * suppressed exceptions, so the batch says everything that went wrong.
+     *
+     * The failures here are failures of the **rows**, because those are the only ones that
+     * stop the cleanup: a cancellation that could not be confirmed is an unconfirmed
+     * cancellation, and it is diagnosed in the log rather than reported as a failure.
      */
     @Test
     fun `the first failure is kept and the later ones are attached to it`() =
@@ -360,22 +426,14 @@ class TaskReminderCleanupTest {
                 object : FakeReminderRepository() {
                     override suspend fun deleteByTask(taskId: TaskId): Result<Unit> {
                         if (taskId == first) return Result.failure(IllegalStateException("the rows are stuck"))
+                        if (taskId == second) {
+                            return Result.failure(IllegalStateException("the second rows are stuck"))
+                        }
                         return super.deleteByTask(taskId)
                     }
                 }
             repository.seed(reminder("r1", first), reminder("r2", second))
-            val scheduler =
-                object : FakeReminderScheduler() {
-                    override suspend fun cancelByTask(
-                        taskId: TaskId,
-                        userId: UserId,
-                    ): ReminderCancelOutcome {
-                        if (taskId == first) error("the manager stopped answering")
-                        if (taskId == second) error("the second manager stopped answering")
-                        return super.cancelByTask(taskId, userId)
-                    }
-                }
-            val cleanup = testReminderCleanup(scheduler, repository)
+            val cleanup = testReminderCleanup(reminderRepo = repository)
 
             val result = cleanup.withRemindersRemoved(listOf(first, second), userId) { }
 
@@ -383,18 +441,14 @@ class TaskReminderCleanupTest {
             val failure = result.exceptionOrNull()
             assertNotNull(failure, "the failure is reported")
             assertEquals(
-                "the manager stopped answering",
+                "the rows are stuck",
                 failure.cause?.message,
                 "the first failure is the reported one",
             )
             val suppressed = failure.suppressed.map { it.message }
             assertTrue(
-                suppressed.any { it?.contains("the rows are stuck") == true },
-                "the failed row deletion is attached to the first failure: $suppressed",
-            )
-            assertTrue(
-                suppressed.any { it?.contains("the second manager stopped answering") == true },
-                "the later cancellation failure is attached to the first failure: $suppressed",
+                suppressed.any { it?.contains("the second rows are stuck") == true },
+                "the later failure is attached to the first failure: $suppressed",
             )
         }
 

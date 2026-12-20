@@ -25,6 +25,12 @@ import kotlinx.coroutines.CancellationException
  *   may still be armed has nothing to deliver. Blocking the delete there would make the
  *   task undeletable for as long as the platform's scheduler is unreachable — which is
  *   the worse outcome, because it makes the cleanup impossible rather than noisy.
+ * - A cancellation that **failed outright** is the same case, and says even less: the
+ *   platform's call did not come back with an answer at all. It is treated as an
+ *   unconfirmed cancellation — the cause is logged — for the same reason. Blocking there
+ *   would leave the task in the active lists **without** its reminders: a reminder the
+ *   user asked to remove, gone anyway, and a task that cannot be deleted while the
+ *   platform is unreachable.
  * - A **failed row deletion** is the opposite: the rows are what make the leftover alarm
  *   harmless, so the write does not happen and the task stays where the user can try
  *   again.
@@ -45,10 +51,10 @@ import kotlinx.coroutines.CancellationException
  *
  * ## What a failure says
  *
- * A failed cleanup says which half failed — [ReminderCleanupStage.Cancel] or
- * [ReminderCleanupStage.Rows] — because the two mean different things to a caller that
- * reports the failure: the platform would not stop the alarms, or the rows could not be
- * deleted. The cause is the original failure.
+ * A failed cleanup says which half failed — [ReminderCleanupStage.Rows] — because the
+ * caller that reports the failure has to say what went wrong: the rows could not be
+ * deleted, while the task stayed where the user can try again. The cause is the original
+ * failure.
  */
 class TaskReminderCleanup(
     private val scheduler: ReminderScheduler,
@@ -78,7 +84,9 @@ class TaskReminderCleanup(
      *
      * Every member is attempted even when one of them fails: the cleanup that can be done
      * is done, and the first failure is what is reported. The write does not run in that
-     * case.
+     * case — but only a failure of the **rows** keeps it from running: a cancellation that
+     * could not be confirmed leaves an alarm that may still be armed, and an alarm without
+     * a row has nothing to deliver, so the task may go with its reminders.
      */
     suspend fun <T> withRemindersRemoved(
         taskIds: List<TaskId>,
@@ -132,6 +140,12 @@ class TaskReminderCleanup(
      * the tasks after it armed and undeleted: a series whose second member could not be
      * cleaned is not a reason for the third member to keep its armed alarm and its row.
      *
+     * Only a failure of the **rows** is such a failure. A cancellation that could not be
+     * confirmed — or that failed outright — is recorded in the log and nothing more: the
+     * rows are deleted anyway, and the task goes with them. A task that stays behind must
+     * keep its reminders, because a task whose reminders are gone is a reminder the user
+     * asked to remove, removed without their task.
+     *
      * The first failure is the one that is reported; the failures after it are attached
      * to it as suppressed exceptions, so a batch that failed in three places says so
      * instead of saying only the first thing that went wrong.
@@ -146,29 +160,7 @@ class TaskReminderCleanup(
     ) {
         var failure: ReminderCleanupFailedException? = null
         taskIds.forEach { taskId ->
-            val cancelled = cancelAlarms(taskId, userId)
-            if (cancelled.isFailure) {
-                failure =
-                    record(
-                        failure,
-                        ReminderCleanupFailedException(
-                            ReminderCleanupStage.Cancel,
-                            causeOf(cancelled),
-                        ),
-                    )
-            } else {
-                val outcome = cancelled.getOrNull()
-                if (outcome is ReminderCancelOutcome.Unconfirmed) {
-                    // The alarm may still be armed, but the row goes anyway: a stale
-                    // unit that fires afterwards finds no row and shows nothing. The
-                    // fact is worth a log line, because it is the one case where the
-                    // platform and the database disagree.
-                    logger.w {
-                        "Task $taskId is being removed while its reminder alarm could not " +
-                            "be confirmed stopped: ${outcome.reason}"
-                    }
-                }
-            }
+            cancelAlarms(taskId, userId)
             val deleted = deleteRows(taskId)
             if (deleted.isFailure) {
                 failure =
@@ -205,11 +197,54 @@ class TaskReminderCleanup(
     private fun causeOf(failure: Result<*>): Throwable =
         failure.exceptionOrNull() ?: IllegalStateException("the reminder cleanup failed")
 
-    /** Stops the alarms of one task; a platform failure is a failure of the cancel half. */
+    /**
+     * Stops the alarms of one task. A cancellation that cannot be confirmed is not a
+     * cleanup failure.
+     *
+     * Two ways the answer can be missing, and they mean the same thing here:
+     *
+     * - the platform answered that it could not confirm the alarm is stopped
+     *   ([ReminderCancelOutcome.Unconfirmed]);
+     * - the platform's call failed outright, and there is no answer at all.
+     *
+     * Both leave an alarm that **may** still be armed. The rows are deleted anyway, and the
+     * task goes with them: an alarm that fires afterwards finds no row and shows nothing.
+     * The cause is logged, because it is the one case where the platform and the database
+     * may disagree — and the disagreement is what a diagnosis needs.
+     *
+     * Blocking the delete on either of them would be the worse outcome twice over: the task
+     * would stay in the active lists **without** its reminders, and the cleanup would be
+     * impossible for as long as the platform's scheduler is unreachable.
+     *
+     * A cancellation that arrives as a [CancellationException] is neither of those: the
+     * coroutine that asked for the cleanup is gone, so the batch ends where it happens and
+     * the answer propagates.
+     */
     private suspend fun cancelAlarms(
         taskId: TaskId,
         userId: UserId,
-    ): Result<ReminderCancelOutcome> = runCatchingCancellable { scheduler.cancelByTask(taskId, userId) }
+    ) {
+        val cancelled = runCatchingCancellable { scheduler.cancelByTask(taskId, userId) }
+        val thrown = cancelled.exceptionOrNull()
+        if (thrown != null) {
+            logger.w(thrown) {
+                "Task $taskId is being removed while its reminder alarm could not be " +
+                    "stopped: ${thrown.message}"
+            }
+            return
+        }
+        val outcome = cancelled.getOrNull()
+        if (outcome is ReminderCancelOutcome.Unconfirmed) {
+            // The alarm may still be armed, but the row goes anyway: a stale unit that
+            // fires afterwards finds no row and shows nothing. The fact is worth a log
+            // line, because it is the one case where the platform and the database
+            // disagree.
+            logger.w {
+                "Task $taskId is being removed while its reminder alarm could not " +
+                    "be confirmed stopped: ${outcome.reason}"
+            }
+        }
+    }
 
     /**
      * Deletes the reminder rows of one task; a repository failure is a failure of the rows half.
@@ -249,7 +284,14 @@ class TaskReminderCleanup(
  * say which one it was.
  */
 enum class ReminderCleanupStage {
-    /** The platform did not stop the alarms: the call failed or the platform refused. */
+    /**
+     * The platform did not stop the alarms: the call failed or the platform refused.
+     *
+     * Kept for the callers that map a stage onto a message, but no longer produced: a
+     * cancellation that could not be confirmed — or that failed outright — is an
+     * unconfirmed cancellation, and it does not stop the cleanup. The alarm it may leave
+     * behind has no row to deliver, so the task goes with its reminders.
+     */
     Cancel,
 
     /** The reminder rows could not be deleted. */
