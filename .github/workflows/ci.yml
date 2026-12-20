@@ -1046,6 +1046,23 @@ jobs:
       - name: The fingerprint of the approved environment holds
         run: python3 scripts/check-app-config-env-fingerprint.py --gradle ./gradlew
 
+      # The checkout's own file, read as a properties file.
+      #
+      # The build reads the local configuration of the checkout as a Java
+      # properties file, and that format is not the one a line-based reader
+      # assumes: the key may be separated by '=', ':' or a space, the value may
+      # be escaped, and a line may continue into the next one. A parser that
+      # understands only 'key=value' reads the common case and silently drops
+      # the rest, which is a configuration that fails only where it is used.
+      #
+      # The check builds against a TEMPORARY file and a TEMPORARY allowlist,
+      # never the file of the developer, and it runs in this lane and in the
+      # suite lane: the two jobs are separate signals for separate pull
+      # requests, and a check that runs in one of them is a check that does not
+      # run in the other.
+      - name: The checkout's own file is read as a properties file
+        run: APP_CONFIG_LOCAL_PROPERTIES_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_app_config_local_properties.py' -t scripts/tests -v
+
       # The runtime graphs, read as reports. The Pkl tools belong to a task and
       # to nothing else, and the reports are the evidence that they stayed
       # there: an evaluator inside a shipped artifact would not fail a test.
@@ -1372,6 +1389,23 @@ jobs:
       #
       - name: The fingerprint of the approved environment holds
         run: python3 scripts/check-app-config-env-fingerprint.py --gradle ./gradlew
+
+      # The checkout's own file, read as a properties file.
+      #
+      # The build reads the local configuration of the checkout as a Java
+      # properties file, and that format is not the one a line-based reader
+      # assumes: the key may be separated by '=', ':' or a space, the value may
+      # be escaped, and a line may continue into the next one. A parser that
+      # understands only 'key=value' reads the common case and silently drops
+      # the rest, which is a configuration that fails only where it is used.
+      #
+      # The check builds against a TEMPORARY file and a TEMPORARY allowlist,
+      # never the file of the developer, and it runs in this lane and in the
+      # suite lane: the two jobs are separate signals for separate pull
+      # requests, and a check that runs in one of them is a check that does not
+      # run in the other.
+      - name: The checkout's own file is read as a properties file
+        run: APP_CONFIG_LOCAL_PROPERTIES_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_app_config_local_properties.py' -t scripts/tests -v
 
       - name: No Pkl artifact reaches a runtime
         run: python3 scripts/check-app-config-runtime-deps.py --gradle ./gradlew
