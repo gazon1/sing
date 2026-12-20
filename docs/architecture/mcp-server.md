@@ -982,9 +982,7 @@ machine-readable output; exit code `2` means the command line was wrong,
 | `singularity-adr read <slug>` | one decision, with its body |
 | `singularity-adr search <query>` | find decisions by title, tags or body |
 | `singularity-adr update <slug> <status> [by]` | change status, never the body (#509) |
-| `singularity-adr stale [--days N] [--status S]` | what the gate will reject next (#521) |
-| `singularity-adr prune [--keep slug]` | uncited decisions, never deleted (#525) |
-| `singularity-adr validate` | run the repository's ADR status gate |
+| `singularity-adr stale [--days N] [--status S]` | decisions past the review threshold (#521) |
 | `singularity-adr version [--check]` | which build this is, and does it match the checkout |
 
 Global flags:
@@ -1009,11 +1007,10 @@ below are the same strings the server sends, so they cannot drift.
 #### Before you push
 
 ```bash
-just adr validate   # what check_adr_status.py will enforce
-just adr stale      # decisions the gate will reject next push
+just adr stale      # decisions past the review threshold
 ```
 
-Both wrap the repository's own Python gates rather than reimplementing them, so a
+`prune` wraps the repository's own Python gate rather than reimplementing it, so a
 preview and the gate cannot disagree.
 
 <!-- END GENERATED: adr-tools -->

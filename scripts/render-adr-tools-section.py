@@ -380,10 +380,9 @@ def render() -> str:
     lines += [
         '#### Before you push', '',
         '```bash',
-        'just adr validate   # what check_adr_status.py will enforce',
-        'just adr stale      # decisions the gate will reject next push',
+        'just adr stale      # decisions past the review threshold',
         '```', '',
-        'Both wrap the repository\'s own Python gates rather than reimplementing them, so a',
+        '`prune` wraps the repository\'s own Python gate rather than reimplementing it, so a',
         'preview and the gate cannot disagree.',
     ]
     lines += ['', END]

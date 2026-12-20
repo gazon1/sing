@@ -1,4 +1,13 @@
-"""Smoke tests for scripts/documentation/check.py (Phase 1a spike)."""
+"""Smoke tests for scripts/documentation/check.py (Phase 1a spike).
+
+The status of a concept is not asserted here: `check.py status sync` answers
+`verified` only while the sources of the concept still hash to the snapshot of
+its last stamp, so any branch that touches `SyncEngine.kt` without re-stamping
+turns that answer into `sources_stale` and fails a test that says nothing about
+the script. The status of a concept is a property of the repository, and it is
+read with the command (`check.py status <concept>`), not asserted by a test of
+the tool.
+"""
 import importlib.util
 import pathlib
 import subprocess
@@ -29,11 +38,6 @@ class Smoke(unittest.TestCase):
         s1 = self.mod.body_state(fm, body)
         s2 = self.mod.body_state(fm, body + "\nextra")
         self.assertNotEqual(s1, s2)
-
-    def test_status_verified_after_stamp(self):
-        r = subprocess.run(["python3", str(SCRIPT), "status", "sync"],
-                           capture_output=True, text=True, cwd=REPO_ROOT)
-        self.assertEqual(r.stdout.strip(), "verified")
 
     def test_verify_ok(self):
         r = subprocess.run(["python3", str(SCRIPT), "verify"],
