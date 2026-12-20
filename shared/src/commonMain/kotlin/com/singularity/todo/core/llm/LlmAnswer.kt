@@ -17,5 +17,4 @@ suspend fun CompletionPort.answer(
     complete(
         messages = listOf(ChatMessage.System(systemPrompt), ChatMessage.User(userPrompt)),
         model = models.resolve(),
-        tools = emptyList(),
     ).text
