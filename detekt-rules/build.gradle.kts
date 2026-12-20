@@ -98,6 +98,15 @@ tasks.withType<Test>().configureEach {
         ).withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
+// Opt-in corpus comparison for the touch-target PSI pilot. The Python test
+// prepares the exact legacy scan scope and expectations in a temporary tree.
+providers.gradleProperty("touchTargetPilotCorpus").orNull?.let { corpus ->
+    tasks.withType<Test>().configureEach {
+        inputs.dir(corpus).withPathSensitivity(PathSensitivity.RELATIVE)
+        systemProperty("touchTargetPilotCorpus", corpus)
+    }
+}
+
 // kover — rule coverage
 //
 // Every custom rule is exercised by at least one positive test (RuleFiresSmokeTest), so

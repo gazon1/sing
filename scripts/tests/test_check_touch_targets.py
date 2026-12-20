@@ -35,11 +35,14 @@ working tree is never modified and an interrupted run leaves nothing behind.
 from __future__ import annotations
 
 import importlib.util
+import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 GATE = ROOT / "scripts" / "check-touch-targets.py"
@@ -320,6 +323,146 @@ def _load_gate_module():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+@unittest.skipUnless(
+    os.environ.get("TOUCH_TARGET_DETEKT_GRADLE") == "1",
+    "set TOUCH_TARGET_DETEKT_GRADLE=1 for the PSI corpus comparison",
+)
+class TouchTargetDetektComparisonTest(unittest.TestCase):
+    """Compare the pilot over the legacy gate's full scope and the same fixtures."""
+
+    def test_full_tree_and_fixtures(self):
+        gate = _load_gate_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = pathlib.Path(tmp)
+            tree = corpus / "tree"
+            fixtures = corpus / "fixtures"
+            fixtures.mkdir()
+            tree_count = 0
+            for path in sorted(ROOT.rglob("*.kt")):
+                relative = path.relative_to(ROOT)
+                if gate.SKIPPED_DIRS.intersection(relative.parts) or gate._is_test_source(relative.parts):
+                    continue
+                target = tree / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, target)
+                tree_count += 1
+            for name, source in {
+                "multiline-lambda": MULTILINE_LAMBDA,
+                "multiline-parenthesised": MULTILINE_PARENTHESISED,
+                "one-line": ONE_LINE,
+                "correct-beside-violating": CORRECT_BESIDE_VIOLATING,
+                "only-correct": ONLY_CORRECT,
+                "width": WIDTH_BELOW_MIN,
+                "height": HEIGHT_BELOW_MIN,
+                "required-size": REQUIRED_SIZE_BELOW_MIN,
+                "required-width": REQUIRED_WIDTH_BELOW_MIN,
+                "required-height": REQUIRED_HEIGHT_BELOW_MIN,
+                "width-correct-beside-violating": WIDTH_CORRECT_BESIDE_VIOLATING,
+                "comment": "val node = Modifier.size(40.dp) // .clickable {}",
+                "separate": "fun probe() { Modifier.size(40.dp); Modifier.clickable {} }",
+                "separate-expansion": "fun probe() { Modifier.touchTarget(); Modifier.size(40.dp).clickable {} }",
+                "nested-expansion": "val node = Modifier.size(40.dp).clickable { Modifier.touchTarget() }",
+                "parenthesized": "val node = (Modifier.size(40.dp)).clickable {}",
+                "multiline-argument": "val node = Modifier\n    .size(\n        40.dp,\n    )\n    .clickable {}",
+            }.items():
+                (fixtures / f"{name}.kt").write_text(source, encoding="utf-8")
+
+            old = [
+                f"{item['file']}\t{item['line']}\t{item['detail'].split('(', 1)[0]}\t{item['dp']}"
+                for item in gate.scan(corpus)
+            ]
+            expected = [
+                item for item in old
+                if item not in {"fixtures/comment.kt\t1\tsize\t40.0", "fixtures/separate.kt\t1\tsize\t40.0"}
+            ]
+            expected += ["fixtures/separate-expansion.kt\t1\tsize\t40.0", "fixtures/multiline-argument.kt\t2\tsize\t40.0"]
+            (corpus / "expected.tsv").write_text("\n".join(expected) + "\n", encoding="utf-8")
+            result = subprocess.run(
+                [
+                    str(ROOT / "gw"), ":detekt-rules:test", "--tests", "*SmallTouchTargetRuleTest",
+                    f"-PtouchTargetPilotCorpus={corpus}", "--console=plain",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=900,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            tree_findings = sum(item.startswith("tree/") for item in old)
+            print(f"\nTouch-target comparison: {tree_count} Kotlin files, tree findings Python={tree_findings}, PSI={tree_findings}")
+            print(f"Fixture findings Python={len(old) - tree_findings}, PSI={len(expected) - tree_findings}")
+            for finding in sorted(set(old) - set(expected)):
+                print(f"Python only: {finding}")
+            for finding in sorted(set(expected) - set(old)):
+                print(f"PSI only: {finding}")
+
+    def test_production_gate_and_baseline_boundary(self):
+        # Plant the same valid Kotlin shape in a production package named test
+        # and in a real test source set. mvi has Android and JVM compilations.
+        production = ROOT / "mvi/src/commonMain/kotlin/com/singularity/todo/core/ui/test/TouchTargetPilotProbe.kt"
+        test = ROOT / "mvi/src/commonTest/kotlin/com/singularity/todo/core/ui/probe/TouchTargetPilotProbe.kt"
+        source = """package com.singularity.todo.core.ui.test
+
+internal class TouchTargetPilotModifier {
+    fun size(value: Int): TouchTargetPilotModifier = if (value > 0) this else error("Invalid size")
+
+    fun clickable(action: () -> Unit): TouchTargetPilotModifier {
+        action()
+        return this
+    }
+}
+
+private val Int.dp: Int get() = this
+
+internal fun pilotProbe(action: () -> Unit): TouchTargetPilotModifier =
+    TouchTargetPilotModifier().size(40.dp).clickable(action)
+"""
+        self.assertFalse(production.exists())
+        self.assertFalse(test.exists())
+        try:
+            for path, content in ((production, source), (test, source.replace("ui.test", "ui.probe"))):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            self._gradle(":mvi:detekt")
+            reports = ROOT / "mvi/build/reports/detekt"
+            for report in ("detekt", "mainAndroid", "mainJvm", "testJvm"):
+                files = ET.parse(reports / f"{report}.xml").findall("file")
+                findings = [
+                    (file.attrib["name"], error.attrib["severity"])
+                    for file in files for error in file.findall("error")
+                    if error.attrib["source"] == "detekt.SmallTouchTarget"
+                ]
+                expected = [] if report == "testJvm" else [(production.relative_to(ROOT).as_posix(), "info")]
+                self.assertEqual(expected, findings, report)
+
+            # Info findings are included by Detekt's default baseline writer.
+            # The pilot-only overlay must exclude just that rule, preserving a
+            # known finding from another existing rule in both baseline passes.
+            with production.open("a", encoding="utf-8") as stream:
+                stream.write("\ninternal fun pilotBlocking() = kotlinx.coroutines.runBlocking { Unit }\n")
+            self._gradle(":mvi:detektBaseline", ":mvi:detektBaselineMainJvm")
+            base = ROOT / "mvi/build/detekt-baselines/mvi"
+            for path in (base / "light/detektBaseline.xml", base / "typed/detektBaselineMainJvm.xml"):
+                entries = [element.text or "" for element in ET.parse(path).iter("ID")]
+                self.assertTrue(any(entry.startswith("NoRunBlocking:TouchTargetPilotProbe.kt:") for entry in entries), path)
+                self.assertFalse(any(entry.startswith("SmallTouchTarget:") for entry in entries), path)
+        finally:
+            production.unlink(missing_ok=True)
+            test.unlink(missing_ok=True)
+
+    def _gradle(self, *tasks):
+        result = subprocess.run(
+            [str(ROOT / "gw"), *tasks, "--configuration-cache", "--console=plain"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=900,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 class TouchTargetsPositiveControlTest(unittest.TestCase):

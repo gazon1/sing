@@ -175,6 +175,7 @@ class DetektConfigWiringTest {
                 NoMutableCollectionCastProvider(),
                 NoFalseImmutableProvider(),
                 PassThroughUseCaseProvider(),
+                SmallTouchTargetProvider(),
                 UserScopedRepositoryRulesProvider(),
             )
     }

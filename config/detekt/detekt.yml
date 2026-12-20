@@ -643,3 +643,13 @@ no-collection-materialization-in-composable:
 link-grammar:
   NoHandWrittenLinkScheme:
     active: true
+
+# PSI pilot for the literal touch-target check (#3814). The existing Python
+# gate still owns whole-repository enforcement and covers unconfigured builds.
+small-touch-target:
+  SmallTouchTarget:
+    active: true
+    severity: Info
+    excludes:
+      - '**/src/test/**'
+      - '**/src/*Test/**'

@@ -1156,6 +1156,12 @@ subprojects {
             // reason: a baseline task that writes into `config/detekt/`
             // overwrites a committed baseline.
             module.tasks.withType(DetektCreateBaselineTask::class.java).forEach { task ->
+                // The experimental PSI rule is informational in analysis. Detekt also
+                // writes Info findings to baselines, so exclude only this pilot from
+                // baseline creation until the legacy gate can be replaced (#3814).
+                if (rootProject.file("config/detekt/detekt.yml") in task.config.files) {
+                    task.config.from(rootProject.file("config/detekt/touch-target-pilot-baseline.yml"))
+                }
                 val expectedTyped = compilations.any { it.baselineTaskName == task.name }
                 task.baseline.set(
                     module.layout.file(
