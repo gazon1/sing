@@ -1,5 +1,9 @@
 package com.singularity.todo.feature.reminders
 
+import co.touchlab.kermit.LogWriter
+import co.touchlab.kermit.Logger
+import co.touchlab.kermit.Severity
+import co.touchlab.kermit.loggerConfigInit
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.tasks.domain.model.Task
@@ -57,7 +61,8 @@ class ReminderDeliveryTest {
         reminderRepo: FakeReminderRepository = FakeReminderRepository(),
         taskRepo: FakeTaskRepository = FakeTaskRepository(),
         notifier: com.singularity.todo.core.notifications.Notifier = FakeNotifier(supported = true),
-    ) = ReminderDelivery(reminderRepo, taskRepo, notifier, coordinator)
+        logger: Logger = Logger.withTag("ReminderDelivery"),
+    ) = ReminderDelivery(reminderRepo, taskRepo, notifier, coordinator, logger)
 
     /**
      * The title is read now, not remembered from arm time.
@@ -424,6 +429,81 @@ class ReminderDeliveryTest {
             assertEquals(1, notifier.posts.size)
         }
 
+    /**
+     * A delete that **failed** is logged, not just survived.
+     *
+     * The repository answers with a `Result` of its own, so a failed delete can arrive in
+     * two ways: the call throws, or the call comes back with `Result.failure`. The second
+     * one used to pass through the outer `Result` unnoticed — the outer result said the
+     * *call* succeeded — so a row that stayed behind was a reminder that would fire again,
+     * with no trace of why it was still there.
+     */
+    @Test
+    fun `a delete that failed is logged and still reports Posted`() =
+        runTest {
+            val writer = CapturingLogWriter()
+            val reminderRepo =
+                FakeReminderRepository().apply {
+                    deleteWithUserIdOverride = Result.failure(IllegalStateException("db gone"))
+                }
+            val notifier = FakeNotifier()
+            val reminder = reminder()
+            reminderRepo.seed(reminder)
+
+            val outcome =
+                delivery(reminderRepo, notifier = notifier, logger = logger(writer))
+                    .fire(reminder.id, reminder.userId, reminder.fireAt)
+
+            assertEquals(ReminderDelivery.Outcome.Posted, outcome)
+            assertEquals(1, notifier.posts.size)
+            val warning =
+                writer.entries
+                    .firstOrNull { it.severity == Severity.Warn }
+            assertNotNull(warning, "the failed delete is recorded: ${writer.entries}")
+            assertTrue(
+                warning.message.contains("delete"),
+                "the warning says what failed: ${warning.message}",
+            )
+            assertTrue(
+                warning.throwable is IllegalStateException,
+                "the warning carries the cause: ${warning.throwable}",
+            )
+        }
+
+    /**
+     * A delete that **threw** is logged the same way.
+     *
+     * The two ways a delete fails arrive at the caller differently, and both are the same
+     * answer: the row is still there, and the notification was shown anyway.
+     */
+    @Test
+    fun `a delete that threw is logged and still reports Posted`() =
+        runTest {
+            val writer = CapturingLogWriter()
+            val reminderRepo =
+                FakeReminderRepository().apply {
+                    deleteException = IllegalStateException("db gone")
+                }
+            val notifier = FakeNotifier()
+            val reminder = reminder()
+            reminderRepo.seed(reminder)
+
+            val outcome =
+                delivery(reminderRepo, notifier = notifier, logger = logger(writer))
+                    .fire(reminder.id, reminder.userId, reminder.fireAt)
+
+            assertEquals(ReminderDelivery.Outcome.Posted, outcome)
+            assertEquals(1, notifier.posts.size)
+            val warning =
+                writer.entries
+                    .firstOrNull { it.severity == Severity.Warn }
+            assertNotNull(warning, "the failed delete is recorded: ${writer.entries}")
+            assertTrue(
+                warning.throwable is IllegalStateException,
+                "the warning carries the cause: ${warning.throwable}",
+            )
+        }
+
     @Test
     fun `notification failure does not delete one-shot reminder`() =
         runTest {
@@ -578,3 +658,22 @@ class ReminderDeliveryTest {
             )
         }
 }
+
+/** Captures what the delivery logs, so the diagnosis of a failed delete can be asserted. */
+private class CapturingLogWriter : LogWriter() {
+    data class Entry(val severity: Severity, val message: String, val tag: String, val throwable: Throwable?)
+
+    val entries: MutableList<Entry> = mutableListOf()
+
+    override fun log(
+        severity: Severity,
+        message: String,
+        tag: String,
+        throwable: Throwable?,
+    ) {
+        entries += Entry(severity, message, tag, throwable)
+    }
+}
+
+/** A logger that writes into [writer] instead of into the platform's log. */
+private fun logger(writer: CapturingLogWriter): Logger = Logger(loggerConfigInit(writer), "ReminderDelivery")

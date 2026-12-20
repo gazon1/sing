@@ -7,6 +7,7 @@ import com.singularity.todo.core.notifications.Notifier
 import com.singularity.todo.feature.alarms.AlarmContract
 import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
+import kotlinx.coroutines.CancellationException
 
 /**
  * Delivers one reminder: read it, show it, retire it if it was a one-shot.
@@ -156,6 +157,9 @@ class ReminderDelivery(
      * A failure to delete is logged and does not change the outcome: the notification was
      * shown, which is what the user was promised. Leaving the row behind means the
      * reminder fires again, which is recoverable; withholding the notification is not.
+     * The failure is logged whether it arrives as an exception or as a failed `Result` —
+     * the repository answers with a `Result` of its own, and the two are the same answer
+     * for the caller.
      */
     suspend fun fire(
         reminderId: ReminderId,
@@ -269,10 +273,27 @@ class ReminderDelivery(
                         "(${current.fireAt} != ${reminder.fireAt}); it was not retired"
                 }
             } else {
+                // The repository answers with a `Result` of its own: the outer one says the
+                // call itself failed, the inner one says the deletion failed. Both are the
+                // same answer for the caller — the row is still there — and both are
+                // logged, because a row that stays behind is a reminder that fires again.
+                //
                 // `runCatchingCancellable`, not `runCatching`: the latter also swallows
                 // CancellationException, which would let a cancelled delete report success.
-                runCatchingCancellable { reminderRepo.delete(reminder.id, userId) }
-                    .onFailure { logger.w { "Failed to delete reminder ${reminder.id.value}: ${it.message}" } }
+                val call = runCatchingCancellable { reminderRepo.delete(reminder.id, userId) }
+                val thrown = call.exceptionOrNull()
+                if (thrown != null) {
+                    logger.w(thrown) { "Failed to delete reminder ${reminder.id.value}: ${thrown.message}" }
+                } else {
+                    // A cancellation that arrives *inside* the repository's answer is still
+                    // a cancellation: the coroutine is gone, and the delivery must not
+                    // report a retirement it did not perform.
+                    val inner = call.getOrNull()?.exceptionOrNull()
+                    if (inner is CancellationException) throw inner
+                    if (inner != null) {
+                        logger.w(inner) { "Failed to delete reminder ${reminder.id.value}: ${inner.message}" }
+                    }
+                }
             }
         }
         return Outcome.Posted
