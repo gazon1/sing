@@ -252,6 +252,11 @@ for, not to whatever profile happens to be active when it arrives.
   it also covers a change made by something that does not take the lock at all.
 - A failed post does not delete the row: the reminder was not shown, and the row is the
   only record that it is still owed.
+- A failed **delete** is logged and does not change the outcome: the notification was
+  shown, which is what the user was promised, and a row that stays behind is a reminder
+  that fires again. The repository answers with a `Result` of its own, so the failure
+  arrives either as an exception or as a failed `Result` — both are logged, and neither
+  is swallowed silently.
 - A fire with no expectation (an alarm armed by an older build) is delivered as the row
   is; a malformed Desktop moment is refused rather than guessed at.
 
@@ -283,6 +288,12 @@ delete the rows, and only then soft-delete the task.
   would still fire for it.
 - An **unconfirmed** cancellation does not keep the rows: the row is what makes a leftover
   alarm harmless — an alarm that fires afterwards finds no row and shows nothing.
+- A cancellation that **failed outright** is the same case, and says even less: the
+  platform's call did not come back with an answer at all. It is treated as an unconfirmed
+  cancellation — the cause is logged — and the task goes with its reminders. Blocking there
+  would leave the task in the active lists **without** its reminders: a reminder the user
+  asked to remove, gone anyway, and a task that cannot be deleted while the platform is
+  unreachable.
 - A **failed** row deletion keeps the task: the task stays where the user can see it and
   try again, and the error is reported. A task that is gone while its reminder row is
   still there is a reminder the user can neither see nor remove.
