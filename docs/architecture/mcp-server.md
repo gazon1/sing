@@ -982,7 +982,7 @@ machine-readable output; exit code `2` means the command line was wrong,
 | `singularity-adr read <slug>` | one decision, with its body |
 | `singularity-adr search <query>` | find decisions by title, tags or body |
 | `singularity-adr update <slug> <status> [by]` | change status, never the body (#509) |
-| `singularity-adr stale [--days N] [--status S]` | decisions older than the review threshold (#521) |
+| `singularity-adr stale [--days N] [--status S]` | decisions past the review threshold (#521) |
 | `singularity-adr version [--check]` | which build this is, and does it match the checkout |
 
 Global flags:
