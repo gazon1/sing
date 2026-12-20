@@ -345,7 +345,7 @@ Every item below was read in the code or observed in a command's output.
     the source of truth. (`scripts/ci/static-gates.sh:20-29`)
 21. Every registered gate script needs a positive control.
     (`scripts/check-gate-wiring.py:30,2716`)
-22. `check-doc-dead-refs.py` scans `AGENTS.md`, `CODING_STANDARDS.md`, `ARCHITECTURE.md`,
+22. `check-doc-dead-refs.py` (removed in PR #3674) scanned `AGENTS.md`, `CODING_STANDARDS.md`, `ARCHITECTURE.md`,
     `README.md`, `PROGRESS.md`, every skill's `SKILL.md`, `shared/src/**/*.kt`, `specs/**/*.md`
     and the **module build files** from `module_build_relpaths`. It does **not** scan
     `openspec/changes/`. (`scripts/check-doc-dead-refs.py:100,409-440`)
@@ -418,7 +418,7 @@ These are the load-bearing corrections. Each is stated as *the plan says X; the 
 - **D4 — the plan's "904 ADRs" matches no count.** The repository's own corpus rule yields 900 live
   dated ADRs, 914 including the archive, and 917 `.md` files. The number 904 appears nowhere in
   this repository except the plan itself (`:613`, `:719`).
-- **D5 — `check-doc-dead-refs.py` does not scan `scripts/` build scripts.** The plan says it
+- **D5 — `check-doc-dead-refs.py` does not scan `scripts/` build scripts.** The script was removed in PR #3674; the finding below describes it as it was. The plan says it
   "scans `scripts/` build scripts for dangling paths" (`:205-206`). The script's target list is
   `AGENTS.md`, `CODING_STANDARDS.md`, `ARCHITECTURE.md`, `README.md`, `PROGRESS.md`, skills,
   `shared/src/**/*.kt`, `specs/**/*.md` and the **module build files** from
@@ -664,7 +664,7 @@ Files read in this repository:
 - `scripts/check-review-verdicts.py` — the verdict-file gate
 - `scripts/check-issue-registry.py` — the issue registry gate
 - `scripts/src/sgate/gatekit/verdicts.py` — the shared verdict vocabulary
-- `scripts/check-doc-dead-refs.py`, `scripts/check-agents-size.py` — the documentation gates
+- `scripts/check-agents-size.py` — the documentation gates
 - `scripts/refresh-issues-snapshot.py` — the orphaned issue snapshot
 - `.github/workflows/ci.yml` — the `agent-review` job and the `ci-gate` assertion
 - `.agents/skills/triage/SKILL.md`, `.agents/skills/triage/AGENT-BRIEF.md` — the issue contract

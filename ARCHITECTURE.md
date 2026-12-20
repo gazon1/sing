@@ -228,7 +228,7 @@ BackupImporter: ZIP file → BackupCodec.import() → validate → migrate (Map 
 ## 6. AI Pipeline
 
 ```
-ChatScreen → AiAgentService → core/ai/ToolCallLoop
+ChatScreen → AdkTextGen (core/adk) → Google ADK (рантайм + OpenAI-совместимый транспорт)
     + CompletionPort (core/llm/contract)
     + AppTool list (core/ai/AppTool)
     + system prompt (Prompts.kt)
@@ -236,10 +236,12 @@ ChatScreen → AiAgentService → core/ai/ToolCallLoop
 → LLM response → tools → JSON output → UseCase.decode → Result<String>
 ```
 
-Контракты принадлежат приложению: `core/llm/contract` (`ChatMessage`, `ToolCall`,
+Контракты принадлежат приложению: `core/llm/contract` (`ChatMessage`,
 `ToolDefinition`, `ModelId`, `CompletionPort`), `core/ai/AppTool` (имя, описание,
-JSON-Schema аргументов, `execute(JsonElement)`), транспорт — `core/llm/OpenAiCompletionPort`
-поверх уже подключённого OpenAI Kotlin client. Koog в проекте нет (ADR
+JSON-Schema аргументов, `execute(JsonElement)`). Рантайм и транспорт — Google ADK
+(`core/adk`, ADR `2026-12-18-the-agent-runtime-is-google-adk`): ADK ведёт
+прогон, вызовы инструментов и поток ответа, а его OpenAI-совместимая интеграция
+говорит с провайдерами по Chat Completions. Koog в проекте нет (ADR
 `2026-12-16-koog-removal-migration`).
 
 **45 tools** (registered via `single<List<AppTool>>` в `AiToolsModule.{jvm,android}.kt`, НЕ через `@IntoSet`):
@@ -250,7 +252,7 @@ Read/List: `GetTaskTool`, `GetNoteTool`, `GetProjectTool`, `ListTasksTool`, `Lis
 
 AI Gen: `RefineTaskTool`, `SmartRewriteTool`, `GenerateDescriptionTool`, `DecomposeTaskTool`, `GenerateChecklistTool`, `PickTimeTool`, `ClusterTasksTool`, `ClusterNotesTool`, `ProjectReviewTool`, `WeeklyPlanTool`, `ImproveNoteTool`, `FirstStepTool`, `SummarizeNoteTool`, `ExtractActionsTool`, `RewriteNoteTool`, `SuggestTagsTool`, `WriteTaskProposalTool`.
 
-**CompletionPort** — app-owned контракт в `core/llm/contract`; реализация — `OpenAiCompletionPort` (OpenAI Kotlin client), доступна на обеих платформах.
+**CompletionPort** — app-owned контракт в `core/llm/contract`; реализация — `AdkCompletionPort` поверх OpenAI-совместимой интеграции Google ADK, доступна на обеих платформах.
 
 ---
 

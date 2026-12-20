@@ -25,7 +25,8 @@ class SettingsModelResolver(private val settings: SettingsReader, private val re
     ModelResolver {
     override suspend fun resolve(): ModelId {
         val requested = settings.aiModel.first().ifBlank { OpenAiConfig.DEFAULT_MODEL }
-        return resolveModelWithFlags(requested, remoteConfig.observe().value.modelFlags)
+        val provider = LlmProvider.fromId(settings.aiProvider.first())
+        return resolveModelWithFlags(requested, remoteConfig.observe().value.modelFlags, provider)
     }
 }
 
@@ -36,9 +37,10 @@ class SettingsModelResolver(private val settings: SettingsReader, private val re
 fun resolveModelWithFlags(
     modelId: String,
     flags: Map<String, Boolean>,
+    provider: LlmProvider = LlmProvider.OPENAI,
 ): ModelId =
     if (flags["model.$modelId"] == false) {
-        resolveModel(KnownModels.GPT_4O_MINI)
+        resolveModel(KnownModels.GPT_4O_MINI, provider)
     } else {
-        resolveModel(modelId)
+        resolveModel(modelId, provider)
     }

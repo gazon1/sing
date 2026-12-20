@@ -124,7 +124,6 @@ missing piece was the job policy that consumed it.
 
 - `.github/workflows/ci.yml`
 - `.github/actions/setup-jvm-gradle/action.yml`
-- `scripts/tests/test_ci_branch_policy.py`
 - `scripts/tests/test_allure_publication_workflow.py`
 - `docs/architecture/ci.md`
 - `docs/decisions/2026-12-15-two-branch-integration-and-ci-routing.md` — the

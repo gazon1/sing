@@ -57,8 +57,11 @@ tracer = "1.6.1"
 # Markdown
 markdown-renderer = "0.46.0"
 
-# AI / OpenAI
-openai-client = "4.2.0"
+# AI / Google ADK — the agent runtime (#3777, #3778).
+# 2.1.0 is the line the Desktop spike measured and the line the maintained
+# provider integrations publish against (the OpenAI-compatible one is
+# `google-adk-kotlin-integrations-openai`, and it ships JVM and Android variants).
+google-adk = "2.1.0"
 
 # Theme / MaterialKolor
 # 5.0.1 is built against Compose Multiplatform 1.12.0 + material3 1.12.0-alpha03,
@@ -301,8 +304,11 @@ tracer-crash-report = { module = "ru.ok.tracer:tracer-crash-report", version.ref
 markdown-renderer = { module = "com.mikepenz:multiplatform-markdown-renderer", version.ref = "markdown-renderer" }
 markdown-renderer-m3 = { module = "com.mikepenz:multiplatform-markdown-renderer-m3", version.ref = "markdown-renderer" }
 
-# OpenAI
-openai-client = { module = "com.aallam.openai:openai-client", version.ref = "openai-client" }
+# Google ADK — the agent runtime. The core owns the run loop, the tool-call
+# sequencing and the run lifecycle; the OpenAI-compatible integration owns the
+# provider transport, so the app keeps no transport of its own.
+google-adk-core = { module = "com.google.adk:google-adk-kotlin-core", version.ref = "google-adk" }
+google-adk-integrations-openai = { module = "com.google.adk:google-adk-kotlin-integrations-openai", version.ref = "google-adk" }
 
 # Emoji
 # The core carries the catalog/search/text API; `emoji-google` carries the data. Its

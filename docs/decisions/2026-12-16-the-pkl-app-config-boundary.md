@@ -9,16 +9,23 @@ updated: 2026-12-17
 
 # The Pkl app-config boundary: what Pkl owns, what it does not, and the order of the migration
 
+> **Row 21 updated on 2026-12-17 (#3637).** The Android version code is not a
+> file any more: it is derived from the main commit count by
+> `scripts/release/release-versions.sh`, and `config/release/version-code.txt`
+> and `scripts/release_version.py` are gone. See
+> `docs/decisions/2026-12-16-the-android-version-code-comes-from-the-commit-count.md`.
+
 ## Context
 
 The repository has more than one configuration authority, and each of them is there
 for a reason. `gradle/libs.versions.toml` pins the toolchain. `hk.pkl` declares the
 local verification loop and is itself a Pkl file, evaluated by the Pkl CLI that
-`mise.toml` pins. Compose stability, Detekt, Maestro, the test profiles, the release
-version code and the checkout invariants are tool-native files with tool-native
-readers. And the application has its own runtime configuration: the default model of
-the language-model client, the Supabase URL and anon key, the Google Calendar OAuth
-client id. Beside all of them sits a fourth kind, the *remote* configuration
+`mise.toml` pins. Compose stability, Detekt, Maestro, the test profiles and the
+checkout invariants are tool-native files with tool-native readers; the release
+version code is not a file at all — it is derived from the main history by a script
+that reads it. And the application has its own runtime configuration: the default
+model of the language-model client, the Supabase URL and anon key, the Google Calendar
+OAuth client id. Beside all of them sits a fourth kind, the *remote* configuration
 (`core/config/RemoteConfig*`): feature flags, kill switches, the minimum supported
 version and the maintenance banner, fetched from the backend and cached in Room. It
 is configuration too, and it is the one kind that Pkl cannot be the source of truth
@@ -109,7 +116,7 @@ the category, not by the directory, because the category is the decision.
 | 18 | `config/compose/stability_config.conf` | tool-native (a Compose-compiler contract) | — | — | no | public | `composeCompiler` in `:shared` | the Compose stability gates |
 | 19 | `config/test-profiles.properties`, `config/test-populations.properties` | tool-native | — | — | no | public | `scripts/check-gradle-test-population.py`, `scripts/src/workflow_gradle.py` | `scripts/tests/test_check_test_profiles.py` |
 | 20 | `Maestro/flows/*.yaml`, `config/maestro/bridge-policy.yaml` | tool-native | — | — | no | public | Maestro, `scripts/src/emulator/maestro` | `MaestroFlowTagsTest` |
-| 21 | `config/release/version-code.txt` | release metadata | `2008` | the release workflow | no | public | `scripts/release_version.py`, `androidApp` (`VERSION_CODE`) | `scripts/tests/test_release_version.py` |
+| 21 | the Android version code — derived by `scripts/release/release-versions.sh` from the main commit count | release metadata | `10000000` + the commit count | the main commit the release is cut from | no | public | `release.yml` (`-PVERSION_CODE`), `androidApp`, `desktopApp` | `scripts/tests/test_release_versions.py` |
 | 22 | `config/checkout-invariants.json`, `config/dependency-decisions.tsv`, `config/legal/provenance-registry.tsv`, `config/resource-bundles/untranslated-keys.txt` | tool-native | — | — | no | public | the gates that own them | the gates' own tests |
 | 23 | `core/database/AppDatabase.kt` — `SCHEMA_VERSION`, `OLDEST_SUPPORTED_SCHEMA_VERSION` | protocol / persistence contract | `59` / `5` | — | no | public | Room, the migrations | `MigrationRoundTripSupport` |
 | 24 | `core/backup/BackupFormat.kt` — `FORMAT_VERSION`, `json_schema_version`, `protobuf_schema_version` | protocol / persistence contract | — | — | no | public | backup export/import | backup tests |

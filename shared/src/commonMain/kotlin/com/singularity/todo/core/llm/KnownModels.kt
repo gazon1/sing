@@ -5,9 +5,8 @@ import com.singularity.todo.core.llm.contract.ModelId
 /**
  * The chat models the app knows by name.
  *
- * These are the model identifiers an OpenAI-compatible endpoint is asked for by name.
- * A model the app does not know falls back to [GPT4oMini], the cheapest model that
- * answers.
+ * These are OpenAI model identifiers that the app knows. The selected endpoint may also
+ * advertise other model identifiers.
  */
 object KnownModels {
     const val GPT_4O: String = "gpt-4o"
@@ -25,7 +24,7 @@ object KnownModels {
     /** The provider every model above belongs to. */
     const val PROVIDER: String = "openai"
 
-    /** Every model id the app knows and will ask for by name. */
+    /** The built-in OpenAI model identifiers. */
     val ALL: List<String> =
         listOf(
             GPT_4O,
@@ -42,15 +41,8 @@ object KnownModels {
         )
 }
 
-/**
- * Maps a user-supplied model identifier to the model the app will ask for.
- *
- * An identifier the app does not know is answered with [KnownModels.GPT_4O_MINI]: the
- * endpoint may well know it, but the app does not, and guessing is worse than asking
- * for the model that always works.
- */
-fun resolveModel(modelId: String): ModelId =
-    ModelId(
-        provider = KnownModels.PROVIDER,
-        model = if (modelId in KnownModels.ALL) modelId else KnownModels.GPT_4O_MINI,
-    )
+/** Resolve the selected model id in the selected provider's catalogue. */
+fun resolveModel(
+    modelId: String,
+    provider: LlmProvider = LlmProvider.OPENAI,
+): ModelId = ModelId(provider = provider.id, model = modelId.ifBlank { OpenAiConfig.DEFAULT_MODEL })

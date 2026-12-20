@@ -264,6 +264,12 @@ minutes of runner time resolving Gradle configurations, and
 - **Risk, stated.** `sgate gate-costs` remains a tool while its freshness gate
   is gone, so `docs/testing/gate-costs.md` can drift from
   `config/docs/gate-benchmarks.json` until the next render.
+- **Superseded in part (PR #3674).** The `doc dead refs` gate (row 60) and
+  its script `scripts/check-doc-dead-refs.py` were removed: the scan produced
+  a baseline that had to be curated by hand, and a curation that needs a
+  human is not a gate. The row is kept as the historical record of what this
+  ADR decided at the time; the gate itself no longer exists and nothing in CI
+  checks documentation references any more.
 
 ## Links
 
