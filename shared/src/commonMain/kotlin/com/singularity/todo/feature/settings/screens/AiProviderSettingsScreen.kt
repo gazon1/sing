@@ -38,9 +38,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.singularity.todo.core.config.AppConfigValues
 import com.singularity.todo.core.llm.AiTestResult
 import com.singularity.todo.core.llm.LlmProvider
 import com.singularity.todo.core.llm.OpenAiConfig
+import com.singularity.todo.core.settings.SettingsDefaults
 import com.singularity.todo.core.settings.SettingsIntent
 import com.singularity.todo.core.text.FieldOwnedText
 import com.singularity.todo.core.ui.components.SettingsSection
@@ -349,8 +351,8 @@ private fun AiProviderSettingsScreenLightPreview() =
                     ai =
                         com.singularity.todo.core.settings.SettingsSection.Ai(
                             provider = LlmProvider.OPENAI,
-                            baseUrl = FieldOwnedText.empty().seeded("https://api.openai.com/v1"),
-                            model = FieldOwnedText.empty().seeded("gpt-4o-mini"),
+                            baseUrl = FieldOwnedText.empty().seeded(SettingsDefaults.Ai.BASE_URL),
+                            model = FieldOwnedText.empty().seeded(SettingsDefaults.Ai.MODEL),
                             systemPrompt = FieldOwnedText.empty().seeded("You are a helpful assistant."),
                         ),
                 ),
@@ -369,8 +371,8 @@ private fun AiProviderSettingsScreenConnectedPreview() =
                     ai =
                         com.singularity.todo.core.settings.SettingsSection.Ai(
                             provider = LlmProvider.OPENAI,
-                            baseUrl = FieldOwnedText.empty().seeded("https://api.openai.com/v1"),
-                            model = FieldOwnedText.empty().seeded("gpt-4o-mini"),
+                            baseUrl = FieldOwnedText.empty().seeded(SettingsDefaults.Ai.BASE_URL),
+                            model = FieldOwnedText.empty().seeded(SettingsDefaults.Ai.MODEL),
                             systemPrompt = FieldOwnedText.empty().seeded("You are a helpful assistant."),
                         ),
                     aiEphemeral =
@@ -393,7 +395,7 @@ private fun AiProviderSettingsScreenDarkPreview() =
                     ai =
                         com.singularity.todo.core.settings.SettingsSection.Ai(
                             provider = LlmProvider.ANTHROPIC_COMPATIBLE,
-                            baseUrl = FieldOwnedText.empty().seeded("https://api.anthropic.com/v1"),
+                            baseUrl = FieldOwnedText.empty().seeded(AppConfigValues.LLM_ANTHROPIC_BASE_URL),
                             model = FieldOwnedText.empty().seeded("claude-sonnet-4-20250514"),
                             systemPrompt = FieldOwnedText.empty().seeded("You are Claude."),
                         ),

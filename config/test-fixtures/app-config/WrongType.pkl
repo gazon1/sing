@@ -1,0 +1,5 @@
+// A value of the wrong type: the evaluation fails, and the diagnostics name
+// the module and the property that holds the value.
+module WrongType
+
+id: String(length > 0) = 42

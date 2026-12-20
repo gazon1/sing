@@ -10,6 +10,12 @@ supersedes: "2026-10-16-desktop-package-version-must-satisfy-rpm-and-deb"
 
 # Fedora prereleases use a tilde so an RC can upgrade to its final release
 
+> **Partly superseded on 2026-12-16 (#3637).** The `~` ordering rule below
+> stands. The owner of the two version strings changed: semantic-release owns
+> the version, and `scripts/release/release-versions.sh` derives the MSI base
+> and the Linux `~` form from the tag. See
+> `docs/decisions/2026-12-16-the-android-version-code-comes-from-the-commit-count.md`.
+
 ## Context
 
 The Android APK now carries an explicit, monotonically increasing version code, so

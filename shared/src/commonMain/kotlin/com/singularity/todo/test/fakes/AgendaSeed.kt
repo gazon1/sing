@@ -9,6 +9,7 @@ import com.singularity.todo.core.database.TaskTagCrossRef
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.profile.Profile
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.profile.ProfileDocument
 import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
@@ -449,6 +450,9 @@ object AgendaSeed {
                     }
 
                     override suspend fun unsentChangeCount(profileId: ProfileId): Int = 0
+
+                    /** The seed holds no server, so a document that arrives from one changes nothing. */
+                    override suspend fun applyRemote(document: ProfileDocument): Result<Unit> = Result.success(Unit)
                 }
             }
 

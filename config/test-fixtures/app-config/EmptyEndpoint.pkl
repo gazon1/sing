@@ -1,0 +1,11 @@
+// The negative control of the endpoint constraint: an endpoint that is an
+// empty string fails the evaluation, and the diagnostics name the property.
+//
+// The constraint is the one the production schema uses (String(length > 0)):
+// a policy that refused an empty endpoint for its own reasons would not
+// prove that the constraint does.
+
+module com.singularity.todo.core.config.EmptyEndpoint
+
+/// An endpoint that reaches nobody.
+openAiBaseUrl: String(length > 0) = ""

@@ -52,10 +52,10 @@ import kotlin.time.Duration.Companion.seconds
  *
  * ## What the profile's arrival is
  *
- * The client protocol cannot carry a profile yet — there is no
- * `DocType.Profile` — so the profile reaches the other device through the
- * server's profile table, which is where the real server keeps it too. See the
- * ADR `2026-12-14-the-profile-record-does-not-travel-yet`.
+ * The profile is a document now (`DocType.Profile`), queued in the **account**
+ * scope — the profile list is one list per account — so the profile reaches the
+ * other device in the feed, like every other document. See the ADR
+ * `2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope`.
  */
 @Tag("slow")
 class SyncProfiles01ScenarioTest {

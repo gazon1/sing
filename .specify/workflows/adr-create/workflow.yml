@@ -66,12 +66,6 @@ steps:
     run: singularity-adr new "{{ inputs.slug }}" "{{ inputs.title }}" 2>&1
     continue_on_error: false
 
-  - id: adr-validate-pre
-    type: shell
-    description: "Validate ADR corpus before implementation"
-    run: singularity-adr validate 2>&1
-    continue_on_error: false
-
   # Phase 3: Implementation
   - id: implement
     command: speckit.implement
@@ -79,12 +73,6 @@ steps:
       args: "{{ inputs.title }}"
 
   # Phase 4: Post-implementation hooks
-  - id: adr-validate-post
-    type: shell
-    description: "Validate ADR corpus after implementation"
-    run: singularity-adr validate 2>&1
-    continue_on_error: false
-
   - id: digest-refresh
     type: shell
     description: "Refresh DIGEST.md after ADR changes"

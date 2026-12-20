@@ -7,7 +7,10 @@ import com.singularity.todo.core.database.ProfileDao
 import com.singularity.todo.core.database.ProfileEntity
 import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.error.runCatchingCancellable
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.sync.SyncOutboxDao
+import com.singularity.todo.core.sync.SyncRepository
+import com.singularity.todo.core.sync.SyncScope
 import com.singularity.todo.core.wipe.ContentResetter
 import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
@@ -46,12 +49,18 @@ import kotlin.time.Instant
  *   The check and the delete are one step only because they share a transaction:
  *   a count that is read in one moment and a delete that happens in another is a
  *   window, and a change that lands in the window is a change nobody warned about.
+ * @property syncRepositoryProvider the queue the profile's own document is written to.
+ *   A profile is a namespace of the account, so its document belongs to the account
+ *   rather than to one of the account's profiles — and the queue it is written to is
+ *   the account's. Null when the process has no queue, and the write that needs one
+ *   reports that rather than writing a row nobody will hear about.
  */
 data class ProfileRepositoryCollaborators(
     val contentResetterProvider: () -> ContentResetter? = { null },
     val currentUserProvider: () -> ProfileAwareCurrentUser? = { null },
     val syncOutboxDaoProvider: () -> SyncOutboxDao? = { null },
     val unitOfWorkProvider: () -> UnitOfWork? = { null },
+    val syncRepositoryProvider: () -> SyncRepository? = { null },
 )
 
 /**
@@ -83,6 +92,41 @@ class ProfileRepositoryImpl(
     legacyProfileStateStore: DataStore<Preferences>? = null,
     private val collaborators: ProfileRepositoryCollaborators = ProfileRepositoryCollaborators(),
 ) : ProfileRepository {
+    /**
+     * The profile's own document: what a copy that arrived from the server does to
+     * the row.
+     *
+     * A profile travels as a document in the account scope, and that concern is
+     * its own — see [ProfileDocumentSync] for why the remote apply is not a part of
+     * this class.
+     */
+    private val documentSync =
+        ProfileDocumentSync(
+            profileDao = profileDao,
+            unitOfWorkProvider = collaborators.unitOfWorkProvider,
+        )
+
+    /**
+     * The queue the profile's document is written to.
+     *
+     * A property and not a constructor argument, and resolved on the call rather
+     * than at construction: the graph has a cycle —
+     * `ProfileRepository → SyncRepository → SyncEngine → SyncScopeProvider →
+     * ProfileRepository` — and a constructor argument would close it while the
+     * repository is still being built. A property that resolves on the call breaks
+     * it the way `SyncEngine` breaks the writer's cycle: by the time the queue is
+     * asked for, the repository exists.
+     *
+     * A process without a queue is a process without a server, and a profile it
+     * saves is a profile the other devices never hear about. The absence is
+     * reported rather than answered: a profile that is saved and never announced
+     * is a profile that looks like it travelled and did not.
+     */
+    private val syncRepository: SyncRepository
+        get() =
+            collaborators.syncRepositoryProvider()
+                ?: error("No sync queue is available to queue the profile's document")
+
     /**
      * The stored active profile, or null when this process does not have one.
      *
@@ -123,8 +167,35 @@ class ProfileRepositoryImpl(
 
     override suspend fun create(item: Profile): Result<Profile> =
         runCatchingCancellable {
-            val entity = item.toEntity()
-            profileDao.upsert(entity)
+            val owner =
+                collaborators
+                    .currentUserProvider()
+                    ?.userId
+                    ?.value
+                    ?.value
+                    ?: error("No current user is available to queue the profile's document")
+            val unitOfWork =
+                collaborators.unitOfWorkProvider()
+                    ?: error("No unit of work is available to write the profile and its document together")
+            // The row and the patch that describes it are one step: a profile that is
+            // saved locally and never announced is a profile the other devices do not
+            // know about. The document is queued in the **account** scope: a profile
+            // belongs to the account and not to one of the account's profiles, so a
+            // device working in `work` still has to learn that `home` exists. See ADR
+            // `2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope`.
+            unitOfWork.write {
+                profileDao.upsert(item.toEntity())
+                // The default profile does not travel: it is a per-device sentinel.
+                if (!item.isDefault && item.id != ProfileId.default) {
+                    val document = ProfileDocument.of(item, UserId.fromString(owner))
+                    val scope = SyncScope.account(owner)
+                    // A failed enqueue must fail the whole write: reporting success would
+                    // leave a locally saved profile whose document was never queued, and
+                    // nothing would ever notice the sync was lost. Throwing rolls back the
+                    // row with the patch that describes it.
+                    syncRepository.enqueue(document, scope).getOrThrow()
+                }
+            }
             item
         }
 
@@ -140,8 +211,28 @@ class ProfileRepositoryImpl(
                     colorIdx = item.colorIdx,
                     updatedAt = instantToEpochMillis(clock.now()),
                 )
-            profileDao.upsert(updated)
-            updated.toDomain()
+            val domain = updated.toDomain()
+            val owner =
+                collaborators
+                    .currentUserProvider()
+                    ?.userId
+                    ?.value
+                    ?.value
+                    ?: error("No current user is available to queue the profile's document")
+            val unitOfWork =
+                collaborators.unitOfWorkProvider()
+                    ?: error("No unit of work is available to write the profile and its document together")
+            // The row and the patch that describes it are one step — see [create].
+            unitOfWork.write {
+                profileDao.upsert(updated)
+                // The default profile does not travel: it is a per-device sentinel.
+                if (!domain.isDefault && domain.id != ProfileId.default) {
+                    val document = ProfileDocument.of(domain, UserId.fromString(owner))
+                    val scope = SyncScope.account(owner)
+                    syncRepository.enqueue(document, scope).getOrThrow()
+                }
+            }
+            domain
         }
 
     /**
@@ -266,6 +357,20 @@ class ProfileRepositoryImpl(
                                 // the thing that a later failure takes away.
                                 registerAfterCommit { switchToTheDefaultProfileAfterCommit(profileId) }
                                 wipeProfile(profileId, registerAfterCommit)
+                                // The row and the tombstone that describes it are written
+                                // in the delete's own transaction: the row's removal and
+                                // the document that announces it are one step, so a crash
+                                // between them cannot leave a deleted profile alive on
+                                // every other device.
+                                profileDao.deleteById(profileId.value)
+                                val tombstone =
+                                    ProfileDocument.tombstoneOf(
+                                        profile = profile.toDomain(),
+                                        owner = UserId.fromString(owner),
+                                        deletedAt = clock.now(),
+                                    )
+                                val scope = SyncScope.account(owner)
+                                syncRepository.enqueue(tombstone, scope).getOrThrow()
                                 ProfileDeleteOutcome.Deleted
                             }
                         }
@@ -303,12 +408,15 @@ class ProfileRepositoryImpl(
     }
 
     /**
-     * The delete itself: the profile's content first, then the profile's row.
+     * The wipe: the content that lives under the profile.
      *
-     * The content goes first so that the rows do not orphan under the profile's
-     * scoped userId. The resetter is active-profile scoped, so the current user is
-     * pointed at the profile being deleted for the duration — and put back where it
-     * was, whatever happens.
+     * The content goes before the profile's row, so that the rows do not orphan under
+     * the profile's scoped userId. The resetter is active-profile scoped, so the
+     * current user is pointed at the profile being deleted for the duration — and put
+     * back where it was, whatever happens.
+     *
+     * The row itself is not deleted here: the caller that owns the delete writes it,
+     * in the same transaction as the tombstone that announces it.
      *
      * The [registerAfterCommit] of the transaction this delete runs in is handed to
      * the resetter: the files of the deleted attachments are deleted when this
@@ -329,7 +437,6 @@ class ProfileRepositoryImpl(
                 currentUser?.switchToProfileNow(previousProfileId)
             }
         }
-        profileDao.deleteById(id.value)
     }
 
     /**
@@ -417,6 +524,33 @@ class ProfileRepositoryImpl(
     }
 
     override suspend fun findByName(name: String): Profile? = profileDao.findByName(name)?.toDomain()
+
+    // ── Sync ─────────────────────────────────────────────────────────────────────
+
+    /**
+     * Applies a profile document that arrived from the server.
+     *
+     * A document without a tombstone is the profile as it is: the row is written, and
+     * the profile's own fields travel with it. A document with a tombstone is a
+     * deletion: the profile and its content go — a profile is a namespace, and a
+     * namespace whose rows are gone but whose row is not would be a namespace that
+     * looks alive and holds nothing.
+     *
+     * The default profile is not applied. It is a per-device sentinel with a fixed
+     * id, it does not travel, and the server's copy of it is not this device's
+     * business.
+     *
+     * The removal of a namespace is not a row write: it is the wipe of the content
+     * under it, and that is the repository's own work — so the document says that
+     * the profile is gone, and the repository says how it goes.
+     */
+    override suspend fun applyRemote(document: ProfileDocument): Result<Unit> =
+        runCatchingCancellable {
+            documentSync.apply(document) { id, registerAfterCommit ->
+                registerAfterCommit { switchToTheDefaultProfileAfterCommit(id) }
+                wipeProfile(id, registerAfterCommit)
+            }
+        }
 
     override suspend fun ensureDefaults(extraProfiles: List<Triple<String, String, Int>>) {
         // Idempotent: if a default profile already exists, leave it.

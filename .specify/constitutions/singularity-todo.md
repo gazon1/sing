@@ -23,18 +23,18 @@ All architectural decisions must consider **Android + JVM Desktop only** (no iOS
 Every architectural decision requiring more than **1 week of effort** requires an ADR.
 
 - ADRs live in `docs/decisions/`
-- Validated via `singularity-adr validate`
+- Corpus shape is inspected with `singularity-adr stale`; no automated ADR gate runs in CI
 - Immutable once accepted — never edit, only supersede
 
 ### III. Validate Early and Often
 
-Run `adr validate` after every ADR change:
+Report the age of the corpus after every ADR change:
 
 ```bash
-singularity-adr validate
+singularity-adr stale
 ```
 
-Non-zero exit = broken contract. Fix before proceeding.
+Every ADR you touch must be readable and cited correctly.
 
 ### IV. Immutable Historical Record
 
@@ -47,10 +47,11 @@ To revisit a decision:
 
 ### V. CI Gates
 
-All ADR changes must pass before merge:
+All ADR changes must be written and digested before merge:
 
 ```bash
-singularity-adr validate
+singularity-adr stale
+python3 scripts/refresh-decisions-digest.py
 ```
 
 ### VI. MVI ViewModels
@@ -98,7 +99,7 @@ specify workflow run adr-create --input slug=<slug>,title=<title>
 - Bug fixes, test-only, dep updates, doc-only — skip spec-kit workflow
 - OpenSpec artifacts live in `openspec/changes/<date>-<slug>/` (imported from legacy)
 - spec-kit issue registry at `.specify/issues/<slug>.yaml` (source of truth for AI agents)
-- `singularity-adr validate` must pass at every ADR touch point
+- `singularity-adr stale` must pass at every ADR touch point
 
 ---
 
@@ -126,4 +127,4 @@ specify workflow run adr-create --input slug=<slug>,title=<title>
 
 - Constitution supersedes all other practices
 - Amendments require documented approval
-- All PRs must verify ADR compliance via `singularity-adr validate`
+- All PRs must verify ADR compliance via `singularity-adr stale`

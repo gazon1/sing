@@ -21,7 +21,7 @@ Six invariants, all cheap to check and expensive to discover in CI:
    (See ADR 2026-10-04-ci-test-tag-filter-and-vacuous-gates — note the name:
    an earlier draft of this comment pointed at
    2026-10-04-vacuous-verification-gates, an ADR that was never written, which is
-   the dead reference check-doc-dead-refs.py exists to catch.)
+   the kind of dangling reference the documentation gates used to catch.)
 5. Every rule-set block in detekt.yml belongs to a provider (the reverse
    direction: a typo'd or renamed id would otherwise satisfy invariant 4
    vacuously and leave a block configuring nothing).
@@ -63,6 +63,11 @@ BUILTIN_SECTIONS = frozenset({
     'config', 'processors', 'console-reports', 'comments', 'complexity',
     'coroutines', 'empty-blocks', 'exceptions', 'naming', 'performance',
     'potential-bugs', 'style',
+    # detekt 2.0.0-alpha.8 moved the "the standard library already has this"
+    # rules into a ruleset of their own. It is detekt's own ruleset — the
+    # block configures detekt's rules, not a custom provider's — so it belongs
+    # here and not to the provider registry.
+    'standard-library',
 })
 
 #: The provider class declaration — the provider class name is NOT the file name

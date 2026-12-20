@@ -1,0 +1,6 @@
+// A file outside the configuration root is not an input of the configuration.
+// The file exists — the check creates it next to the root — so the refusal
+// is about the ROOT and not about a missing file.
+module OutOfRoot
+
+value: String = read("file:../outside.txt")

@@ -3,6 +3,7 @@ package com.singularity.todo.core.sync
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 
 /**
  * Batch push request — sent to the `sync_batch_apply` RPC.
@@ -49,6 +50,25 @@ data class DeltaPatch(
     /** Hybrid logical clock the server orders this patch by. */
     val hlc: Hlc? = null,
     val timestampMs: Long? = null,
+    /**
+     * The scope the row this patch is about lives in.
+     *
+     * The server reads the scope from the **patch**, not from the request: the
+     * request's profile id says which of the account's profiles the cycle belongs
+     * to, and a patch that is about a row of another scope carries that row's
+     * scope itself. That is what lets an account-scoped row — a profile document,
+     * which belongs to the account and not to one of its profiles — travel in the
+     * same request as the profile-scoped rows beside it.
+     *
+     * Null means "the request's scope": the patch does not say, and the request
+     * decides. Every patch the client builds says, so null is what a patch that
+     * was queued before this field existed carries.
+     *
+     * An empty string is the **account scope** — the scope whose profile id is
+     * empty — and it is not the same as null. See ADR
+     * `2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope`.
+     */
+    val profileId: String? = null,
 )
 
 /**
@@ -205,8 +225,64 @@ data class SyncEvent(
     fun belongsTo(scope: SyncScope): Boolean = profileId.isEmpty() || profileId == scope.profileId
 }
 
+/**
+ * One event the server sent with a document or event type this build cannot decode.
+ *
+ * The server filters events by capabilities, so a violation means a server or a
+ * response is wrong. It is carried rather than thrown so the rest of the page can
+ * still be applied and the violation can be reported.
+ */
+data class SyncProtocolViolation(
+    val serverLsn: Long,
+    val entityTypeKey: String,
+    val entityId: String,
+    val reason: String,
+    val code: String = "sync.unknown_entity_type",
+)
+
+/**
+ * The account's current profile documents, and the position the snapshot was taken at.
+ *
+ * ## Why the snapshot carries an LSN
+ *
+ * A snapshot is the account's state *now*, and the feed is a stream of events *since the
+ * client's cursor*. The two overlap: an event the feed delivers may be older than the
+ * state the snapshot holds, and applying it after the snapshot would put the older
+ * document back on top of the newer one — a regression the cursor would then make
+ * permanent.
+ *
+ * The boundary is what tells the two apart. Every event at or below [boundaryLsn] was
+ * committed before the snapshot was read, so the snapshot already carries it and the
+ * event is superseded; every event above it was committed after, so the snapshot does
+ * not carry it and the event applies.
+ *
+ * The server states the boundary as the LSN of the account's newest event at the moment
+ * it read the snapshot. A server that does not state it answers zero, which means
+ * "nothing is superseded" — the old behaviour, and the safe one to fall back to.
+ */
+data class ProfileSnapshot(val documents: List<JsonObject>, val boundaryLsn: Long)
+
+/**
+ * One page of the capabilities-aware feed.
+ *
+ * [nextLsn] is the position the cursor may advance to — it covers rows the server
+ * scanned and filtered out for this client, so unsupported events cannot pin a
+ * cursor forever. [hasMore] says whether any row (supported or not) remains after
+ * [nextLsn].
+ */
+data class SyncEventsPage(
+    val events: List<SyncEvent>,
+    val nextLsn: Long,
+    val hasMore: Boolean,
+    val protocolViolations: List<SyncProtocolViolation> = emptyList(),
+)
+
 object SyncProtocol {
-    /** Current protocol version. Events with protocolVersion > CURRENT are dropped. */
+    /**
+     * Current protocol version. An event with protocolVersion > CURRENT is not
+     * applied by this build, and the cursor holds at it rather than dropping it
+     * (see [ApplyOutcome.Unsupported]).
+     */
     const val CURRENT_PROTOCOL_VERSION = SyncContract.CURRENT_PROTOCOL_VERSION
 
     // ── The server's error vocabulary ────────────────────────────────────────

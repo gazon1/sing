@@ -1,0 +1,14 @@
+// The positive control of the filesystem policy: an import that stays INSIDE
+// the configuration root resolves, and the module that imports it is
+// evaluated as it is.
+//
+// The imported module's TYPE is used on purpose. Pkl resolves an import
+// when the module is needed, and a fixture that imported a module and
+// never used it would prove nothing: the import would never be read.
+
+module com.singularity.todo.core.config.NestedImport
+
+import "parts/Helper.pkl"
+
+/// The section the imported module provides.
+helper: Helper = new Helper {}

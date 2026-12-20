@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package buf.fixture.v1;
+
+// Field 3 deleted, with neither its number nor its name reserved: the next
+// field to ask for number 3 gets it, and a client that still knows the name
+// "summary" reads the new field as the old one.
+message Fixture {
+  int64 lsn = 1;
+  string document_id = 2;
+  Kind kind = 4;
+}
+
+enum Kind {
+  KIND_UNSPECIFIED = 0;
+  KIND_TEXT = 1;
+  KIND_BLOB = 2;
+}

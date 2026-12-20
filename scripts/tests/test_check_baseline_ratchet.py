@@ -311,6 +311,21 @@ class MergeBaseComparisonTest(unittest.TestCase):
             with self.assertRaises(ratchet.UnmeasurableComparison):
                 ratchet.resolve_comparison_ref(None)
 
+    def test_the_zero_revision_falls_back_to_the_base_branch_and_says_so(self):
+        """The first push of a branch has no previous revision.
+
+        The zero SHA names no commit, so it is the absence of a baseline and
+        not a measurement that found nothing wrong: the ratchet says so and
+        measures against a base that exists.
+        """
+        stderr = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, {'SGATE_BASE_REF': '0' * 40}):
+            with contextlib.redirect_stderr(stderr):
+                comparison_ref, label = ratchet.resolve_comparison_ref(None)
+        self.assertIn('zero revision', stderr.getvalue())
+        self.assertIn('merge-base(main, HEAD)', label)
+        self.assertTrue(comparison_ref)
+
 
 class MissingNamedBaseCliTest(unittest.TestCase):
     """A named base that cannot be measured fails the CLI closed."""

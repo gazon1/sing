@@ -10,13 +10,13 @@
 
 ## Overview
 
-The AI agent lives inside the KMP app via `KoogAgentService`. To dogfood from an external terminal agent (ZCode, Claude Code, Cursor), expose the same tools through **Model Context Protocol** over stdio. The `:mcp-server` JVM module is **not** a parallel implementation — it's a thin transport that delegates to the same `domainModule()` Koin graph the Android/Desktop apps use.
+The AI agent lives inside the KMP app via `AdkTextGen` (the Google ADK runtime behind the app's own `TextGenPort`). To dogfood from an external terminal agent (ZCode, Claude Code, Cursor), expose the same tools through **Model Context Protocol** over stdio. The `:mcp-server` JVM module is **not** a parallel implementation — it's a thin transport that delegates to the same `domainModule()` Koin graph the Android/Desktop apps use.
 
 ```
 External Agent ──MCP/stdio──► :mcp-server JVM process
                                   │
                                   ├─ startKoin { platformModule() + domainModule() }
-                                  ├─ Server.addTool(name, schema) { input → koogTool.execute(decoded) }
+                                  ├─ Server.addTool(name, schema) { input → appTool.execute(decoded) }
                                   └─ Room KMP driver (same file as Android/Desktop)
 ```
 
@@ -31,7 +31,7 @@ a self-contained jar an editor can spawn and speak MCP to.
 mcp-server/src/main/kotlin/com/singularity/todo/mcp/Main.kt   ← the launcher
 shared/src/jvmMain/kotlin/com/singularity/todo/mcp/          ← the server
     ToolServerMain.kt        runToolServer(args) — the entry point
-    ToolRegistrar.kt         Koog→MCP adapter, the kill switch
+    ToolRegistrar.kt         App-tool→MCP adapter, the kill switch
     ProfileArguments.kt      the --profile-id / --profile contract
     errors/, schema/         the error model and the schema builders
 ```
@@ -80,12 +80,12 @@ ADR `2026-11-20-the-local-screen-inspector-host-is-explicit.md` and
 ## When to Use This Skill
 
 - Adding a new `:mcp-server` Gradle module that hosts an MCP server.
-- Adding a new AI tool that should be **exposed to external agents** (not just internal Koog agent loop).
+- Adding a new AI tool that should be **exposed to external agents** (not just the internal agent loop).
 - Debugging stdio transport issues, JSON-Schema mismatch, or Koin DI failures inside the CLI.
 - Wiring ZCode / Claude Code to consume the MCP server.
 - Understanding the full request lifecycle: CLI arg parsing → Koin bootstrap → Server start → tool registration → graceful shutdown.
 
-Skip for: in-app Koog agent loop (`ChatViewModel`), read-only tools that the LLM does not need externally, or one-off bash scripts.
+Skip for: the in-app agent loop (`ChatViewModel`), read-only tools that the LLM does not need externally, or one-off bash scripts.
 
 ## Gradle Module Setup
 
@@ -95,7 +95,7 @@ plugins {
     alias(libs.plugins.kotlinJvm)              // JVM-only, NOT multiplatform
     alias(libs.plugins.kotlinxSerialization)
     alias(libs.plugins.detekt)
-    alias(libs.plugins.koin.compiler)           // validates the classic DSL at compile time
+    id("io.insert-koin.compiler.plugin")      // validates the classic DSL at compile time
     application                                 // provides JavaExec + mainClass
 }
 
@@ -384,65 +384,60 @@ has to say what was looked for and where: "tool access unavailable" is not a dia
 returns `ToolServerCommand.Unavailable` with that text, and the absence of a tool server
 is an empty reference list to the agent, not a failed connection.
 
-## ToolRegistrar — Koog → MCP Adapter
+## ToolRegistrar — App Tool → MCP Adapter
 
-Each Koog `Tool<*, *>` bean (resolved from Koin's `aiToolsCoreModule()`) becomes one MCP tool. The adapter is split across two files:
+Each `AppTool` bean (resolved from Koin's `aiToolsModule()`) becomes one MCP tool. The
+adapter is split across two files:
 
-- `ToolRegistrar.kt` — registration loop and per-call handler.
-- `schema/KoogJsonSchemaBuilder.kt` — `ToolDescriptor` → MCP `ToolSchema` (JSON Schema 2020-12).
-- `schema/KoogJsonElementAdapter.kt` — bridges kotlinx-serialization `JsonElement` ↔ Koog `JSONElement` via `JsonElement.toKoog()`.
+- `ToolRegistrar.kt` — registration loop, per-call handler and the kill switch.
+- `schema/AppToolSchema.kt` — the tool's own `ToolDefinition` → MCP `ToolSchema`
+  (JSON Schema 2020-12).
+
+There is no serialization adapter between the two. A tool's definition already carries
+the JSON Schema of its arguments, because `core/ai/JsonSchema` derives it from the
+same serializer that decodes them — so the schema the client reads and the arguments
+the tool accepts cannot drift apart.
 
 ```kotlin
-// mcp-server/src/main/kotlin/com/singularity/todo/mcp/ToolRegistrar.kt
+// shared/src/jvmMain/kotlin/com/singularity/todo/mcp/ToolRegistrar.kt
 package com.singularity.todo.mcp
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.agents.core.tools.Tool
-import ai.koog.serialization.kotlinx.KotlinxSerializer
-import com.singularity.todo.mcp.schema.KoogJsonSchemaBuilder
-import com.singularity.todo.mcp.schema.toKoog
+import com.singularity.todo.core.ai.AppTool
+import com.singularity.todo.mcp.schema.AppToolSchema
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.TaskSupport
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.ToolExecution
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
-class ToolRegistrar(private val server: Server, private val tools: List<Tool<*, *>>) {
+class ToolRegistrar(private val server: Server, private val tools: List<AppTool>) {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-    private val serializer = KotlinxSerializer(json)
 
     fun registerAll() {
         tools.forEach { registerOne(it) }
     }
 
-    private fun registerOne(tool: Tool<*, *>) {
-        val descriptor = tool.descriptor
+    private fun registerOne(tool: AppTool) {
         server.addTool(
-            name = descriptor.name,
-            description = descriptor.description,
-            inputSchema = KoogJsonSchemaBuilder.build(descriptor),
-            outputSchema = "",
-            toolSchema = KoogJsonSchemaBuilder.build(descriptor), // output schema, kept identical
-            annotations = TOOL_ANNOTATIONS[descriptor.name]?.toMcpAnnotations(),
-            toolExecution = ToolExecution(TaskSupport.Optional),
-            output = JsonObject(emptyMap()),
+            name = tool.name,
+            description = tool.description,
+            inputSchema = AppToolSchema.build(tool.definition),
+            "",
+            emptyOutputSchema,
+            annotations,
+            ToolExecution(TaskSupport.Optional),
+            JsonObject(emptyMap()),
         ) { request: CallToolRequest -> handleToolCall(tool, request) }
     }
 
-    @Suppress("UNCHECKED_CAST")
-    private fun handleToolCall(tool: Tool<*, *>, request: CallToolRequest): CallToolResult {
-        val koogArgs = ai.koog.serialization.JSONObject(
-            request.arguments?.mapValues { (_, v) -> v.toKoog() } ?: emptyMap()
-        )
+    private suspend fun handleToolCall(tool: AppTool, request: CallToolRequest): CallToolResult {
+        val arguments = request.arguments ?: JsonObject(emptyMap())
         return try {
-            val koogTool = tool as SimpleTool<Any>
-            val args: Any = koogTool.decodeArgs(koogArgs, serializer)
-            val resultString: String = runBlocking { koogTool.execute(args) }
+            val resultString: String = tool.execute(arguments)
             CallToolResult(
                 content = listOf(TextContent(text = resultString)),
                 structuredContent = runCatching {
@@ -460,9 +455,11 @@ class ToolRegistrar(private val server: Server, private val tools: List<Tool<*, 
 
 **Critical:**
 
-- The 9-argument `Server.addTool` overload is positional; missing the `outputSchema` string parameter is a common typo.
-- The result `String` is already JSON-encoded by the existing Koog tool (see `singularity-todo-ai-tool`). Forward it as-is inside `TextContent`.
+- The `Server.addTool` overload is positional; missing the `outputSchema` string parameter is a common typo.
+- The result `String` is already JSON-encoded by the tool (see `singularity-todo-ai-tool`). Forward it as-is inside `TextContent`.
 - `structuredContent` — attempt to parse the result; fall back to `null` if the tool did not return valid JSON.
+- Arguments that do not fit the tool are a **caller** error, not a server error: they come back as
+  `isError: true` with a message the model can read and correct. See the two-tier error model below.
 
 ## The Agent-Facing Surface
 
@@ -471,7 +468,7 @@ connected to*, *what it may read* and *what it did*.
 
 ### `describe_toolbox` — what is exposed, and why
 
-A transport-level tool (not a Koog tool, not in the catalogue, not in Koin): only the
+A transport-level tool (not an app tool, not in the catalogue, not in Koin): only the
 registrar knows both halves — the catalogue says which tools are *declared*, and the
 filtering says which are *exposed*.
 
@@ -925,7 +922,7 @@ nightly population and not in a pull request's.
 | `mcp-server/src/main/kotlin/.../mcp/Main.kt` | The launcher — `main(args) = runToolServer(args)` |
 | `shared/src/jvmMain/kotlin/.../mcp/ToolServerMain.kt` | The server: Koin bootstrap, configuration read, server start, shutdown hook |
 | `shared/src/jvmMain/kotlin/.../mcp/ProfileArguments.kt` | The `--profile-id` / `--profile` contract, and the serialised JSON-RPC error |
-| `shared/src/jvmMain/kotlin/.../mcp/ToolRegistrar.kt` | Koog→MCP adapter, the kill switch, the dispatch measurement |
+| `shared/src/jvmMain/kotlin/.../mcp/ToolRegistrar.kt` | App-tool→MCP adapter, the kill switch, the dispatch measurement |
 | `shared/src/jvmMain/kotlin/.../mcp/ToolsetSnapshot.kt` | The one snapshot: registered, disabled, identity, configuration status |
 | `shared/src/jvmMain/kotlin/.../mcp/ToolboxTool.kt` | `describe_toolbox` — what is exposed, and why |
 | `shared/src/jvmMain/kotlin/.../mcp/ToolboxResources.kt` | the read-only resources: toolbox, decisions, one decision |
@@ -985,9 +982,7 @@ machine-readable output; exit code `2` means the command line was wrong,
 | `singularity-adr read <slug>` | one decision, with its body |
 | `singularity-adr search <query>` | find decisions by title, tags or body |
 | `singularity-adr update <slug> <status> [by]` | change status, never the body (#509) |
-| `singularity-adr stale [--days N] [--status S]` | what the gate will reject next (#521) |
-| `singularity-adr prune [--keep slug]` | uncited decisions, never deleted (#525) |
-| `singularity-adr validate` | run the repository's ADR status gate |
+| `singularity-adr stale [--days N] [--status S]` | decisions past the review threshold (#521) |
 | `singularity-adr version [--check]` | which build this is, and does it match the checkout |
 
 Global flags:
@@ -1012,11 +1007,10 @@ below are the same strings the server sends, so they cannot drift.
 #### Before you push
 
 ```bash
-just adr validate   # what check_adr_status.py will enforce
-just adr stale      # decisions the gate will reject next push
+just adr stale      # decisions past the review threshold
 ```
 
-Both wrap the repository's own Python gates rather than reimplementing them, so a
+`prune` wraps the repository's own Python gate rather than reimplementing it, so a
 preview and the gate cannot disagree.
 
 <!-- END GENERATED: adr-tools -->

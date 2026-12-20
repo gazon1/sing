@@ -26,7 +26,7 @@ from collections import Counter, defaultdict
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from analyse import SRC, cluster_of, resolve, scan_sources  # noqa: E402  (one parser, not two)
+from analyse import SRC, cluster_of, resolve, scan_sources
 
 BASELINE_MEDIAN = 60.055  # measured, results/SUMMARY.tsv, p0-in-process-2..6
 JVM_SOURCE_SETS = ("commonMain", "jvmMain")

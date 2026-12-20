@@ -10,6 +10,7 @@ import com.agentclientprotocol.client.ClientSession
 import com.agentclientprotocol.common.ClientSessionOperations
 import com.agentclientprotocol.common.Event
 import com.agentclientprotocol.common.SessionCreationParameters
+import com.agentclientprotocol.common.SessionEvent
 import com.agentclientprotocol.model.ClientCapabilities
 import com.agentclientprotocol.model.ContentBlock
 import com.agentclientprotocol.model.Implementation
@@ -754,16 +755,14 @@ internal class SdkSessionOperations(
     }
 
     /**
-     * A notification that is not bound to a prompt.
+     * An event of the session's stream that is not bound to a prompt.
      *
-     * The protocol defines it for agents that have something to say outside a turn.
-     * This application has no surface for it, and inventing one would show the reader
-     * text nobody asked for — so it is received and dropped.
+     * The protocol defines it for agents that have something to say outside a turn,
+     * and it carries the one-off marker that says the session's stream is live from
+     * here on. This application has no surface for either, and inventing one would
+     * show the reader text nobody asked for — so they are received and dropped.
      */
-    override suspend fun notify(
-        notification: SessionUpdate,
-        _meta: JsonElement?,
-    ) {
+    override suspend fun notify(event: SessionEvent) {
         // Intentionally empty — see the KDoc above.
     }
 
@@ -860,6 +859,13 @@ internal fun SessionUpdate.toDomain(): AcpSessionUpdate =
         is SessionUpdate.ConfigOptionUpdate,
         is SessionUpdate.SessionInfoUpdate,
         is SessionUpdate.UsageUpdate,
+        // The messages two sessions exchange, and the state of a subagent session:
+        // the protocol's own plumbing between a session and the sessions it spawned.
+        // The reader is talking to one session, and the answer to that conversation
+        // is not something a subagent says to its parent.
+        is SessionUpdate.SessionMessage,
+        is SessionUpdate.SessionMessageChunk,
+        is SessionUpdate.SubagentUpdate,
         -> {
             AcpSessionUpdate.SessionSetting
         }

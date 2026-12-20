@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.serialization.TypeToken
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.feature.notes.NoteId
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
@@ -33,7 +32,7 @@ class DeleteNoteTool(
     private val proposals: ProposalRepository,
     private val currentUser: ProfileAwareCurrentUser,
     private val clock: Clock,
-) : SimpleTool<DeleteNoteInput>(TypeToken.of(DeleteNoteInput::class.java), NAME, DESCRIPTION) {
+) : JsonTool<DeleteNoteInput>(DeleteNoteInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: DeleteNoteInput): String {
         val result =
             runCatchingCancellable {

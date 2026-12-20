@@ -85,6 +85,8 @@ fun SyncSettingsContent(
             )
         }
 
+        DevicesSection(state = state.devices, onIntent = onIntent)
+
         SettingsSection(title = "Automatic Sync") {
             SettingsSwitchRow(
                 title = "Sync automatically",

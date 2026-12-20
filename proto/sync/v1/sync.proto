@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package sync.v1;
+
+// The sync contract's versioned home.
+//
+// The messages of the contract arrive in #3755. What is here today is the
+// package and the directory it lives in, which the Buf workspace already
+// protects: a change to either is a change to what every client of this
+// contract is reading, and the breaking-change gate says so.
+//
+// The contract is binary Protobuf. The legacy JSON transport keeps working
+// during the rollout window and is not described here: two wire formats for
+// one contract would be two contracts.

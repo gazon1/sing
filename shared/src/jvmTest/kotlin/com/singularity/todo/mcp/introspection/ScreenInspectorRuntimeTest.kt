@@ -5,8 +5,10 @@ package com.singularity.todo.mcp.introspection
 import com.singularity.todo.core.di.coreLoggingModule
 import com.singularity.todo.core.di.domainModule
 import com.singularity.todo.core.di.jvmPlatformModule
+import com.singularity.todo.feature.profile.Profile
 import com.singularity.todo.feature.profile.ProfileBootstrapper
 import com.singularity.todo.feature.profile.ProfileId
+import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskPriority
@@ -635,13 +637,34 @@ class ScreenInspectorRuntimeTest {
             koinApplication {
                 modules(
                     listOf(jvmPlatformModule(File(tempHome, "app")), coreLoggingModule()) +
-                        domainModule(ProfileId.fromString("ai-agent")),
+                        domainModule(ProfileId.fromString(AGENT_PROFILE_ID)),
                 )
             }
         try {
             val koin = app.koin
             kotlinx.coroutines.runBlocking {
                 koin.get<ProfileBootstrapper>().run()
+                // The graph serves the `ai-agent` profile, so every write the harness
+                // makes is scoped to it — and a write into a profile that is not there
+                // is refused: the write would land in a namespace nobody reads any
+                // more. The row has to exist before the first write, and a host
+                // process told which profile to serve has the same precondition
+                // (the production host seeds the profile it works as; `BootstrapTheProfiles`
+                // seeds "AI Agent"), so the fixture seeds it too.
+                val profileCreatedAt = Clock.System.now()
+                koin
+                    .get<ProfileRepository>()
+                    .create(
+                        Profile(
+                            id = ProfileId.fromString(AGENT_PROFILE_ID),
+                            name = "AI Agent",
+                            emoji = "🤖",
+                            colorIdx = 1,
+                            isDefault = false,
+                            createdAt = profileCreatedAt,
+                            updatedAt = profileCreatedAt,
+                        ),
+                    ).getOrThrow()
                 val runtime = ScreenInspectorRuntime(koin)
                 try {
                     block(runtime, koin)
@@ -654,6 +677,11 @@ class ScreenInspectorRuntimeTest {
             if (prevHome != null) System.setProperty("user.home", prevHome) else System.clearProperty("user.home")
             if (prevName != null) System.setProperty("user.name", prevName)
         }
+    }
+
+    /** The profile this process works as. Its row is seeded in [withRuntime]. */
+    private companion object {
+        const val AGENT_PROFILE_ID = "ai-agent"
     }
 
     private fun awaitLoaded(

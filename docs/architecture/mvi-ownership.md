@@ -146,8 +146,7 @@ outside the adopted direction.
 It is a historical symbol. `2026-09-27-mvi-single-state-entry-and-vm-sweep.md` merged it
 into `MviViewModel`; it has no subclass and no file. It appears only in:
 `docs/decisions/2026-09-25-*` and `2026-09-27-*` (superseded records, correctly left as
-history), `docs/progress-archive/`, and baselined dead references in
-`config/docs/dead-refs-baseline.txt`. `PROGRESS.md` no longer exists. No instruction tells an
+history) and `docs/progress-archive/`. `PROGRESS.md` no longer exists. No instruction tells an
 agent to use it.
 
 ## Coupling a package extraction has to carry (#3268)

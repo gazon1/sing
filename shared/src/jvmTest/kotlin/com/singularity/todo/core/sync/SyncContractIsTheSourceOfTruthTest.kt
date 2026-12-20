@@ -5,6 +5,8 @@ import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.feature.notes.Note
 import com.singularity.todo.feature.notes.NoteId
+import com.singularity.todo.feature.profile.ProfileDocument
+import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.tags.TagId
@@ -88,12 +90,54 @@ class SyncContractIsTheSourceOfTruthTest {
                 DocType.Tag to SyncTagEntity::class.java,
                 DocType.TagGroup to TagGroup::class.java,
                 DocType.TimeEntry to TimeEntry::class.java,
+                DocType.Profile to ProfileDocument::class.java,
             )
         val missing = SyncContract.SYNCABLE_DOC_TYPES.filter { dt -> knownEntities.none { it.first == dt } }
         assertTrue(missing.isEmpty(), "DocTypes with no Kotlin entity: $missing")
     }
 
     // ── 3. The field lists are derived from the models ────────────────────────
+
+    @Test
+    fun `every syncable document type has a catch-up strategy`() {
+        // The server filters the feed by capability, so a client that did not know a
+        // type never received that type's events and its cursor moved past them. The
+        // strategy for catching up is therefore part of the contract — and a type
+        // added without one is a type whose events no client can ever recover.
+        val missing = SyncContract.SYNCABLE_DOC_TYPES - SyncContract.CATCH_UP.keys
+        assertTrue(
+            missing.isEmpty(),
+            "Document types with no catch-up strategy: $missing — a type added without " +
+                "one is a type whose events a client that gained it late cannot recover.",
+        )
+        val extra = SyncContract.CATCH_UP.keys - SyncContract.SYNCABLE_DOC_TYPES
+        assertTrue(
+            extra.isEmpty(),
+            "The catch-up table names document types this client cannot sync: $extra",
+        )
+    }
+
+    @Test
+    fun `a type that existed before capabilities is always received, and the profile is a snapshot`() {
+        // The six types that existed before capabilities were introduced have been
+        // received by every build that understands them, from the beginning — a
+        // client cannot have a cursor past events of a type it has always had. The
+        // profile document joined the protocol later, and its catch-up is a snapshot
+        // of the account's profile documents.
+        for (docType in SyncContract.LEGACY_CAPABILITIES) {
+            assertEquals(
+                SyncContract.CatchUp.AlwaysReceived,
+                SyncContract.catchUp(docType),
+                "DocType.$docType existed before capabilities, so it is always received",
+            )
+        }
+        assertEquals(
+            SyncContract.CatchUp.ServerSnapshot,
+            SyncContract.catchUp(DocType.Profile),
+            "The profile document joined the protocol after capabilities, so its " +
+                "catch-up is a server snapshot",
+        )
+    }
 
     @Test
     fun `the wire carries exactly the fields the contract derives`() {
@@ -123,6 +167,11 @@ class SyncContractIsTheSourceOfTruthTest {
     @Test
     fun `a time entry carries exactly the fields the contract derives`() {
         assertWireConformance(minimalTimeEntry().toJson(), DocType.TimeEntry)
+    }
+
+    @Test
+    fun `a profile carries exactly the fields the contract derives`() {
+        assertWireConformance(minimalProfile().toJson(), DocType.Profile)
     }
 
     @Test
@@ -364,5 +413,17 @@ class SyncContractIsTheSourceOfTruthTest {
             createdAt = FIXED_INSTANT,
             updatedAt = FIXED_INSTANT,
             deletedAt = null,
+        )
+
+    private fun minimalProfile(): ProfileDocument =
+        ProfileDocument(
+            id = ProfileId("01JQ8Z5R3K9W2XQ4M7N6P8T0VA"),
+            name = "Work",
+            emoji = "🏠",
+            colorIdx = 0,
+            isDefault = false,
+            createdAt = FIXED_INSTANT,
+            updatedAt = FIXED_INSTANT,
+            userId = UserId("test-user"),
         )
 }

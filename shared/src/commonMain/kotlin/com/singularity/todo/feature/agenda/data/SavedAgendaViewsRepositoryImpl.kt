@@ -9,6 +9,7 @@ import com.singularity.todo.core.database.toInstant
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.assertCanWrite
+import com.singularity.todo.core.repository.assertScopeAlive
 import com.singularity.todo.core.repository.observeForCurrentUser
 import com.singularity.todo.feature.agenda.SavedAgendaViewId
 import com.singularity.todo.feature.agenda.domain.model.SavedAgendaView
@@ -86,22 +87,36 @@ class SavedAgendaViewsRepositoryImpl(
      * definition. It must write through the DAO directly: `upsert` re-stamps
      * `userId` with the current scoped user, which would silently file the
      * copy under the source profile instead of the target one.
+     *
+     * The cross-user rule does not apply, but the stale-scope rule does: the
+     * copy lands in the **target** profile, so the target is the scope that has
+     * to be alive. A copy in a profile that is gone is a row nobody reads and no
+     * sync cycle ever pushes — the same stranded row the guard refuses everywhere
+     * else, reached by a different door. So the target is checked, inside the
+     * write's own transaction, with the same rule
+     * ([assertScopeAlive]). The deliberate bypass of [assertCanWrite] is
+     * unchanged by it: this stays the one sanctioned cross-user write, and the
+     * target scope is now the scope that has to be alive.
      */
     override suspend fun duplicateForProfile(
         view: SavedAgendaView,
         targetUserId: String,
-    ): Result<SavedAgendaView> {
-        val now = clock.now()
-        val copy =
-            view.copy(
-                id = SavedAgendaViewId.generate(),
-                userId = UserId(targetUserId),
-                createdAt = now,
-                updatedAt = now,
-            )
-        agendaViewDao.upsert(copy.toEntity())
-        return Result.success(copy)
-    }
+    ): Result<SavedAgendaView> =
+        runCatchingCancellable {
+            unitOfWork.write {
+                currentUser.assertScopeAlive(UserId(targetUserId))
+                val now = clock.now()
+                val copy =
+                    view.copy(
+                        id = SavedAgendaViewId.generate(),
+                        userId = UserId(targetUserId),
+                        createdAt = now,
+                        updatedAt = now,
+                    )
+                agendaViewDao.upsert(copy.toEntity())
+                copy
+            }
+        }
 
     override suspend fun delete(id: SavedAgendaViewId): Result<Unit> =
         runCatchingCancellable {
