@@ -30,9 +30,9 @@ import kotlin.test.assertTrue
  * ## What the app uses instead
  *
  * The model contract is app-owned (`core/llm/contract`), the tool contract is app-owned
- * (`core/ai/AppTool`), and the transport is the already-pinned OpenAI Kotlin client
- * (`core/llm/OpenAiCompletionPort`). A file that needs a model call reaches for
- * `CompletionPort`, not for a framework type.
+ * (`core/ai/AppTool`), and the agent runtime is ADK's (`core/adk`), reached through the
+ * app's own ports (`CompletionPort`, `TextGenPort`). A file that needs a model call reaches
+ * for a port, not for a framework type.
  *
  * ## The positive control
  *
@@ -117,7 +117,8 @@ class KoogRemovalGateTest {
             offenders,
             "these files still name $koogPackage. Koog was removed in #3569: the model " +
                 "contract is `core/llm/contract`, the tool contract is `core/ai/AppTool`, " +
-                "and the transport is `core/llm/OpenAiCompletionPort`. Offenders: " +
+                "and the agent runtime is ADK's, reached through the app's own ports. " +
+                "Offenders: " +
                 offenders.joinToString(),
         )
     }

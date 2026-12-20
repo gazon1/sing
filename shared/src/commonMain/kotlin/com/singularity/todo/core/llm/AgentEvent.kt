@@ -19,9 +19,10 @@ package com.singularity.todo.core.llm
  *
  * ## Why the vocabulary is this small
  *
- * Four kinds. Text as it arrives, a tool call and its outcome, the plan, and the end of the
- * turn. Small enough to enumerate, which is what makes the mapping from a protocol's many
- * session updates testable by exhaustion — including the ones deliberately dropped.
+ * Five kinds. Text as it arrives, a tool call and its outcome, the plan, a retry of a failed
+ * request, and the end of the turn. Small enough to enumerate, which is what makes the mapping
+ * from a protocol's many session updates testable by exhaustion — including the ones
+ * deliberately dropped.
  *
  * A general activity platform, an event bus and a hierarchy of adapters were all considered
  * and all rejected: each adds a lifecycle to own and a leak to debug, in exchange for
@@ -83,6 +84,16 @@ sealed interface AgentEvent {
      * plan they may no longer be looking at.
      */
     data class PlanUpdated(val steps: List<AgentPlanStep>) : AgentEvent
+
+    /**
+     * The request is being tried again.
+     *
+     * [attempt] is the number of the retry (1 is the first one), [total] is how many retries
+     * are allowed at most. A turn that is being retried is not a failed turn: the reader is told
+     * that the agent is still at work, and a reader who is told nothing is left watching a
+     * spinner that may never stop.
+     */
+    data class Retry(val attempt: Int, val total: Int) : AgentEvent
 
     /**
      * The turn finished, successfully.

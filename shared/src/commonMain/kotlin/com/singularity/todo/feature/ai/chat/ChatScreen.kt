@@ -138,6 +138,10 @@ fun ChatScreenContent(
                     calls = state.activity.calls,
                     outcome = state.turnOutcome,
                 )
+                // A retry is not a failure and not a silence: the endpoint was busy and the
+                // request is being asked again. One line, next to the spinner that is still
+                // turning, so the reader knows the agent is at work.
+                state.retryNotice?.let { notice: String -> RetryNotice(notice) }
                 state.surfaceError?.let { err ->
                     Row(
                         modifier =
@@ -598,6 +602,23 @@ private fun AgentActivitySection(
             }
         }
     }
+}
+
+/**
+ * The notice that the request is being tried again.
+ *
+ * A retry is not a failure and not a silence: the endpoint was busy, the agent is still at
+ * work, and the reader is told how many times it has asked again — one line, next to the
+ * spinner that is still turning.
+ */
+@Composable
+private fun RetryNotice(notice: String) {
+    Text(
+        text = notice,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+    )
 }
 
 @Composable

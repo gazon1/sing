@@ -10,7 +10,7 @@
 
 ## Overview
 
-The AI agent lives inside the KMP app via `AiAgentService`. To dogfood from an external terminal agent (ZCode, Claude Code, Cursor), expose the same tools through **Model Context Protocol** over stdio. The `:mcp-server` JVM module is **not** a parallel implementation — it's a thin transport that delegates to the same `domainModule()` Koin graph the Android/Desktop apps use.
+The AI agent lives inside the KMP app via `AdkTextGen` (the Google ADK runtime behind the app's own `TextGenPort`). To dogfood from an external terminal agent (ZCode, Claude Code, Cursor), expose the same tools through **Model Context Protocol** over stdio. The `:mcp-server` JVM module is **not** a parallel implementation — it's a thin transport that delegates to the same `domainModule()` Koin graph the Android/Desktop apps use.
 
 ```
 External Agent ──MCP/stdio──► :mcp-server JVM process
