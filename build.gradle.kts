@@ -1785,6 +1785,10 @@ tasks.register("koverReport") {
         ":detekt-rules:test", // rule-coverage measurement: koverXmlReport needs test data
         ":koverXmlReport",
     )
+    if (rootProject.findProject(":pro") != null) {
+        // The Pro module joins the coverage denominator only in the Pro build.
+        dependsOn(":pro:testDebugUnitTest")
+    }
 }
 
 // `:koverVerify` on its own measures NOTHING.

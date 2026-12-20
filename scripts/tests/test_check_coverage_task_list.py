@@ -24,6 +24,31 @@ class CoverageTaskListTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('Reusing configuration cache', result.stdout)
         self.assertIn('Coverage task list: measured', result.stdout)
+        measured = next(line for line in result.stdout.splitlines() if line.startswith('Coverage task list: measured'))
+        self.assertNotIn(':pro', measured)
+
+    def test_pro_model_measures_the_pro_suite_and_reuses_configuration_cache(self):
+        for _ in range(2):
+            result = self.gradle('-PwithPro=true')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Reusing configuration cache', result.stdout)
+        measured = next(line for line in result.stdout.splitlines() if line.startswith('Coverage task list: measured'))
+        self.assertIn(':pro:testDebugUnitTest', measured)
+
+    def test_pro_model_rejects_a_missing_pro_suite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            init = pathlib.Path(directory) / 'omit-pro.gradle'
+            init.write_text('''
+gradle.projectsEvaluated {
+    if (gradle.rootProject.name != 'singularity-todo') return
+    def report = gradle.rootProject.tasks.named('koverReport').get()
+    report.setDependsOn(report.dependsOn.findAll { it != ':pro:testDebugUnitTest' })
+}
+''', encoding='utf-8')
+            result = self.gradle('-PwithPro=true', '--init-script', str(init))
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('koverReport does not run tests', result.stdout + result.stderr)
+            self.assertIn(':pro:testDebugUnitTest', result.stdout + result.stderr)
 
     def test_report_missing_a_measured_dependency_fails(self):
         with tempfile.TemporaryDirectory() as directory:
