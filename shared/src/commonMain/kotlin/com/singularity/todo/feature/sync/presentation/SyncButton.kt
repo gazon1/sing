@@ -87,8 +87,14 @@ fun SyncButton(
         val tint =
             when (status) {
                 is SyncEngineStatus.Failure, is SyncEngineStatus.ChangeRejected -> MaterialTheme.colorScheme.error
+
                 is SyncEngineStatus.NoConnection -> MaterialTheme.colorScheme.outline
-                else -> MaterialTheme.colorScheme.onSurface
+
+                is SyncEngineStatus.Idle,
+                is SyncEngineStatus.Pushing,
+                is SyncEngineStatus.Pulling,
+                is SyncEngineStatus.Pending,
+                -> MaterialTheme.colorScheme.onSurface
             }
 
         IconButton(
