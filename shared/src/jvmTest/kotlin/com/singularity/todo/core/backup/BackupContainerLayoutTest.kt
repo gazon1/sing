@@ -434,6 +434,201 @@ class BackupContainerLayoutTest : BackupProtobufArchiveFixture() {
         }
 
     /**
+     * An archive that carries the same entry twice is refused.
+     *
+     * A name says which file it is, and two files under one name do not say
+     * which of the two the name stands for. The reader that kept one of them
+     * would be deciding the contents of the archive by the order the entries
+     * happen to be in — so the archive is refused, and it is refused as the
+     * thing it is: a container that says the same thing twice.
+     */
+    @Test
+    fun `an archive with the same entry twice is refused`() =
+        runTest {
+            val payload = BackupPayloadProtobuf.encode(payloadWithATask())
+            val path =
+                archiveWithRepeatedEntry(
+                    name = BackupFormat.ENTRY_PROTOBUF_PAYLOAD,
+                    contents = listOf(payload, payload),
+                    others =
+                        listOf(
+                            BackupFormat.ENTRY_MANIFEST to
+                                manifestBytes(
+                                    formatVersion = BackupFormat.FORMAT_VERSION,
+                                    encoding = BackupPayloadEncoding.PROTOBUF.wireName,
+                                    payloadSchemaVersion = BackupFormat.protobuf_schema_version,
+                                    payloadBytes = payload,
+                                ),
+                        ),
+                )
+
+            val restored = importer().import(ImportOptions(sourcePath = path, targetUserId = owner))
+
+            assertTrue(restored.isFailure, "the archive must be refused: it carries one name twice")
+            val failure = assertIs<BackupPayloadError.DuplicateZipEntry>(restored.exceptionOrNull())
+            assertEquals(BackupFormat.ENTRY_PROTOBUF_PAYLOAD, failure.name)
+            assertAccountIsUntouched()
+        }
+
+    /**
+     * An archive that carries the manifest twice is refused.
+     *
+     * The manifest is what says which encoding the payload is in and which
+     * rows it holds. Two manifests do not say which of the two the archive
+     * means, so the archive is refused before the manifest is read at all.
+     */
+    @Test
+    fun `an archive with the manifest twice is refused`() =
+        runTest {
+            val payload = BackupPayloadProtobuf.encode(payloadWithATask())
+            val path =
+                archiveWithRepeatedEntry(
+                    name = BackupFormat.ENTRY_MANIFEST,
+                    contents =
+                        listOf(
+                            manifestBytes(
+                                formatVersion = BackupFormat.FORMAT_VERSION,
+                                encoding = BackupPayloadEncoding.PROTOBUF.wireName,
+                                payloadSchemaVersion = BackupFormat.protobuf_schema_version,
+                                payloadBytes = payload,
+                            ),
+                            manifestBytes(
+                                formatVersion = BackupFormat.FORMAT_VERSION,
+                                encoding = BackupPayloadEncoding.PROTOBUF.wireName,
+                                payloadSchemaVersion = BackupFormat.protobuf_schema_version,
+                                payloadBytes = payload,
+                            ),
+                        ),
+                    others = listOf(BackupFormat.ENTRY_PROTOBUF_PAYLOAD to payload),
+                )
+
+            val restored = importer().import(ImportOptions(sourcePath = path, targetUserId = owner))
+
+            assertTrue(restored.isFailure, "the archive must be refused: it carries one name twice")
+            val failure = assertIs<BackupPayloadError.DuplicateZipEntry>(restored.exceptionOrNull())
+            assertEquals(BackupFormat.ENTRY_MANIFEST, failure.name)
+            assertAccountIsUntouched()
+        }
+
+    /**
+     * An archive that carries the same attachment twice is refused.
+     *
+     * An attachment is a file of the account, and two files under one name do
+     * not say which of them the account's file is — the same rule as for the
+     * entries of the archive itself.
+     */
+    @Test
+    fun `an archive with the same attachment twice is refused`() =
+        runTest {
+            val payload = BackupPayloadProtobuf.encode(payloadWithATask())
+            val path =
+                archiveWithRepeatedEntry(
+                    name = BackupFormat.DIR_ATTACHMENTS + "note.md",
+                    contents = listOf("first".toByteArray(), "second".toByteArray()),
+                    others =
+                        listOf(
+                            BackupFormat.ENTRY_MANIFEST to
+                                manifestBytes(
+                                    formatVersion = BackupFormat.FORMAT_VERSION,
+                                    encoding = BackupPayloadEncoding.PROTOBUF.wireName,
+                                    payloadSchemaVersion = BackupFormat.protobuf_schema_version,
+                                    payloadBytes = payload,
+                                ),
+                            BackupFormat.ENTRY_PROTOBUF_PAYLOAD to payload,
+                        ),
+                )
+
+            val restored = importer().import(ImportOptions(sourcePath = path, targetUserId = owner))
+
+            assertTrue(restored.isFailure, "the archive must be refused: it carries one name twice")
+            val failure = assertIs<BackupPayloadError.DuplicateZipEntry>(restored.exceptionOrNull())
+            assertEquals(BackupFormat.DIR_ATTACHMENTS + "note.md", failure.name)
+            assertAccountIsUntouched()
+        }
+
+    /**
+     * An archive that carries the same unknown entry twice is refused.
+     *
+     * The rule is about the archive and not about the entries this build
+     * reads: a name that appears twice says the same thing twice, whether the
+     * entry behind it is one this build knows or not.
+     */
+    @Test
+    fun `an archive with the same unknown entry twice is refused`() =
+        runTest {
+            val payload = BackupPayloadProtobuf.encode(payloadWithATask())
+            val path =
+                archiveWithRepeatedEntry(
+                    name = "readme.txt",
+                    contents = listOf("first".toByteArray(), "second".toByteArray()),
+                    others =
+                        listOf(
+                            BackupFormat.ENTRY_MANIFEST to
+                                manifestBytes(
+                                    formatVersion = BackupFormat.FORMAT_VERSION,
+                                    encoding = BackupPayloadEncoding.PROTOBUF.wireName,
+                                    payloadSchemaVersion = BackupFormat.protobuf_schema_version,
+                                    payloadBytes = payload,
+                                ),
+                            BackupFormat.ENTRY_PROTOBUF_PAYLOAD to payload,
+                        ),
+                )
+
+            val restored = importer().import(ImportOptions(sourcePath = path, targetUserId = owner))
+
+            assertTrue(restored.isFailure, "the archive must be refused: it carries one name twice")
+            val failure = assertIs<BackupPayloadError.DuplicateZipEntry>(restored.exceptionOrNull())
+            assertEquals("readme.txt", failure.name)
+            assertAccountIsUntouched()
+        }
+
+    /**
+     * A refused archive leaves the account of the user exactly as it was.
+     *
+     * The account that is refused is not an empty one: there are rows in it
+     * and files of its own, and a refusal that took a row away or wrote a file
+     * over one would be a refusal that changed the account on its way out.
+     */
+    @Test
+    fun `an archive with the same entry twice leaves the account of the user as it was`() =
+        runTest {
+            targetDb.taskDao().upsert(task("task-of-the-account"))
+            val attachments = File(tempDir, "attachments")
+            attachments.mkdirs()
+            val file = File(attachments, "of-the-account.txt")
+            file.writeText("the bytes of the account")
+
+            val payload = BackupPayloadProtobuf.encode(payloadWithATask())
+            val path =
+                archiveWithRepeatedEntry(
+                    name = BackupFormat.ENTRY_PROTOBUF_PAYLOAD,
+                    contents = listOf(payload, payload),
+                    others =
+                        listOf(
+                            BackupFormat.ENTRY_MANIFEST to
+                                manifestBytes(
+                                    formatVersion = BackupFormat.FORMAT_VERSION,
+                                    encoding = BackupPayloadEncoding.PROTOBUF.wireName,
+                                    payloadSchemaVersion = BackupFormat.protobuf_schema_version,
+                                    payloadBytes = payload,
+                                ),
+                        ),
+                )
+
+            val restored = importer().import(ImportOptions(sourcePath = path, targetUserId = owner))
+
+            assertTrue(restored.isFailure, "the archive must be refused: it carries one name twice")
+            assertIs<BackupPayloadError.DuplicateZipEntry>(restored.exceptionOrNull())
+            assertEquals(
+                listOf("task-of-the-account"),
+                targetDb.taskDao().listAllForUser(owner.value).map { it.id },
+                "a refused archive leaves the rows of the account alone",
+            )
+            assertTrue(file.exists(), "a refused archive leaves the files of the account alone")
+            assertEquals("the bytes of the account", file.readText())
+        }
+
+    /**
      * An archive whose payload does not hash to what the manifest says is
      * refused — and the checksum is the one of the entry the payload is in.
      */
@@ -506,6 +701,26 @@ class BackupContainerLayoutTest : BackupProtobufArchiveFixture() {
                 zos.closeEntry()
             }
         }
+        return path
+    }
+
+    /**
+     * An archive written by hand that carries one name twice.
+     *
+     * The zip writer refuses a name that is already there, so the archive
+     * under test is written by hand — see [zipWithRepeatedEntry].
+     */
+    private fun archiveWithRepeatedEntry(
+        name: String,
+        contents: List<ByteArray>,
+        others: List<Pair<String, ByteArray>> = emptyList(),
+    ): String {
+        val bytes = zipWithRepeatedEntry(name, contents, others)
+        // The name of an entry may hold a slash — an attachment does — and a
+        // file name may not, so the name of the file is a name of its own.
+        val fileName = "hand-written-repeated-" + name.replace('/', '_') + ".zip"
+        val path = File(tempDir, fileName).absolutePath
+        FileOutputStream(path).use { it.write(bytes) }
         return path
     }
 

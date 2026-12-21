@@ -117,6 +117,13 @@ private fun payloadFailure(error: BackupPayloadError): BackupFailure =
             BackupFailure(MALFORMED_MANIFEST, "That archive's manifest cannot be read")
         }
 
+        is BackupPayloadError.DuplicateZipEntry -> {
+            BackupFailure(
+                DUPLICATE_ZIP_ENTRY,
+                "That archive carries the same file twice — nothing was changed",
+            )
+        }
+
         is BackupPayloadError.UnsupportedFormatVersion -> {
             BackupFailure(UNSUPPORTED_FORMAT_VERSION, "That archive's format is newer than this app")
         }
@@ -265,6 +272,9 @@ const val CHECKSUM_MISMATCH = "backup.checksum_mismatch"
 
 /** The manifest cannot be read. */
 const val MALFORMED_MANIFEST = "backup.malformed_manifest"
+
+/** The archive carries two entries under one name. */
+const val DUPLICATE_ZIP_ENTRY = "backup.duplicate_zip_entry"
 
 /** The archive's format is newer than this app. */
 const val UNSUPPORTED_FORMAT_VERSION = "backup.unsupported_format_version"

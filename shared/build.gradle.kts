@@ -2473,6 +2473,12 @@ afterEvaluate {
             // says "the phone reads an archive under a budget" has to live here, and
             // this list is what makes the task run it.
             "com/singularity/todo/core/backup/AndroidBackupCodecBudgetTest.class",
+            // The phone's half of the rule that a name appears only once in an
+            // archive. The decoder lives in androidMain and the JVM lane cannot
+            // reach it, so the phone's own copy of the rule needs its own
+            // witness — the desktop's copy is proved by
+            // `BackupCodecContractTest`.
+            "com/singularity/todo/core/backup/AndroidBackupCodecDuplicateEntryTest.class",
             // The phone's move. `AndroidFileSystem` lives in androidMain and the
             // contract test that pins the `FileSystem` port lives in jvmTest, so
             // the phone's own implementation had no test at all — and the move is

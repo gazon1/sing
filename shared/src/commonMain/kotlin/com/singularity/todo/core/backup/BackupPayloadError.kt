@@ -46,6 +46,26 @@ sealed class BackupPayloadError(message: String, cause: Throwable? = null) : Bac
         )
 
     /**
+     * The archive carries two entries under one name.
+     *
+     * A name in an archive says which file it is. Two files under one name do
+     * not say which of the two is the file the name stands for — and the
+     * reader that picked one of them would be deciding the contents of the
+     * archive on its own, by the order the entries happen to be in.
+     *
+     * So the archive is refused while it is read: the second entry under a
+     * name that is already there stops the reading there, before the payload
+     * is decoded, before the rows are migrated and before a row of them is
+     * written. The account is left exactly as it was found.
+     *
+     * This is not the same as [AmbiguousPayloadEntries]: that one is about
+     * two *different* names that both claim to be the payload, and this one is
+     * about one name that appears twice.
+     */
+    class DuplicateZipEntry(val name: String) :
+        BackupPayloadError("the archive carries two entries named '$name'")
+
+    /**
      * The container version and the encoding of the payload do not go together.
      *
      * The layout of v2 has one payload entry, and it is the entry of the

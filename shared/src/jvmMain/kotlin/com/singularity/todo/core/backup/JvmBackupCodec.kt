@@ -82,6 +82,11 @@ class JvmBackupCodec : BackupCodec {
         var manifest: ByteArray? = null
         val payloadEntries = mutableMapOf<String, ByteArray>()
         val attachments = mutableMapOf<String, ByteArray>()
+        // The names the archive has already carried. A name may appear only
+        // once: two entries under one name do not say which of them the name
+        // stands for, and a reader that picked one would be deciding the
+        // contents of the archive by the order the entries are in.
+        val seenNames = mutableSetOf<String>()
 
         ZipInputStream(stream).use { zis ->
             var entry: ZipEntry? = zis.nextEntry
@@ -90,6 +95,13 @@ class JvmBackupCodec : BackupCodec {
             while (entry != null) {
                 entryCount++
                 ArchiveBudget.check(entryCount, totalBytes)
+                // The name is checked while the archive is walked, before the
+                // entry is stored: a map of the entries cannot tell a
+                // repeated name from a single one, because the second entry
+                // has already overwritten the first by then.
+                if (!seenNames.add(entry.name)) {
+                    throw BackupPayloadError.DuplicateZipEntry(entry.name)
+                }
                 val data =
                     ArchiveBudget.readEntryBounded(ArchiveBudget.MAX_TOTAL_BYTES - totalBytes) { buffer ->
                         zis.read(buffer)

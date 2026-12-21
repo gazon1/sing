@@ -214,6 +214,7 @@ class BackupFailureTest {
                 BackupPayloadError.ForeignArchive("another-app") to FOREIGN_ARCHIVE,
                 BackupPayloadError.ChecksumMismatch("abc", "def") to CHECKSUM_MISMATCH,
                 BackupPayloadError.MalformedManifest("no format version") to MALFORMED_MANIFEST,
+                BackupPayloadError.DuplicateZipEntry("payload.pb") to DUPLICATE_ZIP_ENTRY,
                 BackupPayloadError.UnknownPayloadEncoding("yaml") to UNKNOWN_PAYLOAD_ENCODING,
                 BackupPayloadError.UnsupportedPayloadSchemaVersion(2, 1) to
                     UNSUPPORTED_PAYLOAD_SCHEMA_VERSION,
