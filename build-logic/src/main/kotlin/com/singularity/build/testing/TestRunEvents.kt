@@ -58,13 +58,6 @@ object TestRunEvents {
                         "FAILED"
                     }
                 }
-            val file =
-                parameters.directory
-                    .get()
-                    .asFile
-                    .resolve(task.removePrefix(":").replace(':', '/') + ".properties")
-            file.parentFile.mkdirs()
-            val temporary = Files.createTempFile(file.parentFile.toPath(), "outcome-", ".tmp")
             val manifest = File(resultDirectory).resolve("run-manifest.properties")
             val digest =
                 if (resultDirectory.isNotEmpty() && manifest.isFile) {
@@ -72,11 +65,15 @@ object TestRunEvents {
                 } else {
                     ""
                 }
-            temporary.toFile().writeText(
-                "task=$task\noutcome=$outcome\nstartedAt=${result.startTime}\nfinishedAt=${result.endTime}\n" +
-                    "resultDirectory=$resultDirectory\nmanifestSha256=$digest\n",
+            writeTestOutcomeFile(
+                parameters.directory.get().asFile,
+                task,
+                outcome,
+                result.startTime,
+                result.endTime,
+                resultDirectory,
+                digest,
             )
-            Files.move(temporary, file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         }
     }
 
@@ -93,6 +90,31 @@ object TestRunEvents {
                 events.onTaskCompletion(listener)
             }
         }
+}
+
+// Atomically publish one task completion event under build/test-run-outcomes.
+// The completion listener and the test action share this format so a cold
+// cache-store run (where the listener gets no event) and a warm run (where it
+// does) produce the same file.
+internal fun writeTestOutcomeFile(
+    outcomeDirectory: File,
+    taskPath: String,
+    outcome: String,
+    startedAt: Long,
+    finishedAt: Long,
+    resultDirectory: String,
+    manifestSha256: String,
+) {
+    val file =
+        outcomeDirectory
+            .resolve(taskPath.removePrefix(":").replace(':', '/') + ".properties")
+    file.parentFile.mkdirs()
+    val temporary = Files.createTempFile(file.parentFile.toPath(), "outcome-", ".tmp")
+    temporary.toFile().writeText(
+        "task=$taskPath\noutcome=$outcome\nstartedAt=$startedAt\nfinishedAt=$finishedAt\n" +
+            "resultDirectory=$resultDirectory\nmanifestSha256=$manifestSha256\n",
+    )
+    Files.move(temporary, file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
 }
 
 internal fun Test.configureRunManifest(events: TestRunEvents.Parameters) {
@@ -116,11 +138,14 @@ internal fun Test.configureRunManifest(events: TestRunEvents.Parameters) {
     inputs.property("runManifestTaskPath", path)
     inputs.property("runManifestPopulation", selectedPopulation)
     inputs.property("runManifestTags", selectedTags)
-    doLast(WriteTestRunManifest(selectedPopulation, selectedTags))
+    doLast(WriteTestRunManifest(selectedPopulation, selectedTags, events))
 }
 
-private class WriteTestRunManifest(private val selectedPopulation: String, private val selectedTags: String) :
-    Action<Task> {
+private class WriteTestRunManifest(
+    private val selectedPopulation: String,
+    private val selectedTags: String,
+    private val events: TestRunEvents.Parameters,
+) : Action<Task> {
     override fun execute(task: Task) {
         with(task as Test) {
             if (!reports.junitXml.required.get()) return
@@ -134,7 +159,9 @@ private class WriteTestRunManifest(private val selectedPopulation: String, priva
                     .asFile
             runDir.mkdirs()
             val executed = runDir.listFiles()?.count { it.name.startsWith("TEST-") && it.name.endsWith(".xml") } ?: 0
-            runDir.resolve("run-manifest.properties").writeText(
+            val manifestFinishedAt = System.currentTimeMillis()
+            val manifestFile = runDir.resolve("run-manifest.properties")
+            manifestFile.writeText(
                 """
                 task=$name
                 taskPath=$path
@@ -147,8 +174,27 @@ private class WriteTestRunManifest(private val selectedPopulation: String, priva
                 population=$selectedPopulation
                 tags=$selectedTags
                 executedClasses=$executed
-                finishedAt=${System.currentTimeMillis()}
+                finishedAt=$manifestFinishedAt
                 """.trimIndent() + "\n",
+            )
+            // The build-events listener does not record the outcome on a cold
+            // configuration-cache store run in the included build (its task-capturing
+            // provider cannot be re-resolved after isolation, and the event is not
+            // redelivered). The test action always runs for an executed suite, so record
+            // the same outcome file here. The listener stays the writer for skipped,
+            // failed and cache-reused runs and atomically overwrites this on warm runs.
+            val digest =
+                HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(manifestFile.readBytes()),
+                )
+            writeTestOutcomeFile(
+                events.directory.get().asFile,
+                path,
+                "EXECUTED",
+                manifestFinishedAt,
+                System.currentTimeMillis(),
+                runDir.absolutePath,
+                digest,
             )
         }
     }

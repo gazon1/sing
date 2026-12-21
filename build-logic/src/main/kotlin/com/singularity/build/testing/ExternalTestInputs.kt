@@ -15,10 +15,9 @@ import java.io.File
 // checkout-external system property is rejected by verifyTestExternalInputs.
 private fun Test.bindExternalTestPath(
     property: String,
-    locations: List<File>,
+    value: String,
     content: FileCollection,
 ) {
-    val value = locations.joinToString(File.pathSeparator) { it.absolutePath }
     systemProperty(property, value)
     inputs.files(content).withPropertyName("externalTestPath.$property").withPathSensitivity(PathSensitivity.RELATIVE)
     extra["externalTestPath.$property"] = value
@@ -27,24 +26,29 @@ private fun Test.bindExternalTestPath(
 fun Test.externalTestPath(
     property: String,
     locations: List<File>,
-) = bindExternalTestPath(property, locations, project.files(locations))
+) = bindExternalTestPath(
+    property,
+    locations.joinToString(File.pathSeparator) { it.absolutePath },
+    project.files(locations),
+)
 
 fun Test.externalTestPath(
     property: String,
     location: File,
 ) = externalTestPath(property, listOf(location))
 
-fun Test.externalTestPath(
+// Classpath order determines which duplicate class or resource the JVM loads.
+fun Test.externalTestClasspath(
     property: String,
     collection: FileCollection,
-) = bindExternalTestPath(property, collection.files.toList(), collection)
+) = bindExternalTestPath(property, collection.asPath, collection)
 
 // For a filtered scan, expose the tree's own base directory to the JVM and
 // fingerprint the very same tree. The caller cannot supply an unrelated root.
 fun Test.externalTestTree(
     property: String,
     tree: ConfigurableFileTree,
-) = bindExternalTestPath(property, listOf(tree.dir), tree)
+) = bindExternalTestPath(property, tree.dir.absolutePath, tree)
 
 // The external test readers are declared together with the paths passed to their JVMs.
 internal fun configureExternalTestInputs(project: Project) {
@@ -114,7 +118,7 @@ internal fun configureExternalTestInputs(project: Project) {
                             .getByName("test")
                             .runtimeClasspath
                     // The converter tests launch a separate JVM with the same classpath.
-                    externalTestPath("synthetic.test.classpath", runtime)
+                    externalTestClasspath("synthetic.test.classpath", runtime)
                 }
             }
 
