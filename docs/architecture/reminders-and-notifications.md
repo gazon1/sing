@@ -108,8 +108,11 @@ silently no-op), and it throws `ReminderNotArmedException` when a specific suppo
 refused — today, when the reminder's fire time is already past at arm time (a raced arm the
 slot's early pre-write check could not catch). A past-due arm is never a silent success: the
 slot catches the refusal and rolls the row back, deleting a new reminder or restoring and
-re-arming the previous one. `cancel()`/`cancelByTask()` stay no-ops on an unsupported
-platform because "not armed" is already true.
+re-arming the previous one. `cancel()`/`cancelByTask()` differ per platform: on Android they
+are local calls into `AlarmManager` and always report a confirmed cancellation, while on
+Desktop a user manager that cannot be reached is an **unknown** state and never a confirmed
+cancellation — the scheduler sends no command and reports `Unconfirmed` (FR-014), because the
+unit it armed earlier may still be armed.
 
 On a supported platform they **report** what they achieved. `ReminderCancelOutcome.Cancelled`
 means the alarm is confirmed gone — it was stopped, or there was nothing to stop (a missing
@@ -122,6 +125,23 @@ cleanup paths proceed (deleting the reminder row is safe — a stale alarm that 
 finds no row and shows nothing), while a re-arm refuses to arm a second timer over a
 possibly-live first one. See
 `docs/decisions/2026-12-15-a-desktop-cancellation-reports-what-it-confirmed.md`.
+
+## A refusal names its cause
+
+The reminder sheet refuses to store a reminder the platform cannot deliver, and the
+refusal the user reads has to name a cause they can act on. The scheduler's capability is
+the **conjunction** of two halves — it can arm a timer, and a notification can appear — so
+the missing half is identified first: a host whose systemd user manager does not answer is
+told that reminders are not available on this desktop, a host whose notifications are off is
+told that a reminder needs notifications to be on. Checking the halves in the other order
+would tell the second user that their desktop cannot schedule reminders, which is true and
+useless.
+
+The same rule applies to a refusal that arrives **after** the capability gate let the write
+through: a Desktop whose user manager goes away between the gate and the arm refuses the
+alarm for exactly that reason, and the message names it instead of the generic "failed to
+set reminder". A failure the platform cannot name keeps the generic message — an unknown
+cause is not dressed up as an environment limitation the user cannot check.
 
 ## AlarmManagerReminderScheduler
 
