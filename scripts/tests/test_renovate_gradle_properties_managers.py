@@ -5,7 +5,10 @@ manual validation in this repo) against throwaway local git fixtures. They do
 not re-implement Renovate's regex matching in Python as the proof: Renovate
 itself extracts dependencies and reports updates.
 
-The tests skip when podman or the configured Renovate image is unavailable.
+Local runs skip when podman/docker or the configured Renovate image is not
+available. CI/GitHub Actions runs fail (not skip) when the runtime is missing,
+because the Renovate image must be pre-pulled by the workflow before
+`python3 -m unittest discover -s scripts/tests`.
 """
 
 from __future__ import annotations
@@ -22,8 +25,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 RENOVATE_JSON = ROOT / "renovate.json"
 GRADLE_PROPERTIES = ROOT / "gradle.properties"
 CONTAINER_RUNTIME = shutil.which("podman") or shutil.which("docker")
-RENOVATE_IMAGE = os.environ.get("RENOVATE_IMAGE", "ghcr.io/renovatebot/renovate:43.288.0")
-# The workflow pins renovate-version 43.288.0 (renovatebot/github-action@v46.1.7).
+# Pinned to the same Renovate CLI version as .github/workflows/renovate.yml
+# (renovate-version). Keep both in sync.
+RENOVATE_IMAGE = os.environ.get("RENOVATE_IMAGE", "docker.io/renovate/renovate:43.288.0")
 RENOVATE_VERSION = os.environ.get("RENOVATE_VERSION", "43.288.0")
 
 EXPECTED_GRADLE_PROPERTY_MANAGERS = {
@@ -64,7 +68,38 @@ def _image_available() -> bool:
         text=True,
         check=False,
     )
-    return result.returncode == 0
+    if result.returncode == 0:
+        return True
+    # docker/podman CLI shapes differ; also accept inspect success.
+    inspect = subprocess.run(
+        [CONTAINER_RUNTIME, "image", "inspect", RENOVATE_IMAGE],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return inspect.returncode == 0
+
+
+def _renovate_runtime_skip_reason() -> str | None:
+    if not _container_runtime_available():
+        return "container runtime (podman/docker) is not on PATH"
+    if not _image_available():
+        return f"Renovate image not present locally: {RENOVATE_IMAGE}"
+    return None
+
+
+def _require_renovate_runtime() -> None:
+    reason = _renovate_runtime_skip_reason()
+    if reason is None:
+        return
+    # CI must not silently skip: the CI job pre-pulls the pinned image.
+    # Local runs may skip when the runtime/image is not installed.
+    if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
+        raise AssertionError(
+            "Renovate CLI verification is required in CI but cannot run: "
+            f"{reason}. Pre-pull {RENOVATE_IMAGE} before running scripts/tests."
+        )
+    raise unittest.SkipTest(reason)
 
 
 def _run(cmd: list[str], *, cwd: pathlib.Path | None = None, timeout: int = 300) -> subprocess.CompletedProcess[str]:
@@ -241,9 +276,10 @@ def _dep_by_name(deps: list[dict]) -> dict[str, dict]:
     return by_name
 
 
-@unittest.skipUnless(_container_runtime_available(), "container runtime (podman/docker) is not on PATH")
-@unittest.skipUnless(_image_available(), f"Renovate image not present locally: {RENOVATE_IMAGE}")
 class RenovateGradlePropertiesManagersTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        _require_renovate_runtime()
     def test_custom_regex_extracts_only_four_gradle_properties_with_real_renovate(self) -> None:
         config = json.loads(RENOVATE_JSON.read_text(encoding="utf-8"))
 
@@ -327,9 +363,11 @@ class RenovateGradlePropertiesManagersTest(unittest.TestCase):
             # Prove point replacement shape: only the key/value token is selected.
             self.assertNotIn("\n", replace)
             self.assertLessEqual(replace.count("="), 1)
+            self.assertFalse(replace.startswith("#"), replace)
 
         # Point-replacement proof using real Renovate output: replacing the
-        # extracted replaceString changes only that property line.
+        # extracted replaceString changes only that property line. This proves
+        # "change one property -> only that property changes" for all 4.
         original = """# comment should not be extracted
 agpVersion=9.4.1
 kspVersion=2.3.16
@@ -353,9 +391,14 @@ notAgpVersion=1.0.0
             bumped_lines = bumped.splitlines()
             self.assertEqual(len(orig_lines), len(bumped_lines))
             changed = [(o, b) for o, b in zip(orig_lines, bumped_lines) if o != b]
-            self.assertEqual(1, len(changed), changed)
+            self.assertEqual(1, len(changed), f"{prop} changed more than one line: {changed}")
             self.assertEqual(f"{prop}={expected_values[prop]}", changed[0][0])
             self.assertEqual(f"{prop}=999.999.999", changed[0][1])
+            # other 3 target properties remain unchanged
+            for other_prop, other_value in expected_values.items():
+                if other_prop == prop:
+                    continue
+                self.assertIn(f"{other_prop}={other_value}", bumped.splitlines())
 
     def test_repo_renovate_config_covers_expected_managers_and_policies(self) -> None:
         config = json.loads(RENOVATE_JSON.read_text(encoding="utf-8"))
@@ -370,6 +413,15 @@ notAgpVersion=1.0.0
         self.assertNotIn("pip_setup", managers)
         self.assertNotIn("poetry", managers)
         self.assertNotIn("pipenv", managers)
+
+        workflow = (ROOT / ".github/workflows/renovate.yml").read_text(encoding="utf-8")
+        self.assertIn("renovate-version: '43.288.0'", workflow)
+        self.assertIn("RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}", workflow)
+        self.assertIn("Fail when Renovate token is not configured", workflow)
+        self.assertIn("RENOVATE_GRADLE_COMMAND: """, workflow)
+        # Third-party actions must be pinned by full commit SHA.
+        self.assertRegex(workflow, r"uses: actions/checkout@[0-9a-f]{40} # v\S+")
+        self.assertRegex(workflow, r"uses: renovatebot/github-action@[0-9a-f]{40} # v\S+")
 
         rules = config.get("packageRules", [])
         kotlin_rule = next(
@@ -421,9 +473,10 @@ notAgpVersion=1.0.0
             self.assertEqual(1, len(matches), f"{key} must exist exactly once")
 
 
-@unittest.skipUnless(_container_runtime_available(), "container runtime (podman/docker) is not on PATH")
-@unittest.skipUnless(_image_available(), f"Renovate image not present locally: {RENOVATE_IMAGE}")
 class RenovateNodePythonManagersTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        _require_renovate_runtime()
     def test_npm_and_pep621_extract_real_repo_manifests(self) -> None:
         config = json.loads(RENOVATE_JSON.read_text(encoding="utf-8"))
 

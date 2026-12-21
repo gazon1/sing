@@ -23,7 +23,7 @@ jobs:
     # - RENOVATE_GITHUB_COM_TOKEN: token for github.com release notes/rate limits
     if: ${{ github.event_name == 'workflow_dispatch' || github.repository == 'gazon1/sing' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Fail when Renovate token is not configured
         if: ${{ env.RENOVATE_TOKEN == '' }}
@@ -34,7 +34,7 @@ jobs:
           exit 1
 
       - name: Run Renovate
-        uses: renovatebot/github-action@v46.1.7
+        uses: renovatebot/github-action@3633cede7d4d4598438e654eac4a695e46004420 # v46.1.7
         env:
           LOG_LEVEL: info
           RENOVATE_REPOSITORIES: ${{ github.repository }}
