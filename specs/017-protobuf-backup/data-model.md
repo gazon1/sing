@@ -28,7 +28,7 @@
 | `schemaVersion` | Int | Версия формы строк. Новее текущей → отказ; старее минимальной → отказ; иначе — шаг миграции. Должна совпадать с версией формы строк, объявленной нагрузкой: расхождение → отказ (FR-041). |
 | `entityCounts` | EntityCounts | Должно совпадать с фактическим составом нагрузки (FR-008). |
 | `payloadChecksum` | String | SHA-256 над байтами нагрузки; проверяется до декодирования. |
-| `payloadEncoding` | String | `protobuf` или `json`; пусто/отсутствует → legacy → `json`; иное значение → отказ. |
+| `payloadEncoding` | String (в коде — enum `BackupPayloadEncoding`) | `protobuf` или `json`; пусто/отсутствует → legacy → `json`; иное значение → отказ. |
 | `payloadSchemaVersion` | Int | Для Protobuf — `BackupFormat.protobuf_schema_version`; для JSON — 0 (форма задаётся `schemaVersion`). Для JSON ненулевое значение → отказ: у JSON-нагрузки нет отдельной версии схемы. |
 
 ### EntityCounts (счётчики)
