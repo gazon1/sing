@@ -1,60 +1,72 @@
 ---
 name: speckit-engineering-planning
-description: 'Run the Engineering SDD PLANNING phase: grill the request, then synthesize plan-artifact.md. Entry point of a pass; owns the order of the two steps and nothing else.'
+description: "Engineering SDD PLANNING phase: grill the open request to improve it, then synthesize a structured plan artifact. Use at the start of a new engineering-sdd pass."
 disable-model-invocation: true
 ---
 
-# Engineering SDD — Planning
+## Purpose
 
-## User Input
+Two-step PLANNING phase for the engineering SDD workflow:
 
-```text
-$ARGUMENTS
-```
+1. **Grill** the open request using the `grilling` skill — stress-test the plan, find
+   weaknesses, improve it before any spec is written.
+2. **Synthesize** the grilled plan into a structured `plan-artifact.md` using the
+   `to-spec` skill — this becomes the bounded input for `engineering-sdd`.
 
-`$ARGUMENTS` carries `slug`, `request` and `is_repeat`.
+Both steps run in the same agent call; the grilling output feeds directly into
+`speckit.to-spec` as the request context.
 
-## Target
+## Process
 
-- Run: `speckit-engineering-grill`, then `speckit-engineering-to-spec`
-- Produce: `openspec/changes/<slug>/grill.md` and `openspec/changes/<slug>/plan-artifact.md`
+### Step 1 — Grill the request
 
-## Goal
+Load the `grilling` skill and run it on the open request. The request may come from:
 
-Run the two PLANNING steps **in this order, in this agent call**, and hand the workflow a bounded
-`plan-artifact.md`. This step is an orchestrator: it holds the order, the inputs and the
-completion check. The interview and the synthesis each live in their own skill.
+- The workflow `inputs.request` (first pass: greenfield request)
+- The `plan-artifact.md` produced by a prior REPEAT pass (subsequent passes:
+  improvements from the previous WHEN DONE audit)
 
-### 1. Grill
+If the request is a continuation from a prior pass, read
+`openspec/changes/{{ slug }}/plan-artifact.md` first and feed it as context to the
+grilling skill.
 
-Read `.agents/skills/speckit-engineering-grill/SKILL.md` and follow it, passing `slug`, `request`
-and `is_repeat` unchanged. It creates the change directory and writes
-`openspec/changes/<slug>/grill.md`.
+The grilling skill interviews the user in rounds. Complete at least one full round
+before proceeding.
 
-When it stops — a bad slug, or a user who ends the interview — stop here and report. A
-half-grilled request is not an input for synthesis.
+### Step 2 — Synthesize into plan-artifact.md
 
-### 2. Synthesize
+After grilling, call `speckit.to-spec` with the grilled, improved request.
+`speckit.to-spec` synthesizes without further interview.
 
-Read `.agents/skills/speckit-engineering-to-spec/SKILL.md` and follow it, passing `slug` and
-`request`. It reads `openspec/changes/<slug>/grill.md` — the only channel between the two steps,
-since neither can rely on the other's memory — and writes `plan-artifact.md`.
+Create (or overwrite) `openspec/changes/{{ slug }}/plan-artifact.md` with the
+resulting spec. This artifact bounds the scope for the `engineering-sdd` pass
+that follows.
 
-### 3. Confirm the handoff
+## Inputs
 
-Check that both `openspec/changes/<slug>/grill.md` and `plan-artifact.md` exist and are non-empty,
-then report the slug, the count of settled decisions and anything left deferred. The DOING phase
-starts from `plan-artifact.md`; a REPEAT pass feeds it back in as the next `request`.
+| Field | Description |
+|---|---|
+| `slug` | kebab-case change id, e.g. `fix-sync-outbox-cancellation` |
+| `request` | The user's request or the grilled/improved plan from a prior pass |
+| `is_repeat` | `true` when this is a REPEAT pass; signals that a prior plan-artifact.md exists |
 
-## Forbidden
+## Outputs
 
-- Conducting the interview or writing the plan here. Both belong to the step that owns them.
-- Skipping the grill because `is_repeat=true`. A repeat pass grills the *next* improvement against
-  the previous `plan-artifact.md`; it does not re-run the old one.
-- Reordering the steps, or continuing past a stopped grill.
+- `openspec/changes/<slug>/plan-artifact.md` — bounded scope for `engineering-sdd`
 
-## Done When
+## Skill contracts
 
-- `openspec/changes/<slug>/grill.md` and `plan-artifact.md` both exist and are non-empty.
-- The user confirmed the shared understanding during the grill.
-- This step wrote no artifact itself.
+| Skill | What it does | Skill command |
+|---|---|---|
+| `grilling` | Stress-test the plan in rounds | `grilling` |
+| `to-spec` | Synthesize into spec artifact, no interview | `to-spec` |
+
+## Notes
+
+- The `grilling` skill runs interactively (it interviews the user). The agent must
+  complete at least one round before calling `to-spec`.
+- If `is_repeat=true`, read the existing `plan-artifact.md` and feed it as context
+  to `grilling` before starting the round. Frame the grilling as "given what we
+  did last time, what should we do next?"
+- `speckit.to-spec` deliberately does NOT interview. Pass the full grilled request
+  as the synthesis context.
