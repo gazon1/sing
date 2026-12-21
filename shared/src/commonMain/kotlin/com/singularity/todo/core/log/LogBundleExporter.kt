@@ -1,6 +1,7 @@
 package com.singularity.todo.core.log
 
 import com.singularity.todo.core.backup.BackupCodec
+import com.singularity.todo.core.backup.BackupFormat
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.files.FileSystem
 import com.singularity.todo.core.platform.nowInSystemZone
@@ -60,6 +61,9 @@ open class LogBundleExporter(
                     attachments = files.map { (name, path) -> name to path },
                     manifestBytes = manifestBytes,
                     payloadBytes = payloadBytes,
+                    // A log bundle is not a backup archive: its manifest is its
+                    // own, and it keeps the name the entry has always had.
+                    payloadEntryName = BackupFormat.ENTRY_JSON_PAYLOAD,
                     destPath = archivePath,
                     fs = fileSystem,
                 ).getOrThrow()

@@ -419,6 +419,26 @@ jobs:
         run: hk validate
       - name: Python imports and module docs
         run: ruff check scripts
+      # Renovate config tests run the real Renovate CLI in a container
+      # (scripts/tests/test_renovate_gradle_properties_managers.py). The image
+      # is pre-pulled here so the tests do not skip/fail for a missing image in
+      # CI and do not download the image inside each test. Version is pinned for
+      # reproducible extraction checks (keep in sync with the test constant).
+      - name: Pre-pull Renovate CLI image for config tests
+        env:
+          RENOVATE_IMAGE: docker.io/renovate/renovate:43.288.0
+        run: |
+          set -euo pipefail
+          if command -v podman >/dev/null 2>&1; then
+            podman pull "$RENOVATE_IMAGE"
+            podman image exists "$RENOVATE_IMAGE"
+          elif command -v docker >/dev/null 2>&1; then
+            docker pull "$RENOVATE_IMAGE"
+            docker image inspect "$RENOVATE_IMAGE" >/dev/null
+          else
+            echo "::error ::container runtime (podman/docker) is required for Renovate config tests"
+            exit 1
+          fi
       # The tooling's own tests.
       #
       # The scripts under `scripts/` are tools this repository runs on itself:
@@ -437,6 +457,8 @@ jobs:
       # and skips when the engine is not there (`hk.pkl` sets it, because the
       # hook has a warm daemon).
       - name: the tooling's own tests
+        env:
+          RENOVATE_IMAGE: docker.io/renovate/renovate:43.288.0
         run: python3 -m unittest discover -s scripts/tests
 
       # Node exists for exactly one command: the OpenSpec validator, which
@@ -2226,6 +2248,12 @@ jobs:
             exit 1
           fi
           ./gradlew --continue --no-parallel "${COMPILE_TASKS[@]}" -Pcoverage.enabled=false 2>&1 | tee build.log
+
+      # The tests of the Pkl codegen plugin. The plugin is an INCLUDED
+      # build of this repository, so its own test task is reached through the
+      # bridge task the root build declares.
+      - name: The tests of the Pkl codegen plugin
+        run: ./gradlew :pklPluginTest -Pcoverage.enabled=false
 
       # The analyser is the one tool in this repository that is compiled
       # against a Kotlin version, and it says so when it refuses another one.

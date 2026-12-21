@@ -69,7 +69,7 @@ class BackupChatPayloadTest {
                     owner = owner,
                     payload =
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             tasks = listOf(TaskDto(id = "task-1", title = "A task", createdAt = 1L, updatedAt = 1L)),
                             chatConversations =
                                 listOf(
@@ -139,7 +139,7 @@ class BackupChatPayloadTest {
                     owner = owner,
                     payload =
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             chatConversations =
                                 listOf(
                                     ChatConversationDto(id = "chat-1", createdAt = 1_000L, updatedAt = 2_000L),
@@ -199,7 +199,7 @@ class BackupChatPayloadTest {
                     owner = owner,
                     payload =
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             chatConversations =
                                 listOf(
                                     ChatConversationDto(id = "chat-1", createdAt = 1_000L, updatedAt = 2_000L),
@@ -238,7 +238,7 @@ class BackupChatPayloadTest {
                     owner = owner,
                     payload =
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             chatConversations =
                                 listOf(
                                     ChatConversationDto(id = "chat-1", createdAt = 1_000L, updatedAt = 2_000L),
@@ -289,7 +289,7 @@ class BackupChatPayloadTest {
                     owner = owner,
                     payload =
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             chatMessages =
                                 listOf(
                                     ChatMessageDto(

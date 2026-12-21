@@ -21,7 +21,7 @@ class JvmBackupCodecCapTest {
                 zos.putNextEntry(ZipEntry(BackupFormat.ENTRY_MANIFEST))
                 zos.write("{}".toByteArray())
                 zos.closeEntry()
-                zos.putNextEntry(ZipEntry(BackupFormat.ENTRY_PAYLOAD))
+                zos.putNextEntry(ZipEntry(BackupFormat.ENTRY_JSON_PAYLOAD))
                 zos.write(ByteArray(65 * 1024 * 1024))
                 zos.closeEntry()
             }

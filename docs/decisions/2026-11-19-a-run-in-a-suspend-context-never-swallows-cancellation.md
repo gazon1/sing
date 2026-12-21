@@ -2,6 +2,7 @@
 title: "A run in a suspend context never swallows cancellation"
 date: 2026-11-19
 status: open
+review-by: 2027-01-19
 tags: [detekt, coroutines, tooling]
 ---
 

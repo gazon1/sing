@@ -1,5 +1,6 @@
 package com.singularity.todo.importer
 
+import com.singularity.todo.core.backup.BackupFormat
 import com.singularity.todo.core.backup.JvmBackupCodec
 import com.singularity.todo.core.files.FileSystem
 import com.singularity.todo.core.files.JvmFileSystem
@@ -256,7 +257,7 @@ class SyntheticBackupPublicationPathsTest {
         val read = JvmBackupCodec().import(archivePath, JvmFileSystem()).getOrThrow()
         SyntheticBackupArchive.verifySidecarMatches(
             read.manifestBytes,
-            read.payloadBytes,
+            read.payloadEntries.getValue(BackupFormat.ENTRY_JSON_PAYLOAD),
             File(sidecarPath).readBytes(),
         )
     }
