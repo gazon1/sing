@@ -1,0 +1,5 @@
+# The touch-target Python gate still owns enforcement (#3814).
+# Informational pilot findings must not enter the shrink-only baseline.
+small-touch-target:
+  SmallTouchTarget:
+    active: false
