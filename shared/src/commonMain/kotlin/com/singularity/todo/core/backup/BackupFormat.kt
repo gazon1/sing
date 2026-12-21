@@ -105,7 +105,8 @@ object BackupFormat {
      * a payload of a version this build does not read is refused, and never
      * read as if it were the current one.
      */
-    const val protobuf_schema_version = 1
+    const val protobuf_schema_version = 2
+    const val LEGACY_PROTOBUF_SCHEMA_VERSION = 1
 
     /**
      * Oldest schema version this client can restore. Backups with schemaVersion < this are rejected.
