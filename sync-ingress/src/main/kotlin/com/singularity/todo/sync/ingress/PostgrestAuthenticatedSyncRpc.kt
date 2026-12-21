@@ -59,9 +59,12 @@ class PostgrestAuthenticatedSyncRpc(
                 setBody(params.toString())
             }
         if (response.status.value !in 200..299) {
-            throw SyncIngressFailure(
+            throw SyncIngressFailure.of(
                 status = response.status.value,
-                message = "The sync backend refused " + function + ".",
+                // The status says what the backend refused; the code says the
+                // refusal happened, and nothing about the inside of the
+                // database goes out with it.
+                code = SyncIngressCode.BACKEND_REFUSED,
             )
         }
         return response.body()

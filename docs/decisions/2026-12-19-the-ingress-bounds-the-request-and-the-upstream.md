@@ -147,6 +147,40 @@ else alone: a failure the backend did not name stays 502, and a cancelled
 request stays a cancellation. A blanket "any exception is a bad request" would
 hide a real backend failure behind the caller's mistake.
 
+### Every answer is a code, and the list of codes is closed
+
+Everything the ingress says to a caller goes over the wire, and the caller is
+whoever sent the request. So the ingress says CODES, and the codes are the
+ones `SyncIngressCode` lists - the whole vocabulary of the service's answers
+in one place, where a reader can see it:
+
+- `sync.unauthorized` - the request carried no credentials;
+- `sync.body_too_large` - the body was over the limit;
+- `sync.unreadable_request` - the body was not a message this endpoint
+  accepts, or could not be read;
+- `sync.unknown_document_type`, `sync.malformed_operation`,
+  `sync.patch_without_clock`, `sync.malformed_value` - the four refusals of
+  the request, which are the codes the protocol model itself raises;
+- `sync.malformed_answer` - the backend answered with something that is not
+  the answer this endpoint gives;
+- `sync.backend_refused` - the backend answered with a status of its own;
+- `sync.backend_failed` - the backend failed in a way the ingress did not
+  name;
+- `sync.refused` - a refusal whose reason is not one the ingress speaks.
+
+A code that is not on the list is not answered with itself: it becomes
+`sync.refused`. The failure is built through a factory that normalizes the
+code, so there is no way to build a failure that would answer with something
+outside the vocabulary.
+
+The text of an exception is not in that list, and never was. It is not a
+vocabulary: it says whatever the failure happened to say - a document type, a
+field name, a patch id, a number the caller sent - and it changes with every
+line of the code that raised it. Answering with it would make the answer
+depend on the inside of the server, and would let a NEW refusal start telling
+callers about that inside simply by being new. The text stays in the ingress,
+in the cause of the failure.
+
 ## Rationale
 
 **The limit is on the ingress, because the ingress is the public door.** The
@@ -183,6 +217,17 @@ service behind the door is unwell. Reporting a request the model refuses as
 502 sends the caller to look in the wrong place - and, worse, hides the fact
 that the database was never asked at all.
 
+**The answer is a code, because the caller may act on it.** A domain code is
+stable, groupable and free of the server's own details; the text of an
+exception is none of those. The closed list is what keeps a new refusal from
+becoming a new way to say something about the inside of the server: a code
+the ingress does not know is answered with the generic one.
+
+**The whole vocabulary, not only the refusals.** A door that answers 401 in
+prose and 400 in a code is a door whose answers have to be read one by one to
+be understood. One list, one rule - every answer is a code from it - is a
+property that can be stated, checked and audited in one place.
+
 ## Consequences
 
 - The ingress refuses a body over 4 MiB with 413, and the database is not
@@ -198,6 +243,8 @@ that the database was never asked at all.
   protocol constant, and the contract does not carry it.
 - A push whose patches the protocol model refuses is answered with 400, and
   the database is not asked about it.
+- Every answer the ingress gives is a code from its own list, and never the
+  text of an exception.
 
 ## Links
 

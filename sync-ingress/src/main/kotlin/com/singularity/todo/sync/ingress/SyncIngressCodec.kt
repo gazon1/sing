@@ -72,7 +72,7 @@ class SyncIngressCodec(private val rpc: AuthenticatedSyncRpc) {
                 request.toRpcPayloadOrRefuse(),
                 authorization,
             )
-        val outcome = readBatchPushOutcome(answer.asObject("the batch push response"))
+        val outcome = readBatchPushOutcome(answer.asObject())
         return when (outcome) {
             is BatchPushOutcome.Applied -> {
                 ProtoPushResponse.ADAPTER.encode(
@@ -122,7 +122,7 @@ class SyncIngressCodec(private val rpc: AuthenticatedSyncRpc) {
     ): ByteArray {
         decode(body) { ProtoSnapshotRequest.ADAPTER.decode(it) }
         val answer = rpc.call("sync_profile_snapshot", profileSnapshotPayload(), authorization)
-        val snapshot = readProfileSnapshot(answer.asObject("the profile snapshot"))
+        val snapshot = readProfileSnapshot(answer.asObject())
         return ProtoSnapshotResponse.ADAPTER.encode(snapshot.toProtoSnapshot())
     }
 
@@ -135,7 +135,7 @@ class SyncIngressCodec(private val rpc: AuthenticatedSyncRpc) {
     ): ByteArray {
         decode(body) { ProtoHealthRequest.ADAPTER.decode(it) }
         val answer = rpc.call("sync_health", JsonObject(emptyMap()), authorization)
-        val health = answer.asObject("the health response")
+        val health = answer.asObject()
         return ProtoHealthResponse.ADAPTER.encode(
             ProtoHealthResponse(
                 ok = (health["ok"] as? JsonPrimitive)?.booleanOrNull ?: false,
@@ -160,9 +160,9 @@ class SyncIngressCodec(private val rpc: AuthenticatedSyncRpc) {
         try {
             decode(body)
         } catch (e: Exception) {
-            throw SyncIngressFailure(
+            throw SyncIngressFailure.of(
                 status = 400,
-                message = "The request body is not a message this endpoint accepts.",
+                code = SyncIngressCode.UNREADABLE_REQUEST,
                 cause = e,
             )
         }
@@ -181,20 +181,28 @@ class SyncIngressCodec(private val rpc: AuthenticatedSyncRpc) {
      * Those are facts about the REQUEST, not about the thing behind the door,
      * so they are refused as 400 too - and the backend is never asked about
      * them, because a batch that carries one of them is not applied at all.
+     *
+     * ## What the answer says
+     *
+     * A CODE, and only a code from [SyncIngressCode]. The text of the
+     * exception stays in the ingress: it is the server's own business, it
+     * says whatever the failure happened to say - a document type, a field
+     * name, a patch id - and the caller is not the one who needs it. The
+     * cause travels with the failure for the server's own hands.
      */
     private fun ProtoPushRequest.toRpcPayloadOrRefuse(): JsonObject =
         try {
             toBatchPushRequest().toRpcPayload()
         } catch (e: MalformedValueException) {
-            throw SyncIngressFailure(
+            throw SyncIngressFailure.of(
                 status = 400,
-                message = "The request carries a document value that cannot be read: " + (e.message ?: ""),
+                code = SyncIngressCode.MALFORMED_VALUE,
                 cause = e,
             )
         } catch (e: AppError.Validation) {
-            throw SyncIngressFailure(
+            throw SyncIngressFailure.of(
                 status = 400,
-                message = "The request carries a patch that cannot be read: " + (e.message ?: ""),
+                code = e.code,
                 cause = e,
             )
         }
@@ -206,21 +214,21 @@ class SyncIngressCodec(private val rpc: AuthenticatedSyncRpc) {
      * is 502: the ingress did its job and the thing behind it did not.
      */
     @Suppress("TooGenericExceptionCaught") // the parser fails in more ways than one, and the cause is kept
-    private fun String.asObject(what: String): JsonObject {
+    private fun String.asObject(): JsonObject {
         val element =
             try {
                 Json.parseToJsonElement(this)
             } catch (e: Exception) {
-                throw SyncIngressFailure(
+                throw SyncIngressFailure.of(
                     status = 502,
-                    message = "The sync backend answered with something that is not JSON.",
+                    code = SyncIngressCode.MALFORMED_ANSWER,
                     cause = e,
                 )
             }
         return element as? JsonObject
-            ?: throw SyncIngressFailure(
+            ?: throw SyncIngressFailure.of(
                 status = 502,
-                message = "The sync backend answered with a JSON " + what + " that is not an object.",
+                code = SyncIngressCode.MALFORMED_ANSWER,
             )
     }
 }

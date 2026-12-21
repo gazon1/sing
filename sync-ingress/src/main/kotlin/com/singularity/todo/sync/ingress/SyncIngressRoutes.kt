@@ -79,6 +79,13 @@ internal class RequestBodyTooLargeException(val limit: Int) :
  * Nothing. No payload, no header, no token. The ingress sees documents, and
  * a document is the user's data; the logs of a sync service are the one place
  * that data ends up copied somewhere nobody chose.
+ *
+ * ## What the routes answer
+ *
+ * A CODE, from the closed list in [SyncIngressCode] - never a sentence and
+ * never the text of an exception. Everything the ingress says goes over the
+ * wire to whoever sent the request, so what it says is a stable identifier
+ * and nothing about the inside of the server.
  */
 fun Application.syncIngressRoutes(codec: SyncIngressCodec) {
     routing {
@@ -98,7 +105,7 @@ private suspend fun ApplicationCall.answer(action: suspend (ByteArray, String) -
     if (authorization.isNullOrBlank()) {
         respond(
             HttpStatusCode.Unauthorized,
-            "This endpoint requires the caller's own credentials.",
+            SyncIngressCode.UNAUTHORIZED,
         )
         return
     }
@@ -115,11 +122,11 @@ private suspend fun ApplicationCall.answer(action: suspend (ByteArray, String) -
             // from it, and asking would only spend the database's time.
             respond(
                 HttpStatusCode.PayloadTooLarge,
-                "The request body is larger than this endpoint accepts.",
+                SyncIngressCode.BODY_TOO_LARGE,
             )
             return
         } catch (e: Exception) {
-            respond(HttpStatusCode.BadRequest, "The request body could not be read.")
+            respond(HttpStatusCode.BadRequest, SyncIngressCode.UNREADABLE_REQUEST)
             return
         }
     try {
@@ -127,12 +134,12 @@ private suspend fun ApplicationCall.answer(action: suspend (ByteArray, String) -
     } catch (e: CancellationException) {
         throw e
     } catch (e: SyncIngressFailure) {
-        respond(HttpStatusCode.fromValue(e.status), e.message ?: "The request failed.")
+        respond(HttpStatusCode.fromValue(e.status), e.code)
     } catch (e: Exception) {
         // The backend failed in a way the codec did not name. The caller is
         // told the exchange failed, and nothing else: the detail stays in
         // the server's own hands.
-        respond(HttpStatusCode.BadGateway, "The sync backend failed.")
+        respond(HttpStatusCode.BadGateway, SyncIngressCode.BACKEND_FAILED)
     }
 }
 

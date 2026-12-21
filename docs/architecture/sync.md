@@ -322,6 +322,16 @@ two merges drift.
 - **Nothing is logged.** The ingress logs no payload, no header and no token.
   The transport counts operations (`transport/operation/outcome`) and nothing
   else.
+- **Every answer is a code.** The ingress answers with codes from one closed
+  list - `sync.unauthorized`, `sync.body_too_large`,
+  `sync.unreadable_request`, `sync.unknown_document_type`,
+  `sync.malformed_operation`, `sync.patch_without_clock`,
+  `sync.malformed_value`, `sync.malformed_answer`, `sync.backend_refused`,
+  `sync.backend_failed`, `sync.refused` - and with nothing else. The text of
+  an exception stays in the ingress: it says whatever the failure happened to
+  say - a document type, a field name, a patch id - and a code the ingress
+  does not know is answered with the generic one, so a new refusal cannot
+  start describing the inside of the server.
 - **The door is bounded.** The ingress reads at most 4 MiB of a request body:
   a bigger one is answered with 413, is never decoded, and never reaches the
   database. Its upstream has finite timeouts, so a database that goes quiet

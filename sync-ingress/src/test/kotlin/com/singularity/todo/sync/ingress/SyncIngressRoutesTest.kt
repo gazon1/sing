@@ -23,6 +23,7 @@ import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -110,7 +111,9 @@ class SyncIngressRoutesTest {
             application {
                 syncIngressRoutes(
                     SyncIngressCodec(
-                        FailingBackend(SyncIngressFailure(status = 503, message = "the database refused")),
+                        FailingBackend(
+                            SyncIngressFailure.of(status = 503, code = SyncIngressCode.BACKEND_REFUSED),
+                        ),
                     ),
                 )
             }
@@ -222,6 +225,12 @@ class SyncIngressRoutesTest {
                 backend.calls.size,
                 "the request reached the database before it was refused",
             )
+            // The answer is a code and nothing else. The text of the
+            // exception that refused the value is the server's own business:
+            // it says what the value looked like, and the caller is not the
+            // one who needs to read it back.
+            val answer = response.bodyAsBytes()
+            assertRefusalCarriesOnlyACode(answer.decodeToString(), SyncIngressCode.MALFORMED_VALUE)
         }
 
     @Test
@@ -238,6 +247,68 @@ class SyncIngressRoutesTest {
 
             assertEquals(HttpStatusCode.OK, response.status)
             assertEquals(1, backend.calls.size)
+        }
+
+    @Test
+    fun `the door's own refusals are answered with a code and nothing else`() =
+        testApplication {
+            val backend = RecordingBackend()
+            application { syncIngressRoutes(SyncIngressCodec(backend)) }
+
+            // Everything the ingress says to a caller goes over the wire, so
+            // what it says is a code from its own list - never a sentence it
+            // wrote by hand, and never the text of an exception.
+            val unauthorized =
+                client.post(SyncBinaryPaths.PUSH) {
+                    setBody(ByteArray(0))
+                }
+
+            assertEquals(HttpStatusCode.Unauthorized, unauthorized.status)
+            assertRefusalCarriesOnlyACode(
+                unauthorized.bodyAsBytes().decodeToString(),
+                SyncIngressCode.UNAUTHORIZED,
+            )
+
+            val tooLarge =
+                client.post(SyncBinaryPaths.PUSH) {
+                    header(HttpHeaders.Authorization, AUTHORIZATION)
+                    setBody(ByteArray(MAX_REQUEST_BODY_BYTES + 1) { 7 })
+                }
+
+            assertEquals(HttpStatusCode.PayloadTooLarge, tooLarge.status)
+            assertRefusalCarriesOnlyACode(
+                tooLarge.bodyAsBytes().decodeToString(),
+                SyncIngressCode.BODY_TOO_LARGE,
+            )
+        }
+
+    @Test
+    fun `the backend's failures are answered with a code and nothing else`() =
+        testApplication {
+            application {
+                syncIngressRoutes(
+                    SyncIngressCodec(
+                        FailingBackend(
+                            SyncIngressFailure.of(status = 503, code = SyncIngressCode.BACKEND_REFUSED),
+                        ),
+                    ),
+                )
+            }
+
+            // The status says what the backend refused; the body says only
+            // that it refused. Nothing about the inside of the database goes
+            // out with the answer.
+            val refused =
+                client.post(SyncBinaryPaths.PUSH) {
+                    header(HttpHeaders.Authorization, AUTHORIZATION)
+                    setBody(ByteArray(0))
+                }
+
+            assertEquals(HttpStatusCode.ServiceUnavailable, refused.status)
+            assertRefusalCarriesOnlyACode(
+                refused.bodyAsBytes().decodeToString(),
+                SyncIngressCode.BACKEND_REFUSED,
+            )
         }
 
     @Test
@@ -258,7 +329,13 @@ class SyncIngressRoutesTest {
 
             assertEquals(HttpStatusCode.BadRequest, response.status)
             assertEquals(0, backend.calls.size, "the request reached the database before it was refused")
-            assertNotAnAppliedAnswer(response.bodyAsBytes())
+            val answer = response.bodyAsBytes()
+            assertNotAnAppliedAnswer(answer)
+            assertRefusalCarriesOnlyACode(answer.decodeToString(), SyncIngressCode.UNKNOWN_DOCUMENT_TYPE)
+            assertFalse(
+                answer.decodeToString().contains("a-type-this-build-does-not-know"),
+                "the answer must not carry the caller's own value back",
+            )
         }
 
     @Test
@@ -278,7 +355,13 @@ class SyncIngressRoutesTest {
 
             assertEquals(HttpStatusCode.BadRequest, response.status)
             assertEquals(0, backend.calls.size, "the request reached the database before it was refused")
-            assertNotAnAppliedAnswer(response.bodyAsBytes())
+            val answer = response.bodyAsBytes()
+            assertNotAnAppliedAnswer(answer)
+            assertRefusalCarriesOnlyACode(answer.decodeToString(), SyncIngressCode.MALFORMED_OPERATION)
+            assertFalse(
+                answer.decodeToString().contains("title"),
+                "the answer must not carry the field the caller named",
+            )
         }
 
     @Test
@@ -298,7 +381,13 @@ class SyncIngressRoutesTest {
 
             assertEquals(HttpStatusCode.BadRequest, response.status)
             assertEquals(0, backend.calls.size, "the request reached the database before it was refused")
-            assertNotAnAppliedAnswer(response.bodyAsBytes())
+            val answer = response.bodyAsBytes()
+            assertNotAnAppliedAnswer(answer)
+            assertRefusalCarriesOnlyACode(answer.decodeToString(), SyncIngressCode.PATCH_WITHOUT_CLOCK)
+            assertFalse(
+                answer.decodeToString().contains("patch-1"),
+                "the answer must not carry the patch id the caller sent",
+            )
         }
 
     @Test
@@ -491,6 +580,26 @@ class SyncIngressRoutesTest {
         assertTrue(
             answer == null || answer.results.isEmpty(),
             "the answer must not read as an applied patch",
+        )
+    }
+
+    /**
+     * That the refusal says a code and nothing else.
+     *
+     * The answer to a refused request is a CODE from the ingress's own
+     * vocabulary - never the text of an exception, which says whatever the
+     * failure happened to say: a document type, a field name, a patch id, a
+     * number the caller sent. The code is what the caller may act on, and
+     * the reason behind it stays in the ingress.
+     */
+    private fun assertRefusalCarriesOnlyACode(
+        body: String,
+        code: String,
+    ) {
+        assertEquals(code, body.trim(), "the refusal must say exactly one code")
+        assertTrue(
+            body.trim() in SyncIngressCode.ALL,
+            "the refusal must carry a code the ingress may speak, but was: $body",
         )
     }
 
