@@ -46,6 +46,14 @@ Without both variables the release still builds — the application asks the use
 a project — unless the build asks for the strict rule with
 `-PappConfig.requireProductionSupabase=true`.
 
+The release also stops when the build names the **development** values at all —
+`supabase.url` / `supabase.anonKey` / `google.client.id` in `local.properties`, or
+`SUPABASE_URL` / `SUPABASE_ANON_KEY` / `GOOGLE_CLIENT_ID` in the environment. The
+compiled configuration is one artifact that both build types link, so a release that
+names the development values would ship the development anon key inside the APK. A
+developer who assembles a release locally to look at can say so with
+`-PappConfig.allowDevelopmentValuesInRelease=true`.
+
 **Without all four secrets the release workflow fails-closed** — it never silently
 produces an APK with the JDK debug key. Losing the keystore means Android will
 never accept an update over the installed app. Back it up in at least two places.

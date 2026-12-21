@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.calendarSync.auth
 
+import com.singularity.todo.core.config.BuildProfile
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -29,5 +30,57 @@ class BuildTimeGoogleClientIdTest {
         val config = buildTimeGoogleClientConfigOf("1234-abcd.apps.googleusercontent.com")
 
         assertEquals("1234-abcd.apps.googleusercontent.com", config?.clientId)
+    }
+
+    @Test
+    fun `the development profile reads the development client id`() {
+        val config =
+            selectBuildTimeGoogleClientId(
+                profile = BuildProfile.DEVELOPMENT,
+                development = BuildTimeGoogleClientConfig("dev-id.apps.googleusercontent.com"),
+                production = BuildTimeGoogleClientConfig("prod-id.apps.googleusercontent.com"),
+            )
+
+        assertEquals("dev-id.apps.googleusercontent.com", config?.clientId)
+    }
+
+    @Test
+    fun `the production profile reads the production client id`() {
+        val config =
+            selectBuildTimeGoogleClientId(
+                profile = BuildProfile.PRODUCTION,
+                development = BuildTimeGoogleClientConfig("dev-id.apps.googleusercontent.com"),
+                production = BuildTimeGoogleClientConfig("prod-id.apps.googleusercontent.com"),
+            )
+
+        assertEquals("prod-id.apps.googleusercontent.com", config?.clientId)
+    }
+
+    @Test
+    fun `the production profile never inherits the development client id`() {
+        // An OAuth client id of an installed application is bound to the
+        // SIGNING CERTIFICATE, and the release is signed with another one than
+        // the debug build: a release that carries the development client id
+        // signs in with an id Google does not know for that certificate.
+        val config =
+            selectBuildTimeGoogleClientId(
+                profile = BuildProfile.PRODUCTION,
+                development = BuildTimeGoogleClientConfig("dev-id.apps.googleusercontent.com"),
+                production = null,
+            )
+
+        assertNull(config)
+    }
+
+    @Test
+    fun `a profile that names no client id has none`() {
+        val config =
+            selectBuildTimeGoogleClientId(
+                profile = BuildProfile.PRODUCTION,
+                development = null,
+                production = null,
+            )
+
+        assertNull(config)
     }
 }

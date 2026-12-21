@@ -71,6 +71,17 @@ development pair. A build that declares no profile is resolved by what the build
 — a debuggable build is a development build — so an APK that lost the attribute
 still points where it belongs.
 
+**The Google client id is split the same way.** `config/app-config/parts/Google.pkl`
+declares a `development` client id and a `production` one, and the build reads
+them through `GOOGLE_CLIENT_ID` and `GOOGLE_PRODUCTION_CLIENT_ID`, with the local
+keys `google.client.id` and `google.production.clientId`. The profile names the
+client id the way it names the pair, and the release never inherits the
+development one. The split is not a matter of taste: an OAuth client id of an
+installed application is bound to the SIGNING CERTIFICATE of that application,
+and a debug build and a release build are signed with different certificates — a
+release that carried the debug client id would fail the sign-in with an error that
+names no cause.
+
 **The release build stops.** `:shared:checkProductionAppConfig` reads the
 EVALUATED configuration and refuses a release that names a development project and no
 production one. The task is Kotlin and not a script: the Pkl pipeline of this repository
@@ -79,6 +90,17 @@ does not control. The release build of the application depends on that task. A b
 supported state — the application asks the user for one — and the gate allows it,
 unless the packager asks for the strict rule with
 `-PappConfig.requireProductionSupabase=true`.
+
+**The release build does not CARRY the development values either.** The gate refuses a
+release that names the development values at all — the development Supabase pair and
+the development Google client id, with or without the production ones beside them.
+The reason is the ONE artifact: the compiled configuration is compiled once, and both
+build types of the application link that one copy, so a release that names the
+development values ships the development anon key and the development client id inside
+the APK. The release READS the production ones alone, and the reader of the APK sees
+the development ones as well. A developer who assembles a release to look at can say
+so with `-PappConfig.allowDevelopmentValuesInRelease=true`, and the release that the
+release pipeline builds names the production values only.
 
 **The release pipeline supplies the production pair.** `release.yml` writes the
 pair into `local.properties` before the build, in both of its Android jobs. The pair
@@ -111,21 +133,42 @@ stored project beats the build-time pair on every platform and in every variant.
 - **Absence stays a supported state.** A checkout without a project is a supported
   checkout, and the application asks the user for one. The gate refuses only the
   state in which the build clearly meant to ship a project and named the wrong one.
+- **The gate is the half of the answer this architecture can give.** The compiled
+  configuration is one artifact, so the release cannot have a copy of the
+  configuration of its own. What the gate can do is refuse to package a release that
+  carries the development values — the APK a release build produces then names the
+  production values only. A second compiled copy would be the other half, and it
+  would need the second generation architecture this ADR refuses.
 
 ## Consequences
 
-- The generated Kotlin carries BOTH pairs, and the release APK therefore contains the
-  development anon key beside the production one. The key is publishable, and the
-  release never reads the development pair — but a reader of the APK can see it.
+- The generated Kotlin carries BOTH pairs when the build names both — and the gate is
+  what keeps the RELEASE artifact free of the development ones. The compiled
+  configuration is ONE artifact: the Kotlin Multiplatform plugin compiles the Android
+  target of the library once, and both variants of the application link that one copy.
+  A second copy of the generated Kotlin for the release build type would need a second
+  generated artifact and a second generation architecture — the change this ADR
+  refuses. The gate is therefore the half of the answer that this architecture can
+  give: a release that the build packages names the production values only, and the
+  APK carries the production anon key and the production client id alone. The
+  development values are still IN the compiled library of a checkout that names them,
+  and a developer who assembles a release with
+  `-PappConfig.allowDevelopmentValuesInRelease=true` gets an APK that carries them.
 - The debug and the release builds of the application differ in their manifests and
   in nothing else: the compiled contract is one, and the selection happens at
   runtime.
 - A packager who always ships a project passes
   `-PappConfig.requireProductionSupabase=true` and gets a release that stops when
   the production pair is missing.
-- The Google client id is NOT split: it names the Cloud project the build signs in
-  with, and both variants sign in with the same one. Splitting it is a separate
-  decision and is not made here.
+- The generated Kotlin carries BOTH Google client ids when the build names both, for
+  the same reason it carries both Supabase pairs: the compiled contract is one, and
+  the release reads the production one only. The gate refuses the release that names
+  the development client id, so the release APK carries the production one alone.
+- The release build stops when it names the development Google client id and no
+  production one, the way it stops for the development Supabase pair: the release
+  would sign in with a client id that belongs to the development certificate. The
+  release pipeline therefore writes the PRODUCTION client id, and the secret it
+  holds is the client id of the release certificate.
 - The selection happens at RUNTIME, and not at build time, which is a deviation from
   the literal wording of #3850 ("the variant gets its own `BuildConfig` values").
   The generated configuration is registered on `commonMain` and the Kotlin

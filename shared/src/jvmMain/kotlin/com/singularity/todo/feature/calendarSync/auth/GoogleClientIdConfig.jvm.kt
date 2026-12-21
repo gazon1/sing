@@ -1,5 +1,7 @@
 package com.singularity.todo.feature.calendarSync.auth
 
+import com.singularity.todo.core.config.BuildProfile
+
 /**
  * JVM/Desktop: the client id the build-time configuration declares, and the runtime
  * override that comes before it.
@@ -14,8 +16,8 @@ package com.singularity.todo.feature.calendarSync.auth
  * build declared, and it is what the packaged desktop application reads. The packaged
  * application sets no system properties, so it cannot produce a client id of its own.
  */
-actual fun buildTimeGoogleClientId(): BuildTimeGoogleClientConfig? =
-    runtimeGoogleClientId() ?: generatedGoogleClientId()
+actual fun buildTimeGoogleClientId(profile: BuildProfile): BuildTimeGoogleClientConfig? =
+    runtimeGoogleClientId() ?: generatedGoogleClientId(profile)
 
 /**
  * The client id the system property names, or null when it names none.

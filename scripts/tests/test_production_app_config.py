@@ -51,8 +51,9 @@ DEVELOPMENT_URL = "https://development.supabase.co"
 PRODUCTION_URL = "https://production.supabase.co"
 PUBLISHABLE_KEY = "a-publishable-anon-key"
 
-#: The configuration of the fixture: the two pairs of the real schema, and
-#: nothing else. A fixture of the real shape is what the gate is judged by.
+#: The configuration of the fixture: the two pairs of the real schema, the
+#: two Google client ids of the real schema, and nothing else. A fixture of
+#: the real shape is what the gate is judged by.
 FIXTURE_MODULE = """module com.singularity.todo.core.config.AppConfig
 
 /// The pair of a project.
@@ -83,15 +84,39 @@ class Supabase {
 }
 
 supabase: Supabase = new Supabase {}
+
+/// The client id of a project.
+class ClientId {
+  value: String
+}
+
+/// The client ids of the configuration.
+class Google {
+  development: ClientId? =
+    if (read("env:GOOGLE_CLIENT_ID").isEmpty) null
+    else new ClientId { value = read("env:GOOGLE_CLIENT_ID") }
+
+  production: ClientId? =
+    if (read("env:GOOGLE_PRODUCTION_CLIENT_ID").isEmpty) null
+    else new ClientId { value = read("env:GOOGLE_PRODUCTION_CLIENT_ID") }
+}
+
+google: Google = new Google {}
 """
 
-#: The allowlist of the fixture: the four variables of the two pairs.
+#: The allowlist of the fixture: the four variables of the two pairs and the
+#: two of the Google client ids.
 FIXTURE_ALLOWLIST = (
     "SUPABASE_URL" + chr(9) + "publishable-client-config" + chr(9) + "the development url" + chr(9) + "supabase.url" + chr(10)
     + "SUPABASE_ANON_KEY" + chr(9) + "publishable-client-config" + chr(9) + "the development key" + chr(9) + "supabase.anonKey" + chr(10)
     + "SUPABASE_PRODUCTION_URL" + chr(9) + "publishable-client-config" + chr(9) + "the production url" + chr(9) + "supabase.production.url" + chr(10)
     + "SUPABASE_PRODUCTION_ANON_KEY" + chr(9) + "publishable-client-config" + chr(9) + "the production key" + chr(9) + "supabase.production.anonKey" + chr(10)
+    + "GOOGLE_CLIENT_ID" + chr(9) + "public-identifier" + chr(9) + "the development client id" + chr(9) + "google.client.id" + chr(10)
+    + "GOOGLE_PRODUCTION_CLIENT_ID" + chr(9) + "public-identifier" + chr(9) + "the production client id" + chr(9) + "google.production.clientId" + chr(10)
 )
+
+DEVELOPMENT_CLIENT_ID = "111111-dev.apps.googleusercontent.com"
+PRODUCTION_CLIENT_ID = "222222-prod.apps.googleusercontent.com"
 
 
 def development_pair() -> dict[str, str]:
@@ -102,6 +127,8 @@ def development_pair() -> dict[str, str]:
         "SUPABASE_ANON_KEY": PUBLISHABLE_KEY,
         "SUPABASE_PRODUCTION_URL": "",
         "SUPABASE_PRODUCTION_ANON_KEY": "",
+        "GOOGLE_CLIENT_ID": "",
+        "GOOGLE_PRODUCTION_CLIENT_ID": "",
     }
 
 
@@ -113,7 +140,20 @@ def production_pair() -> dict[str, str]:
         "SUPABASE_ANON_KEY": "",
         "SUPABASE_PRODUCTION_URL": PRODUCTION_URL,
         "SUPABASE_PRODUCTION_ANON_KEY": PUBLISHABLE_KEY,
+        "GOOGLE_CLIENT_ID": "",
+        "GOOGLE_PRODUCTION_CLIENT_ID": "",
     }
+
+
+def both_pairs() -> dict[str, str]:
+    """The environment of a build that names BOTH projects.
+
+    Such a build is the one that makes the release artifact carry the
+    development anon key: the compiled configuration is one artifact, and both
+    build types of the application link it.
+    """
+
+    return {**development_pair(), **production_pair()}
 
 
 def no_pair() -> dict[str, str]:
@@ -124,6 +164,8 @@ def no_pair() -> dict[str, str]:
         "SUPABASE_ANON_KEY": "",
         "SUPABASE_PRODUCTION_URL": "",
         "SUPABASE_PRODUCTION_ANON_KEY": "",
+        "GOOGLE_CLIENT_ID": "",
+        "GOOGLE_PRODUCTION_CLIENT_ID": "",
     }
 
 
@@ -213,6 +255,109 @@ class TheGateTest(unittest.TestCase):
         diagnostics = result.stdout + result.stderr
         self.assertIn("SUPABASE_PRODUCTION_URL", diagnostics)
         self.assertIn("supabase.production.url", diagnostics)
+
+    def test_a_release_that_names_only_the_development_client_id_fails(self):
+        """The Google client id of the release is the production one (#3850).
+
+        An OAuth client id of an installed application is bound to the SIGNING
+        CERTIFICATE, and the release is signed with another certificate than
+        the debug build: a release that carries the development client id signs
+        in with an id Google does not know for that certificate, and the failure
+        names no cause.
+        """
+
+        result = self._gate({**production_pair(), "GOOGLE_CLIENT_ID": DEVELOPMENT_CLIENT_ID})
+
+        self.assertNotEqual(
+            result.returncode,
+            0,
+            "the release was allowed - it would sign in with the client id of the "
+            "development certificate",
+        )
+        diagnostics = result.stdout + result.stderr
+        self.assertIn("GOOGLE_PRODUCTION_CLIENT_ID", diagnostics)
+        self.assertIn("google.production.clientId", diagnostics)
+
+    def test_a_release_that_names_the_development_client_id_beside_the_production_one_fails(self):
+        """The release carries one client id, and it is the production one.
+
+        The compiled configuration is one artifact, so a release that names the
+        development client id ships it inside the APK — and the client id of an
+        installed application is bound to the signing certificate, so the
+        development one does not even belong to the release.
+        """
+
+        result = self._gate(
+            {
+                **production_pair(),
+                "GOOGLE_CLIENT_ID": DEVELOPMENT_CLIENT_ID,
+                "GOOGLE_PRODUCTION_CLIENT_ID": PRODUCTION_CLIENT_ID,
+            }
+        )
+
+        self.assertNotEqual(
+            result.returncode,
+            0,
+            "the release was allowed - it would ship the client id of the development "
+            "certificate",
+        )
+        diagnostics = result.stdout + result.stderr
+        self.assertIn("GOOGLE_CLIENT_ID", diagnostics)
+        self.assertIn("google.client.id", diagnostics)
+
+    def test_a_release_that_names_the_production_client_id_alone_passes(self):
+        result = self._gate(
+            {
+                **production_pair(),
+                "GOOGLE_PRODUCTION_CLIENT_ID": PRODUCTION_CLIENT_ID,
+            }
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_release_that_names_the_development_values_beside_the_production_ones_fails(self):
+        """The release must not CARRY the development values (#3850).
+
+        The runtime reads the pair its own profile names, so the release never
+        uses the development one. The COMPILED configuration is one artifact,
+        though: the Kotlin Multiplatform plugin compiles the Android target of
+        the library once, and both build types of the application link that one
+        copy. A release that names the development values therefore ships the
+        development anon key and the development client id inside the APK — a
+        reader of the APK sees them.
+        """
+
+        result = self._gate(
+            {
+                **both_pairs(),
+                "GOOGLE_CLIENT_ID": DEVELOPMENT_CLIENT_ID,
+                "GOOGLE_PRODUCTION_CLIENT_ID": PRODUCTION_CLIENT_ID,
+            }
+        )
+
+        self.assertNotEqual(
+            result.returncode,
+            0,
+            "the release was allowed - the APK it produces carries the development values",
+        )
+        diagnostics = result.stdout + result.stderr
+        self.assertIn("SUPABASE_URL", diagnostics)
+        self.assertIn("GOOGLE_CLIENT_ID", diagnostics)
+        self.assertIn("appConfig.allowDevelopmentValuesInRelease", diagnostics)
+
+    def test_a_release_that_carries_the_development_values_on_purpose_passes(self):
+        """A developer who assembles a release to look at may say so."""
+
+        result = self._gate(
+            {
+                **both_pairs(),
+                "GOOGLE_CLIENT_ID": DEVELOPMENT_CLIENT_ID,
+                "GOOGLE_PRODUCTION_CLIENT_ID": PRODUCTION_CLIENT_ID,
+            },
+            "-PappConfig.allowDevelopmentValuesInRelease=true",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

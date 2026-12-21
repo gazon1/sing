@@ -56,10 +56,17 @@
 #   SUPABASE_PRODUCTION_ANON_KEY  the PUBLISHABLE key of that project. The
 #                      same publication rules apply: it ships, and the
 #                      secret key of the same shape does not;
-#   GOOGLE_CLIENT_ID   the OAuth client id of a Google Cloud project. It
-#                      names the application to Google; the client secret of
-#                      an installed application is not a secret either — a
-#                      native app cannot keep one.
+#   GOOGLE_CLIENT_ID   the OAuth client id of the DEVELOPMENT Google Cloud
+#                      project. It names the application to Google; the
+#                      client secret of an installed application is not a
+#                      secret either — a native app cannot keep one;
+#   GOOGLE_PRODUCTION_CLIENT_ID
+#                      the OAuth client id of the PRODUCTION Google Cloud
+#                      project. It is a value of its own because an OAuth
+#                      client id of an installed application is bound to the
+#                      SIGNING CERTIFICATE: a debug build and a release build
+#                      are signed with different certificates, and one client
+#                      id cannot serve both.
 #
 # WHAT IS NOT HERE
 #
@@ -71,4 +78,5 @@ SUPABASE_URL	publishable-client-config	the endpoint of the Supabase project the 
 SUPABASE_ANON_KEY	publishable-client-config	the publishable anon key of that Supabase project	supabase.anonKey
 SUPABASE_PRODUCTION_URL	publishable-client-config	the endpoint of the production Supabase project the release build falls back to	supabase.production.url
 SUPABASE_PRODUCTION_ANON_KEY	publishable-client-config	the publishable anon key of that production Supabase project	supabase.production.anonKey
-GOOGLE_CLIENT_ID	public-identifier	the OAuth client id of the Google Cloud project the build falls back to	google.client.id
+GOOGLE_CLIENT_ID	public-identifier	the OAuth client id of the development Google Cloud project the build falls back to	google.client.id
+GOOGLE_PRODUCTION_CLIENT_ID	public-identifier	the OAuth client id of the production Google Cloud project the release build falls back to	google.production.clientId

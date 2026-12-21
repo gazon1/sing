@@ -107,7 +107,7 @@ the category, not by the directory, because the category is the decision.
 | 8 | `core/auth/SupabaseConfig.kt` — `KEY_URL`, `KEY_ANON_KEY` | secret location (the anon key is publishable) | none | see the Supabase section | yes | anon key is publishable, the *service-role* key never appears | `core/auth`, `core/sync` | `core/auth/SupabaseConfigResolverTest` |
 | 9 | `core/auth/SupabaseConfig.kt` — `buildTimeSupabaseConfig(profile)` | environment input | none | see the Supabase section | yes | public | `SupabaseConfigResolver` | `core/auth/SupabaseConfigResolverTest`, `core/auth/BuildTimeSupabaseConfigTest` |
 | 10 | `config/app-config/parts/Supabase.pkl` — the development and the production Supabase pair (was: `androidApp/build.gradle.kts` — `SUPABASE_URL`, `SUPABASE_ANON_KEY`) | environment input | none | `SUPABASE_URL` / `SUPABASE_ANON_KEY` / `SUPABASE_PRODUCTION_URL` / `SUPABASE_PRODUCTION_ANON_KEY`, then `local.properties` | yes | public | `core/auth/SupabaseConfig.android.kt` (the generated contract) | `core/auth/BuildTimeSupabaseConfigTest` |
-| 11 | `config/app-config/parts/Google.pkl` — the OAuth client id (was: `androidApp/build.gradle.kts` — `GOOGLE_CLIENT_ID`) | environment input | none | `GOOGLE_CLIENT_ID`, then `local.properties` | yes | public | `feature/calendarSync/auth/GoogleClientIdConfig.android.kt` (the generated contract) | `feature/calendarSync/auth/BuildTimeGoogleClientIdTest` |
+| 11 | `config/app-config/parts/Google.pkl` — the development and the production OAuth client id (was: `androidApp/build.gradle.kts` — `GOOGLE_CLIENT_ID`) | environment input | none | `GOOGLE_CLIENT_ID` / `GOOGLE_PRODUCTION_CLIENT_ID`, then `local.properties` | yes | public | `feature/calendarSync/auth/GoogleClientIdConfig.android.kt` (the generated contract) | `feature/calendarSync/auth/BuildTimeGoogleClientIdTest` |
 | 12 | `feature/calendarSync/auth/GoogleClientIdConfig.kt` — `KEY_CLIENT_ID` | user setting (namespaced, not secret) | none | see the Google section | yes | public | `feature/calendarSync/auth` | `GoogleClientIdResolverTest` |
 | 13 | `androidApp/build.gradle.kts` — `TEST_AUTH_BYPASS` | build flag | `true` in debug, `false` in release | `-PtestAuthBypass` | yes | public | `androidApp` only | E2E smoke flows |
 | 14 | `gradle/libs.versions.toml` | build / toolchain | — | — | no | public | every module | the catalog gates |
@@ -208,6 +208,13 @@ rather than a convenience one.
   accompanying client secret is not confidential either — a native app cannot keep
   one. What IS secret, and what this project keeps in the platform keystore, is the
   refresh token handed back at the end of consent.
+- **The profile names the client id.** The module declares two of them — the
+  development project and the production one — and the profile of the running build
+  names the one it reads, the way it names the Supabase pair. The split is not a
+  matter of taste: an OAuth client id of an installed application is bound to the
+  SIGNING CERTIFICATE of that application, and a debug build and a release build are
+  signed with different certificates. ADR
+  `2026-12-21-the-variant-declares-its-profile.md` decides it.
 
 ### Duplicated values, and which duplication is which
 

@@ -235,6 +235,31 @@ class TheReleasePipelineTest(unittest.TestCase):
             "ships inside the APK on purpose, so storing it as a secret protects nothing",
         )
 
+    def test_both_android_release_jobs_write_the_production_client_id(self):
+        """The release signs in with the client id of the release certificate.
+
+        An OAuth client id of an installed application is bound to the SIGNING
+        CERTIFICATE of that application, and the release is signed with another
+        one than the debug build. The release variant declares the production
+        profile and reads the production client id, so the pipeline has to
+        write the production key — the development one would leave the release
+        with no client id at all.
+        """
+
+        self.assertEqual(
+            self.text.count("google.production.clientId="),
+            2,
+            "the release pipeline does not write the production Google client id into "
+            "local.properties in both of its Android jobs — the signed one and the "
+            "dry-run one",
+        )
+        self.assertNotIn(
+            "google.client.id=",
+            self.text,
+            "the release pipeline writes the DEVELOPMENT client id — the release reads "
+            "the production one, and the development id belongs to another certificate",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

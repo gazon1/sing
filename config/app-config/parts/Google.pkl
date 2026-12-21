@@ -1,21 +1,40 @@
-// The build-time Google Calendar configuration (#3668).
+// The build-time Google Calendar configuration (#3668, #3850).
 //
-// The module reads the OAuth client id the build approves. The id is a
-// PUBLIC identifier: it names the application to Google, it ships inside
-// every copy of the application, and Google's own guidance says that the
-// client secret of an installed application is not confidential either — a
-// native app cannot keep one.
+// The module reads the OAuth client ids the build approves, and it declares
+// them per PROJECT: the client id of the development project and the client
+// id of the production one. A client id is optional — a build without one
+// produces no client id, and the application asks the user for one.
 //
-// The value is optional: a build without one produces no client id, and the
-// application asks the user for one. The constraint is what refuses a paste
-// of the wrong thing: a client secret does not end in the domain an OAuth
-// client id ends in, and a client id that is not one is refused at build time
-// rather than at the first sign-in attempt.
+// WHY TWO CLIENT IDS AND NOT ONE (#3850)
+//
+// An OAuth client id of an installed application is bound to the SIGNING
+// CERTIFICATE of that application: Google checks the fingerprint of the
+// certificate the app is signed with against the one the OAuth client is
+// registered with. A debug build and a release build are signed with
+// different certificates, so one client id cannot serve both — a release
+// that carried the debug client id would fail the sign-in with an error
+// that names no cause.
+//
+// The values are NOT declared here: they come from the environment, through
+// the allow-list (`config/app-config/approved-environment.tsv`), and the
+// build passes them to the evaluator explicitly. The properties that carry
+// them are `hidden`, so the raw values are neither rendered nor generated:
+// what the application reads is the client id, and only the client id.
+//
+// A client id is NOT a secret: it names the application to Google, it ships
+// inside every copy of the application, and Google's own guidance says that
+// the client secret of an installed application is not confidential either.
+// What is secret — the refresh token — never reaches the build.
 
 module com.singularity.todo.core.config.Google
 
-/// The client id the build supplies. Empty when the build supplies none.
+/// The client id of the development project the build supplies. Empty when
+/// the build supplies none.
 hidden rawClientId: String = read("env:GOOGLE_CLIENT_ID")
+
+/// The client id of the production project the build supplies. Empty when
+/// the build supplies none.
+hidden rawProductionClientId: String = read("env:GOOGLE_PRODUCTION_CLIENT_ID")
 
 /// The client id, and the constraint it answers to.
 class ClientId {
@@ -23,7 +42,14 @@ class ClientId {
   value: String(matches(Regex(".+\\.googleusercontent\\.com")))
 }
 
-/// The build-time client id, or null when the build supplies none.
-clientId: ClientId? =
+/// The client id of the development project, or null when the build supplies
+/// none.
+development: ClientId? =
   if (rawClientId.isEmpty) null
   else new ClientId { value = rawClientId }
+
+/// The client id of the production project, or null when the build supplies
+/// none. The same rule as the development one.
+production: ClientId? =
+  if (rawProductionClientId.isEmpty) null
+  else new ClientId { value = rawProductionClientId }

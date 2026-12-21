@@ -394,5 +394,61 @@ class TheTwoPairsTest(unittest.TestCase):
         self.assertNotIn(SECRET_KEY, diagnostics)
 
 
+class TheGoogleClientIdsTest(unittest.TestCase):
+    """The Google client ids of the two projects are two values (#3850).
+
+    An OAuth client id of an installed application is bound to the SIGNING
+    CERTIFICATE of that application, and a debug build and a release build are
+    signed with different certificates: one client id cannot serve both, and
+    the schema declares the two of them the way it declares the two Supabase
+    pairs.
+    """
+
+    DEVELOPMENT_CLIENT_ID = "111111-dev.apps.googleusercontent.com"
+    PRODUCTION_CLIENT_ID = "222222-prod.apps.googleusercontent.com"
+
+    def test_the_development_id_and_the_production_id_are_independent(self):
+        code, diagnostics, evaluated = evaluate(
+            {
+                "GOOGLE_CLIENT_ID": self.DEVELOPMENT_CLIENT_ID,
+                "GOOGLE_PRODUCTION_CLIENT_ID": self.PRODUCTION_CLIENT_ID,
+            }
+        )
+
+        self.assertEqual(code, 0, diagnostics)
+        self.assertEqual(
+            evaluated["google"]["development"]["value"], self.DEVELOPMENT_CLIENT_ID
+        )
+        self.assertEqual(
+            evaluated["google"]["production"]["value"], self.PRODUCTION_CLIENT_ID
+        )
+
+    def test_the_production_id_alone_is_a_client_id(self):
+        code, diagnostics, evaluated = evaluate(
+            {"GOOGLE_PRODUCTION_CLIENT_ID": self.PRODUCTION_CLIENT_ID}
+        )
+
+        self.assertEqual(code, 0, diagnostics)
+        self.assertIsNone(evaluated["google"].get("development"))
+        self.assertEqual(
+            evaluated["google"]["production"]["value"], self.PRODUCTION_CLIENT_ID
+        )
+
+    def test_a_build_that_names_no_client_id_has_none(self):
+        code, diagnostics, evaluated = evaluate({})
+
+        self.assertEqual(code, 0, diagnostics)
+        self.assertIsNone(evaluated["google"].get("development"))
+        self.assertIsNone(evaluated["google"].get("production"))
+
+    def test_a_client_id_that_is_not_one_is_refused(self):
+        code, diagnostics, _ = evaluate(
+            {"GOOGLE_PRODUCTION_CLIENT_ID": "not-a-client-id"}
+        )
+
+        self.assertNotEqual(code, 0, "a client id that is not one was accepted")
+        self.assertIn("value", diagnostics)
+
+
 if __name__ == "__main__":
     unittest.main()
