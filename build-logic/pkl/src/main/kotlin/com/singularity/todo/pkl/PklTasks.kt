@@ -20,7 +20,6 @@ import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.process.ExecOperations
 import java.io.File
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import javax.inject.Inject
@@ -380,23 +379,10 @@ internal object PklFiles {
             source: File,
             target: File,
         ) {
-            try {
-                Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            } catch (error: AtomicMoveNotSupportedException) {
-                moveWithoutPromise(source, target)
-            } catch (error: UnsupportedOperationException) {
-                moveWithoutPromise(source, target)
-            }
-        }
-
-        private fun moveWithoutPromise(
-            source: File,
-            target: File,
-        ) {
-            // The filesystem does not promise an atomic move. The move
-            // happens anyway, and nothing claims an atomicity the platform
-            // does not keep.
-            Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            // An atomic move is the whole of the guarantee: if the filesystem
+            // cannot move atomically, the publication fails rather than falling
+            // back to a move that can leave the result half-written.
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
         }
 
         override fun remove(target: File) {
