@@ -179,7 +179,6 @@ class BackupPayloadProtobufTest {
                 BackupPayloadProto(
                     schema_version = BackupFormat.json_schema_version,
                     payload_schema_version = BackupFormat.protobuf_schema_version,
-                    payload_kind = "full",
                     removals = listOf(RemovalProto(kind = "SPACESHIPS", ids = listOf("gone"))),
                 ),
             )
@@ -202,7 +201,6 @@ class BackupPayloadProtobufTest {
                 BackupPayloadProto(
                     schema_version = BackupFormat.json_schema_version,
                     payload_schema_version = BackupFormat.protobuf_schema_version,
-                    payload_kind = "full",
                     tasks = listOf(TaskProto(id = "task-1")),
                 ),
             )
@@ -289,7 +287,6 @@ class BackupPayloadProtobufTest {
                 BackupPayloadProto(
                     schema_version = BackupFormat.json_schema_version,
                     payload_schema_version = BackupFormat.protobuf_schema_version,
-                    payload_kind = "full",
                     unknownFields = unknownFieldBytes(number = 999, value = 1),
                 ),
             )
@@ -334,7 +331,6 @@ class BackupPayloadProtobufTest {
                 BackupPayloadProto(
                     schema_version = BackupFormat.json_schema_version,
                     payload_schema_version = BackupFormat.protobuf_schema_version,
-                    payload_kind = "full",
                     notes =
                         listOf(
                             NoteProto(id = "note-1"),
@@ -368,7 +364,6 @@ class BackupPayloadProtobufTest {
                 BackupPayloadProto(
                     schema_version = BackupFormat.json_schema_version,
                     payload_schema_version = BackupFormat.protobuf_schema_version,
-                    payload_kind = "full",
                     removals =
                         listOf(
                             RemovalProto(
@@ -440,7 +435,6 @@ private fun payloadBytesWithAnUnknownFieldInARow(): ByteArray =
         BackupPayloadProto(
             schema_version = BackupFormat.json_schema_version,
             payload_schema_version = BackupFormat.protobuf_schema_version,
-            payload_kind = "full",
             notes =
                 listOf(
                     NoteProto(

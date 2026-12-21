@@ -1274,12 +1274,6 @@ def plan(paths: list[str]) -> tuple[list[str], list[str]]:
                 if task not in tasks:
                     tasks.append(task)
             reasons.append(f'{path} — the Pkl codegen plugin changed')
-        if path.startswith(('proto/backup/', 'proto/sync/')):
-            owner = 'shared' if path.startswith('proto/backup/') else 'sync-proto'
-            modules.add(owner)
-            gates = True
-            reasons.append(f'{path} — Protobuf input of :{owner}')
-            continue
         if path.startswith(BUILD_AREAS):
             everything = True
             reasons.append(f'{path} — the build itself changed')

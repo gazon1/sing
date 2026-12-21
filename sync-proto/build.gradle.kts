@@ -78,7 +78,7 @@ wire {
     // The schema lives at the root of the repository, in the Buf workspace's
     // module directory — ONE copy of the contract, protected by the Buf gate,
     // and not a second copy inside this module that could drift from it.
-    sourcePath("../proto/sync")
+    sourcePath("../proto")
 
     // The Kotlin generator, and only it: the Java generator would produce a
     // second set of types for the same schema, and nothing in this repository

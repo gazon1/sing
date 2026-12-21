@@ -24,7 +24,7 @@ either way.
 
 ## What it checks
 
-The gate runs these checks in order:
+Four things, in this order:
 
 1. **`buf format --diff --exit-code`** — the schema is formatted the way Buf
    formats it. A formatted schema is a schema whose diff is a schema change,
@@ -35,9 +35,6 @@ The gate runs these checks in order:
    build is not a contract.
 4. **`buf breaking --against <merge-base>`** — the schema is still compatible
    with the one on the base branch.
-5. **Supported release window and legacy Backup v1** — compare against every
-   distinct schema tree in the window described below and the immutable Backup
-   schema from before the workspace move.
 
 And then the fixtures: the rules are exercised against schemas that exist to be
 broken, so that the gate is seen to fail before it is trusted to fail. Every
@@ -77,62 +74,10 @@ pass.
 The checkout in CI is a full one (`fetch-depth: 0`), because a shallow
 checkout has no merge-base to find.
 
-**The source of truth is Git.** Git stores the versioned schemas and the
-release baselines. Full commit IDs identify the actual inputs to Buf. No BSR
-account or schema registry service is required.
-
-## Supported release window (#3763)
-
-Every client release tag (`v*`, including release candidates) descending from
-`SUPPORTED_RELEASE_FLOOR` in `scripts/check-buf-breaking.py` is supported for
-Protobuf compatibility. The initial floor is the integrated Sync v1 contract
-at `806b2b3ce62283414f378ab8191553001daffe13`. Existing release tags through
-`v0.2.3-rc.7` have no production Protobuf schema and remain under the existing
-JSON compatibility policy. The floor itself is checked even before the first
-Protobuf release. The release workflow creates Git tags at their source commits;
-release tags must remain immutable. Local verification uses a full checkout
-with release tags fetched (`git fetch origin --tags`). The gate resolves each to its commit, prints
-the commit, and compares each distinct `proto` tree exactly once. Historical
-tags outside the window are excluded. CI already fetches the full Git history.
-
-When a release is retired, a reviewed support-policy PR must record the excluded
-versions, the reason and evidence that they are no longer supported in the
-server/client compatibility policy. Only then may the floor advance to the
-oldest remaining supported release commit. Backup restore support for existing
-archives is independent of this Sync client retirement policy. Release builds
-with the workspace include both contracts in their schema tree. The gate also
-reads Backup's pre-move schema from `LEGACY_BACKUP_SCHEMA_REVISION`, normalizes
-its package/path into a temporary Buf module, and compares that immutable v1
-field baseline. This protects archives from the rollout before the workspace
-has a release tag containing Backup. Retiring Sync clients never retires this
-archive baseline.
-
-The latest-branch check remains the first comparison. The release-window
-regression test constructs a historical unreserved deletion and proves an
-incompatible reuse is rejected even when the latest comparison succeeds.
-
-## Workspace and generation (#3802)
-
-The root `buf.yaml` owns the `proto/` module; `sync/v1/sync.proto` and
-`backup/v1/backup.proto` have independent package and version boundaries.
-Both use the pinned Gradle Wire Kotlin generator and commonMain sources for
-Android and JVM. `:sync-proto` generates only the Sync subtree, while `:shared`
-generates the Backup subtree and maps the generated types to backup DTOs.
-Generated sources are build outputs. Sync uses its dynamic document, patch and
-event model, and Backup owns typed rows and full/delta payloads. Generated
-messages stay at their respective codec boundaries. There is no common package;
-share a type only after establishing identical semantics and compatibility.
-
-Field numbers remain immutable, and removed fields and enum values must reserve
-both number and name. Backup keeps existing fields readable because the strict
-reader refuses fields it cannot decode, including those present in old archives.
-New contract versions have versioned packages and paths.
-Explicit scalar presence distinguishes an absent field from a default value.
-Sync unknown values follow the protocol's own negotiation and mapping rules;
-Backup rejects unknown fields to prevent silent restore loss. A compatible addition within `backup.v1` can still require a new Backup wire
-schema revision because older readers refuse loss of unknown fields. Backup wire schema
-revisions are declared in the manifest and checked against the payload. A Sync
-protocol version change and a Backup schema revision are independent.
+**The source of truth is Git.** The contract's source of truth is the
+repository, and a registry would be a second copy of it that ordinary
+pull-request validation would need an account to read. No BSR account, no
+service, no second copy.
 
 ## The rules
 
@@ -141,7 +86,6 @@ protocol version change and a Backup schema revision are independent.
 | `WIRE` | the wire format is Protobuf binary, so the wire is what has to stay compatible. It catches a field's type changing in a way the binary format cannot carry |
 | `FIELD_NO_DELETE_UNLESS_NAME_RESERVED` | a deleted field's **name** must be reserved: a name that is reused is a client reading a different field under the name it knows |
 | `ENUM_VALUE_NO_DELETE_UNLESS_NAME_RESERVED` | the same for an enum value's name |
-| `FIELD_NO_DELETE` (Backup) | archived fields must continue to decode through the strict reader, even if a removed field would be reserved |
 | `STANDARD` (lint) | the version suffix, the package/directory match, the naming |
 
 `WIRE_JSON` is **not** enabled: Protobuf JSON is not a supported public
@@ -214,6 +158,11 @@ seen to fail, on every run.
 thing". A field that changes its meaning without changing its type is
 wire-compatible and semantically broken, and no schema tool can see it. That is
 a review question, not a tool's.
+
+**It does not check compatibility with every released client.** The check
+compares against the base branch. Clients from older releases are a different
+question, and #3763 owns it. This gate is the fast check, and it is not
+sufficient by itself while clients from older releases remain supported.
 
 **It does not check the JSON transport.** The legacy JSON protocol is a separate
 contract with its own rules, and the rollout keeps it working on its own terms.

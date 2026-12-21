@@ -33,8 +33,6 @@ data class BackupManifest(
      * build does not read is refused.
      */
     val payloadSchemaVersion: Int = 0,
-    /** ZIP archives contain full snapshots; deltas are carried in chain frames. */
-    val payloadKind: String = "full",
 )
 
 @Serializable
