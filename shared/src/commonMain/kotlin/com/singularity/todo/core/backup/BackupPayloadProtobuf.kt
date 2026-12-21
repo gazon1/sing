@@ -35,7 +35,8 @@ import okio.IOException
  */
 internal object BackupPayloadProtobuf {
     /** The payload, as bytes. */
-    fun encode(payload: BackupPayload): ByteArray = BackupPayloadProto.ADAPTER.encode(payload.toProto())
+    fun encode(payload: BackupPayload): ByteArray =
+        BackupPayloadProto.ADAPTER.encode(payload.toProto().copy(payload_kind = "full"))
 
     /**
      * The payload, from bytes.
@@ -47,11 +48,38 @@ internal object BackupPayloadProtobuf {
      * here, before the payload is turned into rows and long before a row is
      * written.
      */
-    fun decode(bytes: ByteArray): BackupPayload {
+    fun decode(
+        bytes: ByteArray,
+        expectedVersion: Int = BackupFormat.protobuf_schema_version,
+    ): BackupPayload {
         val proto = decodeProto(bytes)
-        checkWireVersion(proto)
+        checkWireVersion(proto, expectedVersion)
         checkRowShape(proto)
+        val expectedKind = if (expectedVersion == BackupFormat.LEGACY_PROTOBUF_SCHEMA_VERSION) null else "full"
+        if (proto.payload_kind != expectedKind || proto.delta_cursor != null) {
+            throw BackupPayloadError.MalformedPayload("the payload is not a full snapshot")
+        }
         return proto.toPayload()
+    }
+
+    fun encodeDelta(delta: BackupDelta): ByteArray {
+        require(delta.schemaVersion == delta.payload.schemaVersion)
+        return BackupPayloadProto.ADAPTER.encode(
+            delta.payload.toProto().copy(payload_kind = "delta", delta_cursor = delta.cursor),
+        )
+    }
+
+    fun decodeDelta(
+        bytes: ByteArray,
+        expectedVersion: Int = BackupFormat.protobuf_schema_version,
+    ): BackupDelta {
+        val proto = decodeProto(bytes)
+        checkWireVersion(proto, expectedVersion)
+        checkRowShape(proto)
+        if (proto.payload_kind != "delta" || proto.delta_cursor == null) {
+            throw BackupPayloadError.MalformedPayload("the payload is not a delta")
+        }
+        return BackupDelta(proto.schema_version.orFail("schemaVersion"), proto.delta_cursor, proto.toPayload())
     }
 
     /**
@@ -76,17 +104,19 @@ internal object BackupPayloadProtobuf {
      * and a version this build does not read is refused — not read as if it
      * were the current one.
      */
-    private fun checkWireVersion(proto: BackupPayloadProto) {
-        val version =
-            proto.payload_schema_version
-                ?: throw BackupPayloadError.MalformedPayload(
-                    "the payload does not say which version of the wire format it is written in",
-                )
-        if (version != BackupFormat.protobuf_schema_version) {
+    private fun checkWireVersion(
+        proto: BackupPayloadProto,
+        expectedVersion: Int,
+    ) {
+        val version = proto.payload_schema_version.orFail("payloadSchemaVersion")
+        if (version !in BackupFormat.LEGACY_PROTOBUF_SCHEMA_VERSION..BackupFormat.protobuf_schema_version) {
             throw BackupPayloadError.UnsupportedPayloadSchemaVersion(
                 version,
                 BackupFormat.protobuf_schema_version,
             )
+        }
+        if (version != expectedVersion) {
+            throw BackupPayloadError.MalformedPayload("the payload schema version differs from its manifest")
         }
     }
 
@@ -136,11 +166,12 @@ private fun BackupPayload.toProto(): BackupPayloadProto =
         profiles = profiles.map { it.toProto() },
         chat_conversations = chatConversations.map { it.toProto() },
         chat_messages = chatMessages.map { it.toProto() },
+        // Removals are sets of keys, grouped by kind. Their iteration order is not part of the format.
         removals =
-            removals.map { (kind, ids) ->
+            removals.entries.sortedBy { it.key.name }.map { (kind, ids) ->
                 RemovalProto(
                     kind = kind.name,
-                    ids = ids,
+                    ids = ids.distinct().sorted(),
                 )
             },
     )
@@ -218,7 +249,7 @@ private fun TaskDto.toProto(): TaskProto =
         series_id = seriesId,
         workflow_state = workflowState,
         outgoing_links = outgoingLinks,
-        ai_suppressed_tag_ids = aiSuppressedTagIds,
+        ai_suppressed_tag_ids = aiSuppressedTagIds.distinct().sorted(),
         created_at = createdAt,
         updated_at = updatedAt,
     )
@@ -759,7 +790,7 @@ private val MESSAGE_DEFAULTS =
  * than none of it.
  */
 private fun <T : Any> T?.orFail(field: String): T =
-    this ?: throw BackupPayloadError.MalformedPayload("the payload carries a row without its '$field'")
+    this ?: throw BackupPayloadError.MalformedPayload("the payload is missing required field '$field'")
 
 /**
  * A time of the day, in the format the payload carries it in.
