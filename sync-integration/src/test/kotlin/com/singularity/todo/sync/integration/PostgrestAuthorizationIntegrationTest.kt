@@ -439,7 +439,6 @@ class PostgrestAuthorizationIntegrationTest {
         extraOps: List<FieldChange> = emptyList(),
     ): BatchPushRequest =
         BatchPushRequest(
-            protocolVersion = SyncContract.CURRENT_PROTOCOL_VERSION,
             deviceId = "device-1",
             profileId = "profile-1",
             patches =

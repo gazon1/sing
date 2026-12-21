@@ -52,7 +52,6 @@ class SyncProtoMapperTest {
     fun `a batch of patches survives the round trip`() {
         val request =
             BatchPushRequest(
-                protocolVersion = 1,
                 deviceId = "device-1",
                 profileId = "profile-1",
                 patches =
@@ -436,18 +435,76 @@ class SyncProtoMapperTest {
     }
 
     @Test
-    fun `a request that says nothing about its version keeps saying nothing`() {
-        val legacy =
+    fun `the version belongs to the patch and not to the batch`() {
+        // The server checks the version of every PATCH, and a batch-level
+        // version would be a second place to say it - a place the server
+        // never reads. So the batch carries none, and the patch carries the
+        // only one there is.
+        val request =
             ProtoPushRequest(
                 device_id = "device-1",
                 profile_id = "profile-1",
-                patches = listOf(patch(protocolVersion = null)),
+                patches = listOf(patch(protocolVersion = 1)),
             )
 
-        val model = legacy.toBatchPushRequest()
+        val model = request.toBatchPushRequest()
 
-        assertNull(model.protocolVersion, "the request says nothing about its version")
-        assertNull(model.toProto().protocol_version, "and it still says nothing on the way back")
+        assertEquals(1, model.patches.single().protocolVersion, "the patch keeps the version")
+        assertEquals(
+            1,
+            model
+                .toProto()
+                .patches
+                .single()
+                .protocol_version,
+            "and the request keeps it too",
+        )
+    }
+
+    @Test
+    fun `a batch with one refused patch keeps every patch's own version`() {
+        // The versions are per patch, and the server refuses the WHOLE batch
+        // when one of them is incompatible. The versions therefore have to
+        // survive side by side: one that the server accepts and one that it
+        // refuses are two different statements, and the second one must not
+        // be folded into the first.
+        val model =
+            BatchPushRequest(
+                deviceId = "device-1",
+                profileId = "profile-1",
+                patches =
+                    listOf(
+                        DeltaPatch(
+                            patchId = "patch-1",
+                            entityId = "task-1",
+                            entityType = DocType.Task,
+                            baseVersion = 0,
+                            protocolVersion = 1,
+                            ops = listOf(FieldChange("title", FieldOp.SET, JsonPrimitive("Buy milk"))),
+                            hlc = Hlc("1700000000000:0:device-1"),
+                        ),
+                        DeltaPatch(
+                            patchId = "patch-2",
+                            entityId = "task-2",
+                            entityType = DocType.Task,
+                            baseVersion = 0,
+                            protocolVersion = 0,
+                            ops = listOf(FieldChange("title", FieldOp.SET, JsonPrimitive("Sell milk"))),
+                            hlc = Hlc("1700000000000:1:device-1"),
+                        ),
+                    ),
+            )
+
+        val arguments = model.toRpcPayload()
+        val patchesOnTheWire = arguments["p_patches"]!!.jsonArray.map { it.jsonObject }
+
+        assertEquals(2, patchesOnTheWire.size)
+        assertEquals(JsonPrimitive(1), patchesOnTheWire[0]["protocolVersion"])
+        assertEquals(JsonPrimitive(0), patchesOnTheWire[1]["protocolVersion"])
+        assertNull(
+            arguments["protocolVersion"],
+            "the batch itself says nothing about a version: the patch is the only source",
+        )
     }
 
     private fun patch(

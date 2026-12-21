@@ -7,7 +7,6 @@ import com.singularity.todo.core.sync.FieldChange
 import com.singularity.todo.core.sync.FieldOp
 import com.singularity.todo.core.sync.Hlc
 import com.singularity.todo.core.sync.SupabaseSyncApiClient
-import com.singularity.todo.core.sync.SyncContract
 import com.singularity.todo.core.sync.SyncRpc
 import com.singularity.todo.core.sync.binary.ProtobufSyncApiClient
 import com.singularity.todo.core.sync.binary.SyncBinaryPaths
@@ -137,7 +136,6 @@ class SyncTransportContractTest {
 
     private fun batchRequest(): BatchPushRequest =
         BatchPushRequest(
-            protocolVersion = SyncContract.CURRENT_PROTOCOL_VERSION,
             deviceId = "device-1",
             profileId = "profile-1",
             patches =

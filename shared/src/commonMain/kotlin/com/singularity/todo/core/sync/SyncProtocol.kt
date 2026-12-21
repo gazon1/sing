@@ -15,28 +15,14 @@ import kotlinx.serialization.json.JsonObject
  * session, and no value here can widen that. It lives on the request rather than
  * on [DeltaPatch] because one push is one profile's cycle, and putting it on the
  * patch would let a patch outlive the profile that built it.
+ *
+ * The request carries NO protocol version of its own. The version lives on the
+ * patch ([DeltaPatch.protocolVersion]), because that is where the server reads
+ * it: a version on the batch would be a second source of truth, and the server
+ * would ignore the one that is not the patch's.
  */
 @Serializable
-data class BatchPushRequest(
-    /**
-     * The protocol version this batch speaks, or `null` when the batch says
-     * nothing about it.
-     *
-     * The three states are three states: the field is absent, the field
-     * carries a version, or the field carries something the server cannot
-     * read. The server reads an absent version as a LEGACY batch - one that
-     * speaks the oldest version it still accepts - and reads an unreadable
-     * one as a request it cannot understand. A model that cannot say "absent"
-     * would have to pick one of them, and the pick would be silent.
-     *
-     * The default is the version this build speaks, so a batch built by the
-     * app says it, exactly as it always has.
-     */
-    val protocolVersion: Int? = 1,
-    val deviceId: String,
-    val profileId: String,
-    val patches: List<DeltaPatch>,
-)
+data class BatchPushRequest(val deviceId: String, val profileId: String, val patches: List<DeltaPatch>)
 
 /**
  * Batch push response from server.

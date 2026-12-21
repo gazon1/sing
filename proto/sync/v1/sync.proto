@@ -162,14 +162,16 @@ message Hlc {
 
 // A batch of patches to apply.
 message PushRequest {
-  // The protocol version the batch speaks.
+  // The batch-level protocol version is GONE, and its number and its name
+  // are reserved so that nobody may read a different meaning under them.
   //
-  // Optional, so that "the batch did not say" is different from "the batch
-  // said a version": the first is a peer that predates the field, the second
-  // is a peer that is speaking a version the server does not accept. The
-  // server checks the version of the whole batch before it applies any of it
-  // (see `sync_batch_apply` and the protocol policy function).
-  optional int32 protocol_version = 1;
+  // It promised a version the server never read: the server checks the
+  // version of every PATCH (`Patch.protocol_version`), and a batch-level
+  // field could only have said something the server ignored. One source of
+  // truth for the version is the patch, and the batch is refused as a whole
+  // when one of its patches speaks a version the server does not accept.
+  reserved 1;
+  reserved "protocol_version";
 
   // The device the batch comes from.
   //

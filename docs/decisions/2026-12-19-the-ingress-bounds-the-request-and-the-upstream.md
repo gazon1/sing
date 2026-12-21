@@ -100,9 +100,16 @@ transport that retried on its own would send the same patch twice and hope.
 
 ### A patch that says nothing about its version keeps saying nothing
 
-`DeltaPatch.protocolVersion` and `BatchPushRequest.protocolVersion` are
-nullable, and the binary mapper no longer fills a version in. The payload
-builder writes the key only when there is one.
+`DeltaPatch.protocolVersion` is nullable, and the binary mapper no longer
+fills a version in. The payload builder writes the key only when there is one.
+
+The version of a BATCH is not a thing any more. The contract had a
+batch-level `protocol_version` next to the patch's own, and the server never
+read it: `sync_batch_apply` checks the version of every patch, so a second
+place to state the version could only be a second source of truth - one that
+promises a check the server does not do. The field is gone from the contract
+and from the model, its number and its name are reserved, and the patch's own
+version is the only one there is.
 
 The server has three states, and they are three states:
 
@@ -117,7 +124,7 @@ silent. Filling in the current version turns a legacy patch into a patch that
 claims the current protocol, and the two are different requests as soon as
 the oldest and the current version are not the same number.
 
-The default stays the version this build speaks, so a batch built by the app
+The default stays the version this build speaks, so a patch built by the app
 still says it, and the JSON transport's arguments do not change by a byte.
 
 ## Rationale

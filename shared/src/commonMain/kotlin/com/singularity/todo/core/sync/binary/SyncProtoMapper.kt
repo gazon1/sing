@@ -81,7 +81,6 @@ import com.singularity.todo.sync.proto.v1.ValueObject as ProtoValueObject
  */
 fun BatchPushRequest.toProto(): ProtoPushRequest =
     ProtoPushRequest(
-        protocol_version = protocolVersion,
         device_id = deviceId,
         profile_id = profileId,
         patches = patches.map { it.toProto() },
@@ -94,14 +93,14 @@ fun BatchPushRequest.toProto(): ProtoPushRequest =
  * guessed: the type names a table on the server, and a wrong guess would write
  * the user's data into the wrong row.
  *
- * A request that says nothing about its protocol version keeps saying
- * nothing: the version is not filled in here. The server reads an absent
- * version as a LEGACY request - the oldest version it still accepts - and
- * filling the current version in would change what the request says.
+ * The request carries no protocol version: the version of a patch is the
+ * version, and the server reads it there. A patch that says nothing about its
+ * version keeps saying nothing: the version is not filled in here. The server
+ * reads an absent version as a LEGACY patch - the oldest version it still
+ * accepts - and filling the current version in would change what it says.
  */
 fun ProtoPushRequest.toBatchPushRequest(): BatchPushRequest =
     BatchPushRequest(
-        protocolVersion = protocol_version,
         deviceId = device_id,
         profileId = profile_id,
         patches = patches.map { it.toDeltaPatch() },
