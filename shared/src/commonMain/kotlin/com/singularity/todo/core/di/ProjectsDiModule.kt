@@ -86,6 +86,7 @@ fun projectsModule(): org.koin.core.module.Module =
                 updateTask = get(),
                 createTaskUseCase = get(),
                 projectReminders = get(),
+                reminderCleanup = get(),
                 notificationsSettings = get(),
                 recentEmojiStore = get(),
                 clock = get(),
