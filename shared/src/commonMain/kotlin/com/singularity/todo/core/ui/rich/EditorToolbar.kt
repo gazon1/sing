@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.FormatUnderlined
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -58,6 +59,7 @@ import singularity_todo.shared.generated.resources.editor_align_left
 import singularity_todo.shared.generated.resources.editor_align_right
 import singularity_todo.shared.generated.resources.editor_bold
 import singularity_todo.shared.generated.resources.editor_bullet_list
+import singularity_todo.shared.generated.resources.editor_code_block
 import singularity_todo.shared.generated.resources.editor_external_link
 import singularity_todo.shared.generated.resources.editor_heading_1
 import singularity_todo.shared.generated.resources.editor_heading_2
@@ -89,6 +91,10 @@ internal fun RichTextState.apply(action: EditorAction): RichTextState =
         EditorAction.Strike -> apply { toggleSpanStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) }
 
         EditorAction.Code -> apply { toggleCodeSpan() }
+
+        // The language of a code block is the caller's business: the screen that
+        // owns the note asks which language the block is written in.
+        EditorAction.CodeBlock -> this
 
         EditorAction.H1 -> apply { setHeadingStyle(HeadingStyle.H1) }
 
@@ -137,6 +143,10 @@ internal fun RichTextState.isActive(action: EditorAction): Boolean =
 
         EditorAction.Code -> {
             isCodeSpan
+        }
+
+        EditorAction.CodeBlock -> {
+            false
         }
 
         EditorAction.H1 -> {
@@ -249,6 +259,10 @@ internal fun toolbarButtonFor(action: EditorAction): ToolbarButton =
             ToolbarButton(action, Icons.Filled.Code, Res.string.editor_inline_code)
         }
 
+        EditorAction.CodeBlock -> {
+            ToolbarButton(action, Icons.Filled.Terminal, Res.string.editor_code_block)
+        }
+
         EditorAction.AlignLeft -> {
             ToolbarButton(action, Icons.AutoMirrored.Filled.FormatAlignLeft, Res.string.editor_align_left)
         }
@@ -331,11 +345,13 @@ internal fun EditorAction.isOffered(
     hasExternalLink: Boolean,
     hasInternalLink: Boolean,
     isLink: Boolean,
+    hasCodeBlock: Boolean,
 ): Boolean =
     when (target) {
         EditorAction.Target.EXTERNAL_LINK -> hasExternalLink
         EditorAction.Target.INTERNAL_LINK -> hasInternalLink
         EditorAction.Target.REMOVE_LINK -> isLink
+        EditorAction.Target.CODE_BLOCK -> hasCodeBlock
         EditorAction.Target.DOCUMENT -> true
     }
 
@@ -343,6 +359,7 @@ internal fun visibleOverflowGroups(
     hasExternalLink: Boolean,
     hasInternalLink: Boolean,
     isLink: Boolean,
+    hasCodeBlock: Boolean = false,
 ): List<List<EditorAction>> =
     EditorAction.overflowGroups
         .map { group ->
@@ -351,6 +368,7 @@ internal fun visibleOverflowGroups(
                     hasExternalLink = hasExternalLink,
                     hasInternalLink = hasInternalLink,
                     isLink = isLink,
+                    hasCodeBlock = hasCodeBlock,
                 )
             }
         }.filter { it.isNotEmpty() }
@@ -365,6 +383,10 @@ internal fun visibleOverflowGroups(
  *
  * The link actions are optional: a surface that has no link picker passes `null`,
  * and the toolbar does not offer an action it cannot perform.
+ *
+ * The code-block action is optional in the same way: the language of a block is
+ * the caller's business, so a surface that has no way to ask passes `null` and
+ * the action is not offered.
  *
  * [trailingAction] is the caller's own action at the end of the bar — the Notes
  * screen puts its AI affordance there. The toolbar does not know what that
@@ -382,6 +404,7 @@ fun EditorToolbar(
     session: EditorSession,
     onLinkClick: (() -> Unit)? = null,
     onInternalLinkClick: (() -> Unit)? = null,
+    onCodeBlockClick: (() -> Unit)? = null,
     trailingAction: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
@@ -487,6 +510,7 @@ fun EditorToolbar(
                     hasExternalLink = onLinkClick != null,
                     hasInternalLink = onInternalLinkClick != null,
                     isLink = session.isLink,
+                    hasCodeBlock = onCodeBlockClick != null,
                 ).map { group -> group.map(::toolbarButtonFor) }
 
             visibleGroups.forEachIndexed { index, buttons ->
@@ -507,6 +531,11 @@ fun EditorToolbar(
                                 EditorAction.Target.INTERNAL_LINK -> {
                                     overflowExpanded = false
                                     onInternalLinkClick?.invoke()
+                                }
+
+                                EditorAction.Target.CODE_BLOCK -> {
+                                    overflowExpanded = false
+                                    onCodeBlockClick?.invoke()
                                 }
 
                                 EditorAction.Target.DOCUMENT,
