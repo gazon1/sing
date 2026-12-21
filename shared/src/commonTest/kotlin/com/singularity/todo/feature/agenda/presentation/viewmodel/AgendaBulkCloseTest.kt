@@ -119,6 +119,9 @@ class AgendaBulkCloseTest {
                             TaskReminderCleanup(
                                 scheduler = fakeReminderScheduler,
                                 reminderRepo = FakeReminderRepository(),
+                                unitOfWork =
+                                    com.singularity.todo.test.fakes
+                                        .FakeUnitOfWork(),
                                 coordinator = ReminderMutationCoordinator(),
                             ),
                         currentUser = fakeCurrentUser,
