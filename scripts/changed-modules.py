@@ -778,6 +778,19 @@ TASKS: ModuleChecks = ModuleChecks({
     # tests. The detekt run is there because the module holds Kotlin, and a module
     # whose findings nobody reads is a module whose defects accumulate in silence.
     'shared-test-fixtures': [':shared-test-fixtures:detekt'],
+    # The Protobuf contract of the sync protocol (#3755). A leaf of the build
+    # graph, so its own tests and its detekt run are the whole verdict. The
+    # Android host test is there because the contract's claim is that the
+    # generated code compiles AND behaves the same on Android.
+    'sync-proto': [':sync-proto:jvmTest', ':sync-proto:testAndroidHostTest', ':sync-proto:detekt'],
+    # The binary sync ingress (#3756): a service, and its suite is the contract
+    # test that proves the two transports ask the database the same question.
+    'sync-ingress': [':sync-ingress:test', ':sync-ingress:detekt'],
+    # The PostgreSQL proof for the Protobuf transport (#3757). Its suite is NOT
+    # here on purpose: it needs a database, and a task that needs a database the
+    # local loop does not have would fail in every run that touched this module.
+    # The detekt run is what the local loop judges.
+    'sync-integration': [':sync-integration:detekt'],
 })
 
 #: What a change in a module can break.
@@ -807,7 +820,16 @@ DOWNSTREAM: dict[str, list[str]] = {
     'core-database': ['core-database', 'shared', 'androidApp', 'desktopApp', 'mcp-server'],
     'mvi': ['mvi', 'mvi-consumer', 'shared', 'androidApp', 'desktopApp', 'mcp-server'],
     'mvi-consumer': ['mvi-consumer'],
-    'shared': ['shared', 'shared-test-fixtures', 'androidApp', 'desktopApp', 'mcp-server', 'import-cli'],
+    'shared': [
+        'shared',
+        'shared-test-fixtures',
+        'androidApp',
+        'desktopApp',
+        'mcp-server',
+        'import-cli',
+        'sync-ingress',
+        'sync-integration',
+    ],
     # The fixtures are doubles of the application's own types, so a change in the
     # application can break them - and a change in them breaks the tests of the two
     # modules that use them.
@@ -822,6 +844,11 @@ DOWNSTREAM: dict[str, list[str]] = {
     # The spike is a leaf: nothing in the product compiles against it, so a
     # change in it breaks it and nothing else.
     'spike:protobuf': ['spike:protobuf'],
+    # The contract is a leaf of its own, but `:shared` compiles against it, and
+    # the ingress and the proof compile against `:shared`.
+    'sync-proto': ['sync-proto', 'shared', 'sync-ingress', 'sync-integration'],
+    'sync-ingress': ['sync-ingress', 'sync-integration'],
+    'sync-integration': ['sync-integration'],
 }
 
 #: The detekt runs of the modules that use the custom rules. A change in the
@@ -840,6 +867,9 @@ DETEKT_CONSUMERS: list[str] = [
     ':adr-cli:detekt',
     ':shared-test-fixtures:detekt',
     ':spike:protobuf:detekt',
+    ':sync-proto:detekt',
+    ':sync-ingress:detekt',
+    ':sync-integration:detekt',
 ]
 
 #: What the plan does with a module the build includes CONDITIONALLY.
@@ -905,6 +935,9 @@ COMPILE_TASKS: dict[str, list[str]] = {
     'import-cli': [':import-cli:compileKotlin', ':import-cli:compileTestKotlin'],
     'shared-test-fixtures': [':shared-test-fixtures:compileKotlin'],
     'spike:protobuf': [':spike:protobuf:compileKotlinJvm', ':spike:protobuf:compileTestKotlinJvm'],
+    'sync-proto': [':sync-proto:compileKotlinJvm', ':sync-proto:compileTestKotlinJvm'],
+    'sync-ingress': [':sync-ingress:compileKotlin', ':sync-ingress:compileTestKotlin'],
+    'sync-integration': [':sync-integration:compileTestKotlin'],
     'pro': [],
     # The fixtures of the source roots collector are in the build only behind
     # -PsourceRootsFixtures=true, so the tasks above do not exist in the free

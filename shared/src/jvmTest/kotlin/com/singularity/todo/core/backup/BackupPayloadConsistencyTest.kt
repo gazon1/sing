@@ -116,7 +116,7 @@ class BackupPayloadConsistencyTest {
     fun `the expectations of a payload are the rows that name a file`() {
         val payload =
             BackupPayload(
-                schemaVersion = BackupFormat.SCHEMA_VERSION,
+                schemaVersion = BackupFormat.json_schema_version,
                 attachments =
                     listOf(
                         AttachmentDto(

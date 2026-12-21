@@ -2,6 +2,7 @@
 title: "The easement gate comes from upstream again"
 date: 2026-11-19
 status: open
+review-by: 2027-01-19
 tags: [tooling, architecture]
 supersedes: 2026-11-07-easement-comes-from-a-fork-release
 ---

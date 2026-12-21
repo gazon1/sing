@@ -313,12 +313,13 @@ class MutatingCodec(private val delegate: BackupCodec, private val onExport: sus
     override suspend fun export(
         manifestBytes: ByteArray,
         payloadBytes: ByteArray,
+        payloadEntryName: String,
         attachments: List<Pair<String, String>>,
         destPath: String,
         fs: FileSystem,
     ): Result<Unit> {
         onExport()
-        return delegate.export(manifestBytes, payloadBytes, attachments, destPath, fs)
+        return delegate.export(manifestBytes, payloadBytes, payloadEntryName, attachments, destPath, fs)
     }
 }
 
@@ -332,6 +333,7 @@ class FailingCodec(private val delegate: BackupCodec = JvmBackupCodec()) : Backu
     override suspend fun export(
         manifestBytes: ByteArray,
         payloadBytes: ByteArray,
+        payloadEntryName: String,
         attachments: List<Pair<String, String>>,
         destPath: String,
         fs: FileSystem,
@@ -353,11 +355,12 @@ class CancellingCodec(private val delegate: BackupCodec, private val copying: Co
     override suspend fun export(
         manifestBytes: ByteArray,
         payloadBytes: ByteArray,
+        payloadEntryName: String,
         attachments: List<Pair<String, String>>,
         destPath: String,
         fs: FileSystem,
     ): Result<Unit> {
-        delegate.export(manifestBytes, payloadBytes, attachments, destPath, fs)
+        delegate.export(manifestBytes, payloadBytes, payloadEntryName, attachments, destPath, fs)
         copying.complete(Unit)
         awaitCancellation()
     }
@@ -375,11 +378,12 @@ class UnreadAttachmentCodec(private val delegate: BackupCodec = JvmBackupCodec()
     override suspend fun export(
         manifestBytes: ByteArray,
         payloadBytes: ByteArray,
+        payloadEntryName: String,
         attachments: List<Pair<String, String>>,
         destPath: String,
         fs: FileSystem,
     ): Result<Unit> {
         attachments.forEach { (_, sourcePath) -> fs.openRead(sourcePath).close() }
-        return delegate.export(manifestBytes, payloadBytes, emptyList(), destPath, fs)
+        return delegate.export(manifestBytes, payloadBytes, payloadEntryName, emptyList(), destPath, fs)
     }
 }

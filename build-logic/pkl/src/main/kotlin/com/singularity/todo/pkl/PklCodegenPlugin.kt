@@ -103,6 +103,30 @@ class PklCodegenPlugin : Plugin<Project> {
                     }.toMap()
             }
 
+        // The values of the checkout's own `local.properties`: the fallback of
+        // the environment. The file is OPTIONAL, and it is read through a
+        // provider, for the same reason the allowlist is: a value read while
+        // the build script was evaluated is captured by the configuration
+        // cache, and a build that reused the entry would keep the value of the
+        // build before it.
+        //
+        // Only the keys the allowlist names are read: the file holds the keys
+        // of the whole checkout, and a value that no approved variable names
+        // is not configuration and not an input of the build.
+        val localValues =
+            providers.provider {
+                val file = extension.localProperties.orNull ?: return@provider emptyMap()
+                val text =
+                    project.providers
+                        .fileContents(file)
+                        .asText
+                        .orElse("")
+                        .get()
+                val local = PklPolicy.readLocalProperties(text)
+                val approved = PklPolicy.approvedLocalKeys(allowlistText.get())
+                local.filterKeys { approved.contains(it) }
+            }
+
         // The JVM the Pkl tools run with. It is chosen EXPLICITLY, through the
         // toolchain service of Gradle, and not through the `java.home` of the
         // daemon: the choice is then a decision of the build and not an
@@ -127,6 +151,7 @@ class PklCodegenPlugin : Plugin<Project> {
                 task.rootModule.set(extension.rootModule)
                 task.pklTools.from(tools)
                 task.approvedEnvironment.set(approvedEnvironment)
+                task.localValues.set(localValues)
                 task.javaExecutable.set(javaExecutable)
                 task.javaToolchain.set(javaToolchain)
                 task.generatedTypes.set(typesDir)
@@ -141,6 +166,7 @@ class PklCodegenPlugin : Plugin<Project> {
                 task.rootModule.set(extension.rootModule)
                 task.pklTools.from(tools)
                 task.approvedEnvironment.set(approvedEnvironment)
+                task.localValues.set(localValues)
                 task.javaExecutable.set(javaExecutable)
                 task.javaToolchain.set(javaToolchain)
                 task.evaluatedModule.set(evaluatedFile)

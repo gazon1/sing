@@ -49,6 +49,7 @@ non-alphanumeric characters with `_`.
 | `AUTH_PASSWORD_INPUT` | `auth_password_input` | |
 | `AUTH_RESEND_BUTTON` | `auth_resend_button` | |
 | `AUTH_SAVE_SERVER_BUTTON` | `auth_save_server_button` | |
+| `AUTH_SERVER_INGRESS_URL_INPUT` | `auth_server_ingress_url_input` | |
 | `AUTH_SERVER_KEY_INPUT` | `auth_server_key_input` | |
 | `AUTH_SERVER_URL_INPUT` | `auth_server_url_input` | |
 | `AUTH_SIGN_IN_BUTTON` | `auth_sign_in_button` | |

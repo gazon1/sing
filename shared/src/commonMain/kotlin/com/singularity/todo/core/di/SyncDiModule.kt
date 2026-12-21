@@ -23,7 +23,6 @@ import com.singularity.todo.core.sync.RemoteConfigRepositoryImpl
 import com.singularity.todo.core.sync.RoomSyncStateRepository
 import com.singularity.todo.core.sync.SeedPlanner
 import com.singularity.todo.core.sync.SupabaseSyncApiClient
-import com.singularity.todo.core.sync.SyncApiClient
 import com.singularity.todo.core.sync.SyncAuthBridge
 import com.singularity.todo.core.sync.SyncBootstrapper
 import com.singularity.todo.core.sync.SyncCoordinator
@@ -97,8 +96,8 @@ fun syncModule(): org.koin.core.module.Module =
         // so the parsing — where a 64-bit log position is read, and where a malformed
         // response has to become an AppError — is testable without a network.
         single<SyncRpc> { PostgrestSyncRpc(get()) }
-        single { SupabaseSyncApiClient(get()) }
-        single<SyncApiClient> { get<SupabaseSyncApiClient>() }
+        single { SupabaseSyncApiClient(get(), get()) }
+
         single<SyncDeviceApi> { get<SupabaseSyncApiClient>() }
 
         // Device registration and heartbeat: one implementation of the payload, used by

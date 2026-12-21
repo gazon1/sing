@@ -193,10 +193,16 @@ datafaker = "3.0.0"
 # dependency under EPL-2.0 (see dependency review in the issue/PR). No snapshot.
 jgrapht = "1.5.3"
 
-# Square Wire — the Protobuf generator the spike (#3753) measures. The plugin's
-# own version lives in gradle.properties (a build plugin, not a library); this is
-# the runtime the generated Kotlin compiles against.
+# Square Wire — the Protobuf generator the spike (#3753) measures and the backup
+# payload (#3767) generates with. The plugin's own version lives in
+# gradle.properties (a build plugin, not a library); this is the runtime the
+# generated Kotlin compiles against.
 wire = "7.2.2"
+
+# The PostgreSQL JDBC driver. It belongs to the integration suite only — the
+# application talks to Supabase over HTTP, and the driver is how the tests
+# reach the same database the HTTP calls reach.
+postgresql = "42.7.7"
 
 [libraries]
 # Kotlin / Build
@@ -230,6 +236,7 @@ junit-vintage-engine = { module = "org.junit.vintage:junit-vintage-engine", vers
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit-jupiter" }
 junit-jupiter-params = { module = "org.junit.jupiter:junit-jupiter-params", version.ref = "junit-jupiter-params" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher", version.ref = "junit-platform" }
+postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" }
 androidx-testExt-junit = { module = "androidx.test.ext:junit", version.ref = "androidx-testExt" }
 androidx-espresso-core = { module = "androidx.test.espresso:espresso-core", version.ref = "androidx-espresso" }
 androidx-uiautomator = { module = "androidx.test.uiautomator:uiautomator", version.ref = "androidx-uiautomator" }
@@ -280,6 +287,13 @@ ktor-client-content-negotiation = { module = "io.ktor:ktor-client-content-negoti
 ktor-client-logging = { module = "io.ktor:ktor-client-logging", version.ref = "ktor" }
 ktor-serialization-kotlinx-json = { module = "io.ktor:ktor-serialization-kotlinx-json", version.ref = "ktor" }
 ktor-client-json = { module = "io.ktor:ktor-client-json", version.ref = "ktor" }
+# The binary sync ingress (#3756, #3757): the server side of the Protobuf
+# transport. `ktor-server-core` is the server itself, `ktor-server-cio` the
+# engine it runs on, and `ktor-server-test-host` the harness that lets the
+# routes be exercised without a socket.
+ktor-server-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
+ktor-server-cio = { module = "io.ktor:ktor-server-cio", version.ref = "ktor" }
+ktor-server-test-host = { module = "io.ktor:ktor-server-test-host", version.ref = "ktor" }
 # Test-only: the one way to exercise the preview fetcher's redirect, size and
 # media-type rules without a network, and without hand-rolling an engine.
 ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
@@ -430,8 +444,9 @@ detekt-test-utils = { module = "dev.detekt:detekt-test-utils", version.ref = "de
 # dependency of `:shared` only: it never reaches an application artifact.
 pkl-tools = { module = "org.pkl-lang:pkl-tools", version.ref = "pkl" }
 
-# Square Wire — the runtime of the generated Protobuf types. Only the spike
-# module (:spike:protobuf) consumes it; no production module does.
+# Square Wire — the runtime of the generated Protobuf types. Consumed by the
+# spike module (:spike:protobuf) and by `:shared`, which generates the backup
+# payload from `shared/src/commonMain/proto/backup.proto`.
 wire-runtime = { module = "com.squareup.wire:wire-runtime", version.ref = "wire" }
 
 [bundles]
@@ -468,3 +483,4 @@ room3 = { id = "androidx.room3", version.ref = "room" }
 detekt = { id = "dev.detekt", version.ref = "detekt" }
 koin = { id = "koin", version.ref = "koin" }
 tracer = { id = "ru.ok.tracer", version.ref = "tracer" }
+wire = { id = "com.squareup.wire", version.ref = "wire" }

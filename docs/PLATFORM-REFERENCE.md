@@ -38,6 +38,7 @@ port. The authority on which binding is which is the seam registry
 | `ArchiveCrypto` | `JvmArchiveCrypto` | `AndroidArchiveCrypto` | checked |
 | `BackgroundWorkScheduler` | `JvmBackgroundWorkScheduler` | `AndroidBackgroundWorkScheduler` | checked |
 | `BackupCodec` | `JvmBackupCodec` | `AndroidBackupCodec` | checked |
+| `BuildProfilePort` | `JvmBuildProfile` | `AndroidBuildProfile` | checked |
 | `CalendarAppQueries` | `JvmCalendarAppQueries` | `AndroidCalendarAppQueries` | checked |
 | `CalendarProviderPort` | `NoopCalendarProvider` | `AndroidCalendarProvider` | checked |
 | `CalendarSyncRepository` | `NoopCalendarSyncRepositoryImpl` | `CalendarSyncSettingsRepositoryImpl` | checked |

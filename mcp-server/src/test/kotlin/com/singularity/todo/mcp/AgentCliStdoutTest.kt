@@ -14,6 +14,7 @@ import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.PrintStream
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -59,13 +60,11 @@ class AgentCliStdoutTest {
             kotlin.io.path
                 .createTempDirectory("agent-cli-stdout")
                 .toFile()
-        val previousHome = System.getProperty("user.home")
-        System.setProperty("user.home", temporaryHome.absolutePath)
         try {
             val code =
                 runScreenInspectorCliHost(
                     args = arrayOf("agent", "sessions"),
-                    koinStartup = koinStartup,
+                    koinStartup = koinStartup(temporaryHome),
                     inspectorHostCompiledIn = true,
                 )
             assertEquals(0, code, "the command must succeed; stdout so far=$out")
@@ -82,11 +81,6 @@ class AgentCliStdoutTest {
             )
         } finally {
             System.setOut(realOut)
-            if (previousHome != null) {
-                System.setProperty("user.home", previousHome)
-            } else {
-                System.clearProperty("user.home")
-            }
             temporaryHome.deleteRecursively()
             runCatching { stopKoin() }
         }
@@ -114,13 +108,11 @@ class AgentCliStdoutTest {
             kotlin.io.path
                 .createTempDirectory("agent-cli-open")
                 .toFile()
-        val previousHome = System.getProperty("user.home")
-        System.setProperty("user.home", temporaryHome.absolutePath)
         try {
             // Start the container before the CLI runs, seed one task, then let the CLI find
             // the running container instead of starting its own — the graph the host drives
             // is the same either way, and this is the only way to put a task in front of it.
-            koinStartup.start(fixedProfileId = null)
+            koinStartup(temporaryHome).start(fixedProfileId = null)
             val taskRepository: TaskRepository = GlobalContext.get().get()
             val userId = runBlocking { taskRepository.currentUserId() }
             val taskId = TaskId("cli-loaded-task")
@@ -140,7 +132,7 @@ class AgentCliStdoutTest {
             val code =
                 runScreenInspectorCliHost(
                     args = arrayOf("agent", "open", "--screen", "tasks.task-detail", "--task-id", taskId.value),
-                    koinStartup = koinStartup,
+                    koinStartup = koinStartup(temporaryHome),
                     inspectorHostCompiledIn = true,
                 )
 
@@ -154,19 +146,21 @@ class AgentCliStdoutTest {
             )
         } finally {
             System.setOut(realOut)
-            if (previousHome != null) {
-                System.setProperty("user.home", previousHome)
-            } else {
-                System.clearProperty("user.home")
-            }
             temporaryHome.deleteRecursively()
             runCatching { stopKoin() }
         }
     }
 
-    /** The real container the CLI builds, over the application's own module list. */
-    private val koinStartup =
+    /**
+     * The real container the CLI builds, over the application's own module list.
+     *
+     * The root is an argument: the graph is built over a temporary directory, so the
+     * command writes its database and its settings there. Redirecting `user.home`
+     * instead would have pointed the whole JVM at that directory — including every
+     * other test running in it, which is a global mutation for a local need.
+     */
+    private fun koinStartup(applicationRoot: File) =
         ToolServerKoinStartup { fixedProfileId ->
-            startKoin { modules(toolServerModules(fixedProfileId)) }
+            startKoin { modules(toolServerModules(fixedProfileId, applicationRoot)) }
         }
 }

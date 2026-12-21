@@ -34,7 +34,15 @@ import kotlin.test.assertTrue
 @Tag("slow:data")
 @EnabledOnOs(OS.LINUX)
 class FileRevealerContractTest {
-    private val sut = JvmFileRevealer()
+    /**
+     * The directory the revealer reports as the attachments folder. A temporary one:
+     * the revealer is given its directory, so it never has to resolve the user's home.
+     */
+    private val sut =
+        JvmFileRevealer(
+            attachmentsDirectory =
+                File(System.getProperty("java.io.tmpdir"), "revealer-attachments").absolutePath,
+        )
 
     @Test
     fun `revealAttachmentsFolder answers with a boolean instead of throwing`() =

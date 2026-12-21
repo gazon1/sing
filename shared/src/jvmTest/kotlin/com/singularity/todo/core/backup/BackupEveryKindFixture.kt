@@ -12,7 +12,7 @@ private const val NOW = 1_700_000_000_000L
 /** A payload that carries one row of every kind the format knows. */
 internal fun payloadWithOneRowOfEveryKind(): BackupPayload =
     BackupPayload(
-        schemaVersion = BackupFormat.SCHEMA_VERSION,
+        schemaVersion = BackupFormat.json_schema_version,
         tasks = listOf(TaskDto(id = "task-1", title = "A task", createdAt = NOW, updatedAt = NOW)),
         notes = listOf(NoteDto(id = "note-1", createdAt = NOW, updatedAt = NOW)),
         projects =
