@@ -122,6 +122,15 @@ internal fun configureExternalTestInputs(project: Project) {
                 }
             }
 
+            ":integration-tests" -> {
+                tasks.withType<Test>().configureEach {
+                    externalTestPath(
+                        "supabase.migrations.dir",
+                        rootProject.file("infra/supabase/migrations"),
+                    )
+                }
+            }
+
             else -> {
                 Unit
             }

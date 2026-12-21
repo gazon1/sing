@@ -81,18 +81,9 @@ tasks.withType<Test>().configureEach {
     )
 
     // The migrations are inputs of the run, and Gradle cannot see them: they
-    // live outside this module. Without the declaration the task would report
-    // UP-TO-DATE after a migration changed, and the verdict would be a stale
-    // one — a green gate describing a file it never re-read.
-    inputs
-        .dir(rootProject.file("infra/supabase/migrations"))
-        .withPropertyName("supabase.migrations")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
-
-    systemProperty(
-        "supabase.migrations.dir",
-        rootProject.file("infra/supabase/migrations").absolutePath,
-    )
+    // live outside this module. Declared as an external test input in
+    // build-logic (configureExternalTestInputs), which sets the
+    // `supabase.migrations.dir` system property and fingerprints the tree.
 
     // NO population filter. Every other module of this build translates
     // `-Ptest.tags` into a JUnit tag filter, and a `slow` class is excluded

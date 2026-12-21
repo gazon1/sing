@@ -26,6 +26,7 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
 import arch_suite  # noqa: PLC0415
+import workflow_gradle as wg  # noqa: PLC0415
 from scanners.source_text import strip_code
 from sgate.commands.base import run
 from sgate.gatekit.gradle import (
@@ -34,7 +35,6 @@ from sgate.gatekit.gradle import (
     results_in_window,
 )
 from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file_raw
-import workflow_gradle as wg  # noqa: PLC0415
 
 CLEAN = 0
 VALIDATION_FAILURE = 1
