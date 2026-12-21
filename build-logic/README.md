@@ -1,3 +1,14 @@
+# build-logic
+
+Two things live here, and they are not the same thing:
+
+| Directory | What it is | Wired? |
+|---|---|---|
+| `build-logic/pkl` | the Pkl codegen plugin (`singularity.pkl`) — an INCLUDED build of its own | yes: `settings.gradle.kts` includes it in `pluginManagement`, and `:shared` applies it |
+| `build-logic/convention` | the reference convention plugins | no — see below |
+
+The rest of this file is about `build-logic/convention`.
+
 # build-logic/convention
 
 Reference implementations for convention plugins. **Not yet wired into the main build** — Gradle 9's included-build classpath isolation makes wiring a `kotlin-dsl` convention build non-trivial.
@@ -37,8 +48,9 @@ Before wiring, verify all four plugins exist and are documented:
 | `jvm-application-convention` | `convention/src/main/kotlin/JvmApplicationConventionPlugin.kt` | JVM/desktop targets, detekt, Kover |
 
 The ids are the ones the migration steps below use. Nothing registers them
-yet: `build-logic/` has no build file, so there is no `gradlePlugin { }` block
-that would publish an id.
+yet: `build-logic/convention/` has no build file, so there is no `gradlePlugin { }`
+block that would publish an id. (`build-logic/pkl` is a build of its own and publishes
+`id("singularity.pkl")` — it is a different thing, and the two do not interact.)
 
 ## Why not yet applied
 
