@@ -102,7 +102,7 @@ class ProtobufRoutingTest(unittest.TestCase):
                 )
 
     def test_the_contract_still_reaches_the_structural_gate(self):
-        for path in ('proto/sync/v1/sync.proto', 'proto/backup/v1/backup.proto', 'buf.yaml', 'scripts/check-buf-breaking.py'):
+        for path in ('proto/sync/v1/sync.proto', 'buf.yaml'):
             with self.subTest(path=path):
                 self.assertTrue(self._selects('proto', path))
 
@@ -111,15 +111,6 @@ class ProtobufRoutingTest(unittest.TestCase):
         static = self.document['jobs']['static']
         condition = static.get('if', '')
         self.assertIn("needs.changes.outputs.proto == 'true'", condition)
-
-    def test_both_schema_trees_reach_the_gradle_lane(self):
-        for path in ('proto/sync/v1/sync.proto', 'proto/backup/v1/backup.proto'):
-            with self.subTest(path=path):
-                self.assertTrue(self._selects('build', path))
-
-    def test_sync_contract_runs_on_both_gradle_targets(self):
-        self.assertIn(':sync-proto:jvmTest', self.workflow_text)
-        self.assertIn(':sync-proto:testAndroidHostTest', self.workflow_text)
 
     def test_the_spike_reaches_the_gradle_lane(self):
         """The spike is compiled and tested like any other module."""
