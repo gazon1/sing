@@ -82,7 +82,7 @@ after that write succeeded. The discard question is gone from this screen.**
     differently: the proposal card opens again when the close failed (the editor is
     still there) and stays closed when an autosave failed (the close is still
     running, and a change applied in that window would race the closing write).
-- The editor's **input closes with the close _request_, not with the write**. The
+- The editor's **input closes with the close *request*, not with the write**. The
   close has two steps, and they are not the same moment: the **request** is the back
   press, and the **write** follows it — after the screen has waited for the
   proposals' writes to settle. That wait is a window the user can type in, and a
@@ -496,7 +496,7 @@ the shape the bug had.
   — `writeNowAndClose()`, the session seal and the writer state.
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/DraftState.kt`
   — the snapshot that carries its session, and the content comparator that keeps
-    `isDirty` honest across a session change.
+  `isDirty` honest across a session change.
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/textfields/TextFieldStateBridge.kt`
   — the flush handle and the overload that fills it in.
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/notes/presentation/viewmodel/NoteEditor.kt`

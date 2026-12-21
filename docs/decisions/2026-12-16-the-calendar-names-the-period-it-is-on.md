@@ -85,8 +85,8 @@ four days.
 - A test asserts the rendered text of the bar, not the value of a variable.
 
 ## Links
+
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/calendar/presentation/screen/CalendarContent.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/calendar/presentation/components/calendar/CalendarTopBar.kt`
 - `desktopApp/src/jvmTest/kotlin/com/singularity/todo/feature/calendar/presentation/screen/CalendarHeaderModeTest.kt`
 - `docs/decisions/2026-12-16-the-month-pager-has-a-window-of-its-own.md`
-

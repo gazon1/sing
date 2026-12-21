@@ -69,10 +69,13 @@
 -- so "the rule is right" now depends on this seed being right, and it was
 -- checked rather than assumed.
 --
--- A verification is still a measurement, not a gate — nothing re-runs it. See
--- issue #221: the live half needs credentials this host's CI does not have, and
--- a gate that silently passes when it cannot connect is the defect class this
--- repository already has an ADR against.
+-- The measurement became a gate: the integration suite (`:integration-tests`)
+-- applies these files to a real PostgreSQL and reads the fingerprints back out
+-- of the catalog that resulted. A file's block describes the bodies that file
+-- installs, and a LATER file that replaces a body owns the fingerprint from
+-- then on — so the catalog is checked against the last block that claims each
+-- function. A block that has quietly gone false is worse than no block, because
+-- the block is the part a reader trusts.
 --
 -- ## Drift
 --
