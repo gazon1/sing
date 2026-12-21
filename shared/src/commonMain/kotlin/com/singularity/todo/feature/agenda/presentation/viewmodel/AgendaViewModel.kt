@@ -844,10 +844,11 @@ class AgendaViewModel(
      *
      * The reminders go first, and the task goes with them: the alarm is stopped,
      * the reminder rows are deleted, and only then does the task leave the active
-     * lists. A cancellation failure aborts the delete, and so does a failed deletion
-     * of the rows — the rows are what make a leftover alarm harmless, so a task that
-     * is gone while its rows are still there is a reminder the user can neither see
-     * nor remove.
+     * lists. An **unconfirmed** cancellation does not abort the delete: the rows are
+     * deleted anyway, because a leftover alarm that finds no row has nothing to
+     * deliver. A failed deletion of the rows does abort it — the rows are what make a
+     * leftover alarm harmless, so a task that is gone while its rows are still there is
+     * a reminder the user can neither see nor remove.
      *
      * The reverse cannot be compensated for: `cancelByTask` hands back no
      * `Reminder` spec, so a delete that fails after a successful cancellation leaves
