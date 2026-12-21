@@ -33,13 +33,16 @@ import com.singularity.todo.feature.profile.ProfileBootstrapper
 import com.singularity.todo.feature.reminders.JvmReminderFireCommand
 import com.singularity.todo.feature.reminders.JvmReminderFireRunner
 import com.singularity.todo.feature.reminders.JvmReminderRearm
-import com.singularity.todo.feature.reminders.ReminderScheduler
+import com.singularity.todo.feature.reminders.ReminderArming
+import com.singularity.todo.feature.reminders.ReminderDelivery
+import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
 import com.singularity.todo.feature.tasks.domain.usecase.RepairRecurringSeriesUseCase
 import com.singularity.todo.mcp.ToolServerKoinStartup
 import com.singularity.todo.mcp.runToolServer
 import com.singularity.todo.mcp.toolServerModules
 import com.singularity.todo.shell.LocalWindowCloseRequest
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -51,6 +54,7 @@ import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import java.awt.event.WindowEvent
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 
@@ -109,7 +113,16 @@ fun main(args: Array<String>) {
             )
             kotlin.system.exitProcess(2)
         }
-        fireReminder(fireRequest)
+        val fireOutcome = fireReminder(fireRequest)
+        // A delivery that failed is reported to systemd as a failed unit. Exiting 0 here
+        // would say "the reminder fired" for a notification nobody ever saw — the exact
+        // lie the delivery outcome exists to prevent. The reminder row is kept either way,
+        // so the failure costs the reminder's *delivery*, not the reminder itself. There
+        // is no automatic retry on Desktop: the row stays, and it is the user (or a later
+        // re-arm) that decides what happens to it.
+        if (fireOutcome == ReminderDelivery.Outcome.NoNotifier) {
+            kotlin.system.exitProcess(1)
+        }
         return
     }
 
@@ -299,16 +312,27 @@ internal class DesktopLaunchCli : CliktCommand(name = "singularity-todo") {
  */
 private suspend fun rearmReminders(koin: Koin) {
     val log = Logger.withTag("rearm-reminders")
+    val repository = koin.get<ReminderRepository>()
     val report =
         JvmReminderRearm.run(
-            scheduler = koin.get<ReminderScheduler>(),
+            // The narrow arming contract, not the port: the re-arm asks the alarm store
+            // what is armed before it arms anything, so a timer that is already armed for
+            // this reminder and this moment is left alone instead of being destroyed and
+            // created again — a recreation that fails would leave the reminder unarmed.
+            scheduler = koin.get<ReminderArming>(),
             // Cross-profile, like the Android catch-up: a reminder for a profile that is not
             // active must still be armed, or it never fires until its owner switches to it.
-            reminders = koin.get<ReminderRepository>().observeAllProfiles().first(),
+            reminders = repository.observeAllProfiles().first(),
             // The graph's clock, not `Clock.System`: every other time decision in this codebase
             // reads it from DI so a test can drive it. A second time source in the same file is
             // how the two drift.
             nowEpochMs = koin.get<Clock>().now().toEpochMilliseconds(),
+            // The list above is a snapshot, and a snapshot says nothing about the moment a
+            // reminder fires now: the user or the calendar sync can move it while this pass
+            // runs. The re-arm therefore reads the row again and arms it under the
+            // coordinator, so it cannot replace the timer of a reminder that has been moved.
+            coordinator = koin.get<ReminderMutationCoordinator>(),
+            repository = repository,
             onFailure = { reminder, error ->
                 log.e(error) { "Failed to re-arm reminder ${reminder.id.value}" }
             },
@@ -335,7 +359,7 @@ private suspend fun rearmReminders(koin: Koin) {
  * reports `NotFound` for a reminder that exists.
  */
 @Suppress("NoRunBlocking") // see KDoc: this process exists only to run the block below
-private fun fireReminder(request: JvmReminderFireCommand.Request) =
+private fun fireReminder(request: JvmReminderFireCommand.Request): ReminderDelivery.Outcome =
     runBlocking {
         prepareDataDirectory()
         initLogging(
@@ -354,10 +378,93 @@ private fun fireReminder(request: JvmReminderFireCommand.Request) =
         val scope = createBackgroundScope(loggingBackgroundFailureHandler())
         // The ordering inside the runner — resolve the profile, then fire — is load-bearing
         // and lives where it can be tested, not in a file no test executes.
-        JvmReminderFireRunner.run(koin, request)
+        withFireResources(scope) {
+            JvmReminderFireRunner.run(koin, request)
+        }
+    }
+
+/**
+ * Runs the delivery and closes what this process opened — on every path.
+ *
+ * ## Why the closing cannot live after the happy path
+ *
+ * A `fire-reminder` process opens two things: the Koin graph, which owns the database
+ * connection, and a background scope, which owns threads. Both have to be closed before
+ * the process exits. The delivery, though, can fail in several ways that skip a
+ * straight-line cleanup: the profile cannot be resolved, the database cannot be opened, the
+ * notifier throws.
+ *
+ * Without a `finally`, a failing delivery leaves the graph open and the scope running. The
+ * process still exits with a failure — the exception unwinds through `main`, and systemd
+ * sees a failed unit, which is right — but the resources are then closed by the JVM's
+ * shutdown rather than by the code that opened them, and the delivery's own error is the
+ * only thing that survives the unwinding.
+ *
+ * ## Why the original error survives the cleanup
+ *
+ * A `finally` that throws replaces the exception that was already on its way out. The
+ * delivery error is the fact the user and systemd need; a failure while closing is the
+ * smaller one. So a cleanup failure is attached to the original as a suppressed exception
+ * instead of taking its place — the same rule the reminder mover follows when its repair
+ * fails under a cancelled coroutine.
+ *
+ * When the delivery itself succeeded, a cleanup failure has nothing to be attached to and
+ * propagates on its own: there is no smaller fact to prefer over it.
+ */
+internal suspend fun <T> withFireResources(
+    scope: CoroutineScope,
+    block: suspend () -> T,
+): T {
+    val failure = AtomicReference<Throwable?>(null)
+    try {
+        return record(failure) { block() }
+    } finally {
+        closeFireResources(scope, failure.get())
+    }
+}
+
+/**
+ * Runs the delivery and remembers how it ended.
+ *
+ * The helper is not a suspend function on purpose. A cancellation that reaches it is
+ * caught the way any other failure is caught - it is remembered, so a failure while
+ * closing can be attached to it - and it is thrown on unchanged, so the coroutine still
+ * ends cancelled rather than cancelled-and-reported-as-failed.
+ */
+private inline fun <T> record(
+    failure: AtomicReference<Throwable?>,
+    block: () -> T,
+): T =
+    try {
+        block()
+    } catch (error: RuntimeException) {
+        failure.set(error)
+        throw error
+    }
+
+/**
+ * Closes what the fire process opened.
+ *
+ * A failure while closing is the smaller fact: it is attached to the delivery's failure
+ * as a suppressed exception, so the delivery's own failure stays the one that reaches
+ * systemd. Only when there is no failure to attach it to - the delivery succeeded - does
+ * it become the failure of the process on its own.
+ */
+private fun closeFireResources(
+    scope: CoroutineScope,
+    failure: Throwable?,
+) {
+    try {
         scope.cancel()
         stopKoin()
+    } catch (cleanupError: RuntimeException) {
+        if (failure != null) {
+            failure.addSuppressed(cleanupError)
+        } else {
+            throw cleanupError
+        }
     }
+}
 
 /** Created before anything opens the database; both entry paths need the same three. */
 private fun prepareDataDirectory() {

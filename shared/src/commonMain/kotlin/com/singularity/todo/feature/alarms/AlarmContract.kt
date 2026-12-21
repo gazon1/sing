@@ -15,6 +15,11 @@ import com.singularity.todo.feature.reminders.ReminderId
  * [com.singularity.todo.feature.alarms.AlarmReceiver] and
  * [com.singularity.todo.feature.reminders.AlarmManagerReminderScheduler].
  *
+ * [EXTRA_REMINDER_FIRE_AT] is the fire moment the alarm was armed for. It travels with the
+ * alarm because the row it belongs to can move: a reminder the user re-times after the alarm
+ * was armed still has the same id, so the id alone cannot tell the delivery that the alarm
+ * it is serving is no longer the alarm the row has.
+ *
  * ## Phase encoding
  * [PHASE_WORK], [PHASE_SHORT_BREAK], [PHASE_LONG_BREAK] are the string values written to
  * Intent extras and must match [PomodoroPhase.name] values (Work, ShortBreak, LongBreak).
@@ -33,6 +38,7 @@ object AlarmContract {
 
     const val EXTRA_REMINDER_ID = "reminder_id"
     const val EXTRA_USER_ID = "user_id"
+    const val EXTRA_REMINDER_FIRE_AT = "reminder_fire_at"
     const val EXTRA_PHASE = "phase"
     const val EXTRA_TASK_ID = "pomodoro_task_id"
 
