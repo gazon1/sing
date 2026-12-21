@@ -446,7 +446,7 @@ lint-changed:
     #
     # The file list is computed from git: the merge base with the base branch
     # plus the working tree, so a staged-but-uncommitted change counts.
-    python3 scripts/lint-changed.py "$@"
+    ./gw ktlintChanged "$@"
 
 
 # ---------------------------------------------------------------------------

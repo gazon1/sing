@@ -10,7 +10,7 @@ hooks {
     steps {
       ["ktlint"] {
         glob = List("**/*.kt", "**/*.kts")
-        check = "if command -v heavy >/dev/null 2>&1; then heavy --timeout 300 --on-timeout run -- python3 scripts/ktlint-files.py -- {{files}}; else python3 scripts/ktlint-files.py -- {{files}}; fi"
+        check = "if command -v heavy >/dev/null 2>&1; then heavy --timeout 300 --on-timeout run -- ./gw ktlintStaged; else ./gw ktlintStaged; fi"
       }
 
       ["rumdl (markdown, staged)"] {
