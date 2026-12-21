@@ -30,6 +30,26 @@ kotlin {
     }
 }
 
+// The Google ADK (`:shared` declares it) arrives with `net.sf.kxml:kxml2` — a
+// desktop implementation of the legacy `org.xmlpull.v1` XML pull parser API.
+// Android ships that API in the platform: `android.content.res.XmlResourceParser`
+// implements `org.xmlpull.v1.XmlPullParser`. The jar is therefore a SECOND,
+// program-class copy of an API the platform provides as a library class, and R8
+// refuses to merge the two:
+//
+//   ERROR: R8: Library class android.content.res.XmlResourceParser implements
+//   program class org.xmlpull.v1.XmlPullParser
+//   (origin: .../net.sf.kxml/kxml2/2.3.0/kxml2-2.3.0.jar)
+//
+// The release build died in `minifyReleaseWithR8` before it produced an APK
+// (#3851). The exclusion is HERE, in the module whose Android runtime classpath
+// R8 reads: on Android the platform's own parser factory is the one that
+// answers, and the desktop application keeps the jar — the JVM has no such API
+// of its own.
+configurations.matching { it.name.endsWith("RuntimeClasspath") }.configureEach {
+    exclude(group = "net.sf.kxml", module = "kxml2")
+}
+
 dependencies {
     implementation(project(":shared"))
 
