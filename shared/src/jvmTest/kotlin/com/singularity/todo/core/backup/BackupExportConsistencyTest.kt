@@ -672,10 +672,15 @@ class BackupExportConsistencyTest {
     /** The archive's payload, as it was written. */
     private suspend fun readPayload(path: String): BackupPayload {
         val read = JvmBackupCodec().import(path, fs).getOrThrow()
-        return StableJson.decodeFromString(
-            BackupPayload.serializer(),
-            read.payloadBytes.decodeToString(),
-        )
+        val manifest =
+            StableJson.decodeFromString(
+                BackupManifest.serializer(),
+                read.manifestBytes.decodeToString(),
+            )
+        // The way the restore reads it: the manifest says which encoding the
+        // payload is in, the version says which entry carries it, and the
+        // reader is routed by that and by nothing else.
+        return BackupPayloadReader.decode(manifest, BackupPayloadLocator.payloadBytes(manifest, read.payloadEntries))
     }
 }
 

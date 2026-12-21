@@ -44,7 +44,7 @@ class SyntheticBackupGeneratorVersionContractTest {
         val payload = dataset.payload
 
         assertEquals(3, dataset.manifest.generatorVersion)
-        assertEquals(com.singularity.todo.core.backup.BackupFormat.SCHEMA_VERSION, dataset.manifest.schemaVersion)
+        assertEquals(com.singularity.todo.core.backup.BackupFormat.json_schema_version, dataset.manifest.schemaVersion)
 
         // Stable dependency selection/order for this fixed fixture.
         assertEquals(
