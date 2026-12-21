@@ -9,10 +9,15 @@ import kotlinx.coroutines.sync.withLock
  * ## What is counted
  *
  * A transport, an operation and an outcome: `json` / `push` / `ok`,
- * `protobuf` / `pull` / `http_503`. That is the whole vocabulary, and it is
- * deliberately small: the numbers answer "which transport is being used and
- * is it working", which is what #3764 needs before it may retire the JSON
- * one.
+ * `protobuf` / `pull` / `failed_http_503`. That is the whole vocabulary, and
+ * it is deliberately small: the numbers answer "which transport is being
+ * used and is it working", which is what #3764 needs before it may retire the
+ * JSON one.
+ *
+ * An outcome names a CATEGORY and, when the exchange got one, the HTTP
+ * status it carried: `ok`, `rejected`, `malformed`, `failed`, and the same
+ * four with a status on the end - `failed_http_401`, `malformed_http_200`.
+ * Both wires answer with this vocabulary, so the rollout reads one table.
  *
  * ## What is NOT counted
  *
@@ -59,7 +64,9 @@ class SyncTransportMetrics {
      *
      * [transport] names the wire (`json`, `protobuf`), [operation] names the
      * call (`push`, `pull`, `snapshot`, `health`) and [outcome] names what
-     * happened (`ok`, `http_401`, `failed`).
+     * happened (`ok`, `failed`, `failed_http_401`). Build it with
+     * [outcomeOf], so that the two wires cannot spell the same situation
+     * differently.
      */
     suspend fun record(
         transport: String,
@@ -137,14 +144,49 @@ class SyncTransportMetrics {
         const val MALFORMED_RESPONSE_CODE = "sync.malformed_response"
 
         /**
-         * The outcome of an answer that arrived with a non-2xx status.
+         * The outcome of an exchange, with the HTTP status it carried.
+         *
+         * The category says WHAT happened - `ok`, `rejected`, `malformed`,
+         * `failed` - and the status says WHICH ANSWER it happened to. The two
+         * are one string, because a counter that kept them in two places
+         * would be two counters, and the rollout reads one.
          *
          * The status is part of the outcome, because the statuses mean
-         * different things: `http_401` is an identity the server refused,
-         * `http_413` is a request too large, `http_503` is a server that is
-         * busy. A single "failed" for all of them would throw away the one
-         * thing the dashboard needs to tell them apart.
+         * different things: a 401 is an identity the server refused, a 413 is
+         * a request too large, a 503 is a server that is busy. A single
+         * `failed` for all of them would throw away the one thing the
+         * dashboard needs to tell them apart.
+         *
+         * A status nobody saw is a status that is not there: a call that
+         * never arrived is `failed` and names no status, and the outcome says
+         * so by not naming one. That is the difference between `failed` and
+         * `failed_http_401` - one exchange never got an answer, the other got
+         * one that said no.
          */
-        fun httpOutcome(status: Int): String = "http_$status"
+        fun outcomeOf(
+            category: String,
+            status: Int?,
+        ): String = if (status == null) category else "${category}_http_$status"
+
+        /**
+         * The category an outcome names, without the status it carries.
+         *
+         * The counter is one string, and a reader that wants the category
+         * alone - "how many exchanges failed" - has to be able to take it
+         * out without knowing the string's shape.
+         */
+        internal fun categoryOf(outcome: String): String = outcome.substringBefore(STATUS_MARK)
+
+        /**
+         * The status an outcome carries, or null when it carries none.
+         *
+         * The absence is a fact of its own: a failure without a status is a
+         * call that never arrived, and a reader that cannot tell the two
+         * apart reads every failure as a refusal.
+         */
+        internal fun statusOf(outcome: String): Int? = outcome.substringAfter(STATUS_MARK, "").toIntOrNull()
+
+        /** The mark that separates the category from the status it carries. */
+        private const val STATUS_MARK = "_http_"
     }
 }

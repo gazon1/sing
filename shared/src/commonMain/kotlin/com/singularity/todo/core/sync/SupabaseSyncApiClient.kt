@@ -229,8 +229,14 @@ class SupabaseSyncApiClient(
      * dashboard groups by the code, and one group for all four is how "the anon
      * key went instead of the user's token" and "the row-level policy refused the
      * write" ended up in the same place.
+     *
+     * The HTTP status is kept for the COUNTERS, not for the caller: a 401, a
+     * 429 and a 503 are three different things to the rollout, and the public
+     * failure is the same [TransportException] it has always been. The status
+     * is read at the seam, where the server's answer is, and carried out
+     * beside the failure - see [SyncHttpFailure].
      */
-    @Suppress("TooGenericExceptionCaught")
+    @Suppress("TooGenericExceptionCaught", "SwallowedException")
     private suspend fun callRpc(
         function: String,
         call: suspend (String) -> String,
@@ -241,6 +247,27 @@ class SupabaseSyncApiClient(
             throw e
         } catch (e: AppError) {
             throw e
+        } catch (e: SyncHttpFailure) {
+            // The status is the second half of the outcome: `failed` says the
+            // call did not work, and the status says what the server answered
+            // - and a 401, a 429 and a 503 are three different things. The
+            // failure the caller sees is the one the seam built, unchanged.
+            metrics.record(
+                JSON_WIRE,
+                operationOf(function),
+                SyncTransportMetrics.outcomeOf(FAILED, e.status),
+            )
+            // The wrapper is unwrapped here on purpose: what the caller sees
+            // is the failure the seam built, and the status was read for the
+            // counters. The wrapper itself is instrumentation, and it is not
+            // part of the cause chain the caller reads.
+            throw transportError(
+                area = "sync",
+                failure = e.error.failure,
+                message = e.error.message ?: "$function failed",
+                cause = e.error,
+                rejectedCode = REJECTED_CODE,
+            )
         } catch (e: TransportException) {
             metrics.record(JSON_WIRE, operationOf(function), FAILED)
             throw transportError(
@@ -301,7 +328,15 @@ class SupabaseSyncApiClient(
             throw e
         } catch (e: AppError) {
             if (e.code == SyncTransportMetrics.MALFORMED_RESPONSE_CODE) {
-                metrics.record(JSON_WIRE, operation, MALFORMED)
+                // The answer arrived and could not be read. An answer that
+                // arrived on this wire carried `200`, and naming the status
+                // is what makes this the same outcome as the binary wire's
+                // unreadable answer.
+                metrics.record(
+                    JSON_WIRE,
+                    operation,
+                    SyncTransportMetrics.outcomeOf(MALFORMED, SyncHttpStatus.ANSWERED),
+                )
             }
             throw e
         }

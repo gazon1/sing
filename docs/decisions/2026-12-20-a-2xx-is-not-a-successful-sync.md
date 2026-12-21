@@ -32,6 +32,14 @@ was read, and a refusal was recorded as `rejected`. So the two wires answered
 the same table with two different definitions of success - and a rollout that
 compares them was comparing two things that were never the same thing.
 
+The two wires did not agree about the status either. The binary client kept
+it in the outcome (`http_401`), because the ingress answers with a status and
+nothing else; the JSON client kept it in the error code it already carried
+(`sync.unauthorized`), because PostgREST's failure arrives as a classified
+failure. So the same refusal was two different rows of the same table, and a
+reader could not compare the two wires without knowing which vocabulary each
+of them spoke.
+
 ## Idea
 
 One logical operation records exactly one outcome, and that outcome is decided
@@ -40,15 +48,19 @@ by what the operation MEANT, not by what the transport saw on the way.
 ## Decision
 
 1. The outcome vocabulary lives in one place, `SyncTransportMetrics`, and both
-   transports use it: `ok`, `rejected`, `malformed`, `failed`, and
-   `http_<status>` for an answer that arrived with a non-2xx status.
+   transports use it: `ok`, `rejected`, `malformed`, `failed`, and the same
+   four with the HTTP status they carried on the end -
+   `failed_http_401`, `malformed_http_200`.
 2. `ok` is recorded after the answer was decoded AND understood. A 2xx on its
    own is not a success.
 3. A refused batch is `rejected` on both wires; an answer that cannot be read
    is `malformed` on both; a call that never arrived is `failed` on both.
-4. A non-2xx status keeps its status in the outcome: `http_401`, `http_413`,
-   `http_503` are three different things, and one `failed` for all of them
-   throws away what the dashboard needs.
+4. A non-2xx status keeps its status in the outcome: `failed_http_401`,
+   `failed_http_413`, `failed_http_503` are three different things, and one
+   `failed` for all of them throws away what the dashboard needs. The status
+   is part of the OUTCOME on both wires: the outcome names the category
+   (`failed`, `malformed`) and, when the exchange got one, the status it
+   carried.
 5. A cancellation records nothing: a coroutine that was cancelled is not a
    failed request.
 6. One operation, one record. The binary client's counters are written in one
@@ -76,13 +88,30 @@ by what the operation MEANT, not by what the transport saw on the way.
   record nothing), and `ok` for a health check that worked (it used to record
   nothing).
 - The four operation outcomes - `ok`, `rejected`, `malformed`, `failed` - are
-  the same on both wires. One detail is not: a non-2xx answer keeps its status
-  in the binary counter (`http_401`, `http_413`, `http_503`), because the
-  ingress answers with a status and nothing else, while the JSON transport
-  keeps the distinction in the error code it already carries
-  (`sync.unauthorized`, `sync.not_found`, `sync.network_failed`,
-  `sync.rpc_failed`). Both wires answer the same table; they just answer the
-  status row with the vocabulary each of them already had.
+  the same on both wires, and so is the status that may be attached to them.
+  The JSON wire reads the status at the seam - where the server's answer is,
+  before the answer becomes the public failure - and carries it beside that
+  failure; the binary wire reads it off the response it was given. The
+  public `TransportException` is not changed: it is the same failure, with the
+  same constructors, the same fields and the same meaning it has always had,
+  because a metric is not a reason to reshape an error every caller reads.
+  An answer that ARRIVED and could not be read is `malformed_http_200` on the
+  JSON wire: PostgREST answers a function call with `200`, and the SDK hands
+  the body over only for an answer that arrived - so an answer this transport
+  read is an answer that carried `200`. A refusal's status is the one the
+  server answered with, read at the seam; it is not assumed.
+  A call that never arrived names no status on either wire - `failed` and not
+  `failed_http_0` - because there was no answer to name. A timeout is such a
+  call: it is a failure of the exchange, and not a cancellation, so it is
+  counted as `failed`.
+- The outcome names changed shape: a refusal with a status used to be counted
+  as `http_401` and is now counted as `failed_http_401`, so that the category
+  is in the name and a reader does not have to know that an `http_` prefix
+  means "failed". The counters the rollout reads have not shipped yet, and
+  the JSON wire's error codes (`sync.unauthorized`, `sync.not_found`,
+  `sync.network_failed`, `sync.rpc_failed`) are unchanged - they are what the
+  crash reporter groups by, and the status is a second, finer answer to a
+  different question.
 - `SyncTransportOutcomeTest` drives both clients through the same situations
   and asserts the same outcome names, so the two wires cannot drift apart
   without a test failing.

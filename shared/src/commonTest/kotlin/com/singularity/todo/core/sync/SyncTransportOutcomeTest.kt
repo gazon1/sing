@@ -1,6 +1,8 @@
 package com.singularity.todo.core.sync
 
 import com.singularity.todo.core.error.AppError
+import com.singularity.todo.core.error.TransportException
+import com.singularity.todo.core.error.TransportFailure
 import com.singularity.todo.core.sync.binary.ProtobufSyncApiClient
 import com.singularity.todo.core.sync.binary.SyncBinaryResponse
 import com.singularity.todo.core.sync.binary.SyncBinaryTransport
@@ -34,6 +36,11 @@ import com.singularity.todo.sync.proto.v1.PushResponse as ProtoPushResponse
  *    success;
  *  - the two wires use the SAME names for the SAME situations, so that the
  *    rollout reads one table and not two.
+ *  - an outcome names the CATEGORY and, when the exchange got one, the HTTP
+ *    STATUS: a 401 is a `failed` that says `401`, and a call that never
+ *    arrived is a `failed` that names no status. The two wires answer with
+ *    the same category AND the same status, or the rollout compares two
+ *    vocabularies again.
  *
  * ## Why both wires are in one test
  *
@@ -42,6 +49,9 @@ import com.singularity.todo.sync.proto.v1.PushResponse as ProtoPushResponse
  * clients, and the outcome names are compared - a refused batch is
  * `rejected` on the JSON wire and on the binary one, and an answer that
  * cannot be read is `malformed` on both.
+ * The status is compared too: it is read out of the counted outcome, the way
+ * a dashboard would read it, so that a test cannot pass on the category
+ * alone while the status quietly went missing.
  */
 @Tag("fast")
 class SyncTransportOutcomeTest {
@@ -79,8 +89,8 @@ class SyncTransportOutcomeTest {
                 ProtobufSyncApiClient(UnreadableTransport(), protobuf).batchPush(request())
             }
 
-            assertEquals(1L, json.count("json", "push", "malformed"))
-            assertEquals(1L, protobuf.count("protobuf", "push", "malformed"))
+            assertEquals(1L, json.count("json", "push", "malformed_http_200"))
+            assertEquals(1L, protobuf.count("protobuf", "push", "malformed_http_200"))
             assertEquals(0L, json.count("json", "push", "ok"))
             assertEquals(0L, protobuf.count("protobuf", "push", "ok"))
         }
@@ -110,7 +120,7 @@ class SyncTransportOutcomeTest {
 
             // `503` and `401` are different things, and a rollout that
             // cannot tell them apart cannot say what is wrong.
-            assertEquals(1L, protobuf.count("protobuf", "push", "http_503"))
+            assertEquals(1L, protobuf.count("protobuf", "push", "failed_http_503"))
             assertEquals(0L, protobuf.count("protobuf", "push", "failed"))
             assertEquals(0L, protobuf.count("protobuf", "push", "ok"))
         }
@@ -194,7 +204,7 @@ class SyncTransportOutcomeTest {
                 )
             }
 
-            assertEquals(1L, json.count("json", "pull", "malformed"))
+            assertEquals(1L, json.count("json", "pull", "malformed_http_200"))
             assertEquals(0L, json.count("json", "pull", "ok"))
         }
 
@@ -273,6 +283,150 @@ class SyncTransportOutcomeTest {
                 ),
         )
 
+    @Test
+    fun `both wires count a refusal with a status the same way`() =
+        runTest {
+            for (status in listOf(401, 429, 500)) {
+                val json = SyncTransportMetrics()
+                val protobuf = SyncTransportMetrics()
+
+                assertFailsWith<AppError> {
+                    SupabaseSyncApiClient(StatusRpc(status), json).batchPush(request())
+                }
+                assertFailsWith<AppError> {
+                    ProtobufSyncApiClient(StatusTransport(status), protobuf).batchPush(request())
+                }
+
+                // A 401, a 429 and a 503 are three different things, and the
+                // two wires have to say the same thing about each of them.
+                assertEquals("failed" to status, outcomeOf(json))
+                assertEquals(outcomeOf(json), outcomeOf(protobuf))
+                assertEquals(0L, json.count("json", "push", "ok"))
+                assertEquals(0L, protobuf.count("protobuf", "push", "ok"))
+            }
+        }
+
+    @Test
+    fun `both wires count an answer they cannot read the same way`() =
+        runTest {
+            val json = SyncTransportMetrics()
+            val protobuf = SyncTransportMetrics()
+
+            assertFailsWith<AppError> {
+                SupabaseSyncApiClient(UnreadableRpc(), json).batchPush(request())
+            }
+            assertFailsWith<AppError> {
+                ProtobufSyncApiClient(UnreadableTransport(), protobuf).batchPush(request())
+            }
+
+            // The answer arrived and could not be read: the status says so,
+            // and it is the same status on both wires.
+            assertEquals("malformed" to 200, outcomeOf(json))
+            assertEquals(outcomeOf(json), outcomeOf(protobuf))
+        }
+
+    @Test
+    fun `both wires count a call that never arrived the same way`() =
+        runTest {
+            val json = SyncTransportMetrics()
+            val protobuf = SyncTransportMetrics()
+
+            assertFailsWith<AppError> {
+                SupabaseSyncApiClient(UnreachableRpc(), json).batchPush(request())
+            }
+            assertFailsWith<AppError> {
+                ProtobufSyncApiClient(UnreachableTransport(), protobuf).batchPush(request())
+            }
+
+            // No answer, so no status: a failure that names a status is a
+            // failure the server answered, and this one was not.
+            assertEquals("failed" to null, outcomeOf(json))
+            assertEquals(outcomeOf(json), outcomeOf(protobuf))
+        }
+
+    @Test
+    fun `both wires count a successful answer the same way`() =
+        runTest {
+            val json = SyncTransportMetrics()
+            val protobuf = SyncTransportMetrics()
+
+            SupabaseSyncApiClient(AppliedRpc(), json).batchPush(request())
+            ProtobufSyncApiClient(AnsweringTransport(), protobuf).batchPush(request())
+
+            assertEquals("ok" to null, outcomeOf(json))
+            assertEquals(outcomeOf(json), outcomeOf(protobuf))
+        }
+
+    @Test
+    fun `both wires count a cancelled call the same way`() =
+        runTest {
+            val json = SyncTransportMetrics()
+            val protobuf = SyncTransportMetrics()
+
+            assertFailsWith<CancellationException> {
+                SupabaseSyncApiClient(CancellingRpc(), json).batchPush(request())
+            }
+            assertFailsWith<CancellationException> {
+                ProtobufSyncApiClient(CancellingTransport(), protobuf).batchPush(request())
+            }
+
+            // A cancelled coroutine is not a failed request, on either wire.
+            assertEquals(emptyMap<String, Long>(), json.snapshot())
+            assertEquals(emptyMap<String, Long>(), protobuf.snapshot())
+        }
+
+    @Test
+    fun `both wires count a timeout the same way`() =
+        runTest {
+            val json = SyncTransportMetrics()
+            val protobuf = SyncTransportMetrics()
+
+            assertFailsWith<AppError> {
+                SupabaseSyncApiClient(TimeoutRpc(), json).batchPush(request())
+            }
+            assertFailsWith<AppError> {
+                ProtobufSyncApiClient(TimeoutTransport(), protobuf).batchPush(request())
+            }
+
+            // A timeout is a failure of the exchange, and the exchange got no
+            // answer - so there is no status to name. It is NOT a
+            // cancellation: the caller is still there, waiting for an answer
+            // that is not coming.
+            assertEquals("failed" to null, outcomeOf(json))
+            assertEquals(outcomeOf(json), outcomeOf(protobuf))
+        }
+
+    @Test
+    fun `a refused status keeps the public failure the same`() =
+        runTest {
+            val json = SyncTransportMetrics()
+
+            val error =
+                assertFailsWith<AppError.Unauthorized> {
+                    SupabaseSyncApiClient(StatusRpc(401), json).batchPush(request())
+                }
+
+            // The status is instrumentation: the failure the caller sees is
+            // the one it has always seen.
+            assertEquals("sync.unauthorized", error.code)
+            assertEquals(1L, json.count("json", "push", "failed_http_401"))
+        }
+
+    /**
+     * The outcome one operation counted, as a category and a status.
+     *
+     * The counters are the contract, and the contract is not only the name:
+     * it is the name AND the status inside it. A reader that cannot take the
+     * two apart cannot tell a refusal from a lost connection, so the test
+     * takes them apart the same way a dashboard would.
+     */
+    private suspend fun outcomeOf(metrics: SyncTransportMetrics): Pair<String, Int?> {
+        val outcomes = metrics.snapshot().keys.map { it.substringAfterLast('/') }
+        assertEquals(1, outcomes.size, "one operation must count exactly one outcome: $outcomes")
+        val outcome = outcomes.single()
+        return SyncTransportMetrics.categoryOf(outcome) to SyncTransportMetrics.statusOf(outcome)
+    }
+
     /** The JSON transport's answer to a refused batch. */
     private class RefusingRpc : SyncRpc {
         override suspend fun call(
@@ -291,6 +445,40 @@ class SyncTransportOutcomeTest {
             function: String,
             params: JsonObject,
         ): String = """{"results":"not-a-list-of-results"}"""
+    }
+
+    /** The JSON transport's answer to a batch, as the server would send it. */
+    private class AppliedRpc : SyncRpc {
+        override suspend fun call(
+            function: String,
+            params: JsonObject,
+        ): String = """{"results":[{"patchId":"patch-1","ok":true}]}"""
+    }
+
+    /**
+     * The JSON transport's refusal, with the status the server answered with.
+     *
+     * The status is carried the way the seam carries it - beside the failure
+     * - because the failure the caller sees does not carry it.
+     */
+    private class StatusRpc(private val status: Int) : SyncRpc {
+        override suspend fun call(
+            function: String,
+            params: JsonObject,
+        ): String =
+            throw SyncHttpFailure(
+                status = status,
+                error =
+                    TransportException(
+                        failure =
+                            if (status == 401) {
+                                TransportFailure.UNAUTHORIZED
+                            } else {
+                                TransportFailure.REJECTED
+                            },
+                        message = "$function failed: $status",
+                    ),
+            )
     }
 
     /** The JSON transport's answer to a health check. */
@@ -331,6 +519,14 @@ class SyncTransportOutcomeTest {
             function: String,
             params: JsonObject,
         ): String = throw CancellationException("the caller left")
+    }
+
+    /** The JSON transport whose request timed out. */
+    private class TimeoutRpc : SyncRpc {
+        override suspend fun call(
+            function: String,
+            params: JsonObject,
+        ): String = throw TimeoutFailure()
     }
 
     /** The binary transport's answer to a refused batch. */
@@ -423,4 +619,21 @@ class SyncTransportOutcomeTest {
             body: ByteArray,
         ): SyncBinaryResponse = throw CancellationException("the caller left")
     }
+
+    /** The binary transport whose request timed out. */
+    private class TimeoutTransport : SyncBinaryTransport {
+        override suspend fun post(
+            path: String,
+            body: ByteArray,
+        ): SyncBinaryResponse = throw TimeoutFailure()
+    }
+
+    /**
+     * A timeout that is not a cancellation.
+     *
+     * The transport's own timeout is a failure of the exchange - the request
+     * was given up on - and not a cancelled coroutine: the caller is still
+     * there, waiting for an answer that is not coming.
+     */
+    private class TimeoutFailure : Exception("The request timed out.")
 }

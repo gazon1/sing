@@ -70,7 +70,7 @@ class ProtobufSyncApiClient(
             val proto = request.toProto()
             val body = ProtoPushRequest.ADAPTER.encode(proto)
             val answer = call(SyncBinaryPaths.PUSH, body)
-            val response = readAnswer { ProtoPushResponse.ADAPTER.decode(answer) }
+            val response = readAnswer(answer.status) { ProtoPushResponse.ADAPTER.decode(answer.body) }
             val rejection = response.rejection
             if (rejection != null) {
                 // The very same refusal the JSON client would have thrown. The
@@ -78,7 +78,7 @@ class ProtobufSyncApiClient(
                 throw Refused(rejection.toBatchRejection().toAppError())
             }
             BatchPushResponse(
-                results = readAnswer { response.results.map { it.toPatchResult() } },
+                results = readAnswer(answer.status) { response.results.map { it.toPatchResult() } },
             )
         }
 
@@ -96,14 +96,14 @@ class ProtobufSyncApiClient(
             val request = toPullRequest(sinceLsn, limit, capabilities)
             val body = ProtoPullRequest.ADAPTER.encode(request)
             val answer = call(SyncBinaryPaths.PULL, body)
-            readAnswer { ProtoPullResponse.ADAPTER.decode(answer).toSyncEventsPage(sinceLsn) }
+            readAnswer(answer.status) { ProtoPullResponse.ADAPTER.decode(answer.body).toSyncEventsPage(sinceLsn) }
         }
 
     override suspend fun getProfileSnapshot(): ProfileSnapshot =
         measured(SyncTransportMetrics.SNAPSHOT) {
             val body = ProtoSnapshotRequest.ADAPTER.encode(ProtoSnapshotRequest())
             val answer = call(SyncBinaryPaths.SNAPSHOT, body)
-            readAnswer { ProtoSnapshotResponse.ADAPTER.decode(answer).toProfileSnapshot() }
+            readAnswer(answer.status) { ProtoSnapshotResponse.ADAPTER.decode(answer.body).toProfileSnapshot() }
         }
 
     /**
@@ -119,7 +119,7 @@ class ProtobufSyncApiClient(
             measured(SyncTransportMetrics.HEALTH) {
                 val body = ProtoHealthRequest.ADAPTER.encode(ProtoHealthRequest())
                 val answer = call(SyncBinaryPaths.HEALTH, body)
-                val health = readAnswer { ProtoHealthResponse.ADAPTER.decode(answer) }
+                val health = readAnswer(answer.status) { ProtoHealthResponse.ADAPTER.decode(answer.body) }
                 if (!health.ok) {
                     // The server answered, and the answer was "not healthy".
                     // That is not a successful health check, and it is not a
@@ -149,8 +149,14 @@ class ProtobufSyncApiClient(
      *  - it answered, and the answer was read as a success - `ok`;
      *  - the server answered that it will not carry the operation out - `rejected`;
      *  - the answer arrived but is not an answer this endpoint gives - `malformed`;
-     *  - the answer arrived with a non-2xx status - `http_<status>`;
+     *  - the answer arrived with a non-2xx status - `failed_http_<status>`;
      *  - the answer never came - `failed`.
+     *
+     * The status is part of the outcome, and it is read at the exchange, not
+     * guessed at afterwards: a 401, a 429 and a 503 are three different
+     * things, and the JSON wire counts them the same way - see
+     * [SyncTransportMetrics.outcomeOf], which is where both wires spell the
+     * same situation the same way.
      *
      * A 2xx is NOT a success on its own: the answer has to be decoded and
      * understood, and a server that answers `200` with a refusal has refused
@@ -172,30 +178,82 @@ class ProtobufSyncApiClient(
             result
         } catch (e: CancellationException) {
             throw e
-        } catch (e: HttpStatusFailure) {
-            metrics.record(
-                SyncTransportMetrics.PROTOBUF_WIRE,
-                operation,
-                SyncTransportMetrics.httpOutcome(e.status),
-            )
-            throw AppError.Network(
-                "The sync ingress answered HTTP " + e.status + ".",
-                code = REJECTED_CODE,
-                cause = e,
-            )
-        } catch (e: Refused) {
-            metrics.record(SyncTransportMetrics.PROTOBUF_WIRE, operation, SyncTransportMetrics.REJECTED)
-            throw e.error
-        } catch (e: AppError) {
-            metrics.record(SyncTransportMetrics.PROTOBUF_WIRE, operation, outcomeOf(e))
-            throw e
         } catch (e: Exception) {
-            metrics.record(SyncTransportMetrics.PROTOBUF_WIRE, operation, SyncTransportMetrics.FAILED)
-            throw AppError.Network(
-                "The sync ingress failed: " + (e.message ?: e::class.simpleName),
-                code = REJECTED_CODE,
-                cause = e,
-            )
+            // The failure is read ONCE, here: what it is, and the outcome it
+            // is counted as, are decided in one place, so that the counters
+            // cannot say one thing and the caller another.
+            val classified = classify(e)
+            metrics.record(SyncTransportMetrics.PROTOBUF_WIRE, operation, classified.outcome)
+            throw classified.error
+        }
+
+    /**
+     * A failure, read: what the caller sees and what the counters say.
+     *
+     * The two are read together, because they are one situation: a refusal
+     * is a refusal for the caller AND for the counters, and a status that
+     * only one of them knew about would be a status half of the story.
+     */
+    private class Classified(
+        /** The failure the caller sees - the project's own error. */
+        val error: AppError,
+        /** The outcome the counters record. */
+        val outcome: String,
+    )
+
+    /**
+     * The failure, and the outcome it is counted as.
+     *
+     * The classification lives here, and not in the places that catch: the
+     * counters and the caller must not be able to disagree about what
+     * happened, and two places that each decide for themselves are two
+     * places that will.
+     */
+    private fun classify(error: Exception): Classified =
+        when (error) {
+            is HttpStatusFailure -> {
+                Classified(
+                    error =
+                        AppError.Network(
+                            "The sync ingress answered HTTP " + error.status + ".",
+                            code = REJECTED_CODE,
+                            cause = error,
+                        ),
+                    outcome =
+                        SyncTransportMetrics.outcomeOf(SyncTransportMetrics.FAILED, error.status),
+                )
+            }
+
+            is UnreadableAnswer -> {
+                Classified(
+                    error = error.error,
+                    outcome =
+                        SyncTransportMetrics.outcomeOf(outcomeOf(error.error), error.status),
+                )
+            }
+
+            is Refused -> {
+                Classified(error = error.error, outcome = SyncTransportMetrics.REJECTED)
+            }
+
+            is AppError -> {
+                Classified(
+                    error = error,
+                    outcome = SyncTransportMetrics.outcomeOf(outcomeOf(error), null),
+                )
+            }
+
+            else -> {
+                Classified(
+                    error =
+                        AppError.Network(
+                            "The sync ingress failed: " + (error.message ?: error::class.simpleName),
+                            code = REJECTED_CODE,
+                            cause = error,
+                        ),
+                    outcome = SyncTransportMetrics.FAILED,
+                )
+            }
         }
 
     /**
@@ -223,27 +281,36 @@ class ProtobufSyncApiClient(
      * so the two transports report one failure and not two.
      */
     @Suppress("TooGenericExceptionCaught") // the answer fails in more ways than one, and the cause is kept
-    private inline fun <T> readAnswer(read: () -> T): T =
+    private inline fun <T> readAnswer(status: Int, read: () -> T): T =
         try {
             read()
         } catch (e: CancellationException) {
-            throw e
-        } catch (e: AppError) {
             throw e
         } catch (e: MalformedValueException) {
             // The answer carried a document value this build cannot read. It
             // is refused whole: a batch that cannot be read is not applied
             // half, and the queued work stays queued.
-            throw AppError.Network(
-                "The sync ingress answered with a document value this build cannot read.",
-                code = SyncTransportMetrics.MALFORMED_RESPONSE_CODE,
-                cause = e,
+            throw UnreadableAnswer(
+                status,
+                AppError.Network(
+                    "The sync ingress answered with a document value this build cannot read.",
+                    code = SyncTransportMetrics.MALFORMED_RESPONSE_CODE,
+                    cause = e,
+                ),
             )
+        } catch (e: AppError) {
+            // The answer arrived and could not be used. The status it carried
+            // travels with it, so that the counters can say WHICH answer it
+            // was - the same way the JSON wire says it.
+            throw UnreadableAnswer(status, e)
         } catch (e: Exception) {
-            throw AppError.Network(
-                "The sync ingress answered with something that is not the answer this endpoint gives.",
-                code = SyncTransportMetrics.MALFORMED_RESPONSE_CODE,
-                cause = e,
+            throw UnreadableAnswer(
+                status,
+                AppError.Network(
+                    "The sync ingress answered with something that is not the answer this endpoint gives.",
+                    code = SyncTransportMetrics.MALFORMED_RESPONSE_CODE,
+                    cause = e,
+                ),
             )
         }
 
@@ -255,36 +322,20 @@ class ProtobufSyncApiClient(
      * spurious failure into the crash reporter every time a sync is
      * superseded.
      */
-    @Suppress("TooGenericExceptionCaught") // the transport fails in more ways than one, and the cause is kept
     private suspend fun call(
         path: String,
         body: ByteArray,
-    ): ByteArray =
-        try {
-            val response = transport.post(path, body)
-            if (!response.isSuccess) {
-                // The status is part of the outcome: `401`, `413` and `503`
-                // are three different things, and the counter has to keep
-                // them apart.
-                throw HttpStatusFailure(response.status)
-            }
-            response.body
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: AppError) {
-            throw e
-        } catch (e: HttpStatusFailure) {
-            // The status is the outcome, and the caller turns it into the
-            // error the user sees. It must not be flattened into "the
-            // ingress failed".
-            throw e
-        } catch (e: Exception) {
-            throw AppError.Network(
-                "The sync ingress failed: " + (e.message ?: e::class.simpleName),
-                code = REJECTED_CODE,
-                cause = e,
-            )
+    ): SyncBinaryResponse {
+        val response = transport.post(path, body)
+        if (!response.isSuccess) {
+            // The status is part of the outcome: `401`, `413` and `503` are
+            // three different things, and the counter has to keep them
+            // apart. It is read HERE, where the answer is, and it travels
+            // out with the failure.
+            throw HttpStatusFailure(response.status)
         }
+        return response
+    }
 
     private companion object {
         /**
@@ -297,6 +348,15 @@ class ProtobufSyncApiClient(
          */
         const val REJECTED_CODE = "sync.rpc_failed"
     }
+
+    /**
+     * An answer that arrived and could not be used, with the status it carried.
+     *
+     * The status travels with the failure, because the counters need to know
+     * WHICH answer it was: an answer that arrived and could not be read is a
+     * `malformed` that names its status, exactly as the JSON wire names it.
+     */
+    private class UnreadableAnswer(val status: Int, val error: AppError) : Exception(error.message)
 
     /**
      * The answer arrived with a status that is not a success.
