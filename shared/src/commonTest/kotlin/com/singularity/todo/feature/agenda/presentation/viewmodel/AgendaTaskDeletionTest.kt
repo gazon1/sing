@@ -74,6 +74,9 @@ class AgendaTaskDeletionTest {
             TaskReminderCleanup(
                 scheduler = scheduler,
                 reminderRepo = reminderRepo,
+                unitOfWork =
+                    com.singularity.todo.test.fakes
+                        .FakeUnitOfWork(),
                 coordinator = coordinator,
             ),
     ) = AgendaDeps(
@@ -121,13 +124,13 @@ class AgendaTaskDeletionTest {
         runTest {
             taskRepo.seed(task("t1"))
             reminderRepo.seed(reminder("r1", "t1"))
-            val cancelled = mutableListOf<TaskId>()
+            val cancelled = mutableListOf<ReminderId>()
             val deletion = AgendaTaskDeletion(deps(scheduler = recordingScheduler(cancelled)))
 
             val outcome = deletion.delete(TaskId("t1"))
 
             assertIs<AgendaDeleteOutcome.Deleted>(outcome, "the delete succeeded: $outcome")
-            assertEquals(listOf(TaskId("t1")), cancelled, "the alarm of the deleted task is stopped")
+            assertEquals(listOf(ReminderId("r1")), cancelled, "the alarm of the deleted task is stopped")
             assertTrue(reminderRepo.reminders.value.isEmpty(), "the reminder rows go with the task")
         }
 
@@ -154,6 +157,9 @@ class AgendaTaskDeletionTest {
                             TaskReminderCleanup(
                                 scheduler = FakeReminderScheduler(),
                                 reminderRepo = pausing,
+                                unitOfWork =
+                                    com.singularity.todo.test.fakes
+                                        .FakeUnitOfWork(),
                                 coordinator = coordinator,
                             ),
                     ),
@@ -204,6 +210,9 @@ class AgendaTaskDeletionTest {
                             TaskReminderCleanup(
                                 scheduler = FakeReminderScheduler(),
                                 reminderRepo = reminderRepo,
+                                unitOfWork =
+                                    com.singularity.todo.test.fakes
+                                        .FakeUnitOfWork(),
                                 coordinator = ReminderMutationCoordinator(lock),
                             ),
                     ),
@@ -317,27 +326,12 @@ class AgendaTaskDeletionTest {
         runTest {
             taskRepo.seed(task("t1"))
             reminderRepo.seed(reminder("r1", "t1"))
-            val deletion =
-                AgendaTaskDeletion(
-                    deps(
-                        scheduler =
-                            object : ReminderScheduler {
-                                override val isSupported: Boolean = true
-
-                                override suspend fun schedule(reminder: Reminder) = Unit
-
-                                override suspend fun cancel(
-                                    id: ReminderId,
-                                    userId: UserId,
-                                ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
-
-                                override suspend fun cancelByTask(
-                                    taskId: TaskId,
-                                    userId: UserId,
-                                ): ReminderCancelOutcome = throw CancellationException("the caller is gone")
-                            },
-                    ),
-                )
+            // The cancellation arrives in the row-delete/transaction phase, before the
+            // commit: the transaction rolls back, the task write never runs, and the
+            // post-commit alarm cancellation is not reached.
+            reminderRepo.deleteByTaskOverride =
+                Result.failure(CancellationException("the caller is gone"))
+            val deletion = AgendaTaskDeletion(deps())
 
             assertFailsWith<CancellationException> {
                 deletion.delete(TaskId("t1"))
@@ -402,7 +396,7 @@ class AgendaTaskDeletionTest {
         }
     }
 
-    private fun recordingScheduler(sink: MutableList<TaskId>) =
+    private fun recordingScheduler(sink: MutableList<ReminderId>) =
         object : ReminderScheduler {
             override val isSupported: Boolean = true
 
@@ -411,14 +405,14 @@ class AgendaTaskDeletionTest {
             override suspend fun cancel(
                 id: ReminderId,
                 userId: UserId,
-            ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
+            ): ReminderCancelOutcome {
+                sink += id
+                return ReminderCancelOutcome.Cancelled
+            }
 
             override suspend fun cancelByTask(
                 taskId: TaskId,
                 userId: UserId,
-            ): ReminderCancelOutcome {
-                sink += taskId
-                return ReminderCancelOutcome.Cancelled
-            }
+            ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
         }
 }

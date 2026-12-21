@@ -768,6 +768,17 @@ TASKS: ModuleChecks = ModuleChecks({
     ],
     'tools:unwritten-properties': [':tools:unwritten-properties:test'],
     'import-cli': [':import-cli:test', ':import-cli:detekt'],
+    # The migration suite: it applies the repository's own migrations to a
+    # real PostgreSQL. Its test task is NOT here — it is the MERGE lane's
+    # verdict, and it runs on the pull request that merges `dev` into `main`
+    # and nowhere else
+    # (ADR
+    # docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md). The
+    # affected lane is the everyday lane, and a lane that carries the suite
+    # pays for it — Docker, a 2.9 GB image, five containers — on every pull
+    # request that touches the suite. The detekt run is the same rules every
+    # other module gets, and it is cheap.
+    'integration-tests': [':integration-tests:detekt'],
     # The Protobuf toolchain spike (#3753). A leaf module: nothing compiles
     # against it, so its own tests and its detekt run are the whole verdict.
     # The Android host test is there because the spike's claim is that the
@@ -933,6 +944,7 @@ COMPILE_TASKS: dict[str, list[str]] = {
     'androidApp': [':androidApp:compileDebugKotlin'],
     'tools:unwritten-properties': [':tools:unwritten-properties:compileKotlin', ':tools:unwritten-properties:compileTestKotlin'],
     'import-cli': [':import-cli:compileKotlin', ':import-cli:compileTestKotlin'],
+    'integration-tests': [':integration-tests:compileTestKotlin'],
     'shared-test-fixtures': [':shared-test-fixtures:compileKotlin'],
     'spike:protobuf': [':spike:protobuf:compileKotlinJvm', ':spike:protobuf:compileTestKotlinJvm'],
     'sync-proto': [':sync-proto:compileKotlinJvm', ':sync-proto:compileTestKotlinJvm'],

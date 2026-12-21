@@ -1,7 +1,9 @@
 package com.singularity.todo.feature.ai.tools
 
+import com.singularity.todo.core.process.StandardProcessRunner
 import org.junit.jupiter.api.Tag
 import java.io.File
+import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -79,19 +81,19 @@ class DocumentCorpusReadersAgreeTest {
         val script = File(root, "scripts/document_corpus.py")
         assertTrue(script.isFile, "no document corpus reader at $script")
 
-        val process =
-            ProcessBuilder(
-                "python3",
-                script.absolutePath,
-                "--documents",
-                scope,
-            ).directory(root)
-                .redirectErrorStream(false)
-                .start()
-
-        val output = process.inputStream.bufferedReader().readText()
-        val finished = process.waitFor()
-        assertEquals(0, finished, "the Python document corpus reader failed:\n$output")
+        val result =
+            StandardProcessRunner().run(
+                listOf(
+                    "python3",
+                    script.absolutePath,
+                    "--documents",
+                    scope,
+                ),
+                Duration.ofMinutes(1),
+                root.toPath(),
+            )
+        val output = result.stdout
+        assertEquals(0, result.exitCode, "the Python document corpus reader failed:\n${result.stderr}\n$output")
 
         val paths =
             output

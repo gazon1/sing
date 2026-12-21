@@ -1,7 +1,8 @@
 package com.singularity.todo.test.helpers
 
+import com.singularity.todo.core.process.StandardProcessRunner
 import java.io.File
-import java.util.concurrent.TimeUnit
+import java.time.Duration
 
 fun binaryIsOnPath(name: String): Boolean =
     pathEntries().any { directory ->
@@ -9,24 +10,8 @@ fun binaryIsOnPath(name: String): Boolean =
     }
 
 fun commandSucceeds(vararg argv: String): Boolean =
-    runCatching {
-        val process = ProcessBuilder(*argv).redirectErrorStream(true).start()
-        try {
-            val finished = process.waitFor(5, TimeUnit.SECONDS)
-            if (!finished) {
-                process.destroyForcibly()
-                process.waitFor()
-                false
-            } else {
-                process.exitValue() == 0
-            }
-        } finally {
-            if (process.isAlive) {
-                process.destroyForcibly()
-                runCatching { process.waitFor() }
-            }
-        }
-    }.getOrDefault(false)
+    runCatching { StandardProcessRunner(outputLimit = 0).run(argv.toList(), Duration.ofSeconds(5)).exitCode == 0 }
+        .getOrDefault(false)
 
 private fun pathEntries(): List<String> =
     pathVariable()

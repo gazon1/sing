@@ -128,10 +128,14 @@ class TaskLifecycleSlotSeriesReminderCleanupTest {
                 fakes.taskRepo.tasks.value["t2"]
                     ?.archivedAt,
             )
+            // Cancellation follows the reminders that exist (read under the lock before
+            // the delete), not an unconditional per-task call. A member without a reminder
+            // row has no alarm to stop — the real scheduler enumerates the same empty set —
+            // while the archive itself still commits for every member.
             assertEquals(
-                listOf(TaskId("t1"), TaskId("t2")),
+                emptyList<TaskId>(),
                 fakes.scheduler.cancelledTasks,
-                "every member's alarm is asked to stop, row or no row",
+                "a series member with no reminder row has no alarm to cancel",
             )
         }
 

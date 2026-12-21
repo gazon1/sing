@@ -5,6 +5,16 @@ manual validation in this repo) against throwaway local git fixtures. They do
 not re-implement Renovate's regex matching in Python as the proof: Renovate
 itself extracts dependencies and reports updates.
 
+The extraction proof runs Renovate in `--dry-run=extract` mode. That mode
+answers exactly the question the proof asks — which dependencies does the
+configuration extract — and it answers it without touching the network. The
+lookup mode answers a different question (which dependencies HAVE an update),
+and it answers it only for the dependencies whose registry lookup succeeded:
+a dep whose lookup fails disappears from the output instead of failing the
+proof. A registry that is slow or unreachable then turns the proof into a
+network measurement. The extraction mode has no such hole: every extracted
+dep is reported, so the assertion sees the full set.
+
 Local runs skip when podman/docker or the configured Renovate image is not
 available. CI/GitHub Actions runs fail (not skip) when the runtime is missing,
 because the Renovate image must be pre-pulled by CI before
@@ -194,6 +204,7 @@ def _run_renovate_local(fixture: pathlib.Path, *, enabled_managers: list[str], d
 def _parse_renovate_jsonl(path: pathlib.Path) -> dict:
     messages = []
     package_files = None
+    extracted = None
     for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
         raw = raw.strip()
         if not raw.startswith("{"):
@@ -204,6 +215,12 @@ def _parse_renovate_jsonl(path: pathlib.Path) -> dict:
             continue
         messages.append(obj)
         msg = obj.get("msg")
+        # The extraction result: every dependency the managers extracted,
+        # independent of whether a registry lookup later succeeded.
+        if msg == "Extracted dependencies":
+            found = obj.get("packageFiles")
+            if isinstance(found, dict):
+                extracted = found
         if msg == "packageFiles with updates":
             cfg = obj.get("config", {})
             if cfg:
@@ -239,7 +256,7 @@ def _parse_renovate_jsonl(path: pathlib.Path) -> dict:
                 if isinstance(deps, list) and deps and isinstance(deps[0], dict) and "depName" in deps[0]:
                     package_files = {"regex": obj["regex"]}
                     break
-    return {"messages": messages, "packageFiles": package_files}
+    return {"messages": messages, "packageFiles": package_files, "extracted": extracted}
 
 
 def _gradle_property_deps(package_files: dict | None) -> list[dict]:
@@ -306,11 +323,11 @@ class RenovateGradlePropertiesManagersTest(unittest.TestCase):
             )
             _init_git_repo(fixture)
 
-            parsed = _run_renovate_local(fixture, enabled_managers=["custom.regex"], dry_run="lookup")
-            package_files = parsed["packageFiles"]
-            if not package_files:
-                parsed = _run_renovate_local(fixture, enabled_managers=["custom.regex"], dry_run="full")
-                package_files = parsed["packageFiles"]
+            # Extract-only mode: the proof is what the configuration extracts,
+            # and extraction needs no registry. See the module docstring for
+            # why the lookup mode is the wrong instrument for this claim.
+            parsed = _run_renovate_local(fixture, enabled_managers=["custom.regex"], dry_run="extract")
+            package_files = parsed["extracted"]
             deps = _gradle_property_deps(package_files)
 
         by_dep_name = _dep_by_name(deps)

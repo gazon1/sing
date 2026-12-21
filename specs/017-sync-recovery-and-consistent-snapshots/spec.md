@@ -515,7 +515,7 @@ select public.sync_owner_lock_key('22222222-2222-2222-2222-222222222222');  -- �
 | FR-012 – FR-017 | `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncContractIsTheSourceOfTruthTest.kt`, `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncCapabilitiesTest.kt` |
 | FR-018 – FR-024 | `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/ProfileSnapshotBoundaryTest.kt`, `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/ProfileRecoveryAfterLegacyUpgradeTest.kt`, `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/PullPhaseProfileTombstoneTest.kt` |
 | FR-025 – FR-028 | `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/ProfileSnapshotBoundaryTest.kt` |
-| FR-029 – FR-037 | `infra/supabase/tests/2026-12-18-sync-profile-snapshot-boundary-regression.sql`, `scripts/check-supabase-schema-integrity.py` |
+| FR-029 – FR-037 | `infra/supabase/tests/2026-12-18-sync-profile-snapshot-boundary-regression.sql`, `integration-tests/src/test/kotlin/com/singularity/todo/integration/SyncSchemaPrivilegesTest.kt` |
 | FR-005, FR-010 (на стороне сервера) | `infra/supabase/tests/2026-12-18-sync-cursor-hold-replay-regression.sql` |
 | FR-020, FR-027, FR-037 (протокол целиком) | `docs/sync-server-integration-test.sql` |
 | INV-001 – INV-015 | перечисленные выше проверки; конкурентная часть — `infra/supabase/tests/2026-12-18-sync-profile-snapshot-boundary-regression.sql` |
@@ -596,7 +596,7 @@ select public.sync_owner_lock_key('22222222-2222-2222-2222-222222222222');  -- �
 `infra/supabase/tests/2026-12-18-sync-cursor-hold-replay-regression.sql`,
 `infra/supabase/tests/2026-12-18-sync-profile-snapshot-boundary-regression.sql`,
 `docs/sync-server-integration-test.sql`,
-`scripts/check-supabase-schema-integrity.py`
+`integration-tests/src/test/kotlin/com/singularity/todo/integration/SyncSchemaPrivilegesTest.kt`
 
 **Решения:**
 `docs/decisions/2026-12-18-the-pull-cursor-holds-at-an-event-this-build-cannot-read.md`,
