@@ -201,7 +201,7 @@ class SyntheticBackupGraphAlgorithmsTest {
         taskDependencies: List<TaskDependencyDto> = emptyList(),
     ): BackupPayload =
         BackupPayload(
-            schemaVersion = com.singularity.todo.core.backup.BackupFormat.SCHEMA_VERSION,
+            schemaVersion = com.singularity.todo.core.backup.BackupFormat.json_schema_version,
             tasks = tasks,
             projects = projects,
             taskDependencies = taskDependencies,

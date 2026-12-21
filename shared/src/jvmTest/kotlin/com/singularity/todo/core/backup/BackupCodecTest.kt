@@ -25,14 +25,25 @@ class BackupCodecTest {
             val attachments = listOf("file1.txt" to "/attach/file1.txt")
 
             val destPath = "/backup/test.zip"
-            codec.export(manifestBytes, payloadBytes, attachments, destPath, fs).getOrThrow()
+            codec
+                .export(
+                    manifestBytes,
+                    payloadBytes,
+                    BackupFormat.ENTRY_JSON_PAYLOAD,
+                    attachments,
+                    destPath,
+                    fs,
+                ).getOrThrow()
 
             assertTrue(fs.exists(destPath))
 
             val result = codec.import(destPath, fs).getOrThrow()
 
             assertEquals(manifestBytes.toList(), result.manifestBytes.toList())
-            assertEquals(payloadBytes.toList(), result.payloadBytes.toList())
+            assertEquals(
+                payloadBytes.toList(),
+                result.payloadEntries.getValue(BackupFormat.ENTRY_JSON_PAYLOAD).toList(),
+            )
             assertEquals("hello", result.attachments["file1.txt"]?.decodeToString())
         }
 
@@ -58,7 +69,15 @@ class BackupCodecTest {
             val manifestBytes = "{}".toByteArray()
             val payloadBytes = "{}".toByteArray()
 
-            codec.export(manifestBytes, payloadBytes, emptyList(), "/backup/empty.zip", fs).getOrThrow()
+            codec
+                .export(
+                    manifestBytes,
+                    payloadBytes,
+                    BackupFormat.ENTRY_JSON_PAYLOAD,
+                    emptyList(),
+                    "/backup/empty.zip",
+                    fs,
+                ).getOrThrow()
 
             val result = codec.import("/backup/empty.zip", fs).getOrThrow()
             assertTrue(result.attachments.isEmpty())

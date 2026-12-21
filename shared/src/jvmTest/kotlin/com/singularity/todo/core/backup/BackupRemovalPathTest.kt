@@ -124,7 +124,7 @@ class BackupRemovalPathTest {
                 restore(
                     writeArchive(
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             removals = mapOf(kind to keys),
                         ),
                         "removal-${kind.name}.zip",
@@ -204,13 +204,22 @@ class BackupRemovalPathTest {
                 userId = owner,
                 payloadBytes = payloadBytes,
                 counts = BackupDomain.countsOf(payload),
+                payloadEncoding = BackupPayloadEncoding.JSON,
             )
         val manifestBytes =
             StableJson
                 .encodeToString(BackupManifest.serializer(), manifest)
                 .encodeToByteArray()
         val path = File(fixture.directory(), name).absolutePath
-        val written = JvmBackupCodec().export(manifestBytes, payloadBytes, emptyList(), path, fs)
+        val written =
+            JvmBackupCodec().export(
+                manifestBytes,
+                payloadBytes,
+                BackupFormat.ENTRY_JSON_PAYLOAD,
+                emptyList(),
+                path,
+                fs,
+            )
         assertTrue(written.isSuccess, "the archive was not written: ${written.exceptionOrNull()}")
         return path
     }

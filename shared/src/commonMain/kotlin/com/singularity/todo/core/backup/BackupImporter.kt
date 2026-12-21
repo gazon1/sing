@@ -143,24 +143,36 @@ class BackupImporter(
             val read = codec.importFromSource(createFileSource(options.sourcePath)).getOrThrow()
 
             // 2. Validate manifest
-            val manifest: BackupManifest =
-                json.decodeFromString(
-                    BackupManifest.serializer(),
-                    read.manifestBytes.decodeToString(),
-                )
-            BackupDomain.validateManifest(manifest, read.payloadBytes).getOrThrow()
+            val manifest: BackupManifest = readManifest(read.manifestBytes)
 
-            // 3. Decode payload
-            val payload: BackupPayload =
-                json.decodeFromString(
-                    BackupPayload.serializer(),
-                    read.payloadBytes.decodeToString(),
-                )
+            // 3. Where the payload is.
+            //
+            // The manifest says which encoding the payload is in, and the
+            // container version says which entry carries it: `payload.pb` in an
+            // archive of v2, `payload.json` in an archive of v1 — the one the
+            // rollout wrote its Protobuf under. The entry is not guessed and
+            // the bytes are not sniffed: an archive that does not carry the
+            // entry its manifest promises is refused, and an archive that
+            // carries both names is refused as the ambiguous thing it is.
+            val payloadBytes: ByteArray = BackupPayloadLocator.payloadBytes(manifest, read.payloadEntries)
+            BackupDomain.validateManifest(manifest, payloadBytes).getOrThrow()
 
-            // 4. Apply migrations if needed
-            val migrated = migratePayload(payload, read.payloadBytes)
+            // 4. Decode payload — route by explicit manifest metadata, never guess.
+            val payload: BackupPayload = BackupPayloadReader.decode(manifest, payloadBytes)
 
-            // 5. Fail-closed validation of the whole chain BEFORE any write.
+            // 5. Apply migrations if needed
+            val migrated = migratePayload(payload, payloadBytes)
+
+            // 6. The manifest's counts against the payload's own rows.
+            //
+            // The manifest says how many rows of each kind the archive
+            // carries, and the payload is the rows. The two have to agree: an
+            // archive that does not hold together is refused here, before the
+            // first row of it is written, and the account is left exactly as
+            // it was found.
+            BackupDomain.validateCounts(manifest, migrated)
+
+            // 7. Fail-closed validation of the whole chain BEFORE any write.
             //
             // The base is already decoded and migrated above. The changes are
             // decoded and migrated here, outside the transaction, so a corrupt
@@ -175,7 +187,7 @@ class BackupImporter(
                     migratePayload(delta.payload, json.encodeToString(delta.payload).encodeToByteArray())
                 }
 
-            // 6. The base, and the changes that follow it.
+            // 8. The base, and the changes that follow it.
             //
             // The base goes in first and the changes go in after it, in order.
             // Both go in through the same path: a change carries whole rows, and
@@ -1009,6 +1021,30 @@ class BackupImporter(
     /** What the attachment files did: how many landed, and which did not. */
     private class AttachmentOutcome(val restored: Int, val missing: List<String>)
 }
+
+/**
+ * The manifest of the archive, read.
+ *
+ * A manifest that cannot be read is a damaged archive, and the refusal says
+ * so in the backup's own words: the person is told that the manifest cannot
+ * be read, and a report groups the failure under the backup's own code — not
+ * under the code of "the import failed" (FR-039).
+ *
+ * The library's own failure is kept as the cause, so the report still has the
+ * details of what the bytes were; what the person reads is the backup's
+ * sentence.
+ */
+private fun readManifest(manifestBytes: ByteArray): BackupManifest =
+    try {
+        StableJson.decodeFromString(
+            BackupManifest.serializer(),
+            manifestBytes.decodeToString(),
+        )
+    } catch (failure: IllegalArgumentException) {
+        // `SerializationException` is an `IllegalArgumentException`, so this
+        // one catch holds the failure of the JSON library as well.
+        throw BackupPayloadError.MalformedManifest("the manifest cannot be read", failure)
+    }
 
 /** Saved searches are standalone, with no cross-entity references. */
 private suspend fun SavedSearchDao.applySavedSearches(

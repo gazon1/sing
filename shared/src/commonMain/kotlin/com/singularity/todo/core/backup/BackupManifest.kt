@@ -12,6 +12,22 @@ data class BackupManifest(
     val schemaVersion: Int,
     val entityCounts: EntityCounts,
     val payloadChecksum: String,
+    /**
+     * How the payload bytes are encoded: "json" or "protobuf".
+     *
+     * This is how the reader is routed — never by what the bytes look like.
+     * Empty is a legacy manifest, and a legacy payload is JSON.
+     */
+    val payloadEncoding: String = BackupPayloadEncoding.JSON.wireName,
+    /**
+     * The version of the payload's own schema — the shape of the wire format.
+     *
+     * Zero means the payload does not declare one: a JSON payload's shape is
+     * the manifest's own schemaVersion, and a legacy manifest names no
+     * separate one. A Protobuf payload declares its own, and a version this
+     * build does not read is refused.
+     */
+    val payloadSchemaVersion: Int = 0,
 )
 
 @Serializable

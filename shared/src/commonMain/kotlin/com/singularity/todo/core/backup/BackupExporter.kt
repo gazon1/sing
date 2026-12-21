@@ -76,6 +76,16 @@ class BackupExporter(
 ) : ArchiveExporter {
     private val json = StableJson
 
+    /**
+     * The entry the payload of an export is written in.
+     *
+     * The payload of a new archive is Protobuf, and it goes into the entry of
+     * the layout that carries it: `payload.pb`. The name of the entry says what
+     * the bytes are, the way `payload.json` said it before — and the manifest
+     * says it too, and is what the reader is routed by.
+     */
+    private val payloadEntryName = BackupFormat.payloadEntryFor(BackupPayloadEncoding.PROTOBUF)
+
     override suspend fun export(options: ExportOptions): Result<BackupResult> =
         runCatchingCancellable {
             val now = clock.now().toEpochMilliseconds()
@@ -109,10 +119,12 @@ class BackupExporter(
             }
 
             // 3. Serialize payload
-            val payloadBytes =
-                json
-                    .encodeToString(BackupPayload.serializer(), payload)
-                    .encodeToByteArray()
+            //
+            // The payload is written in Protobuf: the bytes are the mirror of
+            // the rows in `backup.proto`, and the manifest says so, so the
+            // reader is routed by that name and never by what the bytes look
+            // like.
+            val payloadBytes = BackupPayloadProtobuf.encode(payload)
 
             // 4. Build manifest
             val manifest =
@@ -122,6 +134,7 @@ class BackupExporter(
                     userId = userId,
                     payloadBytes = payloadBytes,
                     counts = BackupDomain.countsOf(payload),
+                    payloadEncoding = BackupPayloadEncoding.PROTOBUF,
                 )
             val manifestBytes =
                 json
@@ -260,8 +273,14 @@ class BackupExporter(
         val temporary = "${options.destPath}$TEMPORARY_SUFFIX"
         try {
             codec
-                .export(manifestBytes, payloadBytes, attachmentEntries, temporary, digesting)
-                .getOrThrow()
+                .export(
+                    manifestBytes,
+                    payloadBytes,
+                    payloadEntryName,
+                    attachmentEntries,
+                    temporary,
+                    digesting,
+                ).getOrThrow()
             // A file that was not read to its end has no digest, and a
             // file whose bytes were never verified must not go into an
             // archive that says it holds the file.
@@ -323,8 +342,14 @@ class BackupExporter(
         val staging = stagingPath()
         try {
             codec
-                .export(manifestBytes, payloadBytes, attachmentEntries, staging, digesting)
-                .getOrThrow()
+                .export(
+                    manifestBytes,
+                    payloadBytes,
+                    payloadEntryName,
+                    attachmentEntries,
+                    staging,
+                    digesting,
+                ).getOrThrow()
             // The refusal happens while the archive is still in the app's own
             // storage: the document is not opened, and nothing is published.
             refuseAFileThatWasNotRead(expectations, copied)
@@ -629,7 +654,7 @@ class BackupExporter(
 
         val payload =
             BackupPayload(
-                schemaVersion = BackupFormat.SCHEMA_VERSION,
+                schemaVersion = BackupFormat.json_schema_version,
                 tasks = tasks.map { it.toDto() },
                 notes = notes.map { it.toDto() },
                 projects = projects.map { it.toDto() },
@@ -731,7 +756,7 @@ class BackupExporter(
     ) {
         val delta =
             BackupDelta(
-                schemaVersion = BackupFormat.SCHEMA_VERSION,
+                schemaVersion = BackupFormat.json_schema_version,
                 cursor = now,
                 payload = payload,
             )

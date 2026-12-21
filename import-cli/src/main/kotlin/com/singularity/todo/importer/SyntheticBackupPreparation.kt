@@ -3,6 +3,7 @@ package com.singularity.todo.importer
 import com.singularity.todo.core.backup.BackupDomain
 import com.singularity.todo.core.backup.BackupManifest
 import com.singularity.todo.core.backup.BackupPayload
+import com.singularity.todo.core.backup.BackupPayloadEncoding
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.core.version.appVersion
@@ -30,6 +31,7 @@ class SyntheticBackupPreparator(
                 userId = UserId.anonymous,
                 payloadBytes = payloadBytes,
                 counts = BackupDomain.countsOf(dataset.payload),
+                payloadEncoding = BackupPayloadEncoding.JSON,
             )
         val nativeManifestBytes =
             StableJson.encodeToString(BackupManifest.serializer(), nativeManifest).encodeToByteArray()
