@@ -5,6 +5,9 @@ status: accepted
 tags: [testing, gradle, ci, process, architecture]
 ---
 
+Implementation update (2026-12-20) — the live Gradle verification tasks now enforce
+this contract. See `2026-12-20-test-infrastructure-reads-the-gradle-model.md`.
+
 ## Context
 
 Architecture tests in this repository do not only assert over compiled classes. They

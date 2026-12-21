@@ -93,11 +93,12 @@ class OneDeclarationTest(unittest.TestCase):
     def test_the_gates_read_the_declaration(self):
         for relative in (
             "scripts/check-test-runs.py",
-            "scripts/check-slow-tests-ran.py",
             "scripts/test-impact-map.py",
         ):
             text = (ROOT / relative).read_text(encoding="utf-8")
             self.assertIn("arch_suite", text, f"{relative} must read the declaration")
+        slow_gate = (ROOT / "scripts/check-slow-tests-ran.py").read_text(encoding="utf-8")
+        self.assertIn("read_test_task_model", slow_gate, "the slow gate must read the build's actual test model")
 
 
 class ReaderAgreementTest(unittest.TestCase):

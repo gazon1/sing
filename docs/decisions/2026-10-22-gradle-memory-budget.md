@@ -5,6 +5,9 @@ date: 2026-10-22
 tags: [gradle, memory, worktrees, build]
 ---
 
+Implementation update (2026-12-20) — the live Gradle verification tasks now enforce
+this contract. See `2026-12-20-test-infrastructure-reads-the-gradle-model.md`.
+
 # Context
 
 This machine has 16 vCPUs, 62 GiB of RAM, 8 GiB of swap and **33 git worktrees**

@@ -1,7 +1,6 @@
 import org.gradle.api.artifacts.result.UnresolvedDependencyResult
 import org.gradle.api.tasks.testing.Test
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-import java.util.Properties
 
 /*
  * `:mvi` — the reusable MVI runtime, and nothing else.
@@ -76,23 +75,9 @@ kotlin {
     }
 }
 
-// The heap of this module's test JVMs, read from the one record that holds every module's.
-// `scripts/check-memory-budget.py` is what keeps the two in step: a module that runs tests with
-// a heap nobody wrote down is a module whose heap nobody can check.
-val memoryBudget =
-    Properties().apply {
-        rootProject.file("config/docs/gradle-memory-budget.properties").inputStream().use { load(it) }
-    }
-val testTaskHeap =
-    memoryBudget.getProperty("test.heap.module.mvi")
-        ?: throw GradleException(
-            "config/docs/gradle-memory-budget.properties declares no test.heap.module.mvi — " +
-                "the heap of this module's test tasks has to be recorded somewhere.",
-        )
-
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
-    maxHeapSize = testTaskHeap
+
     // Discovering nothing is a configuration error, not a pass — the same rule every module
     // carries. A module whose tests nobody runs is the "works but is never called" defect one
     // layer down.

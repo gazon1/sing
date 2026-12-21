@@ -25,7 +25,7 @@ profiles file names the answer, and this gate is what keeps the name honest.
    paragraph; a profile the vocabulary promises and the file does not keep is
    a promise.
 2. **Every task is `module:task`, and the module exists.** Either a project in
-   `settings.gradle.kts` or one of the declared pseudo-modules (`maestro` — a
+   the exported Gradle task model or one of the declared pseudo-modules (`maestro` — a
    flow is not a Gradle task, and the pseudo-module says so instead of leaving
    the reader to guess why the project list has a hole in it).
 3. **`all` is the union of the other four.** A declared set, deliberately: the
@@ -97,6 +97,7 @@ Exit codes:
 
 from __future__ import annotations
 
+import fnmatch
 import io
 import json
 import pathlib
@@ -118,7 +119,9 @@ if _added:
     sys.path.insert(0, _scripts_src)
 
 import workflow_gradle as wg  # noqa: E402
+from evidence.reporter import report_identity  # noqa: E402
 from sgate.commands.base import run  # noqa: E402
+from sgate.gatekit.gradle import read_test_task_model  # noqa: E402
 
 if _added:
     sys.path.remove(_scripts_src)
@@ -128,7 +131,6 @@ import yaml  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
 LOCAL_SURFACE = ROOT / "hk.pkl"
-SETTINGS = ROOT / "settings.gradle.kts"
 
 #: The definitions this gate reads. Module-level on purpose: a test that
 #: materialises a fake repository points these at the fake and the gate reads
@@ -138,62 +140,6 @@ SETTINGS = ROOT / "settings.gradle.kts"
 PROFILES_FILE = wg.PROFILES_FILE
 POPULATIONS_FILE = wg.POPULATIONS_FILE
 PROFILE_NAMES = wg.PROFILE_NAMES
-
-#: `include(":tools:unwritten-properties")` — a Gradle project.
-INCLUDE = re.compile(r'include\("(:[^"]+)"\)')
-
-#: The source sets a test task draws its testcases from.
-#:
-#: A task whose module has no such source set cannot produce testcases, and
-#: that is the whole reason a task that runs no test does not have to be
-#: declared by any profile: the task exists (a plugin creates it), and the
-#: expectation is a report, and there is no report to expect. The table is
-#: small on purpose: it names the source sets this repository actually has.
-#:
-#: `testAndroidHostTest` draws from `commonTest` as well as `androidHostTest`:
-#: the Android host test compiles the common test sources, so a module whose
-#: suite lives in `commonTest` runs it on the Android target without an
-#: `androidHostTest` source set of its own. `:mvi-consumer` is that module, and
-#: a table that knew only `androidHostTest` could not see that its suite runs
-#: there at all.
-TASK_SOURCE_SETS: dict[str, tuple[str, ...]] = {
-    "test": ("test", "jvmTest", "commonTest"),
-    "jvmTest": ("jvmTest", "commonTest"),
-    "archTest": ("jvmTest",),
-    "testAndroidHostTest": ("androidHostTest", "commonTest"),
-    "connectedDebugAndroidTest": ("androidTest",),
-}
-
-#: The tasks whose existence is tied to a target the module has to declare, not to
-#: a source set the module happens to have.
-#:
-#: `testAndroidHostTest` is the one: the task exists only where the module declares
-#: an Android target with a host test. A module whose suite lives in `commonTest`
-#: runs it on the Android target *if it has one* — the source set says which
-#: sources the task draws from, not that the task exists. A table that read
-#: "the task draws from `commonTest`" as "the module has the task" would make a
-#: module without an Android target look like one that can run the task.
-TARGET_BACKED_TASKS = frozenset({"testAndroidHostTest"})
-
-#: How a module declares an Android target with a host test. The Kotlin DSL spells
-#: it `withHostTest { }`; the builder variant is the same declaration. The Groovy
-#: DSL spells it `withHostTest()` — the same word, so the same reading serves both.
-HOST_TEST_TARGET = re.compile(r"\bwithHostTest(?:Builder)?\b")
-
-#: The comments of a Kotlin build script. A comment says what somebody wished the
-#: module did; the code says what it does — the same rule the script reader applies
-#: to Python.
-KOTLIN_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
-KOTLIN_LINE_COMMENT = re.compile(r"//[^\n]*")
-
-#: A string literal in a build script. A literal is text, not a declaration: a note
-#: that says "the host test used to be declared here" must not be read as the
-#: declaration itself. The raw forms are matched first, because they span lines.
-KOTLIN_RAW_STRING = re.compile(r'(?:"{3}|\'{3})[\s\S]*?(?:"{3}|\'{3})')
-KOTLIN_LINE_STRING = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'')
-
-#: The source sets that count as "this module has tests at all".
-TEST_SOURCE_SETS = ("test", "jvmTest", "commonTest", "androidTest", "androidHostTest")
 
 #: The tiers a profile may declare.
 TIERS = ("jvm", "android", "maestro", "all")
@@ -216,86 +162,13 @@ EVIDENCE_ARTIFACT = re.compile(
 )
 
 
-def _gradle_projects() -> set[str]:
-    """The project paths `settings.gradle.kts` includes, without the colon."""
-    try:
-        text = SETTINGS.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise RuntimeError(f"the Gradle settings are unreadable: {SETTINGS} ({exc})") from exc
-    return {path.lstrip(":") for path in INCLUDE.findall(text)}
-
-
-def _module_dir(module: str) -> pathlib.Path:
-    """The directory of a Gradle project, from its `a:b` path."""
-    return ROOT.joinpath(*module.split(":"))
-
-
-def _has_tests(module: str, task: str) -> bool:
-    """Can this task draw testcases from this module at all?
-
-    The question is asked of the SOURCE SET, not of the module: a module with
-    an `androidTest` source set can run the instrumented tier and cannot run a
-    JVM unit test, and a task that cannot draw testcases produces no report
-    for anybody to expect.
-    """
-    wanted = TASK_SOURCE_SETS.get(task)
-    base = _module_dir(module)
-    if wanted is None:
-        return any((base / "src" / name).is_dir() for name in TEST_SOURCE_SETS)
-    return any((base / "src" / name).is_dir() for name in wanted)
-
-
-def _kotlin_code(text: str) -> str:
-    """The Kotlin source without its comments and without its string literals.
-
-    A comment says what somebody wished the module did; the code says what it
-    does. A string literal is text too — a note that names `withHostTest` is not
-    a declaration of it.
-    """
-    without_blocks = KOTLIN_BLOCK_COMMENT.sub(" ", text)
-    without_lines = KOTLIN_LINE_COMMENT.sub(" ", without_blocks)
-    without_raw = KOTLIN_RAW_STRING.sub(" ", without_lines)
-    return KOTLIN_LINE_STRING.sub(" ", without_raw)
-
-
-def _declares_android_host_test(module: str) -> bool:
-    """Does the module declare an Android target with a host test?
-
-    The declaration is what makes the task exist. A module without one has no
-    `testAndroidHostTest` task at all, whatever source sets it has.
-
-    Both DSLs are read: the Kotlin one (`build.gradle.kts`) and the Groovy one
-    (`build.gradle`). The word is the same in both — `withHostTest { }` and
-    `withHostTest()` — so one reading serves both.
-    """
-    base = _module_dir(module)
-    for name in ("build.gradle.kts", "build.gradle"):
-        script = base / name
-        if not script.is_file():
-            continue
-        try:
-            text = script.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
-        if HOST_TEST_TARGET.search(_kotlin_code(text)):
-            return True
-    return False
-
-
-def _missing_target(module: str, task: str) -> str | None:
-    """Why the task cannot exist in this module, or `None`.
-
-    `None` means the task may exist. A string is the finding: the task is named
-    somewhere, and the module does not declare the target that would make it.
-    """
-    if task not in TARGET_BACKED_TASKS:
-        return None
-    if _declares_android_host_test(module):
-        return None
-    return (
-        f"the module {module!r} declares no Android target with a host test — the task "
-        f"does not exist there, and a `commonTest` source set does not make it exist"
-    )
+def _matches_report_glob(path: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
+    """Match a hypothetical report path using Path.glob's recursive semantics."""
+    if not pattern:
+        return not path
+    if pattern[0] == "**":
+        return _matches_report_glob(path, pattern[1:]) or bool(path and _matches_report_glob(path[1:], pattern))
+    return bool(path and fnmatch.fnmatchcase(path[0], pattern[0]) and _matches_report_glob(path[1:], pattern[1:]))
 
 
 def _task_module(token: str) -> tuple[str, str] | None:
@@ -435,7 +308,8 @@ def evaluate(verbose: bool = False) -> tuple[list[str], list[str], list[str]]:
             f"profiles ({', '.join(sorted(expected))})"
         )
 
-    projects = _gradle_projects()
+    model = read_test_task_model(ROOT)
+    projects = {path.lstrip(":") for path, row in model.items() if row.kind == "project"}
 
     # Rule 2: every task is `module:task`, and the module exists.
     for name in sorted(declared):
@@ -457,7 +331,7 @@ def evaluate(verbose: bool = False) -> tuple[list[str], list[str], list[str]]:
             if module not in projects and module not in wg.PSEUDO_MODULES:
                 violations.append(
                     f"the profile {name!r} declares the task {task!r}, and the module "
-                    f"{module!r} is neither a project in settings.gradle.kts nor a "
+                    f"{module!r} is neither a project in the Gradle model nor a "
                     f"declared pseudo-module"
                 )
 
@@ -550,11 +424,28 @@ def evaluate(verbose: bool = False) -> tuple[list[str], list[str], list[str]]:
                 f"the profile {name!r} declares the tier {tier!r}, and the known tiers "
                 f"are: {', '.join(TIERS)}"
             )
-        if not wg.profile_globs(name, PROFILES_FILE):
+        globs = wg.profile_globs(name, PROFILES_FILE)
+        if not globs:
             violations.append(
                 f"the profile {name!r} declares no report globs — a reporter asked for "
                 f"this profile would not know where its reports live"
             )
+        for task in sorted(reported | deferred | conditional):
+            row = model.get(f":{task}")
+            if row is None or row.kind != "jvm" or not row.enabled:
+                continue
+            if not row.reports:
+                violations.append(f"the profile {name!r} expects reports from {task!r}, but JUnit XML is disabled")
+            for directory in row.reports:
+                report_path = pathlib.PurePosixPath(directory, "TEST-Example.xml")
+                example = report_path.parts
+                if report_path.is_absolute() or ".." in example or not any(
+                    _matches_report_glob(example, pathlib.PurePosixPath(pattern).parts) for pattern in globs
+                ):
+                    violations.append(f"the profile {name!r} has no report glob covering {task!r} at {directory}")
+                _, evidence_task = report_identity(ROOT, ROOT / report_path)
+                if evidence_task != task:
+                    violations.append(f"the profile {name!r} expects {task!r}, but reports at {directory} are identified as {evidence_task!r}")
 
     # Rules 6 and 7: the surfaces and the profiles must see the same tasks.
     declared_all = set(wg.profile_tasks("all", PROFILES_FILE)) if "all" in declared else set()
@@ -613,10 +504,11 @@ def evaluate(verbose: bool = False) -> tuple[list[str], list[str], list[str]]:
                 in_reporter_cmd = False
                 reporter_cmd_continued = False
         for invocation in wg.iter_invocations(text, location):
-            if not invocation.test_capable:
-                continue
             for token in invocation.tasks:
-                if not wg.is_report_task(token):
+                row = model.get(token)
+                if row is None and not wg.is_report_task(token):
+                    continue
+                if row is not None and row.kind not in {"jvm", "device"}:
                     continue
                 parsed = _task_module(token)
                 if parsed is None:
@@ -624,26 +516,24 @@ def evaluate(verbose: bool = False) -> tuple[list[str], list[str], list[str]]:
                 module, task = parsed
                 if module not in projects:
                     continue
-                missing = _missing_target(module, task)
-                if missing is not None:
-                    violations.append(f"{location}: the test task {token!r} runs, and {missing}")
+                if row is None or not row.enabled:
+                    violations.append(f"{location}: the test task {token!r} is absent or disabled in the Gradle model")
                     continue
-                if not _has_tests(module, task):
+                if not any((ROOT / root).is_dir() for root in row.roots):
                     continue
                 run_tasks.setdefault(token.lstrip(":"), []).append(location)
                 if token.lstrip(":") not in declared_all:
                     violations.append(
                         f"{location}: the test task {token!r} runs, and no profile "
-                        f"declares it — the 'all' profile would expect a report nobody "
-                        f"promised"
+                        f"declares it — the 'all' profile would expect a report nobody promised"
                     )
     for task in sorted(declared_all):
         module = task.rsplit(":", 1)[0]
         if module in wg.PSEUDO_MODULES:
             continue
-        missing = _missing_target(module, task.rsplit(":", 1)[1])
-        if missing is not None:
-            violations.append(f"the profile 'all' declares the task {task!r}, and {missing}")
+        row = model.get(f":{task}")
+        if row is None or not row.enabled or row.kind not in {"jvm", "device"}:
+            violations.append(f"the profile 'all' declares {task!r}, absent or disabled in the Gradle test task model")
             continue
         if task not in run_tasks and not _script_mentions(task):
             violations.append(

@@ -1,5 +1,4 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
-import java.util.Properties
 
 plugins {
     alias(libs.plugins.kotlinJvm)
@@ -435,27 +434,6 @@ detekt {
     source.setFrom("src/main/kotlin", "src/jvmTest/kotlin")
 }
 
-// ── The memory budget ───────────────────────────────────────────────────────
-//
-// The heap of a test fork is a MEASUREMENT, and the measurement lives in
-// `config/docs/gradle-memory-budget.properties` — the record, one file, read by
-// the build. The tables and the failed measurements behind it are in
-// `docs/decisions/2026-10-22-gradle-memory-budget.md`.
-//
-// This module reads its OWN line of the record, so the number its test JVMs
-// run with is the number the record holds for this module.
-// `scripts/check-memory-budget.py` is what keeps the two in step.
-val memoryBudget =
-    Properties().apply {
-        rootProject.file("config/docs/gradle-memory-budget.properties").inputStream().use { load(it) }
-    }
-val testTaskHeap =
-    memoryBudget.getProperty("test.heap.module.desktopApp")
-        ?: throw GradleException(
-            "config/docs/gradle-memory-budget.properties declares no test.heap.module.desktopApp — " +
-                "the heap of this module's test tasks has to be recorded somewhere.",
-        )
-
 // JUnit Platform (Jupiter) — enables @Tag, @Nested, @ParameterizedTest, @TempDir, @AutoClose
 tasks.withType<Test>().configureEach {
     // The build capability the generated constant carries, handed to the test JVM.
@@ -591,7 +569,6 @@ tasks.withType<Test>().configureEach {
     //
     // The number itself is READ, not written here: `config/docs/gradle-memory-budget.properties`
     // holds it, and the gate checks that this module's heap is the recorded one.
-    maxHeapSize = testTaskHeap
 
     // Parallelism across PROCESSES, not within one.
     //
@@ -601,10 +578,6 @@ tasks.withType<Test>().configureEach {
     // graphs, so the classes that used to run one after another now run at the
     // same time without sharing anything.
     //
-    // The count is the recorded one, beside the heap it multiplies: four forks
-    // of 1536 MB is 6 GB, which is what the budget allows.
-    val budgetForks = memoryBudget.getProperty("test.forks.module.desktopApp")?.toIntOrNull() ?: 4
-    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, budgetForks)
     jvmArgs(
         "-XX:+HeapDumpOnOutOfMemoryError",
         "-XX:HeapDumpPath=build/test-heap-dumps",

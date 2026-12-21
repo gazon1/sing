@@ -2,12 +2,10 @@ import groovy.json.JsonOutput
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.result.UnresolvedDependencyResult
-import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.testing.Test
 import org.gradle.kotlin.dsl.support.serviceOf
 import org.gradle.process.ExecOperations
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-import java.util.Properties
 
 /*
  * `:mvi-consumer` — the consumer proof for `:mvi` (#3271).
@@ -84,22 +82,9 @@ kotlin {
     }
 }
 
-// The heap of this module's test JVMs, read from the one record that holds every
-// module's. `scripts/check-memory-budget.py` is what keeps the two in step.
-val memoryBudget =
-    Properties().apply {
-        rootProject.file("config/docs/gradle-memory-budget.properties").inputStream().use { load(it) }
-    }
-val testTaskHeap =
-    memoryBudget.getProperty("test.heap.module.mvi-consumer")
-        ?: throw GradleException(
-            "config/docs/gradle-memory-budget.properties declares no test.heap.module.mvi-consumer — " +
-                "the heap of this module's test tasks has to be recorded somewhere.",
-        )
-
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
-    maxHeapSize = testTaskHeap
+
     // Discovering nothing is a configuration error, not a pass: the same rule every
     // module carries. A module whose tests nobody runs is the "works but is never
     // called" defect one layer down.
@@ -113,27 +98,12 @@ tasks.withType<Test>().configureEach {
     // exactly the consumers a `commonMain` type is. The test discovers the production
     // source sets under this root and scans all of them, so a platform-specific
     // promise cannot go unwritten.
-    systemProperty("mvi.consumer.mviSourceRoot", rootProject.file("mvi/src").absolutePath)
     systemProperty(
         "mvi.consumer.fixtureRoot",
         layout.projectDirectory
             .dir("src")
             .asFile.absolutePath,
     )
-
-    // The library's tree is outside this module, so it is a dependency Gradle cannot
-    // see: nothing in this module's compilation depends on `:mvi`'s *sources*, only on
-    // its compiled classes. Without the declaration the test task would report
-    // UP-TO-DATE after `:mvi`'s sources changed, and the API-visibility verdict would
-    // be a stale one — the gate would look green while describing a file it never
-    // re-read.
-    //
-    // The whole source-set root, not `commonMain`: a file added to a platform source
-    // set changes the published surface just as much as one added to `commonMain`.
-    inputs
-        .dir(rootProject.file("mvi/src"))
-        .withPropertyName("mvi.consumer.mviSourceRoot")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 detekt {
