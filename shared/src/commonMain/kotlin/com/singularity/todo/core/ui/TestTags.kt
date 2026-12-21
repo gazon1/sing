@@ -1018,6 +1018,24 @@ object TestTags {
     const val NOTE_EDITOR_BACK = "note_editor_back"
     const val NOTE_EDITOR_NOTIFICATION_HOST = "note_editor_notification_host"
 
+    /** The button that opens the find bar of the note editor. */
+    const val NOTE_EDITOR_FIND = "note_editor_find"
+
+    /** The query field of the find bar. */
+    const val NOTE_EDITOR_FIND_FIELD = "note_editor_find_field"
+
+    /** The count of the matches, in the find bar. */
+    const val NOTE_EDITOR_FIND_COUNT = "note_editor_find_count"
+
+    /** The button that moves to the previous match. */
+    const val NOTE_EDITOR_FIND_PREVIOUS = "note_editor_find_previous"
+
+    /** The button that moves to the next match. */
+    const val NOTE_EDITOR_FIND_NEXT = "note_editor_find_next"
+
+    /** The button that closes the find bar. */
+    const val NOTE_EDITOR_FIND_CLOSE = "note_editor_find_close"
+
     /**
      * The "Saved" pill of the note editor.
      *

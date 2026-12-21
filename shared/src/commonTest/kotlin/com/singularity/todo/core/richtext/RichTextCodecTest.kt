@@ -188,6 +188,40 @@ class RichTextCodecTest {
         assertContains(markdown, "bold")
     }
 
+    @Test
+    fun `a code block keeps its code and its language`() {
+        val html = "<pre><code class=" + QUOTE + "language-kotlin" + QUOTE + ">val x = 1</code></pre>"
+
+        val markdown = RichTextCodec.htmlToMarkdown(html)
+
+        assertContains(markdown, "```kotlin", message = "the language is in the fence: $markdown")
+        assertContains(markdown, "val x = 1", message = "the code is in the fence: $markdown")
+
+        val back = RichTextCodec.markdownToHtml(markdown)
+        val block = assertNotNull(Ksoup.parse(back).selectFirst("pre"), "the block is gone: $back")
+        assertEquals("val x = 1", block.text(), "the block holds its code: $back")
+    }
+
+    @Test
+    fun `the markup inside a code block is code`() {
+        val html = "<pre><code class=" + QUOTE + "language-html" + QUOTE + ">&lt;b&gt;bold&lt;/b&gt;</code></pre>"
+
+        val back = RichTextCodec.markdownToHtml(RichTextCodec.htmlToMarkdown(html))
+
+        val block = assertNotNull(Ksoup.parse(back).selectFirst("pre"), "the block is gone: $back")
+        assertEquals("<b>bold</b>", block.text(), "the code is the code that was written: $back")
+    }
+
+    @Test
+    fun `a literal expression stays literal`() {
+        // The editor's typing shortcuts are off, and the conversion is not a
+        // formatter either: what the note says is what the note keeps.
+        val html = RichTextCodec.markdownToHtml("2 * 3 = 6")
+
+        assertEquals("2 * 3 = 6", Ksoup.parse(html).body().text(), "the expression reads back as it was written")
+        assertEquals(0, Ksoup.parse(html).select("em, strong, i, b").size, "the expression is not formatting: $html")
+    }
+
     private companion object {
         /** The quote the serialiser writes its attributes with. */
         const val QUOTE = "\""

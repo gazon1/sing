@@ -210,6 +210,7 @@ internal object OverlayVariants {
             NoteEditorSheet.External,
             NoteEditorSheet.InternalPicker("query"),
             NoteEditorSheet.AiAction,
+            NoteEditorSheet.CodeBlock,
         ).map { variant ->
             when (variant) {
                 NoteEditorSheet.External -> {
@@ -221,6 +222,10 @@ internal object OverlayVariants {
                 }
 
                 NoteEditorSheet.AiAction -> {
+                    case(variant, null, variant)
+                }
+
+                NoteEditorSheet.CodeBlock -> {
                     case(variant, null, variant)
                 }
             }
