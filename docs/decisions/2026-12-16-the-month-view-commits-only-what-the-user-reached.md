@@ -94,10 +94,10 @@ grid — only the month view, which is normalised when it opens.
   a month the pager has no page for.
 
 ## Links
+
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/calendar/domain/logic/CalendarDateMath.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/calendar/presentation/components/calendar/MonthGridView.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/calendar/presentation/viewmodel/CalendarViewModel.kt`
 - `shared/src/jvmTest/kotlin/com/singularity/todo/feature/calendar/CalendarViewModelTest.kt`
 - `desktopApp/src/jvmTest/kotlin/com/singularity/todo/feature/calendar/presentation/screen/CalendarHeaderModeTest.kt`
 - `docs/decisions/2026-12-16-the-month-pager-has-a-window-of-its-own.md`
-
