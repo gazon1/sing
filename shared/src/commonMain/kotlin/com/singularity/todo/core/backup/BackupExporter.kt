@@ -74,6 +74,8 @@ class BackupExporter(
     private val cursors: BackupCursorStore,
     private val backupDir: String,
 ) : ArchiveExporter {
+    private val json = StableJson
+
     /**
      * The entry the payload of an export is written in.
      *
@@ -135,7 +137,7 @@ class BackupExporter(
                     payloadEncoding = BackupPayloadEncoding.PROTOBUF,
                 )
             val manifestBytes =
-                StableJson
+                json
                     .encodeToString(BackupManifest.serializer(), manifest)
                     .encodeToByteArray()
 
@@ -650,45 +652,27 @@ class BackupExporter(
             )
         }
 
-        // Tables without a defined query order are sets of keyed rows. Order
-        // them by key before encoding; explicit row positions remain in the DTOs.
         val payload =
             BackupPayload(
                 schemaVersion = BackupFormat.json_schema_version,
-                tasks = tasks.sortedBy { it.id }.map { it.toDto() },
-                notes = notes.sortedBy { it.id }.map { it.toDto() },
-                projects = projects.sortedBy { it.id }.map { it.toDto() },
-                tags = tags.sortedBy { it.id }.map { it.toDto() },
-                attachments = attachments.sortedBy { it.id }.map { it.toDto() },
-                attachmentAnnotations = annotations.sortedBy { it.id }.map { it.toDto() },
-                taskTags = taskTagRefs.sortedWith(compareBy({ it.taskId }, { it.tagId })).map { it.toDto() },
-                taskDependencies =
-                    taskDeps
-                        .sortedWith(
-                            compareBy({ it.taskId }, { it.dependsOnTaskId }, { it.verb }),
-                        ).map { it.toDto() },
-                agendaViews = agendaViews.sortedBy { it.id }.map { it.toDto() },
-                taskReminders = taskReminders.sortedBy { it.id }.map { it.toDto() },
-                projectReminders = projectReminders.sortedBy { it.id }.map { it.toDto() },
-                checklistItems = checklistItems.sortedBy { it.id }.map { it.toDto() },
-                tagGroups = tagGroups.sortedBy { it.id }.map { it.toDto() },
-                projectTagGroups =
-                    projectTagGroups
-                        .sortedWith(
-                            compareBy({ it.projectId }, { it.tagGroupId }),
-                        ).map { it.toDto() },
-                savedSearches = savedSearches.sortedBy { it.id }.map { it.toDto() },
-                timeEntries = timeEntries.sortedBy { it.id }.map { it.toDto() },
-                profiles = profiles.sortedWith(compareBy({ it.createdAt }, { it.id })).map { it.toDto() },
-                chatConversations =
-                    chatConversations
-                        .map {
-                            it.toDto()
-                        }.sortedWith(
-                            compareByDescending<ChatConversationDto> {
-                                it.updatedAt
-                            }.thenByDescending { it.createdAt }.thenBy { it.id },
-                        ),
+                tasks = tasks.map { it.toDto() },
+                notes = notes.map { it.toDto() },
+                projects = projects.map { it.toDto() },
+                tags = tags.map { it.toDto() },
+                attachments = attachments.map { it.toDto() },
+                attachmentAnnotations = annotations.map { it.toDto() },
+                taskTags = taskTagRefs.map { it.toDto() },
+                taskDependencies = taskDeps.map { it.toDto() },
+                agendaViews = agendaViews.map { it.toDto() },
+                taskReminders = taskReminders.map { it.toDto() },
+                projectReminders = projectReminders.map { it.toDto() },
+                checklistItems = checklistItems.map { it.toDto() },
+                tagGroups = tagGroups.map { it.toDto() },
+                projectTagGroups = projectTagGroups.map { it.toDto() },
+                savedSearches = savedSearches.map { it.toDto() },
+                timeEntries = timeEntries.map { it.toDto() },
+                profiles = profiles.map { it.toDto() },
+                chatConversations = chatConversations.map { it.toDto() },
                 chatMessages = chatMessages.map { it.toDto() },
             )
         return payload
@@ -725,10 +709,7 @@ class BackupExporter(
     ) {
         val state = cursors.load(options.userId!!)
         val index = BackupRows.index(payload)
-        val previous =
-            state.rows.takeIf {
-                it.isNotEmpty() && state.payloadSchemaVersion == BackupFormat.protobuf_schema_version
-            }
+        val previous = state.rows.takeIf { it.isNotEmpty() }
 
         when (val plan = BackupDeltaPlanner.plan(previous, index, payload)) {
             is BackupDeltaPlan.FreshBase -> {
@@ -779,7 +760,7 @@ class BackupExporter(
                 cursor = now,
                 payload = payload,
             )
-        val bytes = BackupPayloadProtobuf.encodeDelta(delta)
+        val bytes = json.encodeToString(BackupDelta.serializer(), delta).encodeToByteArray()
         val deltaPath = "${options.destPath}$DELTA_SUFFIX"
         // The change is written under a temporary name and moved over the real
         // one, like the snapshot: a failure half way leaves the previous change
@@ -838,6 +819,7 @@ class BackupExporter(
         index: BackupRowIndex,
         now: Long,
     ) {
+        state.entries.forEach { fs.delete(it.deltaPath) }
         cursors.save(
             options.userId!!,
             state.copy(
@@ -845,11 +827,8 @@ class BackupExporter(
                 baseArchivePath = options.destPath,
                 entries = emptyList(),
                 rows = index,
-                payloadSchemaVersion = BackupFormat.protobuf_schema_version,
             ),
         )
-        // The previous cursor must remain usable if saving the new base fails.
-        state.entries.forEach { fs.delete(it.deltaPath) }
     }
 
     private fun isAppResolvedDestination(destPath: String): Boolean {

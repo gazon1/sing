@@ -141,7 +141,7 @@ fun TaskEntity.toDto(): TaskDto =
         seriesId = seriesId,
         workflowState = workflowState.toWorkflowState().wireName,
         outgoingLinks = decodeLinkList(outgoingLinks), // JSON string → List
-        aiSuppressedTagIds = decodeLinkList(aiSuppressedTagIds).distinct().sorted(), // Set of suppressed tags
+        aiSuppressedTagIds = decodeLinkList(aiSuppressedTagIds), // JSON string → List
         createdAt = createdAt,
         updatedAt = updatedAt,
     )

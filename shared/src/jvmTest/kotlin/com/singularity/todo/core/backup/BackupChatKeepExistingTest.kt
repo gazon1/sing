@@ -4,6 +4,7 @@ import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
 import com.singularity.todo.core.files.JvmFileSystem
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.feature.ai.chat.data.ChatConversationEntity
 import com.singularity.todo.feature.ai.chat.data.ChatMessageEntity
 import com.singularity.todo.feature.ai.chat.persistence.ChatMessageStatus
@@ -241,7 +242,9 @@ class BackupChatKeepExistingTest {
 
     /** The change that carries [payload], as the chain carries a change. */
     private fun delta(payload: BackupPayload): ByteArray =
-        BackupPayloadProtobuf.encodeDelta(
-            BackupDelta(schemaVersion = payload.schemaVersion, cursor = 0L, payload = payload),
-        )
+        StableJson
+            .encodeToString(
+                BackupDelta.serializer(),
+                BackupDelta(schemaVersion = BackupFormat.json_schema_version, cursor = 0L, payload = payload),
+            ).encodeToByteArray()
 }
