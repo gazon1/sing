@@ -181,6 +181,17 @@ internal class RecordingReminderScheduler(isSupported: Boolean = true) : Reminde
         userId: UserId,
     ): ReminderCancelOutcome {
         cancelledIds += id
+        // Production cancels after the commit, by reminder id: the cleanup read the rows
+        // before deleting them and no longer calls the task-scoped `cancelByTask`. Recover
+        // the task id the slot assertions record from the armed reminder, or from the slot
+        // tests' deterministic `r-<taskId>` id for a reminder seeded straight into the repo.
+        val taskId =
+            scheduled.firstOrNull { it.id == id }?.taskId
+                ?: id.value
+                    .removePrefix("r-")
+                    .takeIf { it != id.value }
+                    ?.let { TaskId(it) }
+        if (taskId != null) cancelledTasks += taskId
         cancelError?.let { throw it }
         return cancelOutcome
     }
@@ -335,6 +346,7 @@ internal class SlotFakes(
                 TaskReminderCleanup(
                     scheduler = scheduler,
                     reminderRepo = reminderRepo,
+                    unitOfWork = FakeUnitOfWork(),
                     coordinator = reminderMutationCoordinator,
                     logger = cleanupLogger,
                 ),
