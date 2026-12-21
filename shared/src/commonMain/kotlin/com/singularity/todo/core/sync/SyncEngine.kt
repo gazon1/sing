@@ -659,7 +659,11 @@ internal class SyncEngine(
         val shelfCount =
             state.phases
                 .localStorage("sync.shelf.read", "read the outbound shelf") {
-                    _deadLetterDao.countOutboundForOwner(active.ownerId)
+                    // Only the patches that may be returned are counted: a shelf that
+                    // holds nothing but terminally rejected patches has nothing to
+                    // return, so it must not make the cycle probe the server for
+                    // nothing. A rejection waits for the user, not for the network.
+                    _deadLetterDao.countReturnableForOwner(active.ownerId)
                 }.getOrElse { return Result.failure(it) }
         val reachable =
             shelfCount > 0 &&

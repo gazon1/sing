@@ -415,9 +415,14 @@ class SyncEnginePushTest {
     }
 
     @Test
-    fun `a non-retriable rejection is dropped rather than backed off`() =
+    fun `a non-retriable rejection is kept and never offered again`() =
         runTest {
             // `too_old` is the protocol's "your base version is behind, stop sending this".
+            // It is not a temporary failure: the same bytes would be refused again, so
+            // the change is not retried — and it is not thrown away either. It is kept
+            // on the shelf under the rejected kind, where the user can find it and
+            // decide what to do with it. See ADR
+            // `2026-12-21-a-terminally-rejected-change-is-kept-and-never-resent`.
             val api =
                 FakeSyncApiClient(
                     pushResponse = BatchPushResponse(listOf(rejecting("p1", error = "too_old"))),
@@ -427,8 +432,10 @@ class SyncEnginePushTest {
 
             engine.push()
 
-            assertTrue(outbox.rows.isEmpty(), "an unacceptable patch must not linger")
-            assertTrue(dead.rows.isEmpty(), "and must not be dead-lettered either")
+            assertTrue(outbox.rows.isEmpty(), "an unacceptable patch must not linger in the queue")
+            val refused = dead.rows.single()
+            assertEquals(SyncDeadLetterEntity.rejectedKey("p1"), refused.patchId)
+            assertEquals("too_old", refused.lastError, "the reason the server gave is kept")
         }
 
     @Test
@@ -550,7 +557,7 @@ class SyncEnginePushTest {
         }
 
     @Test
-    fun `a permanently rejected patch releases its marker too`() =
+    fun `a permanently rejected patch is kept and releases its marker too`() =
         runTest {
             val shadow = FakeSyncShadowDao()
             val api =
@@ -573,8 +580,13 @@ class SyncEnginePushTest {
 
             engine.push()
 
-            assertTrue(dead.rows.isEmpty(), "a non-retriable rejection is not a dead letter")
+            // The refusal is kept — under the rejected kind of the shelf, so the user
+            // can find the change and decide what to do with it (ADR
+            // `2026-12-21-a-terminally-rejected-change-is-kept-and-never-resent`).
+            val refused = dead.rows.single()
+            assertEquals(SyncDeadLetterEntity.rejectedKey("p1"), refused.patchId)
+            assertEquals("too_old", refused.lastError, "the reason the server gave is kept")
             val row = shadow.state("owner-push", "profile-1", DocType.Task.key, "entity-p1")
-            assertEquals(null, row?.inFlightPatchId, "the row is gone, so the marker must go with it")
+            assertEquals(null, row?.inFlightPatchId, "the patch left the queue, so the marker must go with it")
         }
 }

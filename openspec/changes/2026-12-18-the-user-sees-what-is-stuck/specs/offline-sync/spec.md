@@ -2,14 +2,16 @@
 
 **capability:** `offline-sync` | **status:** proposed
 
-> **Three requirements are added.** The existing `offline-sync` requirements
+> **Four requirements are added.** The existing `offline-sync` requirements
 > describe the machinery: the queue, the retry budget, the cursor, the merge.
 > They describe what happens to a change, and they are silent about what the
 > user is told. The requirements added here close that silence: a document that
 > is not on the server says so where the work is, the two failures that look
-> alike are told apart, and a change that was set aside comes back on its own.
+> alike are told apart, a change that was set aside comes back on its own, and a
+> change the server refused for good is kept instead of being dropped.
 
-**ADRs:** `2026-12-18-the-user-sees-what-is-stuck-and-it-returns-itself`
+**ADRs:** `2026-12-18-the-user-sees-what-is-stuck-and-it-returns-itself`,
+`2026-12-21-a-terminally-rejected-change-is-kept-and-never-resent`
 
 ---
 
@@ -117,3 +119,43 @@ server's change, not the device's work.
 - **When** a sync cycle runs
 - **Then** the event is not turned into the device's own outgoing work
 - **And** it stays where unreadable events are kept
+
+### Requirement: REQ-OS-038 A change the server refused for good is kept, and never sent again by itself
+
+A change the server refused for good — a response carrying a terminal code of
+`SyncProtocol.TERMINAL_ERRORS` — SHALL be kept, together with its payload, its
+owner, its profile, the document it belongs to and the reason the server gave.
+The change SHALL NOT be discarded, and the refusal SHALL survive a restart of
+the application.
+
+A refused change SHALL NOT return to the send queue: not by a backoff, not by the
+automatic return of the shelf, and not by any later cycle. The server already
+answered, and the same bytes would get the same answer.
+
+The refusal SHALL count as unsent work: the document SHALL be marked as waiting
+to be sent, and the sync status SHALL report that the server did not accept the
+change, until the user resolves it. A newer edit of the same document that the
+server accepts SHALL resolve it; nothing else SHALL.
+
+#### Scenario: The server refuses a change for good
+
+- **Given** the server refuses a change with a terminal code
+- **When** the cycle that sent it finishes
+- **Then** the change is kept, with its payload, its owner, its profile and the reason
+- **And** it is not offered to the server again
+- **And** the document is marked as waiting to be sent
+- **And** the status reports that the server did not accept the change
+
+#### Scenario: The device restarts
+
+- **Given** a change the server refused for good is on record
+- **When** the application restarts
+- **Then** the refusal is still on record
+- **And** the document is still marked as waiting to be sent
+
+#### Scenario: The user edits the document again
+
+- **Given** a change the server refused for good is on record
+- **When** the user edits the same document and the server accepts the newer change
+- **Then** the refusal is no longer on record
+- **And** the document is no longer marked

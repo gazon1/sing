@@ -22,13 +22,20 @@
   reported as successful while a change of the user is unsent.
   Test: `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncStatusStatesTest.kt`.
   Verified for queued and retry-exhausted changes. The terminal rejection
-  path still needs a decision about the lifetime of a permanently rejected edit.
+  path is decided: ADR
+  `2026-12-21-a-terminally-rejected-change-is-kept-and-never-resent` — the
+  refused change is kept on the shelf, is never sent again by itself, and the
+  status keeps saying so until the user's newer edit of the same document is
+  accepted. Test:
+  `shared/src/jvmTest/kotlin/com/singularity/todo/core/sync/SyncTerminalRejectionTest.kt`.
 - [ ] **shared/feature/tasks/**, **shared/feature/notes/**: the list a document is
   shown in marks a document whose latest change is not on the server, and the
   marker reads the queue and the shelf rather than a remembered flag.
   Test: `shared/src/jvmTest/kotlin/com/singularity/todo/feature/sync/PendingSyncMarkerTest.kt`.
   Verified for queue and shelf, restart, final acceptance and the task, note
-  and project lists. The same terminal rejection question remains.
+  and project lists. A terminally rejected change is marked as well, under the
+  contract of ADR
+  `2026-12-21-a-terminally-rejected-change-is-kept-and-never-resent`.
 - [x] **shared/feature/sync/**: the sync screen shows the new states; document
   lists show the marker where the documents live.
   Test: `shared/src/jvmTest/kotlin/com/singularity/todo/feature/sync/SyncSettingsScreenStatesTest.kt`,

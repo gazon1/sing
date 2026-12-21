@@ -2360,20 +2360,63 @@ private class FakeSyncDeadLetterDao(
                 it.ownerId == ownerId &&
                     !it.patchId.startsWith(
                         SyncDeadLetterEntity.INBOUND_PREFIX,
+                    ) &&
+                    !it.patchId.startsWith(
+                        SyncDeadLetterEntity.REJECTED_PREFIX,
                     )
             }.sortedWith(compareBy({ it.createdAt }, { it.patchId }))
+
+    override suspend fun rejectedForOwner(ownerId: String): List<SyncDeadLetterEntity> =
+        store.value.values
+            .filter {
+                it.ownerId == ownerId &&
+                    SyncDeadLetterEntity.isRejectedKey(it.patchId)
+            }.sortedWith(compareBy({ it.createdAt }, { it.patchId }))
+
+    override suspend fun countRejectedForOwner(ownerId: String): Int =
+        store.value.values.count {
+            it.ownerId == ownerId && SyncDeadLetterEntity.isRejectedKey(it.patchId)
+        }
+
+    override suspend fun countReturnableForOwner(ownerId: String): Int =
+        store.value.values.count {
+            it.ownerId == ownerId &&
+                !SyncDeadLetterEntity.isInboundKey(it.patchId) &&
+                !SyncDeadLetterEntity.isRejectedKey(it.patchId)
+        }
+
+    override suspend fun deleteRejectedForEntity(
+        ownerId: String,
+        profileId: String,
+        entityType: String,
+        entityId: String,
+    ): Int {
+        val doomed =
+            store.value.values.filter {
+                it.ownerId == ownerId &&
+                    it.profileId == profileId &&
+                    it.entityType == entityType &&
+                    it.entityId == entityId &&
+                    SyncDeadLetterEntity.isRejectedKey(it.patchId)
+            }
+        store.update { current -> current.filterValues { it !in doomed } }
+        return doomed.size
+    }
 
     override suspend fun insert(entity: SyncDeadLetterEntity) {
         store.update { it + (entity.patchId to entity) }
     }
 
     /**
-     * `DELETE FROM sync_dead_letter WHERE patch_id = :id AND patch_id NOT LIKE 'pull:%'` —
-     * an inbound row is not a patch that can be put back on the outbox, so the
-     * delete refuses it the way the real statement does.
+     * `DELETE FROM sync_dead_letter WHERE patch_id = :id AND patch_id NOT LIKE 'pull:%'
+     * AND patch_id NOT LIKE 'reject:%'` — an inbound row is not a patch that can be put
+     * back on the outbox, and a terminally rejected one is not waiting to go back
+     * either: it is waiting for the user. The delete refuses both, the way the real
+     * statement does.
      */
     override suspend fun delete(id: String): Int {
         if (SyncDeadLetterEntity.isInboundKey(id)) return 0
+        if (SyncDeadLetterEntity.isRejectedKey(id)) return 0
         val present = store.value.containsKey(id)
         store.update { it - id }
         return if (present) 1 else 0
@@ -2462,12 +2505,13 @@ private class FakeSyncDeadLetterDao(
         ownerId: String,
     ): Int = store.value.values.count { it.patchId == id && it.ownerId == ownerId }
 
-    /** The outbound-only delete refuses an inbound key or a row of another owner. */
+    /** The outbound-only delete refuses an inbound key, a refusal, or a row of another owner. */
     override suspend fun deleteOutbound(
         id: String,
         ownerId: String,
     ): Int {
         if (SyncDeadLetterEntity.isInboundKey(id)) return 0
+        if (SyncDeadLetterEntity.isRejectedKey(id)) return 0
         val previous = store.getAndUpdate { rows -> if (rows[id]?.ownerId == ownerId) rows - id else rows }
         return if (previous[id]?.ownerId == ownerId) 1 else 0
     }

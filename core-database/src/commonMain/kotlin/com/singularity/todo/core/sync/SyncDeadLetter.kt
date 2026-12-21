@@ -106,8 +106,43 @@ data class SyncDeadLetterEntity(
          */
         const val INBOUND_PREFIX = "pull:"
 
+        /**
+         * The prefix a **terminally rejected** outbound patch is filed under.
+         *
+         * The shelf holds work that is not on the server, and the three kinds of it
+         * are told apart by the key, the way the inbound kind already is:
+         *
+         * - an outbound patch whose retry budget ran out (key = the patch id) — the
+         *   server was unreachable or busy, so the change is **returnable**: the next
+         *   reachable cycle puts it back on the queue;
+         * - an inbound event this device could not read (key = `pull:…`) — the server
+         *   sends the same bytes again, so it is never returned;
+         * - an outbound patch the server refused for good (key = `reject:…`) — the
+         *   server said this change will not be accepted as it stands, so re-sending
+         *   the same bytes cannot help. It is **not** returnable: the user decides
+         *   what happens to it (see ADR
+         *   `2026-12-21-a-terminally-rejected-change-is-kept-and-never-resent`).
+         *
+         * A prefix rather than a column, because the table already tells its kinds
+         * apart by the key and a new column would mean a new schema version for a
+         * distinction the key can already carry.
+         */
+        const val REJECTED_PREFIX = "reject:"
+
         /** Whether [patchId] names an inbound event rather than an outbound patch. */
         fun isInboundKey(patchId: String): Boolean = patchId.startsWith(INBOUND_PREFIX)
+
+        /** Whether [patchId] names a terminally rejected outbound patch. */
+        fun isRejectedKey(patchId: String): Boolean = patchId.startsWith(REJECTED_PREFIX)
+
+        /**
+         * The key a terminally rejected patch is filed under.
+         *
+         * The patch id is kept inside the key so the row still says which patch it
+         * was — the payload, the owner and the reason travel with it, and the key
+         * says what kind of row this is.
+         */
+        fun rejectedKey(patchId: String): String = "$REJECTED_PREFIX$patchId"
 
         /**
          * The key an unreadable inbound event is shelved under.
@@ -428,7 +463,11 @@ interface SyncDeadLetterDao : SyncLifetimeQueries {
     /**
      * Removes a dead-lettered patch so it can be put back on the outbox.
      *
-     * An inbound row is refused, the same way [deleteOutbound] refuses it. The
+     * An inbound row is refused, the same way [deleteOutbound] refuses it, and so
+     * is a terminally rejected one: a refusal leaves the shelf when the user's
+     * newer edit of the same document is accepted ([deleteRejectedForEntity]) or
+     * when the owner is erased ([deleteForOwner]) — not through a delete that
+     * names a patch id. The
      * put-back path is the reason: a restore puts a row on the outbox, and an
      * inbound row is a remote change this device could not read - on the outbox
      * it would travel as this device's own work. No production path calls this
@@ -438,7 +477,10 @@ interface SyncDeadLetterDao : SyncLifetimeQueries {
      *   "there was nothing there". An explicit retry of a patch that is not on the
      *   shelf should say so rather than appear to succeed.
      */
-    @Query("DELETE FROM sync_dead_letter WHERE patch_id = :id AND patch_id NOT LIKE 'pull:%'")
+    @Query(
+        "DELETE FROM sync_dead_letter WHERE patch_id = :id " +
+            "AND patch_id NOT LIKE 'pull:%' AND patch_id NOT LIKE 'reject:%'",
+    )
     suspend fun delete(id: String): Int
 
     /**
@@ -447,11 +489,15 @@ interface SyncDeadLetterDao : SyncLifetimeQueries {
      * The put-back path is the reason: an inbound row is a remote change this device
      * could not read, and putting it on the outbox would send somebody else's change
      * as this device's own work. The delete therefore reports nothing deleted rather
-     * than doing it.
+     * than doing it. A terminally rejected row is refused as well — it is not
+     * waiting to go back on the outbox, it is waiting for the user.
      *
      * @return how many rows were removed — zero for an inbound key or another owner.
      */
-    @Query("DELETE FROM sync_dead_letter WHERE patch_id = :id AND owner_id = :ownerId AND patch_id NOT LIKE 'pull:%'")
+    @Query(
+        "DELETE FROM sync_dead_letter WHERE patch_id = :id AND owner_id = :ownerId " +
+            "AND patch_id NOT LIKE 'pull:%' AND patch_id NOT LIKE 'reject:%'",
+    )
     suspend fun deleteOutbound(
         id: String,
         ownerId: String,
@@ -460,17 +506,77 @@ interface SyncDeadLetterDao : SyncLifetimeQueries {
     @Query("SELECT * FROM sync_dead_letter WHERE patch_id = :id")
     suspend fun getByPatchId(id: String): SyncDeadLetterEntity?
 
+    /**
+     * The owner's outbound patches that a reachable cycle may **return** to the queue.
+     *
+     * A terminally rejected patch is not among them: the server said it will not be
+     * accepted as it stands, so putting it back on the queue would send the very same
+     * bytes at a server that already refused them. The rejection waits for the user,
+     * not for the next cycle (ADR
+     * `2026-12-21-a-terminally-rejected-change-is-kept-and-never-resent`).
+     */
     @Query(
         "SELECT * FROM sync_dead_letter WHERE owner_id = :ownerId " +
-            "AND patch_id NOT LIKE 'pull:%' ORDER BY created_at, patch_id",
+            "AND patch_id NOT LIKE 'pull:%' AND patch_id NOT LIKE 'reject:%' " +
+            "ORDER BY created_at, patch_id",
     )
     suspend fun outboundForOwner(ownerId: String): List<SyncDeadLetterEntity>
+
+    /** The owner's terminally rejected patches — kept, never returned, waiting for the user. */
+    @Query(
+        "SELECT * FROM sync_dead_letter WHERE owner_id = :ownerId " +
+            "AND patch_id LIKE 'reject:%' ORDER BY created_at, patch_id",
+    )
+    suspend fun rejectedForOwner(ownerId: String): List<SyncDeadLetterEntity>
+
+    /** How many of the owner's patches the server refused for good. */
+    @Query("SELECT COUNT(*) FROM sync_dead_letter WHERE owner_id = :ownerId AND patch_id LIKE 'reject:%'")
+    suspend fun countRejectedForOwner(ownerId: String): Int
+
+    /**
+     * How many of the owner's shelved patches a reachable cycle may return to the queue.
+     *
+     * The reachability probe asks this question and not the total: a shelf that holds
+     * nothing but terminally rejected patches has nothing to return, so it must not
+     * make the cycle probe the server for nothing.
+     */
+    @Query(
+        "SELECT COUNT(*) FROM sync_dead_letter WHERE owner_id = :ownerId " +
+            "AND patch_id NOT LIKE 'pull:%' AND patch_id NOT LIKE 'reject:%'",
+    )
+    suspend fun countReturnableForOwner(ownerId: String): Int
+
+    /**
+     * Drops the terminally rejected patches of one document.
+     *
+     * This is the user's decision, and it is the only way a rejection leaves the
+     * shelf: the user edited the document again, so the rejected change was replaced
+     * by a newer one — the user's own action, not a cleanup a successful cycle did
+     * on its own.
+     *
+     * @return how many rows were removed.
+     */
+    @Query(
+        "DELETE FROM sync_dead_letter WHERE owner_id = :ownerId AND profile_id = :profileId " +
+            "AND entity_type = :entityType AND entity_id = :entityId " +
+            "AND patch_id LIKE 'reject:%'",
+    )
+    suspend fun deleteRejectedForEntity(
+        ownerId: String,
+        profileId: String,
+        entityType: String,
+        entityId: String,
+    ): Int
 
     @Transaction
     suspend fun pendingSummary(
         ownerId: String,
         outboxDao: SyncOutboxDao,
     ): PendingSyncSummary {
+        // The count is the work that is not on the server: the queue, the shelved
+        // patches that will return by themselves, and the terminally rejected ones
+        // that wait for the user. All three are pending for the user, so all three
+        // are counted — a rejection the user has not dealt with is not a success.
         val shelved = countOutboundForOwner(ownerId)
         return PendingSyncSummary(
             count = shelved + outboxDao.countForOwner(ownerId),
@@ -478,7 +584,14 @@ interface SyncDeadLetterDao : SyncLifetimeQueries {
         )
     }
 
-    /** Move the same patch into the queue and remove its shelf copy in one Room transaction. */
+    /**
+     * Move the same patch into the queue and remove its shelf copy in one Room
+     * transaction.
+     *
+     * Only the patches that may return are moved: a terminally rejected patch is not
+     * among them, because the server refused it for good and the same bytes would be
+     * refused again. It waits for the user instead.
+     */
     @Transaction
     suspend fun restoreOutboundForOwner(
         ownerId: String,
@@ -534,12 +647,87 @@ interface SyncDeadLetterDao : SyncLifetimeQueries {
         return canMove
     }
 
+    /**
+     * Files a patch the server refused for good, and takes it off the queue — in one
+     * transaction.
+     *
+     * ## Why it is not [shelveOutbound]
+     *
+     * The two transfers look alike and are not. [shelveOutbound] files a patch whose
+     * retry budget ran out: the server was busy or unreachable, so the same bytes may
+     * well be accepted next time, and the row goes back to the queue by itself when a
+     * reachable cycle runs. A **terminal rejection** is the opposite case — the server
+     * said this change will not be accepted as it stands (`too_old`, `not_found`,
+     * `shadow_mismatch`, `too_large`, `field_not_writable`, `row_unavailable`), and
+     * re-sending the same bytes cannot change that answer.
+     *
+     * So the row is filed under [SyncDeadLetterEntity.REJECTED_PREFIX]: the payload,
+     * the owner, the profile and the reason are kept — the user's change is not thrown
+     * away — and the row is never returned to the queue on its own. The user decides
+     * what happens to it: a newer edit of the same document replaces it
+     * ([deleteRejectedForEntity]). See ADR
+     * `2026-12-21-a-terminally-rejected-change-is-kept-and-never-resent`.
+     *
+     * ## Why the transfer is one transaction
+     *
+     * The outbox row is the only copy of the change until the server takes it. A
+     * transfer that wrote the shelf row first and deleted the outbox row second could
+     * lose the change between the two statements; one that deleted first and wrote
+     * second could lose it the other way round. Both halves move together or not at
+     * all.
+     *
+     * The row is released from the shadow as well: the change was not applied, so the
+     * next local edit re-diffs from what the server really holds and carries the
+     * fields again.
+     *
+     * @return whether the patch is on the shelf when the transaction ends.
+     */
+    @Transaction
+    suspend fun shelveRejected(
+        failed: SyncDeadLetterEntity,
+        claimToken: String?,
+        outboxDao: SyncOutboxDao,
+        shadowDao: SyncShadowDao,
+    ): Boolean {
+        require(!SyncDeadLetterEntity.isInboundKey(failed.patchId))
+        require(!SyncDeadLetterEntity.isRejectedKey(failed.patchId))
+        val queued = outboxDao.getByPatchId(failed.patchId) ?: return false
+        val scope = SyncScope(failed.ownerId, failed.profileId)
+        val key = SyncDeadLetterEntity.rejectedKey(failed.patchId)
+        val existing = getByPatchId(key)
+        val canMove =
+            failed.matches(queued) && queued.claimToken == claimToken && acceptsOutboundScope(scope) &&
+                (existing == null || existing.matches(queued, key))
+        if (!canMove) return false
+        // A newer refusal of the same document replaces the older one: the shelf
+        // holds one record per document, not a history of every refusal.
+        deleteRejectedForEntity(
+            failed.ownerId,
+            failed.profileId,
+            failed.entityType,
+            failed.entityId,
+        )
+        shadowDao.release(
+            failed.ownerId,
+            failed.profileId,
+            failed.entityType,
+            failed.entityId,
+            failed.patchId,
+        )
+        insert(failed.copy(patchId = key))
+        outboxDao.delete(failed.patchId)
+        return true
+    }
+
     private suspend fun acceptsOutboundScope(scope: SyncScope): Boolean =
         acceptsInbound(scope) &&
             (scope.isAccountScoped || scope.profileId == DEFAULT_PROFILE_ID || profileRowExists(scope.profileId))
 
-    private fun SyncDeadLetterEntity.matches(queued: SyncOutboxEntity): Boolean =
-        patchId == queued.patchId && ownerId == queued.ownerId && profileId == queued.profileId &&
+    private fun SyncDeadLetterEntity.matches(
+        queued: SyncOutboxEntity,
+        key: String = patchId,
+    ): Boolean =
+        patchId == key && ownerId == queued.ownerId && profileId == queued.profileId &&
             entityId == queued.entityId && entityType == queued.entityType && payload == queued.payload
 
     /**

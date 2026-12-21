@@ -660,6 +660,29 @@ abstract class SyncDaoGuardContractTest {
         }
 
     /**
+     * The patch-id delete refuses a terminally rejected row.
+     *
+     * A change the server refused for good is not waiting to go back on the outbox —
+     * it is waiting for the user, and the user resolves it by editing the document
+     * again, not by a delete that names a patch id. The delete therefore leaves the
+     * refusal alone, the same way it leaves an inbound row alone.
+     */
+    @Test
+    fun `the shelf's patch-id delete refuses a terminally rejected row`() =
+        runTest {
+            val key = SyncDeadLetterEntity.rejectedKey("patch-refused")
+            deadLetterDao.insert(shelfRow(key, OWNER_A))
+
+            assertEquals(0, deadLetterDao.delete(key))
+            assertEquals(0, deadLetterDao.deleteOutbound(key, OWNER_A))
+            assertEquals(
+                1,
+                deadLetterDao.countForOwner(OWNER_A),
+                "the refusal is still on the shelf — only the user's newer edit clears it",
+            )
+        }
+
+    /**
      * A shadow row belongs to one account's one profile.
      *
      * The composite key is the scope, so another account's read — and another

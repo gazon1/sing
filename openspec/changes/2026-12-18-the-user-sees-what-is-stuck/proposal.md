@@ -16,6 +16,9 @@ Tell the user what has not reached the server, and let it come back on its own:
 - **A change that was set aside comes back by itself.** A change whose retry
   budget ran out returns to the send queue without any user action, when a sync
   cycle runs and the server can be reached. There is no button.
+- **A change the server refused for good is kept, and waits for the user.** It
+  is never sent again by itself — the server already answered — and the user is
+  told about it until their newer edit of the same document is accepted.
 
 ## Why
 
@@ -51,6 +54,9 @@ other device.
 - **The unreadable incoming event.** The server sends the same bytes on every
   delivery, so an event this device cannot read cannot be replayed. It stays on
   the shelf, and it is never turned into the device's own outgoing work.
+- **A screen for the refusals.** A change the server refused for good is kept on
+  the shelf and marked on its document, like any other unsent work; the decision
+  on where the work is shown did not change.
 - **A screen that lists the shelf.** The marker lives on the item; a separate
   screen is another place to look, and the decision rejected it.
 - **A button that returns a shelved change.** The decision rejected it: the
