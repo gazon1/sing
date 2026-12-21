@@ -211,8 +211,7 @@ class PklCodegenPlugin : Plugin<Project> {
      */
     private fun identity(launcher: JavaLauncher): String {
         val metadata = launcher.metadata
-        val version = metadata.jvmVersion
-        return "${metadata.vendor}:$version"
+        return "${metadata.vendor}:${metadata.languageVersion.asInt()}:${metadata.javaRuntimeVersion}"
     }
 
     /**
