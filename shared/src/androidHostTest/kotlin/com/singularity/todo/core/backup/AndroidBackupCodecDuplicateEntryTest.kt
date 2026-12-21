@@ -68,7 +68,10 @@ class AndroidBackupCodecDuplicateEntryTest {
                 "the decoder kept an archive that carries one name twice: $failure",
                 failure is BackupPayloadError.DuplicateZipEntry,
             )
-            assertEquals(BackupFormat.ENTRY_PROTOBUF_PAYLOAD, (failure as BackupPayloadError.DuplicateZipEntry).name)
+            val duplicate =
+                failure as? BackupPayloadError.DuplicateZipEntry
+                    ?: error("the decoder kept an archive that carries one name twice: $failure")
+            assertEquals(BackupFormat.ENTRY_PROTOBUF_PAYLOAD, duplicate.name)
         }
     }
 

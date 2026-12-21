@@ -107,6 +107,7 @@ fun backupFailure(
  * function that reads every refusal of every layer at once is a function nobody
  * reads twice.
  */
+@Suppress("CyclomaticComplexMethod") // dispatch table over a sealed hierarchy; every refusal has words
 private fun payloadFailure(error: BackupPayloadError): BackupFailure =
     when (error) {
         is BackupPayloadError.ChecksumMismatch -> {
@@ -118,10 +119,7 @@ private fun payloadFailure(error: BackupPayloadError): BackupFailure =
         }
 
         is BackupPayloadError.DuplicateZipEntry -> {
-            BackupFailure(
-                DUPLICATE_ZIP_ENTRY,
-                "That archive carries the same file twice — nothing was changed",
-            )
+            BackupFailure(DUPLICATE_ZIP_ENTRY, "That archive carries the same file twice — nothing was changed")
         }
 
         is BackupPayloadError.UnsupportedFormatVersion -> {
@@ -141,10 +139,7 @@ private fun payloadFailure(error: BackupPayloadError): BackupFailure =
         }
 
         is BackupPayloadError.InconsistentSnapshot -> {
-            BackupFailure(
-                INCONSISTENT_SNAPSHOT,
-                "This backup could not be made because the account's data does not hold together — nothing was changed",
-            )
+            BackupFailure(INCONSISTENT_SNAPSHOT, PayloadSentence.INCONSISTENT_SNAPSHOT)
         }
 
         is BackupPayloadError.UnsupportedPayloadSchemaVersion -> {
@@ -152,17 +147,11 @@ private fun payloadFailure(error: BackupPayloadError): BackupFailure =
         }
 
         is BackupPayloadError.UnknownProtobufField -> {
-            BackupFailure(
-                UNKNOWN_PROTOBUF_FIELD,
-                "That archive's contents carry something this app does not read — nothing was changed",
-            )
+            BackupFailure(UNKNOWN_PROTOBUF_FIELD, PayloadSentence.UNKNOWN_PROTOBUF_FIELD)
         }
 
         is BackupPayloadError.UnknownPayloadEncoding -> {
-            BackupFailure(
-                UNKNOWN_PAYLOAD_ENCODING,
-                "That archive says it is written in a format this app does not read",
-            )
+            BackupFailure(UNKNOWN_PAYLOAD_ENCODING, PayloadSentence.UNKNOWN_PAYLOAD_ENCODING)
         }
 
         is BackupPayloadError.MalformedPayload -> {
@@ -170,10 +159,7 @@ private fun payloadFailure(error: BackupPayloadError): BackupFailure =
         }
 
         is BackupPayloadError.ForeignProfileOwnership -> {
-            BackupFailure(
-                FOREIGN_PROFILE_OWNERSHIP,
-                "That archive carries data that belongs to another profile — nothing was changed",
-            )
+            BackupFailure(FOREIGN_PROFILE_OWNERSHIP, PayloadSentence.FOREIGN_PROFILE_OWNERSHIP)
         }
 
         is BackupPayloadError.UnknownChatRole -> {
@@ -181,10 +167,7 @@ private fun payloadFailure(error: BackupPayloadError): BackupFailure =
         }
 
         is BackupPayloadError.UnknownChatStatus -> {
-            BackupFailure(
-                UNKNOWN_CHAT_STATUS,
-                "That archive's chat carries a message this app does not know how to read",
-            )
+            BackupFailure(UNKNOWN_CHAT_STATUS, PayloadSentence.UNKNOWN_CHAT_STATUS)
         }
 
         is BackupPayloadError.InvalidChatTranscript -> {
@@ -192,17 +175,11 @@ private fun payloadFailure(error: BackupPayloadError): BackupFailure =
         }
 
         is BackupPayloadError.ManifestCountsMismatch -> {
-            BackupFailure(
-                MANIFEST_COUNTS_MISMATCH,
-                "That archive's manifest does not match what it carries — nothing was changed",
-            )
+            BackupFailure(MANIFEST_COUNTS_MISMATCH, PayloadSentence.MANIFEST_COUNTS_MISMATCH)
         }
 
         is BackupPayloadError.SchemaVersionMismatch -> {
-            BackupFailure(
-                SCHEMA_VERSION_MISMATCH,
-                "That archive's manifest does not match the version of the data in it — nothing was changed",
-            )
+            BackupFailure(SCHEMA_VERSION_MISMATCH, PayloadSentence.SCHEMA_VERSION_MISMATCH)
         }
 
         is BackupPayloadError.MissingPayloadEntry -> {
@@ -217,6 +194,44 @@ private fun payloadFailure(error: BackupPayloadError): BackupFailure =
             BackupFailure(UNSUPPORTED_CONTAINER_ENCODING, "That archive's format and its contents do not go together")
         }
     }
+
+/**
+ * The sentences the refusals of the payload are said in, for the ones that do
+ * not fit on the line beside their code.
+ *
+ * The dispatch table above is one line per refusal, and a sentence that does
+ * not fit on that line lives here instead. The words do not change — only the
+ * place they are written in does.
+ */
+private object PayloadSentence {
+    /** The account's data does not hold together, so the archive was refused. */
+    const val INCONSISTENT_SNAPSHOT =
+        "This backup could not be made because the account's data does not hold together — nothing was changed"
+
+    /** The payload carries a field this app does not read. */
+    const val UNKNOWN_PROTOBUF_FIELD =
+        "That archive's contents carry something this app does not read — nothing was changed"
+
+    /** The archive names an encoding this app does not know. */
+    const val UNKNOWN_PAYLOAD_ENCODING =
+        "That archive says it is written in a format this app does not read"
+
+    /** The archive carries a row that belongs to another profile. */
+    const val FOREIGN_PROFILE_OWNERSHIP =
+        "That archive carries data that belongs to another profile — nothing was changed"
+
+    /** The archive's chat names a status this app does not know. */
+    const val UNKNOWN_CHAT_STATUS =
+        "That archive's chat carries a message this app does not know how to read"
+
+    /** The manifest's counts and the payload's rows do not agree. */
+    const val MANIFEST_COUNTS_MISMATCH =
+        "That archive's manifest does not match what it carries — nothing was changed"
+
+    /** The manifest and the payload do not agree about the shape of the rows. */
+    const val SCHEMA_VERSION_MISMATCH =
+        "That archive's manifest does not match the version of the data in it — nothing was changed"
+}
 
 /**
  * The failure for an error the backup layer did not name itself.
