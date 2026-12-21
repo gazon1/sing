@@ -15,6 +15,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import com.mohamedrejeb.richeditor.annotation.ExperimentalRichTextApi
+import com.mohamedrejeb.richeditor.document.RichTextBlockType
 import com.mohamedrejeb.richeditor.highlight.CodeLanguage
 import com.mohamedrejeb.richeditor.model.HeadingStyle
 import com.mohamedrejeb.richeditor.model.RichTextHighlight
@@ -102,7 +103,7 @@ class EditorSession private constructor(
      * a new document as far as the history is concerned, and it starts one.
      */
     fun replaceContent(html: String) {
-        richTextState.setHtml(html)
+        RichTextEditorPolicy.loadHtml(richTextState, html)
         richTextState.history.clear()
         baseline = richTextState.toHtml()
         // The highlights were ranges in the text that was there before. The text
@@ -222,7 +223,7 @@ class EditorSession private constructor(
         // library does not know would be a block whose code is never coloured,
         // and the block would still claim a language it does not have.
         val known = language?.let { CodeLanguage.fromName(it)?.name }
-        val caret = richTextState.selection.max
+        val caret = codeBlockInsertionCaret()
         // The mark of the insertion is computed for this insertion: it is a run of
         // characters that is in neither the document nor the code, so it is found
         // once and only once — and the code of the block keeps every character of
@@ -230,6 +231,9 @@ class EditorSession private constructor(
         val marker = codeBlockMarker(text = richTextState.annotatedString.text, caret = caret, code = code)
 
         richTextState.history.group {
+            if (caret != richTextState.selection.max) {
+                select(TextRange(caret))
+            }
             // The block goes in with a mark of its own, in the paragraph that
             // follows it. The mark is taken out again, and that taking out is
             // the one edit of this change that the library's history records —
@@ -265,6 +269,45 @@ class EditorSession private constructor(
         }
 
         flush()
+    }
+
+    /**
+     * At the end of a code block followed by an ordinary paragraph, insert into
+     * that paragraph. The library otherwise absorbs the new HTML into the
+     * preceding code block and discards the new block's language.
+     */
+    @OptIn(ExperimentalRichTextApi::class)
+    private fun codeBlockInsertionCaret(): Int {
+        val caret = selection.max
+        if (caret !in text.indices || text[caret] != ' ') return caret
+
+        if (caret == text.lastIndex) {
+            val blocks = richTextState.toRichTextDocument().blocks
+            val trailing = blocks.lastOrNull()
+            val previous = blocks.getOrNull(blocks.lastIndex - 1)
+            return if (trailing?.type == RichTextBlockType.Paragraph &&
+                trailing.text.isEmpty() &&
+                previous?.type is RichTextBlockType.CodeBlock
+            ) {
+                caret + 1
+            } else {
+                caret
+            }
+        }
+
+        val before =
+            if (caret > 0) {
+                richTextState.toRichTextDocument(TextRange(caret - 1, caret)).blocks.lastOrNull()
+            } else {
+                null
+            }
+        if (before?.type !is RichTextBlockType.CodeBlock) return caret
+
+        // The rendered text uses a space for each paragraph separator. A
+        // literal space inside the code has text in the projection too.
+        val separator = richTextState.toRichTextDocument(TextRange(caret, caret + 1)).blocks.singleOrNull()
+        val after = richTextState.toRichTextDocument(TextRange(caret + 1, caret + 2)).blocks.firstOrNull()
+        return if (separator?.text == "" && after?.type == RichTextBlockType.Paragraph) caret + 1 else caret
     }
 
     /**
@@ -434,14 +477,7 @@ class EditorSession private constructor(
             onHtmlChange: (String) -> Unit,
         ): EditorSession =
             EditorSession(
-                RichTextState().also { state ->
-                    // The policy is the app's, and it is applied before the
-                    // document is loaded: a policy that rewrote the document
-                    // would be a change of the document, and the session would
-                    // hear about it as an edit.
-                    RichTextEditorPolicy.apply(state)
-                    state.setHtml(initialHtml)
-                },
+                RichTextEditorPolicy.createState(initialHtml),
                 onHtmlChange,
             )
     }

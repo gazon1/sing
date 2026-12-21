@@ -311,13 +311,7 @@ fun NoteEditorScreenContent(
     // over the text. Nothing that happens in the bar changes the note: a search
     // is a way of reading the note, and the note that is read is the note that
     // was written.
-    val (find, findMatchesList) = rememberNoteFindState(session)
-    val safeMatch =
-        if (findMatchesList.isEmpty()) {
-            -1
-        } else {
-            find.currentMatch.coerceIn(0, findMatchesList.lastIndex)
-        }
+    val find = rememberNoteFindState(session)
 
     if (noteNotFound) {
         return EmptyState(title = "Note not found")
@@ -447,10 +441,10 @@ fun NoteEditorScreenContent(
                         {
                             NoteFindBar(
                                 queryState = find.query,
-                                matchCount = findMatchesList.size,
-                                currentMatch = safeMatch,
-                                onPrevious = { find.step(-1, findMatchesList.size) },
-                                onNext = { find.step(1, findMatchesList.size) },
+                                matchCount = find.matches.size,
+                                currentMatch = find.currentMatch,
+                                onPrevious = { find.step(-1) },
+                                onNext = { find.step(1) },
                                 onClose = { find.close() },
                             )
                         }

@@ -204,6 +204,50 @@ class NoteEditorCodeBlockUiTest {
             val afterBlock = html.substringAfter("</pre>", missingDelimiterValue = "")
             assertTrue(afterBlock.contains("and after"), "the text is after the block: $html")
         }
+
+    @Test
+    fun `a second block after a typed block has its own language`() =
+        runIsolatedComposeTest {
+            var created: EditorSession? = null
+            setContent { NoteEditorUnderTest({}) { created = it } }
+            waitForIdle()
+            val session = checkNotNull(created)
+            runOnIdle { session.replaceContent("<p><b>roadmap</b></p>") }
+            waitForIdle()
+            val body = awaitTag(TestTags.NOTE_EDITOR_BODY)
+            body.performTextInputSelection(TextRange(session.text.length))
+            waitForIdle()
+
+            clickContentDescriptionScrolled("More formatting options")
+            clickText("Code block")
+            clickText("kotlin")
+            body.performTextInput("roadmapOne")
+            waitForIdle()
+
+            assertTrue(
+                session.html.contains("<pre><code class=\"language-kotlin\">roadmapOne</code></pre>"),
+                session.html,
+            )
+
+            // The first block's caret is still inside its last line. A successive
+            // block action must start a distinct block after it.
+
+            clickContentDescriptionScrolled("More formatting options")
+            clickText("Code block")
+            clickText("java")
+            waitForIdle()
+            body.performTextInput("roadmapTwo")
+            waitForIdle()
+
+            assertTrue(
+                session.html.contains("<pre><code class=\"language-kotlin\">roadmapOne</code></pre>"),
+                session.html,
+            )
+            assertTrue(
+                session.html.contains("<pre><code class=\"language-java\">roadmapTwo</code></pre>"),
+                session.html,
+            )
+        }
 }
 
 /**

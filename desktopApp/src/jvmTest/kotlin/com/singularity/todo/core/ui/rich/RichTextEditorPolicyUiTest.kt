@@ -1,5 +1,6 @@
 package com.singularity.todo.core.ui.rich
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -307,6 +308,60 @@ class RichTextEditorPolicyUiTest {
             val html = dispatched.last()
             assertTrue(html.contains("<b") || html.contains("<strong"), "the selected text was formatted: $html")
             assertEquals("Hello", visibleText(html), "the formatting left the text alone: $html")
+        }
+
+    @Test
+    fun `both editable adapters preserve literal shortcuts and link only web addresses`() =
+        runIsolatedComposeTest {
+            var editor: EditorSession? = null
+            var field: EditorSession? = null
+            setContent {
+                val full = rememberRichTextSession("editor", "") {}
+                val bare = rememberRichTextSession("field", "") {}
+                SideEffect {
+                    editor = full
+                    field = bare
+                }
+                Column {
+                    RichTextEditor(full, modifier = Modifier.testTag("full"))
+                    RichTextEditorField(bare, modifier = Modifier.testTag("bare"))
+                }
+            }
+            val input =
+                listOf(
+                    "#",
+                    " ",
+                    "Title\n",
+                    "-",
+                    " ",
+                    "item\n",
+                    "**",
+                    "bold",
+                    "**",
+                    " 2 * 3 = 6 ",
+                    "https://example.com",
+                    " ",
+                    "note://n1",
+                    " ",
+                )
+            for (tag in listOf("full", "bare")) {
+                val node = awaitTag(tag)
+                for (part in input) {
+                    node.performTextInput(part)
+                    waitForIdle()
+                }
+            }
+            val full = checkNotNull(editor)
+            val bare = checkNotNull(field)
+            assertEquals(full.html, bare.html)
+            assertEquals(full.text, bare.text)
+            assertTrue(full.text.contains("**bold** 2 * 3 = 6"))
+            assertTrue(full.text.contains("# Title"))
+            assertTrue(full.text.contains("- item"))
+            assertTrue(full.html.contains("href=\"https://example.com\""))
+            assertTrue(!full.html.contains("href=\"note://"))
+            assertTrue(!full.html.contains("<h1"))
+            assertTrue(!full.html.contains("<li"))
         }
 
     private companion object {

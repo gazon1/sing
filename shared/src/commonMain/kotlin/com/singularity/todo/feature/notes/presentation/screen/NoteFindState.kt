@@ -5,6 +5,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -16,6 +17,8 @@ import androidx.compose.ui.text.TextRange
 import com.singularity.todo.core.ui.rich.EditorHighlight
 import com.singularity.todo.core.ui.rich.EditorSession
 import com.singularity.todo.feature.notes.presentation.components.findMatches
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.toImmutableList
 
 /**
  * The find-in-note state of the editor.
@@ -34,9 +37,20 @@ internal class NoteFindState internal constructor(val query: TextFieldState, pri
     var open by mutableStateOf(false)
         private set
 
-    /** The match the person is on, counted from zero. */
-    var currentMatch by mutableIntStateOf(0)
-        private set
+    val matches: ImmutableList<TextRange> by derivedStateOf {
+        findMatches(session.text, query.text.toString()).toImmutableList()
+    }
+
+    private var matchIndex by mutableIntStateOf(0)
+
+    /** The current match, or -1 when the query has no matches. */
+    val currentMatch: Int
+        get() = if (matches.isEmpty()) -1 else matchIndex.coerceIn(0, matches.lastIndex)
+
+    /** Keep the index within the new results even if the results later grow again. */
+    fun reconcileMatches() {
+        matchIndex = currentMatch.coerceAtLeast(0)
+    }
 
     /** The bar opens and closes; the matches leave the text with the bar. */
     fun toggle() {
@@ -56,16 +70,11 @@ internal class NoteFindState internal constructor(val query: TextFieldState, pri
      * The current match moves one step forward or backward.
      *
      * @param delta one step forward, or one step backward.
-     * @param matchCount how many matches there are — with none, there is
-     *   nowhere to move to and nothing happens.
      */
-    fun step(
-        delta: Int,
-        matchCount: Int,
-    ) {
-        if (matchCount == 0) return
-        val from = currentMatch.coerceIn(0, matchCount - 1)
-        currentMatch = (from + delta + matchCount) % matchCount
+    fun step(delta: Int) {
+        val count = matches.size
+        if (count == 0) return
+        matchIndex = (currentMatch + delta + count) % count
     }
 }
 
@@ -83,31 +92,32 @@ internal class NoteFindState internal constructor(val query: TextFieldState, pri
  * @return the state of the search, with the matches it found.
  */
 @Composable
-internal fun rememberNoteFindState(session: EditorSession): Pair<NoteFindState, List<TextRange>> {
+internal fun rememberNoteFindState(session: EditorSession): NoteFindState {
     val query = rememberTextFieldState()
     val state = remember(session) { NoteFindState(query, session) }
-
-    val bodyText by remember(session) { derivedStateOf { session.text } }
-    val queryText = query.text.toString()
-    val matches = remember(queryText, bodyText) { findMatches(bodyText, queryText) }
-    val safeMatch = if (matches.isEmpty()) -1 else state.currentMatch.coerceIn(0, matches.lastIndex)
+    val matches = state.matches
+    val safeMatch = state.currentMatch
+    SideEffect { state.reconcileMatches() }
 
     val currentMatchColor = MaterialTheme.colorScheme.tertiary
     val otherMatchColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-    LaunchedEffect(matches, safeMatch, state.open, currentMatchColor, otherMatchColor) {
-        if (!state.open || matches.isEmpty()) {
-            session.clearHighlights()
-        } else {
-            session.setHighlights(
+    // A replacement clears highlights even when the new text has the same match ranges.
+    LaunchedEffect(session, matches, safeMatch, state.open, currentMatchColor, otherMatchColor, session.highlights) {
+        val highlights =
+            if (!state.open) {
+                emptyList()
+            } else {
                 matches.mapIndexed { index, range ->
                     EditorHighlight(
                         range = range,
                         color = if (index == safeMatch) currentMatchColor else otherMatchColor,
                     )
-                },
-            )
+                }
+            }
+        if (session.highlights != highlights) {
+            session.setHighlights(highlights)
         }
     }
 
-    return state to matches
+    return state
 }

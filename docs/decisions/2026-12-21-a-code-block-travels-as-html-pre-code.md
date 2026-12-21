@@ -63,8 +63,8 @@ for a code block.
 ### How the block is put into the document
 
 The library inserts HTML by reading it into paragraphs and putting those
-paragraphs between the two halves of the paragraph the caret was in. Two of its
-rules are not obvious, and the adapter has to work with both of them.
+paragraphs between the two halves of the paragraph the caret was in. Its
+insertion and history rules determine how the adapter puts a block there.
 
 **A one-paragraph insertion is merged into the text around it.** The code of a
 block inserted on its own would end up in the paragraph as plain text, and the
@@ -74,6 +74,18 @@ text around it stays where it was. The trailing paragraph carries the text that
 was after the caret, so it does not show up in the document as an extra empty
 paragraph — except at the end of a note, where an empty paragraph after the
 block is what lets the person carry on writing below the block.
+
+**A successive block must start in the following paragraph.** When the caret
+is at the end of a code block, the library treats an HTML insertion as more
+lines of that block. A different language in the inserted markup is lost,
+and the old block acquires unwanted lines. The adapter reads the library's
+public document projection to recognize an ordinary paragraph that follows the
+existing block and moves the insertion there. Documents that end in code when
+loaded receive the same empty paragraph that the insertion normally leaves.
+This is part of the loaded baseline and does not dispatch an edit. The movement is
+inside the history group, so undo restores the original document and selection.
+The projection identifies the boundary. HTML remains the canonical saved
+document.
 
 **The library's history records what a person types and what the formatting
 buttons do; it does not record a programmatic insertion.** A block inserted
@@ -136,8 +148,7 @@ The copy affordance of the library's code block is not exposed: the issue asks
 for a small UX, not an IDE, and a copy button on a block is a product decision
 that has not been made.
 
-The two rules above are the library's, and the adapter works with them rather
-than around them: the paragraph after the block and the marker in it are both
+The paragraph after the block and the marker in it are both
 invisible in the document that comes out, and both are there for a reason that
 is written down here.
 

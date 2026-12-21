@@ -2,6 +2,7 @@ package com.singularity.todo.core.ui.rich
 
 import androidx.compose.ui.text.TextRange
 import com.fleeksoft.ksoup.Ksoup
+import com.singularity.todo.core.richtext.RichTextCodec
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -449,10 +450,13 @@ class EditorSessionCodeBlockTest {
         val written = session.html
 
         val reloaded = session("<p>Before</p>", mutableListOf())
-        reloaded.replaceContent(written)
+        reloaded.replaceContent(RichTextCodec.markdownToHtml(RichTextCodec.htmlToMarkdown(written)))
 
         val document = Ksoup.parse(reloaded.html)
-        val block = assertNotNull(document.selectFirst("pre"), "the block is gone after a reload: ${reloaded.html}")
+        val block =
+            assertNotNull(document.selectFirst("pre code"), "the block is gone after a reload: ${reloaded.html}")
+        assertEquals("language-kotlin", block.className())
+        assertEquals("Before", document.select("p").last()?.text())
         assertEquals(
             "val x = 1\n    val y = 2",
             block.text(),
@@ -612,6 +616,125 @@ class EditorSessionCodeBlockTest {
             Ksoup.parse(session.html).selectFirst("pre")?.text(),
             "the code is the code that was written: ${session.html}",
         )
+    }
+
+    @Test
+    fun `insertion preserves adjacent markers and selected text at every position`() {
+        val original = "left\u200B\u200Bmiddle\u200Bright"
+        val code = "\u200B\u200Bcode\u200B\u200B"
+        val ranges =
+            listOf(
+                TextRange(0),
+                TextRange(4),
+                TextRange(6),
+                TextRange(4, 6),
+                TextRange(6, 4),
+                TextRange(12),
+                TextRange(original.length),
+            )
+
+        for (range in ranges) {
+            val session = session("<p>$original</p>", mutableListOf())
+            val before = session.html
+            assertEquals(original, session.text)
+            session.select(range)
+            session.insertCodeBlock("kotlin", code)
+
+            val body = Ksoup.parse(session.html).body()
+            assertEquals(code, body.selectFirst("pre")?.text(), "selection $range")
+            // The insertion leaves a paragraph after the block for continued typing.
+            val paragraphs = body.select("p").map { it.wholeText() }.filterNot { it == "\n" }
+            assertEquals(original, paragraphs.joinToString(""), "selection $range")
+            assertEquals((original + code).count { it == '\u200B' }, session.text.count { it == '\u200B' })
+            assertEquals(code, session.text.substring(session.selection.min - code.length, session.selection.min))
+            session.undo()
+            assertEquals(before, session.html)
+            assertEquals(range, session.selection)
+        }
+    }
+
+    @Test
+    fun `insertion preserves markers in existing code blocks before and after the caret`() {
+        val existing = "\u200B\u200Bexisting\u200B\u200B"
+        val code = "\u200B\u200B\u200Bnew\u200B"
+        val session =
+            session("<pre><code>$existing</code></pre><p>middle</p><pre><code>$existing</code></pre>", mutableListOf())
+        val caret = session.text.indexOf("middle") + 3
+        session.select(TextRange(caret))
+        session.insertCodeBlock("kotlin", code)
+
+        val body = Ksoup.parse(session.html).body()
+        assertEquals(listOf(existing, code, existing), body.select("pre").map { it.text() })
+        assertEquals("middle", body.select("p").joinToString("") { it.text() })
+        assertEquals(code, session.text.substring(session.selection.min - code.length, session.selection.min))
+    }
+
+    @Test
+    fun `inserting another block at the end of code preserves both languages and undo selection`() {
+        val session = session("<p><b>roadmap</b></p>", mutableListOf())
+        session.select(TextRange(session.text.length))
+        session.insertCodeBlock("kotlin", "roadmapOne")
+        val before = session.html
+        val selection = session.selection
+
+        session.insertCodeBlock("java", "roadmapTwo")
+
+        val blocks = Ksoup.parse(session.html).select("pre code")
+        assertEquals(listOf("language-kotlin", "language-java"), blocks.map { it.className() })
+        assertEquals(listOf("roadmapOne", "roadmapTwo"), blocks.map { it.text() })
+        assertEquals("roadmap", Ksoup.parse(session.html).selectFirst("b")?.text())
+        session.undo()
+        assertEquals(before, session.html)
+        assertEquals(selection, session.selection)
+    }
+
+    @Test
+    fun `another block can be inserted after imported code with or without following text`() {
+        for (suffix in listOf("", "<p>After</p>")) {
+            val html = "<p>Before</p><pre><code class=\"language-kotlin\">first</code></pre>$suffix"
+            val dispatched = mutableListOf<String>()
+            val session = session(html, dispatched)
+            session.replaceContent(html)
+            assertTrue(dispatched.isEmpty())
+            val before = session.html
+            session.select(TextRange(session.text.indexOf("first") + "first".length))
+            session.insertCodeBlock("java", "second")
+
+            val body = Ksoup.parse(session.html).body()
+            assertEquals(listOf("language-kotlin", "language-java"), body.select("pre code").map { it.className() })
+            assertEquals(listOf("first", "second"), body.select("pre").map { it.text() })
+            assertEquals(
+                if (suffix.isEmpty()) listOf("Before") else listOf("Before", "After"),
+                body.select("p").map { it.text() }.filter { it.isNotEmpty() },
+            )
+            session.undo()
+            assertEquals(before, session.html)
+        }
+    }
+
+    @Test
+    fun `an empty document can hold and reopen an empty code block`() {
+        val session = session("", mutableListOf())
+        session.insertCodeBlock("kotlin")
+
+        assertEquals(TextRange(0), session.selection)
+        val reopened = session(session.html, mutableListOf())
+        val code = assertNotNull(Ksoup.parse(reopened.html).selectFirst("pre code"))
+        assertEquals("", code.text())
+        assertEquals("language-kotlin", code.className())
+        assertFalse(reopened.text.contains('\u200B'))
+    }
+
+    @Test
+    fun `each offered language survives insertion into an empty document and reopening`() {
+        for (language in CodeBlockLanguages.names) {
+            val session = session("", mutableListOf())
+            session.insertCodeBlock(language, "example")
+            val reopened = session(session.html, mutableListOf())
+            val code = assertNotNull(Ksoup.parse(reopened.html).selectFirst("pre code"))
+            assertEquals("example", code.text())
+            assertEquals(if (language.isEmpty()) "" else "language-$language", code.className())
+        }
     }
 
     /** A session over a document with [html], dispatching every change to [dispatched]. */

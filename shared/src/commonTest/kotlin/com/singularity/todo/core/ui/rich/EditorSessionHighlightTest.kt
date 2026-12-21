@@ -3,6 +3,7 @@ package com.singularity.todo.core.ui.rich
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextRange
 import com.fleeksoft.ksoup.Ksoup
+import com.singularity.todo.core.richtext.RichTextCodec
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -86,6 +87,35 @@ class EditorSessionHighlightTest {
 
         assertTrue(dispatched.isEmpty(), "a highlight is not an edit: $dispatched")
         assertEquals(before, session.html, "the document is the document")
+    }
+
+    @Test
+    fun `highlights over text and code preserve a reversed selection and both projections`() {
+        val dispatched = mutableListOf<String>()
+        val session =
+            session("<p><b>hello</b></p><pre><code class=\"language-kotlin\">hello()</code></pre>", dispatched)
+        val before = session.html
+        val markdown = RichTextCodec.htmlToMarkdown(before)
+        val selected = TextRange(5, 1)
+        session.select(selected)
+        val codeStart = session.text.lastIndexOf("hello")
+
+        session.setHighlights(
+            listOf(
+                EditorHighlight(TextRange(0, 5), Color.Red),
+                EditorHighlight(TextRange(codeStart, codeStart + 5), Color.Yellow),
+            ),
+        )
+        session.flush()
+        assertEquals(selected, session.selection)
+        assertEquals(before, session.html)
+        assertEquals(markdown, RichTextCodec.htmlToMarkdown(session.html))
+        assertFalse(session.canUndo)
+
+        session.clearHighlights()
+        session.flush()
+        assertEquals(selected, session.selection)
+        assertTrue(dispatched.isEmpty())
     }
 
     /** A session over a document with [html], dispatching every change to [dispatched]. */

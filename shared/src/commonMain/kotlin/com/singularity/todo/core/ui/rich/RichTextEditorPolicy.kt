@@ -6,7 +6,9 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
 import com.mohamedrejeb.richeditor.annotation.ExperimentalRichTextApi
+import com.mohamedrejeb.richeditor.document.RichTextBlockType
 import com.mohamedrejeb.richeditor.highlight.CodeBlockColors
+import com.mohamedrejeb.richeditor.model.RichTextFeature
 import com.mohamedrejeb.richeditor.model.RichTextState
 
 /**
@@ -53,6 +55,34 @@ import com.mohamedrejeb.richeditor.model.RichTextState
  *   thing either way.
  */
 internal object RichTextEditorPolicy {
+    /** Creates the configured state used by every editable and read-only surface. */
+    fun createState(html: String): RichTextState =
+        RichTextState().also { state ->
+            apply(state)
+            loadHtml(state, html)
+        }
+
+    /**
+     * Code brings a following paragraph with it when inserted. Give imported
+     * code-ending documents the same paragraph so continuing after the code
+     * does not append to the block itself.
+     */
+    @OptIn(ExperimentalRichTextApi::class)
+    fun loadHtml(
+        state: RichTextState,
+        html: String,
+    ) {
+        state.setHtml(html)
+        if (state
+                .toRichTextDocument()
+                .blocks
+                .lastOrNull()
+                ?.type is RichTextBlockType.CodeBlock
+        ) {
+            state.setHtml(state.toHtml() + "<p><br></p>")
+        }
+    }
+
     /**
      * Applies the app's policy to [state].
      *
@@ -67,6 +97,7 @@ internal object RichTextEditorPolicy {
         state.config.listTypingShortcutsEnabled = false
         state.config.headingTypingShortcutsEnabled = false
         state.config.inlineTypingShortcutsEnabled = false
+        state.config.features = RichTextFeature.All
     }
 
     /**

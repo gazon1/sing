@@ -3,8 +3,10 @@
 package com.singularity.todo.feature.notes
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextRange
 import com.singularity.todo.core.ui.TestTags
@@ -108,6 +110,8 @@ class NoteEditorFindBarUiTest {
             }
             waitForIdle()
 
+            val selected = TextRange(0, 3)
+            runOnIdle { checkNotNull(session).select(selected) }
             awaitTag(TestTags.NOTE_EDITOR_FIND).performClick()
             waitForIdle()
             awaitTag(TestTags.NOTE_EDITOR_FIND_FIELD).performTextInput("roadmap")
@@ -128,6 +132,7 @@ class NoteEditorFindBarUiTest {
             waitForIdle()
             awaitTag(TestTags.NOTE_EDITOR_FIND_COUNT).assertTextContains("2 of 2")
 
+            assertEquals(selected, checkNotNull(session).selection)
             assertTrue(
                 dispatched.isEmpty(),
                 "a search is not an edit: $dispatched",
@@ -259,5 +264,51 @@ class NoteEditorFindBarUiTest {
                 checkNotNull(session).highlights.size,
                 "the matches of the new text are drawn: ${checkNotNull(session).highlights}",
             )
+        }
+
+    @Test
+    fun `replacement with identical match offsets redraws the highlights`() =
+        runIsolatedComposeTest {
+            var created: EditorSession? = null
+            val dispatched = mutableListOf<String>()
+            setContent {
+                NoteEditorUnderTest({ dispatched += it }) { created = it }
+            }
+            waitForIdle()
+            val session = checkNotNull(created)
+
+            awaitTag(TestTags.NOTE_EDITOR_FIND).performClick()
+            awaitTag(TestTags.NOTE_EDITOR_FIND_FIELD).performTextInput("roadmap")
+            awaitTag(TestTags.NOTE_EDITOR_FIND_NEXT).performClick()
+            waitForIdle()
+            val highlights = session.highlights
+
+            runOnIdle {
+                session.replaceContent("<p>The <b>roadmap</b> and the roadmap again</p>")
+                session.select(TextRange(1, 3))
+            }
+            waitForIdle()
+
+            assertEquals(2, highlights.size)
+            assertEquals(highlights, session.highlights)
+            assertEquals(TextRange(1, 3), session.selection)
+            assertTrue(dispatched.isEmpty())
+
+            runOnIdle { session.replaceContent("<p>roadmap</p>") }
+            waitForIdle()
+            awaitTag(TestTags.NOTE_EDITOR_FIND_COUNT).assertTextContains("1 of 1")
+            assertEquals(listOf(TextRange(0, 7)), session.highlights.map { it.range })
+
+            runOnIdle { session.replaceContent("<p>roadmap roadmap</p>") }
+            waitForIdle()
+            awaitTag(TestTags.NOTE_EDITOR_FIND_COUNT).assertTextContains("1 of 2")
+
+            awaitTag(TestTags.NOTE_EDITOR_FIND_FIELD).performTextClearance()
+            waitForIdle()
+            awaitTagGone(TestTags.NOTE_EDITOR_FIND_COUNT)
+            awaitTag(TestTags.NOTE_EDITOR_FIND_NEXT).assertIsNotEnabled()
+            awaitTag(TestTags.NOTE_EDITOR_FIND_PREVIOUS).assertIsNotEnabled()
+            assertTrue(session.highlights.isEmpty())
+            assertTrue(dispatched.isEmpty())
         }
 }
