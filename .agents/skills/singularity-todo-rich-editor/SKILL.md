@@ -237,6 +237,11 @@ passes `null`, and the action is not offered.
   character is deleted, so the mark of the insertion is written into the
   paragraph *after* the block and not into the code. A mark in the code took an
   empty block at the top of the note with it.
+- The mark of the insertion is computed for every insertion: it is a run of
+  zero-width characters long enough to be in neither the note nor the code. A
+  fixed mark is found in the code of a block that holds it, and the marker taken
+  out of it is characters of the person's own code. The code is never changed to
+  make room for the mark.
 - The library's own copy button on a code block is **not** exposed — the issue
   asked for a small UX, not an IDE.
 

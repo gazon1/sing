@@ -460,6 +460,160 @@ class EditorSessionCodeBlockTest {
         )
     }
 
+    @Test
+    fun `code that holds the mark of the insertion keeps every character`() {
+        // The code of a block is taken literally. The mark of the insertion is a
+        // character of its own, and the code may hold it: a mark found in the code
+        // is a mark taken out of the code, and the person loses characters of their
+        // own code because of the way the block was inserted.
+        val dispatched = mutableListOf<String>()
+        val session = session("<p>Before</p>", dispatched)
+
+        session.select(TextRange(0, 0))
+        session.insertCodeBlock(language = "kotlin", code = "before\u200B\u200Bafter")
+
+        val document = Ksoup.parse(dispatched.last())
+        val block = assertNotNull(document.selectFirst("pre"), "the owner has no code block: ${dispatched.last()}")
+        assertEquals(
+            "before\u200B\u200Bafter",
+            block.text(),
+            "the block holds every character of the code that was written: ${dispatched.last()}",
+        )
+    }
+
+    @Test
+    fun `code that starts with the mark of the insertion keeps every character`() {
+        val dispatched = mutableListOf<String>()
+        val session = session("<p>Before</p>", dispatched)
+
+        session.select(TextRange(0, 0))
+        session.insertCodeBlock(language = "kotlin", code = "\u200B\u200Bval x = 1")
+
+        val document = Ksoup.parse(dispatched.last())
+        val block = assertNotNull(document.selectFirst("pre"), "the owner has no code block: ${dispatched.last()}")
+        assertEquals(
+            "\u200B\u200Bval x = 1",
+            block.text(),
+            "the block holds every character of the code that was written: ${dispatched.last()}",
+        )
+    }
+
+    @Test
+    fun `code that holds several marks keeps every character`() {
+        val dispatched = mutableListOf<String>()
+        val session = session("<p>Before</p>", dispatched)
+
+        session.select(TextRange(0, 0))
+        session.insertCodeBlock(language = "kotlin", code = "a\u200B\u200Bb\u200B\u200Bc\u200B\u200Bd")
+
+        val document = Ksoup.parse(dispatched.last())
+        val block = assertNotNull(document.selectFirst("pre"), "the owner has no code block: ${dispatched.last()}")
+        assertEquals(
+            "a\u200B\u200Bb\u200B\u200Bc\u200B\u200Bd",
+            block.text(),
+            "the block holds every character of the code that was written: ${dispatched.last()}",
+        )
+    }
+
+    @Test
+    fun `code that holds the mark between other characters keeps every character`() {
+        val dispatched = mutableListOf<String>()
+        val session = session("<p>Before</p>", dispatched)
+
+        session.select(TextRange(0, 0))
+        session.insertCodeBlock(language = "kotlin", code = "\u200Bbefore\u200B\u200Bafter\u200B")
+
+        val document = Ksoup.parse(dispatched.last())
+        val block = assertNotNull(document.selectFirst("pre"), "the owner has no code block: ${dispatched.last()}")
+        assertEquals(
+            "\u200Bbefore\u200B\u200Bafter\u200B",
+            block.text(),
+            "the block holds every character of the code that was written: ${dispatched.last()}",
+        )
+    }
+
+    @Test
+    fun `a block with the mark of the insertion in its code keeps the text around it`() {
+        val dispatched = mutableListOf<String>()
+        val session = session("<p>Before</p><p>After</p>", dispatched)
+
+        session.select(TextRange(6, 6))
+        session.insertCodeBlock(language = "kotlin", code = "a\u200B\u200Bb")
+
+        val document = Ksoup.parse(dispatched.last())
+        assertEquals(1, document.select("pre").size, "the note has one block: ${dispatched.last()}")
+        val paragraphs = document.select("p").map { it.text() }
+        assertEquals(
+            "Before",
+            paragraphs.firstOrNull(),
+            "the text before the block is still there: ${dispatched.last()}",
+        )
+        assertEquals("After", paragraphs.lastOrNull(), "the text after the block is still there: ${dispatched.last()}")
+    }
+
+    @Test
+    fun `the caret goes to the end of the code that holds the mark of the insertion`() {
+        val session = session("<p>Before</p>", mutableListOf())
+
+        session.select(TextRange(0, 0))
+        session.insertCodeBlock(language = "kotlin", code = "val x = 1\u200B\u200B")
+
+        assertEquals(
+            "val x = 1\u200B\u200B Before",
+            session.text,
+            "the block is the first thing in the note: ${session.text}",
+        )
+        assertEquals(
+            11,
+            session.selection.min,
+            "the caret is at the end of the code, inside the block: ${session.text}",
+        )
+    }
+
+    @Test
+    fun `nothing of the insertion is left in the document when the code holds the mark`() {
+        val dispatched = mutableListOf<String>()
+        val session = session("<p>Before</p>", dispatched)
+
+        session.select(TextRange(0, 0))
+        session.insertCodeBlock(language = "kotlin", code = "a\u200B\u200Bb")
+
+        // The mark of the code is the only mark in the text: the mark of the
+        // insertion is taken out of the document, and the mark of the code is
+        // left where the code was.
+        assertEquals(
+            "a\u200B\u200Bb Before",
+            session.text,
+            "only the mark of the code is left in the text: ${session.text}",
+        )
+        assertEquals(
+            2,
+            dispatched.last().count { it == '\u200B' },
+            "only the mark of the code is left in the document: ${dispatched.last()}",
+        )
+    }
+
+    @Test
+    fun `the undo and the redo keep the code that holds the mark of the insertion`() {
+        val session = session("<p>Before</p>", mutableListOf())
+        val before = session.html
+
+        session.select(TextRange(0, 0))
+        session.insertCodeBlock(language = "kotlin", code = "a\u200B\u200Bb")
+        val written = session.html
+
+        session.undo()
+        assertEquals(before, session.html, "the undo takes the document back to what it was: ${session.html}")
+
+        session.redo()
+        assertEquals(written, session.html, "the redo puts the block back as it was: ${session.html}")
+        assertEquals(
+            "a\u200B\u200Bb",
+            Ksoup.parse(session.html).selectFirst("pre")?.text(),
+            "the code is the code that was written: ${session.html}",
+        )
+    }
+
     /** A session over a document with [html], dispatching every change to [dispatched]. */
     private fun session(
         html: String,

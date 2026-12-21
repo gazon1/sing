@@ -95,6 +95,15 @@ The marker does a third job: it says where the code ends, so the caret can go
 there, inside the block, at the end of the code. That is where the person
 types the code of a block that was asked for without one.
 
+**The marker is in neither the note nor the code.** The marker is
+found by looking for it in the text of the document, so a marker that the code
+of the block holds is found in the code first — and the marker taken out of
+it is characters of the person's own code. So the marker is computed for every
+insertion: a run of zero-width characters long enough to be in neither the note
+nor the code. The code is never changed to make room for it — the code of a
+block is taken literally, and a block that lost characters of its own would be
+a block that is not the code the person wrote.
+
 Option 2 was rejected: the library's JSON is not the app's format, and the
 canonical body is HTML by decision. Storing the JSON would put a second format
 into the database, the backups and the sync for no gain — the HTML round trip

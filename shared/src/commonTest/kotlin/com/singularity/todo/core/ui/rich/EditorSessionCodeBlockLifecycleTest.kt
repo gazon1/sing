@@ -90,6 +90,71 @@ class EditorSessionCodeBlockLifecycleTest {
         }
 
     @Test
+    fun `a block whose code holds the mark of the insertion reaches the owner once`() =
+        runTest {
+            // The code of a block is the code the person wrote, and it may hold
+            // the mark of the insertion itself. The mark of the insertion is
+            // found in the text of the document, so a mark that is in the code
+            // is found there first — and the mark taken out of it is characters
+            // of the person's own code.
+            val dispatched = mutableListOf<String>()
+            val session = EditorSession.over("<p>Before</p>") { dispatched += it }
+
+            backgroundScope.launch { session.dispatchEveryChange() }
+            advanceUntilIdle()
+
+            assertEquals(0, dispatched.size, "the load is not an edit: $dispatched")
+
+            session.select(TextRange(0, 0))
+            session.insertCodeBlock(language = "kotlin", code = "a\u200B\u200Bb")
+            advanceUntilIdle()
+
+            assertEquals(1, dispatched.size, "the block reaches the owner once: $dispatched")
+            assertTrue(dispatched.last().contains("<pre"), "the block reaches the owner: $dispatched")
+            assertTrue(
+                dispatched.last().contains("a\u200B\u200Bb"),
+                "the code of the block reaches the owner whole: $dispatched",
+            )
+        }
+
+    @Test
+    fun `the undo takes away a block whose code holds the mark and the redo puts it back`() =
+        runTest {
+            val dispatched = mutableListOf<String>()
+            val session = EditorSession.over("<p>Before</p>") { dispatched += it }
+
+            backgroundScope.launch { session.dispatchEveryChange() }
+            advanceUntilIdle()
+
+            session.select(TextRange(0, 0))
+            session.insertCodeBlock(language = "kotlin", code = "a\u200B\u200Bb")
+            advanceUntilIdle()
+
+            assertEquals(1, dispatched.size, "the block reaches the owner once: $dispatched")
+            val written = dispatched.last()
+
+            session.undo()
+            advanceUntilIdle()
+
+            assertEquals(2, dispatched.size, "the undo reaches the owner once: $dispatched")
+            assertFalse(dispatched.last().contains("<pre"), "the undo takes the block away: $dispatched")
+
+            session.redo()
+            advanceUntilIdle()
+
+            assertEquals(3, dispatched.size, "the redo reaches the owner once: $dispatched")
+            assertEquals(
+                written,
+                dispatched.last(),
+                "the redo brings the block back as it was: $dispatched",
+            )
+            assertTrue(
+                dispatched.last().contains("a\u200B\u200Bb"),
+                "the code of the block comes back whole: $dispatched",
+            )
+        }
+
+    @Test
     fun `a change of the document that leaves the words alone reaches the owner`() =
         runTest {
             val dispatched = mutableListOf<String>()

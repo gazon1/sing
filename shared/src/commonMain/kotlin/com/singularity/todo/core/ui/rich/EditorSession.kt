@@ -223,6 +223,11 @@ class EditorSession private constructor(
         // and the block would still claim a language it does not have.
         val known = language?.let { CodeLanguage.fromName(it)?.name }
         val caret = richTextState.selection.max
+        // The mark of the insertion is computed for this insertion: it is a run of
+        // characters that is in neither the document nor the code, so it is found
+        // once and only once — and the code of the block keeps every character of
+        // its own, a mark of the user's code included.
+        val marker = codeBlockMarker(text = richTextState.annotatedString.text, caret = caret, code = code)
 
         richTextState.history.group {
             // The block goes in with a mark of its own, in the paragraph that
@@ -243,18 +248,18 @@ class EditorSession private constructor(
             // that was after the caret, so the mark sits at the start of it and
             // the text around the block stays where it was.
             richTextState.insertHtmlAfterSelection(
-                codeBlockHtml(language = known, code = code) + MARKER_PARAGRAPH,
+                codeBlockHtml(language = known, code = code) + markerParagraph(marker),
             )
 
-            // The mark is the first characters of the paragraph that follows the
-            // block: the paragraphs of a document are separated by a single
-            // space, so the character before the mark is the end of the code,
-            // and that is where the caret belongs — at the end of the code,
-            // inside the block.
-            val markerAt = richTextState.annotatedString.text.indexOf(CODE_BLOCK_MARKER, caret)
+            // The mark of the insertion is the first characters of the paragraph
+            // that follows the block: the paragraphs of a document are separated
+            // by a single space, so the character before the mark is the end of
+            // the code, and that is where the caret belongs — at the end of the
+            // code, inside the block.
+            val markerAt = richTextState.annotatedString.text.indexOf(marker, caret)
             if (markerAt >= 0) {
                 val codeEnd = (markerAt - 1).coerceAtLeast(0)
-                richTextState.removeTextRange(TextRange(markerAt, markerAt + CODE_BLOCK_MARKER.length))
+                richTextState.removeTextRange(TextRange(markerAt, markerAt + marker.length))
                 select(TextRange(codeEnd))
             }
         }
@@ -484,23 +489,72 @@ private fun codeBlockHtml(
  * the caret, so it does not show up in the document as an extra empty
  * paragraph — except at the end of a note, where an empty paragraph after the
  * block is what lets the person carry on writing below the block.
+ *
+ * @param marker the mark itself — see [codeBlockMarker].
  */
-private const val MARKER_PARAGRAPH = "<p>\u200B\u200B</p>"
+private fun markerParagraph(marker: String): String = "<p>$marker</p>"
 
 /**
- * The characters that mark the end of a block of code that is being inserted.
+ * The character the mark of an insertion is made of.
+ *
+ * It is a character that is not a word and not a space, so it does not change
+ * the words of the note and it does not change the shape of the document.
+ */
+private const val MARKER_CHARACTER = '\u200B'
+
+/**
+ * The shortest mark of an insertion.
+ *
+ * A mark of one character would be found in the code of the block before it is
+ * found in the paragraph that holds it: the code is taken literally, so it may
+ * hold a character of its own.
+ */
+private const val MARKER_MINIMUM_LENGTH = 2
+
+/**
+ * The mark that says where the code of a block that is being inserted ends.
  *
  * The mark is in the document for as long as it takes to find it and to take it
  * out again, and it does three jobs at once. It says where the code ends, so
  * the caret can go there — inside the block, at the end of the code. It is the
  * one edit of the insertion the library's history records, so the block is one
- * step of undo and one step of redo. And it is a pair of characters that are
- * not a word and not a space, so it is found once and only once: the code of a
- * block is taken literally, so it may hold one zero-width space of its own, and
- * a mark of one character would be found in the code before it was found in the
- * paragraph that holds it.
+ * step of undo and one step of redo. And it is found once and only once.
+ *
+ * That last job is the reason the mark is computed instead of fixed. A fixed
+ * mark is a guess: the code of a block is the code the person wrote, and it may
+ * hold the mark of the insertion itself — a fixed mark found in the code is a
+ * mark taken out of the code, and the person loses characters of their own code
+ * because of the way the block was inserted. So the mark is a run of characters
+ * long enough to be in neither the document nor the code, and the code is never
+ * changed to make room for it.
+ *
+ * @param text the text of the document the block goes into.
+ * @param caret where in that text the block goes in.
+ * @param code the code of the block.
  */
-private const val CODE_BLOCK_MARKER = "\u200B\u200B"
+private fun codeBlockMarker(
+    text: String,
+    caret: Int,
+    code: String,
+): String {
+    // The text before the caret and the code of the block are neighbours in the
+    // document that is being made, so a run of mark characters may reach from one
+    // into the other.
+    val before = text.take(caret.coerceIn(0, text.length))
+    val longest = maxOf(longestMarkRun(before + code), longestMarkRun(text))
+    return MARKER_CHARACTER.toString().repeat(maxOf(MARKER_MINIMUM_LENGTH, longest + 1))
+}
+
+/** The longest run of the mark's character in [text]. */
+private fun longestMarkRun(text: String): Int {
+    var longest = 0
+    var current = 0
+    for (character in text) {
+        current = if (character == MARKER_CHARACTER) current + 1 else 0
+        if (current > longest) longest = current
+    }
+    return longest
+}
 
 /** Escapes the characters that would otherwise be markup inside a code block. */
 private fun String.escapeHtmlText(): String =
