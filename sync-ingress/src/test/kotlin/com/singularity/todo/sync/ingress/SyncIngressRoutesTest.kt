@@ -312,6 +312,97 @@ class SyncIngressRoutesTest {
         }
 
     @Test
+    fun `the answer never carries the text of the failure that caused it`() =
+        testApplication {
+            application {
+                syncIngressRoutes(
+                    SyncIngressCodec(
+                        // The message of a failure says whatever the failure
+                        // happened to say: a connection string, a host name, a
+                        // password. It is the server's own business, and the
+                        // caller is not the one who needs to read it back.
+                        FailingBackend(
+                            RuntimeException(
+                                "postgres://sync:hunter2@db.internal:5432/sing is unreachable",
+                            ),
+                        ),
+                    ),
+                )
+            }
+
+            val response =
+                client.post(SyncBinaryPaths.PUSH) {
+                    header(HttpHeaders.Authorization, AUTHORIZATION)
+                    setBody(ByteArray(0))
+                }
+
+            assertEquals(HttpStatusCode.BadGateway, response.status)
+            val body = response.bodyAsBytes().decodeToString()
+            assertRefusalCarriesOnlyACode(body, SyncIngressCode.BACKEND_FAILED)
+            assertFalse(
+                body.contains("hunter2") || body.contains("db.internal"),
+                "the answer must not carry the backend's own words",
+            )
+        }
+
+    @Test
+    fun `a backend answer that is not an answer this endpoint gives is refused with a code`() =
+        testApplication {
+            application { syncIngressRoutes(SyncIngressCodec(GarbageBackend())) }
+
+            val response =
+                client.post(SyncBinaryPaths.PUSH) {
+                    header(HttpHeaders.Authorization, AUTHORIZATION)
+                    setBody(ByteArray(0))
+                }
+
+            // The answer arrived and is not an answer this endpoint gives: the
+            // ingress did its job and the thing behind it did not, so the
+            // status is 502 - and the body is a code, not the answer itself.
+            assertEquals(HttpStatusCode.BadGateway, response.status)
+            val body = response.bodyAsBytes().decodeToString()
+            assertRefusalCarriesOnlyACode(body, SyncIngressCode.MALFORMED_ANSWER)
+            assertFalse(
+                body.contains("not json"),
+                "the answer must not carry the backend's own words",
+            )
+        }
+
+    @Test
+    fun `every refusal of every endpoint is a code from the ingress's own list`() =
+        testApplication {
+            application {
+                syncIngressRoutes(
+                    SyncIngressCodec(FailingBackend(RuntimeException("the database is gone"))),
+                )
+            }
+
+            // Every answer the ingress gives goes over the wire, so every one
+            // of them is inside the vocabulary - whatever raised it, and
+            // whichever endpoint asked. A refusal that carried a sentence, or
+            // a code the ingress does not speak, would end the guarantee for
+            // all of them at once.
+            listOf(
+                SyncBinaryPaths.PUSH,
+                SyncBinaryPaths.PULL,
+                SyncBinaryPaths.SNAPSHOT,
+                SyncBinaryPaths.HEALTH,
+            ).forEach { path ->
+                val response =
+                    client.post(path) {
+                        header(HttpHeaders.Authorization, AUTHORIZATION)
+                        setBody(ByteArray(0))
+                    }
+
+                val body = response.bodyAsBytes().decodeToString().trim()
+                assertTrue(
+                    body in SyncIngressCode.ALL,
+                    "the answer of $path must carry a code the ingress may speak, but was: $body",
+                )
+            }
+        }
+
+    @Test
     fun `a patch that names a document type this build does not know is refused, and the database is not asked`() =
         testApplication {
             val backend = RecordingBackend()
@@ -615,5 +706,16 @@ class SyncIngressRoutesTest {
             params: JsonObject,
             authorization: String,
         ): String = throw failure
+    }
+
+    /**
+     * A backend whose answer is not an answer this endpoint gives.
+     */
+    private class GarbageBackend : AuthenticatedSyncRpc {
+        override suspend fun call(
+            function: String,
+            params: JsonObject,
+            authorization: String,
+        ): String = "not json at all"
     }
 }

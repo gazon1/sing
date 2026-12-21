@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import com.singularity.todo.sync.proto.v1.BatchRejection as ProtoBatchRejection
@@ -120,6 +121,35 @@ class ProtobufSyncApiClientTest {
                 }
 
             assertEquals("the caller left", failure.message)
+        }
+
+    @Test
+    fun `the server's own words do not reach the caller`() =
+        runTest {
+            val error =
+                assertFailsWith<AppError> {
+                    ProtobufSyncApiClient(RefusingStatusTransport()).batchPush(request())
+                }
+
+            // The ingress answers a refusal with a code and nothing else, and
+            // the client turns that answer into a failure of its own: the
+            // status, and a domain code it may group by. What the ingress
+            // said in words never reaches the caller - and the error carries
+            // no document type, no field name, no patch id.
+            assertIs<AppError.Network>(error)
+            assertTrue(
+                error.code.startsWith("sync."),
+                "the failure is a domain code, not the ingress's own text: ${error.code}",
+            )
+            assertTrue(
+                error.message!!.contains("400"),
+                "the failure names the status the ingress answered with",
+            )
+            assertFalse(
+                error.message!!.contains("title") ||
+                    error.message!!.contains("unknown_document_type"),
+                "the failure must not carry the ingress's answer back: ${error.message}",
+            )
         }
 
     private fun request(): BatchPushRequest =
@@ -235,5 +265,24 @@ class ProtobufSyncApiClientTest {
             path: String,
             body: ByteArray,
         ): SyncBinaryResponse = throw CancellationException("the caller left")
+    }
+
+    /**
+     * A transport whose answer is a refusal with a status of its own.
+     *
+     * The body is what an ingress that answered with sentences would send:
+     * a code, and then the words of the failure behind it. The client must
+     * not pass any of it on.
+     */
+    private class RefusingStatusTransport : SyncBinaryTransport {
+        override suspend fun post(
+            path: String,
+            body: ByteArray,
+        ): SyncBinaryResponse =
+            SyncBinaryResponse(
+                status = 400,
+                body =
+                    "sync.unknown_document_type: the patch names the field 'title'".encodeToByteArray(),
+            )
     }
 }
