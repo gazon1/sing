@@ -167,6 +167,88 @@ class SyncTransportOutcomeTest {
             assertEquals(emptyMap<String, Long>(), protobuf.snapshot())
         }
 
+    @Test
+    fun `a successful JSON pull is counted`() =
+        runTest {
+            val json = SyncTransportMetrics()
+
+            SupabaseSyncApiClient(EventsPageRpc(), json).getEventsSincePage(
+                sinceLsn = 0L,
+                limit = 10,
+                capabilities = setOf(DocType.Task),
+            )
+
+            assertEquals(1L, json.count("json", "pull", "ok"))
+        }
+
+    @Test
+    fun `an unreadable JSON pull is malformed and not ok`() =
+        runTest {
+            val json = SyncTransportMetrics()
+
+            assertFailsWith<AppError> {
+                SupabaseSyncApiClient(UnreadableEventsRpc(), json).getEventsSincePage(
+                    sinceLsn = 0L,
+                    limit = 10,
+                    capabilities = setOf(DocType.Task),
+                )
+            }
+
+            assertEquals(1L, json.count("json", "pull", "malformed"))
+            assertEquals(0L, json.count("json", "pull", "ok"))
+        }
+
+    @Test
+    fun `a JSON pull that never arrived is a failure`() =
+        runTest {
+            val json = SyncTransportMetrics()
+
+            assertFailsWith<AppError> {
+                SupabaseSyncApiClient(UnreachableRpc(), json).getEventsSincePage(
+                    sinceLsn = 0L,
+                    limit = 10,
+                    capabilities = setOf(DocType.Task),
+                )
+            }
+
+            assertEquals(1L, json.count("json", "pull", "failed"))
+            assertEquals(0L, json.count("json", "pull", "ok"))
+        }
+
+    @Test
+    fun `a JSON pull counts one outcome and only one`() =
+        runTest {
+            val json = SyncTransportMetrics()
+
+            SupabaseSyncApiClient(EventsPageRpc(), json).getEventsSincePage(
+                sinceLsn = 0L,
+                limit = 10,
+                capabilities = setOf(DocType.Task),
+            )
+
+            val counters = json.snapshot()
+            assertEquals(1, counters.size, "one pull must not be counted twice: $counters")
+            assertEquals(1L, counters.values.sum())
+        }
+
+    @Test
+    fun `a cancelled JSON pull counts nothing`() =
+        runTest {
+            val json = SyncTransportMetrics()
+
+            assertFailsWith<CancellationException> {
+                SupabaseSyncApiClient(CancellingRpc(), json).getEventsSincePage(
+                    sinceLsn = 0L,
+                    limit = 10,
+                    capabilities = setOf(DocType.Task),
+                )
+            }
+
+            // A coroutine that was cancelled is not a failed request, and a
+            // failed request it never was.
+            assertEquals(emptyMap<String, Long>(), json.snapshot())
+        }
+
     private fun request(): BatchPushRequest =
         BatchPushRequest(
             deviceId = "device-1",
@@ -217,6 +299,38 @@ class SyncTransportOutcomeTest {
             function: String,
             params: JsonObject,
         ): String = "{}"
+    }
+
+    /** The JSON transport's answer to a pull: a page with no events in it. */
+    private class EventsPageRpc : SyncRpc {
+        override suspend fun call(
+            function: String,
+            params: JsonObject,
+        ): String = """{"events":[],"nextLsn":0,"hasMore":false}"""
+    }
+
+    /** The JSON transport's answer to a pull that cannot be read. */
+    private class UnreadableEventsRpc : SyncRpc {
+        override suspend fun call(
+            function: String,
+            params: JsonObject,
+        ): String = """{"events":"not-a-list-of-events"}"""
+    }
+
+    /** The JSON transport that cannot reach the server. */
+    private class UnreachableRpc : SyncRpc {
+        override suspend fun call(
+            function: String,
+            params: JsonObject,
+        ): String = error("The host is unreachable.")
+    }
+
+    /** The JSON transport whose request was cancelled. */
+    private class CancellingRpc : SyncRpc {
+        override suspend fun call(
+            function: String,
+            params: JsonObject,
+        ): String = throw CancellationException("the caller left")
     }
 
     /** The binary transport's answer to a refused batch. */

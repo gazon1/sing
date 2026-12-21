@@ -112,7 +112,13 @@ class SupabaseSyncApiClient(
             callRpc("sync_events_since") { function ->
                 rpc.call(function, eventsSincePayload(sinceLsn, limit, capabilities))
             }
-        return readAnswer(PULL) { readEventsPage(body, sinceLsn, limit) }
+        // The success counter is written HERE, after the page was read and
+        // understood - and not where the bytes arrived. A page this build
+        // cannot read is a `malformed` outcome, not a pull that worked, and a
+        // counter that said otherwise would count the same pull twice.
+        val page = readAnswer(PULL) { readEventsPage(body, sinceLsn, limit) }
+        metrics.record(JSON_WIRE, PULL, OK)
+        return page
     }
 
     override suspend fun getProfileSnapshot(): ProfileSnapshot {
