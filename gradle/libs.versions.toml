@@ -208,6 +208,13 @@ postgresql = "42.7.7"
 jvm-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 kotlin-test-junit5 = { module = "org.jetbrains.kotlin:kotlin-test-junit5", version.ref = "kotlin" }
 kotlin-compiler-embeddable = { module = "org.jetbrains.kotlin:kotlin-compiler-embeddable", version.ref = "kotlin" }
+# The Kotlin Gradle Plugin as a LIBRARY. The Pkl codegen plugin compiles
+# against its public DSL (`KotlinMultiplatformExtension`, the source sets) and
+# does NOT ship it: the plugin runs inside a build that already applies the
+# Kotlin plugin, and a second copy of the DSL classes on the plugin's own
+# classpath would be a second class with the same name — the extension would
+# then not be the one the project applied.
+kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
