@@ -106,6 +106,11 @@ class CleanInstallTest {
                 "sync_list_devices",
                 "sync_owner_lock_key",
                 "sync_profile_snapshot",
+                // The compatibility policy: the server's own statement of which
+                // protocol versions it accepts. It is not an entry point — it is
+                // revoked from `public`, `anon` and `authenticated` — but it is a
+                // function in the schema, and this list is what the database holds.
+                "sync_protocol_policy",
                 "sync_read_row",
                 "sync_register_device",
                 "sync_row_exists",
