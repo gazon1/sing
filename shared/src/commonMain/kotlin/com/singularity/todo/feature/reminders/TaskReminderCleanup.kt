@@ -214,40 +214,34 @@ class TaskReminderCleanup(
      * follows commit together or not at all, so a batch never archives part of a series while
      * leaving its reminders in an arbitrary state.
      *
-     * The failure of one row is read by [rowDeletionFailure]; this function turns it into the
-     * single exception that aborts the loop.
-     */
-    private suspend fun deleteRows(taskIds: List<TaskId>) {
-        taskIds.forEach { taskId ->
-            val failure = rowDeletionFailure(taskId)
-            if (failure != null) {
-                throw ReminderCleanupFailedException(ReminderCleanupStage.Rows, failure)
-            }
-        }
-    }
-
-    /**
-     * The failure of one row deletion, or `null` when the rows were deleted.
-     *
      * The repository answers with a `Result` of its own: the outer one says the call itself
      * failed, the inner one says the deletion failed. A cancellation that arrives **inside**
      * the repository's answer is still a cancellation — a repository that hands back
-     * `Result.failure(CancellationException)` has said the coroutine is gone, so it is
-     * rethrown rather than reported as a cleanup failure.
+     * `Result.failure(CancellationException)` has said the coroutine is gone, so it is rethrown
+     * rather than treated as an ordinary cleanup failure.
      */
-    private suspend fun rowDeletionFailure(taskId: TaskId): Throwable? {
-        val call = runCatchingCancellable { reminderRepo.deleteByTask(taskId) }
-        val outerFailure = call.exceptionOrNull()
-        if (outerFailure != null) return outerFailure
-        val answer =
-            call.getOrNull()
-                ?: return IllegalStateException("the reminder rows could not be deleted")
-        val innerFailure = answer.exceptionOrNull()
-        if (innerFailure is CancellationException) throw innerFailure
-        if (answer.isFailure) {
-            return innerFailure ?: IllegalStateException("the reminder rows could not be deleted")
+    private suspend fun deleteRows(taskIds: List<TaskId>) {
+        taskIds.forEach { taskId ->
+            val call = runCatchingCancellable { reminderRepo.deleteByTask(taskId) }
+            val outerFailure = call.exceptionOrNull()
+            if (outerFailure != null) {
+                throw ReminderCleanupFailedException(ReminderCleanupStage.Rows, outerFailure)
+            }
+            val answer =
+                call.getOrNull()
+                    ?: throw ReminderCleanupFailedException(
+                        ReminderCleanupStage.Rows,
+                        IllegalStateException("the reminder rows could not be deleted"),
+                    )
+            val innerFailure = answer.exceptionOrNull()
+            if (innerFailure is CancellationException) throw innerFailure
+            if (answer.isFailure) {
+                throw ReminderCleanupFailedException(
+                    ReminderCleanupStage.Rows,
+                    innerFailure ?: IllegalStateException("the reminder rows could not be deleted"),
+                )
+            }
         }
-        return null
     }
 
     /**

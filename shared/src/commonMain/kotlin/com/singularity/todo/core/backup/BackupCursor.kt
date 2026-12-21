@@ -57,8 +57,6 @@ data class BackupCursorState(
     val entries: List<BackupChainEntry> = emptyList(),
     /** What the last export's rows looked like. */
     val rows: Map<BackupEntityKind, Map<String, Long>> = emptyMap(),
-    /** The Protobuf schema version of this chain; zero denotes a legacy JSON-delta chain. */
-    val payloadSchemaVersion: Int = 0,
 )
 
 /**

@@ -191,7 +191,7 @@ class BackupProtoDtoParityTest {
                 // The version of the wire format is a fact about the archive, not
                 // a field of the payload: it is the number the reader is routed
                 // by, and it is not a row.
-                schemaOnly = setOf("payload_schema_version", "payload_kind", "delta_cursor"),
+                schemaOnly = setOf("payload_schema_version"),
                 // The removals are a map of kind to ids, and the schema carries
                 // them as a list of keys.
                 notAList = setOf("removals"),
@@ -285,10 +285,10 @@ class BackupProtoDtoParityTest {
 
     /** The schema file, read from the source tree of this module. */
     private fun schemaFile(): File {
-        val repositoryRoot =
-            System.getProperty("repo.root")
-                ?: error("repo.root system property is not set — see the jvmTest task config")
-        val file = File(repositoryRoot).resolve("proto/backup/v1/backup.proto").canonicalFile
+        val commonMainRoot =
+            System.getProperty("commonMain.root")
+                ?: error("commonMain.root system property is not set — see the jvmTest task config")
+        val file = File(commonMainRoot).resolve("../proto/backup.proto").canonicalFile
         if (!file.isFile) {
             error("the Protobuf schema is not at ${file.path} — the schema moved and the scan did not.")
         }
