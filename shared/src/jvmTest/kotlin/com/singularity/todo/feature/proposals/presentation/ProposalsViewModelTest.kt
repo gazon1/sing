@@ -30,6 +30,7 @@ import com.singularity.todo.test.fakes.FakeTagsRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeTimeTrackingRepository
 import com.singularity.todo.test.fakes.TestUsers
+import com.singularity.todo.test.fakes.testReminderCleanup
 import com.singularity.todo.test.helpers.TestVmContext
 import com.singularity.todo.test.helpers.VmScope
 import com.singularity.todo.test.helpers.testVm
@@ -77,7 +78,18 @@ class ProposalsViewModelTest {
             projects = projects,
             tags = tags,
             planner = ProposalPlanner(clock),
-            dispatch = ProposalDispatch(tasks, tags, checklist, timeTracking, notes, projects, deleteProject, clock),
+            dispatch =
+                ProposalDispatch(
+                    tasks,
+                    tags,
+                    checklist,
+                    timeTracking,
+                    notes,
+                    projects,
+                    deleteProject,
+                    clock,
+                    testReminderCleanup(),
+                ),
         )
 
     /**

@@ -12,6 +12,7 @@ import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * A child process with both directions open.
@@ -167,6 +168,15 @@ class DuplexProcess internal constructor(
  */
 object Subprocess {
     /**
+     * Upper bound for a host command the app waits on synchronously (notification delivery,
+     * capability/version probes, notify-send/systemd child processes). A hung child — a
+     * notification daemon or user manager that never answers — must not block a delivery or a
+     * capability read forever; the wait is bounded and the child is destroyed, returning `-1`
+     * on timeout. The systemd runner applies the same 10s policy.
+     */
+    internal const val HOST_COMMAND_TIMEOUT_MS: Long = 10_000L
+
+    /**
      * Run [argv] and return its exit code, or `-1` if it could not be started.
      *
      * `-1` rather than a throw: every caller is asking "did this work?", and a missing
@@ -176,14 +186,197 @@ object Subprocess {
      * user-authored text through it — a task title, a reminder id — and a shell would give
      * that text a way out of being data.
      */
-    fun runQuietly(argv: List<String>): Int =
+    fun runQuietly(
+        argv: List<String>,
+        timeoutMillis: Long = 0L,
+    ): Int =
         runCatching {
-            ProcessBuilder(argv)
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
-                .start()
-                .waitFor()
+            val process =
+                ProcessBuilder(argv)
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start()
+            awaitExitCode(process, timeoutMillis, argv)
         }.getOrDefault(-1)
+
+    /**
+     * What a command said, and how it ended.
+     *
+     * Both halves are needed by a caller that reads a command's answer: the output is
+     * the answer, and the exit code says whether the answer may be believed.
+     */
+    data class CapturedCommand(
+        /** The child's exit code, or `-1` when it could not be started or the wait was interrupted. */
+        val exitCode: Int,
+        /** What the child wrote to stdout; empty when there was none to read. */
+        val stdout: String,
+    )
+
+    /**
+     * Run [argv] and return its exit code together with what it wrote to stdout.
+     *
+     * The narrow sibling of [runQuietly] and [runCapturing]: a caller that must read
+     * what a command said *and* know whether it succeeded cannot use either of them —
+     * one throws the output away, the other throws the exit code away. Reading a unit's
+     * properties back from systemd is such a caller: the properties say which moment a
+     * timer is armed for, and the exit code says whether the manager answered at all.
+     *
+     * Standard error is discarded, exactly as in [runQuietly]: nothing here treats a
+     * command's diagnostics as data.
+     *
+     * The wait is bounded by [timeoutMillis], and a child that does not finish in time
+     * is destroyed and reaped the way [runQuietly] does — the result then carries the
+     * timeout exit code, so a caller cannot mistake a hung child for an answer.
+     *
+     * The output is read on its own thread: a child that writes more than a pipe buffer
+     * holds blocks until somebody reads it, and the reader has to exist *while* the
+     * child runs, not after it.
+     */
+    fun captureOutput(
+        argv: List<String>,
+        timeoutMillis: Long,
+    ): CapturedCommand =
+        runCatching {
+            val process =
+                ProcessBuilder(argv)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start()
+            val output = AtomicReference("")
+            val reader =
+                Thread {
+                    val text =
+                        runCatching { process.inputStream.bufferedReader().readText() }
+                            .getOrDefault("")
+                    output.set(text.take(MAX_CAPTURED_OUTPUT_CHARS))
+                }
+            reader.isDaemon = true
+            reader.start()
+            val exitCode = awaitExitCode(process, timeoutMillis, argv)
+            // The child is gone — or was destroyed on timeout — so its pipe is closed and
+            // the reader ends. The join is bounded anyway: a reader that somehow outlives
+            // it must not hold the caller hostage.
+            reader.join(OUTPUT_JOIN_MILLIS)
+            CapturedCommand(exitCode, if (reader.isAlive) "" else output.get())
+        }.getOrElse { CapturedCommand(-1, "") }
+
+    /**
+     * Waits for [process], destroying and reaping it on timeout or interrupt.
+     *
+     * Extracted from [runQuietly] so the blocking wait and its cleanup are testable with a
+     * controllable [Process] fake. Returns the process exit code, [TIMED_OUT_EXIT_CODE] on a
+     * bounded timeout, and `-1` when the wait is interrupted — after the child has been
+     * destroyed and the calling thread's interrupt status restored.
+     */
+    internal fun awaitExitCode(
+        process: Process,
+        timeoutMillis: Long,
+        argv: List<String>,
+    ): Int =
+        try {
+            if (timeoutMillis <= 0L) {
+                process.waitFor()
+            } else if (process.waitFor(timeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                process.exitValue()
+            } else {
+                // A user manager that never answers must not leave its child hanging or block
+                // the caller forever. SIGTERM, then SIGKILL if it ignores it, and reap the child.
+                // Coroutine cancellation alone is not used: it does not stop a JVM Process.
+                subprocessLog.w { "subprocess timed out after ${timeoutMillis}ms, destroying child: $argv" }
+                destroyAndReap(process, argv)
+                TIMED_OUT_EXIT_CODE
+            }
+        } catch (e: InterruptedException) {
+            // The blocking wait was interrupted — the IO dispatcher interrupts a coroutine blocked
+            // in waitFor when its job is cancelled. The JVM cleared the interrupt flag when it
+            // threw, so without this catch the child would be leaked and the interrupt status
+            // would stay swallowed. This is a specific interrupt boundary, not a generic catch.
+            subprocessLog.w(e) { "subprocess wait interrupted, destroying child: $argv" }
+            // The cleanup runs to its end even if it is interrupted again, and it reports
+            // whether the child was confirmed gone. The interrupt stays the primary cause:
+            // the return value is the same `-1` for a timeout and for an interrupt, and the
+            // cleanup's own trouble is logged as an extra, never as a replacement for the
+            // reason the wait ended.
+            destroyAndReap(process, argv)
+            Thread.currentThread().interrupt()
+            TIMED_OUT_EXIT_CODE
+        }
+
+    /**
+     * SIGTERM the child, give it the grace bound to reap, then SIGKILL and reap it.
+     *
+     * The waits stay bounded: each grace wait is at most [DESTROY_GRACE_MILLIS], so a child that
+     * ignores both signals cannot hang cleanup forever. If even the post-SIGKILL wait returns
+     * `false`, the process is not confirmed dead. We do not claim it was terminated: the caller
+     * still reports the existing `-1` timeout/interrupt contract, and the unconfirmed reap is
+     * logged with the argv so a possibly-leaked child is diagnosable.
+     *
+     * ## Why a repeated interrupt does not end the cleanup
+     *
+     * The cleanup is the one place where being interrupted is most damaging: a second
+     * interrupt arriving inside a grace wait used to escape as an
+     * [java.lang.InterruptedException],
+     * which ended the cleanup *before* the SIGKILL escalation and left the child alive and
+     * unreaped — while the interrupt flag stayed cleared, so the caller could not even tell
+     * that it had been interrupted.
+     *
+     * So an interrupt during cleanup is caught, remembered, and the escalation continues:
+     * SIGTERM, then SIGKILL, each with its own bounded wait. The interrupt flag is restored
+     * only after the last wait, because restoring it earlier would make the next `waitFor`
+     * throw immediately and cut the escalation short.
+     *
+     * @return true when the child was confirmed gone, false when its death could not be
+     *   confirmed. A false is never reported as a successful reap.
+     */
+    private fun destroyAndReap(
+        process: Process,
+        argv: List<String>,
+    ): Boolean {
+        var interrupted = false
+        var confirmed = false
+        try {
+            // `destroy` is best-effort: a child that is already gone, or a process handle
+            // that refuses the signal, must not stop the SIGKILL escalation below.
+            runCatching { process.destroy() }
+            confirmed = awaitGraceReap(process, argv) { interrupted = true }
+            if (!confirmed) {
+                runCatching { process.destroyForcibly() }
+                confirmed = awaitGraceReap(process, argv) { interrupted = true }
+            }
+        } finally {
+            if (!confirmed) {
+                subprocessLog.w {
+                    "subprocess child could not be confirmed reaped even after SIGKILL; " +
+                        "it may still be alive: $argv"
+                }
+            }
+            // Restored last, on purpose: an interrupt flag set while the cleanup still has a
+            // wait to run makes that wait throw at once, which is exactly the escalation this
+            // method exists to complete.
+            if (interrupted) Thread.currentThread().interrupt()
+        }
+        return confirmed
+    }
+
+    /**
+     * One bounded grace wait that survives a repeated interrupt.
+     *
+     * An interrupt here is reported as "not confirmed" rather than as an exception: the
+     * child may or may not be gone, and the caller must go on to the SIGKILL step rather than
+     * leave the child alive. [onInterrupted] records the interrupt so the flag can be
+     * restored once the whole cleanup is over.
+     */
+    private fun awaitGraceReap(
+        process: Process,
+        argv: List<String>,
+        onInterrupted: () -> Unit,
+    ): Boolean =
+        try {
+            process.waitFor(DESTROY_GRACE_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (e: InterruptedException) {
+            subprocessLog.w(e) { "subprocess cleanup interrupted, escalating to SIGKILL: $argv" }
+            onInterrupted()
+            false
+        }
 
     /**
      * Run [argv] and return its standard output, or null when it could not be started or
@@ -335,6 +528,18 @@ object Subprocess {
 private val subprocessLog =
     co.touchlab.kermit.Logger
         .withTag("subprocess")
+
+/** Exit code reported when a bounded subprocess times out; non-zero like any failure. */
+private const val TIMED_OUT_EXIT_CODE = -1
+
+/** How long a captured-output reader may outlive the child it reads from. */
+private const val OUTPUT_JOIN_MILLIS = 1_000L
+
+/** The most a captured command may say; a host command that writes more is truncated. */
+private const val MAX_CAPTURED_OUTPUT_CHARS = 1_048_576
+
+/** How long to wait for SIGTERM to reap a timed-out child before SIGKILL. */
+private const val DESTROY_GRACE_MILLIS = 1_000L
 
 /**
  * The child's output, line by line, each line capped at [maxLine] characters.

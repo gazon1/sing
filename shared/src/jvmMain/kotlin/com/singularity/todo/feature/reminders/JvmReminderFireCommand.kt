@@ -3,6 +3,7 @@ package com.singularity.todo.feature.reminders
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.parse
 import com.github.ajalt.clikt.parameters.arguments.argument
+import com.github.ajalt.clikt.parameters.arguments.optional
 import com.singularity.todo.core.ids.UserId
 
 /**
@@ -15,8 +16,19 @@ import com.singularity.todo.core.ids.UserId
  * ## Shape
  *
  * ```
- * singularity-todo fire-reminder <reminderId> <userId>
+ * singularity-todo fire-reminder <reminderId> <userId> <fireAt>
  * ```
+ *
+ * `<fireAt>` is the fire moment the alarm was armed for, in epoch milliseconds. It
+ * travels with the unit because the row it belongs to can move: the user re-times the
+ * reminder, or a calendar sync moves the task, and the row keeps the same id — so the id
+ * alone cannot tell the delivery that this unit is no longer the unit the row has. The
+ * delivery compares the two and skips a fire that belongs to a moment the row no longer
+ * names.
+ *
+ * It is optional in the parsing: a unit armed by an older version carries no moment, and
+ * the delivery then has no expectation to check. A moment that is present but not a number
+ * is a malformed invocation and is refused, like any other malformed one.
  *
  * The launcher binary is the packaged Desktop app itself, not a second artifact: a
  * reminder that needs a helper binary installed next to it is a reminder that silently
@@ -27,7 +39,12 @@ object JvmReminderFireCommand {
     const val COMMAND = "fire-reminder"
 
     /** A parsed, validated `fire-reminder` invocation. */
-    data class Request(val reminderId: ReminderId, val userId: UserId)
+    data class Request(
+        val reminderId: ReminderId,
+        val userId: UserId,
+        /** The fire moment the alarm was armed for; null when the unit carries none. */
+        val fireAt: Long? = null,
+    )
 
     /**
      * Parse [args] exactly as `fun main(args: Array<String>)` receives them, or return
@@ -59,24 +76,39 @@ object JvmReminderFireCommand {
     fun parse(args: Array<String>): Request? {
         val commandIndex = args.indexOfFirst { it == COMMAND }
         if (commandIndex < 0) return null
-        // The command is present: parse only the two id arguments it consumes.
+        // The command is present: parse only the arguments it consumes.
         // Return null for any malformed/mismatched invocation so a bad fire-reminder
         // command is never mistaken for a valid request or handled as a GUI launch.
-        val tail = args.drop(commandIndex + 1).take(2)
-        return try {
-            val cmd = FireReminderCli()
-            cmd.parse(tail)
-            val reminderId = cmd.reminderId.takeIf { it.isNotBlank() } ?: return null
-            val userId = cmd.userId.takeIf { it.isNotBlank() } ?: return null
-            Request(ReminderId(reminderId), UserId(userId))
-        } catch (_: Exception) {
-            null
-        }
+        return parseArguments(args.drop(commandIndex + 1).take(3))
+    }
+
+    /** Parses the arguments after the command; null for any malformed invocation. */
+    private fun parseArguments(arguments: List<String>): Request? {
+        val parsed =
+            try {
+                val cmd = FireReminderCli()
+                cmd.parse(arguments)
+                Triple(cmd.reminderId, cmd.userId, cmd.fireAt)
+            } catch (_: Exception) {
+                return null
+            }
+        val (reminderId, userId, fireAtText) = parsed
+        if (reminderId.isBlank() || userId.isBlank()) return null
+        // A moment that is present but not a number is malformed, not absent: the unit
+        // was written by something that did not understand the contract, and firing it
+        // with no expectation would show the notification the delivery was told to skip.
+        val fireAt =
+            when (fireAtText) {
+                null -> null
+                else -> fireAtText.toLongOrNull() ?: return null
+            }
+        return Request(ReminderId(reminderId), UserId(userId), fireAt)
     }
 
     private class FireReminderCli : CliktCommand(name = COMMAND) {
         val reminderId: String by argument()
         val userId: String by argument()
+        val fireAt: String? by argument(name = "fireAt").optional()
 
         override fun run() = Unit
     }

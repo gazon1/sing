@@ -81,6 +81,8 @@ import com.singularity.todo.feature.pomodoro.PomodoroTaskListProvider
 import com.singularity.todo.feature.pomodoro.PomodoroTimer
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.reminders.AlarmManagerReminderScheduler
+import com.singularity.todo.feature.reminders.CrossProcessReminderLock
+import com.singularity.todo.feature.reminders.ProcessLocalReminderLock
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.feature.settings.AiApiKeyMigration
 import kotlinx.coroutines.CoroutineDispatcher
@@ -352,6 +354,11 @@ actual fun platformModule(): Module =
         single<NotificationSettingsPort> { AndroidNotificationSettingsPort(get()) }
 
         // ─── Reminder Scheduler ────────────────────────────────────────────
+
+        // The app owns its reminders and fires them itself, so the in-process mutex of
+        // the reminder coordinator is the whole guarantee: there is no second process
+        // that could deliver a reminder behind the app's back.
+        single<CrossProcessReminderLock> { ProcessLocalReminderLock }
 
         single<ReminderScheduler> {
             AlarmManagerReminderScheduler(get(), get(), get())
