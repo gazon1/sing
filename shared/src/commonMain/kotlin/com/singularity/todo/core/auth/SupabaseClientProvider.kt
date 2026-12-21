@@ -121,6 +121,17 @@ open class SupabaseClientProvider(
      */
     open suspend fun auth(): Auth? = client()?.auth
 
+    /**
+     * The configuration the app is pointed at right now, or null when there is none.
+     *
+     * The client is the expensive thing and this is the cheap one, so the
+     * provider caches the client and re-reads the configuration. A caller that
+     * needs to know *where* the app is pointed - the sync layer, which has to
+     * know whether this project has a binary ingress - asks here rather than
+     * reading the store itself.
+     */
+    open suspend fun config(): SupabaseConfig? = resolver.resolve(store)
+
     private fun build(config: SupabaseConfig): SupabaseClient =
         createSupabaseClient(config.url, config.anonKey) {
             install(Auth) {

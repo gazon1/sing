@@ -647,6 +647,12 @@ jobs:
             echo "::notice::the push has no previous revision (github.event.before is the zero SHA) — the contract is compared against the default base branch instead"
           fi
           python3 scripts/check-buf-breaking.py
+      # The JSON sync client may leave the tree only with measured numbers
+      # behind it — the Protobuf traffic share, the Protobuf failure rate and
+      # the end of the support window for the old clients. The same command
+      # the local run uses: `python3 scripts/check-sync-json-removal.py`.
+      - name: the JSON sync client may go
+        run: python3 scripts/check-sync-json-removal.py
       - name: the test profiles agree with the repository
         run: python3 scripts/check-test-profiles.py
 

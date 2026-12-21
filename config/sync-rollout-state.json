@@ -1,0 +1,7 @@
+{
+  "jsonSyncClient": "shared/src/commonMain/kotlin/com/singularity/todo/core/sync/SupabaseSyncApiClient.kt",
+  "protobufTrafficShare": null,
+  "protobufFailureRate": null,
+  "supportWindowEndsAt": null,
+  "note": "The binary ingress is not deployed yet, so the Protobuf traffic is not measured. The JSON sync client stays in the code until the numbers below are real."
+}

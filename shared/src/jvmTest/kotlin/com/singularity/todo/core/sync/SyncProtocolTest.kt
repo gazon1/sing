@@ -49,7 +49,6 @@ class SyncProtocolTest {
     fun `BatchPushRequest serializes correctly`() {
         val request =
             BatchPushRequest(
-                protocolVersion = 1,
                 deviceId = "device-1",
                 profileId = "work",
                 patches =
@@ -59,13 +58,18 @@ class SyncProtocolTest {
                             entityId = "e1",
                             entityType = DocType.Note,
                             baseVersion = 0L,
+                            protocolVersion = 1,
                         ),
                     ),
             )
 
         val serialized = json.encodeToString(request)
         assertTrue(serialized.contains("\"deviceId\":\"device-1\""))
+        // The version belongs to the patch: it is the one the server reads,
+        // and a second one on the request would be a promise the server
+        // never keeps.
         assertTrue(serialized.contains("\"protocolVersion\":1"))
+        assertEquals(1, request.patches.single().protocolVersion)
         assertTrue(
             serialized.contains("\"profileId\":\"work\""),
             "the server requires a profile on every patch, so it is part of the request",
