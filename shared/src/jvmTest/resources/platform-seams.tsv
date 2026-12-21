@@ -66,6 +66,7 @@ SecureStoragePort|seam|AndroidSecureStorage|JvmSecureStorage|real|injected|-|
 FileSystem|seam|AndroidFileSystem|JvmFileSystem|real|injected|-|
 HostEnvironmentPort|seam|AndroidHostEnvironment|JvmHostEnvironment|real|injected|-|
 DeviceMetadata|seam|AndroidDeviceMetadata|JvmDeviceMetadata|real|injected|-|Display metadata for the device registry: Android reads the user-visible device name setting or Build.MODEL, desktop reads the host name or a neutral label. Neither reads a hardware identifier, MAC, IMEI or serial.
+BuildProfilePort|seam|AndroidBuildProfile|JvmBuildProfile|real|injected|-|Which Supabase project this build talks to. Neither half is inert: Android reads the profile the manifest of the variant declares (the debug manifest says development, the release manifest says production) and the desktop is a developer's tool, so it says development. The answer decides which pair of the generated configuration the application reads, so a wrong one points a release build at the development database.
 FileRevealer|seam|AndroidFileRevealer|JvmFileRevealer|real|injected|-|
 FileSourceFactory|seam|AndroidFileSourceFactory|JvmFileSourceFactory|real|injected|-|
 SharePort|seam|AndroidSharePort|JvmSharePort|real|injected|-|
