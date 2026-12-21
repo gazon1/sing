@@ -1080,6 +1080,17 @@ jobs:
       - name: The schema of the application configuration holds
         run: APP_CONFIG_SCHEMA_PKL=1 python3 -m unittest discover -s scripts/tests -p 'test_app_config_schema.py' -t scripts/tests -v
 
+      # The gate of the release build: the release names a production project.
+      #
+      # The gate reads the EVALUATED configuration and refuses a release that
+      # names a development project and no production one — the release would
+      # ship a build-time configuration of no project at all. The lane names
+      # no project, so the gate allows this build, and the task running at all
+      # is what the lane proves: the gate of the release build is wired and it
+      # is reachable.
+      - name: The release build names a production project
+        run: ./gradlew :shared:checkProductionAppConfig
+
       # The runtime graphs, read as reports. The Pkl tools belong to a task and
       # to nothing else, and the reports are the evidence that they stayed
       # there: an evaluator inside a shipped artifact would not fail a test.
@@ -1440,6 +1451,13 @@ jobs:
       # a check that passed.
       - name: The schema of the application configuration holds
         run: APP_CONFIG_SCHEMA_PKL=1 python3 -m unittest discover -s scripts/tests -p 'test_app_config_schema.py' -t scripts/tests -v
+
+      # The gate of the release build — see the other app-config lane for what
+      # it says. It runs in this lane and in that one: the two jobs are
+      # separate signals for separate pull requests, and a check that runs in
+      # one of them is a check that does not run in the other.
+      - name: The release build names a production project
+        run: ./gradlew :shared:checkProductionAppConfig
 
       - name: No Pkl artifact reaches a runtime
         run: python3 scripts/check-app-config-runtime-deps.py --gradle ./gradlew

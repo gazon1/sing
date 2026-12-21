@@ -4,7 +4,7 @@ date: 2026-12-16
 status: accepted
 tags: ["config", "pkl", "build", "architecture"]
 issue: 3664
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # The Pkl app-config boundary: what Pkl owns, what it does not, and the order of the migration
@@ -105,8 +105,8 @@ the category, not by the directory, because the category is the decision.
 | 6 | `core/config/RemoteConfigSnapshot.kt` — `updateStoreType` | static app default / policy | `GOOGLE_PLAY` | the remote payload | yes | public | the in-app update flow | the update tests |
 | 7 | `core/llm/OpenAiConfig.kt` — `KEY_OPENAI` | secret location (the *value* is a secret) | none | secure storage | yes | **secret** | `core/llm`, `feature/ai` | `core/security` tests, `PlaintextTokenIsolationTest` |
 | 8 | `core/auth/SupabaseConfig.kt` — `KEY_URL`, `KEY_ANON_KEY` | secret location (the anon key is publishable) | none | see the Supabase section | yes | anon key is publishable, the *service-role* key never appears | `core/auth`, `core/sync` | `core/auth/SupabaseConfigResolverTest` |
-| 9 | `core/auth/SupabaseConfig.kt` — `buildTimeSupabaseConfig()` | environment input | none | see the Supabase section | yes | public | `SupabaseConfigResolver` | `core/auth/SupabaseConfigResolverTest`, `core/auth/BuildTimeSupabaseConfigTest` |
-| 10 | `config/app-config/parts/Supabase.pkl` — the Supabase endpoints (was: `androidApp/build.gradle.kts` — `SUPABASE_URL`, `SUPABASE_ANON_KEY`) | environment input | none | `SUPABASE_URL` / `SUPABASE_ANON_KEY`, then `local.properties` | yes | public | `core/auth/SupabaseConfig.android.kt` (the generated contract) | `core/auth/BuildTimeSupabaseConfigTest` |
+| 9 | `core/auth/SupabaseConfig.kt` — `buildTimeSupabaseConfig(profile)` | environment input | none | see the Supabase section | yes | public | `SupabaseConfigResolver` | `core/auth/SupabaseConfigResolverTest`, `core/auth/BuildTimeSupabaseConfigTest` |
+| 10 | `config/app-config/parts/Supabase.pkl` — the development and the production Supabase pair (was: `androidApp/build.gradle.kts` — `SUPABASE_URL`, `SUPABASE_ANON_KEY`) | environment input | none | `SUPABASE_URL` / `SUPABASE_ANON_KEY` / `SUPABASE_PRODUCTION_URL` / `SUPABASE_PRODUCTION_ANON_KEY`, then `local.properties` | yes | public | `core/auth/SupabaseConfig.android.kt` (the generated contract) | `core/auth/BuildTimeSupabaseConfigTest` |
 | 11 | `config/app-config/parts/Google.pkl` — the OAuth client id (was: `androidApp/build.gradle.kts` — `GOOGLE_CLIENT_ID`) | environment input | none | `GOOGLE_CLIENT_ID`, then `local.properties` | yes | public | `feature/calendarSync/auth/GoogleClientIdConfig.android.kt` (the generated contract) | `feature/calendarSync/auth/BuildTimeGoogleClientIdTest` |
 | 12 | `feature/calendarSync/auth/GoogleClientIdConfig.kt` — `KEY_CLIENT_ID` | user setting (namespaced, not secret) | none | see the Google section | yes | public | `feature/calendarSync/auth` | `GoogleClientIdResolverTest` |
 | 13 | `androidApp/build.gradle.kts` — `TEST_AUTH_BYPASS` | build flag | `true` in debug, `false` in release | `-PtestAuthBypass` | yes | public | `androidApp` only | E2E smoke flows |
@@ -170,6 +170,14 @@ can start.
   ONE nullable value, so a half-pair is not a configuration and not a
   half-configuration either. There is no is-this-a-development-build flag that
   could disagree with that.
+- **The VARIANT names its pair, and the pair is one of two (#3850).** The schema
+  declares a development pair and a production pair, and the manifest of the Android
+  variant declares which of the two the build is: the debug manifest names the
+  development one, the release manifest names the production one. The selection is
+  at runtime and never falls back: a release build whose production pair is absent
+  has NO build-time configuration, and never the development pair. The release build
+  stops at build time when it names a development project and no production one —
+  see `docs/decisions/2026-12-21-the-variant-declares-its-profile.md`.
 - **The anon key is not a secret.** It is a publishable identifier, shipped in every
   copy of the app and meant to be readable. The service-role key never appears in the
   config object, in the transport or in any build configuration. This is why the

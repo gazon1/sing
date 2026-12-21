@@ -401,6 +401,19 @@ detekt {
     )
 }
 
+// The release build names a PRODUCTION Supabase project, and the debug build
+// names the development one (#3850). The build stops when the release names a
+// development project and no production one: the release would ship a
+// build-time configuration of no project at all, and the message of the gate
+// names the values to supply.
+//
+// The gate reads the EVALUATED configuration of the library, so it is a task
+// of `:shared` and not a check of this build script: what it judges is what
+// the build decided, and not what the environment happened to carry.
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(":shared:checkProductionAppConfig")
+}
+
 // JUnit Platform (Jupiter) — the JVM unit tests.
 //
 // The tag filter is the same one every other module applies, so the

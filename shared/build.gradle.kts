@@ -899,6 +899,66 @@ val checkAppConfigPolicy =
         )
     }
 
+/**
+ * The gate of the release build: the release names a production project (#3850).
+ *
+ * The task reads the EVALUATED configuration — the same JSON the value channel
+ * turns into Kotlin — and not the environment: the evaluated configuration is
+ * what the build decided, after the policy and the schema have had their say
+ * about it.
+ */
+abstract class ProductionAppConfigCheck : Exec() {
+    /** The evaluated configuration the gate reads. */
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val evaluated: RegularFileProperty
+
+    /** Whether a release that names no production project at all stops the build. */
+    @get:Input
+    abstract val requireProduction: Property<Boolean>
+
+    /** The gate itself. */
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val gate: RegularFileProperty
+}
+
+//
+// The release build of the Android application stops when it names a
+// development project and no production one: the release would ship a
+// build-time configuration of no project at all. A build that names NO project
+// is a supported state — the application asks the user for one — so the gate
+// allows it, unless the packager asks for the strict rule with the
+// `appConfig.requireProductionSupabase` property.
+val checkProductionAppConfig =
+    tasks.register<ProductionAppConfigCheck>("checkProductionAppConfig") {
+        group = "verification"
+        description = "Refuses a release build that names no production Supabase project."
+        dependsOn(evaluateAppConfig)
+        evaluated.set(appConfigJson)
+        gate.set(rootProject.layout.projectDirectory.file("scripts/check-production-app-config.py"))
+        requireProduction.set(
+            providers
+                .gradleProperty("appConfig.requireProductionSupabase")
+                .map { it.toBoolean() }
+                .orElse(false),
+        )
+        executable = appConfigPython
+        val script = gate.get().asFile.absolutePath
+        val evaluatedFile = evaluated.get().asFile.absolutePath
+        val required = requireProduction.get()
+        argumentProviders.add(
+            CommandLineArgumentProvider {
+                buildList {
+                    add(script)
+                    add("--evaluated")
+                    add(evaluatedFile)
+                    if (required) add("--require")
+                }
+            },
+        )
+    }
+
 /** kotlinx-coroutines-debug agent for jvmTest only. */
 val coroutinesDebugAgent =
     configurations.create("coroutinesDebugAgent") {

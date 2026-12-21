@@ -176,7 +176,7 @@ class SupabaseUrlTest(unittest.TestCase):
 
         self.assertEqual(code, 0, f"{url!r} was refused: {diagnostics}")
         self.assertIsNotNone(evaluated)
-        self.assertEqual(evaluated["supabase"]["endpoints"]["url"], url)
+        self.assertEqual(evaluated["supabase"]["development"]["url"], url)
 
     def _refuses(self, url: str) -> None:
         code, diagnostics, _ = evaluate(
@@ -227,7 +227,7 @@ class SupabaseKeyTest(unittest.TestCase):
 
         self.assertEqual(code, 0, diagnostics)
         self.assertEqual(
-            evaluated["supabase"]["endpoints"]["anonKey"], PUBLISHABLE_KEY
+            evaluated["supabase"]["development"]["anonKey"], PUBLISHABLE_KEY
         )
 
     def test_the_secret_key_of_the_new_format_never_reaches_the_evaluator(self):
@@ -240,6 +240,82 @@ class SupabaseKeyTest(unittest.TestCase):
             )
 
         self.assertIn("SUPABASE_ANON_KEY", str(failure.exception))
+        self.assertNotIn(SECRET_KEY, str(failure.exception))
+
+
+class TheTwoPairsTest(unittest.TestCase):
+    """The development pair and the production pair are two values (#3850).
+
+    A release build talks to the production project and a debug build talks to
+    the development one, and the two are never the same. The schema declares
+    them as two PAIRS, so a build that names one of them names the other one
+    not at all — and a half pair is no pair, in either of them.
+    """
+
+    DEVELOPMENT_URL = "https://development.supabase.co"
+    PRODUCTION_URL = "https://production.supabase.co"
+
+    def test_the_development_pair_and_the_production_pair_are_independent(self):
+        code, diagnostics, evaluated = evaluate(
+            {
+                "SUPABASE_URL": self.DEVELOPMENT_URL,
+                "SUPABASE_ANON_KEY": PUBLISHABLE_KEY,
+                "SUPABASE_PRODUCTION_URL": self.PRODUCTION_URL,
+                "SUPABASE_PRODUCTION_ANON_KEY": PUBLISHABLE_KEY,
+            }
+        )
+
+        self.assertEqual(code, 0, diagnostics)
+        self.assertEqual(
+            evaluated["supabase"]["development"]["url"], self.DEVELOPMENT_URL
+        )
+        self.assertEqual(
+            evaluated["supabase"]["production"]["url"], self.PRODUCTION_URL
+        )
+
+    def test_the_production_pair_alone_is_a_configuration(self):
+        code, diagnostics, evaluated = evaluate(
+            {
+                "SUPABASE_PRODUCTION_URL": self.PRODUCTION_URL,
+                "SUPABASE_PRODUCTION_ANON_KEY": PUBLISHABLE_KEY,
+            }
+        )
+
+        self.assertEqual(code, 0, diagnostics)
+        self.assertIsNone(evaluated["supabase"].get("development"))
+        self.assertEqual(
+            evaluated["supabase"]["production"]["url"], self.PRODUCTION_URL
+        )
+
+    def test_a_half_production_pair_is_no_pair(self):
+        code, diagnostics, evaluated = evaluate(
+            {"SUPABASE_PRODUCTION_URL": self.PRODUCTION_URL}
+        )
+
+        self.assertEqual(code, 0, diagnostics)
+        self.assertIsNone(evaluated["supabase"].get("production"))
+
+    def test_the_production_url_is_held_to_the_same_rule(self):
+        code, diagnostics, _ = evaluate(
+            {
+                "SUPABASE_PRODUCTION_URL": "https://exa mple.supabase.co",
+                "SUPABASE_PRODUCTION_ANON_KEY": PUBLISHABLE_KEY,
+            }
+        )
+
+        self.assertNotEqual(code, 0, "a malformed production URL was accepted")
+        self.assertIn("url", diagnostics)
+
+    def test_the_secret_key_of_the_new_format_never_reaches_the_production_pair(self):
+        with self.assertRaises(policy.PolicyError) as failure:
+            evaluate(
+                {
+                    "SUPABASE_PRODUCTION_URL": self.PRODUCTION_URL,
+                    "SUPABASE_PRODUCTION_ANON_KEY": SECRET_KEY,
+                }
+            )
+
+        self.assertIn("SUPABASE_PRODUCTION_ANON_KEY", str(failure.exception))
         self.assertNotIn(SECRET_KEY, str(failure.exception))
 
 

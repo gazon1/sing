@@ -104,7 +104,7 @@ class AuthViewModelTest {
     ): AuthViewModel {
         val provider =
             SupabaseClientProvider(
-                resolver = SupabaseConfigResolver(idGenerator = FixedIds()),
+                resolver = SupabaseConfigResolver(idGenerator = FixedIds(), buildTime = { null }),
                 store = storage,
                 sessionStore =
                     SecureSessionManager(
@@ -286,7 +286,7 @@ class AuthViewModelTest {
         runTest {
             val provider =
                 SupabaseClientProvider(
-                    SupabaseConfigResolver(FixedIds()),
+                    SupabaseConfigResolver(FixedIds(), buildTime = { null }),
                     storage,
                     SecureSessionManager(
                         log = testLogger(),

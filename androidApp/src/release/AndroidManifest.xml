@@ -1,0 +1,29 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!--
+          The Supabase project this build talks to (#3850).
+
+          A release build talks to the PRODUCTION project, and a debug build
+          talks to the development one. The declaration lives in the manifest of
+          the variant, so the two builds carry two different answers and neither
+          of them has to be told which is which: the manifest of the APK says
+          it, and the application reads it.
+
+          It is a manifest attribute and not a build field: a build field would
+          put the answer of the debug build into every copy of the application,
+          and the release copy would carry the development project beside the
+          production one.
+
+          A release build that names no project at all is a release build that
+          ships no build-time configuration: the application asks the user for a
+          project, which is the state a checkout without a project is in. The
+          build that refuses it is the release gate — see
+          `scripts/check-production-app-config.py`.
+        -->
+        <meta-data
+            android:name="com.singularity.todo.buildProfile"
+            android:value="production" />
+    </application>
+
+</manifest>

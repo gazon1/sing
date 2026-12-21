@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""The build-time configuration is the SAME contract for every variant.
+"""The build-time configuration is ONE contract, and every variant reads its OWN half.
 
 Issue #3668 asks that a release build never inherit a debug-only Supabase
-fallback. The question behind that requirement is a question about the
-BUILD, not about a flag: where do the values of the configuration come from,
-and can a variant decide on its own what they are?
+fallback. Issue #3850 asks for the other half of the same requirement: a
+release build that talks to the PRODUCTION project, and a debug build that
+talks to the development one. The question behind both is a question about
+the BUILD, not about a flag: where do the values of the configuration come
+from, and can a variant decide on its own what they are?
 
 The answers the repository gives are these:
 
@@ -15,12 +17,19 @@ The answers the repository gives are these:
   plugin has no build-type-specific source set to put it in;
 * no Android build type declares a Supabase or a Google value of its own —
   there is no debug-only value that a release build could inherit, because
-  there is no variant-specific value at all.
+  there is no variant-specific value at all. What a variant declares is its
+  PROFILE, and the profile names a pair of the one contract: the debug
+  manifest names the development pair and the release manifest names the
+  production one;
+* the release build stops when it names a development project and no
+  production one — the gate of the release build reads the evaluated
+  configuration and says which values to supply.
 
-The assertions read the two build scripts and say what they must contain. The
-FACT that the variants carry the same values is proven by real builds — the
-debug and the release compilation of the Android application — and the
-outcome of that build is reported with the change.
+The assertions read the two build scripts and the manifests of the two
+variants and say what they must contain. The FACT that the variants read
+their own half is proven by real builds — the debug and the release assembly
+of the Android application — and the outcome of those builds is reported with
+the change.
 """
 
 import pathlib
@@ -30,6 +39,11 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 SHARED_BUILD = ROOT / "shared" / "build.gradle.kts"
 ANDROID_BUILD = ROOT / "androidApp" / "build.gradle.kts"
+DEBUG_MANIFEST = ROOT / "androidApp" / "src" / "debug" / "AndroidManifest.xml"
+RELEASE_MANIFEST = ROOT / "androidApp" / "src" / "release" / "AndroidManifest.xml"
+
+#: The attribute the manifest of a variant declares its profile with.
+PROFILE_ATTRIBUTE = "com.singularity.todo.buildProfile"
 
 
 def _block(text: str, opening: str) -> str | None:
@@ -121,6 +135,46 @@ class TheAndroidVariantsTest(unittest.TestCase):
             [],
             "a build type declares a Google client id — the id of the configuration belongs "
             "to the generated contract and not to a variant",
+        )
+
+
+class TheVariantProfileTest(unittest.TestCase):
+    """The variant declares its PROFILE, and the profile names a pair (#3850).
+
+    The manifest of a variant is the one place a variant says what it is, and
+    the merged manifest of the APK is what the application reads. A build field
+    would put the answer of the debug build into every copy of the application.
+    """
+
+    def test_the_debug_manifest_declares_the_development_profile(self):
+        self.assertTrue(
+            DEBUG_MANIFEST.is_file(),
+            "the debug manifest of the Android application does not exist",
+        )
+        text = DEBUG_MANIFEST.read_text(encoding="utf-8")
+
+        self.assertIn(PROFILE_ATTRIBUTE, text, "the debug manifest declares no profile")
+        self.assertIn('android:value="development"', text)
+
+    def test_the_release_manifest_declares_the_production_profile(self):
+        self.assertTrue(
+            RELEASE_MANIFEST.is_file(),
+            "the release manifest of the Android application does not exist — a release build "
+            "would fall back to what the build is, and the two would not be told apart",
+        )
+        text = RELEASE_MANIFEST.read_text(encoding="utf-8")
+
+        self.assertIn(PROFILE_ATTRIBUTE, text, "the release manifest declares no profile")
+        self.assertIn('android:value="production"', text)
+
+    def test_the_release_build_depends_on_the_gate_of_the_production_project(self):
+        text = ANDROID_BUILD.read_text(encoding="utf-8")
+
+        self.assertIn(
+            ":shared:checkProductionAppConfig",
+            text,
+            "the release build does not consult the gate — a release that names a development "
+            "project and no production one would ship without saying anything",
         )
 
 

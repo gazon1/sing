@@ -1,11 +1,22 @@
-// The build-time Supabase configuration (#3668).
+// The build-time Supabase configuration (#3668, #3850).
 //
-// The module reads the two values the build approves, and it declares
-// them as ONE value: the pair. The pair is all-or-nothing — a URL without a
-// key is not a configuration, it is half of one — and the shape says so: the
-// property is a nullable object, and the object holds both halves. A
-// checkout with neither, or with one of the two, has no build-time
-// configuration, and the application asks the user for one.
+// The module reads the values the build approves, and it declares them in
+// PAIRS: the pair of the development project and the pair of the production
+// project. A pair is all-or-nothing — a URL without a key is not a
+// configuration, it is half of one — and the shape says so: the property is
+// a nullable object, and the object holds both halves. A checkout with
+// neither, or with one of the two, has no build-time configuration, and the
+// application asks the user for one.
+//
+// WHY TWO PAIRS AND NOT ONE (#3850)
+//
+// A release build must point at the production project and a debug build at
+// the development one, and the two must never be confused: a release that
+// silently inherits the development project is a release that talks to the
+// wrong database. The two pairs are therefore two DIFFERENT values with two
+// different names, and the application picks the one its build declares. A
+// single pair could not carry that: it would be one value that both variants
+// share, and the variant that must not have it would have it anyway.
 //
 // The values are NOT declared here: they come from the environment, through
 // the allow-list (`config/app-config/approved-environment.tsv`), and the
@@ -19,11 +30,21 @@
 
 module com.singularity.todo.core.config.Supabase
 
-/// The URL the build supplies. Empty when the build supplies none.
+/// The URL of the development project the build supplies. Empty when the
+/// build supplies none.
 hidden rawUrl: String = read("env:SUPABASE_URL")
 
-/// The publishable anon key the build supplies. Empty when it supplies none.
+/// The publishable anon key of the development project the build supplies.
+/// Empty when it supplies none.
 hidden rawAnonKey: String = read("env:SUPABASE_ANON_KEY")
+
+/// The URL of the production project the build supplies. Empty when the
+/// build supplies none.
+hidden rawProductionUrl: String = read("env:SUPABASE_PRODUCTION_URL")
+
+/// The publishable anon key of the production project the build supplies.
+/// Empty when it supplies none.
+hidden rawProductionAnonKey: String = read("env:SUPABASE_PRODUCTION_ANON_KEY")
 
 /// The two halves of the configuration, and the constraints they answer to.
 class Endpoints {
@@ -51,9 +72,16 @@ class Endpoints {
   anonKey: String(length > 0)
 }
 
-/// The build-time configuration, or null when the build supplies no complete
+/// The development configuration, or null when the build supplies no complete
 /// pair. A half-pair is not a configuration: it is the state in which the
 /// application cannot tell "not configured" from "configured wrongly".
-endpoints: Endpoints? =
+development: Endpoints? =
   if (rawUrl.isEmpty || rawAnonKey.isEmpty) null
   else new Endpoints { url = rawUrl; anonKey = rawAnonKey }
+
+/// The production configuration, or null when the build supplies no complete
+/// pair. The same rule as the development one: a half-pair is not a
+/// configuration.
+production: Endpoints? =
+  if (rawProductionUrl.isEmpty || rawProductionAnonKey.isEmpty) null
+  else new Endpoints { url = rawProductionUrl; anonKey = rawProductionAnonKey }

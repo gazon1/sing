@@ -103,9 +103,16 @@ class AllowlistTest(unittest.TestCase):
 
         self.assertEqual(
             [variable.name for variable in approved],
-            ["SUPABASE_URL", "SUPABASE_ANON_KEY", "GOOGLE_CLIENT_ID"],
+            [
+                "SUPABASE_URL",
+                "SUPABASE_ANON_KEY",
+                "SUPABASE_PRODUCTION_URL",
+                "SUPABASE_PRODUCTION_ANON_KEY",
+                "GOOGLE_CLIENT_ID",
+            ],
             "the approved environment is the build-time configuration of the application, "
-            "and nothing else",
+            "and nothing else — the two Supabase pairs are the build-time configuration of "
+            "the two variants (#3850)",
         )
 
     def test_the_production_allowlist_declares_no_secret(self):

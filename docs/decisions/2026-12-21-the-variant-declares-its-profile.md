@@ -1,0 +1,127 @@
+---
+title: "The variant declares its profile, and the profile names a pair of the configuration"
+date: 2026-12-21
+status: accepted
+tags: ["config", "pkl", "build", "android", "architecture"]
+issue: 3850
+---
+
+# The variant declares its profile, and the profile names a pair of the configuration
+
+## Context
+
+The build-time Supabase configuration used to be ONE pair, and every build of the
+Android application carried it: the values in `androidApp/build.gradle.kts` were in
+`defaultConfig`, so a debug build and a release build pointed at the same project.
+PR #3832 moved the pair into the Pkl contract (`config/app-config/parts/Supabase.pkl`)
+and kept the behaviour, because the issue it answers (#3668) asks for the values to
+move and not for the variants to differ.
+
+Issue #3850 asks for the other half: a debug build talks to the DEVELOPMENT project
+and a release build talks to the PRODUCTION one, a release build stops with an
+actionable message when the production configuration is missing, and a release never
+inherits the development values.
+
+Two facts of this build decide what the answer may be.
+
+The first is that the generated configuration is ONE artifact. The Kotlin Multiplatform
+plugin compiles the Android target of the library ONCE — there is no build-type
+source set to put a second copy of the generated Kotlin in, and the generated
+configuration is registered on `commonMain` so that the Android application and the
+desktop application read the same contract. A variant therefore cannot have its own
+COMPILED values, and any answer that needs them has to change the architecture of
+the generation.
+
+The second is that the Android application has TWO build types and TWO manifests.
+The manifest of a variant is the one place a variant says what it is, and the merged
+manifest is what the application reads at runtime.
+
+## Idea
+
+- Declare TWO pairs in the schema — the development one and the production one — and
+  let the build read them through the allow-list as two different names.
+- Let the VARIANT declare which pair it is, through a manifest attribute, and read
+  that declaration at runtime. The application then picks the pair its own APK
+  names.
+- Keep the BUILD honest about it: a release build that names a development project
+  and no production one stops, with a message that names the values to supply.
+
+## Decision
+
+**The schema declares two pairs.** `config/app-config/parts/Supabase.pkl` declares
+`development` and `production`, each of them the same all-or-nothing pair of a URL
+and a publishable anon key, each of them optional. The build reads them through
+`SUPABASE_URL` / `SUPABASE_ANON_KEY` and `SUPABASE_PRODUCTION_URL` /
+`SUPABASE_PRODUCTION_ANON_KEY`, with the local keys `supabase.url` /
+`supabase.anonKey` and `supabase.production.url` / `supabase.production.anonKey`.
+The pair rule, the URL rule and the key rule are the rules of the schema, and they
+are the same for both pairs.
+
+**The variant declares its profile.** `androidApp/src/debug/AndroidManifest.xml`
+declares `com.singularity.todo.buildProfile` as `development`, and
+`androidApp/src/release/AndroidManifest.xml` declares it as `production`. The
+application reads the attribute from the merged manifest
+(`core/config/AndroidBuildProfile`), and the desktop application is a development
+project by definition (`core/config/JvmBuildProfile`).
+
+**The profile selects, and it never falls back.** `selectBuildTimeSupabaseConfig`
+returns the pair the profile names and nothing else: a release build whose
+production pair is absent has NO build-time configuration, and never the
+development pair. A build that declares no profile is resolved by what the build IS
+— a debuggable build is a development build — so an APK that lost the attribute
+still points where it belongs.
+
+**The release build stops.** `scripts/check-production-app-config.py` reads the
+EVALUATED configuration and refuses a release that names a development project and no
+production one; `:shared:checkProductionAppConfig` runs it, and the release build of
+the application depends on that task. A build that names NO project at all is a
+supported state — the application asks the user for one — and the gate allows it,
+unless the packager asks for the strict rule with
+`-PappConfig.requireProductionSupabase=true`.
+
+**The user still wins.** Nothing here touches the precedence of the resolver: a
+stored project beats the build-time pair on every platform and in every variant.
+
+## Rationale
+
+- **The pair is the unit, and there are two of them.** One pair with two names was
+  the alternative: the same schema, the same shape, one value per environment. It
+  cannot carry the requirement: the variant that must NOT have the value would have
+  it anyway, and a release that inherited it would talk to the development database.
+- **The manifest is the declaration a variant can make.** A build field would put
+  the answer of the debug build into every copy of the application; a build-time
+  value would need a second generated artifact and a second generation
+  architecture. The manifest of the variant is already there, is already merged into
+  the APK, and is already per-variant.
+- **The gate is the build half of the same rule.** The runtime half decides which
+  pair the application reads; the build half says so at build time, when a packager
+  can still do something about it. The gate reads the evaluated configuration and
+  not the environment, so it judges what the build decided and not what the
+  environment happened to carry.
+- **Absence stays a supported state.** A checkout without a project is a supported
+  checkout, and the application asks the user for one. The gate refuses only the
+  state in which the build clearly meant to ship a project and named the wrong one.
+
+## Consequences
+
+- The generated Kotlin carries BOTH pairs, and the release APK therefore contains the
+  development anon key beside the production one. The key is publishable, and the
+  release never reads the development pair — but a reader of the APK can see it.
+- The debug and the release builds of the application differ in their manifests and
+  in nothing else: the compiled contract is one, and the selection happens at
+  runtime.
+- A packager who always ships a project passes
+  `-PappConfig.requireProductionSupabase=true` and gets a release that stops when
+  the production pair is missing.
+- The Google client id is NOT split: it names the Cloud project the build signs in
+  with, and both variants sign in with the same one. Splitting it is a separate
+  decision and is not made here.
+
+## Links
+
+- #3668 — the unification of the Android and the Desktop build-time configuration
+- #3850 — the variant-specific Supabase configuration
+- `docs/decisions/2026-12-16-the-pkl-app-config-boundary.md` — the boundary this
+  decision refines
+- `config/app-config/parts/Supabase.pkl` — the schema of the two pairs
+- `scripts/check-production-app-config.py` — the gate of the release build

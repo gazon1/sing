@@ -1,5 +1,7 @@
 package com.singularity.todo.core.auth
 
+import com.singularity.todo.core.config.BuildProfile
+
 /**
  * JVM/Desktop: the build-time configuration the Pkl configuration declares,
  * and the runtime override that comes before it.
@@ -15,7 +17,8 @@ package com.singularity.todo.core.auth
  * application reads. The packaged application sets no system properties, so
  * it cannot produce a build-time configuration of its own.
  */
-actual fun buildTimeSupabaseConfig(): BuildTimeSupabaseConfig? = runtimeSupabaseConfig() ?: generatedSupabaseConfig()
+actual fun buildTimeSupabaseConfig(profile: BuildProfile): BuildTimeSupabaseConfig? =
+    runtimeSupabaseConfig() ?: generatedSupabaseConfig(profile)
 
 /**
  * The configuration the system properties name, or null when they name none.

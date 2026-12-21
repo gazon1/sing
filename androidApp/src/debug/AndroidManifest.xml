@@ -7,6 +7,24 @@
     -->
     <application>
         <!--
+          The Supabase project this build talks to (#3850).
+
+          A debug build talks to the DEVELOPMENT project, and the release build
+          talks to the PRODUCTION one. The declaration lives in the manifest of
+          the variant, so the two builds carry two different answers and neither
+          of them has to be told which is which: the manifest of the APK says
+          it, and the application reads it.
+
+          It is a manifest attribute and not a build field: a build field would
+          put the answer of the debug build into every copy of the application,
+          and the release copy would carry the development project beside the
+          production one.
+        -->
+        <meta-data
+            android:name="com.singularity.todo.buildProfile"
+            android:value="development" />
+
+        <!--
           The host for instrumented Compose tests. `createAndroidComposeRule`
           launches it from the app under test's process, so the declaration has
           to live in the app's manifest, not in the test APK's — a test-APK

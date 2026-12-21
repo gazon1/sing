@@ -1,6 +1,7 @@
 package com.singularity.todo.core.auth
 
 import com.singularity.todo.core.config.AppConfigValues
+import com.singularity.todo.core.config.BuildProfile
 import com.singularity.todo.core.ids.IdGenerator
 
 /**
@@ -42,22 +43,58 @@ data class SupabaseConfig(val url: String, val anonKey: String) {
 data class BuildTimeSupabaseConfig(val url: String, val anonKey: String)
 
 /**
- * The build-time configuration the Pkl configuration declares, or null when
- * the build declared none.
+ * The build-time configuration the Pkl configuration declares for the given
+ * profile, or null when the build declared none.
  *
  * The values come from the generated application configuration: the build
  * evaluates the Pkl modules of `config/app-config`, and the Pkl modules read
- * the two values the allow-list approves. Both platforms read the SAME
- * contract, so a checkout that configures a project configures it for the
- * Android application and for the desktop one alike.
+ * the values the allow-list approves. Both platforms read the SAME contract,
+ * so a checkout that configures a project configures it for the Android
+ * application and for the desktop one alike.
  *
  * The pair is all-or-nothing, and the pair rule is in the schema: the Pkl
  * module declares the two values as ONE value, and a checkout with half a
  * pair has no build-time configuration at all.
+ *
+ * The profile is a PART of the contract and not a filter over it (#3850): the
+ * configuration declares a pair for the development project and a pair for the
+ * production one, and the build reads the pair its own profile names. A
+ * profile that names a pair the build did not supply has no configuration —
+ * the release never inherits the development pair, not even when the
+ * development pair is the only one there is.
  */
-fun generatedSupabaseConfig(): BuildTimeSupabaseConfig? =
-    AppConfigValues.config.supabase.endpoints?.let { endpoints ->
-        buildTimeSupabaseConfigOf(endpoints.url, endpoints.anonKey)
+fun generatedSupabaseConfig(profile: BuildProfile): BuildTimeSupabaseConfig? {
+    val supabase = AppConfigValues.config.supabase
+    val development = supabase.development
+    val production = supabase.production
+    return selectBuildTimeSupabaseConfig(
+        profile = profile,
+        development = buildTimeSupabaseConfigOf(development?.url, development?.anonKey),
+        production = buildTimeSupabaseConfigOf(production?.url, production?.anonKey),
+    )
+}
+
+/**
+ * The configuration the profile names, out of the two the build declared.
+ *
+ * The rule is a FUNCTION and not a value, so that a test can say what a
+ * release does with a build-time configuration of the development project
+ * without a build that supplies one: the answer is NOTHING. The release
+ * never inherits the development pair — a release that talks to the
+ * development database is a release that writes to the wrong database, and
+ * the cost of that is paid by the data, not by the build.
+ *
+ * The function takes the two configurations and not the generated ones, so
+ * that the rule is about the VALUES and not about where they came from.
+ */
+fun selectBuildTimeSupabaseConfig(
+    profile: BuildProfile,
+    development: BuildTimeSupabaseConfig?,
+    production: BuildTimeSupabaseConfig?,
+): BuildTimeSupabaseConfig? =
+    when (profile) {
+        BuildProfile.DEVELOPMENT -> development
+        BuildProfile.PRODUCTION -> production
     }
 
 /**
@@ -83,14 +120,19 @@ fun buildTimeSupabaseConfigOf(
     }
 
 /**
- * The build-time configuration, or null when there is none.
+ * The build-time configuration of the given profile, or null when there is
+ * none.
  *
  * The platform owns the part it still owns: a runtime override on the JVM,
  * where a developer points the desktop application at a project without
  * rebuilding it. Everything else is the generated contract, on every
  * platform.
+ *
+ * The profile is a PARAMETER and not something the platform reads on its own:
+ * the platform does not know which project a build is for — the build does,
+ * and it says so through the profile it declares.
  */
-expect fun buildTimeSupabaseConfig(): BuildTimeSupabaseConfig?
+expect fun buildTimeSupabaseConfig(profile: BuildProfile): BuildTimeSupabaseConfig?
 
 /**
  * Resolves the configuration to use, preferring what the user or installer supplied.
@@ -103,7 +145,7 @@ expect fun buildTimeSupabaseConfig(): BuildTimeSupabaseConfig?
  */
 class SupabaseConfigResolver(
     private val idGenerator: IdGenerator,
-    private val buildTime: () -> BuildTimeSupabaseConfig? = ::buildTimeSupabaseConfig,
+    private val buildTime: () -> BuildTimeSupabaseConfig?,
 ) {
     companion object {
         /** Keys in the secure store. Public on purpose — they are not secrets either. */
