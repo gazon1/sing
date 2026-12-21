@@ -426,9 +426,20 @@ TEST_SOURCE_DIRS: dict[str, str] = {
 #: lane does not have — and the lane would go red on a suite that is supposed
 #: to be red without one. The map answers for the builds that run the suite,
 #: and this one does not.
+#:
+#: `:integration-tests` is in the default build too, and its suite is not part
+#: of it either: the migrations are applied to a REAL PostgreSQL, so the
+#: suite needs Docker and the Supabase CLI, it is the `migrations` profile
+#: (`config/test-profiles.properties`) and its own lane — the workflow that
+#: judges the merge of `dev` into `main` (ADR
+#: `docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md`). A map
+#: that named `:integration-tests:test` would send the affected-tests lane
+#: after five containers the lane does not have, and the lane would go red on
+#: a suite that is meant to run where a database exists.
 CONDITIONAL_SOURCE_SETS: tuple[str, ...] = (
     'pro/src/test',
     'sync-integration/src/test',
+    'integration-tests/src/test',
 )
 
 #: The source roots that hold production code — every root of the
