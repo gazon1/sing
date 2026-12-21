@@ -27,6 +27,30 @@
 -- 3. A patch that only deletes is still let through. The rows of a deleted
 --    profile are cleaned up by their own deletions, and refusing those would
 --    leave the server holding content under a namespace nobody can reach.
+-- 4. The account's writes are serialized again. `sync_batch_apply` takes the
+--    owner advisory lock that `2026-12-18-sync-profile-snapshot3-owner-lock.sql`
+--    gave it, and that `2026-12-18-sync-protocol-compatibility.sql` dropped when
+--    it re-created the function. Without it the snapshot's `boundaryLsn` stops
+--    being a commit watermark, and a concurrent delete of a profile and a write
+--    into its namespace are no longer ordered against each other. See the
+--    "The lock" section below.
+--
+-- ## The lock
+--
+-- `sync_owner_lock_key()` is one bigint per account, and both the snapshot and
+-- the writes of that account take the same transaction advisory lock. That is
+-- what makes `max(lsn)` a commit watermark rather than a statement about what a
+-- sequence has numbered: while the lock is held, no write of the account is in
+-- flight, so every event at or below the boundary has committed and its row is
+-- visible to the snapshot.
+--
+-- The lock belongs before the tombstone read and before the idempotency read,
+-- because both of those are answers about the account's state, and an answer
+-- taken while another transaction of the same account is still writing is not
+-- an answer about the account. It is taken after the authentication and the
+-- format checks, which are about the request rather than about the account.
+--
+-- See ADR `2026-12-18-the-owner-lock-serializes-sync-writes-and-the-profile-snapshot`.
 --
 -- ## Where the tombstone lives
 --
@@ -40,7 +64,7 @@
 --
 -- md5 of `pg_proc.prosrc` for each function in this file, as installed:
 --
---   bbf4fac0d8b6a8495e5fe3c346042493  sync_batch_apply(p_patches jsonb)
+--   5cb362030c42d1ab5d2eb76d141cdcbe  sync_batch_apply(p_patches jsonb)
 --
 -- The fingerprint is of the body the file installs, and the body is what the
 -- server runs: a mismatch later means the function drifted, not that somebody
@@ -48,9 +72,15 @@
 -- `select md5(prosrc) from pg_proc where proname = 'sync_batch_apply'`.
 --
 -- The body is the one `2026-12-18-sync-protocol-compatibility.sql` installed,
--- with the tombstone check added. It is re-created here rather than patched in
--- place because the server has no other way to change a function body: a
--- migration that says what it means is the whole of the change.
+-- with the tombstone check added and the owner lock restored. It is re-created
+-- here rather than patched in place because the server has no other way to
+-- change a function body: a migration that says what it means is the whole of
+-- the change.
+--
+-- The lock is restored rather than introduced here: it belongs to the account's
+-- writes, and the function that took it was re-created without it when the
+-- compatibility gate was added. A server that runs the migrations in order
+-- holds the lock again from this file onwards.
 --
 -- See ADR `2026-12-21-the-server-refuses-to-resurrect-a-deleted-profile.md`.
 
@@ -99,6 +129,22 @@ begin
     if jsonb_typeof(coalesce(p_patches, '[]'::jsonb)) <> 'array' then
         raise exception 'patches must be a json array' using errcode = '22023';
     end if;
+
+    -- The account's writes are serialized (ADR
+    -- `2026-12-18-the-owner-lock-serializes-sync-writes-and-the-profile-snapshot`).
+    --
+    -- The lock is taken here, before anything is read about the account: the
+    -- tombstone below, the idempotency ledger, the first write and the first
+    -- event. `sync_profile_snapshot()` takes the same lock, so while this
+    -- transaction holds it no write of this account is in flight and no snapshot
+    -- of this account is being read -- which is what makes the snapshot's
+    -- `boundaryLsn` a commit watermark rather than a statement about what a
+    -- sequence has numbered.
+    --
+    -- It is released when this transaction ends, whether it commits, rolls back
+    -- or fails, and it is keyed by the account, so two accounts never wait for
+    -- each other.
+    perform pg_catalog.pg_advisory_xact_lock(public.sync_owner_lock_key(v_owner));
 
     -- The compatibility policy (#3759). One place says which protocol versions the
     -- server accepts and which it emits; this function reads it rather than
@@ -259,11 +305,28 @@ begin
         -- profile are cleaned up by their own deletions, and refusing those would
         -- leave the server holding content under a namespace nobody can reach.
         v_target := case when v_type = 'profile' then v_entity else v_profile end;
-        v_cleans := not exists (
-            select 1
-            from jsonb_array_elements(v_ops) op
-            where op ->> 'field' is distinct from 'deletedAt'
-        );
+
+        -- A patch is a cleanup only when every one of its operations is a real
+        -- deletion: the field is `deletedAt` and the operation carries a value.
+        --
+        -- The value matters. The server writes the operation's value into the
+        -- row's document and turns it into the row's `deleted_at`, so an
+        -- operation that carries no value does not delete anything -- it writes
+        -- an empty tombstone over the one the server holds, and a row whose
+        -- document says "not deleted" is a row the account can see alive again.
+        -- Such an operation is not a deletion, and a patch that carries it is
+        -- refused like any other write into a dead namespace.
+        --
+        -- An empty set of operations is not a cleanup either: it deletes nothing,
+        -- and letting it past the check would answer a patch that changes
+        -- nothing as if the profile were alive.
+        v_cleans := jsonb_array_length(v_ops) > 0
+            and not exists (
+                select 1
+                from jsonb_array_elements(v_ops) op
+                where op ->> 'field' is distinct from 'deletedAt'
+                   or jsonb_typeof(coalesce(op -> 'value', 'null'::jsonb)) = 'null'
+            );
 
         if v_target is not null and v_target <> '' then
             select deleted_at into v_deleted
