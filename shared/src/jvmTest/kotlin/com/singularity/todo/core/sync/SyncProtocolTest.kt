@@ -166,6 +166,23 @@ class SyncProtocolTest {
     }
 
     @Test
+    fun `the profile refusal is terminal`() {
+        // The profile this patch belongs to is gone on the server, and the
+        // tombstone is final: the id is never given back, so the patch can never
+        // be delivered. A retry asks the same question and gets the same answer,
+        // so the client shelves the patch instead -- and the classification is
+        // what says so.
+        assertTrue(
+            SyncProtocol.PROFILE_DELETED in SyncProtocol.TERMINAL_ERRORS,
+            "the profile refusal is permanent, so it belongs to the terminal set",
+        )
+        assertFalse(
+            PatchResult("p1", ok = false, error = SyncProtocol.PROFILE_DELETED).isRetriable,
+            "the profile refusal must not spend the retry budget",
+        )
+    }
+
+    @Test
     fun `SyncEvent roundtrips`() {
         val event =
             SyncEvent(

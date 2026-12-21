@@ -513,15 +513,29 @@ internal class PushPhase(
         // Read here rather than in the default value: a default argument may not
         // call a suspend function, and the count is a read of the row's own state.
         val shelvedAfter = attempts ?: (outboxDao.attemptsOf(entity.patchId) ?: entity.attempts) + 1
-        StableJson.decodeFromString<DeltaPatch>(entity.payload).let { patch ->
-            shadowDao.release(
-                ownerId = entity.ownerId,
-                profileId = entity.profileId,
-                entityType = patch.entityType.key,
-                entityId = patch.entityId,
-                patchId = patch.patchId,
-            )
-        }
+        val patch = StableJson.decodeFromString<DeltaPatch>(entity.payload)
+
+        // The scope the patch belongs to.
+        //
+        // A patch that says nothing about its scope is a patch that was queued
+        // before the scope was a field of the patch, and the outbox row is the
+        // only thing left that says which profile it was queued under. The
+        // shelf keeps the payload as it is, so without this the profile would be
+        // lost with it -- and a shelved patch that no longer says which profile
+        // it belongs to cannot be put back where it came from.
+        //
+        // The row's own profile, not the profile that happens to be active: the
+        // patch is set aside because of what happened to it, so it stays that
+        // patch's.
+        val scoped = if (patch.profileId == null) patch.copy(profileId = entity.profileId) else patch
+
+        shadowDao.release(
+            ownerId = entity.ownerId,
+            profileId = entity.profileId,
+            entityType = scoped.entityType.key,
+            entityId = scoped.entityId,
+            patchId = scoped.patchId,
+        )
         deadLetterDao.insert(
             SyncDeadLetterEntity(
                 patchId = entity.patchId,
@@ -532,7 +546,15 @@ internal class PushPhase(
                 ownerId = entity.ownerId,
                 entityId = entity.entityId,
                 entityType = entity.entityType,
-                payload = entity.payload,
+                // The payload as it was, unless the patch had no scope of its
+                // own: then it is the payload with the scope filled in, so the
+                // shelf keeps what the patch belonged to.
+                payload =
+                    if (scoped == patch) {
+                        entity.payload
+                    } else {
+                        StableJson.encodeToString(scoped)
+                    },
                 createdAt = entity.createdAt,
                 failedAt = now(),
                 attempts = shelvedAfter,
