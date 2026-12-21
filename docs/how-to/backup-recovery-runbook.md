@@ -77,24 +77,37 @@ One **ZIP file**. Inside it:
 | Entry | What it is |
 |---|---|
 | `manifest.json` | The header: container version, app version, creation time, payload schema version, per-entity counts, SHA-256 checksum of the payload. |
-| `payload.json` | The content: the rows of your account, as JSON. |
+| `payload.pb` | The content: the rows of your account, in Protobuf. Every new archive carries it here. |
+| `payload.json` | The content of an archive written before the rollout: JSON then, Protobuf during the rollout. Such archives are still restored — the manifest says which encoding the bytes are in. |
 | `attachments/` | The bytes of your attachments, one file each. |
 
-Two version numbers travel in that file, and they mean different things:
+Four version numbers travel in that file, and they mean different things:
 
-- **Container version (currently 1)** — the ZIP layout: which entries exist and how
-  they are named.
+- **Container version (currently 2)** — the ZIP layout: which entries exist and how
+  they are named. Version 1 is the layout with the content in `payload.json`,
+  version 2 is the layout with it in `payload.pb`.
 - **Payload schema version (currently 9)** — the *shape of the content*: which
   fields a task record carries, how an enum is spelled, whether the payload can say
   a row was removed.
+- **Payload wire version (currently 1)** — the shape of the Protobuf encoding
+  itself. It moves when the schema file changes, and it is not the version of the
+  rows: an archive of rows in a newer shape is refused, and so is an archive whose
+  bytes are written in a newer wire shape.
+- **App version** — which build wrote the archive. It is written down for the
+  person reading the file and takes no part in reading it.
 
-Neither of them is the **Room schema version**. The Room version describes the
+None of them is the **Room schema version**. The Room version describes the
 app's own tables on disk — 58 in the current source tree, and on disk right now:
 the published v0.2.2 wrote 54 and v0.2.3-rc.7 writes 56. The payload version
 describes the archive file. They move independently: an app can add a table
 without changing the archive format, and a new field in an archive can be added
 without a database migration. Do not compare them, and do not read one as the
 other.
+
+None of these numbers is the version of the application either. An app can be
+released twice without the archive format changing at all, and the archive format
+can change without a new release of the app — that is what the wire version is
+for.
 
 The archive carries **your account's content** — tasks, notes, projects, tags,
 reminders, saved views, attachments and chat history, among others. It does **not**
@@ -114,7 +127,8 @@ is to find out that your backup does not work while there is still time to fix i
 - [ ] Copy the file **off the device** (cable, cloud drive, SD card). A file that only
       exists in the app's own storage is not a backup.
 - [ ] Verify the copy: the file opens as a ZIP, it contains `manifest.json`,
-      `payload.json` and `attachments/`, and the payload checksum in the manifest
+      `payload.pb` (or `payload.json` in an archive made before the rollout) and
+      `attachments/`, and the payload checksum in the manifest
       matches the payload (the restore refuses a mismatch, so a successful restore
       is itself the proof).
 - [ ] Restore it into a **separate profile** or a **test install** and compare:
@@ -171,6 +185,58 @@ Sync replicates your account to the project's Supabase backend, and it only carr
 what sync carries. It is not an archive: it has no file you own, and it is not the
 thing to restore from when you move a device. Keep using it, and keep making
 archives anyway.
+
+## When a restore refuses the archive
+
+A restore that refuses an archive **changes nothing**: not a task, not a note, not
+an attachment file. The refusal happens before the first row is written, so the
+account you already have is exactly as it was. That is worth knowing before you
+read the reasons below: a refusal is not a half-done restore, it is a refusal.
+
+The app names the reason. Here is what each one means and what you can do:
+
+| What the app says | What happened | What to do |
+|---|---|---|
+| "That archive's format is newer than this app" | the container version of the file is newer than this build reads | install a newer build of the app, or restore on a device that has one |
+| "That archive does not hold the contents its manifest promises" | the archive does not carry the entry its own manifest says carries the payload | the copy is damaged — copy the file again from the source |
+| "That archive holds its contents under more than one name" | the archive carries the payload twice, under two names | the copy is damaged or was edited — copy it again |
+| "That archive's format and its contents do not go together" | the container version and the encoding of the payload are not a pair this build reads | the file is not a backup this app wrote; do not force it |
+| "That archive's data is newer than this app" | the shape of the rows is newer than this build reads | same: a newer build, or an older archive |
+| "That archive is too old for this app to restore" | the archive is older than the oldest shape this build still reads | use the build that wrote it, or an archive made by a newer build |
+| "That archive's data format is newer than this app" | the payload's own wire version is newer than this build reads | a newer build; the archive itself is fine |
+| "That archive says it is written in a format this app does not read" | the manifest names an encoding nobody knows | the file was not written by this app; do not force it |
+| "That archive's contents do not match its manifest" | the bytes do not hash to what the manifest says | the copy is damaged — copy the file again from the source |
+| "That archive's manifest does not match what it carries" | the manifest's counts disagree with the rows inside | the copy is damaged or was edited — copy it again |
+| "That archive's contents are damaged" | the rows could not be read | the copy is damaged — copy it again from the source |
+| "That file is not a Singularity backup" | the archive was written by another app | check that you picked the right file |
+| "This backup could not be made because the account's data does not hold together" | the export refused: a link in the account points at a row that is not there | the export was refused and the previous archive is still there; fix the account (a task with a tag that was deleted, for example) and export again |
+| "That archive carries data that belongs to another profile" | the archive holds a chat row that another profile already owns | restore into the profile the archive was made from |
+
+Two of these are worth distinguishing, because they look alike from the outside:
+the **archive format** version is about the container (the ZIP layout), the
+**row schema** version is about what a task record looks like, and the **wire
+version** is about how those records are written in the Protobuf encoding. The
+app says which one it is; the reference is in
+[`docs/architecture/backup.md`](../architecture/backup.md).
+
+## Restoring from an archive written before the Protobuf rollout
+
+Archives written before the rollout are JSON, and they still restore: the app
+reads them, restores them, and **writes the next archive in Protobuf**. Nothing
+has to be converted by hand, and nothing has to be thrown away.
+
+The procedure is the ordinary one:
+
+1. Copy the old archive off the device, as usual.
+2. Restore it into a **separate profile** first, and compare the counts in the
+   manifest with what you see.
+3. Restore it into the real profile when the test restore looks right.
+4. Make a **new** archive with the current build. That one is written in
+   Protobuf, and it is the one to keep from now on.
+
+An old archive and a new archive are not interchangeable: a build that only knows
+JSON cannot read a new archive, and a new build reads both. So the archive you
+make after the restore is the one that travels with the next device.
 
 ## What Android's own backup does *not* do
 

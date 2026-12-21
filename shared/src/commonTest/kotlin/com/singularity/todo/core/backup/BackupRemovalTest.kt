@@ -47,7 +47,7 @@ class BackupRemovalTest {
     fun `the payload holds the rows that are gone`() {
         val payload =
             BackupPayload(
-                schemaVersion = BackupFormat.SCHEMA_VERSION,
+                schemaVersion = BackupFormat.json_schema_version,
                 removals = mapOf(BackupEntityKind.TASKS to listOf("t-1", "t-2")),
             )
 
@@ -68,7 +68,7 @@ class BackupRemovalTest {
     fun `the removals survive the trip through the archive's format`() {
         val payload =
             BackupPayload(
-                schemaVersion = BackupFormat.SCHEMA_VERSION,
+                schemaVersion = BackupFormat.json_schema_version,
                 removals = mapOf(BackupEntityKind.TASKS to listOf("t-1")),
             )
 
@@ -150,7 +150,7 @@ class BackupRemovalTest {
             "an old archive says nothing was removed — it cannot say anything else",
         )
         assertEquals(
-            BackupFormat.SCHEMA_VERSION,
+            BackupFormat.json_schema_version,
             payload.schemaVersion,
             "the migrated payload is the payload this build writes",
         )

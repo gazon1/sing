@@ -10,6 +10,7 @@ plugins {
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.kotlinxSerialization)
+    alias(libs.plugins.wire)
     // Koin Compiler Plugin — validates classic DSL (single { ... }) at compile time.
     // No @Single/@Factory annotations needed; koin-annotations 4.x is incompatible (see AGENTS.md).
     id("io.insert-koin.compiler.plugin")
@@ -242,6 +243,18 @@ kotlin {
     }
 
     sourceSets {
+        // The Wire-generated Protobuf sources (#3779) — the codec of the backup
+        // payload. The codegen writes them into `build/generated/source/wire`,
+        // and the generated Kotlin is plain Kotlin, so it belongs to `commonMain`:
+        // both targets — Android and JVM Desktop — compile the same payload types.
+        //
+        // The Pkl-generated configuration is NOT registered here: the Pkl codegen
+        // plugin (#3798) owns that registration, and two owners of one source
+        // directory is how the two drift.
+        commonMain {
+            kotlin.srcDir(layout.buildDirectory.dir("generated/source/wire"))
+        }
+
         // Production code that only the JVM and Android targets can compile, and that
         // both of them need. There is exactly one inhabitant today: the screen-inspector
         // runtime (`mcp/introspection`), which the desktop tool-server host drives and
@@ -351,6 +364,9 @@ kotlin {
 
             // Serialization
             implementation(libs.kotlinx.serialization.json)
+
+            // Wire (Protobuf) runtime for backup payload
+            implementation(libs.wire.runtime)
 
             // Koin
             implementation(libs.koin.core)
@@ -601,6 +617,14 @@ kotlin {
             implementation(libs.junit.platform.launcher)
         }
     }
+}
+
+// ── Wire (Protobuf) codegen ──────────────────────────────────────────────────
+wire {
+    sourcePath {
+        srcDir("src/commonMain/proto")
+    }
+    kotlin {}
 }
 
 // ── The memory budget ───────────────────────────────────────────────────────
@@ -1776,6 +1800,12 @@ afterEvaluate {
             // says "the phone reads an archive under a budget" has to live here, and
             // this list is what makes the task run it.
             "com/singularity/todo/core/backup/AndroidBackupCodecBudgetTest.class",
+            // The phone's half of the rule that a name appears only once in an
+            // archive. The decoder lives in androidMain and the JVM lane cannot
+            // reach it, so the phone's own copy of the rule needs its own
+            // witness — the desktop's copy is proved by
+            // `BackupCodecContractTest`.
+            "com/singularity/todo/core/backup/AndroidBackupCodecDuplicateEntryTest.class",
             // The phone's move. `AndroidFileSystem` lives in androidMain and the
             // contract test that pins the `FileSystem` port lives in jvmTest, so
             // the phone's own implementation had no test at all — and the move is

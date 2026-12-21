@@ -38,7 +38,7 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 data class BackupDelta(
-    /** The shape of the rows this delta carries — [BackupFormat.SCHEMA_VERSION] when it was written. */
+    /** The shape of the rows this delta carries — [BackupFormat.json_schema_version] when it was written. */
     val schemaVersion: Int,
     /** When the export that wrote this delta stood — the backup's own position, in epoch millis. */
     val cursor: Long,
@@ -296,7 +296,7 @@ internal object BackupDeltaPlanner {
         removals: Map<BackupEntityKind, List<String>>,
     ): BackupPayload =
         BackupPayload(
-            schemaVersion = BackupFormat.SCHEMA_VERSION,
+            schemaVersion = BackupFormat.json_schema_version,
             tasks = changed(previous, BackupEntityKind.TASKS, current.tasks, TaskDto.serializer()) { it.id },
             notes = changed(previous, BackupEntityKind.NOTES, current.notes, NoteDto.serializer()) { it.id },
             projects =

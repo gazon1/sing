@@ -26,6 +26,7 @@ class AndroidBackupCodec : BackupCodec {
     override suspend fun export(
         manifestBytes: ByteArray,
         payloadBytes: ByteArray,
+        payloadEntryName: String,
         attachments: List<Pair<String, String>>,
         destPath: String,
         fs: FileSystem,
@@ -41,7 +42,7 @@ class AndroidBackupCodec : BackupCodec {
                     zos.write(manifestBytes)
                     zos.closeEntry()
 
-                    zos.putNextEntry(ZipEntry(BackupFormat.ENTRY_PAYLOAD))
+                    zos.putNextEntry(ZipEntry(payloadEntryName))
                     zos.write(payloadBytes)
                     zos.closeEntry()
 
@@ -77,8 +78,13 @@ class AndroidBackupCodec : BackupCodec {
 
     private fun decodeZip(stream: java.io.InputStream): BackupCodec.CodecReadResult {
         var manifest: ByteArray? = null
-        var payload: ByteArray? = null
+        val payloadEntries = mutableMapOf<String, ByteArray>()
         val attachments = mutableMapOf<String, ByteArray>()
+        // The names the archive has already carried. A name may appear only
+        // once: two entries under one name do not say which of them the name
+        // stands for, and a reader that picked one would be deciding the
+        // contents of the archive by the order the entries are in.
+        val seenNames = mutableSetOf<String>()
 
         ZipInputStream(stream).use { zis ->
             var entry: ZipEntry? = zis.nextEntry
@@ -87,6 +93,13 @@ class AndroidBackupCodec : BackupCodec {
             while (entry != null) {
                 entryCount++
                 ArchiveBudget.check(entryCount, totalBytes)
+                // The name is checked while the archive is walked, before the
+                // entry is stored: a map of the entries cannot tell a
+                // repeated name from a single one, because the second entry
+                // has already overwritten the first by then.
+                if (!seenNames.add(entry.name)) {
+                    throw BackupPayloadError.DuplicateZipEntry(entry.name)
+                }
                 val data =
                     ArchiveBudget.readEntryBounded(ArchiveBudget.MAX_TOTAL_BYTES - totalBytes) { buffer ->
                         zis.read(buffer)
@@ -98,8 +111,14 @@ class AndroidBackupCodec : BackupCodec {
                         manifest = data
                     }
 
-                    BackupFormat.ENTRY_PAYLOAD -> {
-                        payload = data
+                    // Both names of the payload entry are collected: which one
+                    // is the payload is said by the manifest, and the codec
+                    // does not read the manifest to find out. An archive that
+                    // carries both is refused by the layer that routes it.
+                    BackupFormat.ENTRY_JSON_PAYLOAD,
+                    BackupFormat.ENTRY_PROTOBUF_PAYLOAD,
+                    -> {
+                        payloadEntries[entry.name] = data
                     }
 
                     else -> {
@@ -116,9 +135,11 @@ class AndroidBackupCodec : BackupCodec {
             manifestBytes =
                 manifest
                     ?: throw BackupPayloadError.MalformedManifest("missing manifest.json"),
-            payloadBytes =
-                payload
-                    ?: throw BackupPayloadError.MalformedManifest("missing payload.json"),
+            // The archive may carry no payload entry at all. Which entry it
+            // has to carry is said by its manifest, and the manifest is read
+            // by the layer above: a codec that refused here would be deciding
+            // the layout of the archive on its own.
+            payloadEntries = payloadEntries,
             attachments = attachments,
         )
     }
