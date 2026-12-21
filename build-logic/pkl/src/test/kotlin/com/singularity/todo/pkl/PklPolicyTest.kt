@@ -92,6 +92,7 @@ class PklPolicyTest {
                 "SUPABASE_PRODUCTION_URL" to "supabase.production.url",
                 "SUPABASE_PRODUCTION_ANON_KEY" to "supabase.production.anonKey",
                 "GOOGLE_CLIENT_ID" to "google.client.id",
+                "GOOGLE_PRODUCTION_CLIENT_ID" to "google.production.clientId",
             ),
             approved.map { it.name to it.localKey },
         )
