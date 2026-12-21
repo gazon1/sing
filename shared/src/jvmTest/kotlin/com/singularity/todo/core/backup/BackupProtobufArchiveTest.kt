@@ -60,7 +60,7 @@ class BackupProtobufArchiveTest : BackupProtobufArchiveFixture() {
             assertTrue(exported.isSuccess, "the export failed: ${exported.exceptionOrNull()}")
 
             val manifest = manifestOf(path)
-            assertEquals(BackupPayloadEncoding.PROTOBUF.wireName, manifest.payloadEncoding)
+            assertEquals(BackupPayloadEncoding.PROTOBUF, manifest.payloadEncoding)
             assertEquals(BackupFormat.protobuf_schema_version, manifest.payloadSchemaVersion)
 
             val payload = BackupPayloadProtobuf.decode(payloadBytesOf(path))
@@ -95,7 +95,7 @@ class BackupProtobufArchiveTest : BackupProtobufArchiveFixture() {
             assertTrue(exported.isSuccess, "the export failed: ${exported.exceptionOrNull()}")
 
             val manifest = manifestOf(path)
-            assertEquals(BackupPayloadEncoding.PROTOBUF.wireName, manifest.payloadEncoding)
+            assertEquals(BackupPayloadEncoding.PROTOBUF, manifest.payloadEncoding)
             assertEquals(BackupFormat.protobuf_schema_version, manifest.payloadSchemaVersion)
 
             val payload = BackupPayloadProtobuf.decode(payloadBytesOf(path))
@@ -429,7 +429,7 @@ class BackupProtobufArchiveTest : BackupProtobufArchiveFixture() {
             assertTrue(exported.isSuccess, "the export failed: ${exported.exceptionOrNull()}")
 
             val manifest = manifestOf(path)
-            assertEquals(BackupPayloadEncoding.PROTOBUF.wireName, manifest.payloadEncoding)
+            assertEquals(BackupPayloadEncoding.PROTOBUF, manifest.payloadEncoding)
             assertEquals(BackupFormat.protobuf_schema_version, manifest.payloadSchemaVersion)
 
             val written = BackupPayloadProtobuf.decode(payloadBytesOf(path))
