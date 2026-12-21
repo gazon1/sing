@@ -70,6 +70,7 @@ All prerequisite contract work is complete: #3226–#3232 and #3256 are closed. 
 **GO, narrowly, for a disposable spike pinned to 3.2.1.** FlowMVI is a credible KMP candidate: it has Android/JVM artifacts, Compose integration, sequential intents, atomic state updates, a single-subscriber-compatible Action mode, a test harness, and Koin integration guidance. The evidence does not justify production adoption.
 
 The spike must make these gates pass before any positive recommendation:
+
 1. Resolve/build core + compose on the repository's Kotlin 2.4.10 / Compose 1.12.2 / coroutines 1.11.0 toolchain without forcing unrelated platform upgrades.
 2. Build Android and JVM Desktop targets and verify Koin 4.2.2 + current Navigation 3 ownership.
 3. Match the existing Task List behavior matrix, including rapid intents, Room Flow, cancellation, leave/return, and no duplicate/lost state.

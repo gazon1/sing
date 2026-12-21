@@ -117,6 +117,7 @@ the reach of the window costs nothing but a number.
   caller cannot hand the pager an inverted or overflowing range.
 
 ## Links
+
 - Issue [#3600](https://github.com/gazon1/sing/issues/3600)
 - `docs/decisions/2026-12-15-the-month-pager-window-is-clamped-to-the-supported-years.md`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/calendar/domain/logic/MonthWindow.kt`

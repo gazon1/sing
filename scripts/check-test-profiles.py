@@ -20,15 +20,15 @@ profiles file names the answer, and this gate is what keeps the name honest.
 
 ## The rules
 
-1. **The vocabulary is exactly the declared one.** `fast`, `full`, `device`,
-   `e2e`, `all` — no more and no fewer. A profile nobody can ask for is a
-   paragraph; a profile the vocabulary promises and the file does not keep is
-   a promise.
+1. **The vocabulary is exactly the declared one.** `fast`, `full`,
+   `migrations`, `device`, `e2e`, `all` — no more and no fewer. A profile
+   nobody can ask for is a paragraph; a profile the vocabulary promises and the
+   file does not keep is a promise.
 2. **Every task is `module:task`, and the module exists.** Either a project in
    `settings.gradle.kts` or one of the declared pseudo-modules (`maestro` — a
    flow is not a Gradle task, and the pseudo-module says so instead of leaving
    the reader to guess why the project list has a hole in it).
-3. **`all` is the union of the other four.** A declared set, deliberately: the
+3. **`all` is the union of the other five.** A declared set, deliberately: the
    evidence reporter reads this file when it is asked for the `all` profile and
    expects exactly these tasks. A wildcard sweep over `build/` would count the
    reports of a task that nobody ran in this run — the reports of an unrelated
