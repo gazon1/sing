@@ -17,6 +17,7 @@ import com.singularity.todo.feature.calendarSync.domain.model.ImportWindow
 import com.singularity.todo.feature.calendarSync.domain.port.CalendarEventSource
 import com.singularity.todo.feature.reminders.Reminder
 import com.singularity.todo.feature.reminders.ReminderId
+import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.reminders.ReminderType
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -118,6 +119,7 @@ class GoogleSyncLifecycleTest {
         GoogleTaskApplier(
             taskRepository = taskRepo,
             reminderRepository = reminders,
+            reminderMutationCoordinator = ReminderMutationCoordinator(),
             reminderScheduler = scheduler,
             shadowDao = db.googleEventShadowDao(),
             importDao = db.calendarImportEventDao(),
@@ -392,6 +394,7 @@ class GoogleSyncLifecycleTest {
                 GoogleTaskApplier(
                     taskRepository = taskRepo,
                     reminderRepository = reminders,
+                    reminderMutationCoordinator = ReminderMutationCoordinator(),
                     reminderScheduler = failing,
                     shadowDao = db.googleEventShadowDao(),
                     importDao = db.calendarImportEventDao(),

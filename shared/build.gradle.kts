@@ -2652,6 +2652,11 @@ afterEvaluate {
             // it under Robolectric against the Android build of those dependencies, so
             // the Android wiring is exercised and not just the JVM one.
             "com/singularity/todo/core/linkpreview/LinkPreviewDnsHookTest.class",
+            // The Android contract of the reminder's expected fire moment: the scheduler
+            // puts the moment into the PendingIntent, the receiver reads it back, and the
+            // delivery acts on it. Only the framework can hold that chain - the extras
+            // live in a PendingIntent the shadow holds - so the JVM lane cannot reach it.
+            "com/singularity/todo/feature/reminders/AlarmExpectedFireAtContractTest.class",
         )
     }
 }

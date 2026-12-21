@@ -3,6 +3,9 @@
 package com.singularity.todo.feature.tasks.presentation.viewmodel.slot
 
 import com.singularity.todo.feature.checklist.ChecklistItem
+import com.singularity.todo.feature.reminders.Reminder
+import com.singularity.todo.feature.reminders.ReminderId
+import com.singularity.todo.feature.reminders.ReminderType
 import com.singularity.todo.feature.tasks.domain.model.BlockedCloseRequest
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -109,6 +112,7 @@ class TaskChildrenSlotTest {
                     taskId = TaskId("t1"),
                     core = fakes.core(),
                     children = fakes.children(),
+                    scheduling = fakes.scheduling(),
                     context = fakes.context(),
                     scope = testSlotScope(backgroundScope),
                     taskFlow = source.state,
@@ -155,6 +159,7 @@ class TaskChildrenSlotTest {
                     taskId = TaskId("t1"),
                     core = fakes.core(),
                     children = fakes.children(),
+                    scheduling = fakes.scheduling(),
                     context = fakes.context(),
                     scope = testSlotScope(backgroundScope),
                     taskFlow = source.state,
@@ -266,6 +271,44 @@ class TaskChildrenSlotTest {
             assertNotNull(
                 fakes.taskRepo.tasks.value["c1"]
                     ?.archivedAt,
+            )
+        }
+
+    /**
+     * A deleted subtask takes its reminders with it.
+     *
+     * `softDelete` writes the task row and touches nothing in the reminder store, so a
+     * delete that only wrote the task row left the reminder row behind — armed,
+     * deliverable, and attached to a subtask the user can no longer see.
+     */
+    @Test
+    fun `deleting a subtask takes its reminders with it`() =
+        runTest {
+            val fakes = SlotFakes()
+            val child = task("c1", title = "Child").copy(parentTaskId = TaskId("t1"))
+            fakes.taskRepo.seed(task("t1"), child)
+            fakes.reminderRepo.seed(
+                Reminder(
+                    id = ReminderId("r1"),
+                    taskId = child.id,
+                    userId = TEST_USER,
+                    type = ReminderType.Gentle,
+                    offsetMinutes = -10,
+                    fireAt = 1_000L,
+                    recurringPattern = null,
+                ),
+            )
+            val source = TaskSource(task("t1"))
+            val slot = slot(fakes, source, backgroundScope)
+            runCurrent()
+
+            slot.onIntent(TaskDetailIntent.Domain.DeleteSubtask(child))
+            runCurrent()
+
+            assertEquals(
+                0,
+                fakes.reminderRepo.reminders.value.size,
+                "the reminder row of the deleted subtask is gone",
             )
         }
 
@@ -398,6 +441,7 @@ class TaskChildrenSlotTest {
                     taskId = TaskId("t1"),
                     core = fakes.core(),
                     children = fakes.children(),
+                    scheduling = fakes.scheduling(),
                     context = fakes.context(),
                     scope = testSlotScope(backgroundScope),
                     taskFlow = source.state,
@@ -431,6 +475,7 @@ class TaskChildrenSlotTest {
                     taskId = TaskId("t1"),
                     core = fakes.core(),
                     children = fakes.children(),
+                    scheduling = fakes.scheduling(),
                     context = fakes.context(),
                     scope = testSlotScope(backgroundScope),
                     taskFlow = source.state,

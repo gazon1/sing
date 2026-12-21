@@ -6,6 +6,7 @@ import android.content.Intent
 import co.touchlab.kermit.Logger
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.feature.alarms.AlarmContract.EXTRA_PHASE
+import com.singularity.todo.feature.alarms.AlarmContract.EXTRA_REMINDER_FIRE_AT
 import com.singularity.todo.feature.alarms.AlarmContract.EXTRA_REMINDER_ID
 import com.singularity.todo.feature.alarms.AlarmContract.EXTRA_USER_ID
 import com.singularity.todo.feature.pomodoro.PomodoroPhase
@@ -89,7 +90,11 @@ class AlarmReceiver :
     private suspend fun handleReminderFire(intent: Intent) {
         val reminderId = intent.reminderIdOrNull ?: return
         val userId = intent.userIdOrNull ?: return
-        handler.reminderFired(reminderId, userId)
+        // The fire moment the alarm was armed for. It is what tells the delivery that this
+        // alarm belongs to a moment the row may no longer name — the reminder was re-timed
+        // after the alarm was armed, and the row kept the same id.
+        val fireAt = intent.fireAtOrNull
+        handler.reminderFired(reminderId, userId, fireAt)
     }
 
     private suspend fun handlePomodoroPhaseEnd(intent: Intent) {
@@ -136,6 +141,17 @@ class AlarmReceiver :
             getStringExtra(EXTRA_PHASE)?.let { phaseName ->
                 runCatching { PomodoroPhase.valueOf(phaseName) }.getOrNull()
             }
+
+    /**
+     * The fire moment the alarm was armed for, or null when the alarm carries none.
+     *
+     * Null is the legacy case — an alarm armed before the moment travelled with it — and it
+     * means the delivery has no expectation to check, not that the fire is wrong.
+     */
+    private val Intent.fireAtOrNull: Long?
+        get() =
+            getLongExtra(EXTRA_REMINDER_FIRE_AT, -1L)
+                .takeIf { it >= 0L }
 
     // ─── Companion ──────────────────────────────────────────────────────────────
 
