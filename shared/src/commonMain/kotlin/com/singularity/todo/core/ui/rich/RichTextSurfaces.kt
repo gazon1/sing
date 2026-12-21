@@ -95,7 +95,18 @@ fun RichTextContent(
     style: TextStyle? = null,
     onTextLayout: (TextLayoutResult) -> Unit = {},
 ) {
-    val state = remember(html) { RichTextState().also { it.setHtml(html) } }
+    val state =
+        remember(html) {
+            RichTextState().also { state ->
+                // The read-only surface is the same editor with a different job:
+                // the same policy, the same theme. A note that is read shows the
+                // code blocks the note was written with, in the colours the app
+                // uses everywhere else.
+                RichTextEditorPolicy.apply(state)
+                state.setHtml(html)
+            }
+        }
+    ApplyRichTextTheme(state)
     RichText(
         state = state,
         modifier = modifier,
@@ -122,6 +133,7 @@ internal fun RichTextEditorSurface(
     placeholder: @Composable () -> Unit = {},
     containerColor: Color = Color.Unspecified,
 ) {
+    ApplyRichTextTheme(state)
     MaterialRichTextEditor(
         state = state,
         modifier = modifier,
@@ -144,6 +156,7 @@ internal fun RichTextEditorFieldSurface(
     cursorBrush: Brush? = null,
     decorationBox: @Composable (innerTextField: @Composable () -> Unit) -> Unit,
 ) {
+    ApplyRichTextTheme(state)
     BasicRichTextEditor(
         state = state,
         modifier = modifier,

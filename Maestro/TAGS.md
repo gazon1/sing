@@ -270,6 +270,12 @@ non-alphanumeric characters with `_`.
 | `NOTES_QUICK_ADD_INPUT` | `notes_quick_add_input` | |
 | `NOTE_EDITOR_BACK` | `note_editor_back` | |
 | `NOTE_EDITOR_BODY` | `note_editor_body` | |
+| `NOTE_EDITOR_FIND` | `note_editor_find` | |
+| `NOTE_EDITOR_FIND_CLOSE` | `note_editor_find_close` | |
+| `NOTE_EDITOR_FIND_COUNT` | `note_editor_find_count` | |
+| `NOTE_EDITOR_FIND_FIELD` | `note_editor_find_field` | |
+| `NOTE_EDITOR_FIND_NEXT` | `note_editor_find_next` | |
+| `NOTE_EDITOR_FIND_PREVIOUS` | `note_editor_find_previous` | |
 | `NOTE_EDITOR_NOTIFICATION_HOST` | `note_editor_notification_host` | |
 | `NOTE_EDITOR_SAVE` | `note_editor_save` | |
 | `NOTE_EDITOR_SAVED_INDICATOR` | `note_editor_saved_indicator` | |

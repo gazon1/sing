@@ -11,9 +11,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.ParagraphStyle
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import com.mohamedrejeb.richeditor.annotation.ExperimentalRichTextApi
+import com.mohamedrejeb.richeditor.highlight.CodeLanguage
 import com.mohamedrejeb.richeditor.model.HeadingStyle
+import com.mohamedrejeb.richeditor.model.RichTextHighlight
 import com.mohamedrejeb.richeditor.model.RichTextState
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -59,6 +63,16 @@ class EditorSession private constructor(
     /** True when the document holds no text at all. */
     val isEmpty: Boolean get() = richTextState.annotatedString.text.isEmpty()
 
+    /**
+     * The document's text, as the editor renders it.
+     *
+     * A feature that has to find words in the document — a find-in-note bar —
+     * needs the text and the offsets in it, and the offsets of the rendered text
+     * are the offsets the editor draws. The HTML is the document's shape; this is
+     * its words.
+     */
+    val text: String get() = richTextState.annotatedString.text
+
     /** True when the editor has something to undo. */
     val canUndo: Boolean get() = richTextState.history.canUndo
 
@@ -91,6 +105,11 @@ class EditorSession private constructor(
         richTextState.setHtml(html)
         richTextState.history.clear()
         baseline = richTextState.toHtml()
+        // The highlights were ranges in the text that was there before. The text
+        // is a different one now, and a range that meant one thing means another
+        // thing — so they leave with it. The feature that drew them draws them
+        // again over the new text, if it wants them there.
+        clearHighlights()
     }
 
     /**
@@ -114,20 +133,40 @@ class EditorSession private constructor(
         richTextState.selection = range
     }
 
+    /**
+     * Where the caret is, or what is selected.
+     *
+     * The range is the person's: the formatting bar reads it to say what the
+     * text under the caret is, and a caller reads it to know that nothing but
+     * the person moved it.
+     */
+    val selection: TextRange get() = richTextState.selection
+
     /** Applies a formatting action and dispatches the result. */
     fun apply(action: EditorAction) {
         richTextState.apply(action)
         flush()
     }
 
-    /** Takes the document back one step. */
+    /**
+     * Takes the document back one step.
+     *
+     * The owner is told about the step here and not only through the observation.
+     * A history step rewrites the document from a snapshot the library kept, not
+     * through the input the person typed — and the observation of the document is
+     * woken by the input pipeline, so a step that nobody can see is a step the
+     * owner never hears about. The flush is a no-op when there was nothing to take
+     * back, and a no-op when the document is already where it was.
+     */
     fun undo() {
         richTextState.history.undo()
+        flush()
     }
 
-    /** Takes the document forward one step. */
+    /** Takes the document forward one step, and tells the owner about it. */
     fun redo() {
         richTextState.history.redo()
+        flush()
     }
 
     /**
@@ -159,6 +198,114 @@ class EditorSession private constructor(
         }
         flush()
     }
+
+    /**
+     * Inserts a block of code at the caret.
+     *
+     * A code block is a block of its own, not a span over the text: it holds
+     * several lines, keeps them as they are, and is written to the document as a
+     * `<pre>` with the language in the class of the code inside it. The HTML is
+     * the document's own shape, so the code travels through the same path as any
+     * other content and comes back out of the document unchanged.
+     *
+     * @param language the language the block is written in, or null for a block
+     *   with no language of its own.
+     * @param code the text of the block. It is taken literally: the markup
+     *   characters in it are code, not markup.
+     */
+    @OptIn(ExperimentalRichTextApi::class)
+    fun insertCodeBlock(
+        language: String? = null,
+        code: String = "",
+    ) {
+        // The name the app offers is the name the library reads: a name the
+        // library does not know would be a block whose code is never coloured,
+        // and the block would still claim a language it does not have.
+        val known = language?.let { CodeLanguage.fromName(it)?.name }
+        val caret = richTextState.selection.max
+
+        richTextState.history.group {
+            // The block goes in with a mark of its own, in the paragraph that
+            // follows it. The mark is taken out again, and that taking out is
+            // the one edit of this change that the library's history records —
+            // which is what makes the whole block one step of undo.
+            //
+            // The mark is not in the code. The library takes a block away when
+            // its last character is deleted, and a block emptied at the very top
+            // of the document is turned into an ordinary paragraph besides: a
+            // mark inside the code would take the block with it when the code
+            // was empty, and an empty block is the block a person asks for
+            // before they type the code into it.
+            //
+            // The paragraph that holds the mark is the paragraph that follows
+            // the block — the one the library needs for the insertion to be a
+            // pair and not a merge into the text around it. It carries the text
+            // that was after the caret, so the mark sits at the start of it and
+            // the text around the block stays where it was.
+            richTextState.insertHtmlAfterSelection(
+                codeBlockHtml(language = known, code = code) + MARKER_PARAGRAPH,
+            )
+
+            // The mark is the first characters of the paragraph that follows the
+            // block: the paragraphs of a document are separated by a single
+            // space, so the character before the mark is the end of the code,
+            // and that is where the caret belongs — at the end of the code,
+            // inside the block.
+            val markerAt = richTextState.annotatedString.text.indexOf(CODE_BLOCK_MARKER, caret)
+            if (markerAt >= 0) {
+                val codeEnd = (markerAt - 1).coerceAtLeast(0)
+                richTextState.removeTextRange(TextRange(markerAt, markerAt + CODE_BLOCK_MARKER.length))
+                select(TextRange(codeEnd))
+            }
+        }
+
+        flush()
+    }
+
+    /**
+     * Draws the given ranges over the document, without changing it.
+     *
+     * A highlight is presentation: it is drawn over the text and it is not part
+     * of the document. The HTML the owner holds does not change, the Markdown
+     * projection does not change, the history does not grow a step, and the
+     * owner is not told about anything — a highlight is not an edit.
+     *
+     * The ranges are offsets in [text]. A range that reaches past the end of the
+     * text is drawn as far as the text goes, and one that is empty is not drawn
+     * at all: the editor draws what is left of a range, and it never draws past
+     * the text.
+     *
+     * @param highlights the ranges to draw over, in the order they are drawn.
+     */
+    @OptIn(ExperimentalRichTextApi::class)
+    fun setHighlights(highlights: List<EditorHighlight>) {
+        richTextState.highlights =
+            highlights.map { highlight ->
+                RichTextHighlight(highlight.range, SpanStyle(background = highlight.color))
+            }
+    }
+
+    /** Removes every highlight, leaving the document as it was. */
+    @OptIn(ExperimentalRichTextApi::class)
+    fun clearHighlights() {
+        richTextState.highlights = emptyList()
+    }
+
+    /**
+     * The highlights that are drawn over the document right now.
+     *
+     * These are the app's own highlights — a range and the colour it is drawn
+     * in — and not the library's: the library's type never leaves this class.
+     * They are read-only: the drawing of them is the session's business, and a
+     * caller that wants ranges over the document says so with [setHighlights].
+     *
+     * A caller that owns a search reads this to know what the search is
+     * drawing: the matches of a search are ranges over the text, and a range
+     * that outlived the text it was found in is a range over the wrong words.
+     */
+    @OptIn(ExperimentalRichTextApi::class)
+    val highlights: List<EditorHighlight>
+        get() = richTextState.highlights.map { EditorHighlight(it.range, it.style.background) }
 
     /**
      * Whether a toolbar action is active on the current selection.
@@ -280,9 +427,93 @@ class EditorSession private constructor(
         fun over(
             initialHtml: String,
             onHtmlChange: (String) -> Unit,
-        ): EditorSession = EditorSession(RichTextState().also { it.setHtml(initialHtml) }, onHtmlChange)
+        ): EditorSession =
+            EditorSession(
+                RichTextState().also { state ->
+                    // The policy is the app's, and it is applied before the
+                    // document is loaded: a policy that rewrote the document
+                    // would be a change of the document, and the session would
+                    // hear about it as an edit.
+                    RichTextEditorPolicy.apply(state)
+                    state.setHtml(initialHtml)
+                },
+                onHtmlChange,
+            )
     }
 }
+
+/**
+ * A range of the document drawn over, without changing it.
+ *
+ * @param range the offsets of the range, in the session's [EditorSession.text].
+ * @param color the colour the range is drawn in.
+ */
+data class EditorHighlight(val range: TextRange, val color: Color)
+
+/**
+ * The HTML of a code block, in the shape the document keeps it in.
+ *
+ * The language is in the class of the code inside the block, the way the
+ * document's own writer writes it, and the code is escaped: the markup
+ * characters in a block of code are code.
+ */
+private fun codeBlockHtml(
+    language: String?,
+    code: String,
+): String {
+    val languageClass =
+        language?.takeIf { it.isNotBlank() }?.let { " class=\"language-${it.escapeHtmlAttribute()}\"" }.orEmpty()
+    return "<pre><code$languageClass>${code.escapeHtmlText()}</code></pre>"
+}
+
+/**
+ * The paragraph that holds the mark of a block of code that is being inserted.
+ *
+ * The mark is a character in the paragraph that follows the block, and it is
+ * taken out of the document again as soon as the block is in. It is not in the
+ * code: the library takes a block away when its last character is deleted, so a
+ * mark inside the code would take an empty block with it — and an empty block
+ * is the block a person asks for before they type the code into it.
+ *
+ * The paragraph is also the paragraph the insertion needs: the library inserts
+ * HTML by reading it into paragraphs and putting those paragraphs between the
+ * two halves of the paragraph the caret was in, and an insertion of a single
+ * paragraph is merged into the text around it. The code of a block inserted on
+ * its own would end up in the paragraph as plain text, and the block would not
+ * be a block. The paragraph that holds the mark carries the text that was after
+ * the caret, so it does not show up in the document as an extra empty
+ * paragraph — except at the end of a note, where an empty paragraph after the
+ * block is what lets the person carry on writing below the block.
+ */
+private const val MARKER_PARAGRAPH = "<p>\u200B\u200B</p>"
+
+/**
+ * The characters that mark the end of a block of code that is being inserted.
+ *
+ * The mark is in the document for as long as it takes to find it and to take it
+ * out again, and it does three jobs at once. It says where the code ends, so
+ * the caret can go there — inside the block, at the end of the code. It is the
+ * one edit of the insertion the library's history records, so the block is one
+ * step of undo and one step of redo. And it is a pair of characters that are
+ * not a word and not a space, so it is found once and only once: the code of a
+ * block is taken literally, so it may hold one zero-width space of its own, and
+ * a mark of one character would be found in the code before it was found in the
+ * paragraph that holds it.
+ */
+private const val CODE_BLOCK_MARKER = "\u200B\u200B"
+
+/** Escapes the characters that would otherwise be markup inside a code block. */
+private fun String.escapeHtmlText(): String =
+    replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+
+/** Escapes the characters that would break out of an attribute's value. */
+private fun String.escapeHtmlAttribute(): String =
+    replace("&", "&amp;")
+        .replace("\"", "&quot;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
 
 /**
  * What the session's observation watches.
