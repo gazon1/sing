@@ -2158,7 +2158,10 @@ jobs:
   android:
     name: Android (${{ matrix.variant }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # The release assembly is one of the tasks of the free leg, and R8 costs
+    # minutes on its own: the timeout is the one of a job that compiles the
+    # Android target AND shrinks it.
+    timeout-minutes: 45
     needs: [changes]
     # A dev PR gets the smallest compilation signal: path-filtered to Android
     # and shared changes, and only the free matrix leg compiles. The
@@ -2201,6 +2204,18 @@ jobs:
           # labelled PR) and android-device-tests.yml — and locally by
           # `check.sh`, which still assembles it.
           #
+          # The RELEASE assembly is here, and it is here alone: nothing else
+          # in CI builds a release APK. The debug APK is packaged by the
+          # workflows that USE it, and the release APK is packaged by
+          # release.yml — which runs on a tag, so a regression that only the
+          # release build sees (the R8 rules of #3851 are the example: the
+          # release build is the one that shrinks the application) would sit
+          # in the tree until the next tag, and the tag would be the first
+          # build that ever saw it. A regression that returns silently is a
+          # regression nobody fixes, and the cost of proving it here is one
+          # release assembly on a lane that already compiles the Android
+          # target.
+          #
           # `compileDebugAndroidTestKotlin` is here for the instrumented source
           # set, which nothing else compiles on a pull request. The device tier
           # runs on a schedule, on main, and on a label — so a broken
@@ -2210,7 +2225,7 @@ jobs:
           # emulator; the tier's *running* is still the device job's business.
           - variant: free
             flags: ""
-            tasks: ":androidApp:compileDebugKotlin :androidApp:compileDebugAndroidTestKotlin"
+            tasks: ":androidApp:compileDebugKotlin :androidApp:compileDebugAndroidTestKotlin :androidApp:assembleRelease"
           # No Tracer token: proves FSL code compiles and the DI rebinding holds,
           # not that the vendor SDK works.
           #
