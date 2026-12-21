@@ -2227,6 +2227,12 @@ jobs:
           fi
           ./gradlew --continue --no-parallel "${COMPILE_TASKS[@]}" -Pcoverage.enabled=false 2>&1 | tee build.log
 
+      # The tests of the Pkl codegen plugin. The plugin is an INCLUDED
+      # build of this repository, so its own test task is reached through the
+      # bridge task the root build declares.
+      - name: The tests of the Pkl codegen plugin
+        run: ./gradlew :pklPluginTest -Pcoverage.enabled=false
+
       # The analyser is the one tool in this repository that is compiled
       # against a Kotlin version, and it says so when it refuses another one.
       - name: detekt
