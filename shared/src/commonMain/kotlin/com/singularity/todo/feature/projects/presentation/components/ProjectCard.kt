@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.emoji.Emoji
@@ -47,7 +48,7 @@ fun ProjectCard(
             modifier
                 .fillMaxWidth()
                 .testTag(TestTags.projectCard(project.name))
-                .clickable(onClick = onClick),
+                .clickable(onClick = onClick, role = Role.Button),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
         Row(

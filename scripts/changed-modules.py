@@ -619,18 +619,50 @@ def load_modules(settings: pathlib.Path | None = None) -> dict[str, Module]:
     return load_module_graph(settings).modules
 
 
+#: The paths that are a production INPUT of a module and live OUTSIDE the
+#: directory of that module.
+#:
+#: `config/app-config/` holds the Pkl modules of the application
+#: configuration: the build evaluates them, generates the Kotlin of them, and
+#: `commonMain` compiles the result — so the directory is an input of
+#: `:shared` and not of the gates, even though it lives under `config/`.
+#: Without this mapping a change of the configuration owns NO module: the
+#: auto-fix run that follows the owners corrects nothing, and the run reads as
+#: a tree nobody touched.
+#:
+#: The mapping is an EXPLICIT fact about this repository, and it is read by
+#: the same mechanism that reads the module directories: one answer to "who
+#: owns this path", and not a second one that a lane has to know about.
+EXTERNAL_INPUT_AREAS: dict[str, str] = {
+    'config/app-config/': 'shared',
+}
+
+
 def path_modules(modules: dict[str, Module]) -> dict[str, str]:
     """Which module owns which path prefix, longest prefix first.
 
     A module with no trustworthy directory owns no path. Duplicate prefixes
     are a graph error; one path must never silently belong to the last module
     a dictionary happened to visit.
+
+    The prefixes of the EXTERNAL INPUTS are added here too: a path that
+    lives outside every module directory and is still an input of one is
+    owned by that module, and the owner of a path is what the lanes read.
     """
     prefixes: dict[str, str] = {}
     for name, module in modules.items():
         if not module.directory:
             continue
         prefix = f'{module.directory}/'
+        previous = prefixes.get(prefix)
+        if previous is not None and previous != name:
+            raise ModuleGraphError(
+                f'{prefix!r} is owned by both :{previous} and :{name}'
+            )
+        prefixes[prefix] = name
+    for prefix, name in EXTERNAL_INPUT_AREAS.items():
+        if name not in modules:
+            continue
         previous = prefixes.get(prefix)
         if previous is not None and previous != name:
             raise ModuleGraphError(
@@ -736,6 +768,40 @@ TASKS: ModuleChecks = ModuleChecks({
     ],
     'tools:unwritten-properties': [':tools:unwritten-properties:test'],
     'import-cli': [':import-cli:test', ':import-cli:detekt'],
+    # The migration suite: it applies the repository's own migrations to a
+    # real PostgreSQL. Its test task is NOT here — it is the MERGE lane's
+    # verdict, and it runs on the pull request that merges `dev` into `main`
+    # and nowhere else
+    # (ADR
+    # docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md). The
+    # affected lane is the everyday lane, and a lane that carries the suite
+    # pays for it — Docker, a 2.9 GB image, five containers — on every pull
+    # request that touches the suite. The detekt run is the same rules every
+    # other module gets, and it is cheap.
+    'integration-tests': [':integration-tests:detekt'],
+    # The Protobuf toolchain spike (#3753). A leaf module: nothing compiles
+    # against it, so its own tests and its detekt run are the whole verdict.
+    # The Android host test is there because the spike's claim is that the
+    # generated code compiles AND behaves the same on Android — a JVM-only
+    # suite would not demonstrate the second half.
+    'spike:protobuf': [':spike:protobuf:jvmTest', ':spike:protobuf:testAndroidHostTest', ':spike:protobuf:detekt'],
+    # The fixtures have no suite of their own: the modules that use them run the
+    # tests. The detekt run is there because the module holds Kotlin, and a module
+    # whose findings nobody reads is a module whose defects accumulate in silence.
+    'shared-test-fixtures': [':shared-test-fixtures:detekt'],
+    # The Protobuf contract of the sync protocol (#3755). A leaf of the build
+    # graph, so its own tests and its detekt run are the whole verdict. The
+    # Android host test is there because the contract's claim is that the
+    # generated code compiles AND behaves the same on Android.
+    'sync-proto': [':sync-proto:jvmTest', ':sync-proto:testAndroidHostTest', ':sync-proto:detekt'],
+    # The binary sync ingress (#3756): a service, and its suite is the contract
+    # test that proves the two transports ask the database the same question.
+    'sync-ingress': [':sync-ingress:test', ':sync-ingress:detekt'],
+    # The PostgreSQL proof for the Protobuf transport (#3757). Its suite is NOT
+    # here on purpose: it needs a database, and a task that needs a database the
+    # local loop does not have would fail in every run that touched this module.
+    # The detekt run is what the local loop judges.
+    'sync-integration': [':sync-integration:detekt'],
 })
 
 #: What a change in a module can break.
@@ -765,7 +831,20 @@ DOWNSTREAM: dict[str, list[str]] = {
     'core-database': ['core-database', 'shared', 'androidApp', 'desktopApp', 'mcp-server'],
     'mvi': ['mvi', 'mvi-consumer', 'shared', 'androidApp', 'desktopApp', 'mcp-server'],
     'mvi-consumer': ['mvi-consumer'],
-    'shared': ['shared', 'androidApp', 'desktopApp', 'mcp-server', 'import-cli'],
+    'shared': [
+        'shared',
+        'shared-test-fixtures',
+        'androidApp',
+        'desktopApp',
+        'mcp-server',
+        'import-cli',
+        'sync-ingress',
+        'sync-integration',
+    ],
+    # The fixtures are doubles of the application's own types, so a change in the
+    # application can break them - and a change in them breaks the tests of the two
+    # modules that use them.
+    'shared-test-fixtures': ['shared-test-fixtures', 'shared', 'desktopApp'],
     'desktopApp': ['desktopApp'],
     'androidApp': ['androidApp'],
     'mcp-server': ['mcp-server'],
@@ -773,6 +852,14 @@ DOWNSTREAM: dict[str, list[str]] = {
     'import-cli': ['import-cli'],
     'core-base-only': ['core-base'],
     'detekt-rules': ['detekt-rules'],
+    # The spike is a leaf: nothing in the product compiles against it, so a
+    # change in it breaks it and nothing else.
+    'spike:protobuf': ['spike:protobuf'],
+    # The contract is a leaf of its own, but `:shared` compiles against it, and
+    # the ingress and the proof compile against `:shared`.
+    'sync-proto': ['sync-proto', 'shared', 'sync-ingress', 'sync-integration'],
+    'sync-ingress': ['sync-ingress', 'sync-integration'],
+    'sync-integration': ['sync-integration'],
 }
 
 #: The detekt runs of the modules that use the custom rules. A change in the
@@ -789,6 +876,11 @@ DETEKT_CONSUMERS: list[str] = [
     ':mvi-consumer:detekt',
     ':adr-core:detekt',
     ':adr-cli:detekt',
+    ':shared-test-fixtures:detekt',
+    ':spike:protobuf:detekt',
+    ':sync-proto:detekt',
+    ':sync-ingress:detekt',
+    ':sync-integration:detekt',
 ]
 
 #: What the plan does with a module the build includes CONDITIONALLY.
@@ -852,6 +944,12 @@ COMPILE_TASKS: dict[str, list[str]] = {
     'androidApp': [':androidApp:compileDebugKotlin'],
     'tools:unwritten-properties': [':tools:unwritten-properties:compileKotlin', ':tools:unwritten-properties:compileTestKotlin'],
     'import-cli': [':import-cli:compileKotlin', ':import-cli:compileTestKotlin'],
+    'integration-tests': [':integration-tests:compileTestKotlin'],
+    'shared-test-fixtures': [':shared-test-fixtures:compileKotlin'],
+    'spike:protobuf': [':spike:protobuf:compileKotlinJvm', ':spike:protobuf:compileTestKotlinJvm'],
+    'sync-proto': [':sync-proto:compileKotlinJvm', ':sync-proto:compileTestKotlinJvm'],
+    'sync-ingress': [':sync-ingress:compileKotlin', ':sync-ingress:compileTestKotlin'],
+    'sync-integration': [':sync-integration:compileTestKotlin'],
     'pro': [],
     # The fixtures of the source roots collector are in the build only behind
     # -PsourceRootsFixtures=true, so the tasks above do not exist in the free
@@ -937,6 +1035,56 @@ GATE_AREAS = (
     'config/',
     '.specify/',
     'openspec/',
+)
+
+#: The configuration directories that are production INPUTS of a module.
+#:
+#: `config/app-config/` holds the Pkl modules of the application
+#: configuration: the build evaluates them, generates the Kotlin of them, and
+#: `commonMain` compiles the result. A change there is a change to the
+#: application, and a plan that treats it as a change to the gates alone
+#: would select no consumer check at all — the change would look harmless and
+#: the compile that would have said otherwise never ran.
+#:
+#: The rule is NARROW on purpose: the other files under `config/` are the
+#: tools' own configuration, and they keep the gate-only routing they have.
+#:
+#: The areas are the EXTERNAL INPUTS of [EXTERNAL_INPUT_AREAS]: one fact, read
+#: in two places — the routing of the plan and the ownership of a path — and
+#: not two facts that can drift apart.
+PRODUCTION_CONFIG_AREAS = tuple(EXTERNAL_INPUT_AREAS)
+
+#: The paths that change the Pkl codegen plugin (#3798).
+#:
+#: The plugin is an INCLUDED build, and a change in it changes the build of
+#: every module that applies it. The plugin's own tests are the guarantee that
+#: it still does what it says — and a plugin that is applied but never tested
+#: is a plugin that breaks the build of everybody who applies it.
+PLUGIN_AREAS = (
+    'build-logic/',
+    'settings.gradle.kts',
+)
+
+#: The task that runs the tests of the Pkl codegen plugin.
+#:
+#: The plugin's test task is `:test` of the INCLUDED build, and a task of an
+#: included build is not addressable as `:pkl:test` from this one. The root
+#: build holds a bridge task — `:pklPluginTest` — and the bridge is the one
+#: name the plan, the CI and the developer use.
+PLUGIN_TASKS = (
+    ':pklPluginTest',
+)
+
+#: The tasks that produce the application configuration.
+#:
+#: They are named in the plan when the configuration changes, because the plan
+#: is what the developer reads: a Pkl edit that generates different Kotlin has
+#: to say that the generation is part of the answer, and not only the tests
+#: that happen to compile the result.
+APP_CONFIG_TASKS = (
+    ':shared:generateAppConfig',
+    ':shared:evaluateAppConfig',
+    ':shared:generateAppConfigValues',
 )
 
 #: The modules the build declares, and the paths they own.
@@ -1121,9 +1269,28 @@ def plan(paths: list[str]) -> tuple[list[str], list[str]]:
     known = MODULES
 
     for path in paths:
+        if path.startswith(PLUGIN_AREAS):
+            for task in PLUGIN_TASKS:
+                if task not in tasks:
+                    tasks.append(task)
+            reasons.append(f'{path} — the Pkl codegen plugin changed')
         if path.startswith(BUILD_AREAS):
             everything = True
             reasons.append(f'{path} — the build itself changed')
+            continue
+        if path.startswith(PRODUCTION_CONFIG_AREAS):
+            # The application configuration is a production input of `:shared`,
+            # and the tree checks still run for it: the configuration lives
+            # under `config/`, and a change under `config/` is a change to the
+            # gates as well.
+            modules.add('shared')
+            gates = True
+            for task in APP_CONFIG_TASKS:
+                if task not in tasks:
+                    tasks.append(task)
+            reasons.append(
+                f'{path} — the application configuration is a production input of :shared',
+            )
             continue
         if path.startswith(GATE_AREAS):
             gates = True
@@ -1202,6 +1369,14 @@ def main(argv: list[str]) -> int:
                             'and the list the local verdict judges: it is read from the '
                             'build, so it cannot be a list somebody wrote out by hand.'
                         ))
+    parser.add_argument('--compile-tasks', action='store_true',
+                        help=(
+                            'Print the compile tasks of every module the build declares, '
+                            'one per line, and nothing else. This is the list the CI lane '
+                            'that judges a version bump compiles: it is read from the '
+                            'module graph, so a module that joins the build is compiled '
+                            'without anybody writing its task down.'
+                        ))
     args = parser.parse_args(argv)
 
     errors = consistency_errors()
@@ -1222,6 +1397,20 @@ def main(argv: list[str]) -> int:
         # of a diff, and a CI runner with no usable base still has modules.
         for module in TASKS.detekt_modules():
             print(f':{module}:detekt')
+        return 0
+
+    if args.compile_tasks:
+        # The compile tasks of EVERY module the build declares, and nothing
+        # else on stdout: the caller puts them into a Gradle invocation, and a
+        # message mixed into that list would be a task the build does not
+        # have. It is asked for before the base is checked: the list is a
+        # property of the build, not of a diff.
+        #
+        # A module with an empty entry is a module this build does not
+        # compile (`:pro` is behind a flag), and it contributes no task.
+        for module in sorted(COMPILE_TASKS):
+            for task in COMPILE_TASKS[module]:
+                print(task)
         return 0
 
     if not base_usable(args.base):

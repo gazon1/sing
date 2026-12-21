@@ -37,12 +37,21 @@ verified:
   body_state: 167664fef025d947384bd62aa6f7036ad1fea065c3b39e88768d66f38df9dc24
 - by: human:maintainer
   source_state:
-    sync-engine: 2a97617bb23cf1b518fa57aa569a69f78c7c36d8
+    sync-engine: a2da0aa2ddab692ecc7b8b38321c4effaffa6157
     sync-outbox-worker: 22640a95939d93e858a70b728f814cf82cba93f5
-  body_state: 99aac0e6cee84c3bdd08a4a1ce6cc85c26a2f6b217b0fcbe5819d10c2102ab84
+  body_state: 167664fef025d947384bd62aa6f7036ad1fea065c3b39e88768d66f38df9dc24
+- by: human:maintainer
+  source_state:
+    sync-engine: 83d5f1e272bfaebe99a59e0d23e715a543cd37dd
+    sync-outbox-worker: 22640a95939d93e858a70b728f814cf82cba93f5
+  body_state: b9667df02e460e061454b2554012dccac5b617b9cf544e595b47626ed4d42d6d
+- by: human:maintainer
+  source_state:
+    sync-engine: b51dff5fc484839921989f779634f3cb2fd84206
+    sync-outbox-worker: 22640a95939d93e858a70b728f814cf82cba93f5
+  body_state: b9667df02e460e061454b2554012dccac5b617b9cf544e595b47626ed4d42d6d
 ---
 
 # Synchronization
 
-SyncEngine coordinates push/pull of tasks and runs the account-level profile lifecycle
-feed before the document cycle. SyncOutboxWorker drains the outbox on Android.
+SyncEngine coordinates push/pull cycles, capabilities-aware pulls and device registration/heartbeat. SyncOutboxWorker drains the outbox on Android.

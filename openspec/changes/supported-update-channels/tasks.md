@@ -1,13 +1,20 @@
 # Tasks - supported-update-channels
 
+> **The version-code tasks are superseded by #3637 (2026-12-16).** The counter
+> file and the Python module that read it are gone; the version code is derived
+> from the commit count by `scripts/release/release-versions.sh`, and its tests
+> live in `scripts/tests/test_release_versions.py`. The tasks below are the
+> record of how this change was made.
+
 ## Phase 1 - release identity
 
 - [x] **scripts/**: verify the APK package name, version name and version code.
-  Test: `scripts/tests/test_release_version.py::ApkIdentityTest`.
+  Test: `scripts/tests/test_release_update_channels.py::ReleaseWorkflowTest`.
 - [x] **scripts/**: compare the explicit counter with every earlier merged tag.
-  Test: `scripts/tests/test_release_version.py::UpgradeTest`.
+  Test: `scripts/tests/test_release_update_channels.py::ReleaseWorkflowTest`.
 - [x] **config/release/**: keep the next explicit counter.
-  Test: `scripts/tests/test_release_version.py::VersionCodeFileTest`.
+  Test: `scripts/tests/test_release_versions.py` (superseded: the counter file
+  is gone and the code is derived from the commit count).
 - [x] **shared/core/config/**: select the Android sideload fallback for the default
   Google Play config when Play Core cannot update the APK, while preserving Play-only
   behavior for a Play-distributed build.
@@ -74,7 +81,7 @@
 ## Verification
 
 ```bash
-python3 -m unittest scripts.tests.test_release_version
+python3 -m unittest scripts.tests.test_release_versions
 python3 -m unittest scripts.tests.test_rpm_repository
 python3 -m unittest scripts.tests.test_verify_rpm_repository
 python3 -m unittest scripts.tests.test_release_update_channels

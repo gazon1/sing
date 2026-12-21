@@ -69,7 +69,7 @@ schema rather than believed.
 
 ## The inventory
 
-Forty-one tables. Twenty-three are wiped, fourteen are left alone, four are
+Thirty-eight tables. Twenty-three are wiped, eleven are left alone, four are
 emptied by consequence, and none is unresolved.
 
 ### 1. Wiped — profile content the reset reaches
@@ -114,9 +114,6 @@ emptied by consequence, and none is unresolved.
 | `sync_shadow` | not profile content | The sync engine's record of what the server is known to hold, keyed by (owner, profile). It is the base the planner diffs against, not content. |
 | `sync_outbox` | not profile content | The queue of patches waiting to go to the server. The reset's own repository deletes enqueue there — that is how the server learns the tasks are gone — so clearing the queue after the wipe would discard the patches that make the wipe stick. |
 | `sync_dead_letter` | not profile content | The shelf of patches that could not be delivered. Its own documentation says a change the user made must not be destroyed because the system could not deliver it. |
-| `profile_lifecycle_outbox` | not profile content | The account-level queue of profile create/update/delete operations. It is not scoped to one profile, and a content reset must not discard another profile's lifecycle work. |
-| `profile_lifecycle_state` | not profile content | The account-level lifecycle cursor. It is independent of the document cursor, and resetting it would replay profile tombstones and metadata the device has already applied. |
-| `profile_tombstone` | not profile content | The local authoritative record of deleted profile IDs. Clearing it would allow a reset or restore to recreate a profile the server has permanently deleted. |
 | `calendar_sync_state` | not profile content | The calendar provider's incremental cursor — the sync token, and when the provider was last read. It is the engine's bookkeeping about the outside world; clearing it costs a full re-listing of the provider's calendar and buys no isolation. |
 
 ### 3. Emptied by consequence — the index tables the reset does not delete
@@ -171,10 +168,9 @@ without creating a task, and the reset now reaches them: `tags`, `tag_groups`,
 Later additions to the schema (`chat_conversations`, `chat_messages`) are also
 profile content and are reached by the same wipe.
 
-The other fourteen are the tables a profile reset must not touch, and they are the
+The other eleven are the tables a profile reset must not touch, and they are the
 second section of this inventory: `profiles`, `llm_usage`, `remote_configs`,
 `remote_config_cache`, `attachment_cleanup`, `profile_cleanup_obligation`,
-`profile_lifecycle_outbox`, `profile_lifecycle_state`, `profile_tombstone`,
 `sync_state`, `sync_shadow`, `sync_outbox`, `sync_dead_letter` and
 `calendar_sync_state`. They were not reached before this
 change either, and they are not reached now — for the reasons given there.

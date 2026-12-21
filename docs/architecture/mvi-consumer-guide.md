@@ -165,8 +165,9 @@ of the library — `commonMain` and the platform roots alike — because a publi
 no iOS target, and no native target — the library's `expect`/`actual` seam is a single
 `platformModule()`, which this module does not use.
 
-KGP ABI validation complements this scan for the JVM target: `:mvi:checkKotlinAbi`
-compares `mvi/api/jvm/mvi.api` and catches JVM public member/signature changes
+KGP ABI validation complements this scan for the JVM and Android targets:
+`:mvi:checkKotlinAbi` compares `mvi/api/jvm/mvi.api` and
+`mvi/api/android/mvi.api` and catches public member/signature changes
 that the top-level source scan does not model. It does not replace the
 cross-source-set top-level inventory, fixture import checks, or dependency
 boundary checks. The comparison and decision are in
@@ -442,7 +443,7 @@ library, and the answer is that it needs its own version of that concept.
 | Property | Check | Where |
 |---|---|---|
 | The published **top-level** declarations are exactly the nine types above | Source scan of every production source set of `:mvi` — `commonMain` and the platform roots alike. A declaration is identified by its kind and its fully qualified name, so a type that shares a simple name with a published one is still a new published type. A member inside a type is outside the scan's reach, and a top-level line the scan cannot read fails the check | `mvi-consumer/src/jvmTest/…/ConsumerApiVisibilityTest.kt` |
-| The JVM public ABI members/signatures stay intentional | KGP ABI dump compared against `mvi/api/jvm/mvi.api`. Covers JVM-target public members more strongly than the source scan; does not replace top-level cross-source-set inventory, fixture imports, or dependency boundaries. Update intentional changes with `:mvi:updateKotlinAbi` | `:mvi:checkKotlinAbi` |
+| The JVM public ABI members/signatures stay intentional | KGP ABI dumps compared against `mvi/api/jvm/mvi.api` and `mvi/api/android/mvi.api`. Covers target public members more strongly than the source scan; does not replace top-level cross-source-set inventory, fixture imports, or dependency boundaries. Update intentional changes with `:mvi:updateKotlinAbi` | `:mvi:checkKotlinAbi` |
 | The base class's helpers (`updateState`, `emit`, `catchTo`, …) are not public | Source scan of `MviViewModel.kt` | `ConsumerApiVisibilityTest` |
 | The fixture imports nothing outside the published API | Import scan of the fixture's own sources | same |
 | The consumer reaches nothing but `:mvi` | Resolution of the **component** graph of every production source set — a platform/BOM produces no artifact and would be invisible to an artifact list — judged against the allow-list by `scripts/verify-consumer-boundary.py` | `:mvi-consumer:verifyConsumerBoundary` |

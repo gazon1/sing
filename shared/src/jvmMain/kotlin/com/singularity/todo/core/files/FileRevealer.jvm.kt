@@ -15,11 +15,13 @@ class JvmFileRevealer(
      * Where [attachmentsBasePath] points. The platform module passes the same directory
      * it binds for `AttachmentDirQualifier`, so there is one definition of where the
      * attachments live — and a graph built on a temporary root reveals that root's
-     * attachments, not the developer's. The default keeps the production path for a
-     * caller that has no root to give.
+     * attachments, not the developer's.
+     *
+     * The directory is an argument for the same reason the secure store takes one:
+     * `user.home` is process-global, and a default that read it would point every
+     * caller in the JVM at the same place, whatever root the graph was built on.
      */
-    private val attachmentsDirectory: String =
-        System.getProperty("user.home") + "/.singularity-todo/attachments",
+    private val attachmentsDirectory: String,
 ) : FileRevealer {
     override suspend fun revealAttachmentsFolder(folderPath: String): Boolean {
         val folder = File(folderPath)

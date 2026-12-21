@@ -14,7 +14,7 @@ jobs:
   autofix:
     name: autofix
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
@@ -41,7 +41,7 @@ jobs:
       # installs it, so the job asks mise for the tool instead of downloading
       # a jar by hand.
       - name: Set up the formatter toolchain
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v4
         with:
           install_args: ktlint
 

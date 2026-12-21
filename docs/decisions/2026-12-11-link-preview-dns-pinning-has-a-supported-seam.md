@@ -11,7 +11,8 @@ tags: ["link-preview", "security", "ssrf", "dns", "ktor"]
 
 # Context
 
-#3458 asks whether the documented DNS-rebinding / TOCTOU gap in `PageFetcher`
+# 3458 asks whether the documented DNS-rebinding / TOCTOU gap in `PageFetcher`
+
 can be closed with a maintained transport seam on the two shipped platforms
 (Android and JVM Desktop), without writing an HTTP/TLS stack. The old record
 accepted the gap because "Ktor's engines do not expose that".

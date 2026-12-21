@@ -13,6 +13,7 @@ import com.singularity.todo.feature.calendar.domain.logic.goNext
 import com.singularity.todo.feature.calendar.domain.logic.goPrevious
 import com.singularity.todo.feature.calendar.domain.logic.headerLabel
 import com.singularity.todo.feature.calendar.domain.logic.lastDayOfMonth
+import com.singularity.todo.feature.calendar.domain.logic.supportedMonthAnchor
 import com.singularity.todo.feature.calendar.domain.logic.visibleRange
 import com.singularity.todo.feature.calendar.domain.model.CalendarDateSelection
 import com.singularity.todo.feature.calendar.domain.model.CalendarTaskUi
@@ -139,7 +140,14 @@ class CalendarViewModel(
     private val _calendarState =
         MutableStateFlow(
             CalendarState(
-                anchor = initialDate,
+                // The month view shows a month of the supported domain, so it opens
+                // on one: an anchor from outside it has no month to show.
+                anchor =
+                    if (initialMode == CalendarViewMode.MONTH) {
+                        supportedMonthAnchor(initialDate)
+                    } else {
+                        initialDate
+                    },
                 viewMode = initialMode,
                 isMiniOpen = false,
             ),
@@ -196,7 +204,7 @@ class CalendarViewModel(
     override fun onIntent(intent: CalendarIntent) {
         when (intent) {
             is CalendarIntent.ViewModeChanged -> {
-                _calendarState.value = _calendarState.value.copy(viewMode = intent.mode)
+                changeViewMode(intent.mode)
             }
 
             CalendarIntent.GoToday -> {
@@ -257,6 +265,13 @@ class CalendarViewModel(
             }
 
             is CalendarIntent.MonthPageChanged -> {
+                // The anchor is the month the calendar is *on* — the month the grid
+                // shows and the header names. It is not the pager's coordinate
+                // system: which month each page holds is the pager's own window
+                // (see MonthPager), and that window does not follow the anchor.
+                // So a settled page is committed as the month it holds, and the
+                // anchor moves to it once.
+                //
                 // Dedupe against current anchor: a swipe that settles on the same
                 // month it started on must not cancel and re-subscribe the Room flow.
                 val newAnchor = LocalDate(intent.month.year, intent.month.month, 1)
@@ -305,6 +320,22 @@ class CalendarViewModel(
                     anchor = date,
                 )
         }
+    }
+
+    /**
+     * Changes the view mode.
+     *
+     * The month view shows a month of the supported domain, so an anchor from
+     * outside it — the day view can walk there — is given the nearest month that
+     * exists: the grid, the pager and the header then name the same month.
+     */
+    private fun changeViewMode(mode: CalendarViewMode) {
+        val current = _calendarState.value
+        _calendarState.value =
+            current.copy(
+                viewMode = mode,
+                anchor = if (mode == CalendarViewMode.MONTH) supportedMonthAnchor(current.anchor) else current.anchor,
+            )
     }
 
     /**

@@ -73,8 +73,10 @@ notes, pomodoro, profile, projects, reminders, search, settings, statistics, tag
 
 ## DI: Koin 4.x (pure DSL)
 
-**DI-валидация:** `koin-compiler-plugin 1.2.1` (build-logic/Plugins.kt) даёт
-compile-time проверку графа; аннотации (`@Single`, `@Factory`) не используются.
+**DI-валидация:** плагин `io.insert-koin.compiler.plugin` (версия —
+`gradle.properties: koinCompilerPluginVersion`; подключается как `id(...)` без
+версии) даёт compile-time проверку графа; аннотации (`@Single`, `@Factory`)
+не используются.
 **Никогда** не используй `*domainModule().toTypedArray()` в `modules()` — это даёт
 KOIN-W003 (graph unverifiable). Используй list composition:
 `modules(listOf(...) + domainModule() + listOf(...))`.
@@ -186,8 +188,9 @@ kotlinx указывают, где корутина была, умерла он�
    feature-код, а не платформенный слой: в репозитории `java.io.File` встречается
    в 110 файлах, и запрет без границы учит только игнорировать запрет.
 6. **`require { throw ... }` внутри лямбды** — `require` сам бросает
-7. **Импортировать Koog-типы вне `feature/ai` и `core/di`**; **грубые изменения Room
-   schema** без `SCHEMA_VERSION` + `AutoMigration`
+7. **Импортировать agent-фреймворк (`ai.koog`)** — его больше нет, у агента свои
+   контракты (`core/llm/contract/`) и свои инструменты (`core/ai/AppTool`); **грубые
+   изменения Room schema** без `SCHEMA_VERSION` + `AutoMigration`
 8. **Пайпить вывод команды в `tail`/`head`** — `cmd | tail -3` убивает `cmd` сигналом SIGPIPE:
    код выхода пайпа — это код выхода `tail`, а не команды, и `git push` уходит с 141, не
    отправив ничего. Перенаправляй в файл (`cmd > /tmp/probe/push.log 2>&1`) и читай файл.

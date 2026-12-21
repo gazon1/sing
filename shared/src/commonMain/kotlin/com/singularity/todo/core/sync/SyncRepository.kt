@@ -40,6 +40,19 @@ interface SyncRepository : AutoCloseable {
     suspend fun enqueue(entity: SyncableEntity): Result<Unit>
 
     /**
+     * Enqueues [entity] for sync under an explicit [scope], without reading the
+     * active profile.
+     *
+     * The scope is named because the entity may not belong to the profile the
+     * device is working in: a profile document belongs to the **account**, so it
+     * is queued in the account scope (the scope whose profile id is empty).
+     */
+    suspend fun enqueue(
+        entity: SyncableEntity,
+        scope: SyncScope,
+    ): Result<Unit> = enqueue(listOf(entity), scope)
+
+    /**
      * Enqueues many entities for sync in one batch.
      *
      * The same contract as [enqueue], carried out in one pass: one patch per entity,

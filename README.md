@@ -2,7 +2,7 @@
 
 Kotlin Multiplatform task manager with AI assistance. Targets Android and JVM Desktop (no iOS).
 
-**Stack**: Compose Multiplatform · Room · Koin · Kermit · Supabase · Koog AI framework
+**Stack**: Compose Multiplatform · Room · Koin · Kermit · Supabase · app-owned AI agent
 
 <p align="center">
   <a href="https://www.jetbrains.com/help/kotlin-multiplatform-dev/get-started.html"><img src="https://shieldcn.dev/badge/Kotlin-Multiplatform.svg?variant=branded&theme=violet&logo=kotlin" alt="Kotlin Multiplatform" /></a>
@@ -26,10 +26,10 @@ Kotlin Multiplatform task manager with AI assistance. Targets Android and JVM De
 | **Projects** | Folder-like grouping, color + icon, task counts |
 | **Tags** | Global tags, per-profile isolation |
 | **Agenda** | Calendar view, daily/weekly schedule |
-| **AI Assistant** | 44 Koog-powered tools: refine, decompose, cluster, generate descriptions, weekly planning |
+| **AI Assistant** | 45 agent tools: refine, decompose, cluster, generate descriptions, weekly planning |
 | **Sync** | Supabase backend, HLC conflict resolution, offline-first |
 | **Backup** | ZIP archive (manifest + JSON payload + attachment files), per-profile, with a [recovery runbook](docs/how-to/backup-recovery-runbook.md) |
-| **MCP Server** | AI agent control via stdio (44 read/write/list tools) |
+| **MCP Server** | AI agent control via stdio (45 read/write/list tools) |
 | **Multi-profile** | Isolated data per profile (Personal, AI Agent, etc.) |
 
 ---
@@ -152,7 +152,7 @@ See `AGENTS.md` for the full agent cheatsheet (architecture, DI patterns, test s
   - `feature/` — UI features: tasks, notes, projects, tags, search, AI, settings, agenda, calendar
 - **`androidApp/`** — Android shell (MainActivity, manifest)
 - **`desktopApp/`** — Desktop Compose entry
-- **`mcp-server/`** — AI agent MCP server (Koog → MCP adapter)
+- **`mcp-server/`** — AI agent MCP server (app tool → MCP adapter)
 
 See `ARCHITECTURE.md` for the full design doc (package maps, expect/actual table, layer boundaries, refactoring playbook).
 
@@ -172,8 +172,12 @@ Inside the archive:
 | Entry | What it is |
 |---|---|
 | `manifest.json` | Container/payload versions, app version, creation time, per-entity counts, SHA-256 checksum of the payload |
-| `payload.json` | Your account's content as JSON |
+| `payload.pb` | Your account's content, in Protobuf — the format every new archive is written in |
 | `attachments/` | The bytes of your attachments |
+
+An archive written before the rollout carries its content in `payload.json`
+instead — JSON then, Protobuf during the rollout — and it is still restored:
+the manifest says which encoding the bytes are in, and the reader believes it.
 
 The archive carries your **account's content** — tasks, notes, projects, tags,
 reminders, saved views, attachments and chat history, among others. Pending AI
@@ -225,7 +229,7 @@ Run `just docs-audit` to check doc freshness, normalize ADRs, and regenerate DIG
 | Logging | Kermit (multiplatform) |
 | Date/Time | kotlinx-datetime |
 | HTTP | OkHttp (JVM + Android) |
-| AI | Koog framework (SimpleTool pattern) |
+| AI | App-owned agent (CompletionPort + app-owned tools) |
 | Sync | HLC timestamps, conflict resolution, Supabase REST |
 
 Learn more about [Kotlin Multiplatform](https://www.jetbrains.com/help/kotlin-multiplatform-dev/get-started.html).

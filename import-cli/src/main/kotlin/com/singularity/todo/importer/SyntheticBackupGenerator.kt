@@ -272,7 +272,7 @@ object SyntheticBackupGenerator {
 
         val payload =
             BackupPayload(
-                schemaVersion = BackupFormat.SCHEMA_VERSION,
+                schemaVersion = BackupFormat.json_schema_version,
                 tasks = tasks,
                 notes = notes,
                 projects = projects,

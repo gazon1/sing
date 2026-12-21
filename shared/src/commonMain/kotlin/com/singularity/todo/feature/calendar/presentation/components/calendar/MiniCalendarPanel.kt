@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -166,7 +167,7 @@ private fun MiniCalendarHeader(
                 Modifier
                     .size(TouchTarget.MinSize)
                     .clip(CircleShape)
-                    .clickable { onClose() }
+                    .clickable(role = Role.Button) { onClose() }
                     .testTag(TestTags.CALENDAR_MINI_CLOSE),
             contentAlignment = Alignment.Center,
         ) {
@@ -280,7 +281,7 @@ private fun MiniDateCell(
             modifier
                 .heightIn(min = TouchTarget.MinSize)
                 .testTag(TestTags.calendarMiniDay(isoLocalDate(date)))
-                .clickable { onClick() },
+                .clickable(role = Role.Button) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
         Box(

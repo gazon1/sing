@@ -7,6 +7,8 @@ import com.singularity.todo.core.auth.AuthRepository
 import com.singularity.todo.core.auth.oauth.OAuthBrowser
 import com.singularity.todo.core.auth.oauth.OAuthRedirectSocket
 import com.singularity.todo.core.backup.BackupCodec
+import com.singularity.todo.core.config.BuildProfilePort
+import com.singularity.todo.core.config.JvmBuildProfile
 import com.singularity.todo.core.config.RemoteConfigPort
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.UnitOfWork
@@ -31,7 +33,9 @@ import com.singularity.todo.core.observability.JvmCrashReportingPort
 import com.singularity.todo.core.observability.ToolCallEvent
 import com.singularity.todo.core.observability.ToolCallLog
 import com.singularity.todo.core.observability.ToolCallRecorder
+import com.singularity.todo.core.platform.DeviceMetadata
 import com.singularity.todo.core.platform.HostEnvironmentPort
+import com.singularity.todo.core.platform.JvmDeviceMetadata
 import com.singularity.todo.core.platform.JvmHostEnvironment
 import com.singularity.todo.core.platform.haptics.Haptic
 import com.singularity.todo.core.platform.haptics.createHaptic
@@ -57,6 +61,9 @@ import com.singularity.todo.feature.calendarSync.work.NoopCalendarSyncWorkSchedu
 import com.singularity.todo.feature.pomodoro.PomodoroConfig
 import com.singularity.todo.feature.pomodoro.PomodoroTaskListProvider
 import com.singularity.todo.feature.pomodoro.PomodoroTimer
+import com.singularity.todo.feature.reminders.CrossProcessReminderLock
+import com.singularity.todo.feature.reminders.ProcessLocalReminderLock
+import com.singularity.todo.feature.reminders.ReminderArming
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.test.fakes.FakeAppDatabase
 import com.singularity.todo.test.fakes.FakeAuthRepository
@@ -149,14 +156,6 @@ private fun testDataLayerModule(): Module =
         single { get<AppDatabase>().syncStateDao() }
         single { get<AppDatabase>().syncShadowDao() }
         single { get<AppDatabase>().syncDeadLetterDao() }
-        // The account-wide profile lifecycle tables. The production platform modules
-        // bind all three, and the sync engine resolves them through the lifecycle
-        // sync — so a graph without them throws `NoDefinitionFoundException` inside
-        // composition, which Compose retries every frame. The parity test is what
-        // says so.
-        single { get<AppDatabase>().profileLifecycleOutboxDao() }
-        single { get<AppDatabase>().profileLifecycleStateDao() }
-        single { get<AppDatabase>().profileTombstoneDao() }
         single { get<AppDatabase>().remoteConfigDao() }
         single { get<AppDatabase>().remoteConfigCacheDao() }
         single { get<AppDatabase>().attachmentDao() }
@@ -333,6 +332,13 @@ private fun testOsPortModule(): Module =
         // properties and touches nothing else, so a fake would only be a way to be wrong.
         single<HostEnvironmentPort> { JvmHostEnvironment() }
 
+        single<DeviceMetadata> { JvmDeviceMetadata() }
+
+        // Which Supabase project this build talks to (#3850). The real one: the desktop
+        // application is a developer's tool, so it talks to the development project, and
+        // the answer is a constant — a fake could only be a way to be wrong.
+        single<BuildProfilePort> { JvmBuildProfile() }
+
         // Inert for the rest, because their production forms are exactly what a test must
         // not start: `JvmBackgroundWorkScheduler` and both `DelayLoop*PeriodicTrigger`s
         // resolve a `CoroutineScope` and run a delay loop that outlives its own class and
@@ -373,7 +379,17 @@ private fun testOsPortModule(): Module =
         // ─── Schedulers ─────────────────────────────────────────────────────────
         // NoopCalendarSyncRepository / NoopCalendarProvider are JVM-ready production
         // classes, so they are reused rather than re-faked.
-        single<ReminderScheduler> { InertReminderScheduler() }
+        // One instance, two views: the port the rest of the app asks, and the narrow one
+        // the launch-time re-arm asks. The production module binds them the same way, so
+        // a test graph sees the same scheduler the app does.
+        single<ReminderArming> { InertReminderScheduler() }
+        single<ReminderScheduler> { get<ReminderArming>() }
+        // The reminder lock of the Desktop is a lock file; a test that only builds the
+        // graph does not need one, and a file lock would put a real file on the
+        // developer's machine. The inert implementation has the same contract and
+        // serializes nothing across processes — which is what a test that never starts a
+        // second process needs.
+        single<CrossProcessReminderLock> { ProcessLocalReminderLock }
         // Inert, not the real `JvmSyncWorkScheduler`: on Desktop the real one hands work to
         // a `BackgroundWorkScheduler`, which starts a daemon loop that would outlive the test.
         // See [InertSyncWorkScheduler] for why this seam has two spellings rather than one.

@@ -1,8 +1,6 @@
 [versions]
 # Kotlin / Build
-agp = "9.5.1"
-kotlin = "2.4.10"
-ksp = "2.3.14"
+kotlin = "2.5.0"
 kotlin-serialization = "1.13.0"
 
 # Android SDK — "android" prefix avoided: library keys like androidx-android-* would shadow
@@ -20,11 +18,11 @@ androidx-lifecycle = "2.11.0"
 androidx-testExt = "1.3.0"
 
 # Compose
-composeMultiplatform = "1.12.2"
+composeMultiplatform = "1.13.0"
 # Material3 — alpha; stable channel should be used when available
 # 1.12.0-alpha03 is the release that pairs with composeMultiplatform 1.12.2.
 # 1.13.0-beta01 dropped ExposedDropdownMenu; requires compileSdk 37.1.
-material3 = "1.13.0-beta02"
+material3 = "1.13.0"
 
 # Coroutines / DateTime
 coroutines = "1.11.0"
@@ -34,15 +32,14 @@ datetime = "0.8.0"
 postgrestKt = "3.9.0"
 room = "3.0.3"
 sqlite = "2.7.0"
-sqliteJdbc = "3.47.0.0"
+sqliteJdbc = "3.55.0.0"
 
 # Networking / Ktor
-ktor = "3.6.1"
+ktor = "3.6.3"
 
 # DI / Koin
 koin = "4.2.2"
 koin-annotations = "4.2.2"
-koin-compiler-plugin = "1.2.3"
 
 # Persistence / DataStore
 datastore = "1.3.0"
@@ -51,7 +48,7 @@ datastore = "1.3.0"
 androidx-work = "2.12.0"
 
 # Logging / Kermit
-kermit = "2.2.0"
+kermit = "2.2.1"
 
 # AppTracer (ru.ok.tracer) — crash / ANR / non-fatal reporting, Android only.
 # BOM-aligned: modules below carry no version of their own.
@@ -60,8 +57,11 @@ tracer = "1.6.1"
 # Markdown
 markdown-renderer = "0.46.0"
 
-# AI / OpenAI
-openai-client = "4.2.0"
+# AI / Google ADK — the agent runtime (#3777, #3778).
+# 2.1.0 is the line the Desktop spike measured and the line the maintained
+# provider integrations publish against (the OpenAI-compatible one is
+# `google-adk-kotlin-integrations-openai`, and it ships JVM and Android variants).
+google-adk = "2.1.0"
 
 # Theme / MaterialKolor
 # 5.0.1 is built against Compose Multiplatform 1.12.0 + material3 1.12.0-alpha03,
@@ -99,10 +99,10 @@ turbine = "1.2.1"
 kotlinxCollectionsImmutable = "0.5.2"
 
 # FileKit
-filekit = "0.17.0"
+filekit = "0.17.1"
 
 # Rich Text Editor
-rich-editor = "1.2.1"
+rich-editor = "1.3.0"
 
 # Vanniktech Emoji — the KMP core: emoji catalog, search and text analysis, shared
 # by Android and JVM Desktop. Apache-2.0. On Android this same coordinate brings the
@@ -118,9 +118,6 @@ java-keyring = "1.0.4"
 # Play In-App Updates
 play-app-update = "2.1.0"
 
-# AI Agent Framework (JetBrains Koog)
-koog = "1.3.0"
-
 # Agent Client Protocol — the client half of the ACP protocol.
 #
 # EXACT PIN on purpose: this is a 0.x SDK (ten releases in the version list when
@@ -130,10 +127,10 @@ koog = "1.3.0"
 #
 # Only the v1 packages are used (`com.agentclientprotocol.model`, not `model.v2`):
 # v2 is draft, and every v2 type this feature would want is @UnstableApi.
-acp = "0.34.0"
+acp = "0.36.0"
 
 # Coil
-coil = "3.6.3"
+coil = "3.7.0"
 
 # Ksoup — an HTML5 parser for KMP. The link preview reads a page's own metadata out
 # of its head, and hand-rolled tag scanning is exactly the kind of parsing a parser
@@ -156,9 +153,18 @@ junit-jupiter-params = "5.12.2"
 # platform 1.12.2, and the launcher must match the engine it drives.
 junit-platform = "1.12.2"
 junit-vintage-engine = "5.12.2"
-robolectric = "4.18"
-kotest-assertions = "5.9.1"
+robolectric = "4.18.1"
+kotest-assertions = "6.2.7"
 konsist = "0.18.1"
+
+# Testcontainers — the PostgreSQL container the migrations are applied to
+# (:integration-tests only). Pinned to the last 1.x line: the 2.x line
+# reorganised the module APIs this suite uses.
+testcontainers = "1.21.4"
+# The PostgreSQL JDBC driver — the connection that reads the result of the
+# migrations (:integration-tests only).
+postgresql-jdbc = "42.7.15"
+zt-exec = "1.13.0"
 
 # Allure test reporting
 allure = "2.35.6"
@@ -166,11 +172,10 @@ allure = "2.35.6"
 # agent above, and it is versioned separately on purpose: the agent is on the
 # test classpath and cannot move without a test-suite change, the CLI only
 # reads the results the agent wrote. Nothing requires the two to agree.
-allure-commandline = "2.46.1"
+allure-commandline = "2.46.2"
 
 # Lint / Quality tools
-detekt = "2.0.0-alpha.6"
-kover = "0.9.11"
+detekt = "2.0.0-alpha.8"
 
 # MCP server
 kotlinSdk = "0.16.0"
@@ -197,11 +202,29 @@ datafaker = "3.0.0"
 # dependency under EPL-2.0 (see dependency review in the issue/PR). No snapshot.
 jgrapht = "1.5.3"
 
+# Square Wire — the Protobuf generator the spike (#3753) measures and the backup
+# payload (#3767) generates with. The plugin's own version lives in
+# gradle.properties (a build plugin, not a library); this is the runtime the
+# generated Kotlin compiles against.
+wire = "7.2.2"
+
+# The PostgreSQL JDBC driver. It belongs to the integration suite only — the
+# application talks to Supabase over HTTP, and the driver is how the tests
+# reach the same database the HTTP calls reach.
+postgresql = "42.7.7"
+
 [libraries]
 # Kotlin / Build
 jvm-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 kotlin-test-junit5 = { module = "org.jetbrains.kotlin:kotlin-test-junit5", version.ref = "kotlin" }
 kotlin-compiler-embeddable = { module = "org.jetbrains.kotlin:kotlin-compiler-embeddable", version.ref = "kotlin" }
+# The Kotlin Gradle Plugin as a LIBRARY. The Pkl codegen plugin compiles
+# against its public DSL (`KotlinMultiplatformExtension`, the source sets) and
+# does NOT ship it: the plugin runs inside a build that already applies the
+# Kotlin plugin, and a second copy of the DSL classes on the plugin's own
+# classpath would be a second class with the same name — the extension would
+# then not be the one the project applied.
+kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
@@ -222,6 +245,7 @@ junit-vintage-engine = { module = "org.junit.vintage:junit-vintage-engine", vers
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit-jupiter" }
 junit-jupiter-params = { module = "org.junit.jupiter:junit-jupiter-params", version.ref = "junit-jupiter-params" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher", version.ref = "junit-platform" }
+postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" }
 androidx-testExt-junit = { module = "androidx.test.ext:junit", version.ref = "androidx-testExt" }
 androidx-espresso-core = { module = "androidx.test.espresso:espresso-core", version.ref = "androidx-espresso" }
 androidx-uiautomator = { module = "androidx.test.uiautomator:uiautomator", version.ref = "androidx-uiautomator" }
@@ -272,6 +296,13 @@ ktor-client-content-negotiation = { module = "io.ktor:ktor-client-content-negoti
 ktor-client-logging = { module = "io.ktor:ktor-client-logging", version.ref = "ktor" }
 ktor-serialization-kotlinx-json = { module = "io.ktor:ktor-serialization-kotlinx-json", version.ref = "ktor" }
 ktor-client-json = { module = "io.ktor:ktor-client-json", version.ref = "ktor" }
+# The binary sync ingress (#3756, #3757): the server side of the Protobuf
+# transport. `ktor-server-core` is the server itself, `ktor-server-cio` the
+# engine it runs on, and `ktor-server-test-host` the harness that lets the
+# routes be exercised without a socket.
+ktor-server-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
+ktor-server-cio = { module = "io.ktor:ktor-server-cio", version.ref = "ktor" }
+ktor-server-test-host = { module = "io.ktor:ktor-server-test-host", version.ref = "ktor" }
 # Test-only: the one way to exercise the preview fetcher's redirect, size and
 # media-type rules without a network, and without hand-rolling an engine.
 ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
@@ -302,8 +333,11 @@ tracer-crash-report = { module = "ru.ok.tracer:tracer-crash-report", version.ref
 markdown-renderer = { module = "com.mikepenz:multiplatform-markdown-renderer", version.ref = "markdown-renderer" }
 markdown-renderer-m3 = { module = "com.mikepenz:multiplatform-markdown-renderer-m3", version.ref = "markdown-renderer" }
 
-# OpenAI
-openai-client = { module = "com.aallam.openai:openai-client", version.ref = "openai-client" }
+# Google ADK — the agent runtime. The core owns the run loop, the tool-call
+# sequencing and the run lifecycle; the OpenAI-compatible integration owns the
+# provider transport, so the app keeps no transport of its own.
+google-adk-core = { module = "com.google.adk:google-adk-kotlin-core", version.ref = "google-adk" }
+google-adk-integrations-openai = { module = "com.google.adk:google-adk-kotlin-integrations-openai", version.ref = "google-adk" }
 
 # Emoji
 # The core carries the catalog/search/text API; `emoji-google` carries the data. Its
@@ -348,6 +382,12 @@ turbine = { module = "app.cash.turbine:turbine", version.ref = "turbine" }
 
 # Architecture tests (Konsist — source-level structural assertions, runs in :shared:jvmTest)
 konsist = { module = "com.lemonappdev:konsist", version.ref = "konsist" }
+# Testcontainers and the PostgreSQL JDBC driver — the integration suite that
+# applies the repository's migrations to a real PostgreSQL. Both are used by
+# :integration-tests and by nothing else.
+testcontainers = { module = "org.testcontainers:testcontainers", version.ref = "testcontainers" }
+postgresql-jdbc = { module = "org.postgresql:postgresql", version.ref = "postgresql-jdbc" }
+zt-exec = { module = "org.zeroturnaround:zt-exec", version.ref = "zt-exec" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 androidx-test-core = { module = "androidx.test:core", version.ref = "androidx-testExt" }
 # Kotest assertions — multiplatform, works alongside kotlin.test.
@@ -394,14 +434,6 @@ play-app-update = { module = "com.google.android.play:app-update", version.ref =
 play-app-update-ktx = { module = "com.google.android.play:app-update-ktx", version.ref = "play-app-update" }
 kotlinx-coroutines-play-services = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-play-services", version.ref = "coroutines" }
 
-# Koog AI Agent
-koog-agents = { module = "ai.koog:koog-agents", version.ref = "koog" }
-koog-prompt-executor-openai-client = { module = "ai.koog:prompt-executor-openai-client", version.ref = "koog" }
-koog-prompt-executor-openai-client-jvm = { module = "ai.koog:prompt-executor-openai-client-jvm", version.ref = "koog" }
-koog-prompt-llm = { module = "ai.koog:prompt-llm", version.ref = "koog" }
-koog-prompt-executor-model = { module = "ai.koog:prompt-executor-model", version.ref = "koog" }
-koog-http-client-okhttp = { module = "ai.koog:http-client-okhttp", version.ref = "koog" }
-
 # Agent Client Protocol — client half. JVM-only: the SDK needs JDK 21, and this
 # project keeps the Android target at JVM_11 bytecode.
 acp = { module = "com.agentclientprotocol:acp", version.ref = "acp" }
@@ -427,6 +459,11 @@ detekt-test-utils = { module = "dev.detekt:detekt-test-utils", version.ref = "de
 # dependency of `:shared` only: it never reaches an application artifact.
 pkl-tools = { module = "org.pkl-lang:pkl-tools", version.ref = "pkl" }
 
+# Square Wire — the runtime of the generated Protobuf types. Consumed by the
+# spike module (:spike:protobuf) and by `:shared`, which generates the backup
+# payload from `shared/src/commonMain/proto/backup.proto`.
+wire-runtime = { module = "com.squareup.wire:wire-runtime", version.ref = "wire" }
+
 [bundles]
 # Koin — core DI + Compose integration + annotations, always together
 koin = [
@@ -442,23 +479,23 @@ datastore = [
 ]
 
 [plugins]
-androidApplication = { id = "com.android.application", version.ref = "agp" }
-# NOTE: there is deliberately no `androidLibrary` / `kotlinAndroid` alias here.
-# `:pro` applies `id("com.android.library")` unversioned — AGP is already on the buildscript
-# classpath from `:androidApp`, so an alias carrying `version.ref = "agp"` fails with
+# NOTE: there is no AGP, KSP, Koin-compiler or Kover alias here, and no version key
+# behind them either. Those four plugins are applied by id alone — the version is the
+# DEFAULT of that id, declared in `pluginManagement.plugins` (settings.gradle.kts) and
+# read from gradle.properties. An alias would carry a second copy of the number.
+# There is deliberately no `androidLibrary` / `kotlinAndroid` alias either: `:pro`
+# applies `id("com.android.library")` unversioned — AGP is already on the buildscript
+# classpath from `:androidApp`, so an alias carrying a version fails with
 # "the plugin is already on the classpath with an unknown version" — and it applies no
 # Kotlin plugin at all, because AGP 9 has built-in Kotlin support and errors if one is
-# added. The `agp` version is still pinned in exactly one place, by `androidApplication`.
-androidMultiplatformLibrary = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }
+# added.
 composeMultiplatform = { id = "org.jetbrains.compose", version.ref = "composeMultiplatform" }
 composeCompiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlinJvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlinMultiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 kotlinxSerialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
-ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 room3 = { id = "androidx.room3", version.ref = "room" }
 detekt = { id = "dev.detekt", version.ref = "detekt" }
-kover = { id = "org.jetbrains.kotlinx.kover", version.ref = "kover" }
 koin = { id = "koin", version.ref = "koin" }
-koin-compiler = { id = "io.insert-koin.compiler.plugin", version.ref = "koin-compiler-plugin" }
 tracer = { id = "ru.ok.tracer", version.ref = "tracer" }
+wire = { id = "com.squareup.wire", version.ref = "wire" }

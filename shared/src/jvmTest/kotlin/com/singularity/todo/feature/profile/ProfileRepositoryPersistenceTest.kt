@@ -2,6 +2,10 @@ package com.singularity.todo.feature.profile
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.singularity.todo.core.database.DatabaseTestFixture
+import com.singularity.todo.core.database.RoomUnitOfWork
+import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.sync.FakeSyncRepository
+import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.helpers.MutableClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -30,6 +34,11 @@ class ProfileRepositoryPersistenceTest {
     @field:AutoClose
     private val fixture = DatabaseTestFixture.onDisk()
 
+    private companion object {
+        /** The account the profile belongs to — a profile is the account's namespace. */
+        const val ACCOUNT = "account-a"
+    }
+
     @Test
     fun `created profile survives database reopen`(
         @TempDir dir: File,
@@ -40,6 +49,7 @@ class ProfileRepositoryPersistenceTest {
         val createdId = ProfileId.generate()
         val sessionA = fixture.database()
         val scopeA = CoroutineScope(SupervisorJob() + testScheduler)
+        val testScope = this
         try {
             val repoA =
                 ProfileRepositoryImpl(
@@ -50,6 +60,17 @@ class ProfileRepositoryPersistenceTest {
                         },
                     clock = clock,
                     scope = backgroundScope,
+                    collaborators =
+                        ProfileRepositoryCollaborators(
+                            // A profile belongs to the account, so the row and the
+                            // document that describes it are written together, in one
+                            // transaction, under the account's scope.
+                            currentUserProvider = {
+                                FakeProfileAwareCurrentUser(initialUserId = UserId.fromString(ACCOUNT))
+                            },
+                            unitOfWorkProvider = { RoomUnitOfWork(sessionA) },
+                            syncRepositoryProvider = { FakeSyncRepository(testScope) },
+                        ),
                 )
             repoA
                 .create(

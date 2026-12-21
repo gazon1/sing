@@ -1,31 +1,18 @@
 package com.singularity.todo.feature.profile
 
-import com.singularity.todo.core.auth.AuthRepository
 import com.singularity.todo.core.auth.CurrentUser
-import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.coroutines.createBackgroundScope
 import com.singularity.todo.core.database.ProfileDao
 import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.observability.crashReportingFailureHandler
 import com.singularity.todo.core.repository.CurrentUserContext
-import com.singularity.todo.core.sync.AccountLifecycleSync
-import com.singularity.todo.core.sync.PatchRetryPolicy
-import com.singularity.todo.core.sync.ProfileLifecycleApi
-import com.singularity.todo.core.sync.ProfileLifecycleOutboxDao
-import com.singularity.todo.core.sync.ProfileLifecycleStateDao
-import com.singularity.todo.core.sync.ProfileTombstoneDao
-import com.singularity.todo.core.sync.SyncDeadLetterDao
-import com.singularity.todo.core.sync.SyncOutboxDao
-import com.singularity.todo.core.sync.SyncShadowDao
-import com.singularity.todo.core.wipe.ContentResetter
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.feature.profile.presentation.AccountSettingsViewModel
 import com.singularity.todo.feature.profile.presentation.ChangePasswordViewModel
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.qualifier.named
-import org.koin.core.scope.Scope
 import org.koin.dsl.module
 import kotlin.time.Clock
 
@@ -56,9 +43,57 @@ import kotlin.time.Clock
  */
 fun profileModule(fixedProfileId: ProfileId? = null): Module =
     module {
-        single<ProfileRepository> { profileRepository(fixedProfileId) }
-        single<ProfileLifecycleJournal> { profileLifecycleJournal() }
-        single<AccountLifecycleSync> { accountLifecycleSync() }
+        single<ProfileRepository> {
+            val dao = get<ProfileDao>()
+            val clock = get<Clock>()
+            val scope = createBackgroundScope(crashReportingFailureHandler(get<CrashReportingPort>()))
+            if (fixedProfileId != null) {
+                // Told which profile to work as: the stored active profile is none of this
+                // process's business, and asking for the store would take the file lock the
+                // application is holding. The store is resolved only on the other branch, so
+                // a fixed-profile process never constructs it at all.
+                ProfileRepositoryImpl(
+                    profileDao = dao,
+                    profileStateStore = null,
+                    clock = clock,
+                    scope = scope,
+                    fixedProfileId = fixedProfileId,
+                    collaborators =
+                        ProfileRepositoryCollaborators(
+                            contentResetterProvider = { get<com.singularity.todo.core.wipe.ContentResetter>() },
+                            currentUserProvider = { get<ProfileAwareCurrentUser>() },
+                            syncOutboxDaoProvider = { get<com.singularity.todo.core.sync.SyncOutboxDao>() },
+                            unitOfWorkProvider = { getOrNull<UnitOfWork>() },
+                            // The queue the profile's own document is written to. A
+                            // provider and not the repository itself: the profile
+                            // repository and the sync engine reach each other (the
+                            // engine writes the documents the profile repository
+                            // stores), and a direct dependency would close the loop
+                            // at construction time.
+                            syncRepositoryProvider = { getOrNull<com.singularity.todo.core.sync.SyncRepository>() },
+                        ),
+                )
+            } else {
+                ProfileRepositoryImpl(
+                    profileDao = dao,
+                    // The active profile's own file — the one thing in it is the profile
+                    // the user is working in.
+                    profileStateStore = get(named("profile_state")),
+                    // The file it used to live in, read once to move the key out of it.
+                    legacyProfileStateStore = get(named("user_settings")),
+                    clock = clock,
+                    scope = scope,
+                    collaborators =
+                        ProfileRepositoryCollaborators(
+                            contentResetterProvider = { get<com.singularity.todo.core.wipe.ContentResetter>() },
+                            currentUserProvider = { get<ProfileAwareCurrentUser>() },
+                            syncOutboxDaoProvider = { get<com.singularity.todo.core.sync.SyncOutboxDao>() },
+                            unitOfWorkProvider = { getOrNull<UnitOfWork>() },
+                            syncRepositoryProvider = { getOrNull<com.singularity.todo.core.sync.SyncRepository>() },
+                        ),
+                )
+            }
+        }
         single<ProfileAwareCurrentUser> {
             ProfileAwareCurrentUser(
                 get<CurrentUser>(),
@@ -97,65 +132,3 @@ fun profileModule(fixedProfileId: ProfileId? = null): Module =
             )
         }
     }
-
-private fun Scope.profileRepository(fixedProfileId: ProfileId?): ProfileRepositoryImpl {
-    val collaborators =
-        ProfileRepositoryCollaborators(
-            contentResetterProvider = { get<ContentResetter>() },
-            currentUserProvider = { get<ProfileAwareCurrentUser>() },
-            syncOutboxDaoProvider = { get<SyncOutboxDao>() },
-            unitOfWorkProvider = { getOrNull<UnitOfWork>() },
-            currentAccountIdProvider = {
-                (get<AuthRepository>().currentSession.value as? Session.SignedIn)?.userId?.value
-            },
-            lifecycleJournalProvider = { get<ProfileLifecycleJournal>() },
-        )
-    return ProfileRepositoryImpl(
-        profileDao = get<ProfileDao>(),
-        // A process that was told which profile to work as has no business with the
-        // stored active profile: the store takes a file lock, and the application is
-        // holding it. The store is resolved only on the other branch, so a fixed-profile
-        // process never constructs it at all.
-        profileStateStore = if (fixedProfileId == null) get(named("profile_state")) else null,
-        // The file the active profile used to live in, read once to move the key out of it.
-        legacyProfileStateStore = if (fixedProfileId == null) get(named("user_settings")) else null,
-        clock = get<Clock>(),
-        scope = createBackgroundScope(crashReportingFailureHandler(get<CrashReportingPort>())),
-        fixedProfileId = fixedProfileId,
-        collaborators = collaborators,
-    )
-}
-
-private fun Scope.profileLifecycleJournal(): ProfileLifecycleJournal =
-    ProfileLifecycleJournalImpl(
-        outboxDao = get(),
-        tombstoneDao = get(),
-        idGenerator = get(),
-        clock = get(),
-    )
-
-private fun Scope.accountLifecycleSync(): AccountLifecycleSync =
-    ProfileLifecycleSync(
-        authRepository = get(),
-        api = get<ProfileLifecycleApi>(),
-        stores =
-            ProfileLifecycleStores(
-                outboxDao = get<ProfileLifecycleOutboxDao>(),
-                stateDao = get<ProfileLifecycleStateDao>(),
-                tombstoneDao = get<ProfileTombstoneDao>(),
-                profileDao = get<ProfileDao>(),
-                syncOutboxDao = get<SyncOutboxDao>(),
-                deadLetterDao = get<SyncDeadLetterDao>(),
-                shadowDao = get<SyncShadowDao>(),
-            ),
-        profileRepository = get(),
-        journal = get(),
-        unitOfWork = get(),
-        runtime =
-            ProfileLifecycleRuntime(
-                idGenerator = get(),
-                retryPolicy = get<PatchRetryPolicy>(),
-                clock = get(),
-            ),
-        resetterProvider = { get<ContentResetter>() },
-    )

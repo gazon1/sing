@@ -47,12 +47,6 @@ import com.singularity.todo.core.database.TaskReminderEntity
 import com.singularity.todo.core.database.TaskTagCrossRef
 import com.singularity.todo.core.search.SearchLimits
 import com.singularity.todo.core.search.TextMatchQuery
-import com.singularity.todo.core.sync.ProfileLifecycleOutboxDao
-import com.singularity.todo.core.sync.ProfileLifecycleOutboxEntity
-import com.singularity.todo.core.sync.ProfileLifecycleStateDao
-import com.singularity.todo.core.sync.ProfileLifecycleStateEntity
-import com.singularity.todo.core.sync.ProfileTombstoneDao
-import com.singularity.todo.core.sync.ProfileTombstoneEntity
 import com.singularity.todo.core.sync.RemoteConfigDao
 import com.singularity.todo.core.sync.RemoteConfigEntity
 import com.singularity.todo.core.sync.SyncDeadLetterDao
@@ -124,15 +118,6 @@ class FakeAppDatabase : AppDatabase() {
 
     @Suppress("BackingPropertyNaming")
     private val _syncShadow = MutableStateFlow<Map<SyncShadowKey, SyncShadowEntity>>(emptyMap())
-
-    @Suppress("BackingPropertyNaming")
-    private val _profileLifecycleOutbox = MutableStateFlow<Map<String, ProfileLifecycleOutboxEntity>>(emptyMap())
-
-    @Suppress("BackingPropertyNaming")
-    private val _profileLifecycleState = MutableStateFlow<Map<String, ProfileLifecycleStateEntity>>(emptyMap())
-
-    @Suppress("BackingPropertyNaming")
-    private val _profileTombstones = MutableStateFlow<Map<Pair<String, String>, ProfileTombstoneEntity>>(emptyMap())
     private val _attachments = MutableStateFlow<Map<String, AttachmentEntity>>(emptyMap())
 
     private val _attachmentCleanup = FakeAttachmentCleanupDao()
@@ -212,14 +197,6 @@ class FakeAppDatabase : AppDatabase() {
     override fun syncDeadLetterDao(): SyncDeadLetterDao = FakeSyncDeadLetterDao(_deadLetter)
 
     override fun syncStateDao(): SyncStateDao = FakeSyncStateDao(_syncState)
-
-    override fun profileLifecycleOutboxDao(): ProfileLifecycleOutboxDao =
-        FakeProfileLifecycleOutboxDao(_profileLifecycleOutbox)
-
-    override fun profileLifecycleStateDao(): ProfileLifecycleStateDao =
-        FakeProfileLifecycleStateDao(_profileLifecycleState)
-
-    override fun profileTombstoneDao(): ProfileTombstoneDao = FakeProfileTombstoneDao(_profileTombstones)
 
     override fun syncShadowDao(): SyncShadowDao = FakeSyncShadowDao(_syncShadow)
 
@@ -362,9 +339,6 @@ class FakeAppDatabase : AppDatabase() {
         _proposalItems.value = emptyMap()
         _chatConversations.value = emptyMap()
         _chatMessages.value = emptyMap()
-        _profileLifecycleOutbox.value = emptyMap()
-        _profileLifecycleState.value = emptyMap()
-        _profileTombstones.value = emptyMap()
     }
 
     // ─── Seed helpers ────────────────────────────────────────────────────────
@@ -2185,6 +2159,25 @@ private class FakeSyncOutboxDao(private val store: MutableStateFlow<Map<String, 
                 nextAttemptAt == null || nextAttemptAt <= now
             }.sortedBy { it.createdAt }
 
+    /**
+     * The account-scoped rows: the ones whose profile id is empty.
+     *
+     * The account scope holds the rows that belong to the account rather than to
+     * one of its profiles — the profile documents. They are offered beside the
+     * active profile's rows, and every patch says which scope its row lives in.
+     */
+    override suspend fun getPendingAccountScope(
+        now: Long,
+        ownerId: String,
+    ): List<SyncOutboxEntity> =
+        store.value.values
+            .filter { it.ownerId == ownerId && it.profileId.isEmpty() }
+            .filter { it.claimToken == null }
+            .filter {
+                val nextAttemptAt = it.nextAttemptAt
+                nextAttemptAt == null || nextAttemptAt <= now
+            }.sortedBy { it.createdAt }
+
     override suspend fun countPendingFor(ownerId: String): Int = store.value.values.count { it.ownerId == ownerId }
 
     override suspend fun insert(entity: SyncOutboxEntity) {
@@ -2280,18 +2273,6 @@ private class FakeSyncOutboxDao(private val store: MutableStateFlow<Map<String, 
         val doomed = store.value.values.filter { it.ownerId == ownerId }
         store.update { current -> current.filterValues { it.ownerId != ownerId } }
         return doomed.size
-    }
-
-    /** `DELETE FROM sync_outbox WHERE owner_id = :ownerId AND profile_id = :profileId` — one scope. */
-    override suspend fun deleteForScope(
-        ownerId: String,
-        profileId: String,
-    ): Int {
-        val doomed = store.value.values.count { it.ownerId == ownerId && it.profileId == profileId }
-        store.update { current ->
-            current.filterValues { it.ownerId != ownerId || it.profileId != profileId }
-        }
-        return doomed
     }
 
     override suspend fun countForOwner(ownerId: String): Int = store.value.values.count { it.ownerId == ownerId }
@@ -2429,147 +2410,6 @@ private class FakeSyncStateDao(private val store: MutableStateFlow<Map<SyncScope
             val existing = current[k] ?: SyncStateEntity(ownerId = ownerId, profileId = profileId)
             current + (k to fn(existing))
         }
-    }
-}
-
-private class FakeProfileLifecycleOutboxDao(
-    private val store: MutableStateFlow<Map<String, ProfileLifecycleOutboxEntity>>,
-) : ProfileLifecycleOutboxDao {
-    override suspend fun getPending(
-        now: Long,
-        ownerId: String,
-    ): List<ProfileLifecycleOutboxEntity> =
-        store.value.values
-            .filter { it.ownerId == ownerId && it.claimToken == null }
-            .filter {
-                val nextAttemptAt = it.nextAttemptAt
-                nextAttemptAt == null || nextAttemptAt <= now
-            }.sortedWith(compareBy<ProfileLifecycleOutboxEntity> { it.createdAt }.thenBy { it.operationId })
-
-    override suspend fun claim(
-        ids: List<String>,
-        ownerId: String,
-        token: String,
-    ) {
-        store.update { current ->
-            current.mapValues { (id, row) ->
-                if (id in ids && row.ownerId == ownerId && row.claimToken == null) row.copy(claimToken = token) else row
-            }
-        }
-    }
-
-    override suspend fun release(
-        ids: List<String>,
-        ownerId: String,
-        token: String,
-    ) {
-        store.update { current ->
-            current.mapValues { (id, row) ->
-                if (id in ids && row.ownerId == ownerId && row.claimToken == token) row.copy(claimToken = null) else row
-            }
-        }
-    }
-
-    override suspend fun insert(entity: ProfileLifecycleOutboxEntity) {
-        store.update { it + (entity.operationId to entity) }
-    }
-
-    override suspend fun acknowledge(
-        id: String,
-        ownerId: String,
-    ): Int {
-        val owned = store.value[id]?.ownerId == ownerId
-        if (owned) store.update { it - id }
-        return if (owned) 1 else 0
-    }
-
-    override suspend fun markFailed(
-        id: String,
-        ownerId: String,
-        error: String,
-        nextAttemptAt: Long,
-        claimToken: String?,
-    ) {
-        store.update { current ->
-            val row = current[id] ?: return@update current
-            if (row.ownerId != ownerId) return@update current
-            if (row.claimToken != null && row.claimToken != claimToken) return@update current
-            current +
-                (
-                    id to
-                        row.copy(
-                            attempts = row.attempts + 1,
-                            lastError = error,
-                            nextAttemptAt = nextAttemptAt,
-                            claimToken = null,
-                        )
-                )
-        }
-    }
-
-    override suspend fun attemptsOf(
-        id: String,
-        ownerId: String,
-    ): Int? = store.value[id]?.takeIf { it.ownerId == ownerId }?.attempts
-
-    override suspend fun countForOwner(ownerId: String): Int = store.value.values.count { it.ownerId == ownerId }
-
-    override suspend fun deleteForOwner(ownerId: String): Int {
-        val doomed = store.value.values.count { it.ownerId == ownerId }
-        store.update { current -> current.filterValues { it.ownerId != ownerId } }
-        return doomed
-    }
-}
-
-private class FakeProfileLifecycleStateDao(
-    private val store: MutableStateFlow<Map<String, ProfileLifecycleStateEntity>>,
-) : ProfileLifecycleStateDao {
-    override suspend fun get(ownerId: String): ProfileLifecycleStateEntity? = store.value[ownerId]
-
-    override suspend fun insertIfAbsent(entity: ProfileLifecycleStateEntity) {
-        store.update { if (entity.ownerId in it) it else it + (entity.ownerId to entity) }
-    }
-
-    override suspend fun advance(
-        ownerId: String,
-        lsn: Long,
-    ): Int {
-        val current = store.value[ownerId] ?: return 0
-        if (current.lastLsn >= lsn) return 0
-        store.update { it + (ownerId to current.copy(lastLsn = lsn)) }
-        return 1
-    }
-
-    override suspend fun deleteForOwner(ownerId: String): Int {
-        val present = ownerId in store.value
-        store.update { it - ownerId }
-        return if (present) 1 else 0
-    }
-}
-
-private class FakeProfileTombstoneDao(
-    private val store: MutableStateFlow<Map<Pair<String, String>, ProfileTombstoneEntity>>,
-) : ProfileTombstoneDao {
-    override suspend fun get(
-        ownerId: String,
-        profileId: String,
-    ): ProfileTombstoneEntity? = store.value[ownerId to profileId]
-
-    override suspend fun isTombstoned(
-        ownerId: String,
-        profileId: String,
-    ): Boolean = store.value.containsKey(ownerId to profileId)
-
-    override suspend fun upsert(entity: ProfileTombstoneEntity) {
-        store.update { it + ((entity.ownerId to entity.profileId) to entity) }
-    }
-
-    override suspend fun countForOwner(ownerId: String): Int = store.value.values.count { it.ownerId == ownerId }
-
-    override suspend fun deleteForOwner(ownerId: String): Int {
-        val doomed = store.value.values.count { it.ownerId == ownerId }
-        store.update { current -> current.filterValues { it.ownerId != ownerId } }
-        return doomed
     }
 }
 
@@ -3598,9 +3438,6 @@ private class FakeProfileDao(private val store: MutableStateFlow<Map<String, Pro
     override suspend fun getById(id: String): ProfileEntity? = store.value[id]
 
     override suspend fun getDefault(): ProfileEntity? = store.value.values.find { it.isDefault }
-
-    override suspend fun getDefaultForUser(userId: String): ProfileEntity? =
-        store.value.values.find { it.userId == userId && it.isDefault }
 
     override suspend fun allNames(): List<String> = store.value.keys.toList()
 
@@ -4967,6 +4804,9 @@ private class FakeChatConversationDao(
     ): ChatConversationEntity? = store.value[id]?.takeIf { it.userId == userId }
 
     override suspend fun ownerOfConversation(id: String): String? = store.value[id]?.userId
+
+    override fun observeConversationOwners(): Flow<List<ChatOwnerRow>> =
+        store.map { rows -> rows.values.sortedBy { it.id }.map { ChatOwnerRow(id = it.id, userId = it.userId) } }
 
     override suspend fun ownersOfConversations(ids: List<String>): List<ChatOwnerRow> =
         ids.distinct().mapNotNull { id -> store.value[id]?.let { ChatOwnerRow(id = it.id, userId = it.userId) } }

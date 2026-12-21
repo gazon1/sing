@@ -27,19 +27,20 @@ import java.nio.file.Path
 plugins {
     // this is necessary to avoid the plugins to be loaded multiple times
     // in each subproject's classloader
-    alias(libs.plugins.androidApplication) apply false
-    alias(libs.plugins.androidMultiplatformLibrary) apply false
+    id("com.android.application") apply false
+    id("com.android.kotlin.multiplatform.library") apply false
     alias(libs.plugins.composeMultiplatform) apply false
     alias(libs.plugins.composeCompiler) apply false
     alias(libs.plugins.kotlinJvm) apply false
     alias(libs.plugins.kotlinMultiplatform) apply false
-    alias(libs.plugins.ksp) apply false
+    id("com.google.devtools.ksp") apply false
     alias(libs.plugins.detekt) apply false
-    // koinCompiler — uses the catalog alias (koin-compiler-plugin is a plain version key)
-    alias(libs.plugins.koin.compiler) apply false
+    // koinCompiler — the version is the DEFAULT of this id (settings.gradle.kts reads it
+    // from gradle.properties), so the id alone is enough here.
+    id("io.insert-koin.compiler.plugin") apply false
     // Kover is NOT listed here: it arrives on the classpath from the settings-level
     // `org.jetbrains.kotlinx.kover.aggregation` plugin (settings.gradle.kts) and is
-    // applied to every project from there. Its version is kept in libs.versions.toml.
+    // applied to every project from there. Its version is kept in gradle.properties.
     // The project-level `kover { reports { total { ... } } }` API (needed for verify rules)
     // is available here because `kover.aggregation` auto-applies `org.jetbrains.kotlinx.kover`
     // to every project INCLUDING the root via beforeProject — so the plugin is already
@@ -68,6 +69,26 @@ fun versionOf(key: String): String =
 val kotlinVersion: String = versionOf("kotlin")
 val serializationVersion: String = versionOf("kotlin-serialization")
 val collectionsImmutableVersion: String = versionOf("kotlinxCollectionsImmutable")
+
+// The tests of the Pkl codegen plugin (#3798).
+//
+// The plugin is an INCLUDED build (`build-logic/pkl`), so its test task is
+// not addressable from this build: a task of an included build is reached
+// through the build that includes it, and not through a path like `:pkl:test`.
+// This task is the addressable name — the CI, the routing script and the
+// developer all run one name, and the name is the only thing that has to be
+// remembered.
+//
+// The plugin's tests are the plugin's own guarantee: they prove that the
+// tasks are registered, that the generated Kotlin reaches the Kotlin
+// Multiplatform source set and that the policy still receives the flags it
+// has always received. A plugin that is applied but never tested is a
+// plugin that breaks the build of everybody who applies it.
+tasks.register("pklPluginTest") {
+    group = "verification"
+    description = "Runs the tests of the Pkl codegen plugin."
+    dependsOn(gradle.includedBuild("pkl").task(":test"))
+}
 
 allprojects {
     configurations.all {
@@ -479,7 +500,7 @@ private fun KotlinCompilation<*>.sourceRoots(): List<File> =
  */
 private object DetektTaskNaming {
     /** The detekt version whose task names this adapter mirrors. */
-    const val MIRRORED_DETEKT_VERSION = "2.0.0-alpha.6"
+    const val MIRRORED_DETEKT_VERSION = "2.0.0-alpha.8"
 
     /** The name of the analysis task of [compilation] of [target]. */
     fun analysisTask(
@@ -1085,13 +1106,24 @@ subprojects {
             // that analyses WITH a classpath, the task's own light baseline for
             // the task that does not.
             //
-            // The discriminator is the CLASSPATH — the property that says the
-            // analysis runs with type resolution — and it is read when the task
-            // runs, not while the build is configured: resolving the classpath
+            // The discriminator is the ANALYSIS CLASSPATH — the property that
+            // says the analysis runs with type resolution — and it is read when
+            // the task runs, not while the build is configured: resolving it
             // resolves the compile classpath, and Gradle refuses that in the
             // middle of a configuration ("ConcurrentModificationException"). So
             // the decision is made by a provider, at the moment the task's own
             // inputs are read.
+            //
+            // WHICH PROPERTY CARRIES IT
+            // -------------------------
+            // detekt 2.0.0-alpha.8 renamed the analysis classpath of the
+            // ANALYSIS task: the plugin fills `libraries` (the jars and class
+            // directories the analysis resolves symbols against) and leaves
+            // `classpath` empty. The create-baseline sibling still carries its
+            // classpath in `classpath`. So the two kinds of task are read from
+            // two different properties, and reading both from one of them says
+            // "no task analyses with type resolution" — which is the answer the
+            // plugin stopped giving in alpha.8.
             //
             // The wiring and the build have to agree about what a task is. A
             // task the model says analyses a compilation and that carries no
@@ -1113,7 +1145,7 @@ subprojects {
                                 .asFile
                     task.baseline.set(
                         module.layout.file(
-                            task.classpath.elements.map(
+                            task.libraries.elements.map(
                                 DetektBaselineRouter(
                                     modulePath = modulePath,
                                     taskName = task.name,

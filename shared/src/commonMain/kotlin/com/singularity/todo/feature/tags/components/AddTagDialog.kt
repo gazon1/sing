@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
@@ -116,7 +117,7 @@ fun AddTagDialog(
                                     .size(36.dp)
                                     .clip(CircleShape)
                                     .background(Color(color))
-                                    .clickable { selectedColor = color },
+                                    .clickable(role = Role.Button) { selectedColor = color },
                         ) {
                             if (color == selectedColor) {
                                 Icon(

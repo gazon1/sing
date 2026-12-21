@@ -2,6 +2,7 @@ package com.singularity.todo.feature.ai.chat
 
 import com.singularity.todo.core.llm.AgentEvent
 import com.singularity.todo.core.llm.TextGenPort
+import com.singularity.todo.core.llm.contract.AgentSession
 import com.singularity.todo.core.observability.RoomUsageRecorder
 import com.singularity.todo.core.observability.ToolUsageEvent
 import com.singularity.todo.test.fakes.FakeAppDatabase
@@ -106,6 +107,7 @@ private class FailingTextGen : TextGenPort {
     override fun streamChat(
         message: String,
         instructions: String,
+        session: AgentSession?,
     ): Flow<AgentEvent> =
         flow {
             emit(AgentEvent.TextDelta("half an ans"))
@@ -129,6 +131,7 @@ private class AnsweringTextGen(private val scripted: Flow<AgentEvent>) : TextGen
     override fun streamChat(
         message: String,
         instructions: String,
+        session: AgentSession?,
     ): Flow<AgentEvent> = scripted
 
     override suspend fun listModels(

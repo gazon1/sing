@@ -8,8 +8,8 @@ import com.singularity.todo.core.database.RoomUnitOfWork
 import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.database.contract.createSqlDriver
 import com.singularity.todo.core.ids.UserId
-import com.singularity.todo.core.sync.ProfileLifecycleApi
 import com.singularity.todo.core.sync.SyncApiClient
+import com.singularity.todo.core.sync.SyncDeviceApi
 import com.singularity.todo.core.sync.SyncOutcome
 import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.feature.profile.Profile
@@ -19,7 +19,6 @@ import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.feature.profile.scopedUserIdFor
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.test.fakes.FakeAuthRepository
-import com.singularity.todo.test.fakes.SharedProfile
 import com.singularity.todo.test.fakes.SharedSyncClient
 import com.singularity.todo.test.fakes.SharedSyncServer
 import kotlinx.coroutines.Dispatchers
@@ -92,8 +91,6 @@ class TwoInstanceHarness private constructor(
     var instanceB: InstanceHandle,
     /** The server both instances talk to. */
     val server: SharedSyncServer,
-    /** The account-wide profile lifecycle server both instances talk to. */
-    private val lifecycleServer: SharedProfileLifecycleServer,
     private val instances: MutableList<Instance>,
     private val tempDir: File,
 ) : Closeable {
@@ -122,16 +119,7 @@ class TwoInstanceHarness private constructor(
         val client = old.handle.client
         old.close()
         instances.remove(old)
-        val rebuilt =
-            buildInstance(
-                old.handle.name,
-                old.handle.account,
-                client,
-                connection,
-                tempDir,
-                server,
-                lifecycleServer,
-            )
+        val rebuilt = buildInstance(old.handle.name, old.handle.account, client, connection, tempDir, server)
         instances += rebuilt
         if (instance === instanceA) instanceA = rebuilt.handle else instanceB = rebuilt.handle
         rebuilt.handle.ensureDefaultProfile()
@@ -149,9 +137,6 @@ class TwoInstanceHarness private constructor(
      *   can prove the graph uses the file at [databasePath] and not a fake.
      * @property connection the seam over that client: the test switches the
      *   instance offline and back through it.
-     * @property lifecycleApi the account-wide profile lifecycle transport this instance
-     *   talks to. It is the SAME transport on both instances — that is what makes a
-     *   profile deletion on one visible on the other.
      * @property account the account this instance is authenticated as.
      */
     class InstanceHandle internal constructor(
@@ -162,8 +147,6 @@ class TwoInstanceHarness private constructor(
         val connection: SwitchableSyncApiClient,
         /** The transport under the switch — the account it answers to. */
         val client: SharedSyncClient,
-        /** The account-wide profile lifecycle transport this instance talks to. */
-        val lifecycleApi: ProfileLifecycleApi,
         /** The account this instance is authenticated as. */
         var account: String,
         private val server: SharedSyncServer,
@@ -190,9 +173,9 @@ class TwoInstanceHarness private constructor(
          * instance holds afterwards is decided by the test and not by a timer.
          */
         suspend fun pull(): SyncOutcome {
-            val outcome = koin.get<SyncRepository>().syncOnce()
-            applyAccountProfiles()
-            return outcome
+            // A profile is a document now, so it arrives in the feed like every other
+            // document: there is no separate channel to apply it through.
+            return koin.get<SyncRepository>().syncOnce()
         }
 
         /** How many changes are waiting to be pushed. */
@@ -223,9 +206,9 @@ class TwoInstanceHarness private constructor(
         /**
          * Creates a profile and makes it the active one.
          *
-         * The account's server learns the profile too: the profiles of an
-         * account are the server's to hold, and a device that never hears of a
-         * profile cannot switch to it.
+         * The account's server learns the profile too: the profile is a document, and
+         * the repository queues it in the account scope — so the other instance of the
+         * account learns about it through the feed, like every other document.
          */
         suspend fun createProfile(name: String): Profile {
             val repository = profiles
@@ -242,15 +225,6 @@ class TwoInstanceHarness private constructor(
             repository.create(profile).getOrThrow()
             repository.switchTo(profile.id).getOrThrow()
             awaitProfileSettled(profile.id)
-            server.registerProfile(
-                account,
-                SharedProfile(
-                    id = profile.id.value,
-                    name = profile.name,
-                    emoji = profile.emoji,
-                    colorIdx = profile.colorIdx,
-                ),
-            )
             return profile
         }
 
@@ -316,43 +290,6 @@ class TwoInstanceHarness private constructor(
             user.scopedUserId.first { it == expected }
         }
 
-        /**
-         * Applies the account's profiles as the server holds them.
-         *
-         * A profile the instance does not have yet is created; one it already
-         * has is left alone, so a second pull does not make a second copy of
-         * the same profile.
-         *
-         * The client protocol cannot carry a profile yet — there is no
-         * `DocType.Profile` — so this channel is the fake's, standing in for the
-         * one the protocol will grow.
-         */
-        private suspend fun applyAccountProfiles() {
-            val known =
-                profiles
-                    .observeAll()
-                    .first()
-                    .map { it.id.value }
-                    .toSet()
-            server
-                .profiles(account)
-                .filter { it.id !in known }
-                .forEach { remote ->
-                    profiles
-                        .create(
-                            Profile(
-                                id = ProfileId.fromString(remote.id),
-                                name = remote.name,
-                                emoji = remote.emoji,
-                                colorIdx = remote.colorIdx,
-                                isDefault = false,
-                                createdAt = Instant.fromEpochMilliseconds(0),
-                                updatedAt = Instant.fromEpochMilliseconds(0),
-                            ),
-                        ).getOrThrow()
-                }
-        }
-
         internal suspend fun awaitIdentitySettled() {
             val user = koin.get<ProfileAwareCurrentUser>()
             val live = user.liveScopedUserId.first()
@@ -403,38 +340,18 @@ class TwoInstanceHarness private constructor(
         ): TwoInstanceHarness {
             val tempDir = Files.createTempDirectory("singularity-two-instance-").toFile()
             val server = SharedSyncServer()
-            val lifecycleServer = SharedProfileLifecycleServer()
             val built = mutableListOf<Instance>()
             var completed = false
             return try {
                 val clientA = server.client(account)
                 val clientB = server.client(accountB)
-                built +=
-                    buildInstance(
-                        "A",
-                        account,
-                        clientA,
-                        SwitchableSyncApiClient(clientA),
-                        tempDir,
-                        server,
-                        lifecycleServer,
-                    )
-                built +=
-                    buildInstance(
-                        "B",
-                        accountB,
-                        clientB,
-                        SwitchableSyncApiClient(clientB),
-                        tempDir,
-                        server,
-                        lifecycleServer,
-                    )
+                built += buildInstance("A", account, clientA, SwitchableSyncApiClient(clientA), tempDir, server)
+                built += buildInstance("B", accountB, clientB, SwitchableSyncApiClient(clientB), tempDir, server)
                 val harness =
                     TwoInstanceHarness(
                         instanceA = built[0].handle,
                         instanceB = built[1].handle,
                         server = server,
-                        lifecycleServer = lifecycleServer,
                         instances = built,
                         tempDir = tempDir,
                     )
@@ -462,7 +379,6 @@ class TwoInstanceHarness private constructor(
             connection: SwitchableSyncApiClient,
             tempDir: File,
             server: SharedSyncServer,
-            lifecycleServer: SharedProfileLifecycleServer,
         ): Instance {
             val databaseFile = File(tempDir, "instance-$name.db")
             val database = AppDatabaseFactory.build(createSqlDriver(), databaseFile.absolutePath)
@@ -476,10 +392,7 @@ class TwoInstanceHarness private constructor(
                         // say whether that transaction holds.
                         single<UnitOfWork> { RoomUnitOfWork(database) }
                         single<SyncApiClient> { connection }
-                        // The account-wide profile lifecycle transport. Both instances get
-                        // the SAME server, so a profile deleted on one is delivered to the
-                        // other; a per-instance transport would prove nothing.
-                        single<ProfileLifecycleApi> { lifecycleServer }
+                        single<SyncDeviceApi> { connection }
                         // Deterministic local auth: carriers call signIn/syncOnce and must
                         // never reach Supabase or the network. testPlatformModule() also
                         // binds FakeAuthRepository(), but binding it here makes the harness
@@ -496,7 +409,6 @@ class TwoInstanceHarness private constructor(
                             database = database,
                             connection = connection,
                             client = client,
-                            lifecycleApi = lifecycleServer,
                             account = account,
                             server = server,
                         ),

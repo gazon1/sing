@@ -2,6 +2,7 @@ package com.singularity.todo.feature.calendarSync.di
 
 import com.singularity.todo.core.auth.CurrentUser
 import com.singularity.todo.core.auth.SecureStorage
+import com.singularity.todo.core.config.BuildProfilePort
 import com.singularity.todo.core.coroutines.createBackgroundScope
 import com.singularity.todo.core.observability.crashReportingFailureHandler
 import com.singularity.todo.feature.calendarSync.auth.GoogleAuthorizationService
@@ -11,6 +12,7 @@ import com.singularity.todo.feature.calendarSync.auth.GoogleCredentialStore
 import com.singularity.todo.feature.calendarSync.auth.GoogleTokenGateway
 import com.singularity.todo.feature.calendarSync.auth.SecureStorageGoogleCredentialStore
 import com.singularity.todo.feature.calendarSync.auth.SupabaseGoogleTokenGateway
+import com.singularity.todo.feature.calendarSync.auth.buildTimeGoogleClientId
 import com.singularity.todo.feature.calendarSync.data.GoogleCalendarSettingsRepositoryImpl
 import com.singularity.todo.feature.calendarSync.data.google.GoogleCalendarEventSource
 import com.singularity.todo.feature.calendarSync.domain.model.ImportWindow
@@ -95,7 +97,17 @@ fun calendarSyncModule(): Module =
 
         // The client id is a public identifier, so a build-time value is legitimate; see
         // GoogleClientIdConfig for why a user's pasted value still outranks it.
-        single { GoogleClientIdResolver() }
+        //
+        // The build-time half is read through the profile of the running build
+        // (#3850), the same way the Supabase project is: a debug build reads the
+        // development client id and a release build reads the production one, and the
+        // release never inherits the development one. The profile is a platform port
+        // because the platform is what knows which variant is running.
+        single {
+            GoogleClientIdResolver(
+                buildTime = { buildTimeGoogleClientId(get<BuildProfilePort>().profile()) },
+            )
+        }
 
         // ─── The Google sign-in ──────────────────────────────────────────────
         //
@@ -158,6 +170,7 @@ fun calendarSyncModule(): Module =
                 // added, and a positional call would have silently bound the scheduler to a
                 // repository instead of failing to compile.
                 reminderScheduler = get(),
+                reminderMutationCoordinator = get(),
                 shadowDao = get(),
                 importDao = get(),
                 userId = get<CurrentUser>().current,

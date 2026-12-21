@@ -90,6 +90,31 @@ interface SyncOutboxDao {
     ): List<SyncOutboxEntity>
 
     /**
+     * The account-scoped patches that are eligible for a push right now.
+     *
+     * The account scope is the scope whose profile id is empty, and it holds the
+     * rows that belong to the account rather than to one of its profiles — the
+     * profile documents. A push takes both, and the patch says which scope its row
+     * lives in, so the two kinds of row travel in one request without the request
+     * having to name one scope for both.
+     *
+     * The filter is the same as [getPending]'s, down to the backoff and the claim:
+     * a row that is waiting for a retry or that another cycle holds is not offered.
+     */
+    @Query(
+        "SELECT * FROM sync_outbox " +
+            "WHERE owner_id = :ownerId " +
+            "AND profile_id = '' " +
+            "AND claim_token IS NULL " +
+            "AND (next_attempt_at IS NULL OR next_attempt_at <= :now) " +
+            "ORDER BY created_at ASC",
+    )
+    suspend fun getPendingAccountScope(
+        now: Long,
+        ownerId: String,
+    ): List<SyncOutboxEntity>
+
+    /**
      * Claims rows for pushing: sets claim_token where it is still null.
      *
      * Scoped by owner, like every other read of this queue. The ids come from
@@ -232,21 +257,6 @@ interface SyncOutboxDao {
         profileId: String,
         entityId: String,
     )
-
-    /**
-     * Drops every patch an account has queued for one profile.
-     *
-     * Owner-scoped and profile-scoped, because the server's profile deletion removed
-     * that profile's documents in the same transaction: a patch for it has nothing left
-     * to update, and a patch for another profile of the same account still does. The
-     * scope covers patches the deletion itself queued — they carry new patch ids, so
-     * deleting the older ones by id would leave them to be pushed and refused.
-     */
-    @Query("DELETE FROM sync_outbox WHERE owner_id = :ownerId AND profile_id = :profileId")
-    suspend fun deleteForScope(
-        ownerId: String,
-        profileId: String,
-    ): Int
 
     /**
      * Deletes the queued patches of **many** entities at once — the batched form of

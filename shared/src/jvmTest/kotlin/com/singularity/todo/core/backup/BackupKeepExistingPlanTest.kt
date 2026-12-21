@@ -83,7 +83,7 @@ class BackupKeepExistingPlanTest {
             val base =
                 writeArchive(
                     BackupPayload(
-                        schemaVersion = BackupFormat.SCHEMA_VERSION,
+                        schemaVersion = BackupFormat.json_schema_version,
                         tags =
                             listOf(
                                 TagDto(
@@ -107,7 +107,7 @@ class BackupKeepExistingPlanTest {
                 changes =
                     listOf(
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             tasks = listOf(member("task-s2", "the archive's other member", "series-1")),
                         ),
                     ),
@@ -138,7 +138,7 @@ class BackupKeepExistingPlanTest {
             val base =
                 writeArchive(
                     BackupPayload(
-                        schemaVersion = BackupFormat.SCHEMA_VERSION,
+                        schemaVersion = BackupFormat.json_schema_version,
                         tasks = listOf(member("task-s2", "the archive's other member", null)),
                     ),
                     "base.zip",
@@ -149,7 +149,7 @@ class BackupKeepExistingPlanTest {
                 changes =
                     listOf(
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             tasks = listOf(member("task-s2", "the archive's other member", "series-1")),
                         ),
                     ),
@@ -176,7 +176,7 @@ class BackupKeepExistingPlanTest {
             val base =
                 writeArchive(
                     BackupPayload(
-                        schemaVersion = BackupFormat.SCHEMA_VERSION,
+                        schemaVersion = BackupFormat.json_schema_version,
                         tasks = listOf(member("task-c", "a task of its own", null)),
                         taskDependencies =
                             listOf(
@@ -192,7 +192,7 @@ class BackupKeepExistingPlanTest {
                 changes =
                     listOf(
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             tasks = listOf(member("task-s2", "the archive's other member", "series-1")),
                         ),
                     ),
@@ -220,7 +220,7 @@ class BackupKeepExistingPlanTest {
             val base =
                 writeArchive(
                     BackupPayload(
-                        schemaVersion = BackupFormat.SCHEMA_VERSION,
+                        schemaVersion = BackupFormat.json_schema_version,
                         tasks = listOf(member("task-c", "a task of its own", null)),
                         tags =
                             listOf(
@@ -245,7 +245,7 @@ class BackupKeepExistingPlanTest {
                 changes =
                     listOf(
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             tasks = listOf(member("task-s2", "the archive's other member", "series-1")),
                         ),
                     ),
@@ -274,7 +274,7 @@ class BackupKeepExistingPlanTest {
             val base =
                 writeArchive(
                     BackupPayload(
-                        schemaVersion = BackupFormat.SCHEMA_VERSION,
+                        schemaVersion = BackupFormat.json_schema_version,
                         tasks =
                             listOf(
                                 member("task-s2", "the archive's other member", "series-1"),
@@ -307,7 +307,7 @@ class BackupKeepExistingPlanTest {
         val path =
             writeArchive(
                 BackupPayload(
-                    schemaVersion = BackupFormat.SCHEMA_VERSION,
+                    schemaVersion = BackupFormat.json_schema_version,
                     tasks = listOf(member("task-s1", "the account's member", "series-1")),
                 ),
                 "seed.zip",
@@ -366,13 +366,22 @@ class BackupKeepExistingPlanTest {
                 userId = owner,
                 payloadBytes = payloadBytes,
                 counts = BackupDomain.countsOf(payload),
+                payloadEncoding = BackupPayloadEncoding.JSON,
             )
         val manifestBytes =
             StableJson
                 .encodeToString(BackupManifest.serializer(), manifest)
                 .encodeToByteArray()
         val path = File(fixture.directory(), name).absolutePath
-        val written = JvmBackupCodec().export(manifestBytes, payloadBytes, emptyList(), path, fs)
+        val written =
+            JvmBackupCodec().export(
+                manifestBytes,
+                payloadBytes,
+                BackupFormat.ENTRY_JSON_PAYLOAD,
+                emptyList(),
+                path,
+                fs,
+            )
         assertTrue(written.isSuccess, "the archive was not written: ${written.exceptionOrNull()}")
         return path
     }
@@ -401,7 +410,7 @@ class BackupKeepExistingPlanTest {
     private fun change(payload: BackupPayload): ByteArray {
         val delta =
             BackupDelta(
-                schemaVersion = BackupFormat.SCHEMA_VERSION,
+                schemaVersion = BackupFormat.json_schema_version,
                 cursor = now,
                 payload = payload,
             )

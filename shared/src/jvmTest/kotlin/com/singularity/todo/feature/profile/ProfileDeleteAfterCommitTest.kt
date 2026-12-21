@@ -3,15 +3,22 @@ package com.singularity.todo.feature.profile
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.singularity.todo.core.attachments.AttachmentDao
+import com.singularity.todo.core.attachments.AttachmentEntity
+import com.singularity.todo.core.attachments.AttachmentStorage
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
 import com.singularity.todo.core.database.ProfileEntity
 import com.singularity.todo.core.database.RoomUnitOfWork
+import com.singularity.todo.core.files.JvmFileSystem
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.sync.FakeSyncRepository
 import com.singularity.todo.core.sync.SyncOutboxDao
+import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.core.wipe.ContentResetResult
 import com.singularity.todo.core.wipe.ContentResetter
 import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
+import com.singularity.todo.feature.profile.scopedUserIdFor
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import kotlinx.coroutines.CompletableDeferred
@@ -406,6 +413,113 @@ class ProfileDeleteAfterCommitTest {
         }
     }
 
+    /**
+     * A rollback of the delete leaves the attachment row and its file in step.
+     *
+     * ## The hole this closes
+     *
+     * The delete's content wipe used to delete the attachment **files** inside the
+     * delete's transaction. A file is not a row: a rollback brings the row back and
+     * cannot bring the file back. The rows and the files were left out of step -
+     * the bytes gone, the row back, a row pointing at a file that is not there.
+     *
+     * The wipe now deletes the files only after the commit that made them
+     * necessary, and this carrier says what that buys: the rollback of the delete's
+     * transaction leaves the row **and** the file, so the two are still talking about
+     * the same attachment afterwards.
+     *
+     * The wipe here is a double that does what the production wipe does - the row
+     * goes inside the transaction, the file waits for the commit - and then fails, so
+     * the transaction rolls back.
+     */
+    @Test
+    fun `a rollback of the delete leaves the attachment row and its file in step`() =
+        runTest {
+            withFixture { fixture ->
+                val database = fixture.database()
+                seedProfiles(database)
+                val storage =
+                    AttachmentStorage(
+                        fs = JvmFileSystem(),
+                        dir = fixture.directory().absolutePath,
+                    )
+                val path =
+                    storage
+                        .saveBytes(
+                            taskId = "task-1",
+                            id = ATTACHMENT_ID,
+                            data = "bytes".encodeToByteArray(),
+                            ext = "txt",
+                        ).getOrThrow()
+                val scoped =
+                    scopedUserIdFor(
+                        ProfileId.fromString(WORK),
+                        UserId.fromString(ACCOUNT),
+                    ).value
+                database.attachmentDao().upsert(
+                    AttachmentEntity(
+                        id = ATTACHMENT_ID,
+                        taskId = "task-1",
+                        userId = scoped,
+                        type = "File",
+                        localPath = path,
+                        createdAt = 0L,
+                        updatedAt = 0L,
+                    ),
+                )
+
+                val repository =
+                    repository(
+                        database,
+                        contentResetterProvider = {
+                            FailingAfterDeletingTheRowResetter(
+                                dao = database.attachmentDao(),
+                                storage = storage,
+                                path = path,
+                                scopedUserId = scoped,
+                            )
+                        },
+                    )
+
+                val result = repository.deleteWithUnsentChanges(ProfileId.fromString(WORK), 0)
+
+                assertTrue(result.isFailure, "the transaction failed, so the delete did not happen")
+                assertNotNull(
+                    database.profileDao().getById(WORK),
+                    "the profile is still there: the transaction rolled back",
+                )
+                assertEquals(
+                    1,
+                    database.attachmentDao().listAllForUser(scoped).size,
+                    "the attachment row is back after the rollback - it was deleted inside " +
+                        "the transaction that rolled back",
+                )
+                assertTrue(
+                    storage.fileExists(path),
+                    "the file is still there too: the deletion of the file waits for the " +
+                        "commit, so a rollback cannot leave a row pointing at bytes that " +
+                        "are not there",
+                )
+            }
+        }
+
+    /**
+     * A wipe that deletes the row inside the transaction and the file after the
+     * commit - and then fails, so the transaction rolls back.
+     */
+    private class FailingAfterDeletingTheRowResetter(
+        private val dao: AttachmentDao,
+        private val storage: AttachmentStorage,
+        private val path: String,
+        private val scopedUserId: String,
+    ) : ContentResetter {
+        override suspend fun resetContent(afterCommit: ((suspend () -> Unit) -> Unit)?): ContentResetResult {
+            dao.deleteAllForUser(scopedUserId)
+            afterCommit?.invoke { storage.deleteFile(path) }
+            error("the transaction fails after the wipe")
+        }
+    }
+
     /** The file that says which profile the process works as. */
     private fun profileStateStore(
         scope: CoroutineScope,
@@ -423,6 +537,9 @@ class ProfileDeleteAfterCommitTest {
         },
         syncOutboxDaoProvider: () -> SyncOutboxDao? = { database.syncOutboxDao() },
         unitOfWorkProvider: () -> com.singularity.todo.core.database.UnitOfWork? = { RoomUnitOfWork(database) },
+        // The queue the deleted profile's tombstone is written to: a profile that is
+        // deleted locally and never announced is a profile the other devices keep.
+        syncRepositoryProvider: () -> SyncRepository? = { FakeSyncRepository(this) },
         contentResetterProvider: () -> ContentResetter? = { null },
     ): ProfileRepositoryImpl =
         ProfileRepositoryImpl(
@@ -436,6 +553,7 @@ class ProfileDeleteAfterCommitTest {
                     currentUserProvider = currentUserProvider,
                     syncOutboxDaoProvider = syncOutboxDaoProvider,
                     unitOfWorkProvider = unitOfWorkProvider,
+                    syncRepositoryProvider = syncRepositoryProvider,
                 ),
         )
 
@@ -478,11 +596,6 @@ class ProfileDeleteAfterCommitTest {
             afterCommit?.invoke { throw CleanupUnavailable() }
             return ContentResetResult(emptyList())
         }
-
-        override suspend fun resetContentFor(
-            user: UserId,
-            afterCommit: ((suspend () -> Unit) -> Unit)?,
-        ): ContentResetResult = resetContent(afterCommit)
     }
 
     /** A resetter whose own work fails, so the transaction never commits. */
@@ -490,11 +603,6 @@ class ProfileDeleteAfterCommitTest {
         override suspend fun resetContent(afterCommit: ((suspend () -> Unit) -> Unit)?): ContentResetResult {
             error("the wipe fails")
         }
-
-        override suspend fun resetContentFor(
-            user: UserId,
-            afterCommit: ((suspend () -> Unit) -> Unit)?,
-        ): ContentResetResult = resetContent(afterCommit)
     }
 
     /**
@@ -508,22 +616,12 @@ class ProfileDeleteAfterCommitTest {
             afterCommit?.invoke { throw CancellationException("the caller stopped listening") }
             return ContentResetResult(emptyList())
         }
-
-        override suspend fun resetContentFor(
-            user: UserId,
-            afterCommit: ((suspend () -> Unit) -> Unit)?,
-        ): ContentResetResult = resetContent(afterCommit)
     }
 
     /** A resetter that is interrupted inside the transaction, so it never commits. */
     private class CancellingResetter : ContentResetter {
         override suspend fun resetContent(afterCommit: ((suspend () -> Unit) -> Unit)?): ContentResetResult =
             throw CancellationException("the caller stopped listening")
-
-        override suspend fun resetContentFor(
-            user: UserId,
-            afterCommit: ((suspend () -> Unit) -> Unit)?,
-        ): ContentResetResult = resetContent(afterCommit)
     }
 
     /** A resetter that says how many times the destructive path ran. */
@@ -535,11 +633,6 @@ class ProfileDeleteAfterCommitTest {
             wipes++
             return ContentResetResult(emptyList())
         }
-
-        override suspend fun resetContentFor(
-            user: UserId,
-            afterCommit: ((suspend () -> Unit) -> Unit)?,
-        ): ContentResetResult = resetContent(afterCommit)
     }
 
     /**
@@ -566,11 +659,6 @@ class ProfileDeleteAfterCommitTest {
             afterCommit?.invoke { secondRan.complete(Unit) }
             return ContentResetResult(emptyList())
         }
-
-        override suspend fun resetContentFor(
-            user: UserId,
-            afterCommit: ((suspend () -> Unit) -> Unit)?,
-        ): ContentResetResult = resetContent(afterCommit)
     }
 
     /** The failure the cleanup after the commit raises. */
@@ -580,6 +668,7 @@ class ProfileDeleteAfterCommitTest {
         const val ACCOUNT = "account-a"
         const val DEFAULT_PROFILE = "default"
         const val WORK = "work"
+        const val ATTACHMENT_ID = "attachment-1"
 
         /**
          * The key the active profile is stored under.

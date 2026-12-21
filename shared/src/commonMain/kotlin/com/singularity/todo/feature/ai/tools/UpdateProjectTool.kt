@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.serialization.TypeToken
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.core.ai.ToolOutputJson
 import com.singularity.todo.core.emoji.Emoji
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
@@ -51,7 +50,7 @@ class UpdateProjectTool(
     private val projectsRepository: ProjectsRepository,
     private val currentUser: ProfileAwareCurrentUser,
     private val clock: Clock,
-) : SimpleTool<UpdateProjectInput>(TypeToken.of(UpdateProjectInput::class.java), NAME, DESCRIPTION) {
+) : JsonTool<UpdateProjectInput>(UpdateProjectInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: UpdateProjectInput): String {
         val existing =
             projectsRepository.get(ProjectId(args.projectId))

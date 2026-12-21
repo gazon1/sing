@@ -282,7 +282,7 @@ TREE_PATHS: dict[str, tuple[str, ...]] = {
 }
 
 
-def _load_reach() -> dict[str, list[str]]:
+def _load_changed_modules():
     """The reach of a change in a module — read from the module graph.
 
     The graph lives in `scripts/changed-modules.py`, and it is READ here and
@@ -297,10 +297,20 @@ def _load_reach() -> dict[str, list[str]]:
     path = pathlib.Path(__file__).resolve().parent / 'changed-modules.py'
     spec = importlib.util.spec_from_file_location('changed_modules', path)
     if spec is None or spec.loader is None:
-        return {}
+        return None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return dict(module.DOWNSTREAM)
+    return module
+
+
+_CHANGED_MODULES = _load_changed_modules()
+
+
+def _load_reach() -> dict[str, list[str]]:
+    """The reach of a change in a module — read from the module graph."""
+    if _CHANGED_MODULES is None:
+        return {}
+    return dict(_CHANGED_MODULES.DOWNSTREAM)
 
 
 #: What a change in a module can break — the modules that compile against it.
@@ -382,6 +392,27 @@ GATE_AREAS: tuple[str, ...] = (
     'openspec/',
 )
 
+#: The configuration directories that are production INPUTS of a module.
+#:
+#: `config/app-config/` holds the Pkl modules of the application
+#: configuration: the build evaluates them, generates the Kotlin of them, and
+#: `commonMain` compiles the result. A change there can break the tests of
+#: `:shared` and of the modules that compile against it, so the map selects
+#: them — a map that selected nothing for a Pkl edit would report a change
+#: that breaks nothing.
+#:
+#: The rule is NARROW on purpose: the other files under `config/` are the
+#: tools' own configuration, and they keep the gate-only routing they have.
+#:
+#: The areas are the EXTERNAL INPUTS of `changed-modules.py`: one fact, read
+#: in two places — the routing of the plan and the ownership of a path — and
+#: not two facts that can drift apart.
+PRODUCTION_CONFIG_AREAS: tuple[str, ...] = (
+    tuple(getattr(_CHANGED_MODULES, 'PRODUCTION_CONFIG_AREAS', ()))
+    if _CHANGED_MODULES is not None
+    else ('config/app-config/',)
+)
+
 #: The gradle task that runs the test classes of each SOURCE SET.
 #:
 #: The task belongs to the source set and not to the module: `shared` carries
@@ -446,6 +477,14 @@ POPULATIONS_FILE = 'config/test-populations.properties'
 #: avoid — "Parallel git worktrees share `~/.gradle` by default, and sharing it
 #: has two costs that are easy to mistake for something else".
 GRADLE = './gradlew'
+
+#: The branch the change is measured against when no base is named.
+DEFAULT_BASE = 'origin/main'
+
+#: The revision a push event carries when the branch did not exist before the
+#: push: the all-zero SHA. It names no commit, so it is the absence of a
+#: baseline and not a measurement that found nothing wrong.
+ZERO_REVISION = '0' * 40
 
 #: What the map prints on stdout when the change selects no test class.
 #:
@@ -683,6 +722,11 @@ def _scope_from_tail(tail: str) -> str:
     return ''
 
 
+def _is_zero_revision(ref: str) -> bool:
+    """Whether the ref is the all-zero revision — the absence of a commit."""
+    return ref == ZERO_REVISION
+
+
 def changed_paths(base: str) -> list[str]:
     """The paths this change touches: committed and uncommitted alike.
 
@@ -909,6 +953,22 @@ def map_tests(paths: list[str], tests: list[TestClass]) -> tuple[list[str], list
     tree_wide = [test for test in tests if _is_tree_wide(test)]
 
     for path in paths:
+        if path.startswith(PRODUCTION_CONFIG_AREAS):
+            # The application configuration is a production input of `:shared`,
+            # so the tests that can break are the tests of `:shared` and of
+            # the modules that compile against it, plus every tree-wide gate.
+            reach = _reach_of('shared') or {test.module for test in tests}
+            reason = (
+                f'{path} — the application configuration is a production input of :shared, '
+                'so the tests of :shared and of the modules it reaches can break'
+            )
+            for test in tests:
+                if test.module in reach:
+                    selected.setdefault(test.qualified_name, reason)
+            for test in tree_wide:
+                selected.setdefault(test.qualified_name, reason)
+            continue
+
         if path.startswith(GATE_AREAS):
             reasons.append(f'{path} — a change to the gates, not to the app')
             continue
@@ -1093,7 +1153,7 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
     caller reads has to be the same answer whatever the tree holds.
     """
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('--base', default='origin/main',
+    parser.add_argument('--base', default=DEFAULT_BASE,
                         help='What the change is measured against.')
     parser.add_argument('--explain', action='store_true',
                         help='Print why each test class is in the map.')
@@ -1110,6 +1170,20 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
                               'local recipe passes the private wrapper (./gw), '
                               'not the shared ~/.gradle.'))
     args = parser.parse_args(argv)
+
+    # The first push of a branch has no previous revision: the push event
+    # carries the zero SHA, which names no commit. It is the absence of a
+    # baseline, not a measurement that found nothing - so the map falls back
+    # to the default base branch and says so out loud.
+    base = args.base
+    if _is_zero_revision(base):
+        print(
+            'test-impact-map: the base is the zero revision — this push has no '
+            'previous revision, so the change is measured against the default '
+            'base branch instead',
+            file=sys.stderr,
+        )
+        base = DEFAULT_BASE
 
     # The inventory of the production roots is the map's INPUT, and a broken
     # input is not an empty answer: a malformed line, a duplicate or a root
@@ -1134,7 +1208,7 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
         return 2
 
     try:
-        changed = changed_paths(args.base) if paths is None else paths
+        changed = changed_paths(base) if paths is None else paths
     except UnresolvableBaseRef as error:
         print(f'test-impact-map: {error}', file=sys.stderr)
         return 2
@@ -1144,8 +1218,8 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
     # would answer a different question — and the answer it would give
     # ("this change claims no test class") is the one that reads like a
     # verdict about a change that was already published.
-    if not changed and paths is None and base_contains_head(args.base):
-        report_base_contains_head(args.base)
+    if not changed and paths is None and base_contains_head(base):
+        report_base_contains_head(base)
         return 0
 
     selected: list[str] = []

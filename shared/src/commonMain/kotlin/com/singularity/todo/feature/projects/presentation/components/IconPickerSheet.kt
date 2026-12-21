@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.emoji.Emoji
 import com.singularity.todo.core.emoji.EmojiCatalog
@@ -321,7 +322,7 @@ private fun EmojiChip(
                 .touchTarget()
                 .size(40.dp)
                 .clip(CircleShape)
-                .clickable(onClick = onClick)
+                .clickable(onClick = onClick, role = Role.Button)
                 .background(
                     if (selected) {
                         MaterialTheme.colorScheme.primaryContainer

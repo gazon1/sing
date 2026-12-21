@@ -36,9 +36,6 @@ import com.singularity.todo.core.draft.UserScopedDraftStore
 import com.singularity.todo.core.files.JvmFileSystem
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.sync.FakeSyncRepository
-import com.singularity.todo.core.sync.ProfileLifecycleOutboxEntity
-import com.singularity.todo.core.sync.ProfileLifecycleStateEntity
-import com.singularity.todo.core.sync.ProfileTombstoneEntity
 import com.singularity.todo.core.sync.RemoteConfigEntity
 import com.singularity.todo.core.sync.SyncDeadLetterEntity
 import com.singularity.todo.core.sync.SyncOutboxEntity
@@ -76,7 +73,6 @@ import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
 import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
-import com.singularity.todo.test.fakes.FakeUnitOfWork
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -1786,9 +1782,6 @@ class ProfileResetReachesTheWholeProfileTest {
             "sync_shadow" to { db.syncShadowDao().get(ownerId, profileId, "task", "task-${alice.value}") != null },
             "sync_outbox" to { db.syncOutboxDao().countForOwner(ownerId) > 0 },
             "sync_dead_letter" to { db.syncDeadLetterDao().countForOwner(ownerId) > 0 },
-            "profile_lifecycle_outbox" to { db.profileLifecycleOutboxDao().countForOwner(ownerId) > 0 },
-            "profile_lifecycle_state" to { db.profileLifecycleStateDao().get(ownerId) != null },
-            "profile_tombstone" to { db.profileTombstoneDao().countForOwner(ownerId) > 0 },
             "calendar_sync_state" to {
                 db.calendarSyncStateDao().get(alice.value, "google", "primary") != null
             },
@@ -2230,34 +2223,11 @@ class ProfileResetReachesTheWholeProfileTest {
                 attempts = 1,
             ),
         )
-        seedProfileLifecycleTables(uid)
         db.calendarSyncStateDao().upsert(
             CalendarSyncStateEntity(
                 userId = uid,
                 provider = "google",
                 calendarId = "primary",
-            ),
-        )
-    }
-
-    private suspend fun seedProfileLifecycleTables(uid: String) {
-        db.profileLifecycleOutboxDao().insert(
-            ProfileLifecycleOutboxEntity(
-                operationId = "lifecycle-$uid",
-                ownerId = ownerId,
-                profileId = profileId,
-                operation = "upsert",
-                payload = "{}",
-                createdAt = 0L,
-            ),
-        )
-        db.profileLifecycleStateDao().insertIfAbsent(ProfileLifecycleStateEntity(ownerId = ownerId))
-        db.profileTombstoneDao().upsert(
-            ProfileTombstoneEntity(
-                ownerId = ownerId,
-                profileId = "deleted-$uid",
-                deletedAt = 0L,
-                lifecycleLsn = 1L,
             ),
         )
     }
@@ -2365,7 +2335,7 @@ class ProfileResetReachesTheWholeProfileTest {
                         clock = clock,
                         currentUser = currentUser,
                         syncRepository = syncRepository,
-                        unitOfWork = FakeUnitOfWork(),
+                        unitOfWork = RoomUnitOfWork(db),
                     ),
                 reminderDao = db.reminderDao(),
                 projectReminderDao = db.projectReminderDao(),
@@ -2386,6 +2356,12 @@ class ProfileResetReachesTheWholeProfileTest {
                 // The real one, so that the reset's own transaction is a real
                 // transaction: a fake would run the block without a transaction and
                 // the rollback this test asks about could not happen.
+                //
+                // The repositories below are bound to the real one for the same
+                // reason: this file claims that a rollback leaves the rows and the
+                // files in step, and a pass-through unit of work is not a
+                // transaction — the block it runs is not undone by a rollback of
+                // the transaction around it.
                 unitOfWork = RoomUnitOfWork(db),
             ),
         draftStore = draftStore,
@@ -2434,7 +2410,7 @@ class ProfileResetReachesTheWholeProfileTest {
             currentUser = currentUser,
             syncRepository = syncRepository,
             dependencyValidator = DependencyValidatorImpl(db.taskDao(), currentUser),
-            unitOfWork = FakeUnitOfWork(),
+            unitOfWork = RoomUnitOfWork(db),
         )
 
     private fun tagsRepo(syncRepository: SyncRepository = FakeSyncRepository()) =
@@ -2443,7 +2419,7 @@ class ProfileResetReachesTheWholeProfileTest {
             clock = clock,
             currentUser = currentUser,
             syncRepository = syncRepository,
-            unitOfWork = FakeUnitOfWork(),
+            unitOfWork = RoomUnitOfWork(db),
         )
 
     private fun notesRepo(syncRepository: SyncRepository = FakeSyncRepository()) =
@@ -2453,7 +2429,7 @@ class ProfileResetReachesTheWholeProfileTest {
             clock = clock,
             currentUser = currentUser,
             syncRepository = syncRepository,
-            unitOfWork = FakeUnitOfWork(),
+            unitOfWork = RoomUnitOfWork(db),
         )
 
     private fun projectsRepo(syncRepository: SyncRepository = FakeSyncRepository()) =
@@ -2463,7 +2439,7 @@ class ProfileResetReachesTheWholeProfileTest {
             clock = clock,
             currentUser = currentUser,
             syncRepository = syncRepository,
-            unitOfWork = FakeUnitOfWork(),
+            unitOfWork = RoomUnitOfWork(db),
         )
 }
 

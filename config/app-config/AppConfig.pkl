@@ -1,66 +1,33 @@
-// The proof module for #3665: the official Pkl Kotlin code generator, wired
-// into the KMP `commonMain` source set of `:shared`.
+// The application configuration (#3666).
 //
-// It is a PROOF, not the application configuration: the schema the product
-// will actually use is #3666's business. What this file has to demonstrate is
-// that the generator can express the shapes a configuration needs — nested
-// objects, enums, collections, optional values and validation constraints —
-// and that the Kotlin it produces is plain Kotlin that `commonMain` can
-// compile for Android and JVM Desktop.
+// This module is the ONLY editable source of the values below. The build
+// evaluates it at build time — the official Pkl Kotlin code generator writes
+// the types, and the value channel of the Pkl codegen plugin writes the
+// values — and
+// `commonMain` reads the generated Kotlin. No Pkl runtime reaches an
+// application artifact, and nothing here is read at runtime.
 //
-// The declared module name is what the code generator turns into a package
-// and a class name: the package `com.singularity.todo.core.config`, and an
-// `object AppConfig` that holds the classes declared below. The file's own
-// path does not take part in it.
+// The scope is the static application defaults of the language-model client
+// and the shape of the build-time configuration the build may supply
+// (the Supabase endpoints and the Google OAuth client id). A user setting
+// always wins over these values: they are the fallback for a user who has
+// expressed no preference, and nothing else.
+//
+// The shape is deliberate: one module per section, and inside a section only
+// scalars. The value channel turns an evaluated module into Kotlin values,
+// and a scalar is the only shape it can carry without ambiguity.
+
 module com.singularity.todo.core.config.AppConfig
 
-/// A string that is not empty. The constraint is checked while the module is
-/// evaluated; the generated Kotlin type is a plain `String`.
-typealias NonEmptyString = String(length > 0)
+import "parts/Google.pkl"
+import "parts/Llm.pkl"
+import "parts/Supabase.pkl"
 
-/// The static defaults of the application.
-class Defaults {
-  /// A nested object — the generator emits it as a nested Kotlin class.
-  llm: LlmDefaults = new LlmDefaults {}
+/// The defaults of the language-model client.
+llm: Llm = new Llm {}
 
-  /// A nested object of a nested object.
-  sync: SyncDefaults = new SyncDefaults {}
+/// The build-time Supabase configuration, when the build supplies one.
+supabase: Supabase = new Supabase {}
 
-  /// An enum — Pkl spells an enum as a type alias over string literal types,
-  /// and the generator emits it as a Kotlin enum class.
-  theme: Theme = "System"
-
-  /// A collection — the generator emits it as a Kotlin `Map`.
-  featureFlags: Mapping<String, Boolean> = new {
-    ["offlineFirst"] = true
-  }
-
-  /// An optional value — the generator emits it as a nullable Kotlin property.
-  supportEmail: String? = null
-}
-
-/// The defaults of the language model client.
-class LlmDefaults {
-  /// A constrained string: the constraint is checked while the module is
-  /// evaluated, and the generated Kotlin type is a plain `String`.
-  defaultModelId: NonEmptyString = "gpt-4o-mini"
-
-  /// A constrained integer.
-  maxOutputTokens: Int(isBetween(1, 100_000)) = 4096
-
-  /// A list of constrained strings.
-  endpoints: Listing<NonEmptyString> = new { "https://api.openai.com/v1" }
-}
-
-/// The defaults of the background synchronisation.
-class SyncDefaults {
-  intervalMinutes: Int(isPositive) = 15
-
-  conflictPolicy: ConflictPolicy = "LastWriteWins"
-}
-
-/// The theme the application starts in.
-typealias Theme = "System" | "Light" | "Dark"
-
-/// What happens when two devices disagree.
-typealias ConflictPolicy = "LastWriteWins" | "Manual"
+/// The build-time Google Calendar configuration, when the build supplies one.
+google: Google = new Google {}

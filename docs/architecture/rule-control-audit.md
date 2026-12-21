@@ -113,7 +113,7 @@ Konsist is used in 9 files under `shared/src/jvmTest/kotlin/com/singularity/todo
 | `ArchitectureTest.kt:366` | colour literals live in theme files | 7 files contain `Color(0x`; in `feature/` only `notes/Ids.kt` (allowlisted) and `tasks/presentation/theme/TaskSemanticColors.kt` (`/theme/`, excluded) | a feature file with `Color(0x…)` outside `/theme/` |
 | `ArchitectureTest.kt:390` | a preview uses the app theme, not a bare `MaterialTheme` | **zero** `MaterialTheme {` in commonMain (`grep` = 0) | a `@Preview` file containing `MaterialTheme {` |
 | `ArchitectureTest.kt:434` | only the theme itself reads `isSystemInDarkTheme` | exactly 1 file in commonMain calls it, and that file *is* the allowlist entry (`:146`) | a second file calling `isSystemInDarkTheme(` |
-| `ArchitectureTest.kt:459` | koog imports confined to ai packages | 47 files import `ai.koog`; 0 sit outside `KOOG_ALLOWED_PACKAGES` (`:302`) | a `ai.koog` import from `feature/tasks/…` |
+| `ArchitectureTest.kt:651` | no file imports `ai.koog` | 0 files import `ai.koog`; the allowlist it replaced is gone with the framework (#3569) | a `ai.koog` import from `feature/tasks/…` |
 | `ArchitectureTest.kt:470` | commonMain does not use JVM file APIs | zero `java.*`/`kotlin.io.path` imports in commonMain | a commonMain file importing `java.io.File` |
 | `ArchitectureTest.kt:502` | repository impls imported only from di modules | 10 files import a `*RepositoryImpl`; all 10 are in `core/di` or a `*DiModule.kt` | a screen importing `…RepositoryImpl` |
 | `ArchitectureTest.kt:519` | repository interfaces declare no `Blocking` methods | no `*Blocking` methods exist | an interface with `fun xBlocking()` |
@@ -193,7 +193,6 @@ dedicated test in `scripts/tests/`; **12 have none or only indirect coverage**:
 
 | Script | Dedicated test? | Missing control must mutate |
 |---|---|---|
-| `scripts/check_adr_status.py` | none | an ADR with an invalid/legacy `status` — also note `adr_status_policy` is classified a *gate* at `_registry.py:84` yet has no `GateSpec` and is not reachable from `static-gates.sh`/`check.sh` |
 | `scripts/openspec-import-all.py` | indirect (`test_traceability_speckit.py`) | a malformed `openspec/changes/<slug>/` |
 | `scripts/refresh-issues-snapshot.py` | none | a stale `.specify/issues/*.yaml` |
 | `scripts/junit-annotations.py` | none | a JUnit XML with an unexpected annotation |
@@ -216,13 +215,8 @@ scope. Of the 12:
 
 | Script | Status |
 |---|---|
-| `scripts/check-detekt-registrations.py`, `check-doc-dead-refs.py`, the doc-links step, `check-flaky-tests.py`, `check-room-schema-integrity.py`, `check-selectable-text-coverage.py`, `check-test-runs.py`, `check-test-task-inputs.py` | registered gates with a control or a stated exemption — e.g. `check-selectable-text-coverage.py` is exempt with `SelectableTextConventionTest.kt` named as its proving (`_registry.py:1522`) |
+| `scripts/check-detekt-registrations.py`, the doc-links step, `check-flaky-tests.py`, `check-room-schema-integrity.py`, `check-selectable-text-coverage.py`, `check-test-runs.py`, `check-test-task-inputs.py` | registered gates with a control or a stated exemption — e.g. `check-selectable-text-coverage.py` is exempt with `SelectableTextConventionTest.kt` named as its proving (`_registry.py:1522`) |
 | `scripts/check-gate-wiring.py` | exempt with a reason (`_registry.py:1534`) |
-| `scripts/check-openspec-stale.py` | has a control (`_registry.py:1196`) but **no `GateSpec`** — the control proves a script that no registered gate runs |
-| `scripts/check_adr_status.py` | no control, no `GateSpec` (see §4b) |
-
-So one skill-documented rule (`check-openspec-stale.py`) has a control for a script that
-never runs as a gate, and one (`check_adr_status.py`) has neither.
 
 ---
 

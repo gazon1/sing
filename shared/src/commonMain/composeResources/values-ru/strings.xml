@@ -116,6 +116,7 @@
     <string name="date_yesterday">Вчера</string>
     <string name="calendar_previous_month">Предыдущий месяц</string>
     <string name="calendar_next_month">Следующий месяц</string>
+    <string name="calendar_more_tasks">+%1$d ещё</string>
     <string name="reset_deadline">Сбросить срок</string>
     <string name="reset_reminder">Сбросить напоминание</string>
     <string name="scheduling_title">Планирование</string>
@@ -467,6 +468,7 @@
     <string name="auth_server_config_help">Вставьте URL проекта и анонимный ключ из настроек проекта Supabase. Анонимный ключ публичный, не секрет.</string>
     <string name="auth_project_url">URL проекта</string>
     <string name="auth_anon_key_publishable">Анонимный ключ (публичный)</string>
+    <string name="auth_sync_ingress_url">URL бинарного входа синхронизации (необязательно)</string>
     <string name="auth_save">Сохранить</string>
     <string name="auth_continue_without_account">Продолжить без аккаунта</string>
     <string name="action_delete">Удалить</string>
@@ -825,5 +827,29 @@
         <item quantity="many">%1$d элементов сейчас не показаны</item>
         <item quantity="other">%1$d элемента сейчас не показаны</item>
     </plurals>
+
+    <string name="devices_section_title">Устройства</string>
+    <string name="devices_loading">Загрузка устройств…</string>
+    <string name="devices_empty">Пока нет зарегистрированных устройств</string>
+    <string name="devices_load_error">Не удалось загрузить устройства</string>
+    <string name="devices_stale_notice">Показано последнее известное состояние устройств; обновление не удалось</string>
+    <string name="devices_retry">Повторить</string>
+    <string name="devices_update_warning">Некоторые устройства используют старую версию приложения. На них не будут синхронизироваться новые типы данных, например профили. Обновите приложение на этих устройствах, чтобы синхронизировать все данные.</string>
+    <string name="devices_legacy_notice">Обнаружена активность устройства со старой версией приложения. Его название и отдельный статус недоступны.</string>
+    <string name="devices_status_up_to_date">Актуально</string>
+    <string name="devices_status_update_required">Требует обновления</string>
+    <string name="devices_status_inactive">Неактивно</string>
+    <string name="devices_last_seen">Последняя активность: %1$s</string>
+    <string name="devices_missing_capabilities">Не синхронизируется: %1$s</string>
+    <string name="devices_platform_android">Android</string>
+    <string name="devices_platform_desktop">Desktop</string>
+    <string name="devices_platform_unknown">Неизвестная платформа</string>
+    <string name="devices_unknown_name">Неизвестное устройство</string>
+    <string name="devices_unknown_version">неизвестно</string>
+    <string name="devices_delete">Удалить</string>
+    <string name="devices_delete_title">Удалить устройство?</string>
+    <string name="devices_delete_scope_hint">Удаление устройства убирает только его запись из списка устройств. Задачи, заметки, профили, вложения и история синхронизации не удаляются; это не выход из аккаунта и не отзыв авторизационной сессии устройства. Устройство, которое продолжает синхронизироваться и остаётся в аккаунте, может снова появиться после следующей регистрации.</string>
+    <string name="devices_delete_body">Удалить %1$s из списка устройств аккаунта? Будет удалена только запись в реестре; задачи, заметки, профили, вложения и история синхронизации сохранятся. Это не выход из аккаунта и не отзыв авторизационной сессии устройства.</string>
+    <string name="devices_delete_confirm">Удалить</string>
 </resources>
 

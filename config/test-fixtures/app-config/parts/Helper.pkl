@@ -1,0 +1,11 @@
+// The helper of the nested-import fixture: a module INSIDE the configuration
+// root, imported by the module that sits next to it.
+//
+// The package is the package of the importing module on purpose: an
+// imported module is bound under the name of its file, and the name is
+// unambiguous only inside the package the module declares.
+
+module com.singularity.todo.core.config.Helper
+
+/// A value the imported module carries.
+value: String = "nested-import-value"

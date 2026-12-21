@@ -1,7 +1,5 @@
 package com.singularity.todo.core.wipe
 
-import com.singularity.todo.core.ids.UserId
-
 /**
  * Port for emptying the active profile's content.
  *
@@ -49,22 +47,6 @@ interface ContentResetter {
      *   continue past the first failure — a half-done reset is not a clean state.
      */
     suspend fun resetContent(afterCommit: ((suspend () -> Unit) -> Unit)? = null): ContentResetResult
-
-    /**
-     * Empties the content of one captured profile identity.
-     *
-     * Remote lifecycle application cannot rely on the ambient active profile: a profile
-     * switch during a suspended cleanup must not redirect the delete. Callers that mean
-     * "the active profile" keep using [resetContent].
-     *
-     * @param afterCommit the registrar of the transaction that is open around this
-     *   call, or null when no transaction is open — the same contract as
-     *   [resetContent].
-     */
-    suspend fun resetContentFor(
-        user: UserId,
-        afterCommit: ((suspend () -> Unit) -> Unit)? = null,
-    ): ContentResetResult
 }
 
 /**

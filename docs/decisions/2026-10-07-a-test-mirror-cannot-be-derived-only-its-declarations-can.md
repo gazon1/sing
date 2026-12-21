@@ -16,8 +16,9 @@ knows drifted, and the drift shipped:
 | `supabase/migrations/*.sql` header | the function bodies in the same file | no check at all; the fingerprints were a measurement written down once |
 
 The first and third are now derived — `unjustified_skips` re-derives each entry from the
-file it names, and `check-supabase-schema-integrity.py` compares the header's function set
-against the body's. The second is not, and the temptation to try is the reason this is
+file it names, and the integration suite (`:integration-tests`) reads the header's
+fingerprints back out of the live catalog and compares them with the bodies the
+migrations created. The second is not, and the temptation to try is the reason this is
 written down.
 
 ## Idea

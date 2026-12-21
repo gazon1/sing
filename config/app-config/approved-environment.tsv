@@ -1,0 +1,82 @@
+# The environment variables the Pkl evaluation of the application
+# configuration may read.
+#
+# The file is the allowlist: a variable that is not named here is not
+# readable by a Pkl module, even if it is in the environment of whoever runs
+# the build. The evaluation runs with a sanitized environment — the approved
+# variables and nothing else — so this file is what decides what a module can
+# see.
+#
+# Format: the name, the classification, what the value is, and the key the
+# checkout's own `local.properties` uses. Tab-separated. The last field is
+# optional: a variable without one is read from the environment only.
+#
+# The classifications:
+#
+#   public-identifier        an identifier that is meant to be read — a client
+#                            id, a project id;
+#   publishable-client-config a client-side configuration value that ships in
+#                            every copy of the application.
+#
+# A value classified as a secret is REFUSED by the evaluation: a secret has no
+# business in a generated source file, in a build cache entry or in a build
+# scan.
+#
+# WHAT IS HERE, AND WHY (#3668, #3850)
+#
+# The names below are the build-time configuration of the application: the two
+# Supabase projects the build points at — the development one and the
+# production one — and the Google Cloud project the build signs in with.
+# They are here because the Pkl modules declare the SHAPE of that
+# configuration, and a shape that is not read cannot be validated: the pair
+# rule, the URL and the client id are checked at build time, and a malformed
+# value fails the build with the name of the property instead of failing at
+# the first request.
+#
+# WHY TWO SUPABASE PAIRS (#3850)
+#
+# A debug build talks to the development project and a release build talks to
+# the production one. They are two values with two names because a release
+# that silently inherited the development project would talk to the wrong
+# database — and the values that a build inherits are the ones it names.
+# The release build therefore REQUIRES the production pair: a release build
+# without one fails, with a message that names these two variables, instead
+# of shipping a binary that quietly carries nothing, or something else.
+#
+# NONE of these values is a secret, and the classification says so:
+#
+#   SUPABASE_URL       the endpoint of the DEVELOPMENT Supabase project —
+#                      public;
+#   SUPABASE_ANON_KEY  the PUBLISHABLE key of that project. It ships in every
+#                      copy of the application and is meant to be read; it is
+#                      not the service-role key, which the policy refuses
+#                      before the evaluation starts;
+#   SUPABASE_PRODUCTION_URL       the endpoint of the PRODUCTION Supabase
+#                      project;
+#   SUPABASE_PRODUCTION_ANON_KEY  the PUBLISHABLE key of that project. The
+#                      same publication rules apply: it ships, and the
+#                      secret key of the same shape does not;
+#   GOOGLE_CLIENT_ID   the OAuth client id of the DEVELOPMENT Google Cloud
+#                      project. It names the application to Google; the
+#                      client secret of an installed application is not a
+#                      secret either — a native app cannot keep one;
+#   GOOGLE_PRODUCTION_CLIENT_ID
+#                      the OAuth client id of the PRODUCTION Google Cloud
+#                      project. It is a value of its own because an OAuth
+#                      client id of an installed application is bound to the
+#                      SIGNING CERTIFICATE: a debug build and a release build
+#                      are signed with different certificates, and one client
+#                      id cannot serve both.
+#
+# WHAT IS NOT HERE
+#
+# The service-role key of the Supabase project, the OAuth client secret, the
+# AI provider's API key, the user's credentials and every other secret stay
+# out: a secret is not configuration, and a secret that reaches a generated
+# source file reaches every build cache entry and every build scan with it.
+SUPABASE_URL	publishable-client-config	the endpoint of the Supabase project the build falls back to	supabase.url
+SUPABASE_ANON_KEY	publishable-client-config	the publishable anon key of that Supabase project	supabase.anonKey
+SUPABASE_PRODUCTION_URL	publishable-client-config	the endpoint of the production Supabase project the release build falls back to	supabase.production.url
+SUPABASE_PRODUCTION_ANON_KEY	publishable-client-config	the publishable anon key of that production Supabase project	supabase.production.anonKey
+GOOGLE_CLIENT_ID	public-identifier	the OAuth client id of the development Google Cloud project the build falls back to	google.client.id
+GOOGLE_PRODUCTION_CLIENT_ID	public-identifier	the OAuth client id of the production Google Cloud project the release build falls back to	google.production.clientId

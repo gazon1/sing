@@ -168,14 +168,7 @@ steps:
       echo "If design.md identified architectural decisions needing ADRs:"
       echo "  singularity-adr new <slug> '<title>' [tags...]"
       echo "Run 'singularity-adr list' first to see existing sequence numbers."
-      echo "After creating ADRs, run 'singularity-adr validate'."
     continue_on_error: true
-
-  - id: adr-validate-pre
-    type: shell
-    description: "Validate ADR corpus before implementation"
-    run: singularity-adr validate 2>&1
-    continue_on_error: false
 
   # ─── Phase 5: Tasks ───────────────────────────────────────────────────────
   - id: tasks
@@ -205,12 +198,6 @@ steps:
       args: "{{ inputs.title }}"
 
   # ─── Phase 7: Converge ───────────────────────────────────────────────────
-  - id: adr-validate-post
-    type: shell
-    description: "Validate ADR corpus after implementation"
-    run: singularity-adr validate 2>&1
-    continue_on_error: false
-
   - id: digest-refresh
     type: shell
     description: "Refresh DIGEST.md after ADR changes"
@@ -279,6 +266,6 @@ steps:
       echo ""
       echo "=== Next steps ==="
       echo "1. Review all generated artifacts"
-      echo "2. Ensure ADR files are created and validated: singularity-adr validate"
+      echo "2. Ensure ADR files are created and cited"
       echo "3. Commit: git add && git commit -m 'feat(openspec): {{ inputs.slug }} — {{ inputs.title }}'"
     continue_on_error: true

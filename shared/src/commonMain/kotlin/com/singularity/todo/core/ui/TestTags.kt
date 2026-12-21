@@ -86,6 +86,7 @@ object TestTags {
     const val AUTH_BACK_BUTTON = "auth_back_button"
     const val AUTH_SERVER_URL_INPUT = "auth_server_url_input"
     const val AUTH_SERVER_KEY_INPUT = "auth_server_key_input"
+    const val AUTH_SERVER_INGRESS_URL_INPUT = "auth_server_ingress_url_input"
     const val AUTH_SAVE_SERVER_BUTTON = "auth_save_server_button"
 
     // ─── Attach Account (local session → signed-in) ─────────────────────────
@@ -1533,6 +1534,18 @@ object TestTags {
         const val ATTACHMENTS_SWITCH = "sync_attachments_switch"
         const val TEST_CONNECTION_ROW = "sync_test_connection_row"
         const val SYNC_NOW_ROW = "sync_now_row"
+        const val DEVICES_SECTION = "sync_devices_section"
+        const val DEVICES_UPDATE_WARNING = "sync_devices_update_warning"
+        const val DEVICES_LEGACY_NOTICE = "sync_devices_legacy_notice"
+        const val DEVICES_ERROR = "sync_devices_error"
+        const val DEVICES_STALE_NOTICE = "sync_devices_stale_notice"
+        const val DEVICES_RETRY = "sync_devices_retry"
+
+        fun deviceRow(deviceId: String) = "sync_device_row_${slug(deviceId)}"
+
+        fun deviceStatus(deviceId: String) = "sync_device_status_${slug(deviceId)}"
+
+        fun deviceDelete(deviceId: String) = "sync_device_delete_${slug(deviceId)}"
     }
 
     // ─── Refresh ─────────────────────────────────────────────────────────────

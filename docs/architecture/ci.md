@@ -22,6 +22,10 @@
 `docs/architecture/registering-a-gate.md`. Состав workflow'ев, частей A–G
 мета-гейта и рецепты — скилл `singularity-todo-quality-tools`.
 
+Пятидесятым гейтом стал структурный гейт Protobuf-контракта
+(`the Protobuf contract breaks no schema`, #3754): он добавлен после замера, и
+замерные числа выше — с прогона, где гейтов было сорок девять.
+
 **Двухветочная модель.** Целевая модель — `dev` как интеграционная ветка и
 default branch, `main` как production/release. Обычные изменения идут PR в `dev`;
 `main` получает их через PR `dev -> main`. Аварийный hotfix прямо в `main` — узкое
@@ -40,22 +44,85 @@ trunk-путей, `concurrency` пропускается на `dev` PR, а `publ
 
 | событие | population | что запускается |
 |---|---|---|
-| PR в `dev` | `fast` | `quick`; path-filtered `static` только для `scripts`/`gates`; path-filtered компиляция Android (free leg) только для изменений Android/shared; `changes`/`ci-gate`; `tests`, `detekt`, `concurrency`, coverage и Allure пропущены |
-| PR `dev -> main` (и любой PR в `main`) | `full` | `static`, `tests` с slow-тестами и coverage floors, `detekt`, полный `android`, `concurrency`, `changes`, `ci-gate`; `quick` и `publish-allure` пропущены |
+| PR в `dev` | `fast` | `quick`; `pr-title` (заголовок PR должен быть Conventional Commit — squash-merge берёт subject коммита из заголовка); path-filtered `static` для `scripts`/`gates` и отдельно для `release_policy` (корпус release-тулчейна: `package.json`, `package-lock.json`, `.releaserc.json`, `mise.toml` — он не входит в `scripts`/`gates`, а проверка release policy живёт внутри `static`); path-filtered компиляция Android (free leg) только для изменений Android/shared; `changes`/`ci-gate`; `tests`, `detekt`, `concurrency`, coverage и Allure пропущены. Исключение — PR, меняющий СБОРКУ (`gradle/**`, wrapper, build-скрипты): он дополнительно запускает `toolchain` (компиляция всех модулей + detekt) и fast `tests` |
+| PR `dev -> main` (и любой PR в `main`) | `full` | `static`, `tests` с slow-тестами и coverage floors, `detekt`, полный `android`, `concurrency`, `pr-title`, `changes`, `ci-gate`; `quick` и `publish-allure` пропущены |
 | push в `dev` | `fast` | `static`, fast `tests` без coverage/slow, `android`, `concurrency`, `changes`, `ci-gate`; `detekt`, `quick` и `publish-allure` пропущены |
 | push в `main` | `fast` | минимальный exact-SHA post-merge gate: `static`, fast `tests` без coverage/slow, `android`, `concurrency`, `changes`; `CI gate` требует success всех пяти, `detekt`/`quick`/`publish-allure` пропущены |
 | nightly schedule | `full` | безусловные `static`/`tests`/`detekt`/`android`/`concurrency` + `changes`/`ci-gate`; slow-тесты, coverage и публикация Allure |
 | weekly schedule | `full` | тот же полный набор без Gradle/Robolectric-кэшей: холодный прогон проверяет свежий Gradle home |
 | `workflow_dispatch` | явно выбранный | те же безусловные jobs, `concurrency` и `publish-allure`; default `full`; `cold_cache=true` отключает Gradle/Robolectric-кэши; синтаксис имени и точное наличие ключа проверяются общим reader'ом `config/test-populations.properties` |
+| PR `dev` -> `main` — миграции | — | отдельный workflow `supabase-migrations.yml`: миграции, применённые к настоящему PostgreSQL. Тяжёлый лейн (2.9 GB образ, пять контейнеров) — единственное место, где он живёт; он блокирующий (`Migrations` в branch protection `main`) |
+
+**Тяжёлый лейн миграций живёт отдельно.** Набор `:integration-tests:test`
+(применяет миграции репозитория к настоящему PostgreSQL в контейнере) — не
+часть ни одного из обычных лейнов: ни PR в `dev`, ни push в `dev`, ни
+nightly, ни ручной запуск его не запускают. Он живёт в отдельном workflow
+`supabase-migrations.yml` и запускается ровно на одном событии — PR в `main`,
+пришедшем из `dev`.
+
+**Лейн работает ДО мержа и блокирует его.** Он срабатывает на
+`opened`/`synchronize`/`reopened`/`ready_for_review`, спрашивает
+`head.ref == 'dev' AND head.repo.full_name == 'gazon1/sing'` и чекаутит
+merge-ref — то самое дерево, которое даст мерж. Гейт `Migrations` входит в
+branch protection ветки `main`, поэтому GitHub отказывает в мержах, пока лейн
+красный: битая миграция не попадает в `main`, и откат не нужен. ADR
+`docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md`.
+
+**Лейн спрашивает не только имя ветки, но и то, чья она.** Имя `dev` может
+носить и форк этого репозитория, а PR из форка — это не мерж `dev` этого
+репозитория, а чужое изменение под тем же именем. Такой PR джобу не
+запускает, а пропущенный check не мешает его мержу.
+
+**Гейт настроен, и первоначальное включение — это последовательность.**
+Требование branch protection — факт о репозитории, и он читается, а не
+предполагается: `gh api repos/gazon1/sing/branches/main/protection` отвечает
+`["CI gate", "easement", "Migrations"]` (`strict: true`,
+`enforce_admins: true`), для `dev` — `["CI gate", "easement"]`, а
+`gh api repos/gazon1/sing/rulesets` отвечает `[]`. Требование, о котором никто
+не сообщил, — это не открытые ворота, а закрытые: GitHub держит мерж в
+состоянии «Expected — Waiting for status to be reported», пока check run не
+придёт. Поэтому одного workflow недостаточно — branch protection читает check
+run.
+
+Workflow не обязан ждать `main`: файлы workflow для события `pull_request`
+GitHub берёт из merge ref самого PR, поэтому workflow, пришедший вместе с
+веткой, запускается. Доказательство — в этом репозитории:
+`.github/workflows/pr-title.yml` принёс PR #3674, и его первый прогон
+(2026-12-17, run 49976514082) случился, когда файла ещё не было на `dev` — он
+пришёл туда 2026-12-20.
+
+Поэтому последовательность первоначального включения:
+
+1. workflow оказывается на `dev` — он приходит с этим изменением;
+2. открывается PR `dev` → `main`; merge ref несёт workflow, и лейн работает
+   на дереве будущего мержа;
+3. имя check run читается через API и сверяется с обязательным контекстом:
+   джоб назван `Migrations`, контекст — `Migrations`, но имя читается, а не
+   предполагается;
+4. PR в `main` с битой миграцией отказывается в мерже (образец — PR #3657,
+   доказавший правило предыдущего обязательного контекста);
+5. после этого гейт — гейт. До этого он настроен, и документ говорит об
+   этом именно так.
+
+Корпус миграций в `dev` не читает никто: объявления, которые PostgreSQL
+принимает молча (имя индекса, объявленное дважды; сигнатура функции,
+объявленная дважды внутри одного файла), ловит сам сервер — цепочка с таким
+объявлением просто не применяется, и это видно в merge-лейне. Второе мнение
+на Python было бы второй копией вердикта сервера, а вердикт у корпуса один.
 
 `TEST_POPULATION` выбирается один раз в джобе `changes`; каждый test-capable
 Gradle-вызов в `tests` читает его. `quick` — отдельный сигнал для PR в `dev`:
 это единственный JVM-test job на этом пути; он запускает `fast`-подмножество и
 сравнивает изменение с базовой веткой PR (`SGATE_BASE_REF`). Полный набор на
 `dev` PR не запускается: его несут `dev -> main`, schedule и manual dispatch.
-`SGATE_BASE_REF` передаётся только шагам `detekt baseline ratchet` и
-`Select the affected tests`: глобальная переменная workflow протекла бы в
-изолированные Git-тесты gate tooling. Если явно заданный base (`--base` или
+`SGATE_BASE_REF` передаётся только шагам `detekt baseline ratchet`,
+`Select the affected tests` и `the Protobuf contract breaks no schema`:
+глобальная переменная workflow протекла бы в изолированные Git-тесты gate
+tooling. Для `pull_request` это базовая ветка PR, для `push` — ревизия ветки
+до пуша (`github.event.before`), то есть весь диапазон пуша, а не только его
+последний коммит; первый пуш ветки не имеет предыдущей ревизии (all-zero SHA),
+и gate-tooling трактует это как отсутствие baseline, а не как успешную
+проверку. Если явно заданный base (`--base` или
 `SGATE_BASE_REF`) не разрешается в merge-base, ratchet падает; fallback на `HEAD`
 остаётся только для локального репозитория без запрошенного base.
 
@@ -72,10 +139,47 @@ PR `dev -> main` уже прогнал полный набор на своём s
 быстрого `dev`; полный вердикт живёт на пути в `main` и в scheduled/manual
 контуре, а не на каждом развивающем PR.
 
+**Джоб `toolchain`: bump версии — это сборка.** PR, меняющий только сборку
+(`gradle/**`, wrapper, build-скрипты), не выбирается ни одним обычным
+path-фильтром: селектор затронутых тестов не находит для записи каталога
+тест-класс (ответ — пустая выборка), а Android-джоб не выбран. То есть bump
+версии — единственное изменение, которое доезжало до `dev` вообще без
+компиляции. Джоб `toolchain` закрывает эту дыру: он компилирует
+все модули (список задач читается из графа модулей сборки,
+`scripts/changed-modules.py --compile-tasks`), гоняет detekt (анализатор сам
+собран под конкретную версию Kotlin и отказывается работать против другой —
+это и есть проверка совместимости). Джоб read-only: `detekt`-джоб правит код и пушит ветку,
+а dependency-bump PR может выполняться с read-only токеном — пуш упал бы и унёс с собой
+вердикт. `ci-gate` требует успеха `toolchain` там, где сборка менялась, и
+разрешает skip там, где не менялась (ADR
+`docs/decisions/2026-12-17-a-version-bump-is-compiled-before-it-merges.md`).
+
+**Renovate — источник dependency PR.** `renovate.json` обновляет
+Gradle catalog/wrapper, GitHub Actions, npm-зависимости release-тулчейна
+(`package.json`/`package-lock.json`) и Python-зависимости `scripts/src`
+(`scripts/src/pyproject.toml`; `scripts/pyproject.toml` содержит только
+конфигурацию ruff и не является pep621-манифестом зависимостей). Четыре
+plugin-version свойства в `gradle.properties` (AGP, KSP, Koin compiler
+plugin, Kover aggregation) обновляются через узкие `custom.regex` managers с
+явными Maven координатами, потому что встроенный Gradle manager Renovate не
+извлекает эти свойства из `settings.gradle.kts` `pluginManagement` defaults.
+Node.js/Python обновления сгруппированы отдельно от Gradle/Kotlin и друг от
+друга; major-обновления отделены от non-major. Runtime-pin Node.js берётся из
+`mise.toml` (mise manager), а дублирующий `engines.node` из npm отключён. Dependabot удалён, чтобы не
+создавать конкурирующие PR. Запуск — через Renovate GitHub App (конфиг
+`renovate.json` в корне); self-hosted workflow в репозитории не используется,
+чтобы не плодить конкурирующие прогоны.
+Проверка config/извлечения закреплена на Renovate CLI `43.288.0`
+(real-CLI тесты + CI pre-pull image).
+
 **Релизная бухгалтерия — не инвариант приложения.** `scripts/check-release-tags.py`
 проверяет не исходники, а запись о релизах: снимок
 `config/docs/releases-snapshot.json` и согласованность того, что в нём записано
 (R1/R2 — ADR `docs/decisions/2026-10-16-release-gate-uses-a-snapshot-not-live-queries.md`).
+Снимок — это инвентаризация всех `v*` тегов истории: у каждого тега есть явное
+состояние (опубликован, черновик, релиза нет), а гейт отказывает, когда тег
+истории не описан (R3/R4). Это то, что не даёт непроверенному тегу молча
+стать базой расчёта версии.
 Обычный PR о приложении не знает ни о каком релизе, поэтому в `ci.yml` этот шаг
 условен: он выполняется, когда изменился сам снимок (`changes.outputs.release`).
 Проверяется же публикуемый релиз — в `release.yml`, джоб `publish`: `--dist dist`
@@ -105,11 +209,34 @@ smoke-набора — когда изменился корпус Maestro (ил�
 продуктовые проверки: static gates, JVM-набор (fast/full по событию), concurrency,
 detekt, Android production/test compilation. Android instrumentation
 (`android-device-tests.yml`) и Maestro (`e2e.yml`) — отдельные workflow: их
-результаты видны в Actions, но они не входят в `CI gate`; branch protection на
-`dev` и `main` требует только `CI gate` и `easement` (см. выше). Политику
+результаты видны в Actions, но они не входят в `CI gate`. Миграции к
+настоящему PostgreSQL (`supabase-migrations.yml`) — тоже отдельный workflow, но
+в отличие от двух других он блокирующий: branch protection на `main` требует
+`CI gate`, `easement` и `Migrations` (см. выше). Политику
 instrumented-тира (перевод на локальный physical-device
 запуск) ведёт #2834; пока hosted workflow активен, его нельзя описывать как
 покрытый `CI gate`.
+
+**Release-сборка — тоже полоса CI.** Free-leg джоба `android` собирает
+`:androidApp:assembleRelease`. Раньше release-APK собирал только `release.yml`, то
+есть на тег: регрессия, которую видит только release-сборка (правила R8 — #3851),
+лежала бы в дереве до следующего тега, и первым её увидел бы тег. Debug-APK по
+прежнему собирают только те workflow, которые его ИСПОЛЬЗУЮТ (`e2e.yml`,
+`android-device-tests.yml`) — дублировать сборку нельзя, а release-APK не
+использует никто, кроме release-пайплайна, который запускается на тег. Полоса
+работает без секретов: подпись release-сборки в CI не настроена, и сборка
+безвредно даёт unsigned-APK.
+
+**Заголовок PR — часть вердикта, а не отдельный workflow.** Squash-merge берёт
+subject коммита из заголовка PR, и именно заголовок читает release-policy: title
+не Conventional Commit — это коммит, который не bumps версию. Проверка живёт
+джобом `pr-title` в `ci.yml`, и `ci-gate` ждёт её: заголовок роняет гейт, а гейт —
+то, что читает branch protection. Отдельный workflow «PR title» был отдельным
+check run, а обязательных контекстов на ветке всего два (`CI gate` и `easement`) —
+то есть зелёный или красный title-check ничего не говорил о возможности merge.
+Джоб read-only и без секретов, поэтому он работает и для PR из fork. Чтобы
+правка заголовка без push тоже пересматривалась, `ci.yml` слушает и `edited`
+(ADR `docs/decisions/2026-12-18-the-pr-title-check-is-part-of-the-merge-gate.md`).
 
 **Проверка слов на телефоне — блокирующая, а device-тир в целом — нет.** Пока
 hosted device-workflow активен, он на PR в `main` гоняет два класса:
@@ -159,9 +286,9 @@ scripts/tests` (≈2,5 мин) запускают **один раз**, пишу�
 `scripts/scanning.py` — сканер тестов (классы, теги, наборы). Список гейтов —
 шаги джоба `static` в `ci.yml` и шаги `gate: …` в `hk.pkl`.
 
-## Сколько стоят сорок девять гейтов подряд
+## Сколько стоят пятьдесят гейтов подряд
 
-Джоб `static` объявляет сорок девять гейтов сорока девятью шагами, и `hk` гоняет их
+Джоб `static` объявляет пятьдесят гейтов пятьюдесятью шагами, и `hk` гоняет их
 по одному (`exclusive = true`) — вместо пула потоков с параллелизмом 8, который
 был в удалённом раннере. Это измерено, а не оценено (подробности — раздел
 «Performance» в ADR `docs/decisions/2026-12-04-ci-declares-its-own-checks.md`):
@@ -169,9 +296,9 @@ scripts/tests` (≈2,5 мин) запускают **один раз**, пишу�
 | | до | после |
 |---|---|---|
 | джоб `static` в CI | 98 с | 107 с |
-| сами сорок девять шагов | 14 с (один шаг `sgate run-all`) | ~27 с |
+| сами сорок девять шагов (замер сорока девяти) | 14 с (один шаг `sgate run-all`) | ~27 с |
 | шаги подготовки (checkout, mise, toolchain, node) | 79 с | 76 с |
-| сорок девять гейтов локально | 17 с (`just sgate run-all`, пул 8) | 97 с (`hk`, подряд) |
+| сорок девять гейтов локально (замер сорока девяти) | 17 с (`just sgate run-all`, пул 8) | 97 с (`hk`, подряд) |
 
 **В CI разница — в шуме прогона.** +9 с на джобе, чей разброс между прогонами
 на `main` — от 46 с до 492 с; гейты занимают в нём ~27 с, а всё остальное —
@@ -190,20 +317,26 @@ scripts/tests` (≈2,5 мин) запускают **один раз**, пишу�
 артефактах, но не публикует Pages; push в `dev` и `main` не повторяют полный
 набор и отчёт не публикуют.
 
-Джоб `publish-allure` — лист `CI gate`, а `release.yml` требует успешного прогона
-`ci.yml` для тегируемого коммита. Значит, всё, что публикует отчёт, стоит на
-критическом пути релиза: отчёт — не вердикт о коммите, и падать из-за него
-нельзя.
+Джоб `publish-allure` больше **не лист** `CI gate`: гейт его не ждёт и не судит.
+Значит, всё, что публикует отчёт, стоит вне критического пути релиза: отчёт —
+не вердикт о коммите, и падать из-за него нельзя.
 
 **Публикация сносит прогон, но не гейт.** Джоб помечен `continue-on-error: true`:
 он падает, падение видно в ране, но вывод рана остаётся зелёным — иначе `release.yml`
-не найдёт успешного прогона. `ci-gate` судит этот лист отдельно от остальных:
-`failure` печатает `::warning::the Allure report was not published` и гейт не роняет;
-`cancelled` — роняет, потому что отменённая публикация говорит о ране, а не об отчёте.
-Одной половины мало: потерпённое падение в джобе, которую гейт требует, — это
-красный гейт, а красный гейт — это релиз, которого не будет. Гейт читает каждый
-лист в свою переменную (никакого `join(needs.*.result, ' ')`): плоский список не
-различает обязательный лист и рекомендательный.
+не нашёл бы успешного прогона. Гейт при этом вообще не смотрит на этот лист:
+`continue-on-error` делает его зелёным для прогона, а решение оставляет за
+релизной проверкой, которая читает check run'ы тегируемого коммита.
+
+**Вердикт о коммите один.** `CI gate` — единственный источник решения
+«коммит зелёный». `release.yml` проверяет его независимо, через Checks API:
+check run с именем `CI gate` для **точного** SHA коммита, `filter=latest`,
+`app.slug == github-actions`, `status == completed`, `conclusion == success`.
+Нет такого check run'а, он не завершён, он про другого SHA или API не ответил —
+значит, публикации не будет. Семантика гейта: листья — это продуктовые
+проверки, а агрегация — `re-actors/alls-green` (закреплён на коммите релиза
+v1.3.0); пропуски, которые событие допускает, перечислены в самом гейте
+(`changes` пропустить нельзя). Подробности —
+`docs/decisions/2026-12-17-the-ci-gate-is-the-only-verdict.md`.
 
 **Отчёт собирает наш скрипт, а не стороннее действие.** `simple-elf/allure-report-action@v1.15`
 был Docker-действием: раннер пересобирал образ из плавающего базового образа, а образ

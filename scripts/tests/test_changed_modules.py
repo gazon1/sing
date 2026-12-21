@@ -161,6 +161,23 @@ class PlanTest(unittest.TestCase):
         self.assertIn(':detekt-rules:test', tasks)
         self.assertIn(changed.GATE_LANE, tasks)
 
+    def test_a_change_in_the_pkl_codegen_plugin_runs_its_tests(self):
+        """The plugin is applied by `:shared` — its own tests are the guarantee.
+
+        The plugin is an INCLUDED build, so its test task is not addressable
+        as `:pkl:test`; the root build holds a bridge task, and the bridge is
+        the name the plan names.
+        """
+        tasks, reasons = changed.plan([
+            'build-logic/pkl/src/main/kotlin/com/singularity/todo/pkl/PklCodegenPlugin.kt',
+        ])
+
+        self.assertIn(':pklPluginTest', tasks)
+        self.assertTrue(
+            any('Pkl codegen plugin' in reason for reason in reasons),
+            'the plan has to say why the plugin tests run',
+        )
+
     def test_a_path_no_module_owns_runs_nothing(self):
         tasks, reasons = changed.plan(['README.md'])
 
@@ -175,6 +192,114 @@ class PlanTest(unittest.TestCase):
         ])
 
         self.assertEqual(len(tasks), len(set(tasks)))
+
+
+class AppConfigRoutingTest(unittest.TestCase):
+    """The application configuration is a production input, not gate config.
+
+    `config/app-config/` holds the Pkl modules the build evaluates into the
+    Kotlin that `commonMain` compiles. A plan that treated a Pkl edit as a
+    change to the gates alone would select no consumer check at all — and a
+    green plan would be a green plan about a build that was never compiled.
+
+    The other files under `config/` are the tools' own configuration and keep
+    the gate-only routing they have: the rule is narrow on purpose.
+    """
+
+    def test_editing_the_root_module_selects_the_generation_and_the_consumers(self):
+        tasks, _reasons = changed.plan(['config/app-config/AppConfig.pkl'])
+
+        self.assertIn(':shared:generateAppConfig', tasks)
+        self.assertIn(':shared:evaluateAppConfig', tasks)
+        self.assertIn(':shared:generateAppConfigValues', tasks)
+        self.assertIn(':shared:jvmTest', tasks)
+
+    def test_adding_an_imported_module_selects_the_same_coverage(self):
+        tasks, _reasons = changed.plan(['config/app-config/Imported.pkl'])
+
+        self.assertIn(':shared:generateAppConfig', tasks)
+        self.assertIn(':shared:jvmTest', tasks)
+
+    def test_a_nested_imported_module_selects_the_same_coverage(self):
+        """The rule is on the DIRECTORY, not on the root file of it."""
+        tasks, _reasons = changed.plan(['config/app-config/parts/Deep.pkl'])
+
+        self.assertIn(':shared:generateAppConfig', tasks)
+        self.assertIn(':shared:jvmTest', tasks)
+
+    def test_deleting_a_module_selects_the_same_coverage(self):
+        """A deletion is a path in the diff like any other — the plan cannot tell.
+
+        The failure this guards against is the loud one: the module is gone,
+        the generated Kotlin of it is stale, and the compile that would have
+        said so is not in the plan.
+        """
+        tasks, _reasons = changed.plan(['config/app-config/Old.pkl'])
+
+        self.assertIn(':shared:generateAppConfig', tasks)
+        self.assertIn(':shared:jvmTest', tasks)
+
+    def test_a_rename_selects_the_same_coverage(self):
+        """A rename is a deletion and an addition — both paths are in the diff."""
+        tasks, _reasons = changed.plan([
+            'config/app-config/Old.pkl',
+            'config/app-config/New.pkl',
+        ])
+
+        self.assertIn(':shared:generateAppConfig', tasks)
+        self.assertIn(':shared:jvmTest', tasks)
+
+    def test_the_allowlist_of_the_evaluation_selects_the_same_coverage(self):
+        """The allowlist decides what the evaluation may read — it is an input of it."""
+        tasks, _reasons = changed.plan(['config/app-config/approved-environment.tsv'])
+
+        self.assertIn(':shared:generateAppConfig', tasks)
+        self.assertIn(':shared:jvmTest', tasks)
+
+    def test_the_gate_suite_still_runs_for_a_configuration_change(self):
+        """Module coverage is not bought with gate coverage."""
+        tasks, _reasons = changed.plan(['config/app-config/AppConfig.pkl'])
+
+        self.assertIn(changed.GATE_LANE, tasks)
+
+    def test_the_selection_is_never_empty_for_a_configuration_change(self):
+        """A Pkl edit that selects nothing is a Pkl edit nobody checked."""
+        for path in (
+            'config/app-config/AppConfig.pkl',
+            'config/app-config/parts/Deep.pkl',
+            'config/app-config/approved-environment.tsv',
+        ):
+            with self.subTest(path=path):
+                tasks, _reasons = changed.plan([path])
+
+                self.assertTrue(tasks)
+
+    def test_an_unrelated_config_file_keeps_the_gate_only_plan(self):
+        """`config/` is the tools' own area — only `config/app-config/` is production."""
+        tasks, _reasons = changed.plan(['config/detekt/detekt.yml'])
+
+        self.assertIn(changed.GATE_LANE, tasks)
+        self.assertNotIn(':shared:generateAppConfig', tasks)
+        self.assertNotIn(':shared:jvmTest', tasks)
+
+    def test_the_configuration_is_owned_by_the_module_that_consumes_it(self):
+        """The owner of a path is what the auto-fix run reads.
+
+        The configuration lives outside every module directory, so without an
+        owner a change of it owns no module at all — and a run that owns no
+        module corrects nothing and reads as a tree nobody touched.
+        """
+        for path in (
+            'config/app-config/AppConfig.pkl',
+            'config/app-config/parts/Llm.pkl',
+            'config/app-config/approved-environment.tsv',
+        ):
+            with self.subTest(path=path):
+                self.assertEqual('shared', changed.path_owner(changed.MODULES, path))
+
+    def test_the_ownership_and_the_routing_read_the_same_fact(self):
+        """One fact, read in two places — and not two facts that drift apart."""
+        self.assertEqual(tuple(changed.EXTERNAL_INPUT_AREAS), changed.PRODUCTION_CONFIG_AREAS)
 
 
 class SettingsParsingTest(unittest.TestCase):
@@ -727,6 +852,47 @@ class TheGraphIsCompleteTest(unittest.TestCase):
         self.assertEqual([], orphans, f'these modules are compiled but own no path: {orphans}')
 
 
+class TheCompileTaskListTest(unittest.TestCase):
+    """The list CI compiles is read from the graph — and it has to BE a list.
+
+    The `Toolchain build` lane compiles every module with the tasks this flag
+    prints. A list that came out empty would compile nothing, and the lane
+    would be green — the vacuous pass that every gate in this repository
+    exists to prevent.
+    """
+
+    def _tasks(self) -> list[str]:
+        result = subprocess.run(
+            [sys.executable, str(SCRIPTS / 'changed-modules.py'), '--compile-tasks'],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return [line for line in result.stdout.splitlines() if line.strip()]
+
+    def test_the_list_is_not_empty(self):
+        self.assertNotEqual([], self._tasks())
+
+    def test_every_task_belongs_to_a_module_of_the_graph(self):
+        for task in self._tasks():
+            module = task.rsplit(':', 1)[0].lstrip(':')
+            self.assertIn(
+                module,
+                changed.MODULES,
+                f'{task} names a module the graph does not know',
+            )
+
+    def test_the_list_covers_every_module_the_graph_declares(self):
+        """A module the graph declares and the list does not compile is a module CI skips."""
+        compiled = {task.rsplit(':', 1)[0].lstrip(':') for task in self._tasks()}
+        missing = sorted(
+            name
+            for name, tasks in changed.COMPILE_TASKS.items()
+            if tasks and name not in compiled
+        )
+        self.assertEqual([], missing, f'these modules are compiled by nobody: {missing}')
+
+
 class TheLintStepSeesTheSamePathsTest(unittest.TestCase):
     """The lint step reads the paths of the change too, and it reads them raw.
 
@@ -1165,4 +1331,4 @@ class DetektTasksTest(unittest.TestCase):
         with contextlib.redirect_stdout(buffer):
             changed.main(['--detekt-tasks'])
         for line in buffer.getvalue().splitlines():
-            self.assertRegex(line, r'^:[\w-]+:detekt$')
+            self.assertRegex(line, r'^:[\w-]+(?::[\w-]+)*:detekt$')

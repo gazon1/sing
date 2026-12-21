@@ -37,13 +37,33 @@ interface ReminderRepository {
     /** Get a reminder by [id] for the current user. */
     suspend fun get(id: ReminderId): Reminder?
 
+    /**
+     * Get a reminder by [id] for an explicit owner, whichever profile is active.
+     *
+     * The scoped [get] answers for the *active* profile, which is the wrong answer for
+     * a caller that knows whose reminder it is asking about: a delivery that fires a
+     * reminder for a profile that is not active would be told the row does not exist, and
+     * a reconciliation that re-reads the row it was moving would read a different
+     * profile's answer (or none) and conclude the row was deleted.
+     *
+     * Scoped by owner, not open: the row is still one profile's, and the id alone never
+     * crosses a profile boundary.
+     */
+    suspend fun get(
+        id: ReminderId,
+        userId: UserId,
+    ): Reminder?
+
     /** Creates or updates a reminder. Returns the saved reminder. */
     suspend fun upsert(reminder: Reminder): Result<Unit>
 
-    /** Deletes a reminder by [id]. */
-    suspend fun delete(id: ReminderId): Result<Unit>
-
-    /** Deletes a reminder by [id] for an explicit [userId]. Used by [AlarmReceiver] to ensure cross-profile correctness. */
+    /**
+     * Deletes a reminder by [id] for an explicit [userId].
+     *
+     * The owner is part of the key rather than an ambient assumption: a caller that
+     * knows whose reminder it is deleting must not delete another profile's row, and a
+     * caller that only knows the id can pass the owner it read the row with.
+     */
     suspend fun delete(
         id: ReminderId,
         userId: UserId,

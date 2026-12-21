@@ -24,7 +24,7 @@ import kotlinx.serialization.json.put
  * declarations, and only the *registrar* knows which of them won. A catalogue entry is
  * the intent; a Koin binding is the wiring; the flags are the operator's decision. A
  * tool that reports the intent would report a toolbox that may not be the one the client
- * is holding. So this tool is not a Koog tool, is not in the catalogue, and is not in
+ * is holding. So this tool is not an app tool, is not in the catalogue, and is not in
  * Koin: it is registered directly on the server, next to the registrar that owns the
  * answer.
  *

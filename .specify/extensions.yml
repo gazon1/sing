@@ -1,30 +1,25 @@
 # Singularity Todo extensions.yml
-# Registers ADR validation hooks for spec-kit commands
+# Registers ADR maintenance hooks for spec-kit commands
 
 hooks:
-  # Run after tasks are generated — validate ADR corpus
+  # Run after tasks are generated — refresh the decisions digest
   after_tasks:
-    - id: adr-validate-tasks
-      command: singularity-adr validate
-      description: "Validate ADR corpus after tasks generation"
+    - id: adr-digest-tasks
+      command: python3 scripts/refresh-decisions-digest.py
+      description: "Refresh the ADR digest after tasks generation"
       optional: false
       enabled: true
 
-  # Run before implement — ensure ADR corpus is valid
+  # Run before implement — refresh the decisions digest
   before_implement:
-    - id: adr-validate-pre-implement
-      command: singularity-adr validate
-      description: "Validate ADR corpus before implementation"
+    - id: adr-digest-pre-implement
+      command: python3 scripts/refresh-decisions-digest.py
+      description: "Refresh the ADR digest before implementation"
       optional: false
       enabled: true
 
-  # Run after implement — final validation + DIGEST refresh
+  # Run after implement — final DIGEST refresh
   after_implement:
-    - id: adr-validate-post-implement
-      command: singularity-adr validate
-      description: "Validate ADR corpus after implementation"
-      optional: false
-      enabled: true
     - id: refresh-digest
       command: python3 scripts/refresh-decisions-digest.py
       description: "Refresh DIGEST.md after ADR changes"

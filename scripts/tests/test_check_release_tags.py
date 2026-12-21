@@ -281,6 +281,68 @@ class RealSnapshotTest(unittest.TestCase):
             with self.subTest(tag=tag):
                 self.assertTrue(reason.strip(), f"{tag} is excused with no reason given")
 
+    def _history_tags(self):
+        import subprocess
+
+        return subprocess.run(
+            ["git", "tag", "-l", "v*"], capture_output=True, text=True, check=True
+        ).stdout.split()
+
+    def test_every_tag_of_the_history_is_described_with_a_state(self):
+        # The snapshot is the inventory of the versions this repository has
+        # produced. A tag the history has and the inventory does not describe is
+        # a version nobody looked at — and an unlooked-at tag is how an
+        # unconfirmed tag becomes the base of the next version without anybody
+        # deciding that it should.
+        import json
+
+        path = ROOT / "config/docs/releases-snapshot.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        history = self._history_tags()
+        self.assertGreaterEqual(len(history), 12)
+        described = set(data.get("tags", []))
+        self.assertEqual(
+            sorted(set(history) - described),
+            [],
+            "the snapshot does not describe every tag of the history",
+        )
+
+        states = data.get("tag_states", {})
+        exceptions = data.get("tags_without_release", {})
+        for tag in history:
+            with self.subTest(tag=tag):
+                self.assertIn(tag, states)
+                self.assertIn(states[tag], {"published", "draft", "no-release"})
+                if states[tag] == "no-release":
+                    self.assertIn(tag, exceptions)
+                    self.assertTrue(exceptions[tag].strip())
+
+    def test_the_committed_snapshot_passes_against_the_real_history(self):
+        # The gate the way CI runs it: the committed snapshot, checked against
+        # the tags this checkout actually has.
+        import json
+
+        path = ROOT / "config/docs/releases-snapshot.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        findings = crt.check(data, history_tags=set(self._history_tags()))
+        self.assertEqual(findings, [])
+
+    def test_a_tag_the_snapshot_does_not_describe_is_a_finding(self):
+        # The rule the inventory rests on: a tag of the history that the
+        # snapshot does not describe is a version nobody looked at, and an
+        # unlooked-at tag is how an unconfirmed tag becomes the base of the
+        # next version without anybody deciding that it should.
+        import json
+
+        path = ROOT / "config/docs/releases-snapshot.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        history = set(self._history_tags()) | {"v9.9.9"}
+        findings = crt.check(data, history_tags=history)
+        self.assertTrue(
+            any("v9.9.9" in f for f in findings),
+            findings,
+        )
+
 
 class RefreshPreservesExceptionsTest(unittest.TestCase):
     """`--refresh` must not delete the hand-written reasons.
@@ -291,7 +353,7 @@ class RefreshPreservesExceptionsTest(unittest.TestCase):
     reason that no longer exists anywhere.
     """
 
-    def _refresh(self, existing, releases=()):
+    def _refresh(self, existing, releases=(), tags=("v0.1.0",)):
         import json
         import os
         import subprocess
@@ -314,18 +376,28 @@ class RefreshPreservesExceptionsTest(unittest.TestCase):
             fake.chmod(0o755)
             env = {**os.environ, "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}"}
             script = (
-                "import pathlib,sys\n"
+                "import pathlib,sys,json\n"
                 f"sys.path.insert(0, {str(ROOT / 'scripts')!r})\n"
                 "import importlib.util\n"
                 f"spec=importlib.util.spec_from_file_location('crt', {str(MODULE_PATH)!r})\n"
                 "m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
-                "m.refresh(pathlib.Path(sys.argv[1]))\n"
+                "print(json.dumps(m.refresh(pathlib.Path(sys.argv[1]), json.loads(sys.argv[2]))))\n"
             )
-            subprocess.run([sys.executable, "-c", script, str(path)], check=True, cwd=ROOT, env=env)
-            return json.loads(path.read_text(encoding="utf-8"))
+            result = subprocess.run(
+                [sys.executable, "-c", script, str(path), json.dumps(list(tags))],
+                check=True,
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            # The refresh prints what it did; the answer it returns is the last
+            # line.
+            answer = json.loads(result.stdout.strip().splitlines()[-1])
+            return json.loads(path.read_text(encoding="utf-8")), answer
 
     def test_reason_survives_a_refresh_that_still_finds_no_release(self):
-        out = self._refresh(
+        out, _ = self._refresh(
             {
                 "tags": ["v0.1.0"],
                 "releases": [],
@@ -335,7 +407,7 @@ class RefreshPreservesExceptionsTest(unittest.TestCase):
         self.assertEqual(out["tags_without_release"], {"v0.1.0": "meta gate rejected it"})
 
     def test_exception_is_dropped_once_the_tag_has_a_release(self):
-        out = self._refresh(
+        out, _ = self._refresh(
             {
                 "tags": ["v0.1.0"],
                 "releases": [{"tag": "v0.1.0"}],
@@ -346,8 +418,48 @@ class RefreshPreservesExceptionsTest(unittest.TestCase):
         self.assertEqual(out["tags_without_release"], {})
 
     def test_no_exceptions_key_means_no_key_written(self):
-        out = self._refresh({"tags": [], "releases": []})
+        out, _ = self._refresh(
+            {"tags": [], "releases": []},
+            releases=["v0.1.0"],
+            tags=["v0.1.0"],
+        )
         self.assertEqual(out["tags_without_release"], {})
+
+    def test_a_tag_with_neither_a_release_nor_a_reason_stops_the_refresh(self):
+        # The inventory has to explain every tag it does not have a release for.
+        # A refresh that excused it would turn "nobody looked at this tag" into
+        # "this tag was checked and found to be fine" — which nobody said.
+        out, unaccounted = self._refresh(
+            {
+                "tags": ["v0.1.0"],
+                "releases": [],
+                "tags_without_release": {"v0.1.0": "no release at all"},
+            },
+            tags=["v0.1.0", "v0.2.0"],
+        )
+        self.assertEqual(unaccounted, ["v0.2.0"])
+        # And the snapshot was not written: the file still says what it said.
+        self.assertEqual(out["tags_without_release"], {"v0.1.0": "no release at all"})
+
+    def test_the_refresh_records_the_state_of_every_tag(self):
+        out, _ = self._refresh(
+            {
+                "tags": ["v0.1.0", "v0.2.0", "v0.2.1"],
+                "releases": [],
+                "tags_without_release": {
+                    "v0.1.0": "no release at all",
+                    "v0.2.0": "the run died before packaging",
+                },
+            },
+            releases=["v0.2.1"],
+            tags=["v0.1.0", "v0.2.0", "v0.2.1"],
+        )
+        # A tag with a release is published or a draft; a tag without one is
+        # recorded as such, with the reason kept.
+        self.assertEqual(
+            out["tag_states"],
+            {"v0.1.0": "no-release", "v0.2.0": "no-release", "v0.2.1": "published"},
+        )
 
 
 if __name__ == "__main__":

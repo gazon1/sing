@@ -92,6 +92,7 @@ import com.singularity.todo.feature.checklist.ChecklistItemId
 import com.singularity.todo.feature.checklist.domain.port.ChecklistRepository
 import com.singularity.todo.feature.profile.Profile
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.profile.ProfileDocument
 import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
@@ -241,8 +242,8 @@ class FakeSettingsRepository(initialUserId: String = TestUsers.DEFAULT.value) : 
     // ── AI (flat — AiSettingsStore reads via SettingsReader) ────────────────
 
     private val _aiProvider = MutableStateFlow("openai")
-    private val _aiModel = MutableStateFlow("gpt-4o-mini")
-    private val _aiBaseUrl = MutableStateFlow("https://api.openai.com/v1")
+    private val _aiModel = MutableStateFlow(SettingsDefaults.Ai.MODEL)
+    private val _aiBaseUrl = MutableStateFlow(SettingsDefaults.Ai.BASE_URL)
     private val _aiSystemPrompt = MutableStateFlow(SettingsRepository.DEFAULT_SYSTEM_PROMPT)
 
     override val aiProvider: Flow<String> = _aiProvider
@@ -1988,7 +1989,26 @@ open class FakeReminderRepository(private val currentUser: ProfileAwareCurrentUs
 
     // ─── Configurable results (for failure-path tests) ────────────────────
     var upsertOverride: Result<Unit>? = null
+
+    /**
+     * Thrown by [upsert] **before** anything is written.
+     *
+     * The row is left exactly as it was, which is the shape of a write that failed
+     * before it committed.
+     */
+    var upsertException: Throwable? = null
+
+    /**
+     * Thrown by [upsert] **after** the row was written.
+     *
+     * The shape of a write that committed and then failed to report it. A caller that
+     * assumes "the exception means nothing was written" is wrong here, and the repair
+     * after a cancellation has to read the row again rather than trust the exception.
+     */
+    var upsertCommitsThenThrows: Throwable? = null
+
     var deleteOverride: Result<Unit>? = null
+    var deleteException: Throwable? = null
     var deleteWithUserIdOverride: Result<Unit>? = null
     var deleteByTaskOverride: Result<Unit>? = null
     var markFiredOverride: Result<Unit>? = null
@@ -2019,17 +2039,20 @@ open class FakeReminderRepository(private val currentUser: ProfileAwareCurrentUs
         return reminders.value.values.firstOrNull { it.id == id && it.userId == uid }
     }
 
+    override suspend fun get(
+        id: ReminderId,
+        userId: UserId,
+    ): Reminder? = reminders.value.values.firstOrNull { it.id == id && it.userId == userId }
+
     override suspend fun upsert(reminder: Reminder): Result<Unit> {
         upsertOverride?.let { return it }
+        upsertException?.let { throw it }
+        upsertCommitsThenThrows?.let { error ->
+            reminders.value += (reminder.id.value to reminder)
+            throw error
+        }
         return runCatchingCancellable {
             reminders.value += (reminder.id.value to reminder)
-        }
-    }
-
-    override suspend fun delete(id: ReminderId): Result<Unit> {
-        deleteOverride?.let { return it }
-        return runCatchingCancellable {
-            reminders.value = reminders.value.filterKeys { it != id.value }
         }
     }
 
@@ -2037,6 +2060,8 @@ open class FakeReminderRepository(private val currentUser: ProfileAwareCurrentUs
         id: ReminderId,
         userId: UserId,
     ): Result<Unit> {
+        deleteException?.let { throw it }
+        deleteOverride?.let { return it }
         deleteWithUserIdOverride?.let { return it }
         return runCatchingCancellable {
             reminders.value = reminders.value.filterKeys { it != id.value }
@@ -3918,6 +3943,40 @@ class FakeProfileRepository : ProfileRepository {
     }
 
     /**
+     * Applies a profile document that arrived from the server.
+     *
+     * The same decision the real repository makes: a document without a tombstone
+     * creates or updates the profile, and a document with one removes it. The
+     * default profile is not applied — it does not travel.
+     */
+    override suspend fun applyRemote(document: ProfileDocument): Result<Unit> =
+        runCatchingCancellable {
+            if (document.isDefault || document.id == ProfileId.default) {
+                return@runCatchingCancellable
+            }
+            if (document.deletedAt != null) {
+                _profiles.value = _profiles.value.filter { it.id != document.id }
+                if (_activeProfileId.value == document.id) {
+                    _activeProfileId.value = _profiles.value.first().id
+                }
+            } else {
+                val profile =
+                    Profile(
+                        id = document.id,
+                        name = document.name,
+                        emoji = document.emoji,
+                        colorIdx = document.colorIdx,
+                        isDefault = document.isDefault,
+                        createdAt = document.createdAt,
+                        updatedAt = document.updatedAt,
+                    )
+                _profiles.value =
+                    _profiles.value
+                        .filter { it.id != document.id } + profile
+            }
+        }
+
+    /**
      * Runs just before the queue is counted at delete time.
      *
      * A test that needs the queue to move between the count the ViewModel made and
@@ -4360,6 +4419,7 @@ private val NoOpBackupCodec =
         override suspend fun export(
             manifestBytes: ByteArray,
             payloadBytes: ByteArray,
+            payloadEntryName: String,
             attachments: List<Pair<String, String>>,
             destPath: String,
             fs: FileSystem,
