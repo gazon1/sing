@@ -51,6 +51,64 @@ trunk-путей, `concurrency` пропускается на `dev` PR, а `publ
 | nightly schedule | `full` | безусловные `static`/`tests`/`detekt`/`android`/`concurrency` + `changes`/`ci-gate`; slow-тесты, coverage и публикация Allure |
 | weekly schedule | `full` | тот же полный набор без Gradle/Robolectric-кэшей: холодный прогон проверяет свежий Gradle home |
 | `workflow_dispatch` | явно выбранный | те же безусловные jobs, `concurrency` и `publish-allure`; default `full`; `cold_cache=true` отключает Gradle/Robolectric-кэши; синтаксис имени и точное наличие ключа проверяются общим reader'ом `config/test-populations.properties` |
+| PR `dev` -> `main` — миграции | — | отдельный workflow `supabase-migrations.yml`: миграции, применённые к настоящему PostgreSQL. Тяжёлый лейн (2.9 GB образ, пять контейнеров) — единственное место, где он живёт; он блокирующий (`Migrations` в branch protection `main`) |
+
+**Тяжёлый лейн миграций живёт отдельно.** Набор `:integration-tests:test`
+(применяет миграции репозитория к настоящему PostgreSQL в контейнере) — не
+часть ни одного из обычных лейнов: ни PR в `dev`, ни push в `dev`, ни
+nightly, ни ручной запуск его не запускают. Он живёт в отдельном workflow
+`supabase-migrations.yml` и запускается ровно на одном событии — PR в `main`,
+пришедшем из `dev`.
+
+**Лейн работает ДО мержа и блокирует его.** Он срабатывает на
+`opened`/`synchronize`/`reopened`/`ready_for_review`, спрашивает
+`head.ref == 'dev' AND head.repo.full_name == 'gazon1/sing'` и чекаутит
+merge-ref — то самое дерево, которое даст мерж. Гейт `Migrations` входит в
+branch protection ветки `main`, поэтому GitHub отказывает в мержах, пока лейн
+красный: битая миграция не попадает в `main`, и откат не нужен. ADR
+`docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md`.
+
+**Лейн спрашивает не только имя ветки, но и то, чья она.** Имя `dev` может
+носить и форк этого репозитория, а PR из форка — это не мерж `dev` этого
+репозитория, а чужое изменение под тем же именем. Такой PR джобу не
+запускает, а пропущенный check не мешает его мержу.
+
+**Гейт настроен, и первоначальное включение — это последовательность.**
+Требование branch protection — факт о репозитории, и он читается, а не
+предполагается: `gh api repos/gazon1/sing/branches/main/protection` отвечает
+`["CI gate", "easement", "Migrations"]` (`strict: true`,
+`enforce_admins: true`), для `dev` — `["CI gate", "easement"]`, а
+`gh api repos/gazon1/sing/rulesets` отвечает `[]`. Требование, о котором никто
+не сообщил, — это не открытые ворота, а закрытые: GitHub держит мерж в
+состоянии «Expected — Waiting for status to be reported», пока check run не
+придёт. Поэтому одного workflow недостаточно — branch protection читает check
+run.
+
+Workflow не обязан ждать `main`: файлы workflow для события `pull_request`
+GitHub берёт из merge ref самого PR, поэтому workflow, пришедший вместе с
+веткой, запускается. Доказательство — в этом репозитории:
+`.github/workflows/pr-title.yml` принёс PR #3674, и его первый прогон
+(2026-12-17, run 49976514082) случился, когда файла ещё не было на `dev` — он
+пришёл туда 2026-12-20.
+
+Поэтому последовательность первоначального включения:
+
+1. workflow оказывается на `dev` — он приходит с этим изменением;
+2. открывается PR `dev` → `main`; merge ref несёт workflow, и лейн работает
+   на дереве будущего мержа;
+3. имя check run читается через API и сверяется с обязательным контекстом:
+   джоб назван `Migrations`, контекст — `Migrations`, но имя читается, а не
+   предполагается;
+4. PR в `main` с битой миграцией отказывается в мерже (образец — PR #3657,
+   доказавший правило предыдущего обязательного контекста);
+5. после этого гейт — гейт. До этого он настроен, и документ говорит об
+   этом именно так.
+
+Корпус миграций в `dev` не читает никто: объявления, которые PostgreSQL
+принимает молча (имя индекса, объявленное дважды; сигнатура функции,
+объявленная дважды внутри одного файла), ловит сам сервер — цепочка с таким
+объявлением просто не применяется, и это видно в merge-лейне. Второе мнение
+на Python было бы второй копией вердикта сервера, а вердикт у корпуса один.
 
 `TEST_POPULATION` выбирается один раз в джобе `changes`; каждый test-capable
 Gradle-вызов в `tests` читает его. `quick` — отдельный сигнал для PR в `dev`:
@@ -151,8 +209,10 @@ smoke-набора — когда изменился корпус Maestro (ил�
 продуктовые проверки: static gates, JVM-набор (fast/full по событию), concurrency,
 detekt, Android production/test compilation. Android instrumentation
 (`android-device-tests.yml`) и Maestro (`e2e.yml`) — отдельные workflow: их
-результаты видны в Actions, но они не входят в `CI gate`; branch protection на
-`dev` и `main` требует только `CI gate` и `easement` (см. выше). Политику
+результаты видны в Actions, но они не входят в `CI gate`. Миграции к
+настоящему PostgreSQL (`supabase-migrations.yml`) — тоже отдельный workflow, но
+в отличие от двух других он блокирующий: branch protection на `main` требует
+`CI gate`, `easement` и `Migrations` (см. выше). Политику
 instrumented-тира (перевод на локальный physical-device
 запуск) ведёт #2834; пока hosted workflow активен, его нельзя описывать как
 покрытый `CI gate`.
