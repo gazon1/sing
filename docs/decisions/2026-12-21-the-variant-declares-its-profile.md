@@ -79,6 +79,15 @@ supported state — the application asks the user for one — and the gate allow
 unless the packager asks for the strict rule with
 `-PappConfig.requireProductionSupabase=true`.
 
+**The release pipeline supplies the production pair.** `release.yml` writes the
+pair into `local.properties` before the build, in both of its Android jobs. The pair
+comes from the repository VARIABLES `SUPABASE_PRODUCTION_URL` and
+`SUPABASE_PRODUCTION_ANON_KEY`, and not from the secrets: the anon key is
+publishable and ships inside the APK on purpose, so storing it as a secret protects
+nothing and hides a value that a reader of the APK can see anyway. Both variables
+are optional — a repository without a production project still builds a release, and
+the application asks the user for one.
+
 **The user still wins.** Nothing here touches the precedence of the resolver: a
 stored project beats the build-time pair on every platform and in every variant.
 
@@ -116,6 +125,16 @@ stored project beats the build-time pair on every platform and in every variant.
 - The Google client id is NOT split: it names the Cloud project the build signs in
   with, and both variants sign in with the same one. Splitting it is a separate
   decision and is not made here.
+- The selection happens at RUNTIME, and not at build time, which is a deviation from
+  the literal wording of #3850 ("the variant gets its own `BuildConfig` values").
+  The generated configuration is registered on `commonMain` and the Kotlin
+  Multiplatform plugin compiles the Android target of the library ONCE, so a
+  second copy of the generated Kotlin for the release build type would need a
+  second generation architecture and a second source set — the change of
+  architecture that the ADR `2026-12-16-the-pkl-app-config-boundary.md` forbids.
+  The variant still differs: it differs in its manifest, and the manifest is what
+  the runtime reads. The compiled artifact carries both pairs, and the release
+  reads one of them.
 
 ## Links
 

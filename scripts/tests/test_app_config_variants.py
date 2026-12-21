@@ -41,6 +41,7 @@ SHARED_BUILD = ROOT / "shared" / "build.gradle.kts"
 ANDROID_BUILD = ROOT / "androidApp" / "build.gradle.kts"
 DEBUG_MANIFEST = ROOT / "androidApp" / "src" / "debug" / "AndroidManifest.xml"
 RELEASE_MANIFEST = ROOT / "androidApp" / "src" / "release" / "AndroidManifest.xml"
+RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 
 #: The attribute the manifest of a variant declares its profile with.
 PROFILE_ATTRIBUTE = "com.singularity.todo.buildProfile"
@@ -175,6 +176,49 @@ class TheVariantProfileTest(unittest.TestCase):
             text,
             "the release build does not consult the gate — a release that names a development "
             "project and no production one would ship without saying anything",
+        )
+
+
+class TheReleasePipelineTest(unittest.TestCase):
+    """The release pipeline feeds the PRODUCTION pair to the release build (#3850).
+
+    Without this wiring the production pair is a pair nobody can supply: the
+    pipeline names no Supabase value at all, so every released APK ships an
+    application that asks the user for a project — the state the release
+    variant is supposed to have left behind.
+
+    The pair is read from the repository VARIABLES and not from the secrets:
+    the anon key is publishable and ships inside the APK on purpose, and a
+    value that is not a secret should not be stored as one.
+    """
+
+    def setUp(self):
+        self.text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+
+    def test_both_android_release_jobs_write_the_production_pair(self):
+        self.assertEqual(
+            self.text.count("supabase.production.url="),
+            2,
+            "the release pipeline does not write the production URL into local.properties in "
+            "both of its Android jobs — the signed one and the dry-run one",
+        )
+        self.assertEqual(
+            self.text.count("supabase.production.anonKey="),
+            2,
+            "the release pipeline does not write the production anon key into "
+            "local.properties in both of its Android jobs",
+        )
+
+    def test_the_pair_comes_from_the_repository_variables(self):
+        self.assertIn("vars.SUPABASE_PRODUCTION_URL", self.text)
+        self.assertIn("vars.SUPABASE_PRODUCTION_ANON_KEY", self.text)
+
+    def test_the_publishable_pair_is_not_stored_as_a_secret(self):
+        self.assertNotIn(
+            "secrets.SUPABASE_PRODUCTION",
+            self.text,
+            "the production pair is read from the secrets — the anon key is publishable and "
+            "ships inside the APK on purpose, so storing it as a secret protects nothing",
         )
 
 

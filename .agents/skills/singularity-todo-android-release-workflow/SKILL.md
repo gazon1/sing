@@ -30,6 +30,22 @@ Also set a repository variable (Settings → Secrets and variables → Actions �
 |----------|-------|
 | `ANDROID_CERT_FINGERPRINT` | SHA-256 fingerprint of the signing cert (hex, no colons). Run: `keytool -exportcert -alias singularity -keystore keystore.jks \| openssl sha256 -binary \| xxd -p -c 256` |
 
+Optionally, set two repository **variables** (same page → Variables):
+
+| Variable | Value |
+|----------|-------|
+| `SUPABASE_PRODUCTION_URL` | The URL of the PRODUCTION Supabase project |
+| `SUPABASE_PRODUCTION_ANON_KEY` | The publishable anon key of that project |
+
+The release variant talks to the PRODUCTION project and never to the development
+one: the release manifest declares the `production` build profile, and the build
+stops when it names a development project and no production one (ADR
+`2026-12-21-the-variant-declares-its-profile.md`). The pair is a **variable** and
+not a secret on purpose: the anon key is publishable and ships inside the APK.
+Without both variables the release still builds — the application asks the user for
+a project — unless the build asks for the strict rule with
+`-PappConfig.requireProductionSupabase=true`.
+
 **Without all four secrets the release workflow fails-closed** — it never silently
 produces an APK with the JDK debug key. Losing the keystore means Android will
 never accept an update over the installed app. Back it up in at least two places.

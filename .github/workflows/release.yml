@@ -319,6 +319,39 @@ jobs:
           printf 'google.client.id=%s\n' "$GOOGLE_CLIENT_ID" >> local.properties
           echo "Wrote google.client.id to local.properties"
 
+      # The PRODUCTION Supabase project of the release (#3850).
+      #
+      # The release build talks to the production project and never to the
+      # development one: the manifest of the release variant declares the
+      # production profile, and the build refuses a release that names the
+      # development project and no production one — that one would ship the
+      # wrong database.
+      #
+      # The pair is NOT a secret and is not treated as one: the anon key is
+      # publishable and ships inside the APK on purpose. It lives in the
+      # repository VARIABLES for that reason — a value that is not a secret
+      # should not be a secret.
+      #
+      # It is optional on purpose: a repository without a production project
+      # still builds a release, and the app asks the user for one. What the
+      # build refuses is the release that names the DEVELOPMENT project and no
+      # production one.
+      - name: Write the production Supabase project into local.properties
+        env:
+          SUPABASE_PRODUCTION_URL: ${{ vars.SUPABASE_PRODUCTION_URL }}
+          SUPABASE_PRODUCTION_ANON_KEY: ${{ vars.SUPABASE_PRODUCTION_ANON_KEY }}
+        run: |
+          if [ -z "${SUPABASE_PRODUCTION_URL}" ] || [ -z "${SUPABASE_PRODUCTION_ANON_KEY}" ]; then
+            echo "No production Supabase project — the app will ask the user for one."
+            exit 0
+          fi
+          # Appended, not written over: `local.properties` may already carry
+          # other keys, and a later key wins in a properties file, so the pair
+          # here is the one the build reads.
+          printf 'supabase.production.url=%s\n' "$SUPABASE_PRODUCTION_URL" >> local.properties
+          printf 'supabase.production.anonKey=%s\n' "$SUPABASE_PRODUCTION_ANON_KEY" >> local.properties
+          echo "Wrote the production Supabase project to local.properties"
+
       - name: Build release APK
         run: |
           ./gradlew :androidApp:assembleRelease \
@@ -487,6 +520,22 @@ jobs:
           # here is the one the build reads.
           printf 'google.client.id=%s\n' "$GOOGLE_CLIENT_ID" >> local.properties
           echo "Wrote google.client.id to local.properties"
+
+      # The PRODUCTION Supabase project of the release (#3850). See the signed
+      # job above for why the pair is a repository variable and not a secret,
+      # and why it is optional.
+      - name: Write the production Supabase project into local.properties
+        env:
+          SUPABASE_PRODUCTION_URL: ${{ vars.SUPABASE_PRODUCTION_URL }}
+          SUPABASE_PRODUCTION_ANON_KEY: ${{ vars.SUPABASE_PRODUCTION_ANON_KEY }}
+        run: |
+          if [ -z "${SUPABASE_PRODUCTION_URL}" ] || [ -z "${SUPABASE_PRODUCTION_ANON_KEY}" ]; then
+            echo "No production Supabase project — the app will ask the user for one."
+            exit 0
+          fi
+          printf 'supabase.production.url=%s\n' "$SUPABASE_PRODUCTION_URL" >> local.properties
+          printf 'supabase.production.anonKey=%s\n' "$SUPABASE_PRODUCTION_ANON_KEY" >> local.properties
+          echo "Wrote the production Supabase project to local.properties"
 
       - name: Build release APK (unsigned)
         run: |
