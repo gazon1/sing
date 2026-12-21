@@ -347,50 +347,63 @@ internal class PushPhase(
                 }
 
                 else -> {
-                    // A terminal rejection: the server said this change will not be
-                    // accepted as it stands (`too_old`, `not_found`, `shadow_mismatch`,
-                    // `too_large`, `field_not_writable`, `row_unavailable`). It is not
-                    // retried — the same bytes would be refused again — and it is not
-                    // thrown away either: the payload, the owner, the profile and the
-                    // reason are filed on the shelf, where the user can find the change
-                    // and decide what to do with it. The row is not returned to the
-                    // queue by a later cycle; only the user's next edit of this
-                    // document replaces it. See ADR
-                    // `2026-12-21-a-terminally-rejected-change-is-kept-and-never-resent`.
-                    val row = pending.firstOrNull { it.patchId == result.patchId }
-                    val shelved =
-                        row != null &&
-                            deadLetterDao.shelveRejected(
-                                failed =
-                                    SyncDeadLetterEntity(
-                                        patchId = row.patchId,
-                                        ownerId = row.ownerId,
-                                        profileId = row.profileId,
-                                        entityId = row.entityId,
-                                        entityType = row.entityType,
-                                        payload = row.payload,
-                                        createdAt = row.createdAt,
-                                        failedAt = now(),
-                                        attempts = row.attempts + 1,
-                                        lastError = result.error,
-                                    ),
-                                claimToken = claimToken,
-                                outboxDao = outboxDao,
-                                shadowDao = shadowDao,
-                            )
-                    if (!shelved) {
-                        // Nothing to keep: the row was already gone (a newer edit
-                        // replaced it) or the shelf refused it. The marker still has to
-                        // go, so the next edit re-diffs from what the server holds.
-                        outboxDao.delete(result.patchId)
-                        settleShadow(patch, applied = false, scope = scopeOf(patch, pending, activeScope))
-                    }
+                    shelveTerminalRejection(result, patch, pending, activeScope, claimToken)
                     failed++
                 }
             }
         }
 
         return PushCounts(succeeded, failed, lost, superseded, discarded = 0)
+    }
+
+    /**
+     * Files a terminally rejected patch on the shelf, and releases the shadow marker
+     * if there was nothing to keep.
+     *
+     * A terminal rejection: the server said this change will not be accepted as it
+     * stands (`too_old`, `not_found`, `shadow_mismatch`, `too_large`,
+     * `field_not_writable`, `row_unavailable`). It is not retried — the same bytes
+     * would be refused again — and it is not thrown away either: the payload, the
+     * owner, the profile and the reason are filed on the shelf, where the user can
+     * find the change and decide what to do with it. The row is not returned to the
+     * queue by a later cycle; only the user's next edit of this document replaces it.
+     * See ADR `2026-12-21-a-terminally-rejected-change-is-kept-and-never-resent`.
+     */
+    private suspend fun shelveTerminalRejection(
+        result: PatchResult,
+        patch: DeltaPatch,
+        pending: List<SyncOutboxEntity>,
+        activeScope: SyncScope,
+        claimToken: String,
+    ) {
+        val row = pending.firstOrNull { it.patchId == result.patchId }
+        val shelved =
+            row != null &&
+                deadLetterDao.shelveRejected(
+                    failed =
+                        SyncDeadLetterEntity(
+                            patchId = row.patchId,
+                            ownerId = row.ownerId,
+                            profileId = row.profileId,
+                            entityId = row.entityId,
+                            entityType = row.entityType,
+                            payload = row.payload,
+                            createdAt = row.createdAt,
+                            failedAt = now(),
+                            attempts = row.attempts + 1,
+                            lastError = result.error,
+                        ),
+                    claimToken = claimToken,
+                    outboxDao = outboxDao,
+                    shadowDao = shadowDao,
+                )
+        if (!shelved) {
+            // Nothing to keep: the row was already gone (a newer edit replaced it) or
+            // the shelf refused it. The marker still has to go, so the next edit
+            // re-diffs from what the server holds.
+            outboxDao.delete(result.patchId)
+            settleShadow(patch, applied = false, scope = scopeOf(patch, pending, activeScope))
+        }
     }
 
     private data class PushCounts(
