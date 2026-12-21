@@ -83,6 +83,13 @@ internal val TWELVE_SIXTEEN = kotlinx.datetime.LocalTime(12, 16)
 /** Must match the private `PAST_DUE_MESSAGE` in `TaskRemindersSlot`. */
 internal const val PAST_DUE_ERROR = "That reminder time is already in the past"
 
+/** Must match the private `UNSUPPORTED_MESSAGE` in `TaskRemindersSlot`. */
+internal const val UNSUPPORTED_ERROR =
+    "Reminders are not available on this desktop (requires a systemd user session and notification support)."
+
+/** Must match the private `NOTIFICATIONS_OFF_MESSAGE` in `TaskRemindersSlot`. */
+internal const val NOTIFICATIONS_OFF_ERROR = "A reminder needs notifications to be on"
+
 /**
  * Builds the reminders slot under test.
  *
@@ -132,7 +139,17 @@ internal fun reminderSlotCapturingErrors(
  * capability gate needs a scheduler that says no. Asserting the gate against a fake that
  * always says yes would pass whether or not the gate exists.
  */
-internal class RecordingReminderScheduler(override val isSupported: Boolean = true) : ReminderScheduler {
+internal class RecordingReminderScheduler(isSupported: Boolean = true) : ReminderScheduler {
+    /**
+     * Whether the platform claims it can arm alarms.
+     *
+     * A `var` because the host can change its mind while the app runs: a Desktop whose
+     * systemd user manager goes away stops being able to arm a reminder. A test that has
+     * to reproduce that refusal has to be able to say so *after* the capability gate has
+     * already let the write through.
+     */
+    override var isSupported: Boolean = isSupported
+
     val scheduled = mutableListOf<Reminder>()
     val cancelledIds = mutableListOf<ReminderId>()
     val cancelledTasks = mutableListOf<TaskId>()

@@ -133,6 +133,11 @@ class ReminderMoverTest {
                 assertNotNull(repository.get(ReminderId("rem-1"), userId)).fireAt,
                 "the row keeps the time it had",
             )
+            assertEquals(
+                originalFireAt,
+                assertNotNull(scheduler.armedFor(ReminderId("rem-1"), userId)).fireAt,
+                "the alarm that may still be live still fires at the moment the row names",
+            )
         }
 
     /**

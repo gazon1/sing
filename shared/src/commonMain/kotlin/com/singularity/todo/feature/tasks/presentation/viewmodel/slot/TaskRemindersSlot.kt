@@ -68,22 +68,28 @@ class TaskRemindersSlot(
         /**
          * Shown instead of silently accepting the reminder.
          *
-         * Desktop reminders are supported on Linux hosts with a systemd user session and
-         * a working notification backend; on other desktop environments the scheduler
-         * reports unsupported and this message is shown. It names "this desktop" so the
-         * user knows it is an environment limitation, not a malformed task.
+         * Desktop reminders are scheduled by a systemd user session; on a host that has
+         * none — or whose manager stopped answering — the scheduler reports unsupported
+         * and this message is shown. It names "this desktop" so the user knows it is an
+         * environment limitation, not a malformed task.
          */
         const val UNSUPPORTED_MESSAGE =
             "Reminders are not available on this desktop (requires a systemd user session and notification support)."
 
         /**
-         * Shown when the alarm can be armed but no notification can appear.
+         * Shown when no notification can appear.
          *
          * The same shape as [UNSUPPORTED_MESSAGE]: a plain message, read at the
          * point of refusal. It is not a resource string on purpose — the read of
          * a compose resource hops to another dispatcher, which takes the
          * refusal off the clock the slot tests settle on, and a refusal the
          * tests cannot see is a refusal nothing can pin down.
+         *
+         * It is checked **before** [UNSUPPORTED_MESSAGE], because the scheduler's own
+         * capability is the conjunction of the two halves: a host whose notifications
+         * are off cannot arm a reminder that would be seen either, and telling such a
+         * user that their desktop cannot schedule reminders hides the cause they can
+         * actually act on.
          *
          * The localized half of this fact lives where the user reads it: the
          * reminder sheet shows its own "notifications are off" notice, with the
@@ -165,17 +171,23 @@ class TaskRemindersSlot(
                 if (task == null) return@mutate
                 // Checked before the write, not after: the row is the half the user can see, and a
                 // stored row renders as a live reminder forever while the alarm stays unarmed.
-                if (!scheduling.reminderScheduler.isSupported) {
-                    onError(UNSUPPORTED_MESSAGE)
-                    return@mutate
-                }
-                // The second gate: the platform can arm the alarm, but cannot show a
-                // notification. The alarm would fire into nothing, and the stored row
-                // would still render as a live reminder — the same lie as an unarmed
-                // alarm, one step later. The permission can be revoked while the app
-                // runs, so the answer is read per write.
+                //
+                // The delivery half is checked first, because the scheduler's capability is the
+                // *conjunction* of the two: a host whose notifications are off reports an
+                // unsupported scheduler too, and such a user would be told that their desktop
+                // cannot schedule reminders when the real cause is a notification permission
+                // they can grant. The alarm would fire into nothing, and the stored row would
+                // still render as a live reminder — the same lie as an unarmed alarm, one step
+                // later. The permission can be revoked while the app runs, so the answer is
+                // read per write.
                 if (!scheduling.notifier.isSupported) {
                     onError(NOTIFICATIONS_OFF_MESSAGE)
+                    return@mutate
+                }
+                // The scheduling half, read after the delivery one, so that the message names
+                // the cause the user can act on.
+                if (!scheduling.reminderScheduler.isSupported) {
+                    onError(UNSUPPORTED_MESSAGE)
                     return@mutate
                 }
                 // The third gate: a relative reminder counts back from the due
@@ -241,7 +253,7 @@ class TaskRemindersSlot(
                     // always run compensation. The suppression targets the catch parameter (the
                     // element detekt flags); annotating the `when` inside the block does not cover it.
                     when (val compensation = compensateScheduleFailure(previousReminder, reminder, userId, e)) {
-                        is CompensationResult.Restored -> onError("Failed to set reminder")
+                        is CompensationResult.Restored -> onError(platformRefusalMessage() ?: "Failed to set reminder")
                         is CompensationResult.CompensationFailed -> onError(compensation.message)
                     }
                 }
@@ -253,6 +265,25 @@ class TaskRemindersSlot(
 
         data class CompensationFailed(val message: String) : CompensationResult
     }
+
+    /**
+     * The message that names why the platform refused the alarm, or null when the refusal
+     * has no cause the platform can name.
+     *
+     * The capability is read again here, because the refusal may *be* the capability: a
+     * Desktop whose user manager went away between the gate and the arm refuses the alarm
+     * for exactly that reason, and "failed to set reminder" would hide it from the user —
+     * the honest answer names the environment, the way the gate above does.
+     *
+     * The delivery half is read first for the same reason it is read first in the gate: the
+     * scheduler's capability is the conjunction of the two halves.
+     */
+    private fun platformRefusalMessage(): String? =
+        when {
+            !scheduling.notifier.isSupported -> NOTIFICATIONS_OFF_MESSAGE
+            !scheduling.reminderScheduler.isSupported -> UNSUPPORTED_MESSAGE
+            else -> null
+        }
 
     private suspend fun compensateScheduleCancellation(
         previousReminder: Reminder?,
