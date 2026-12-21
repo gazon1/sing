@@ -11,6 +11,7 @@ import com.singularity.todo.feature.tasks.domain.model.TaskChildrenDeps
 import com.singularity.todo.feature.tasks.domain.model.TaskContextDeps
 import com.singularity.todo.feature.tasks.domain.model.TaskCoreDeps
 import com.singularity.todo.feature.tasks.domain.model.TaskId
+import com.singularity.todo.feature.tasks.domain.model.TaskSchedulingDeps
 import com.singularity.todo.feature.tasks.domain.state.TaskChildrenIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import kotlinx.collections.immutable.toImmutableList
@@ -35,6 +36,7 @@ class TaskChildrenSlot(
     private val taskId: TaskId,
     private val core: TaskCoreDeps,
     private val children: TaskChildrenDeps,
+    private val scheduling: TaskSchedulingDeps,
     private val context: TaskContextDeps,
     private val scope: CoroutineScope,
     taskFlow: StateFlow<Task?>,
@@ -265,12 +267,22 @@ class TaskChildrenSlot(
      *
      * A subtask is a task, so the write is the same soft delete the task screen
      * uses — and the undo is the same restore.
+     *
+     * The subtask's reminders go with it. `softDelete` writes the task row and touches
+     * nothing in the reminder store, so a delete that only wrote the task row left the
+     * reminder rows behind — armed, deliverable, and attached to a subtask the user can
+     * no longer see. The cleanup and the write are one critical section, so a reminder
+     * cannot be created for the subtask in between them.
+     *
+     * The undo puts the subtask back and **not** its reminders: they were removed on
+     * purpose, and re-arming them silently would be a promise nobody asked for.
      */
     private fun deleteSubtask(subtask: Task) =
         scope.launch {
-            core.taskRepo
-                .softDelete(subtask.id)
-                .onSuccess { onUndoDeleteSubtask(subtask) }
+            scheduling.reminderCleanup
+                .withRemindersRemoved(subtask.id, core.taskRepo.currentUserId()) {
+                    core.taskRepo.softDelete(subtask.id).getOrThrow()
+                }.onSuccess { onUndoDeleteSubtask(subtask) }
                 .onFailure { onError("Delete subtask failed") }
         }
 
