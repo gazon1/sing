@@ -10,7 +10,6 @@ import com.singularity.todo.core.files.JvmFileSourceFactory
 import com.singularity.todo.core.files.JvmFileSystem
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.security.FakeArchiveCrypto
-import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.test.fakes.FakeAppDatabase
 import com.singularity.todo.test.fakes.FakeBackupBucket
 import com.singularity.todo.test.fakes.FakeDeviceKeyStore
@@ -99,6 +98,21 @@ class BackupChainTest {
             )
         }
 
+    @Test
+    fun unorderedDatabaseRowsAreExportedInKeyOrder() =
+        runTest {
+            seedTask("z", "last")
+            seedTask("a", "first")
+            export("a.zip")
+            val bytes =
+                JvmBackupCodec()
+                    .import("$backupDir/a.zip", fs)
+                    .getOrThrow()
+                    .payloadEntries.values
+                    .single()
+            assertEquals(listOf("a", "z"), BackupPayloadProtobuf.decode(bytes).tasks.map { it.id })
+        }
+
     /**
      * The first export writes no change at all.
      *
@@ -113,6 +127,35 @@ class BackupChainTest {
             export("a.zip")
 
             assertFalse(File("$backupDir/a.zip.delta").exists(), "there is nothing before the first export")
+        }
+
+    @Test
+    fun aNewEncodingStartsAChainFromTheNewFullSnapshot() =
+        runTest {
+            seedTask("t-1", "before")
+            export("a.zip")
+            renameTask("t-1", "after")
+            export("b.zip")
+            val oldState = cursors.load(owner)
+            // The cursor written by a JSON-delta build has no wire schema version.
+            cursors.save(owner, oldState.copy(payloadSchemaVersion = 0))
+
+            export("c.zip")
+
+            val state = cursors.load(owner)
+            assertEquals("$backupDir/c.zip", state.baseArchivePath)
+            assertEquals(BackupFormat.protobuf_schema_version, state.payloadSchemaVersion)
+            assertTrue(state.entries.isEmpty())
+            assertFalse(fs.exists("$backupDir/b.zip.delta"))
+            renameTask("t-1", "later")
+            export("d.zip")
+            assertEquals(
+                "later",
+                readChange("d.zip")
+                    .payload.tasks
+                    .single()
+                    .title,
+            )
         }
 
     /**
@@ -599,7 +642,7 @@ class BackupChainTest {
     /** The change that was written beside the snapshot. */
     private suspend fun readChange(name: String): BackupDelta {
         val bytes = fs.readBytes("$backupDir/$name.delta")
-        return StableJson.decodeFromString(BackupDelta.serializer(), bytes.decodeToString())
+        return BackupPayloadProtobuf.decodeDelta(bytes)
     }
 
     /** The exporter, writing into the backup directory. */
