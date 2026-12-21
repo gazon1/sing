@@ -1,5 +1,6 @@
 package com.singularity.todo.debug
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
@@ -17,6 +18,7 @@ import com.singularity.todo.testing.InstrumentedTestBase
 import com.singularity.todo.ui.awaitShell
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -57,7 +59,7 @@ class DebugSeedOrderTest : InstrumentedTestBase() {
      */
     @Test
     fun the_second_link_owns_the_screen_and_is_seeded_once() {
-        val first = seedIntent("task=A$runId&count=200")
+        val first = seedIntent("task=A$runId&count=200&wait=$HOLD_MS")
         val second = seedIntent("task=B$runId&count=3")
 
         val scenario = ActivityScenario.launch<DebugSeedActivity>(first)
@@ -71,7 +73,7 @@ class DebugSeedOrderTest : InstrumentedTestBase() {
 
             // The link is delivered the way a link is delivered: the activity
             // starts it, and `singleTask` hands it to the live instance.
-            scenario.onActivity { it.startActivity(second) }
+            deliver(scenario, second)
 
             assertTrue(
                 "The seeds did not finish in ${TIMEOUT_MS} ms. The activity says: ${screenText(scenario)}",
@@ -110,12 +112,12 @@ class DebugSeedOrderTest : InstrumentedTestBase() {
     @Test
     fun the_seeds_run_in_the_order_the_links_arrived() {
         val profile = "P$runId"
-        val first = seedIntent("profile=$profile&task=A$runId&count=200")
+        val first = seedIntent("profile=$profile&task=A$runId&count=200&wait=$HOLD_MS")
         val second = seedIntent("reset=content")
 
         val scenario = ActivityScenario.launch<DebugSeedActivity>(first)
         try {
-            scenario.onActivity { it.startActivity(second) }
+            deliver(scenario, second)
 
             assertTrue(
                 "The seeds did not finish in ${TIMEOUT_MS} ms. The activity says: ${screenText(scenario)}",
@@ -136,6 +138,55 @@ class DebugSeedOrderTest : InstrumentedTestBase() {
             device.awaitShell()
         } finally {
             closeQuietly(scenario)
+        }
+    }
+
+    /**
+     * Delivers a link to the seed activity.
+     *
+     * The link is delivered the way a link is delivered: the activity starts
+     * it, and `singleTask` hands it to the live instance. When the first seed
+     * has already finished, the activity is gone — it brought the app up and
+     * destroyed itself — and the link starts a new instance instead. The link
+     * is seeded either way, and what the hold is for is that the two links are
+     * in the queue together: that is the case this test is about, and the case
+     * a fast seed cannot be relied on to produce.
+     */
+    private fun deliver(
+        scenario: ActivityScenario<DebugSeedActivity>,
+        link: Intent,
+    ) {
+        val deliveredToTheLiveInstance =
+            runCatching {
+                scenario.onActivity { it.startActivity(link) }
+            }.isSuccess
+        if (!deliveredToTheLiveInstance) {
+            ApplicationProvider
+                .getApplicationContext<Context>()
+                .startActivity(link.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    /**
+     * Removes what this test wrote.
+     *
+     * The rows of a test that seeds two hundred of them are still on the
+     * device when the test is over, and the next test in the suite sees an
+     * agenda with two hundred rows in it: a row it addresses by name is then
+     * below the fold, and the test fails on a screen that is right. The
+     * profile the second test named is removed as well — it was a witness for
+     * one assertion, and a profile that nobody asked for is litter.
+     */
+    @After
+    @Suppress("NoRunBlocking") // Instrumented test: the repositories are suspend APIs.
+    fun removeWhatThisTestWrote() {
+        runBlocking {
+            profileRepository().findByName("P$runId")?.let { profile ->
+                profileRepository().delete(profile.id)
+            }
+            tasks().filter { it.title.startsWith("A$runId") }.forEach { task ->
+                taskRepository().delete(task.id)
+            }
         }
     }
 
@@ -260,6 +311,18 @@ class DebugSeedOrderTest : InstrumentedTestBase() {
     private companion object {
         /** How long the seeds are given to run. */
         const val TIMEOUT_MS = 120_000L
+
+        /**
+         * How long the first link holds the queue.
+         *
+         * The hold is what puts the two links in the queue together: the
+         * second link has to arrive while the first one is still running, and
+         * a seed that writes two hundred rows is over in a tenth of a second.
+         * The hold is longer than the time the test needs to deliver the
+         * second link — the activity is stopped first, and stopping it takes
+         * a few seconds on a loaded device.
+         */
+        const val HOLD_MS = 10_000L
 
         /** How long to wait between the checks. */
         const val POLL_INTERVAL_MS = 250L

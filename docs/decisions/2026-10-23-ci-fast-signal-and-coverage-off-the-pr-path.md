@@ -7,6 +7,14 @@ tags: [ci, testing, coverage, detekt, performance]
 
 # Context
 
+Later note: the workflow-shape meta-test named below was removed. The current
+CI workflow and actionlint are the source of truth; no test re-encodes its YAML.
+
+Later note (2026-12-15): the two-branch routing in
+`2026-12-15-two-branch-integration-and-ci-routing` narrows "no coverage on a
+pull request" to the fast path. A `dev -> main` PR runs the full population and
+measures the coverage floors.
+
 A pull request in this repository paid for three things at once, and only one
 of them was the verdict.
 
@@ -198,7 +206,7 @@ be read the other way. The wording is not reworded here — the requirement is
 the contract, and a contract that is edited to match the implementation stops
 being the thing the implementation is checked against. The gap is recorded
 beside it instead, and the test
-(`scripts/tests/test_ci_pr_path.py::DetektIsJudgedOnce`) counts the eight
+(scripts/tests/test_ci_pr_path.py::DetektIsJudgedOnce) counts the eight
 modules the record names and pins the one exception, so the exception is
 visible and cannot grow unnoticed.
 

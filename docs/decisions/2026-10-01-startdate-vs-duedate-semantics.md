@@ -40,6 +40,16 @@ Note: `endDate` is separate from `dueDate`. A task with `startDate = Oct 5`,
 `dueDate = Oct 10`, `endDate = Oct 15` is considered "active" through Oct 15
 even though it was "due" on Oct 10.
 
+> **Superseded in part (2026-12-13).** The `endDate` clause above no longer holds:
+> `endDate` is the task's deadline, and `TaskComputed.isActive` no longer reads it — a
+> passed deadline makes a task overdue, not gone. See
+> `2026-12-13-the-deadline-is-a-deadline-and-an-event-end-is-not-a-task-field.md`. The open question below —
+> what a `startDate` without a `dueDate` means — stays open.
+>
+> The rule itself was renamed to `TaskComputed.hasWorkStarted`: it has no production
+> caller, and the name it had promised more than it delivered. The code block above is
+> the rule as it was written when this ADR was made.
+
 ## Problem
 
 The product decision on what a task with `startDate` but **no** `dueDate` means
@@ -90,6 +100,6 @@ Until decided, the following test documents the current (ambiguous) behavior:
 ## Links
 
 - `Task` model — `shared/src/commonMain/.../tasks/domain/model/Task.kt`
-- `TaskComputed.isActive` — `shared/src/commonMain/.../tasks/domain/logic/Computed.kt`
+- `TaskComputed.hasWorkStarted` — `shared/src/commonMain/.../tasks/domain/logic/Computed.kt`
 - `AgendaEvaluator` bucket logic — `shared/src/commonMain/.../agenda/domain/logic/AgendaEvaluator.kt`
 - `AgendaEvaluatorTest` — `shared/src/commonTest/.../agenda/domain/AgendaEvaluatorTest.kt`

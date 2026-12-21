@@ -34,8 +34,8 @@ import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskBackli
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskChildrenSlot
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskChildrenState
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskCompletionSlot
-import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDraftSlot
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDraftWriter
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskEntitySlot
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskEntityState
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskLifecycleSlot
@@ -116,7 +116,7 @@ class TaskDetailCoordinator(
      * owns and nobody cancels, and the ownership of that scope would be invisible at
      * every other place that constructs a coordinator.
      */
-    writer: TaskDetailDraftWriter,
+    writer: TaskDraftWriter,
 ) : MviViewModel<TaskDetailUiState, TaskDetailIntent.Domain, TaskDetailUiEvent>(
         initialState = TaskDetailUiState.Loading,
         diagnostics = AppMviDiagnostics(crashReporter),
@@ -215,6 +215,7 @@ class TaskDetailCoordinator(
             taskId = taskId,
             core = deps.core,
             children = deps.children,
+            scheduling = deps.scheduling,
             context = deps.context,
             scope = vmScope,
             taskFlow = taskFlow,
@@ -231,8 +232,8 @@ class TaskDetailCoordinator(
             sourceViewId = sourceViewId,
             core = deps.core,
             scheduling = deps.scheduling,
+            context = deps.context,
             scope = vmScope,
-            taskFlow = taskFlow,
             onError = ::reportError,
         )
 

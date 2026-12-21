@@ -1,5 +1,7 @@
 package com.singularity.todo.test.fakes
 
+import com.singularity.todo.core.attachments.AttachmentCleanupDao
+import com.singularity.todo.core.attachments.AttachmentCleanupEntity
 import com.singularity.todo.core.attachments.AttachmentDao
 import com.singularity.todo.core.attachments.AttachmentEntity
 import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationDao
@@ -56,6 +58,8 @@ import com.singularity.todo.core.sync.SyncShadowDao
 import com.singularity.todo.core.sync.SyncShadowEntity
 import com.singularity.todo.core.sync.SyncStateDao
 import com.singularity.todo.core.sync.SyncStateEntity
+import com.singularity.todo.core.wipe.ProfileCleanupObligationDao
+import com.singularity.todo.core.wipe.ProfileCleanupObligationEntity
 import com.singularity.todo.feature.ai.chat.data.ChatConversationDao
 import com.singularity.todo.feature.ai.chat.data.ChatConversationEntity
 import com.singularity.todo.feature.ai.chat.data.ChatMessageDao
@@ -115,6 +119,9 @@ class FakeAppDatabase : AppDatabase() {
     @Suppress("BackingPropertyNaming")
     private val _syncShadow = MutableStateFlow<Map<SyncShadowKey, SyncShadowEntity>>(emptyMap())
     private val _attachments = MutableStateFlow<Map<String, AttachmentEntity>>(emptyMap())
+
+    private val _attachmentCleanup = FakeAttachmentCleanupDao()
+    private val _profileCleanupObligations = FakeProfileCleanupObligationDao()
     private val _annotations =
         MutableStateFlow<Map<String, AttachmentAnnotationEntity>>(emptyMap())
     private val _reminders =
@@ -136,9 +143,9 @@ class FakeAppDatabase : AppDatabase() {
     private val _calendarSyncState =
         MutableStateFlow<Map<Triple<String, String, String>, CalendarSyncStateEntity>>(emptyMap())
     private val _googleEventShadow =
-        MutableStateFlow<Map<Pair<String, String>, GoogleEventShadowEntity>>(emptyMap())
+        MutableStateFlow<Map<Triple<String, String, String>, GoogleEventShadowEntity>>(emptyMap())
     private val _calendarImportEvents =
-        MutableStateFlow<Map<Pair<String, String>, CalendarImportEventEntity>>(emptyMap())
+        MutableStateFlow<Map<Triple<String, String, String>, CalendarImportEventEntity>>(emptyMap())
     private val _savedSearches = MutableStateFlow<Map<String, SavedSearchEntity>>(emptyMap())
     private val _tagGroups = MutableStateFlow<Map<String, TagGroupEntity>>(emptyMap())
     private val _projectTagGroups = MutableStateFlow<List<ProjectInheritedTagGroupCrossRef>>(emptyList())
@@ -194,6 +201,10 @@ class FakeAppDatabase : AppDatabase() {
     override fun syncShadowDao(): SyncShadowDao = FakeSyncShadowDao(_syncShadow)
 
     override fun attachmentDao(): AttachmentDao = FakeAttachmentDao(_attachments)
+
+    override fun attachmentCleanupDao(): AttachmentCleanupDao = _attachmentCleanup
+
+    override fun profileCleanupObligationDao(): ProfileCleanupObligationDao = _profileCleanupObligations
 
     override fun annotationDao(): AttachmentAnnotationDao = FakeAttachmentAnnotationDao(_annotations)
 
@@ -309,6 +320,7 @@ class FakeAppDatabase : AppDatabase() {
         _tags.value = emptyMap()
         _outbox.value = emptyMap()
         _attachments.value = emptyMap()
+        _attachmentCleanup.rows.clear()
         _annotations.value = emptyMap()
         _reminders.value = emptyMap()
         _projectReminders.value = emptyMap()
@@ -2147,6 +2159,25 @@ private class FakeSyncOutboxDao(private val store: MutableStateFlow<Map<String, 
                 nextAttemptAt == null || nextAttemptAt <= now
             }.sortedBy { it.createdAt }
 
+    /**
+     * The account-scoped rows: the ones whose profile id is empty.
+     *
+     * The account scope holds the rows that belong to the account rather than to
+     * one of its profiles — the profile documents. They are offered beside the
+     * active profile's rows, and every patch says which scope its row lives in.
+     */
+    override suspend fun getPendingAccountScope(
+        now: Long,
+        ownerId: String,
+    ): List<SyncOutboxEntity> =
+        store.value.values
+            .filter { it.ownerId == ownerId && it.profileId.isEmpty() }
+            .filter { it.claimToken == null }
+            .filter {
+                val nextAttemptAt = it.nextAttemptAt
+                nextAttemptAt == null || nextAttemptAt <= now
+            }.sortedBy { it.createdAt }
+
     override suspend fun countPendingFor(ownerId: String): Int = store.value.values.count { it.ownerId == ownerId }
 
     override suspend fun insert(entity: SyncOutboxEntity) {
@@ -2245,6 +2276,11 @@ private class FakeSyncOutboxDao(private val store: MutableStateFlow<Map<String, 
     }
 
     override suspend fun countForOwner(ownerId: String): Int = store.value.values.count { it.ownerId == ownerId }
+
+    override suspend fun countForScope(
+        ownerId: String,
+        profileId: String,
+    ): Int = store.value.values.count { it.ownerId == ownerId && it.profileId == profileId }
 
     override suspend fun clearAll() {
         store.value = emptyMap()
@@ -2609,6 +2645,9 @@ private class FakeAttachmentDao(private val store: MutableStateFlow<Map<String, 
     override suspend fun listAllForUser(userId: String): List<AttachmentEntity> =
         store.value.values.filter { it.userId == userId }
 
+    override suspend fun listByLocalPath(localPath: String): List<AttachmentEntity> =
+        store.value.values.filter { it.localPath == localPath && it.deletedAt == null }
+
     override suspend fun listDeletedForUser(userId: String): List<AttachmentEntity> =
         store.value.values.filter { it.userId == userId && it.deletedAt != null }
 
@@ -2644,6 +2683,62 @@ private class FakeAttachmentDao(private val store: MutableStateFlow<Map<String, 
         store.update { current ->
             val existing = current[id] ?: return@update current
             current + (id to fn(existing))
+        }
+    }
+}
+
+// ─── AttachmentCleanupDao ───────────────────────────────────────────────────
+
+private class FakeAttachmentCleanupDao : AttachmentCleanupDao {
+    val rows = mutableListOf<AttachmentCleanupEntity>()
+
+    override suspend fun listAll(): List<AttachmentCleanupEntity> = rows.sortedBy { it.localPath }
+
+    override suspend fun insert(entity: AttachmentCleanupEntity) {
+        rows.removeAll { it.localPath == entity.localPath }
+        rows.add(entity)
+    }
+
+    override suspend fun delete(localPath: String): Int {
+        val index = rows.indexOfFirst { it.localPath == localPath }
+        return if (index >= 0) {
+            rows.removeAt(index)
+            1
+        } else {
+            0
+        }
+    }
+}
+
+// ─── ProfileCleanupObligationDao ───────────────────────────────────────────────
+
+/**
+ * In-memory stand-in for [ProfileCleanupObligationDao].
+ *
+ * Mirrors the real predicates: the rows are listed oldest first, an insert replaces
+ * the row with the same identity, and a delete removes exactly one row and says how
+ * many it removed.
+ */
+private class FakeProfileCleanupObligationDao : ProfileCleanupObligationDao {
+    private val rows = mutableListOf<ProfileCleanupObligationEntity>()
+
+    override suspend fun listAll(): List<ProfileCleanupObligationEntity> = rows.sortedBy { it.createdAt }
+
+    override suspend fun insert(entity: ProfileCleanupObligationEntity) {
+        rows.removeAll { it.id == entity.id }
+        rows.add(entity)
+    }
+
+    override suspend fun delete(
+        id: String,
+        scopedUserId: String,
+    ): Int {
+        val index = rows.indexOfFirst { it.id == id && it.scopedUserId == scopedUserId }
+        return if (index >= 0) {
+            rows.removeAt(index)
+            1
+        } else {
+            0
         }
     }
 }
@@ -3039,12 +3134,13 @@ private class FakeCalendarSyncStateDao(
 }
 
 private class FakeGoogleEventShadowDao(
-    private val store: MutableStateFlow<Map<Pair<String, String>, GoogleEventShadowEntity>>,
+    private val store: MutableStateFlow<Map<Triple<String, String, String>, GoogleEventShadowEntity>>,
 ) : GoogleEventShadowDao {
     override suspend fun get(
         userId: String,
+        calendarId: String,
         eventId: String,
-    ): GoogleEventShadowEntity? = store.value[userId to eventId]
+    ): GoogleEventShadowEntity? = store.value[Triple(userId, calendarId, eventId)]
 
     override suspend fun getAll(userId: String): List<GoogleEventShadowEntity> =
         store.value.values.filter { it.userId == userId }
@@ -3053,24 +3149,29 @@ private class FakeGoogleEventShadowDao(
         store.map { values -> values.values.filter { it.userId == userId && it.taskId != null } }
 
     override suspend fun upsert(shadow: GoogleEventShadowEntity) {
-        store.update { it + ((shadow.userId to shadow.eventId) to shadow) }
+        store.update { it + (Triple(shadow.userId, shadow.calendarId, shadow.eventId) to shadow) }
     }
 
     override suspend fun delete(
         userId: String,
+        calendarId: String,
         eventId: String,
     ) {
-        store.update { it - (userId to eventId) }
+        store.update { it - Triple(userId, calendarId, eventId) }
     }
 
     override suspend fun deleteNotIn(
         userId: String,
+        calendarId: String,
         liveEventIds: List<String>,
     ) {
         store.update { current ->
-            // Scoped to this user: another profile's rows are not ours to delete even when
-            // their event ids are absent from the live set.
-            current.filterValues { it.userId != userId || it.eventId in liveEventIds }
+            // Scoped to this user and this calendar: another profile's rows are not ours to
+            // delete even when their event ids are absent from the live set, and neither
+            // are another calendar's — a pass over one calendar knows only its own events.
+            current.filterValues {
+                it.userId != userId || it.calendarId != calendarId || it.eventId in liveEventIds
+            }
         }
     }
 
@@ -3080,7 +3181,7 @@ private class FakeGoogleEventShadowDao(
 }
 
 private class FakeCalendarImportEventDao(
-    private val store: MutableStateFlow<Map<Pair<String, String>, CalendarImportEventEntity>>,
+    private val store: MutableStateFlow<Map<Triple<String, String, String>, CalendarImportEventEntity>>,
 ) : CalendarImportEventDao {
     override fun observeUnconverted(userId: String): Flow<List<CalendarImportEventEntity>> =
         store.map { values ->
@@ -3094,27 +3195,30 @@ private class FakeCalendarImportEventDao(
 
     override suspend fun get(
         userId: String,
+        calendarId: String,
         eventId: String,
-    ): CalendarImportEventEntity? = store.value[userId to eventId]
+    ): CalendarImportEventEntity? = store.value[Triple(userId, calendarId, eventId)]
 
     override suspend fun upsert(event: CalendarImportEventEntity) {
-        store.update { it + ((event.userId to event.eventId) to event) }
+        store.update { it + (Triple(event.userId, event.calendarId, event.eventId) to event) }
     }
 
     override suspend fun delete(
         userId: String,
+        calendarId: String,
         eventId: String,
     ) {
-        store.update { it - (userId to eventId) }
+        store.update { it - Triple(userId, calendarId, eventId) }
     }
 
     override suspend fun linkTask(
         userId: String,
+        calendarId: String,
         eventId: String,
         taskId: String,
     ) {
         store.update { current ->
-            val k = userId to eventId
+            val k = Triple(userId, calendarId, eventId)
             current[k]?.let { current + (k to it.copy(taskId = taskId)) } ?: current
         }
     }
@@ -4700,6 +4804,9 @@ private class FakeChatConversationDao(
     ): ChatConversationEntity? = store.value[id]?.takeIf { it.userId == userId }
 
     override suspend fun ownerOfConversation(id: String): String? = store.value[id]?.userId
+
+    override fun observeConversationOwners(): Flow<List<ChatOwnerRow>> =
+        store.map { rows -> rows.values.sortedBy { it.id }.map { ChatOwnerRow(id = it.id, userId = it.userId) } }
 
     override suspend fun ownersOfConversations(ids: List<String>): List<ChatOwnerRow> =
         ids.distinct().mapNotNull { id -> store.value[id]?.let { ChatOwnerRow(id = it.id, userId = it.userId) } }

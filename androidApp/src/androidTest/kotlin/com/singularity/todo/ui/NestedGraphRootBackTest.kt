@@ -250,8 +250,8 @@ class NestedGraphRootBackTest : InstrumentedTestBase() {
     private fun openProjectsGraph() {
         device.tapTag(TODAY_TAB)
         device.tapTag(TestTags.NAV_MENU_BUTTON)
-        val sheet = device.awaitTag(TestTags.MENU_SHEET, "the app menu sheet", TAB_TIMEOUT_MS)
-        device.menuEntry(sheet, TestTags.MENU_ALL_PROJECTS).tap()
+        device.awaitTag(TestTags.MENU_SHEET, "the app menu sheet", TAB_TIMEOUT_MS)
+        device.menuEntry(TestTags.MENU_ALL_PROJECTS).tap()
         device.awaitTag(
             TestTags.PROJECTS_SEARCH_INPUT,
             "the projects list's search field",
@@ -281,9 +281,17 @@ class NestedGraphRootBackTest : InstrumentedTestBase() {
     /**
      * The title the shell's bar shows.
      *
+     * A bar that is changing hands is a bar whose node is stale: the node the
+     * tree handed out is gone by the time it is read, and the read throws
+     * instead of answering. The bar is read again on the next round of the
+     * wait, so a stale node is a "not yet", not a failure.
+     *
      * @return the title, or null when the bar carries none.
      */
-    private fun shellTitle(): String? = device.findObject(By.res(TestTags.SHELL_BAR_TITLE))?.text
+    private fun shellTitle(): String? =
+        runCatching {
+            device.findObject(By.res(TestTags.SHELL_BAR_TITLE))?.text
+        }.getOrNull()
 
     /**
      * Waits for the shell's bar to show [expected].

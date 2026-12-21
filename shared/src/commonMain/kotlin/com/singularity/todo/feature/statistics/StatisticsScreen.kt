@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -65,10 +66,53 @@ import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.datetime.LocalDate
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.agenda_saved_views
+import singularity_todo.shared.generated.resources.overdue_label
+import singularity_todo.shared.generated.resources.statistics_and_more
+import singularity_todo.shared.generated.resources.statistics_attention_unavailable
+import singularity_todo.shared.generated.resources.statistics_avg_per_day
+import singularity_todo.shared.generated.resources.statistics_bucket_blocked
+import singularity_todo.shared.generated.resources.statistics_bucket_blocked_hint
+import singularity_todo.shared.generated.resources.statistics_bucket_fine
+import singularity_todo.shared.generated.resources.statistics_bucket_fine_hint
+import singularity_todo.shared.generated.resources.statistics_bucket_overdue_hint
+import singularity_todo.shared.generated.resources.statistics_bucket_stagnant
+import singularity_todo.shared.generated.resources.statistics_bucket_stagnant_hint
+import singularity_todo.shared.generated.resources.statistics_by_project
+import singularity_todo.shared.generated.resources.statistics_completed
+import singularity_todo.shared.generated.resources.statistics_completion_rate
+import singularity_todo.shared.generated.resources.statistics_completion_rate_empty
+import singularity_todo.shared.generated.resources.statistics_days_count
+import singularity_todo.shared.generated.resources.statistics_items_not_shown
+import singularity_todo.shared.generated.resources.statistics_last_days
+import singularity_todo.shared.generated.resources.statistics_loading
+import singularity_todo.shared.generated.resources.statistics_median_untouched
+import singularity_todo.shared.generated.resources.statistics_more_projects
+import singularity_todo.shared.generated.resources.statistics_needs_attention
+import singularity_todo.shared.generated.resources.statistics_no_time_entries
+import singularity_todo.shared.generated.resources.statistics_nothing_needs_attention
+import singularity_todo.shared.generated.resources.statistics_nothing_recorded
+import singularity_todo.shared.generated.resources.statistics_open_tasks
+import singularity_todo.shared.generated.resources.statistics_range_days
+import singularity_todo.shared.generated.resources.statistics_set_aside
+import singularity_todo.shared.generated.resources.statistics_tab_health
+import singularity_todo.shared.generated.resources.statistics_tab_tasks
+import singularity_todo.shared.generated.resources.statistics_tab_time
+import singularity_todo.shared.generated.resources.statistics_task_health_unavailable
+import singularity_todo.shared.generated.resources.statistics_title
+import singularity_todo.shared.generated.resources.statistics_under_a_day
 import kotlin.time.Duration
 
-private val TAB_TITLES = listOf("Tasks", "Time", "Health")
+private val TAB_TITLES =
+    listOf(
+        Res.string.statistics_tab_tasks,
+        Res.string.statistics_tab_time,
+        Res.string.statistics_tab_health,
+    )
 
 @Composable
 fun StatisticsScreen(
@@ -113,7 +157,7 @@ fun StatisticsScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Statistics",
+                    text = stringResource(Res.string.statistics_title),
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                 )
@@ -123,7 +167,7 @@ fun StatisticsScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.List,
-                        contentDescription = "Saved views",
+                        contentDescription = stringResource(Res.string.agenda_saved_views),
                     )
                 }
             }
@@ -147,7 +191,7 @@ fun StatisticsScreen(
                                     else -> TestTags.STATISTICS_TAB_HEALTH
                                 },
                             ),
-                        text = { Text(title) },
+                        text = { Text(stringResource(title)) },
                     )
                 }
             }
@@ -232,7 +276,7 @@ private fun TasksTabContent(state: StatisticsUiState) {
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (state.loading) {
-            Text("Loading…", style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(Res.string.statistics_loading), style = MaterialTheme.typography.bodyLarge)
             return
         }
 
@@ -244,17 +288,17 @@ private fun TasksTabContent(state: StatisticsUiState) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             StatCard(
-                title = "Completed",
+                title = stringResource(Res.string.statistics_completed),
                 value = "${snapshot?.totalCompleted ?: 0}",
                 modifier = Modifier.weight(1f),
             )
             StatCard(
-                title = "Overdue",
+                title = stringResource(Res.string.overdue_label),
                 value = "${snapshot?.totalOverdue ?: 0}",
                 modifier = Modifier.weight(1f),
             )
             StatCard(
-                title = "Avg/Day",
+                title = stringResource(Res.string.statistics_avg_per_day),
                 value =
                     formatDecimal(
                         snapshot?.averagePerDay
@@ -273,7 +317,7 @@ private fun TasksTabContent(state: StatisticsUiState) {
             // The range is the screen's own selection, not however many buckets
             // happen to have arrived: a title derived from the list said "Last 7
             // days" while the user had picked 30.
-            text = "Last ${state.rangeDays} days",
+            text = pluralStringResource(Res.plurals.statistics_last_days, state.rangeDays, state.rangeDays),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
@@ -310,7 +354,7 @@ private fun TasksBarChart(buckets: ImmutableList<DayBucket>) {
         Column(modifier = Modifier.padding(16.dp)) {
             if (bars.isEmpty()) {
                 Text(
-                    text = "Nothing recorded yet",
+                    text = stringResource(Res.string.statistics_nothing_recorded),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -330,7 +374,7 @@ private fun InsightsTabContent(
     rangeDays: Int,
 ) {
     if (insightsState.loading) {
-        Text("Loading…", style = MaterialTheme.typography.bodyLarge)
+        Text(stringResource(Res.string.statistics_loading), style = MaterialTheme.typography.bodyLarge)
         return
     }
 
@@ -350,7 +394,7 @@ private fun InsightsTabContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Last $rangeDays days",
+                text = pluralStringResource(Res.plurals.statistics_last_days, rangeDays, rangeDays),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -372,7 +416,7 @@ private fun InsightsTabContent(
                 androidx.compose.material3.FilterChip(
                     selected = selected,
                     onClick = { viewModel.onIntent(StatisticsIntent.SetRange(days)) },
-                    label = { Text("${days}d") },
+                    label = { Text(pluralStringResource(Res.plurals.statistics_range_days, days, days)) },
                 )
             }
         }
@@ -387,7 +431,7 @@ private fun InsightsTabContent(
         } else {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "No time entries in the last $rangeDays days",
+                    text = stringResource(Res.string.statistics_no_time_entries, rangeDays),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
@@ -411,7 +455,7 @@ private fun ProjectBreakdown(
     if (projectBuckets.isEmpty()) return
 
     Text(
-        text = "By project",
+        text = stringResource(Res.string.statistics_by_project),
         style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.SemiBold,
     )
@@ -431,7 +475,7 @@ private fun ProjectBreakdown(
 
     if (overflow > 0) {
         Text(
-            text = "+$overflow more",
+            text = stringResource(Res.string.statistics_more_projects, overflow),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -598,13 +642,13 @@ private fun HealthTabContent(
                 // The query has not landed yet. Saying "unavailable" here showed a
                 // broken-looking screen on a perfectly healthy database, for as
                 // long as the first computation took.
-                Text("Loading…", style = MaterialTheme.typography.bodyLarge)
+                Text(stringResource(Res.string.statistics_loading), style = MaterialTheme.typography.bodyLarge)
             }
 
             TaskHealthState.Unavailable -> {
                 // The query failed: the health of the task list is unknown, which
                 // is not the same as "no problems".
-                EmptyState(title = "Task health unavailable")
+                EmptyState(title = stringResource(Res.string.statistics_task_health_unavailable))
             }
 
             is TaskHealthState.Ready -> {
@@ -625,7 +669,7 @@ private fun HealthBucketCards(
     summary: TaskHealthSummary,
     onBucketClick: (TaskHealthBucket) -> Unit,
 ) {
-    StatCard("Open tasks", summary.totalOpen.toString(), Modifier.fillMaxWidth())
+    StatCard(stringResource(Res.string.statistics_open_tasks), summary.totalOpen.toString(), Modifier.fillMaxWidth())
 
     summary.actionable.forEach { bucket ->
         StatCard(
@@ -638,14 +682,14 @@ private fun HealthBucketCards(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clickable { onBucketClick(bucket) },
+                    .clickable(role = Role.Button) { onBucketClick(bucket) },
             testTag = bucket.testTag(),
         )
     }
 
     summary.medianStalledFor?.let { stalled ->
         Text(
-            text = "Median time untouched: ${stalled.formatDays()}",
+            text = stringResource(Res.string.statistics_median_untouched, stalled.formatDays()),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -653,8 +697,9 @@ private fun HealthBucketCards(
 
     Text(
         text =
-            summary.completionRate?.let { "Completion rate: ${(it * 100).toInt()}%" }
-                ?: "Completion rate: nothing created yet",
+            summary.completionRate?.let {
+                stringResource(Res.string.statistics_completion_rate, "${(it * 100).toInt()}%")
+            } ?: stringResource(Res.string.statistics_completion_rate_empty),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -688,7 +733,7 @@ private fun AttentionNudgesSection(
         // counts beside it would then be the only thing on the tab.
         AttentionNudgesState.Unavailable -> {
             Text(
-                text = "The attention list is unavailable",
+                text = stringResource(Res.string.statistics_attention_unavailable),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -728,7 +773,7 @@ private fun AttentionNudgeRows(
         Text(
             text =
                 if (hidden == 0) {
-                    "Nothing needs attention right now"
+                    stringResource(Res.string.statistics_nothing_needs_attention)
                 } else {
                     notShownLabel(hidden)
                 },
@@ -745,7 +790,7 @@ private fun AttentionNudgeRows(
     }
 
     Text(
-        text = "Needs attention",
+        text = stringResource(Res.string.statistics_needs_attention),
         style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.SemiBold,
     )
@@ -756,7 +801,7 @@ private fun AttentionNudgeRows(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clickable { onClick(nudge) }
+                    .clickable(role = Role.Button) { onClick(nudge) }
                     .testTag(TestTags.attentionNudge(nudge.key)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -777,7 +822,7 @@ private fun AttentionNudgeRows(
             ) {
                 Icon(
                     imageVector = Icons.Filled.Close,
-                    contentDescription = "Set aside for now",
+                    contentDescription = stringResource(Res.string.statistics_set_aside),
                 )
             }
         }
@@ -790,7 +835,7 @@ private fun AttentionNudgeRows(
     val hidden = all.size - shown.size
     if (hidden > 0) {
         Text(
-            text = "and $hidden more",
+            text = stringResource(Res.string.statistics_and_more, hidden),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag(TestTags.ATTENTION_NUDGES_MORE),
@@ -808,12 +853,9 @@ private const val MAX_VISIBLE_NUDGES = 5
  * every state, and it says "not shown" rather than "set aside", because an
  * item can be hidden by the bound rather than by the user's own hand.
  */
+@Composable
 private fun notShownLabel(count: Int): String =
-    if (count == 1) {
-        "1 item is not shown right now"
-    } else {
-        "$count items are not shown right now"
-    }
+    pluralStringResource(Res.plurals.statistics_items_not_shown, count, count)
 
 /** The card's test tag, or null for a bucket that never gets a card. */
 private fun TaskHealthBucket.testTag(): String? =
@@ -828,13 +870,16 @@ private fun TaskHealthBucket.testTag(): String? =
         TaskHealthBucket.FINE -> null
     }
 
+@Composable
 private fun TaskHealthBucket.displayLabel(): String =
-    when (this) {
-        TaskHealthBucket.OVERDUE -> "Overdue"
-        TaskHealthBucket.BLOCKED -> "Blocked"
-        TaskHealthBucket.STAGNANT -> "Not touched in a while"
-        TaskHealthBucket.FINE -> "On track"
-    }
+    stringResource(
+        when (this) {
+            TaskHealthBucket.OVERDUE -> Res.string.overdue_label
+            TaskHealthBucket.BLOCKED -> Res.string.statistics_bucket_blocked
+            TaskHealthBucket.STAGNANT -> Res.string.statistics_bucket_stagnant
+            TaskHealthBucket.FINE -> Res.string.statistics_bucket_fine
+        },
+    )
 
 /**
  * The rule the count was made with, in the user's words.
@@ -855,18 +900,26 @@ private fun TaskHealthBucket.displayLabel(): String =
  *   narrower condition than the bucket, and a user with a dated, unedited task would
  *   be told something false about it.
  */
+@Composable
 private fun TaskHealthBucket.explanation(): String =
-    when (this) {
-        TaskHealthBucket.OVERDUE -> "Past the due date and still open"
-        TaskHealthBucket.BLOCKED -> "Waiting on something that is not finished"
-        TaskHealthBucket.STAGNANT -> "Undated, and idle past your staleness threshold"
-        TaskHealthBucket.FINE -> "No overdue, blocked or stagnation condition"
-    }
+    stringResource(
+        when (this) {
+            TaskHealthBucket.OVERDUE -> Res.string.statistics_bucket_overdue_hint
+            TaskHealthBucket.BLOCKED -> Res.string.statistics_bucket_blocked_hint
+            TaskHealthBucket.STAGNANT -> Res.string.statistics_bucket_stagnant_hint
+            TaskHealthBucket.FINE -> Res.string.statistics_bucket_fine_hint
+        },
+    )
 
 /** Whole days, because a partial day is noise on a retention-scale number. */
+@Composable
 private fun Duration.formatDays(): String {
     val d = inWholeDays
-    return if (d <= 0) "under a day" else "$d day${if (d == 1L) "" else "s"}"
+    return if (d <= 0) {
+        stringResource(Res.string.statistics_under_a_day)
+    } else {
+        pluralStringResource(Res.plurals.statistics_days_count, d.toInt(), d.toInt())
+    }
 }
 
 // ===== Preview =====
@@ -877,7 +930,7 @@ private fun StatisticsScreenLightPreview() =
     PreviewThemed(darkTheme = false, useSurface = false) {
         Column(modifier = Modifier.fillMaxSize()) {
             Text(
-                text = "Statistics",
+                text = stringResource(Res.string.statistics_title),
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
             )

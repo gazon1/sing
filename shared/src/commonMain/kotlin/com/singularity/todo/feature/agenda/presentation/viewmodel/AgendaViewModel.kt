@@ -3,7 +3,6 @@ package com.singularity.todo.feature.agenda.presentation.viewmodel
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.coroutines.ReloadTrigger
 import com.singularity.todo.core.coroutines.reloadOn
-import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.error.toMessage
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
@@ -13,6 +12,7 @@ import com.singularity.todo.core.platform.todayAt
 import com.singularity.todo.core.platform.todayFlow
 import com.singularity.todo.core.text.FieldOwnedText
 import com.singularity.todo.core.ui.AppMviDiagnostics
+import com.singularity.todo.core.ui.Greeting
 import com.singularity.todo.core.ui.MviViewModel
 import com.singularity.todo.core.ui.components.CountdownStateMachine
 import com.singularity.todo.feature.agenda.domain.logic.AgendaEvaluator
@@ -99,6 +99,15 @@ class AgendaViewModel(
     val definition: AgendaDefinition = definition
 
     /**
+     * The delete of a task — and of a selection of tasks — with its reminders.
+     *
+     * The rules about what a delete may leave behind, and about which lock holds the
+     * three writes together, belong to that sequence and not to the screen: see
+     * [AgendaTaskDeletion].
+     */
+    private val deletion = AgendaTaskDeletion(deps)
+
+    /**
      * Today, in the user's own time zone.
      *
      * The date picker in the top bar has to mark today, and a picker that
@@ -180,29 +189,39 @@ class AgendaViewModel(
      * boundary. Nothing repairs that until the next hour or the next settings change,
      * which is the defect this whole change exists to remove, made intermittent.
      *
-     * A failed read degrades to the empty greeting. That is the promise the one-shot
+     * A failed read degrades to no greeting. That is the promise the one-shot
      * computation made, kept: no greeting, never a stale one, and never an exception
      * escaping a collector nobody is watching.
+     *
+     * ## Why the flow carries the hour and not the words
+     * The words come from the bundle, and the bundle is read in the composition's
+     * resource environment — the language the app is actually in. A ViewModel that
+     * read the bundle itself would read it in the process's locale, which is not
+     * always the language the rest of the screen is drawn in, and the greeting would
+     * be the one word on the screen said in the wrong language. So the ViewModel
+     * picks the hour, and the screen says it. See `core/ui/Greeting.kt`.
      */
-    private val greetingFlow: Flow<String> =
+    private val greetingFlow: Flow<Greeting?> =
         combine(
             deps.greetingSettings.morningEndHour,
             deps.greetingSettings.afternoonEndHour,
             localHourFlow(deps.clock, deps.timeZone.current()),
         ) { morningEnd, afternoonEnd, hour ->
-            when {
-                hour < morningEnd -> "Good morning"
-                hour < afternoonEnd -> "Good afternoon"
-                else -> "Good evening"
-            }
+            val greeting: Greeting? =
+                when {
+                    hour < morningEnd -> Greeting.Morning
+                    hour < afternoonEnd -> Greeting.Afternoon
+                    else -> Greeting.Evening
+                }
+            greeting
         }.catch {
-            // A failed read degrades to the empty greeting and ends the observation, as
+            // A failed read degrades to no greeting and ends the observation, as
             // the one-shot computation did: no greeting, never a stale one, never an
             // exception escaping a collector nobody is watching. Ending the flow is safe
             // here because it is an *input* of the combine that builds every `Loaded`:
             // `combine` keeps the last value of an input that has completed, so the
             // agenda's list keeps updating with "no greeting" attached.
-            emit("")
+            emit(null)
         }
 
     /**
@@ -298,7 +317,7 @@ class AgendaViewModel(
                                             ).toImmutableList(),
                                     today = today,
                                     isTodayAgenda = isTodayTab,
-                                    greeting = "",
+                                    greeting = null,
                                     dateGrouping = grouping.takeIf { grouped },
                                 )
                             }.combine(greetingFlow) { loaded, greeting -> loaded.copy(greeting = greeting) }
@@ -700,22 +719,31 @@ class AgendaViewModel(
     /**
      * Delete all selected tasks via soft-delete, then offer a single Undo that
      * restores every one of them. Exits selection mode on completion.
+     *
+     * The reminders of the selected tasks go with them, exactly as one task's do:
+     * a soft delete touches the task row and nothing else, so the reminders of a
+     * deleted task would stay in the table — armed, deliverable, and attached to a
+     * task the user can no longer see in the active lists.
+     *
+     * The cleanup and the delete are one critical section under the shared
+     * [com.singularity.todo.feature.reminders.ReminderMutationCoordinator], for the
+     * same reason the single delete is: a reminder created for a task that is still
+     * active — by the reminder sheet, by a calendar sync — must not land between the
+     * cleanup and the delete and outlive the task. The shared cleanup takes that lock
+     * once, for the whole batch — this screen must not take it itself.
      */
     private suspend fun handleBulkDelete() {
         val ids = selectedIds().toList()
         if (ids.isEmpty()) return
 
-        val result = deps.taskMutations.bulkDelete(ids)
-        if (result.isFailure) {
-            crashReporter.report(
-                result.exceptionOrNull() ?: IllegalStateException("bulk delete failed"),
-                BULK_DELETE_FAILED,
-            )
+        val outcome = deletion.bulkDelete(ids)
+        if (outcome is AgendaDeleteOutcome.Failed) {
+            crashReporter.report(outcome.error, outcome.label)
             emit(
                 AgendaUiEvent.BulkOperationDone(
                     count = 0,
                     operation = "deleted",
-                    error = result.exceptionOrNull()?.message,
+                    error = outcome.message,
                 ),
             )
             return
@@ -814,13 +842,26 @@ class AgendaViewModel(
      *
      * ## Order
      *
-     * Reminders are cancelled **before** the delete, and a cancellation failure
-     * aborts the delete. The invariant that buys is one-directional: a reminder
-     * never outlives its task. `cancelByTask` returns `Unit` and hands back no
-     * `Reminder` spec, so the reverse cannot be compensated for — a delete that
-     * fails after a successful cancellation leaves the task without its reminder.
-     * That is the accepted trade; a lost reminder is recoverable, a zombie reminder
-     * for a deleted task is not.
+     * The reminders go first, and the task goes with them: the alarm is stopped,
+     * the reminder rows are deleted, and only then does the task leave the active
+     * lists. An **unconfirmed** cancellation does not abort the delete: the rows are
+     * deleted anyway, because a leftover alarm that finds no row has nothing to
+     * deliver. A failed deletion of the rows does abort it — the rows are what make a
+     * leftover alarm harmless, so a task that is gone while its rows are still there is
+     * a reminder the user can neither see nor remove.
+     *
+     * The reverse cannot be compensated for: `cancelByTask` hands back no
+     * `Reminder` spec, so a delete that fails after a successful cancellation leaves
+     * the task without its reminder. That is the accepted trade; a lost reminder is
+     * recoverable, a zombie reminder for a deleted task is not.
+     *
+     * The whole sequence is one critical section under
+     * [com.singularity.todo.feature.reminders.ReminderMutationCoordinator]:
+     * the cleanup and the task write happen together, so a calendar sync cannot slip
+     * a reminder for this task in between them, and so the delete cannot interleave
+     * with a sync that is moving this task's reminders right now. The shared cleanup
+     * takes that lock — once, for the cleanup and the write — and releases it before
+     * the offer below, so nothing that reports to the UI runs while it is held.
      */
     private fun handleTaskDelete(taskId: TaskId) {
         // Find the task title from the current state for the snackbar label.
@@ -832,23 +873,9 @@ class AgendaViewModel(
         val request = deleteSequence.incrementAndFetch()
 
         scope.launch {
-            // `runCatchingCancellable` rather than a try/catch: cancellation must still
-            // propagate, and it hands back a Result, which is what the rest of this
-            // function already speaks.
-            runCatchingCancellable {
-                deps.reminderScheduler.cancelByTask(taskId, deps.currentUser.scopedUserId.value)
-            }.onFailure {
-                report(it, CANCEL_REMINDERS_FAILED, "Could not delete — its reminder is still scheduled")
-                return@launch
-            }
-
-            val deleted = deps.taskRepo.softDelete(taskId)
-            if (deleted.isFailure) {
-                report(
-                    deleted.exceptionOrNull() ?: IllegalStateException("delete failed"),
-                    SOFT_DELETE_FAILED,
-                    "Delete failed",
-                )
+            val outcome = deletion.delete(taskId)
+            if (outcome is AgendaDeleteOutcome.Failed) {
+                report(outcome.error, outcome.label, outcome.message)
                 return@launch
             }
 
@@ -988,10 +1015,7 @@ class AgendaViewModel(
         private const val AGENDA_LOAD_FAILED = "agenda.load_failed"
         private const val TOGGLE_COMPLETE_FAILED = "agenda.toggle_complete_failed"
         private const val TOGGLE_PINNED_FAILED = "agenda.toggle_pinned_failed"
-        private const val CANCEL_REMINDERS_FAILED = "agenda.cancel_reminders_failed"
-        private const val SOFT_DELETE_FAILED = "agenda.soft_delete_failed"
         private const val RESTORE_FAILED = "agenda.restore_failed"
-        private const val BULK_DELETE_FAILED = "agenda.bulk_delete_failed"
         private const val BULK_MERGE_FAILED = "agenda.bulk_merge_failed"
         private const val BULK_COMPLETE_FAILED = "agenda.bulk_complete_failed"
     }

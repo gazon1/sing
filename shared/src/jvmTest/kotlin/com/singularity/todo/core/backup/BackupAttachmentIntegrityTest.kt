@@ -205,7 +205,6 @@ class BackupAttachmentIntegrityTest {
             chatMessageDao = targetDb.chatMessageDao(),
             attachmentStorage = AttachmentStorage(fs, attachmentDir),
             codec = JvmBackupCodec(),
-            clock = Clock.System,
             createFileSource = JvmFileSourceFactory(),
             tasksSettings = FakeTasksSettingsRepository(),
             unitOfWork = FakeUnitOfWork(),

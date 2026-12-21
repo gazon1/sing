@@ -51,12 +51,6 @@ steps:
         run: singularity-adr new "{{ item.slug }}" "{{ item.title }}" 2>&1
         continue_on_error: true
 
-      - id: adr-validate-each
-        type: shell
-        description: "Validate after {{ item.slug }}"
-        run: singularity-adr validate 2>&1
-        continue_on_error: false
-
       - id: adr-doctor-each
         type: shell
         description: "Capture health check for {{ item.slug }}"

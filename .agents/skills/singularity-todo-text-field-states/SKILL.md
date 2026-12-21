@@ -251,7 +251,7 @@ stale callback from outliving its field.
 A screen that **writes on the way out** (a draft flushed as the page is left) writes from
 a ViewModel that is being destroyed at that moment. A write on the ViewModel's own scope
 is cancelled with it and the last edit never reaches the database. Such a write runs on a
-scope that belongs to the **write** — `ProjectDetailDraftWriter`, `TaskDetailDraftWriter` —
+scope that belongs to the **write** — `TaskDraftWriter` —
 and reports its failure through the ViewModel's crash reporter, because the screen that
 would have shown the failure is gone by then.
 

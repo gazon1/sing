@@ -86,6 +86,7 @@ object TestTags {
     const val AUTH_BACK_BUTTON = "auth_back_button"
     const val AUTH_SERVER_URL_INPUT = "auth_server_url_input"
     const val AUTH_SERVER_KEY_INPUT = "auth_server_key_input"
+    const val AUTH_SERVER_INGRESS_URL_INPUT = "auth_server_ingress_url_input"
     const val AUTH_SAVE_SERVER_BUTTON = "auth_save_server_button"
 
     // ─── Attach Account (local session → signed-in) ─────────────────────────
@@ -291,6 +292,18 @@ object TestTags {
     const val TASK_EDITOR_DESCRIPTION_INPUT = "task_editor_description_input"
 
     const val TASK_EDITOR_SAVE = "task_editor_save"
+
+    /**
+     * The panel the create editor shows while the discarded draft is being deleted.
+     *
+     * The editor is not on screen in that state: the person threw the draft away,
+     * and an editor that still takes edits would put the thrown-away text back
+     * into the store (#3380).
+     */
+    const val TASK_CREATE_DISCARD_PANEL = "task_create_discard_panel"
+
+    /** The button that runs the discard cleanup again after it failed. */
+    const val TASK_CREATE_DISCARD_RETRY = "task_create_discard_retry"
 
     /** The in-button spinner the save bar shows while a save is in flight. */
     const val TASK_EDITOR_SAVING = "task_editor_saving"
@@ -1521,6 +1534,18 @@ object TestTags {
         const val ATTACHMENTS_SWITCH = "sync_attachments_switch"
         const val TEST_CONNECTION_ROW = "sync_test_connection_row"
         const val SYNC_NOW_ROW = "sync_now_row"
+        const val DEVICES_SECTION = "sync_devices_section"
+        const val DEVICES_UPDATE_WARNING = "sync_devices_update_warning"
+        const val DEVICES_LEGACY_NOTICE = "sync_devices_legacy_notice"
+        const val DEVICES_ERROR = "sync_devices_error"
+        const val DEVICES_STALE_NOTICE = "sync_devices_stale_notice"
+        const val DEVICES_RETRY = "sync_devices_retry"
+
+        fun deviceRow(deviceId: String) = "sync_device_row_${slug(deviceId)}"
+
+        fun deviceStatus(deviceId: String) = "sync_device_status_${slug(deviceId)}"
+
+        fun deviceDelete(deviceId: String) = "sync_device_delete_${slug(deviceId)}"
     }
 
     // ─── Refresh ─────────────────────────────────────────────────────────────
@@ -1869,6 +1894,27 @@ object TestTags {
      */
     const val BACKUP_PUSH_BUTTON = "backup_push"
 
+    /**
+     * The two modes of a restore, and the button that confirms the choice.
+     *
+     * The mode is the choice the person makes about the rows the account
+     * already holds, and it is a dialog of its own: a flow that cannot reach
+     * the choice cannot test it.
+     */
+    const val BACKUP_RESTORE_MODE_REPLACE = "backup_restore_mode_replace"
+
+    const val BACKUP_RESTORE_MODE_KEEP = "backup_restore_mode_keep"
+
+    const val BACKUP_RESTORE_MODE_CONFIRM = "backup_restore_mode_confirm"
+
+    /** The card that says what the last restore did. */
+    const val BACKUP_RESTORE_REPORT = "backup_restore_report"
+
+    /** The restore action of one archive in the list. */
+    const val BACKUP_RESTORE_ITEM_PREFIX = "backup_restore_item_"
+
+    fun backupRestoreItem(id: String) = "${BACKUP_RESTORE_ITEM_PREFIX}${slug(id)}"
+
     // ─── Profile ────────────────────────────────────────────────────────────
     const val PROFILE_CREATE_BUTTON = "profile_create_button"
     const val PROFILE_CREATE_NAME_INPUT = "profile_create_name_input"
@@ -1980,6 +2026,118 @@ object TestTags {
      * only place that says the cap held.
      */
     const val CALENDAR_ALL_DAY_CELL = "calendar_all_day_cell"
+
+    /**
+     * The now-line of the time grid — the line that says where "now" is.
+     *
+     * A test measures it: the line's position is the current hour and minute,
+     * and its colour is the palette's dedicated now-indicator role. Both are
+     * claims about pixels, so the node has to be addressable.
+     */
+    const val CALENDAR_NOW_LINE = "calendar_now_line"
+
+    /**
+     * The hour grid of the time grid — the scrolling column of hour rows.
+     *
+     * A layout test measures the rows against it: the current-hour scroll
+     * puts a row at the top of this column, and that is the only place a
+     * "scrolled to 09:00" claim can be checked.
+     */
+    const val CALENDAR_HOUR_GRID = "calendar_hour_grid"
+
+    /**
+     * One hour row of the time grid, tagged by the hour it stands for.
+     *
+     * Format: `calendar_hour_09`.
+     */
+    fun calendarHourRow(hour: Int) = "calendar_hour_${hour.toString().padStart(2, '0')}"
+
+    /**
+     * One day column of an hour row, tagged by the hour it stands for and by
+     * its index among the days of that row.
+     *
+     * Format: `calendar_hour_column_09_00`.
+     *
+     * A layout test measures it: the now-line is drawn over the day columns,
+     * and the only way to say that the line did not take their width is to
+     * measure the columns of the hour the line is in against the columns of
+     * the hours around it.
+     */
+    fun calendarHourColumn(
+        hour: Int,
+        column: Int,
+    ) = "calendar_hour_column_${hour.toString().padStart(2, '0')}_${column.toString().padStart(2, '0')}"
+
+    /**
+     * The month grid — the whole grid, header and days.
+     *
+     * A layout test measures the selection bar against it: the bar belongs
+     * under the grid, not beside it.
+     */
+    const val CALENDAR_MONTH_GRID = "calendar_month_grid"
+
+    /**
+     * The mini calendar's close control.
+     *
+     * The panel's only way out besides picking a date, so a layout test
+     * measures that it is still a full-size target after the panel became
+     * width-aware.
+     */
+    const val CALENDAR_MINI_CLOSE = "calendar_mini_close"
+
+    /**
+     * The control that opens the mini calendar.
+     *
+     * The panel is the one thing the calendar bar opens that is not a
+     * navigation, so it needs a handle of its own: a flow that wants to
+     * look at the panel has to be able to open it without naming the icon.
+     */
+    const val CALENDAR_MINI_TOGGLE = "calendar_mini_toggle"
+
+    /**
+     * The layer between the calendar and the mini calendar on a narrow window.
+     *
+     * It is what says "the panel is over the calendar", and a tap on it
+     * closes the panel.
+     */
+    const val CALENDAR_MINI_SCRIM = "calendar_mini_scrim"
+
+    /**
+     * The mini calendar's panel — the box the day cells live in.
+     *
+     * A test that asks whether a cell escapes the panel needs the panel's
+     * own bounds, and the window's bounds cannot say it: a cell may be
+     * inside the window and outside the panel.
+     */
+    const val CALENDAR_MINI_PANEL = "calendar_mini_panel"
+
+    /**
+     * The scrollable matrix of the mini calendar — the weekday labels and the
+     * date grid in one scrolling column.
+     *
+     * On a window too narrow for seven 48 dp columns the matrix is wider
+     * than the panel, and this is what it is scrolled with. A test that has
+     * to reach the last date of a week scrolls this node and not the panel:
+     * the panel is the frame, the matrix is the thing that moves.
+     */
+    const val CALENDAR_MINI_SCROLL = "calendar_mini_scroll"
+
+    /**
+     * A weekday label of the mini calendar — Mo, Tu, … — by its label.
+     *
+     * Its own id, apart from the month grid's [calendarWeekdayHeader]: the two
+     * grids are on screen at the same time when the panel is open, and a tag
+     * both of them carry addresses two nodes and says nothing.
+     */
+    fun calendarMiniWeekday(label: String) = "calendar_mini_weekday_${label.lowercase()}"
+
+    /**
+     * A day cell of the mini calendar, tagged by ISO local date.
+     *
+     * A different grid from the month grid's [calendarDay], so it has its own
+     * id: a test that addresses "the date" means the one in the panel.
+     */
+    fun calendarMiniDay(isoDate: String) = "calendar_mini_day_${isoDate.replace("-", "_")}"
 
     /**
      * The bar that appears while the calendar picks days for one task.

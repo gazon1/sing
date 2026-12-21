@@ -28,8 +28,10 @@ import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.plus
 import org.junit.jupiter.api.Tag
+import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -71,6 +73,8 @@ class TimeGridNarrowTest {
                     }.toImmutableList()
             }.toImmutableMap()
 
+    private val mondayAtTen = LocalDateTime(monday.year, monday.month, monday.day, 10, 0)
+
     private fun weekDayWidth(bounds: androidx.compose.ui.unit.DpRect) = bounds.right - bounds.left
 
     @Test
@@ -82,7 +86,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = week,
                             tasksByDate = tasksFor(),
-                            today = monday,
+                            now = mondayAtTen,
                             onDayClick = {},
                         )
                     }
@@ -110,7 +114,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = week,
                             tasksByDate = tasksFor(),
-                            today = monday,
+                            now = mondayAtTen,
                             onDayClick = {},
                         )
                     }
@@ -139,7 +143,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = fourDays.toImmutableList(),
                             tasksByDate = tasksFor(fourDays),
-                            today = monday,
+                            now = mondayAtTen,
                             onDayClick = {},
                         )
                     }
@@ -173,7 +177,7 @@ class TimeGridNarrowTest {
                                             ),
                                         ),
                                 ),
-                            today = monday,
+                            now = mondayAtTen,
                             onDayClick = {},
                         )
                     }
@@ -197,7 +201,7 @@ class TimeGridNarrowTest {
             setContent {
                 ProvideCalendarPalette {
                     MaterialTheme {
-                        TimeGridView(dates = week, tasksByDate = tasksFor(), today = monday)
+                        TimeGridView(dates = week, tasksByDate = tasksFor(), now = mondayAtTen)
                     }
                 }
             }
@@ -216,7 +220,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = week,
                             tasksByDate = tasksFor(),
-                            today = monday,
+                            now = mondayAtTen,
                             onDayClick = {},
                         )
                     }
@@ -235,7 +239,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = week,
                             tasksByDate = tasksFor(),
-                            today = monday,
+                            now = mondayAtTen,
                             onDayClick = {},
                         )
                     }
@@ -254,7 +258,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = week,
                             tasksByDate = tasksFor(),
-                            today = monday,
+                            now = mondayAtTen,
                             onDayClick = {},
                         )
                     }
@@ -305,7 +309,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = week,
                             tasksByDate = tasksFor(),
-                            today = monday,
+                            now = mondayAtTen,
                             onDayClick = { opened = it },
                         )
                     }
@@ -328,7 +332,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = week,
                             tasksByDate = tasksFor(),
-                            today = monday,
+                            now = mondayAtTen,
                             onTaskClick = { tapped = it },
                             onDayClick = { opened = it },
                         )
@@ -353,7 +357,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = week,
                             tasksByDate = tasksFor(),
-                            today = monday,
+                            now = mondayAtTen,
                             onTaskClick = { tapped = it },
                             onDayClick = { opened = it },
                         )
@@ -377,7 +381,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = week,
                             tasksByDate = tasksFor(),
-                            today = monday,
+                            now = mondayAtTen,
                             onDayClick = { opened = it },
                         )
                     }
@@ -399,7 +403,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = week,
                             tasksByDate = tasksFor(),
-                            today = monday,
+                            now = mondayAtTen,
                             onDayClick = {},
                         )
                     }
@@ -416,6 +420,44 @@ class TimeGridNarrowTest {
         }
 
     @Test
+    fun `the Russian bundle names the weekday of a narrow column`() =
+        runIsolatedComposeTest(width = 360, height = 800, locale = Locale.of("ru")) {
+            setContent {
+                ProvideCalendarPalette {
+                    MaterialTheme {
+                        TimeGridView(
+                            dates = week,
+                            tasksByDate = tasksFor(),
+                            now = mondayAtTen,
+                            onDayClick = {},
+                        )
+                    }
+                }
+            }
+
+            assertTextDisplayed("Пн")
+        }
+
+    @Test
+    fun `the Russian bundle names the collapsed overflow`() =
+        runIsolatedComposeTest(width = 600, height = 800, locale = Locale.of("ru")) {
+            setContent {
+                ProvideCalendarPalette {
+                    MaterialTheme {
+                        TimeGridView(
+                            dates = week,
+                            tasksByDate = tasksFor(),
+                            now = mondayAtTen,
+                            onDayClick = {},
+                        )
+                    }
+                }
+            }
+
+            assertEquals(7, countNodesWithText("+2 ещё"), "five tasks, three chips: one overflow label per day")
+        }
+
+    @Test
     fun `a busy single day is capped and scrolls instead of clipping`() =
         runIsolatedComposeTest(width = 360, height = 800) {
             setContent {
@@ -424,7 +466,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = persistentListOf(monday),
                             tasksByDate = tasksFor(listOf(monday), perDay = 30),
-                            today = monday,
+                            now = mondayAtTen,
                         )
                     }
                 }
@@ -447,7 +489,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = persistentListOf(monday),
                             tasksByDate = tasksFor(listOf(monday)),
-                            today = monday,
+                            now = mondayAtTen,
                         )
                     }
                 }

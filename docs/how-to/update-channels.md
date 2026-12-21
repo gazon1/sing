@@ -8,6 +8,12 @@ Singularity Todo has two supported personal update paths:
 
 There is no in-app package manager and no custom updater.
 
+For the personal-use path — which artifact to install, how to update in place
+without losing data, and what to do before and after an update — see
+[`docs/how-to/backup-recovery-runbook.md`](backup-recovery-runbook.md). What an
+in-place upgrade was observed to do with the published artifacts is recorded in
+[`docs/how-to/in-place-upgrade-rehearsal.md`](in-place-upgrade-rehearsal.md).
+
 ## Android: GitHub Releases + Obtainium
 
 The release workflow publishes a GitHub Release only after the APK, Linux packages,
@@ -47,10 +53,16 @@ code inside the APK, and refuses a counter that is not higher than every earlier
 tag. Android updates in place, so the app data directory is preserved; do not uninstall
 the old build.
 
-Every APK, including every prerelease, consumes an explicit counter from
-`config/release/version-code.txt`. Before tagging, set it to a positive integer
-greater than every code used by an earlier tag merged into origin/main. RC1, RC2 and the final release
-must each have a different, higher code. Do not derive a code from SemVer.
+Every APK, including every prerelease, gets a version code derived from the
+commit it was built from: `10_000_000 + git rev-list --count <sha>`. There is no
+counter file to advance. The derivation is monotonic by construction — a later
+release commit counts strictly more commits than an earlier one — and every code
+the repository has issued before the rule (2001, 2002, 2003, 2004, 2005, 2006,
+2007, 2008 — the highest is 2008) is below the offset, so RC1, RC2 and the final
+release each get a different, higher code and the first release under the new
+rule still installs over the last one under the old one. The release job checks
+the derived code against every earlier tag merged into `origin/main` and stops
+if one of them owns an equal or higher code.
 
 ## Fedora Desktop: signed DNF repository
 
@@ -80,8 +92,12 @@ package or an unsigned `repomd.xml`.
 
 Linux prereleases use `~`, not a dropped dash: `v0.2.2-rc.1` ships as
 `0.2.2~rc.1`. RPM orders that below `0.2.2~rc.2` and `0.2.2`, so `dnf upgrade` moves
-an RC installation to the next RC and then to the final release. The MSI keeps the
-numeric `0.2.2`, which is the only form Windows Installer accepts.
+an RC installation to the next RC and then to the final release.
+
+The release ships no Windows installer. This repository has no Authenticode
+certificate, and an installer that cannot be signed is not an artefact the
+release can vouch for. The Windows packaging still exists in the build; the
+release simply does not claim it.
 
 The repository and key are served over HTTPS from the gh-pages branch through
 raw.githubusercontent.com. The release smoke rejects a redirect, so the first install
@@ -138,7 +154,8 @@ is a hard failure and the GitHub Release stays a draft.
 
 ## Release operator checklist
 
-Provision these repository secrets before the next tagged release:
+Provision these secrets in the `production` environment before the next tagged
+release:
 
 - `RPM_GPG_PRIVATE_KEY_BASE64`: a base64-encoded dedicated GPG private key.
 - `RPM_GPG_KEY_ID`: the key id or fingerprint used for `rpmsign` and
@@ -148,15 +165,22 @@ The key should be dedicated to release signing and must not be used for personal
 or code signing. The secret is the protection around the private key; keep the key
 unlocked for the non-interactive release job.
 
+The Android keystore lives in the `android-signing` environment, and the RPM key
+and the DNF repository credentials in `production`. A release job that cannot
+see the secret it needs fails closed with an explicit message. See
+`docs/how-to/release.md` for the whole matrix.
+
 The publication sequence is:
 
-1. set `config/release/version-code.txt` to the next unused counter;
+1. let the `CI gate` of the push to `main` pass, and let semantic-release —
+   called by that very CI run — decide the version and push the `v*` tag;
 2. build and verify the APK, DEB and RPM;
 3. sign the exact RPM that will be attached to the release;
 4. write `RPM-SCRIPTS.txt`, `MANIFEST.txt` and
    `SHA256SUMS.txt` from the signed files;
 5. prepare and verify the signed repository tree locally;
-6. create or replace the draft release and verify its asset set and checksums;
+6. attach the assets to the semantic-release draft and verify its asset set and
+   checksums;
 7. deploy the tree under `rpm-staging/<run_id>/` on `gh-pages`;
 8. run the HTTPS clean-install and upgrade smoke in Fedora 45 against staging;
 9. copy the tested RPM and metadata into production `rpm/`, rewrite only the
@@ -166,16 +190,30 @@ The publication sequence is:
 
 If step 8 fails, production `rpm/` is unchanged and the draft remains a draft.
 
-If a published release exists for the tag, or the counter is not higher than every
-earlier merged tag, the workflow stops before publishing. An existing draft is replaced
-from the current tag by the next run, then its full asset set and checksums are checked.
+If a published release exists for the tag, or the derived version code is not
+higher than every earlier merged tag, the workflow stops before publishing. The
+draft belongs to semantic-release and carries its generated notes: it is never
+deleted and never recreated. A retry re-uploads the same asset names with
+`--clobber`, and the full asset set and checksums are checked again.
 
 ## Post-merge release rehearsal
 
 Before treating the update channel as generally available, perform controlled
 rehearsals on dedicated prerelease tags under the parent epic #3400. This is an
 operational gate, not a special production failure mode in the workflow. Use a unique
-versionCode for each run; never reuse the counter of a rejected rehearsal.
+commit for each run; the version code is derived from it, so a rejected rehearsal
+never consumes a code that a later one needs.
+
+**The rehearsal tag does not come from the release pipeline.** `.releaserc.json`
+publishes from `main` only, and the manual run of `semantic-release.yml` is a
+dry run that pushes no tag at all, so a prerelease tag has to be produced by the
+operator, with the operator's own means. Which means, and in which repository the
+rehearsal runs, is an operator decision that this repository does not make. The
+constraint the pipeline puts on the drill is that the rehearsal may not
+allocate a version on `main` and may not become a second release authority — and
+that the rehearsal tag is not a `v*` tag the publisher would treat as a
+production release: once the tag ruleset of `docs/how-to/release.md` is in
+place, a tag pushed by hand is refused by the repository itself.
 
 Success path:
 

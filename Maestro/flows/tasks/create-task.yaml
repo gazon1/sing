@@ -33,9 +33,14 @@ tags:
 - hideKeyboard
 - tapOn:
     id: task_editor_save
-# A task saved without a due date lands in Inbox, not Today.
+# The FAB of the Today tab pre-fills the due date with today (FabActionResolver),
+# so the task the flow just created belongs to the *Today* agenda. The flow used
+# to look for it in the Inbox, where an undated task would land — and the row
+# was never there: the create had worked, the list it was looked for in was the
+# wrong one. The probe that named the cause is in the issue (#2723): the row was
+# on another destination, not missing.
 - tapOn:
-    id: nav_tab_inbox
+    id: nav_tab_today
 # Task may be below existing rows — scroll to bring it into view.
 - scrollUntilVisible:
     element:

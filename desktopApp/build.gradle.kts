@@ -6,7 +6,7 @@ plugins {
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.detekt)
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     `maven-publish`
 }
 
@@ -113,6 +113,11 @@ sourceSets {
         dependencies {
             implementation(libs.compose.ui.test)
             implementation(libs.compose.ui.tooling.preview)
+            // The resource environment the app reads its words in. `:shared`
+            // declares components-resources as `implementation`, so the type is
+            // not visible transitively — and the test that switches the language
+            // under a screen has to name it.
+            implementation(libs.compose.components.resources)
             // NavDisplay — the nested-entry ViewModel scope test renders one.
             // :shared declares nav3 as `implementation`, so it is not visible
             // transitively here.
@@ -151,10 +156,12 @@ sourceSets {
             implementation(libs.kotlin.test.junit5)
             implementation(libs.junit.jupiter)
             implementation(libs.junit.jupiter.params)
+            // The JUnit Platform launcher: the retry policy test runs a case in a
+            // real JUnit Platform run of its own, because the final JUnit status
+            // of a failing test is something a test that catches the failure
+            // itself cannot see (#3433).
+            implementation(libs.junit.platform.launcher)
             testImplementation(libs.kotlinx.coroutines.debug)
-            // The toolbox-wiring test resolves the real Koin tool list, whose type
-            // is Koog's. Without it the test cannot name what it is checking.
-            testImplementation(libs.koog.agents)
             // Allure test reporting — generates JSON results for CI integration
             implementation(libs.allure.kotlin.junit5)
             // The database classes moved out of :shared into :core-database, which
@@ -171,12 +178,27 @@ sourceSets {
 dependencies {
     implementation(project(":shared"))
 
+    // The shared sync server (#2686) — the double the two-instance harness drives.
+    // It is a test dependency and nothing else: the shipped desktop artefact must
+    // not carry a fake sync server.
+    testImplementation(project(":shared-test-fixtures"))
+
     implementation(compose.desktop.currentOs)
     implementation(libs.kotlinx.coroutines.swing)
     implementation(libs.koin.core)
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons.extended)
-    implementation(libs.rich.editor.compose)
+    // The editor library is a *test* dependency here, and only a test dependency:
+    // the adapter that owns it lives in :shared, and no production source of the
+    // desktop app names the library. Its tests drive the library's surfaces
+    // directly, which is what a test of the adapter is allowed to do.
+    //
+    // It was `implementation` before, and that put the library on the compile
+    // classpath of production desktop code that has no business naming it. The
+    // runtime still finds it: :shared declares it as `implementation`, and an
+    // implementation dependency is on the runtime classpath of everything that
+    // consumes the module.
+    testImplementation(libs.rich.editor.compose)
     implementation(libs.compose.material)
     implementation(libs.coil.compose)
     implementation(libs.clikt)
@@ -459,6 +481,25 @@ tasks.withType<Test>().configureEach {
     // and this task still reported BUILD SUCCESSFUL. Discovering zero tests is a
     // configuration error, not a pass — see also `TestTagCoverageTest`.
     failOnNoDiscoveredTests = true
+
+    // `RetryCases` is a FIXTURE, not a suite member, and the suite's own
+    // docstring says so: the bodies below are supposed to fail, and they are
+    // executed by `DesktopRetryPolicyTest` in a JUnit Platform run of its own,
+    // which is the only way to see the final JUnit status of a failing test.
+    //
+    // The outer run used to pick the class up anyway (its file is deliberately
+    // not named `*Test.kt`, but the JUnit Platform discovers by annotation,
+    // not by name), and each of its six methods then ABORTED on its
+    // `assumeTrue` guard: six skipped tests in the report, every local run.
+    // `scripts/check-test-runs.py` reads a skipped test as lost coverage
+    // (its ceiling is 0 across the board), so the local lane has been red on
+    // that step since the class landed — the coverage was never lost, the
+    // count was wrong.
+    //
+    // Excluding the class from THIS task realises the documented intent: the
+    // suite does not contain it, and the in-process launcher still runs it —
+    // the filter is Gradle's, and the launcher does not read it.
+    filter { excludeTestsMatching("com.singularity.todo.test.RetryCases") }
 
     // The test JVM is headless BY CONSTRUCTION, not by accident of the host.
     //

@@ -3,16 +3,37 @@
 # Gradle/JVM tooling is managed by ./gw and gradle.properties, not here.
 
 [tools]
+uv = "0.13.0"
+just = "1.57.0"
 deno = "2.9.5"
 actionlint = "1.7.12"
 shellcheck = "0.10.0"
 yamllint = "1.38.0"
 lychee = "0.24.2"
 ktlint = "1.8.0"
+ruff = "0.17.7"
 typos = "1.29.0"
+# Node runs the release toolchain: semantic-release decides the version, the
+# tag and the release notes, and commitlint lints pull request titles. The pin
+# is the Node LTS line every release dependency supports: semantic-release
+# accepts ">= 24.10.0" and the first-party plugins ask for ">= 26.13", so the
+# LTS line that satisfies all of them is the one to pin (see package.json
+# "engines").
+node = "26.15.0"
 betterleaks = "1.9.0"
 osv-scanner = "2.0.0"
 hk = "1.23.0"
+# Buf — the Protobuf contract's toolchain (#3753) and its structural gate
+# (#3754). The version is a pin, not a preference: the local run and the CI
+# run of the same command must compare the same schemas with the same rules,
+# and a Buf that changes its rules between the two would make the CI verdict a
+# verdict about a tool nobody ran locally.
+buf = "1.76.0"
+# The pin is a constraint, not a preference: at this version `hk install`
+# cannot install hooks into a linked worktree (there `.git` is a file, not a
+# directory), and Git 2.56 does not run config-based `hook.<name>.command`
+# hooks. The repository installs its hooks with `just setup-hooks` instead.
+# See docs/decisions/2026-12-15-the-hooks-are-installed-per-worktree.md.
 # The pkl CLI, which hk shells out to: `hk` reads hk.pkl through it and
 # refuses to start without it ("install pkl cli to use pkl config files").
 pkl = "0.28.2"
@@ -24,15 +45,20 @@ rumdl = "0.3.2"
 # the repository writes a tool version down, and scripts/toolchain-version.py
 # reads it from here for the CI job that installs the tool.
 "github:mokevnin/easement" = "0.9.0"
-"github:mokevnin/heavy" = "latest"
+"github:mokevnin/heavy" = "0.1.2"
 # The second Maestro executor is *not* installed through mise: the runner needs
 # its driver binaries (drivers/android) next to the binary, and every mise
 # backend that can pick the platform for us installs the binary alone. The
 # release tarball — binary plus drivers — is unpacked by hand; see
 # Maestro/README.md and `maestro._engine.MAESTRO_RUNNER_VERSION`. The CLI stays
 # the default engine, and the runner is chosen with `--engine maestro-runner`.
-"npm:@sourcegraph/scip-python" = "latest"
 # The toolchain that builds easement from source, pinned to the version the
 # easement repository pins itself. A released binary needs no toolchain, so
 # this is the fallback for a checkout that has to build it.
 rust = "1.99.1"
+
+[env]
+# `just` commands invoke `python3 scripts/...`; this makes that interpreter the
+# checkout's uv project rather than whichever Python happens to be global.
+# `check.sh` also does this explicitly for the hooks it launches.
+_.path = ["{{config_root}}/scripts/src/.venv/bin"]

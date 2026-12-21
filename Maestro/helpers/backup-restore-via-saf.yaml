@@ -1,0 +1,44 @@
+# Restores a backup through the system file picker (SAF).
+#
+# Usage:
+#   - runFlow:
+#       file: ../../helpers/backup-restore-via-saf.yaml
+#       env:
+#         FILE_NAME: "singularity_backup_[0-9]+.*"
+#
+# The archive lives where the person saved it — outside the app's own storage —
+# so the picker is the only way back to it. The picker is also the
+# `content://` path: the URI the system hands back is not a file, and the
+# production `FileSource` has to read it as one.
+#
+# The text is a regex and matches the whole name, so it names the file row and
+# not the preview icon, whose description carries the same name inside a
+# sentence.
+appId: com.singularity.todo
+name: backup-restore-via-saf
+---
+- tapOn:
+    id: backup_restore_button
+- extendedWaitUntil:
+    visible:
+      text: "${FILE_NAME}"
+    timeout: 10000
+- tapOn:
+    text: "${FILE_NAME}"
+# The restore asks before it overwrites the profile — the dialog carries the
+# shared `dialog_confirm` tag, so the flow names the button and not the
+# words on it (the words are the user's and are translated).
+- extendedWaitUntil:
+    visible:
+      id: dialog_confirm
+    timeout: 8000
+- tapOn:
+    id: dialog_confirm
+# The restore reports itself in a snackbar. The text the flow used to wait for
+# ("Restore completed") is not the text the app emits ("Restore complete"), and
+# it is translated on this device besides — so the tag is what the flow waits
+# for.
+- extendedWaitUntil:
+    visible:
+      id: snackbar_message
+    timeout: 8000

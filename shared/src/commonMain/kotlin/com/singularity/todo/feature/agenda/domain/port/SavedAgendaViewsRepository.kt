@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.agenda.domain.port
 
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.GenericUserScopedRepository
 import com.singularity.todo.feature.agenda.SavedAgendaViewId
 import com.singularity.todo.feature.agenda.domain.model.SavedAgendaView
@@ -38,6 +39,8 @@ interface SavedAgendaViewsRepository : GenericUserScopedRepository<SavedAgendaVi
      * @return the number of rows removed.
      */
     suspend fun deleteAllForCurrentProfile(): Result<Int>
+
+    suspend fun deleteAllForUser(userId: UserId): Result<Int>
 
     /**
      * Duplicates a [SavedAgendaView] into a different user profile.

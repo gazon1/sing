@@ -42,10 +42,10 @@ GRADLEW = ROOT / "gradlew"
 _added = str(SCRIPTS_SRC) not in sys.path
 if _added:
     sys.path.insert(0, str(SCRIPTS_SRC))
-from emulator.maestro._flow import suite_selection  # noqa: E402
-from emulator.maestro._device import resumed_activity_line  # noqa: E402
-from emulator.maestro._types import APP_ID  # noqa: E402
 from emulator._startup import prepare_device  # noqa: E402
+from emulator.maestro._device import resumed_activity_line  # noqa: E402
+from emulator.maestro._flow import suite_selection  # noqa: E402
+from emulator.maestro._types import APP_ID  # noqa: E402
 
 if _added:
     sys.path.remove(str(SCRIPTS_SRC))
@@ -70,13 +70,14 @@ YELLOW = lambda s: _col("0;33", s)
 # ── subprocess helpers ──────────────────────────────────────────────────────────
 
 def try_run(args: list[str], **kwargs) -> subprocess.CompletedProcess | None:
-    """Run a command, or return None on failure."""
-    try:
-        kwargs.setdefault("stdout", subprocess.PIPE)
-        kwargs.setdefault("stderr", subprocess.PIPE)
-        return subprocess.run(args, text=True, **kwargs)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+    """Run a command, or return None on failure.
+
+    Delegates to the shared emulator primitive. Returns CompletedProcess even on
+    non-zero exit (caller decides meaning); returns None only on OSError/timeout.
+    """
+    from emulator._device import run_captured
+
+    return run_captured(args, **kwargs)
 
 
 # ── Device acquisition (delegates to scripts/src/emulator) ────────────────────
@@ -87,37 +88,31 @@ def ensure_device(serial: str | None = None) -> str | None:
     Matches the approach of run-android-ui-tests.py: PYTHONPATH must include
     scripts/src so the emulator module is importable.
     """
-    env = {**os.environ}
-    if serial:
-        env["SERIAL"] = serial
-    env["PYTHONPATH"] = os.pathsep.join(
-        filter(None, [str(SCRIPTS_SRC), env.get("PYTHONPATH", "")])
+    from emulator._device import ensure_device_via_cli
+
+    return ensure_device_via_cli(
+        serial=serial,
+        root=ROOT,
+        scripts_src=SCRIPTS_SRC,
+        python=sys.executable,
     )
-    try:
-        result = subprocess.run(
-            [sys.executable, "-m", "emulator"],
-            cwd=ROOT,
-            env=env,
-            text=True,
-            check=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        return result.stdout.strip().splitlines()[-1]
-    except subprocess.CalledProcessError as exc:
-        sys.stderr.write(exc.stderr or "")
-        sys.stderr.flush()
-        return None
-    except OSError:
-        return None
 
 
 def device_alive(serial: str) -> bool:
-    """Check device is responsive via adb."""
-    state = try_run(["adb", "-s", serial, "get-state"])
-    ping = try_run(["adb", "-s", serial, "shell", "echo", "ping"])
-    return (state is not None and state.returncode == 0 and "device" in (state.stdout or "")
-            and ping is not None and ping.returncode == 0 and "ping" in (ping.stdout or ""))
+    """Check device is responsive via adb (get-state + echo ping)."""
+    # Preserve legacy behaviour: substring match, no explicit timeout (try_run default).
+    from emulator._device import run_captured
+
+    state = run_captured(["adb", "-s", serial, "get-state"])
+    ping = run_captured(["adb", "-s", serial, "shell", "echo", "ping"])
+    return (
+        state is not None
+        and state.returncode == 0
+        and "device" in (state.stdout or "")
+        and ping is not None
+        and ping.returncode == 0
+        and "ping" in (ping.stdout or "")
+    )
 
 
 # ── APK installation ───────────────────────────────────────────────────────────

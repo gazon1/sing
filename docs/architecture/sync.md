@@ -7,8 +7,22 @@
 >
 > Moved out of the skill `singularity-todo-sync` on 2026-10-15; the reason is recorded in
 > `docs/decisions/2026-10-15-reference-skills-become-documents.md`.
+>
+> The protocol of recovery — when the cursor may move, how a client catches up on a
+> document type it gained late, how the profile snapshot and the event feed are
+> reconciled, and how the server makes the snapshot boundary a real commit watermark —
+> is specified in
+> [`specs/017-sync-recovery-and-consistent-snapshots/spec.md`](../../specs/017-sync-recovery-and-consistent-snapshots/spec.md).
+> That specification is the source of truth for those rules; this file describes the
+> current state of the code.
 
 ## Overview
+
+This file describes sync as it is today. The reusable boundary it is
+moving towards — two modules, a contract and an engine — is written down in
+`docs/architecture/sync-module-boundary.md` (ADR
+`2026-12-18-the-sync-core-is-two-modules.md`); nothing in the code has moved
+yet.
 
 Offline-first sync using Hybrid Logical Clock (HLC) timestamps + a Room-backed outbox + conflict resolution on merge. Supabase is the backend (PostgREST + Auth).
 
@@ -23,6 +37,10 @@ UI/UseCase → SyncableEntity.mutate() → HLC timestamp → SyncOutbox.enqueue(
                                                               ↓
                                     ConflictResolver.checksumEquals() → applyRemoteWins (LWW) → Room upsert
 ```
+
+The two `SyncApi` calls go over one of two wires — JSON to PostgREST, or
+Protobuf to the binary ingress, which then calls the same Postgres functions.
+The wire is picked per request; see "The two transports" below.
 
 ## Hybrid Logical Clock (HLC)
 
@@ -127,6 +145,18 @@ which fields are writable at all; `field_not_writable` is reported back and
 **not** written to the ledger, so the client does not advance its shadow past a
 value the server never took.
 
+**A client writes only the fields it knows.** The diff is taken against the
+server's row, and the server's row can carry a field this build's model has never
+heard of — a newer client wrote it. The symmetric diff would read that as a
+removal and say so with an `unset`, and the server would take it: its allowlist
+is the *newest* client's contract, so the field is writable there, and the value
+would be deleted by a client that never intended to touch it. So the operations of
+a patch are restricted to the fields this client knows and may write
+(`SyncContract.SERVER_FIELDS`): a field the contract does not name is not unset,
+and a known field the user cleared still is. Absence is not a deletion — only an
+explicit removal of a known field is. ADR
+`2026-12-18-a-client-writes-only-the-fields-it-knows`.
+
 ## SyncEngine orchestration
 
 Located: `core/sync/SyncEngine.kt`.
@@ -163,6 +193,31 @@ class SyncEngine(
     }
 }
 ```
+
+## The seed composition
+
+Located: `core/sync/SeedPlanner.kt` (the mechanics), `bootstrap/AppSeedComposition.kt`
+(the product decision).
+
+The one-time upload of the data a device already held before sign-in is two things, and
+they live in two places:
+
+- **the mechanics** — queue every document the device holds, mark the scope seeded only
+  after every one of them is queued, per (owner, profile), resumable after a partial
+  failure. That is `SeedPlanner`, and it knows about `SeedContributor` and nothing else.
+- **the composition** — which features contribute, in which order, and which of them a
+  profile is incomplete without. That is `AppSeedComposition`, and it is where the
+  feature repositories are named.
+
+The order is tasks, notes, projects, tags, tag groups — the order the receiving device
+applies the documents in, so it is kept exactly as it was. All five contributors are
+mandatory: a missing one is not a smaller seed but a permanently incomplete profile, so
+the composition refuses to be built without it. Time entries are deliberately not seeded
+(#177) — the type is appliable and still not uploaded.
+
+The declared type is checked where the documents arrive: a contributor that returns a
+document of another type fails the seed before anything is queued, so the mismatched
+document never reaches the outbox and the scope is not marked seeded.
 
 ## The refresh trigger
 
@@ -226,6 +281,274 @@ data class PushResult(
 )
 ```
 
+## The two transports: JSON and Protobuf
+
+The sync protocol speaks **two wires** and **one application path**. The JSON
+wire is the one the app has always spoken (PostgREST, JSON in and JSON out);
+the Protobuf wire is the one the binary ingress speaks (bytes in and bytes
+out). Both reach the same SQL functions, so the merge, the idempotency cache,
+the validation and the row-level policies are the server's - once.
+
+The claim is the important part: the second wire is a second **wire**, not a
+second **implementation**. A second implementation would be a second merge, and
+two merges drift.
+
+### The pieces
+
+| Piece | Where | What it is |
+|---|---|---|
+| The contract | `proto/sync/v1/sync.proto`, module `:sync-proto` | The schema (one version, `sync.v1`), the Kotlin the Wire generator writes from it, and the mapping between the contract's value type and JSON. |
+| The shared arguments | `shared/src/commonMain/.../core/sync/SyncRpcPayload.kt` | The builders and readers of the RPC arguments. BOTH transports use them, so the server reads one request shape. |
+| The client | `shared/src/commonMain/.../core/sync/binary/ProtobufSyncApiClient.kt` | `SyncApiClient` over the Protobuf wire. Same protocol model, same refusals, same `toAppError()` as the JSON client. |
+| The ingress | module `:sync-ingress` | A small Ktor service that decodes the contract's bytes, calls the SAME Postgres functions, and answers with the contract's bytes. |
+| The proof | module `:sync-integration` | The PostgreSQL suite: the same patch over both wires, against a real database. |
+
+### The rules the second wire lives by
+
+- **One set of arguments.** The Protobuf request is decoded into the protocol's
+  own model (`BatchPushRequest`) and turned into JSON by the SAME builder the
+  JSON transport uses. The database receives byte-identical arguments on both
+  wires - that is what makes the merge, the idempotency cache and the policies
+  see what they have always seen.
+- **The caller's own credentials.** The ingress forwards the `Authorization`
+  header **verbatim** to PostgREST, together with the anon key. There is no
+  service-role key anywhere in it: `auth.uid()` stays the caller, the grants
+  stay the caller's, and the row-level policies keep their meaning. No ingress
+  API takes an owner id - a user id is a claim, and a claim is something the
+  caller can write.
+- **A refusal is an answer.** A refused batch is carried in the Protobuf answer
+  and turned into the very same `AppError` the JSON client throws. The queued
+  work stays queued on both wires.
+- **Nothing is logged.** The ingress logs no payload, no header and no token.
+  The transport counts operations (`transport/operation/outcome`) and nothing
+  else.
+- **Every answer is a code.** The ingress answers with codes from one closed
+  list - `sync.unauthorized`, `sync.body_too_large`,
+  `sync.unreadable_request`, `sync.unknown_document_type`,
+  `sync.malformed_operation`, `sync.patch_without_clock`,
+  `sync.malformed_value`, `sync.malformed_answer`, `sync.backend_refused`,
+  `sync.backend_failed`, `sync.refused` - and with nothing else. The text of
+  an exception stays in the ingress: it says whatever the failure happened to
+  say - a document type, a field name, a patch id - and a code the ingress
+  does not know is answered with the generic one, so a new refusal cannot
+  start describing the inside of the server.
+- **The door is bounded.** The ingress reads at most 4 MiB of a request body:
+  a bigger one is answered with 413, is never decoded, and never reaches the
+  database. Its upstream has finite timeouts, so a database that goes quiet
+  ends the call instead of holding the request, its threads and the client's
+  connection for as long as it likes. See ADR
+  `2026-12-19-the-ingress-bounds-the-request-and-the-upstream.md`.
+- **The wire is chosen per request.** The app asks, before every sync call,
+  whether the current project has a binary ingress. It has one: the ingress
+  address sits beside the project URL and the anon key in the project's own
+  configuration. An address means Protobuf; no address means JSON, exactly as
+  before. Nothing else in the app knows which wire was used.
+- **The address may carry the token only over HTTPS.** The binary wire sends
+  the caller's own bearer token to the ingress, so an address that speaks
+  plain HTTP to somebody else's host would hand the user's session to whoever
+  is on the wire. HTTPS is therefore required, and plain HTTP is allowed only
+  on a loopback address - the one case where the request cannot leave the
+  machine. The rule is enforced where the address is stored AND immediately
+  before the request goes out, so an address stored by an older build cannot
+  start carrying tokens now. An address that fails it is refused; it does not
+  fall back to the JSON wire, because a silent downgrade would hide a broken
+  configuration behind a wire that happens to work.
+  The address is a BASE address - the path of an operation is appended to it -
+  so an address that carries a query or a fragment is refused too: the path
+  would be swallowed by the query, and every request would go to a URL that
+  is not an endpoint. A path prefix is allowed.
+- **The address is the rollback.** There is no second switch next to it:
+  clearing the ingress address puts the project back on JSON immediately. See
+  ADR `2026-12-18-the-app-syncs-over-the-binary-wire.md`.
+- **The device registry stays on JSON.** It is a registry API with its own
+  contract, and the ingress proxies the document contract only.
+- **The server is not touched.** The ingress calls the same Postgres
+  functions with the same arguments as the JSON transport. The merge, the
+  idempotency cache and the policies stay in the database, once.
+
+### What is left to do
+
+The end state of this feature is ONE wire: the JSON client is deleted and the
+app speaks Protobuf only. That step is not taken yet, and the reason is not
+caution but arithmetic - the binary ingress is not deployed anywhere yet, so
+deleting the JSON client would leave every user without sync.
+
+Instead of a checklist, the removal has a gate: `scripts/check-sync-json-removal.py`
+reads `config/sync-rollout-state.json` and fails the build if the JSON sync
+client is gone while the Protobuf traffic share is below 0.99, the Protobuf
+failure rate is above 0.01, or the support window for the old clients has not
+ended. A missing number is a failed number. The gate runs in CI and in the
+local check suite, so the removal happens when the numbers say so, and not
+when somebody remembers.
+
+The transport metrics (`SyncTransportMetrics`) record which wire was used and
+how it ended, so those numbers can be collected at all. #3764 owns the usage
+metrics and the support window; the gate above only holds the removal until
+they are measured.
+
+### How it is proven
+
+- `:sync-ingress`'s `SyncTransportContractTest` is transport-NEUTRAL: it drives
+  the same scenario through the JSON client and through the Protobuf client (the
+  latter through the real ingress codec) and compares both the answers and the
+  arguments that reached the database.
+- `:sync-integration`'s `PostgresSyncTransportIntegrationTest` is the same claim
+  against a real PostgreSQL with this repository's sync schema applied: the same
+  document, the same event, the same cursor, ONE idempotency cache across the
+  wires, and the same owner isolation. The suite needs a DSN
+  (`-Psync.postgres.dsn=...`) and is NOT wired into `check`: it fails without a
+  database rather than skipping, because a silent green is the one thing it
+  must not be.
+
+See ADR `2026-12-18-the-sync-protobuf-contract-speaks-documents-as-values.md`,
+ADR `2026-12-18-the-binary-sync-ingress-is-a-kotlin-service.md` and ADR
+`2026-12-18-the-protobuf-transport-is-a-second-wire.md`.
+
+## Capabilities-aware sync and the device registry
+
+The protocol grows document types over time, and devices of one account update
+independently. `DocType.Profile` is the first type added after release, so
+compatibility is expressed as an explicit capability set rather than a single
+protocol version:
+
+- `SyncContract.LEGACY_CAPABILITIES` is the six pre-profile types; it is written
+  explicitly and is **not** `DocType.entries`. `CURRENT_CAPABILITIES` adds
+  `Profile`. `wireCapabilityKeys()` serialises them as a sorted JSON array.
+- `SupabaseSyncApiClient.getEventsSincePage()` sends `p_capabilities` and reads
+  `{events, nextLsn, hasMore}`. Old clients keep calling `sync_events_since`
+  without the parameter and get the old array response filtered to legacy types;
+  that legacy call also records an account-level observation in
+  `sync_legacy_clients`.
+- The server window is the first `limit` events regardless of type. Events this
+  client does not support advance `nextLsn` instead of pinning the cursor, and
+  `hasMore` says whether any window remains. A supported event that stalls the
+  pull still holds the cursor before it.
+- Because a legacy client's cursor can pass profile events it never received,
+  the new client fetches `sync_profile_snapshot()` once per process before the
+  feed. The owner-scoped snapshot includes live profile documents and tombstones,
+  is applied idempotently through the profile pull handler, and a failure leaves
+  the cursor unchanged for the next retry. This is profile recovery, not an
+  acknowledgement protocol. The snapshot also states the `boundaryLsn` it was
+  taken at (the account's newest event when it was read); the profile events at
+  or below that boundary are superseded by the snapshot and are not applied on
+  top of it. A server that states no boundary supersedes nothing.
+- The boundary is a **commit watermark**, and the server has to make that true:
+  `sync_events.lsn` comes from a sequence, and a sequence orders calls, not
+  commits. `sync_batch_apply()` and `sync_profile_snapshot()` therefore take
+  the same transaction advisory lock, keyed by the account
+  (`sync_owner_lock_key()`), before they touch anything. The snapshot then
+  either waits for a write in flight — and sees it — or the write waits for the
+  snapshot, and its event lands above the boundary. Either way no event is
+  skipped as "covered by the snapshot" while the snapshot does not carry it.
+  The lock is per account, so two accounts never wait for each other. See ADR
+  `2026-12-18-the-owner-lock-serializes-sync-writes-and-the-profile-snapshot.md`.
+- `sync_devices` is the account's device registry, keyed by
+  `(owner_id, device_id)`. Its RPCs derive `owner_id` from `auth.uid()`:
+  `sync_register_device` upserts the installation's name, platform, app version,
+  protocol version, capabilities and `last_seen_at`; `sync_list_devices` returns
+  server-computed `active`/`needsUpdate`/`missingCapabilities` plus the separate
+  aggregate `legacyObservation`; `sync_delete_device` removes only the caller's
+  device entry and never touches documents, sync history, local data, sign-in
+  state or authorization sessions (session revocation is a separate mechanism).
+  Another installation's registration or capabilities handshake never clears the
+  account-level legacy observation; it expires only by the freshness window.
+- The installation UUID comes from `DeviceIdProvider.getOrInitStableDeviceId()`
+  (the persisted `sync_device_id` in `DataStoreSessionStore`); the HLC node id
+  still adds a per-process suffix. `DeviceRegistrationService` runs inside
+  `SyncEngine.syncOnce()`, throttled to five minutes, and a registry failure is
+  reported without stopping push/pull.
+- Freshness is the single 30-day window in `SyncContract.DEVICE_ACTIVE_WINDOW_DAYS`
+  and the matching SQL `sync_device_active_window()`. The UI shows activity and
+  compatibility separately in the Sync settings tab's Devices section.
+
+See ADR `2026-12-17-capabilities-device-registry-and-legacy-clients`.
+
+## The protocol version the server enforces
+
+The client sends a `protocolVersion` on every patch, and the server reads it
+before it applies anything: `sync_protocol_policy()` states the versions the
+server accepts (`minProtocolVersion`..`maxProtocolVersion`) and the version it
+emits (`currentProtocolVersion`).
+
+- The gate runs over the **whole batch** before any of it is applied. A batch
+  holding one incompatible patch is refused as a whole — the supported patches in
+  it are not applied either, so a cycle cannot be half-applied.
+- The version a patch speaks has **three states**, not two. A patch that says
+  nothing about its version is a legacy patch and gets the oldest accepted
+  version. A patch that says a whole number is checked against the accepted
+  range. A patch that says something the server cannot read — `"abc"`, `-1`,
+  `1.5`, `null`, `true`, `{}` — is refused: it is a request the server cannot
+  understand, not an old client. A version that does not fit an integer is
+  refused too, and it never makes the server raise.
+- The refusal is machine-readable: `rejected`, `error`
+  (`unsupported_protocol_version`), the version the batch spoke, the accepted
+  range, and `updateRequired`. A version the server could not read is left out
+  of the refusal rather than guessed at. The client turns the refusal into the
+  app-level failure `sync.protocol_unsupported`, which is not a transient one.
+- The client's queued work **stays queued** when the batch is refused. The edit
+  is the user's, the fix is a newer build rather than another attempt, and
+  deleting or dead-lettering the row would lose it or bury it.
+- A patch id that was **already applied** is answered from the idempotency table
+  and mutates nothing, so its version does not gate the batch: a client retrying
+  an old patch after the policy moved on gets its original answer.
+- The events the server emits carry the server's own protocol version. There is
+  one version, not two: `EVENT_SCHEMA_VERSION`, a second constant for the same
+  number, was never used and is gone.
+
+The device registry is **not** the gate: it is compatibility information for the
+settings screen, and a device that never registered can still push.
+
+See ADR `2026-12-18-the-server-enforces-the-protocol-version.md`.
+
+## The cursor holds at an event this build cannot read
+
+The cursor decides whether an event is ever seen again, so it has to be right
+about *who else could send it*. An event written by a newer client — a protocol
+version this build does not speak, or a payload it cannot decode — will not be
+sent again by anybody: the client that wrote it believes it succeeded. The
+server keeps the event, so the only party that can still apply it is a build
+that can read it.
+
+So the cursor **holds** there:
+
+| Outcome | Meaning | Cursor |
+|---|---|---|
+| `Applied` | the row was written | advances |
+| `Skipped` | unusable, but the sender repairs and re-pushes it | advances |
+| `Failed` | a transient write failure — a retry may help | holds |
+| `Unsupported` | this build cannot read it, and nobody will send it again | holds |
+
+An `Unsupported` event stops the pull: the events after it are newer than it,
+and applying them over a hole would leave a state no ordering of the feed could
+explain. The pull fails with the code `sync.unsupported_event` — a standing
+condition about the server (this app is too old; an app update ends it), as
+against `sync.pull_stalled`, which is a per-event failure that may clear on its
+own. The next pull is offered the same event again, and a build that can read
+it applies it then.
+
+The server's capability filter is unaffected: rows the server filtered out for
+this client still advance `nextLsn`, so a client that never receives a type it
+does not know is not pinned by them.
+
+## Catch-up for a type the client gained late
+
+The server filters the feed by capability, so a client that did not know a type
+never received that type's events, and its cursor moved past them. How it
+catches up depends on the type, and the answer is declared per type in
+`SyncContract.CATCH_UP` — in code, because a rule that lives only in a document
+is a rule the next document type ships without:
+
+| Type | Catch-up |
+|---|---|
+| `task`, `note`, `project`, `tag`, `tag_group`, `time_entry` | `AlwaysReceived` — they existed before capabilities, so every build that understands them has received their events from the beginning |
+| `profile` | `ServerSnapshot` — the account's profile documents, with tombstones |
+
+It is a table and not a framework: there is one snapshot shape today, and a
+second type that needs a snapshot of its own is what would make a shared
+mechanism worth building. A type added from now on brings its own recovery.
+
+See ADR `2026-12-18-the-pull-cursor-holds-at-an-event-this-build-cannot-read`.
+
 ## Sync columns as @Embedded (R6)
 
 Use the `@Embedded SyncColumns` pattern to avoid duplicating 6 fields across 4 entities:
@@ -269,6 +592,28 @@ class TwoDeviceHarness {
 }
 ```
 
+**Server-side SQL tests.** The client cannot check the server's half of the
+protocol, so it is checked against a real PostgreSQL:
+
+- `infra/supabase/tests/2026-12-18-sync-cursor-hold-replay-regression.sql` —
+  the server delivers an event the client cannot read (it does not filter by
+  protocol version), and the client's refusal consumes nothing: the next pull
+  from the same cursor is offered the same event again, and the row stays in
+  `sync_events`.
+- `infra/supabase/tests/2026-12-18-sync-profile-snapshot-boundary-regression.sql`
+  — the profile snapshot names the boundary it was taken at (`boundaryLsn`),
+  carries the tombstones, and the capability filter removes nothing from the
+  server. It also reproduces the race the boundary has to survive: a write that
+  took a smaller LSN and is still in flight, a snapshot read between two
+  commits, and the write that waits for the snapshot instead. The concurrency
+  is real — independent connections and transactions through `dblink` — so the
+  test fails without the lock.
+
+The cursor-hold test runs in one transaction and rolls it back; the boundary
+test applies the migrations committed (other connections must see the schema)
+and cleans up its own accounts. The commands are in
+`docs/architecture/local-stack.md`.
+
 ## Key Files
 
 | File | Purpose |
@@ -279,15 +624,21 @@ class TwoDeviceHarness {
 | `core/sync/SyncShadow.kt` | Confirmed + in-flight state, keyed by (owner, profile, type, id) |
 | `core/sync/SyncOutbox.kt` | Room-backed outbox queue |
 | `core/sync/SyncEngine.kt` | Orchestration: push → pull; per-(owner, profile) state |
-| `core/sync/SeedPlanner.kt` | One-time upload of data that existed before sign-in |
+| `core/sync/SeedPlanner.kt` | The one-time upload itself: queue everything, mark the scope last |
+| `core/sync/SeedContributor.kt` | The seam: what a feature contributes to the seed |
+| `bootstrap/AppSeedComposition.kt` | Which features seed, in which order, and which are mandatory |
 | `core/sync/SyncApi.kt` | Transport interface — no method takes an owner id |
 | `core/sync/SyncRpc.kt` | One-method port the transport is built over |
 | `core/sync/SyncWire.kt` | Wire names and the refusals a malformed response gets |
+| `core/sync/binary/RoutingSyncApiClient.kt` | Picks the wire per request: Protobuf when the project has an ingress, JSON otherwise |
+| `core/sync/binary/SyncIngressProvider.kt` | Where the project's ingress address comes from |
+| `scripts/check-sync-json-removal.py` | The gate: the JSON client may go only with measured numbers behind it |
 | `core/refresh/RefreshCoordinator.kt` | The one owner of a refresh: archive first, then one sync cycle |
 | `core/refresh/RefreshableContent.kt` | The gesture every screen wraps its content in |
 | `core/database/Entities.kt` | TaskEntity, NoteEntity, ProjectEntity, TagEntity (with sync columns) |
 | `shared/src/jvmTest/.../core/sync/HlcTest.kt` | HLC unit tests |
 | `shared/src/jvmTest/.../core/sync/BuildPatchDiffTest.kt` | One-field edit yields one operation; a stale response cannot promote a superseded patch |
+| `shared/src/jvmTest/.../core/sync/SyncPatchBuilderUnknownFieldTest.kt` | A patch names only the fields this client knows; a field a newer client wrote is not unset |
 | `shared/src/jvmTest/.../core/sync/SyncApiClientTest.kt` | Wire parsing, 64-bit log positions, RPC failure as an AppError |
 | `shared/src/jvmTest/.../core/sync/SharedSyncServer.kt` | The shared in-memory server: it merges patches per field, the way the Postgres functions do |
 | `shared/src/jvmTest/.../core/sync/SyncProtocolTest.kt` | End-to-end sync protocol tests |

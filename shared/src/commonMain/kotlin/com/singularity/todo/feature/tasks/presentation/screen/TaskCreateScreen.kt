@@ -1,14 +1,28 @@
 package com.singularity.todo.feature.tasks.presentation.screen
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.CollectEvents
 import com.singularity.todo.core.ui.components.DiscardChangesDialog
 import com.singularity.todo.core.ui.components.ImeAwareBackHandler
@@ -18,8 +32,11 @@ import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.search.domain.port.InternalLinkRepository
 import com.singularity.todo.feature.tags.TagId
+import com.singularity.todo.feature.tasks.domain.state.TaskCreateDiscardState
+import com.singularity.todo.feature.tasks.domain.state.TaskCreateError
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateSeed
+import com.singularity.todo.feature.tasks.domain.state.TaskCreateUiEvent
 import com.singularity.todo.feature.tasks.domain.state.TaskEditorSheet
 import com.singularity.todo.feature.tasks.domain.state.TaskTitleValidation
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskCreateEditorContent
@@ -29,9 +46,12 @@ import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateViewM
 import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.datetime.LocalDate
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.task_recurrence_dropped
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -72,6 +92,8 @@ fun TaskCreateScreen(
     val navigator = LocalTasksNavigator.current
 
     val state by vm.stateFlow.collectAsStateWithLifecycle()
+    val discardState by vm.discardState.collectAsStateWithLifecycle()
+    val createError by vm.createError.collectAsStateWithLifecycle()
     val projectsRepo: ProjectsRepository = koinInject()
     val internalLinkRepo: InternalLinkRepository = koinInject()
     val projects by projectsRepo.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
@@ -87,12 +109,22 @@ fun TaskCreateScreen(
 
     var showDiscard by remember { mutableStateOf(false) }
     var isNavigatingBack by remember { mutableStateOf(false) }
+    // Whether the person has thrown the draft away. Set the moment they
+    // confirm it, so the editor is closed from that frame on — the ViewModel's
+    // own state says the same thing, but it says it a step later: the state
+    // returns to Idle when the cleanup is through, and an editor that came back
+    // for that one frame would show the thrown-away text again on its way out.
+    var discardStarted by remember { mutableStateOf(false) }
     val sheets = rememberOverlayState<TaskEditorSheet>()
 
     CollectEvents(vm.events) { event ->
-        if (event is com.singularity.todo.feature.tasks.domain.state.TaskCreateUiEvent.Saved) {
-            isNavigatingBack = true
-            navigator.back()
+        when (event) {
+            TaskCreateUiEvent.Saved,
+            TaskCreateUiEvent.DiscardCompleted,
+            -> {
+                isNavigatingBack = true
+                navigator.back()
+            }
         }
     }
 
@@ -101,11 +133,32 @@ fun TaskCreateScreen(
     // The disabled button already says what is missing, and a complaint before
     // the first keystroke reads as a screen that opened broken (UXF-12).
     //
-    // The ViewModel recomputes this message on every edit and after a refused
-    // save, and withholds it on the very first pass. Reading it from there is
-    // how "after interaction" needs no second flag here — and how a
-    // persistence failure, which is another message, does not arm this line.
-    val titleError = state.error.takeIf { it == TaskTitleValidation.REQUIRED_MESSAGE }
+    // The ViewModel says what happened — the title cannot be saved, the rule was
+    // dropped — and the screen says it in words. The wording of the title is the
+    // one the editors have always shared, so the create screen and the detail
+    // screen say the same thing about the same title (#2330).
+    val titleError =
+        if (createError == TaskCreateError.TitleRequired) {
+            TaskTitleValidation.REQUIRED_MESSAGE
+        } else {
+            null
+        }
+
+    // A failed discard keeps the editor closed: the discarded draft is still in
+    // the store, and an editor that opened over it would let the next editor
+    // restore the text the person threw away (#3380). The snackbar offers the
+    // retry that clears the keys once more — the clears are idempotent.
+    LaunchedEffect(discardState) {
+        val failed = discardState as? TaskCreateDiscardState.Failed ?: return@LaunchedEffect
+        val result =
+            snackbarHostState.showSnackbar(
+                message = failed.message,
+                actionLabel = DISCARD_RETRY_LABEL,
+            )
+        if (result == SnackbarResult.ActionPerformed) {
+            vm.onIntent(TaskCreateIntent.RetryDiscard)
+        }
+    }
 
     LaunchedEffect(state.error) {
         val message = state.error ?: return@LaunchedEffect
@@ -114,12 +167,27 @@ fun TaskCreateScreen(
         }
     }
 
+    // The recurrence rule was dropped: the draft cannot repeat on several dates,
+    // and the person is told so in the language the screen is drawn in (#2330).
+    val recurrenceDroppedMessage = stringResource(Res.string.task_recurrence_dropped)
+    LaunchedEffect(createError) {
+        if (createError == TaskCreateError.RecurrenceDropped) {
+            snackbarHostState.showSnackbar(recurrenceDroppedMessage)
+        }
+    }
+
     val guardedBack: () -> Unit = {
-        when {
-            isNavigatingBack -> Unit
-            state.isSaving -> Unit
-            state.isDirty -> showDiscard = true
-            else -> navigator.back()
+        when (
+            taskCreateBackAction(
+                isNavigatingBack = isNavigatingBack,
+                isSaving = state.isSaving,
+                discardState = discardState,
+                isDirty = state.isDirty,
+            )
+        ) {
+            TaskCreateBackAction.Ignore -> Unit
+            TaskCreateBackAction.ConfirmDiscard -> showDiscard = true
+            TaskCreateBackAction.NavigateBack -> navigator.back()
         }
     }
 
@@ -138,60 +206,128 @@ fun TaskCreateScreen(
         visible = showDiscard,
         onDiscard = {
             showDiscard = false
+            discardStarted = true
             vm.onIntent(TaskCreateIntent.Discard)
-            navigator.back()
         },
         onKeepEditing = { showDiscard = false },
     )
 
-    TaskCreateEditorContent(
-        model = taskCreateEditorModel(state = state, selectedProject = selectedProject, now = now),
-        onTitleChange = { vm.onIntent(TaskCreateIntent.TitleChanged(it)) },
-        onDescriptionChange = { vm.onIntent(TaskCreateIntent.DescriptionChanged(it)) },
-        callbacks =
-            taskCreateEditorCallbacks(
-                onIntent = vm::onIntent,
-                onBack = guardedBack,
-                onShowSheet = sheets::show,
-                searchInternalLinks = { query -> searchTaskCreateInternalLinks(internalLinkRepo, query) },
-            ).copy(
-                bottomBar = {
-                    TaskSaveBar(
-                        isEnabled = state.isSaveEnabled,
-                        isLoading = state.isSaving,
-                        // The save writes the draft, and the draft is fed by the
-                        // fields' pushes: flush both before the write, or a save in
-                        // the same frame as the last keystroke writes the text from
-                        // before it.
-                        onSaveClick = {
-                            titleFlush.flush()
-                            descriptionFlush.flush()
-                            vm.onIntent(TaskCreateIntent.SaveClicked)
-                        },
-                    )
+    // The editor is on screen only while there is a draft to edit. Once the
+    // person threw it away, the editor is replaced by the panel that says what
+    // the cleanup is doing: an editor that still took edits would put the
+    // thrown-away text back into the store, and a save would create the task the
+    // person just discarded (#3380).
+    if (!discardStarted && discardState is TaskCreateDiscardState.Idle) {
+        TaskCreateEditorContent(
+            model = taskCreateEditorModel(state = state, selectedProject = selectedProject, now = now),
+            onTitleChange = { vm.onIntent(TaskCreateIntent.TitleChanged(it)) },
+            onDescriptionChange = { vm.onIntent(TaskCreateIntent.DescriptionChanged(it)) },
+            callbacks =
+                taskCreateEditorCallbacks(
+                    onIntent = vm::onIntent,
+                    onBack = guardedBack,
+                    onShowSheet = sheets::show,
+                    searchInternalLinks = { query -> searchTaskCreateInternalLinks(internalLinkRepo, query) },
+                ).copy(
+                    bottomBar = {
+                        TaskSaveBar(
+                            isEnabled = state.isSaveEnabled,
+                            isLoading = state.isSaving,
+                            // The save writes the draft, and the draft is fed by the
+                            // fields' pushes: flush both before the write, or a save in
+                            // the same frame as the last keystroke writes the text from
+                            // before it.
+                            onSaveClick = {
+                                titleFlush.flush()
+                                descriptionFlush.flush()
+                                vm.onIntent(TaskCreateIntent.SaveClicked)
+                            },
+                        )
+                    },
+                ),
+            titleSource = state.draft.titleSource,
+            descriptionSource = state.draft.descriptionSource,
+            titleFlush = titleFlush,
+            descriptionFlush = descriptionFlush,
+            now = now,
+            titleError = titleError,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            sheets = sheets,
+            // The capture case opens the keyboard by itself: the editor was opened to
+            // take a title, and a tap to get the keyboard is a tap between the person
+            // and the thing they came to do.
+            //
+            // A `draftKey` means a prepared draft — the agenda section, the agenda
+            // multi-date and the calendar multi-date flows, each of which writes the
+            // draft before opening the editor. Those keep the old behaviour: the focus
+            // follows a tap. The rule is an invariant of today's callers rather than a
+            // type, so if a capture flow ever needs its own draft key, the inference
+            // has to be replaced by an explicit flag before that lands
+            // (`docs/decisions/2026-11-16-quick-add-capture-path.md`).
+            autoFocusTitle = draftKey == null,
+        )
+    } else {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            TaskCreateDiscardPanel(
+                discardState = discardState,
+                onRetry = { vm.onIntent(TaskCreateIntent.RetryDiscard) },
+            )
+            // The snackbar lives with the panel: the editor is off the screen in
+            // this state, so a host inside it would have nothing to show the
+            // failed cleanup and its retry in.
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+    }
+}
+
+/**
+ * What the create editor shows while the discarded draft is being deleted.
+ *
+ * The editor itself is not on screen: the person threw the draft away, and an
+ * editor that still took edits would write the thrown-away text back into the
+ * store — the very resurrection this cleanup exists to prevent (#3380). The
+ * panel says what is happening, and a failed cleanup offers the retry that
+ * clears the keys once more; the clears are idempotent.
+ */
+@Composable
+private fun TaskCreateDiscardPanel(
+    discardState: TaskCreateDiscardState,
+    onRetry: () -> Unit,
+) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .padding(24.dp)
+                .testTag(TestTags.TASK_CREATE_DISCARD_PANEL),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text =
+                when (discardState) {
+                    is TaskCreateDiscardState.Failed -> discardState.message
+
+                    TaskCreateDiscardState.Discarding,
+                    TaskCreateDiscardState.Idle,
+                    -> DISCARD_IN_PROGRESS_MESSAGE
                 },
-            ),
-        titleSource = state.draft.titleSource,
-        descriptionSource = state.draft.descriptionSource,
-        titleFlush = titleFlush,
-        descriptionFlush = descriptionFlush,
-        now = now,
-        titleError = titleError,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        sheets = sheets,
-        // The capture case opens the keyboard by itself: the editor was opened to
-        // take a title, and a tap to get the keyboard is a tap between the person
-        // and the thing they came to do.
-        //
-        // A `draftKey` means a prepared draft — the agenda section, the agenda
-        // multi-date and the calendar multi-date flows, each of which writes the
-        // draft before opening the editor. Those keep the old behaviour: the focus
-        // follows a tap. The rule is an invariant of today's callers rather than a
-        // type, so if a capture flow ever needs its own draft key, the inference
-        // has to be replaced by an explicit flag before that lands
-        // (`docs/decisions/2026-11-16-quick-add-capture-path.md`).
-        autoFocusTitle = draftKey == null,
-    )
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        if (discardState is TaskCreateDiscardState.Failed) {
+            Button(
+                onClick = onRetry,
+                modifier = Modifier.testTag(TestTags.TASK_CREATE_DISCARD_RETRY),
+            ) {
+                Text(DISCARD_RETRY_LABEL)
+            }
+        }
+    }
 }
 
 @Composable
@@ -207,3 +343,61 @@ private fun DiscardChangesDialogHost(
         )
     }
 }
+
+/**
+ * The label of the button that runs the discard cleanup again.
+ *
+ * The cleanup can fail — the store was down, the write was refused — and the
+ * discarded draft is still in the store while it did. The editor stays open and
+ * offers the retry, because the alternative is a discarded draft that the next
+ * editor restores (#3380).
+ */
+private const val DISCARD_RETRY_LABEL = "Retry"
+
+/**
+ * What the panel says while the cleanup runs.
+ *
+ * The editor is not on screen in that state, so this is the only thing the
+ * person sees — and it has to say that the editor is waiting for the store, not
+ * that it is broken.
+ */
+private const val DISCARD_IN_PROGRESS_MESSAGE = "Discarding the draft…"
+
+/**
+ * What a Back press does on the create editor.
+ */
+internal enum class TaskCreateBackAction {
+    /** The editor stays: the press asks for nothing and does nothing. */
+    Ignore,
+
+    /** The press asks whether the changes are thrown away. */
+    ConfirmDiscard,
+
+    /** The press leaves the editor. */
+    NavigateBack,
+}
+
+/**
+ * What a Back press does, given what the editor is doing.
+ *
+ * A Back press is ignored while the editor is on its way out ([isNavigatingBack]),
+ * while a save is in flight ([isSaving]) and while the discard cleanup runs or
+ * has failed ([discardState]).
+ *
+ * The cleanup is the case that matters: the discarded draft is still in the
+ * store while the clear runs — and it is still there when the clear failed —
+ * and an editor that closed over it would let the next editor restore the text
+ * the person threw away (#3380). A failed cleanup is therefore a state the
+ * editor cannot leave either: the only way out of it is the retry.
+ */
+internal fun taskCreateBackAction(
+    isNavigatingBack: Boolean,
+    isSaving: Boolean,
+    discardState: TaskCreateDiscardState,
+    isDirty: Boolean,
+): TaskCreateBackAction =
+    when {
+        isNavigatingBack || isSaving || discardState !is TaskCreateDiscardState.Idle -> TaskCreateBackAction.Ignore
+        isDirty -> TaskCreateBackAction.ConfirmDiscard
+        else -> TaskCreateBackAction.NavigateBack
+    }

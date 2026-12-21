@@ -56,7 +56,8 @@ time, and for each one asked: whose rows are these, and would a profile that
 has just been reset have them?
 
 The verdicts are not a judgement call left to the reader: they are stated
-twice, once here and once in `ProfileWipePlan` (`core/wipe/ProfileWipePlan.kt`),
+twice, once here and once in `ProfileWipePlan`
+(`shared/src/commonMain/kotlin/com/singularity/todo/application/profile/ProfileWipePlan.kt`),
 and `scripts/ci/check-profile-reset-inventory.py` fails when the two, the Room schema
 and this document disagree. The gate is the point of the exercise — an
 exception list that nothing checks is an exception list that rots.
@@ -68,23 +69,23 @@ schema rather than believed.
 
 ## The inventory
 
-Thirty-four tables. Twenty-one are wiped, nine are left alone, four are emptied
-by consequence, and none is unresolved.
+Thirty-eight tables. Twenty-three are wiped, eleven are left alone, four are
+emptied by consequence, and none is unresolved.
 
 ### 1. Wiped — profile content the reset reaches
 
 | Table | Verdict | Why it is profile content | How the reset reaches it |
 |---|---|---|---|
-| `tasks` | wiped | The task is the profile's content proper. | `TaskRepository.deleteAllForCurrentProfile()` |
-| `task_tags` | wiped | The link between a task and a tag; it hangs off a task and goes with it. | `TaskRepository.deleteAllForCurrentProfile()` |
-| `task_dependencies` | wiped | The link between a task and what it depends on. | `TaskRepository.deleteAllForCurrentProfile()` |
-| `checklist_items` | wiped | A checklist item belongs to a task and is a row the next flow reads through the task. | `TaskRepository.deleteAllForCurrentProfile()` |
-| `notes` | wiped | A note is the profile's content proper. | `NotesRepository.deleteAllForCurrentProfile()` |
-| `projects` | wiped | A project is the profile's content proper. | `ProjectsRepository.deleteAllForCurrentProfile()` |
-| `project_tag_groups` | wiped | The link between a project and the tag groups it inherits; it hangs off a project. | `ProjectsRepository.deleteAllForCurrentProfile()` |
-| `agenda_views` | wiped | A saved agenda view is something the user made. | `SavedAgendaViewsRepository.deleteAllForCurrentProfile()` |
-| `tags` | wiped | A tag is something the user made, and it is its own row — it survives a wipe that only follows tasks. | `TagsRepository.deleteAllForCurrentProfile()` |
-| `tag_groups` | wiped | A tag group is something the user made, and it is its own row. | `TagGroupRepository.deleteAllForCurrentProfile()` |
+| `tasks` | wiped | The task is the profile's content proper. | `TaskRepository.deleteAllForUser(userId)` |
+| `task_tags` | wiped | The link between a task and a tag; it hangs off a task and goes with it. | `TaskRepository.deleteAllForUser(userId)` |
+| `task_dependencies` | wiped | The link between a task and what it depends on. | `TaskRepository.deleteAllForUser(userId)` |
+| `checklist_items` | wiped | A checklist item belongs to a task and is a row the next flow reads through the task. | `TaskRepository.deleteAllForUser(userId)` |
+| `notes` | wiped | A note is the profile's content proper. | `NotesRepository.deleteAllForUser(userId)` |
+| `projects` | wiped | A project is the profile's content proper. | `ProjectsRepository.deleteAllForUser(userId)` |
+| `project_tag_groups` | wiped | The link between a project and the tag groups it inherits; it hangs off a project. | `ProjectsRepository.deleteAllForUser(userId)` |
+| `agenda_views` | wiped | A saved agenda view is something the user made. | `SavedAgendaViewsRepository.deleteAllForUser(userId)` |
+| `tags` | wiped | A tag is something the user made, and it is its own row — it survives a wipe that only follows tasks. | `TagsRepository.deleteAllForUser(userId)` |
+| `tag_groups` | wiped | A tag group is something the user made, and it is its own row. | `TagGroupRepository.deleteAllForUser(userId)` |
 | `task_reminders` | wiped | A reminder outlives the task it belongs to — the row is not removed when the task is. | `ReminderDao.deleteAllForUser(userId)` |
 | `project_reminders` | wiped | A project reminder outlives the project it belongs to. | `ProjectReminderDao.deleteAllForUser(userId)` |
 | `time_entries` | wiped | A time entry is a record the user made against a task, and it is its own row. | `TimeEntryDao.deleteAllForUser(userId)` |
@@ -107,6 +108,8 @@ by consequence, and none is unresolved.
 | `llm_usage` | not profile content | The usage log is an accounting record of what the AI cost — an append-only ledger of calls, tokens and micros. It is not something the user made and does not want deleted; it is the thing that makes the cost of the feature visible. |
 | `remote_configs` | not profile content | The account's server configuration (the Supabase URL and the anonymous key). It is configuration, not content, and it is not scoped to a profile. |
 | `remote_config_cache` | not profile content | A cache of the configuration above. A cache is rebuilt on demand; deleting it costs a fetch and buys nothing. |
+| `attachment_cleanup` | not profile content | It is the device-local cleanup outbox for attachment paths whose rows were just deleted. A reset must not wipe it. |
+| `profile_cleanup_obligation` | not profile content | It is the journal of the work a profile wipe owes outside the database — the drafts of a deleted profile, which are still in the settings store until the work is done. A reset must not wipe it: wiping the journal would drop the promise that the drafts are still owed. The rows are removed one by one, when the work they describe has been paid. |
 | `sync_state` | not profile content | The sync engine's own bookkeeping: the last log sequence number it applied, and whether the first seed is done. Clearing it makes the next pull re-download everything the reset just removed — the reset would undo itself. |
 | `sync_shadow` | not profile content | The sync engine's record of what the server is known to hold, keyed by (owner, profile). It is the base the planner diffs against, not content. |
 | `sync_outbox` | not profile content | The queue of patches waiting to go to the server. The reset's own repository deletes enqueue there — that is how the server learns the tasks are gone — so clearing the queue after the wipe would discard the patches that make the wipe stick. |
@@ -154,10 +157,10 @@ Before it grew, the reset reached five things through four repository calls:
 tasks, notes, projects and saved agenda views (and the drafts, which are not in
 the database at all). Those four calls also took the rows hanging off them —
 the task's tag references, its dependencies and its checklist items, the
-project's tag-group links — so eight of the thirty tables were reached, and
-twenty-two were not.
+project's tag-group links — so eight of the thirty-eight tables were reached,
+thirty were not.
 
-Of those twenty-two, thirteen were profile content a flow can leave behind
+Of those thirty, thirteen were profile content a flow can leave behind
 without creating a task, and the reset now reaches them: `tags`, `tag_groups`,
 `task_reminders`, `project_reminders`, `time_entries`, `saved_searches`,
 `attachments`, `attachment_annotations`, `ai_proposal`, `ai_proposal_item`,
@@ -165,10 +168,11 @@ without creating a task, and the reset now reaches them: `tags`, `tag_groups`,
 Later additions to the schema (`chat_conversations`, `chat_messages`) are also
 profile content and are reached by the same wipe.
 
-The other nine are the tables a profile reset must not touch, and they are the
+The other eleven are the tables a profile reset must not touch, and they are the
 second section of this inventory: `profiles`, `llm_usage`, `remote_configs`,
-`remote_config_cache`, `sync_state`, `sync_shadow`, `sync_outbox`,
-`sync_dead_letter` and `calendar_sync_state`. They were not reached before this
+`remote_config_cache`, `attachment_cleanup`, `profile_cleanup_obligation`,
+`sync_state`, `sync_shadow`, `sync_outbox`, `sync_dead_letter` and
+`calendar_sync_state`. They were not reached before this
 change either, and they are not reached now — for the reasons given there.
 
 The four index tables of the third section came later, with the full-text
@@ -203,6 +207,24 @@ substitutes for the other.
 | Piece | Where |
 |---|---|
 | The port | `core/wipe/ContentResetter.kt` |
-| The implementation | `core/wipe/ProfileContentResetter.kt` |
-| The list of tables | `core/wipe/ProfileWipePlan.kt` |
+| The implementation | `application/profile/ProfileContentResetCoordinator.kt` |
+| The list of tables | `application/profile/ProfileWipePlan.kt` |
 | The entry point | `androidApp/src/debug/kotlin/com/singularity/todo/debug/DebugSeedActivity.kt` — `reset=content` |
+
+## The other reset target
+
+`reset=` names *what* is deleted, and there are two names. `content` is the one
+this inventory is about: the rows of the active profile. `backupKey` is the
+device key the archives are sealed under — a secret in the platform keystore,
+not a row in the database, so no table in the inventory can name it and the
+content reset does not reach it.
+
+They are separate targets because their lifetimes differ. The rows belong to
+the profile, and a reset empties them between two flows. The device key is
+asked for **once per device** — the password wraps it, and from then on the
+device seals its own archives — so a flow that has to drive the password dialog
+again needs it forgotten first, and nothing else does.
+
+`reset=backupKey` is that switch: the counterpart of `reset=content` for the
+one secret the content reset cannot reach. The archives the device already
+wrote cannot be opened afterwards — the key was their only copy.

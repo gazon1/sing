@@ -1,0 +1,33 @@
+// The application configuration (#3666).
+//
+// This module is the ONLY editable source of the values below. The build
+// evaluates it at build time — the official Pkl Kotlin code generator writes
+// the types, and the value channel of the Pkl codegen plugin writes the
+// values — and
+// `commonMain` reads the generated Kotlin. No Pkl runtime reaches an
+// application artifact, and nothing here is read at runtime.
+//
+// The scope is the static application defaults of the language-model client
+// and the shape of the build-time configuration the build may supply
+// (the Supabase endpoints and the Google OAuth client id). A user setting
+// always wins over these values: they are the fallback for a user who has
+// expressed no preference, and nothing else.
+//
+// The shape is deliberate: one module per section, and inside a section only
+// scalars. The value channel turns an evaluated module into Kotlin values,
+// and a scalar is the only shape it can carry without ambiguity.
+
+module com.singularity.todo.core.config.AppConfig
+
+import "parts/Google.pkl"
+import "parts/Llm.pkl"
+import "parts/Supabase.pkl"
+
+/// The defaults of the language-model client.
+llm: Llm = new Llm {}
+
+/// The build-time Supabase configuration, when the build supplies one.
+supabase: Supabase = new Supabase {}
+
+/// The build-time Google Calendar configuration, when the build supplies one.
+google: Google = new Google {}

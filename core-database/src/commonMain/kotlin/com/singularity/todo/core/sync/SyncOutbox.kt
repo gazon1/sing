@@ -90,6 +90,31 @@ interface SyncOutboxDao {
     ): List<SyncOutboxEntity>
 
     /**
+     * The account-scoped patches that are eligible for a push right now.
+     *
+     * The account scope is the scope whose profile id is empty, and it holds the
+     * rows that belong to the account rather than to one of its profiles — the
+     * profile documents. A push takes both, and the patch says which scope its row
+     * lives in, so the two kinds of row travel in one request without the request
+     * having to name one scope for both.
+     *
+     * The filter is the same as [getPending]'s, down to the backoff and the claim:
+     * a row that is waiting for a retry or that another cycle holds is not offered.
+     */
+    @Query(
+        "SELECT * FROM sync_outbox " +
+            "WHERE owner_id = :ownerId " +
+            "AND profile_id = '' " +
+            "AND claim_token IS NULL " +
+            "AND (next_attempt_at IS NULL OR next_attempt_at <= :now) " +
+            "ORDER BY created_at ASC",
+    )
+    suspend fun getPendingAccountScope(
+        now: Long,
+        ownerId: String,
+    ): List<SyncOutboxEntity>
+
+    /**
      * Claims rows for pushing: sets claim_token where it is still null.
      *
      * Scoped by owner, like every other read of this queue. The ids come from
@@ -153,6 +178,28 @@ interface SyncOutboxDao {
     /** Count rows owned by [ownerId], without deleting. For preview before erase. */
     @Query("SELECT COUNT(*) FROM sync_outbox WHERE owner_id = :ownerId")
     suspend fun countForOwner(ownerId: String): Int
+
+    /**
+     * How many patches one profile of one account still owes the server.
+     *
+     * The queue is per scope — the push path takes the rows of the *active*
+     * profile only — so a profile's own count is what says whether that profile
+     * still holds changes the server has not seen. Zero means the profile's
+     * changes are all sent; a positive number means they are still queued, and
+     * a profile that is deleted while they are queued strands them: the scope
+     * they belong to is never active again, so nothing pushes them.
+     *
+     * Scoped by both halves of the key, like every other read of this queue.
+     * The profile id alone is not enough — two accounts may hold the same
+     * profile id, and one account's queue is not the other's business.
+     */
+    @Query(
+        "SELECT COUNT(*) FROM sync_outbox WHERE owner_id = :ownerId AND profile_id = :profileId",
+    )
+    suspend fun countForScope(
+        ownerId: String,
+        profileId: String,
+    ): Int
 
     /** Insert a new patch */
     @Insert(onConflict = OnConflictStrategy.REPLACE)

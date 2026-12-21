@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.projects.presentation.viewmodel
 
+import com.singularity.todo.core.coroutines.LatestWrite
 import com.singularity.todo.core.error.toMessage
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.ui.debounce.Debouncer
@@ -72,8 +73,12 @@ internal class ProjectDetailDraftPersistence(
      * one flush is one write, and a write that is already running carries the draft as
      * of the moment it took the lock — so the flush waits for it instead of writing the
      * same draft a second time.
+     *
+     * The record is the shared one ([LatestWrite]): the task detail's draft keeps a
+     * record of the same kind, so both screens answer "what is being written right
+     * now" the same way.
      */
-    private var draftWrite: Deferred<DraftWrite>? = null
+    private var draftWrite: LatestWrite<DraftValues>? = null
 
     /** At most one dispose follow-up waiting for an in-flight write. */
     private var disposeFollowUpScheduled: Boolean = false
@@ -129,21 +134,32 @@ internal class ProjectDetailDraftPersistence(
     private fun onDraftEdited() {
         val values = draftValues(draftState.current)
         val last = draftWrite
-        if (last != null && last.isCompleted && !last.isCancelled) {
-            val written = last.getCompleted()
-            if (written.values == values) return
+        if (last != null && last.write.isCompleted && !last.write.isCancelled) {
+            if (last.values == values) return
         }
         // The write belongs to the writer, not to this ViewModel: the disposal that asks
         // for the flush is the same disposal that clears the ViewModel, and a write on the
         // ViewModel's scope would be cancelled by its own ask.
-        val write = writeCoordinator.start(projectId) { writeCurrentDraft() }
-        draftWrite = write
+        val write = startWrite(values)
         scope.launch {
             val written = write.await()
-            if (written.result.isFailure) {
+            if (written.isFailure) {
                 onFailure(written.failureMessage())
             }
         }
+    }
+
+    /**
+     * Starts the write of [values] and remembers it as the last write of the draft.
+     *
+     * The record is the shared one ([LatestWrite]): it holds the values the write was
+     * asked for and the edit it was made for, so a later ask can tell whether it asks
+     * for the same write or for a new one.
+     */
+    private fun startWrite(values: DraftValues): Deferred<Result<Unit>> {
+        val write = writeCoordinator.start(projectId) { writeCurrentDraft() }
+        draftWrite = LatestWrite(values = values, edit = values.edits, write = write)
+        return write
     }
 
     /**
@@ -160,11 +176,11 @@ internal class ProjectDetailDraftPersistence(
      * a close, a colour, or a parent change that landed in the meantime would be lost.
      * The narrow update leaves every field the draft does not own exactly as it is.
      */
-    private suspend fun writeCurrentDraft(): DraftWrite {
+    private suspend fun writeCurrentDraft(): Result<Unit> {
         val draft = draftState.current
         val values = draftValues(draft)
         if (!draft.isDirty) {
-            return DraftWrite(values, Result.success(Unit))
+            return Result.success(Unit)
         }
         val result =
             projectRepo.updateNameAndDescription(
@@ -175,7 +191,7 @@ internal class ProjectDetailDraftPersistence(
             )
         if (result.isSuccess) onWritten()
         result.onFailure { failure -> reportDraftWriteFailure(failure) }
-        return DraftWrite(values, result)
+        return result
     }
 
     /**
@@ -240,14 +256,14 @@ internal class ProjectDetailDraftPersistence(
                 Result.success(Unit)
             }
 
-            running != null && !running.isCompleted -> {
+            running != null && !running.write.isCompleted -> {
                 // A write is running. It carries the draft as of the moment it took the
                 // lock, so it is waited for rather than repeated.
-                val written = running.await()
+                val written = running.write.await()
                 when {
-                    written.result.isFailure -> written.result
+                    written.isFailure -> written
 
-                    draftValues(draftState.current) == written.values -> written.result
+                    draftValues(draftState.current) == running.values -> written
 
                     // An edit landed while the write was running: it is not in the write,
                     // so the draft is written again.
@@ -255,14 +271,14 @@ internal class ProjectDetailDraftPersistence(
                 }
             }
 
-            running != null && running.isCompleted && !running.isCancelled -> {
+            running != null && running.write.isCompleted && !running.write.isCancelled -> {
                 // A write already landed. It carries the draft only if it carried
                 // *these* values — an edit since then is not in it. A write that was
                 // refused is not a landing: the user asked to save, so the save is
                 // tried again.
-                val landed = running.getCompleted()
-                if (landed.result.isSuccess && landed.values == values) {
-                    landed.result
+                val landed = running.write.getCompleted()
+                if (landed.isSuccess && running.values == values) {
+                    landed
                 } else {
                     writeNewDraft()
                 }
@@ -285,14 +301,19 @@ internal class ProjectDetailDraftPersistence(
      *   draft as it is now, so the draft has to be written again.
      */
     private suspend fun writeNewDraft(): Result<Unit>? {
-        val write = writeCoordinator.start(projectId) { writeCurrentDraft() }
-        draftWrite = write
+        val values = draftValues(draftState.current)
+        val write = startWrite(values)
         val written = write.await()
-        if (written.result.isFailure) {
+        if (written.isFailure) {
             onFailure(written.failureMessage())
-            return written.result
+            return written
         }
-        return if (draftValues(draftState.current) == written.values) written.result else null
+        // The write that landed is *this* write, and it carries the values it was
+        // started with. The record of the last write is a mutable field: a newer
+        // write may have replaced it while this one was running, and comparing the
+        // draft against it would report a success for a write that is still in
+        // flight.
+        return if (draftValues(draftState.current) == values) written else null
     }
 
     /**
@@ -316,11 +337,10 @@ internal class ProjectDetailDraftPersistence(
         if (!draft.isDirty) return
         val values = draftValues(draft)
         val last = draftWrite
-        if (last != null && last.isCompleted && !last.isCancelled) {
-            val written = last.getCompleted()
-            if (written.result.isSuccess && written.values == values) return
+        if (last != null && last.write.isCompleted && !last.write.isCancelled) {
+            if (last.write.getCompleted().isSuccess && last.values == values) return
         }
-        if (last != null && !last.isCompleted) {
+        if (last != null && !last.write.isCompleted) {
             // A write is already in flight. Keep at most one follow-up that waits for
             // it and writes only if a newer revision is still dirty afterwards.
             if (disposeFollowUpScheduled) return
@@ -328,10 +348,10 @@ internal class ProjectDetailDraftPersistence(
             val writerScope = this
             writeCoordinator.launch(projectId) {
                 try {
-                    last.await()
+                    last.write.await()
                     var latest = writerScope.draftWrite
-                    if (latest != null && latest !== last && !latest.isCompleted) {
-                        latest.await()
+                    if (latest != null && latest !== last && !latest.write.isCompleted) {
+                        latest.write.await()
                         latest = writerScope.draftWrite
                     }
                     val current = writerScope.draftState.current
@@ -339,9 +359,9 @@ internal class ProjectDetailDraftPersistence(
                     val currentValues = writerScope.draftValues(current)
                     if (
                         latest != null &&
-                        latest.isCompleted &&
-                        !latest.isCancelled &&
-                        latest.getCompleted().let { it.result.isSuccess && it.values == currentValues }
+                        latest.write.isCompleted &&
+                        !latest.write.isCancelled &&
+                        latest.write.getCompleted().let { it.isSuccess && latest.values == currentValues }
                     ) {
                         return@launch
                     }
@@ -350,7 +370,11 @@ internal class ProjectDetailDraftPersistence(
                     // this queue position to release - deadlock.
                     val written = writerScope.writeCurrentDraft()
                     writerScope.draftWrite =
-                        CompletableDeferred<DraftWrite>().apply { complete(written) }
+                        LatestWrite(
+                            values = currentValues,
+                            edit = currentValues.edits,
+                            write = CompletableDeferred<Result<Unit>>().apply { complete(written) },
+                        )
                 } finally {
                     writerScope.disposeFollowUpScheduled = false
                 }
@@ -359,8 +383,7 @@ internal class ProjectDetailDraftPersistence(
         }
         draftDebounceJob?.cancel()
         draftDebounceJob = null
-        val write = writeCoordinator.start(projectId) { writeCurrentDraft() }
-        draftWrite = write
+        startWrite(values)
     }
 
     /**
@@ -378,8 +401,8 @@ internal class ProjectDetailDraftPersistence(
     /**
      * The message a failed draft write is shown with.
      */
-    private fun DraftWrite.failureMessage(): String =
-        result.exceptionOrNull()?.toMessage("Update project failed") ?: "Update project failed"
+    private fun Result<Unit>.failureMessage(): String =
+        exceptionOrNull()?.toMessage("Update project failed") ?: "Update project failed"
 
     private companion object {
         /**
@@ -394,26 +417,15 @@ internal class ProjectDetailDraftPersistence(
 }
 
 /**
- * One write of the draft: the values it carried and how it ended.
- *
- * The values are the point of the record. A write that carried older values than the
- * draft holds now did not save the draft, and the caller has to know that: it is the
- * difference between "the edit is saved" and "the edit was saved, but not the one the
- * user made last".
- *
- * @property values the values the write carried — the text, and the count of the
- *   edits it was made for.
- * @property result the outcome of the write.
- */
-private class DraftWrite(val values: DraftValues, val result: Result<Unit>)
-
-/**
  * The values one write of the draft carries.
  *
  * Two values are the same write when their text and their count of the edits agree.
  * The count is part of the identity: the same text typed again is a new edit, and a
  * new edit is a new write — the write that was refused is not retried behind the
  * person's back, while the edit that followed it is written.
+ *
+ * The values are the ones the write was *asked* for; the write itself writes the draft
+ * as it stands when it runs. See [LatestWrite] for what the record keeps.
  *
  * @property name the name to write.
  * @property description the description to write. The narrow update owns this field, so

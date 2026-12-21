@@ -17,7 +17,8 @@ twice:
 
 A new gate is one step in `ci.yml` plus one step in `hk.pkl`; a gate that
 lives on one surface and is missing from the other is a defect. `check.sh` is a
-thin wrapper over `hk`. Branch protection requires **one** check — `CI gate`.
+thin wrapper over `hk`. The intended single required check is `CI gate` from
+GitHub Actions; while no ruleset is active it does not block a merge.
 The composition of the workflows and the recipes are in the skill
 `singularity-todo-quality-tools`.
 
@@ -33,53 +34,58 @@ it is exactly what the "a long run is one background task" rule forbids.
 
 ## The gate tooling is installed, not put on `PYTHONPATH`
 
-On a machine with several clones, the `sgate` on `PATH` is an editable
-install of *another* clone, and the gate then checks that clone's code while
-calling it its own. Install it once per clone:
+On a machine with several clones, invoking a bare `sgate` can resolve outside
+the checkout. Use the project command instead:
 
 ```bash
-python3 scripts/ci/setup-local-tools.py     # uv venv + editable install of scripts/src
-export PATH="$HOME/.venvs/singularity-todo-$(basename "$PWD")/bin:$PATH"
-sgate whereami                                 # the path must match this clone
+just setup
+just sgate whereami
 ```
 
-`python3 scripts/ci/preflight-gate-tools.py` checks this and says what to fix. A
-manual `PYTHONPATH` inside a script is not a path: the gate unit tests run
-the scripts with a minimal environment (`env={'PATH': ...}`), and a package
-visible only through `PYTHONPATH` is invisible to them. The gate steps bind
-this checkout's package before they run (see `scripts/package-binding.py`), so
-a foreign install on `PATH` does not spoil the gate results — but calling
-`sgate` by hand then is not allowed.
+`just sgate` is a direct `uv run --project scripts/src --group docs sgate`
+recipe. A manual `PYTHONPATH` inside a script is not a setup: the gate unit
+tests run with a minimal environment.
 
 ## The job graph — where each verdict is produced
 
-`ci.yml` carries four jobs that produce verdicts, and each one answers a
+`ci.yml` carries the jobs that produce verdicts, and each one answers a
 different question:
 
 | job | what it answers | when it runs |
 |---|---|---|
-| `static` | do the gates pass, and can they still fail? | a change to the gates, or on the trunk |
-| `detekt` | is the code clean? | wherever the suite runs |
-| `quick` | do the tests THIS change can break pass? | a pull request |
-| `tests` | is the suite green, and (where asked) is the coverage floor met? | wherever app code changed; the coverage steps only on the trunk, the schedule, a manual run or a pull request labelled `run-full-tests` |
+| `static` | do the gates pass, and can they still fail? | path-filtered to tooling changes on a `dev` PR; unconditional on push, `dev -> main`, schedule and manual dispatch |
+| `detekt` | is the code clean? | `dev -> main`, schedule and manual dispatch only; skipped on `dev` PRs, push `dev` and push `main` |
+| `quick` | do the tests THIS change can break pass? | a `dev` pull request only, running the fast population; this is the only JVM test lane on that path |
+| `tests` | is the suite green, and (where asked) is the coverage floor met? | `dev -> main` (full with slow tests and coverage), push `dev`/`main` (fast without coverage), schedule and manual dispatch |
+| `concurrency` | do the release-critical write classes still prove atomicity? | `dev -> main`, push `dev`/`main`, schedule and manual dispatch; skipped on `dev` PRs |
+| `android` | does the Android target compile? | path-filtered compile-only free leg on a `dev` PR for Android/shared changes; full free/pro matrix on `dev -> main`, push `dev`/`main`, schedule and manual dispatch |
 
-Three facts about them are not obvious from the file:
+Four facts about them are not obvious from the file:
 
-- **The pull-request path runs no coverage measurement.** The Kover agent is
-  attached by `enableCoverage()` in `settings.gradle.kts`, and the
-  pull-request path passes `-Pcoverage.enabled=false`; the `tests` job's
-  coverage steps are gated on the job's own `COVERAGE_ENABLED` switch, the
-  report step passes `-Pcoverage.enabled=true`, and the verify step measures
-  because the property defaults to ON. The agent is a property of the
-  CONFIGURATION, so dropping a coverage task from an invocation does not drop
-  the cost.
-- **The gate suite's own tests are conditional.** They run when the gate
-  corpus changed (`scripts/**`, `config/**`, `.github/**`) or on the schedule —
-  the `changes` job computes that and the `meta` job reads the answer. A
-  change to the app cannot make a gate stop working.
+- **Fast pull requests run no coverage measurement; full ones do.** The Kover
+  agent is attached by `enableCoverage()` in `settings.gradle.kts`, and the
+  fast path passes `-Pcoverage.enabled=false`; the `tests` job's coverage steps
+  are gated on `COVERAGE_ENABLED`, which is on only for a `dev -> main` PR, the
+  schedule and manual dispatch. The agent is a property of the CONFIGURATION, so
+  dropping a coverage task from an invocation does not drop the cost. Push
+  `dev` runs the fast population without coverage; `push main` runs the fast
+  population without coverage as the release-critical exact-SHA post-merge
+  gate, and `CI gate` on that path requires static, tests, concurrency, Android
+  and changes to succeed rather than be skipped.
+- **`quick` is the whole JVM test lane on a dev PR.** A dev PR deliberately
+  skips the full JVM suite, detekt, concurrency and Allure; a defect those
+  lanes uniquely catch is caught on `dev -> main`, the schedule, or push. The
+  `all: '**'` catch-all filter and `needs.changes.outputs.all` checks are gone,
+  so the path filters select `static` and the Android compile leg for real.
+- **The gate suite's own tests are conditional.** They run whenever `static`
+  runs — on a change to the tooling corpus (`scripts/**`, `config/**`,
+  `.github/**`, `.githooks/**`) or on the trunk/full paths. A change to the app
+  cannot make a gate stop working.
 
-The decision is ADR
-`2026-10-23-ci-fast-signal-and-coverage-off-the-pr-path.md`.
+The fast-signal decision is ADR
+`2026-10-23-ci-fast-signal-and-coverage-off-the-pr-path`; the two-branch
+routing is ADR `2026-12-15-two-branch-integration-and-ci-routing`, refined by
+`2026-12-16-dev-prs-run-the-fast-signal-only`.
 
 ## The gates are measurements, not booleans
 

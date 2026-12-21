@@ -1,16 +1,11 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.prompt.Prompt
-import ai.koog.prompt.dsl.prompt
-import ai.koog.prompt.executor.model.PromptExecutor
-import ai.koog.prompt.llm.LLModel
-import ai.koog.prompt.message.Message
-import ai.koog.prompt.message.MessagePart
-import ai.koog.serialization.TypeToken
-import ai.koog.utils.time.KoogClock
 import co.touchlab.kermit.Logger
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.core.ai.ToolOutputJson
+import com.singularity.todo.core.llm.ModelResolver
+import com.singularity.todo.core.llm.answer
+import com.singularity.todo.core.llm.contract.CompletionPort
 import com.singularity.todo.feature.ai.prompts.Prompts
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
@@ -47,18 +42,17 @@ data class FirstStepOutput(val action: String, val doneWhen: String = "", val ra
  * "Done" is part of the answer, because a step nobody can check is a step nobody can
  * be finished with.
  */
-class FirstStepTool(private val promptExecutor: PromptExecutor, private val model: LLModel) :
-    SimpleTool<FirstStepInput>(TypeToken.of(FirstStepInput::class.java), NAME, DESCRIPTION) {
+class FirstStepTool(private val completionPort: CompletionPort, private val models: ModelResolver) :
+    JsonTool<FirstStepInput>(FirstStepInput.serializer(), NAME, DESCRIPTION) {
     private val logger = Logger.withTag("FirstStep")
 
     override suspend fun execute(args: FirstStepInput): String {
-        val p =
-            prompt(Prompt.Empty, KoogClock.System) {
-                system(Prompts.firstStepSystem)
-                user(Prompts.firstStepUser(args.title, args.description))
-            }
-        val response = promptExecutor.execute(p, model, emptyList())
-        val text = extractText(response)
+        val text =
+            completionPort.answer(
+                systemPrompt = Prompts.firstStepSystem,
+                userPrompt = Prompts.firstStepUser(args.title, args.description),
+                models = models,
+            )
 
         val output =
             try {
@@ -92,11 +86,5 @@ class FirstStepTool(private val promptExecutor: PromptExecutor, private val mode
             "Names the first physical action of a task, with the checkable outcome that " +
                 "ends it. Use when a task is too vague to start — when the first move " +
                 "would itself need a decision. Returns one action, not a plan."
-
-        private fun extractText(response: Message.Assistant): String =
-            response.parts
-                .filterIsInstance<MessagePart.Text>()
-                .joinToString("") { it.text }
-                .trim()
     }
 }

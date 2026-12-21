@@ -195,7 +195,7 @@ class BackupChatRestoreTest {
                         listOf(
                             delta(
                                 BackupPayload(
-                                    schemaVersion = BackupFormat.SCHEMA_VERSION,
+                                    schemaVersion = BackupFormat.json_schema_version,
                                     chatMessages =
                                         listOf(
                                             ChatMessageDto(
@@ -243,7 +243,7 @@ class BackupChatRestoreTest {
                         listOf(
                             delta(
                                 BackupPayload(
-                                    schemaVersion = BackupFormat.SCHEMA_VERSION,
+                                    schemaVersion = BackupFormat.json_schema_version,
                                     chatMessages =
                                         listOf(
                                             ChatMessageDto(
@@ -294,7 +294,7 @@ class BackupChatRestoreTest {
                         listOf(
                             delta(
                                 BackupPayload(
-                                    schemaVersion = BackupFormat.SCHEMA_VERSION,
+                                    schemaVersion = BackupFormat.json_schema_version,
                                     removals =
                                         mapOf(
                                             BackupEntityKind.CHAT_MESSAGES to listOf("chat-msg-2"),
@@ -373,7 +373,7 @@ class BackupChatRestoreTest {
                         listOf(
                             delta(
                                 BackupPayload(
-                                    schemaVersion = BackupFormat.SCHEMA_VERSION,
+                                    schemaVersion = BackupFormat.json_schema_version,
                                     removals =
                                         mapOf(
                                             BackupEntityKind.CHAT_CONVERSATIONS to listOf("chat-1"),
@@ -428,7 +428,7 @@ class BackupChatRestoreTest {
                         listOf(
                             delta(
                                 BackupPayload(
-                                    schemaVersion = BackupFormat.SCHEMA_VERSION,
+                                    schemaVersion = BackupFormat.json_schema_version,
                                     removals =
                                         mapOf(
                                             BackupEntityKind.CHAT_CONVERSATIONS to listOf("chat-1"),
@@ -437,7 +437,7 @@ class BackupChatRestoreTest {
                             ),
                             delta(
                                 BackupPayload(
-                                    schemaVersion = BackupFormat.SCHEMA_VERSION,
+                                    schemaVersion = BackupFormat.json_schema_version,
                                     chatConversations =
                                         listOf(
                                             ChatConversationDto(
@@ -527,7 +527,7 @@ class BackupChatRestoreTest {
                     owner = owner,
                     payload =
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             tasks = listOf(TaskDto(id = "task-1", title = "A task", createdAt = 1L, updatedAt = 1L)),
                             chatMessages =
                                 listOf(
@@ -591,7 +591,7 @@ class BackupChatRestoreTest {
     /** The change that carries [payload], as the chain carries a change. */
     private fun delta(
         payload: BackupPayload,
-        schemaVersion: Int = BackupFormat.SCHEMA_VERSION,
+        schemaVersion: Int = BackupFormat.json_schema_version,
     ): ByteArray =
         StableJson
             .encodeToString(

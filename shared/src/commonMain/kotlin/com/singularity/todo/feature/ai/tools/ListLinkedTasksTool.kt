@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.serialization.TypeToken
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.tasks.domain.model.TaskFilter
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
@@ -15,7 +14,7 @@ data class ListLinkedTasksInput(val projectId: String)
 data class ListLinkedTasksOutput(val tasks: List<TaskSummary>)
 
 class ListLinkedTasksTool(private val taskRepository: TaskRepository) :
-    SimpleTool<ListLinkedTasksInput>(TypeToken.of(ListLinkedTasksInput::class.java), NAME, DESCRIPTION) {
+    JsonTool<ListLinkedTasksInput>(ListLinkedTasksInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: ListLinkedTasksInput): String {
         val tasks =
             taskRepository

@@ -25,27 +25,30 @@ How to add one is in
 runner:
 
 ```bash
-sgate whereami         # which checkout the installed sgate belongs to
-sgate gate-costs       # what the last cycle cost, step by step
-sgate host-load        # how busy the host is
-sgate checkout-state   # what this checkout carries
+just sgate whereami         # which checkout the installed sgate belongs to
+just sgate gate-costs       # what the last cycle cost, step by step
+just sgate host-load        # how busy the host is
+just sgate checkout-state   # what this checkout carries
 ```
 
 ## Whose code runs
 
-On a machine with several checkouts of this repository, the `sgate` on PATH is
-an editable install of *one* of them. The gate steps bind **this checkout's
-package** before they run (`scripts/package-binding.py`), and the preflight
-says so when the installed one belongs elsewhere:
+The Python tools are the uv project at `scripts/src`. Its environment is
+`scripts/src/.venv`, so linked worktrees cannot share or overwrite one another's
+source. The gate steps also bind **this checkout's package** before they run
+The gate scripts also bind **this checkout's package** before they run (each
+script puts its own `scripts/src` first on `sys.path`), and the CLI's
+`whereami` says what it serves:
 
 ```bash
-python3 scripts/ci/setup-local-tools.py    # uv venv + editable install of scripts/src
-export PATH="$HOME/.venvs/singularity-todo-$(basename "$PWD")/bin:$PATH"
-sgate whereami                            # the checkout the sgate belongs to
+just setup
+uv run --project scripts/src --group docs sgate whereami
 ```
 
-A manual `PYTHONPATH` is not the way: the gate scripts' own unit tests run
-them with a minimal environment, and a package that is only on `PYTHONPATH` is
+`uv run --project scripts/src` keeps the project environment on PATH for the
+child command, so the mise-owned external tools are available there too. A
+manual `PYTHONPATH` is not the way: the gate scripts' own unit tests run them
+with a minimal environment, and a package that is only on `PYTHONPATH` is
 invisible to them.
 
 ## The reports

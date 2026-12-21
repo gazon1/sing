@@ -17,12 +17,10 @@ unselected and CI stayed green for months. REQ-4 added unit tests for every
 script under `scripts/`. Both are correct, and both sit upstream of the thing
 that is actually missing.
 
-Four gate scripts can fail and are never executed. Measured at `953b802e`:
+Two gate scripts can fail and are never executed. Measured at `953b802e`:
 
 | Script | In a workflow | In `check.sh` |
 |---|---|---|
-| `check-adr-references.py` | 0 | 0 |
-| `check_adr_status.py` | 0 | 0 |
 | `check_skill_frontmatter.py` | 0 | 0 |
 | `check-detekt-registrations.sh` | 0 | 1 |
 
@@ -30,7 +28,7 @@ Four gate scripts can fail and are never executed. Measured at `953b802e`:
 returns six hits, all inside `#` comments describing what CI does instead. So the
 last row is a zero as well, reached through a file no job opens.
 
-The fourth one matters most. `check-detekt-registrations.sh` is the only check
+The second one matters most. `check-detekt-registrations.sh` is the only check
 that every custom detekt rule is actually registered in `META-INF/services` and
 active in `config/detekt/detekt.yml`. Two no-op rules shipped in PR #31 before it
 was wired; the registration check is what would have caught them, and it is the

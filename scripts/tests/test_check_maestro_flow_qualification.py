@@ -10,8 +10,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-import yaml
 import click
+import yaml
 
 MODULE_PATH = (
     pathlib.Path(__file__).resolve().parent.parent

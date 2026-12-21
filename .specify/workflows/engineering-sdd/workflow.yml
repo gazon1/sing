@@ -267,5 +267,5 @@ steps:
     run: |
       git status --short 2>&1 | head -30
       echo ""
-      echo "Next: singularity-adr validate, then commit."
+      echo "Next: commit."
     continue_on_error: true

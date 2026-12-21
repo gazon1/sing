@@ -1,6 +1,7 @@
 package com.singularity.todo.core.sync
 
 import co.touchlab.kermit.Logger
+import com.singularity.todo.bootstrap.AppSeedComposition
 import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.coroutines.testScope
 import com.singularity.todo.core.error.AppError
@@ -52,7 +53,7 @@ import kotlin.time.Instant
  * ## The asymmetry, stated rather than hidden
  *
  * [DocType.TimeEntry] has both a `DELETED` and a `CREATED`/`UPDATED` branch now, but is
- * absent from [SeedPlanner.SEEDED_TYPES]: tracked time is applied when it arrives and is
+ * absent from [AppSeedComposition.SEEDED_TYPES]: tracked time is applied when it arrives and is
  * not uploaded when it is created. Applying a remote document and publishing a local one
  * are separate questions and only the first has been decided — see #177.
  *
@@ -159,7 +160,7 @@ class SyncBootstrapperDispatchTest {
             // and that is what is asserted here. The reverse direction is a product decision,
             // pinned by its own test below.
             val appliable = engine.handlers.keys
-            val missing = SeedPlanner.SEEDED_TYPES - appliable
+            val missing = AppSeedComposition.SEEDED_TYPES.toSet() - appliable
 
             assertTrue(
                 missing.isEmpty(),
@@ -178,8 +179,8 @@ class SyncBootstrapperDispatchTest {
             val unhandled = DocType.entries - bootstrapped(this).handlers.keys
 
             assertTrue(
-                unhandled.intersect(SeedPlanner.SEEDED_TYPES).isEmpty(),
-                "seeded but not appliable: ${unhandled.intersect(SeedPlanner.SEEDED_TYPES)}. " +
+                unhandled.intersect(AppSeedComposition.SEEDED_TYPES.toSet()).isEmpty(),
+                "seeded but not appliable: ${unhandled.intersect(AppSeedComposition.SEEDED_TYPES.toSet())}. " +
                     "Either register a pull handler, or stop enqueueing the type.",
             )
         }
@@ -210,14 +211,14 @@ class SyncBootstrapperDispatchTest {
             // now has `upsert` for the sync path, and the seed still does not enqueue the
             // type. So tracked time does not travel between devices today.
             //
-            // Adding `DocType.TimeEntry` to `SeedPlanner.SEEDED_TYPES` would make it travel.
+            // Adding `DocType.TimeEntry` to `AppSeedComposition.SEEDED_TYPES` would make it travel.
             // That is a product decision, not a correctness one, so it is left open here and
             // stated as its own test — when it is taken, this test changes to assert the
             // equality the dispatch table asserts for the other five.
             val engine = bootstrapped(this)
 
             assertTrue(
-                DocType.TimeEntry !in SeedPlanner.SEEDED_TYPES,
+                DocType.TimeEntry !in AppSeedComposition.SEEDED_TYPES,
                 "TimeEntry is now seeded. Tracked time now syncs between devices, which was " +
                     "decided rather than left open — update this test and the dispatch-table " +
                     "assertion above to say so.",
@@ -225,11 +226,13 @@ class SyncBootstrapperDispatchTest {
         }
 
     @Test
-    fun `an event with no document is skipped, not applied`() =
+    fun `an event with no document is unsupported, not applied`() =
         runTest {
             // The decision itself, where it is made. `SyncEnginePullTest` covers what the
-            // engine does with each outcome; this covers that a payload-less event produces
-            // the outcome that lets the feed continue.
+            // engine does with each outcome; this covers that a payload-less event
+            // produces the outcome that holds the cursor (#3760): the server wrote the
+            // whole row into the event, so an event without a document is malformed,
+            // and nobody will send it again.
             val engine = bootstrapped(this)
             val handler = engine.handlers.getValue(DocType.Task)
 
@@ -243,11 +246,11 @@ class SyncBootstrapperDispatchTest {
                     },
                 )
 
-            assertIs<ApplyOutcome.Skipped>(outcome, "no document means it was never applied")
+            assertIs<ApplyOutcome.Unsupported>(outcome, "no document means it was never applied")
         }
 
     @Test
-    fun `an event whose payload is not a document is skipped, not applied`() =
+    fun `an event whose payload is not a document is unsupported, not applied`() =
         runTest {
             val engine = bootstrapped(this)
             val handler = engine.handlers.getValue(DocType.Task)
@@ -262,7 +265,7 @@ class SyncBootstrapperDispatchTest {
                     },
                 )
 
-            assertIs<ApplyOutcome.Skipped>(outcome)
+            assertIs<ApplyOutcome.Unsupported>(outcome)
         }
 
     @Test
@@ -461,16 +464,17 @@ class SyncBootstrapperDispatchTest {
         }
 
     /**
-     * The negative control for the new `SerializationException` arm.
+     * The negative control for the `SerializationException` arm.
      *
-     * Bytes that cannot be decoded are the *other* failure: they will arrive
-     * identically on every later cycle, so holding the cursor would wedge the account
-     * on one undecodable row forever — the outcome `ApplyOutcome.Skipped`'s own KDoc
-     * says it exists to prevent. Splitting "unusable" from "unwritten" is only correct
-     * if this one still moves.
+     * Bytes that cannot be decoded are a *permanent* failure: they will arrive
+     * identically on every later cycle, and nobody will send a different copy — the
+     * client that wrote the event believes it succeeded. So the cursor holds (#3760):
+     * the event stays on the server, and a build that can decode it applies it then.
+     * The trade is a wedge, and it is a wedge on purpose: the alternative loses the
+     * change for good.
      */
     @Test
-    fun `an event whose payload cannot be decoded is skipped, and does move the cursor`() =
+    fun `an event whose payload cannot be decoded holds the cursor`() =
         runTest {
             val api =
                 FakeSyncApiClient(
@@ -496,10 +500,11 @@ class SyncBootstrapperDispatchTest {
             engine.syncOnce()
 
             assertEquals(
-                10L,
+                0L,
                 state.get(SyncScope("owner-1", "profile-1")).lastLsn,
-                "an undecodable payload can never apply, so holding the cursor here would " +
-                    "stop the account syncing anything else, forever, over one bad row.",
+                "an undecodable payload will never apply and nobody will send it again, so " +
+                    "the cursor holds here: the event stays on the server and is offered " +
+                    "again until a build that can read it applies it (#3760).",
             )
         }
 }

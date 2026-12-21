@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.notes.domain.port
 
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.GenericUserScopedRepository
 import com.singularity.todo.core.repository.SoftDeletable
 import com.singularity.todo.core.search.SearchMode
@@ -51,6 +52,8 @@ interface NotesRepository :
      * @return the number of rows removed.
      */
     suspend fun deleteAllForCurrentProfile(): Result<Int>
+
+    suspend fun deleteAllForUser(userId: UserId): Result<Int>
 
     /** Pinned non-deleted notes for the current user. */
     fun watchPinned(): Flow<List<Note>>

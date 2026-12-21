@@ -121,7 +121,7 @@ internal class FakeTaskWrites(
             // same refusal the production repository makes.
             TaskCrossRefDecisions.requireNoCrossRefClaim(current, item)
             // Production re-stamps the row it writes with the current user
-            // (`TaskWriterRepositoryImpl.writeTask`), and an anonymous row that
+            // (`TaskWriter.writeTask`), and an anonymous row that
             // is written becomes the current user's row there. An upsert of the
             // caller's anonymous id verbatim would orphan the row instead: the
             // write reports success and the scoped reads cannot find it.

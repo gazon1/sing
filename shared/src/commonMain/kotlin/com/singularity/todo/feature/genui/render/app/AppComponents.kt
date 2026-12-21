@@ -13,12 +13,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.platform.todayAt
-import com.singularity.todo.core.ui.components.formatDueChip
-import com.singularity.todo.core.ui.components.formatRussianDueDate
+import com.singularity.todo.core.ui.components.DateLabels
+import com.singularity.todo.core.ui.components.rememberDateLabels
 import com.singularity.todo.feature.genui.catalog.UiNode
 import com.singularity.todo.feature.genui.render.ComponentRegistry
 import com.singularity.todo.feature.genui.render.DataContext
@@ -82,6 +83,7 @@ private fun TaskCardView(
         } else {
             null
         }
+    val labels: DateLabels = rememberDateLabels()
 
     Card(
         modifier =
@@ -110,7 +112,7 @@ private fun TaskCardView(
             if (dueText != null || projectName != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (dueText != null) {
-                        Chip(label = dueDateText(dueText, today, UiNode.DueStyle.Relative))
+                        Chip(label = dueDateText(dueText, today, UiNode.DueStyle.Relative, labels))
                     }
                     if (projectName != null) {
                         Chip(label = projectName)
@@ -135,9 +137,10 @@ private fun DueDateView(
             null
         }
     val raw: String? = bound.text() ?: due.value
+    val labels: DateLabels = rememberDateLabels()
     if (raw == null) return
     Chip(
-        label = dueDateText(raw, today, due.style),
+        label = dueDateText(raw, today, due.style, labels),
         modifier = modifier.genuiTag("due_date", "Due date"),
     )
 }
@@ -196,20 +199,21 @@ private fun dueDateText(
     raw: String,
     today: LocalDate,
     style: UiNode.DueStyle,
+    labels: DateLabels,
 ): String {
     val date: LocalDate = runCatching { LocalDate.parse(raw.take(10)) }.getOrNull() ?: return raw
     return when (style) {
         UiNode.DueStyle.Relative -> {
-            formatDueChip(date, null, today)?.text ?: date.toString()
+            labels.dueChip(date, null, today)?.text ?: date.toString()
         }
 
         UiNode.DueStyle.Absolute -> {
-            formatRussianDueDate(date)
+            labels.dueDate(date)
         }
 
         UiNode.DueStyle.Both -> {
-            val relative: String = formatDueChip(date, null, today)?.text ?: date.toString()
-            val absolute: String = formatRussianDueDate(date)
+            val relative: String = labels.dueChip(date, null, today)?.text ?: date.toString()
+            val absolute: String = labels.dueDate(date)
             "$relative, $absolute"
         }
     }
@@ -222,4 +226,4 @@ private fun JsonElement?.text(): String? = (this as? JsonPrimitive)?.contentOrNu
 private fun Modifier.tapWhen(
     enabled: Boolean,
     onClick: () -> Unit,
-): Modifier = if (enabled) this.clickable(onClick = onClick) else this
+): Modifier = if (enabled) this.clickable(onClick = onClick, role = Role.Button) else this

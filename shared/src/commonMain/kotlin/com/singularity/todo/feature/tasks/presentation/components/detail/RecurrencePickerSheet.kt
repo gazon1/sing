@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.localizedShortDateWithYear
+import com.singularity.todo.core.ui.components.rememberDateLabels
 import com.singularity.todo.core.ui.components.sheet.DatePickerSheet
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.preview.noopClick
@@ -55,9 +56,8 @@ import com.singularity.todo.feature.tasks.presentation.components.RecurrenceForm
 import com.singularity.todo.feature.tasks.presentation.components.RecurrenceFormatters.baseLabel
 import com.singularity.todo.feature.tasks.presentation.components.RecurrenceSentence
 import com.singularity.todo.feature.tasks.presentation.components.TaskEditorSheetHost
-import com.singularity.todo.feature.tasks.presentation.components.monthResource
 import com.singularity.todo.feature.tasks.presentation.components.weekdayResource
-import com.singularity.todo.preview.PreviewSamples
+import com.singularity.todo.preview.PreviewFixtures
 import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toImmutableSet
@@ -678,7 +678,10 @@ private fun YearlyEditor(
     onMonthChange: (Int) -> Unit,
     onDayChange: (Int) -> Unit,
 ) {
-    val months = (1..12).map { it to stringResource(monthResource(it)) }
+    // The twelve month names are the ones the dates are written with: a month
+    // is named one way in the app and not another way in the picker about it.
+    val labels = rememberDateLabels()
+    val months = (1..12).map { it to labels.monthName(it) }
     Column {
         Text(
             text = stringResource(Res.string.recurrence_month_label),
@@ -785,7 +788,7 @@ private fun RecurrencePickerSheetPreview() =
     PreviewThemed(darkTheme = false) {
         RecurrencePickerSheet(
             currentSpec = null,
-            anchorDate = PreviewSamples.today,
+            anchorDate = PreviewFixtures.today,
             dueDate = null,
             onApply = { },
             onDismiss = noopClick,
@@ -802,7 +805,7 @@ private fun RecurrencePickerSheetWeeklyPreview() =
                     base = RecurrenceBase.FROM_DUE,
                     weekdays = setOf(1, 3, 5),
                 ),
-            anchorDate = PreviewSamples.today,
+            anchorDate = PreviewFixtures.today,
             dueDate = null,
             onApply = { },
             onDismiss = noopClick,

@@ -12,7 +12,9 @@ import com.singularity.todo.feature.agenda.presentation.viewmodel.SavedAgendaLis
 import com.singularity.todo.feature.agenda.presentation.viewmodel.SavedAgendaListState
 import com.singularity.todo.feature.agenda.presentation.viewmodel.SavedAgendaListViewModel
 import com.singularity.todo.feature.profile.Profile
+import com.singularity.todo.feature.profile.ProfileDocument
 import com.singularity.todo.feature.profile.ProfileId
+import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.helpers.testVm
@@ -234,6 +236,13 @@ private class FakeRepo(views: List<SavedAgendaView>, private val deleteFail: Exc
             before
         }
 
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
+        runCatchingCancellable {
+            val before = store.value.size
+            store.value = emptyList()
+            before
+        }
+
     override suspend fun duplicateForProfile(
         view: SavedAgendaView,
         targetUserId: String,
@@ -297,6 +306,40 @@ private class FakeProfilesRepo(profiles: List<Profile>) : ProfileRepository {
     override suspend fun ensureDefaults(extraProfiles: List<Triple<String, String, Int>>) {
         // no-op for tests
     }
+
+    override suspend fun unsentChangeCount(profileId: ProfileId): Int = 0
+
+    override suspend fun deleteWithUnsentChanges(
+        profileId: ProfileId,
+        expectedUnsentChanges: Int,
+    ): Result<ProfileDeleteOutcome> =
+        runCatchingCancellable {
+            store.value = store.value - profileId
+            ProfileDeleteOutcome.Deleted
+        }
+
+    /** The fake holds no server, so a document that arrives from one changes nothing. */
+    override suspend fun applyRemote(document: ProfileDocument): Result<Unit> =
+        runCatchingCancellable {
+            if (document.deletedAt != null) {
+                store.value = store.value - document.id
+            } else {
+                store.value =
+                    store.value +
+                    (
+                        document.id to
+                            Profile(
+                                id = document.id,
+                                name = document.name,
+                                emoji = document.emoji,
+                                colorIdx = document.colorIdx,
+                                isDefault = document.isDefault,
+                                createdAt = document.createdAt,
+                                updatedAt = document.updatedAt,
+                            )
+                    )
+            }
+        }
 }
 
 /** Fixed instant used by the in-memory repo's cross-profile copies (no direct Clock.System). */

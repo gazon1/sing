@@ -15,7 +15,7 @@ detekt baseline is not touched either: the baseline is debt, not formatting.
 
 The LAYOUT is not detekt's any more: ktlint is a separate CLI, and the
 formatting is corrected by `scripts/ktlint-lint.py --format` — the same
-script the gate and the pre-push hook run. Two commands, two tools, and
+script the gate and the commit hook run. Two commands, two tools, and
 neither one is a Gradle plugin of the other.
 
 The module list is READ from the build (`changed-modules.py --detekt-tasks`),
@@ -59,11 +59,22 @@ GRADLE_ARGS = ('--no-daemon', '--console=plain')
 FINDING = re.compile(r'^\s+[A-Za-z][A-Za-z0-9]* - ')
 
 #: The paths whose change reaches every module: the build itself changed.
+#:
+#: The list is about DETEKT: the tool this script corrects with. A change of
+#: the ROOT build file, of the settings, of the version catalog or of the
+#: detekt configuration reaches the findings of every module. A change of
+#: anything else does NOT: the build file of a MODULE is an input of that
+#: module, the application configuration is an input of the one module that
+#: consumes it, the compose contract is an input of the compose gate, and the
+#: test populations are an input of the test tasks. Treating every `config/`
+#: path and every module build file as a change of the build made the auto-fix
+#: run over EVERY module, one no-daemon Gradle invocation each — and the job
+#: that runs it timed out on a pull request that changed one module and one
+#: configuration file.
 BUILD_CONFIG_PATTERNS = (
     'settings.gradle.kts',
     'build.gradle.kts',
-    '*/build.gradle.kts',
-    'config/*',
+    'config/detekt/*',
     'gradle/*',
 )
 
@@ -204,6 +215,12 @@ def load_module_graph(root: pathlib.Path):
 def modules_for_paths(root: pathlib.Path, paths: Sequence[str]) -> list[str]:
     """The modules the changed files belong to.
 
+    The ownership is read from the module graph, and the graph knows the
+    EXTERNAL inputs too: the application configuration lives outside every
+    module directory and is an input of `:shared`, so a change of it belongs
+    to that module — and not to no module at all, which would make the run
+    correct nothing and read as a tree nobody touched.
+
     @param root the checkout the paths belong to.
     @param paths the changed paths.
     @return the module names, in name order.
@@ -246,6 +263,20 @@ def correct_module(module: str, root: pathlib.Path, runner: Runner) -> bool:
     nothing" unless the files are read afterwards. See
     docs/decisions/2026-10-17-detekt-auto-correct-works-use-it.md.
 
+    `--continue` is there for the same reason the invocation is per module:
+    the module's `detekt` task now runs the per-compilation tasks that
+    analyse with a classpath (ADR
+    docs/decisions/2026-12-12-detekt-runs-with-type-resolution.md), and a
+    task that reports a finding would otherwise abort the invocation BEFORE
+    the correcting task ran. The correction is what this step is for; a
+    finding nobody could correct anyway must not cost the correction of the
+    finding that could be corrected.
+
+    `-Pdetekt.autoCorrect=true`, not `--auto-correct`: the command-line
+    option is a TASK option, so it reaches the task it is written next to and
+    no other task — the typed tasks are other tasks. The property reaches
+    EVERY detekt task of the module, the aggregate and the typed ones alike.
+
     @param module the module to correct.
     @param root the checkout to correct it in.
     @param runner the command runner.
@@ -253,7 +284,7 @@ def correct_module(module: str, root: pathlib.Path, runner: Runner) -> bool:
     """
     task = f':{module}:detekt'
     result = runner(
-        ['./gw', *GRADLE_ARGS, task, '--auto-correct'],
+        ['./gw', *GRADLE_ARGS, task, '-Pdetekt.autoCorrect=true', '--continue'],
         cwd=root,
     )
     log = (result.stdout or '') + (result.stderr or '')

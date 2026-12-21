@@ -26,6 +26,14 @@ data class EventShadowRef(
     val taskId: String?,
     /** Google's revision, replayed as `If-Match` so a concurrent edit cannot be clobbered. */
     val etag: String?,
+    /**
+     * When this row was last written.
+     *
+     * Carried so the choice between two shadows of the same task is a fact rather than
+     * an accident: the rows come back from the table in whatever order it feels like, and
+     * a plan that depended on that order would differ from one pass to the next.
+     */
+    val lastSyncedAt: Long? = null,
     /** The ancestor: what both sides last agreed. */
     val base: EventShadow,
     /**
@@ -67,10 +75,11 @@ sealed interface GooglePushAction {
  *
  * A patch replaces the fields it sends, and Google's `patch` is not a full replace — so
  * anything *not* sent survives while anything sent is overwritten. The app has no model for
- * `location`, and it deliberately does not parse `recurrenceRule`; sending either from a
- * task would blank a real location on the user's calendar and flatten a series. So the
- * payload keeps those two from the shadow and takes only the app-owned fields from the
- * task. That asymmetry is the whole reason [desiredOverShadow] exists.
+ * `location` or for the length of an event, and it deliberately does not parse
+ * `recurrenceRule`; sending any of them from a task would blank a real location on the
+ * user's calendar, shorten a meeting and flatten a series. So the payload keeps those
+ * three from the shadow and takes only the app-owned fields from the task. That
+ * asymmetry is the whole reason [desiredOverShadow] exists.
  *
  * ## No deletes
  *
@@ -81,30 +90,32 @@ sealed interface GooglePushAction {
  */
 object GooglePushPlanner {
     /**
-     * The fields the app owns and therefore writes. Everything else in an event is Google's.
-     *
-     * Written as a list so the "keep the rest" rule in [desiredOverShadow] has one place to
-     * name; a new app-owned field has to be added here or it silently never syncs out.
-     */
-    private val APP_OWNED_FIELDS = listOf("title", "description", "startsAt", "endsAt", "allDay")
-
-    /**
      * The writes [desired] implies, given the [shadows] already recorded.
      *
      * @param desired one [GoogleEvent] per task that should be on the calendar. Its `id` is
      *   ignored — nothing local knows a Google event id.
      * @param shadows every shadow for this profile, including ones whose event has since
      *   been cancelled; those still carry the id needed to patch.
+     * @param calendarId the calendar this pass writes to. Only that calendar's shadows are
+     *   read: a shadow recorded against another calendar says nothing about this one, and
+     *   reading it would make a task that is already on the user's work calendar look
+     *   synced here — so the event would never be created in the calendar the user picked.
      */
     fun plan(
         desired: List<GoogleEvent>,
         shadows: List<EventShadowRef>,
+        calendarId: String,
     ): List<GooglePushAction> {
         val byTaskId =
             shadows
+                .filter { it.calendarId == calendarId }
                 .mapNotNull { shadow ->
-                    shadow.taskId?.let { it to shadow }
-                }.toMap()
+                    // A row with no task is a foreign event the user has not adopted, and a
+                    // blank id is not an id: neither names a task, so neither may answer
+                    // for one.
+                    shadow.taskId?.takeIf { it.isNotBlank() }?.let { it to shadow }
+                }.groupBy({ (taskId, _) -> taskId }, { (_, shadow) -> shadow })
+                .mapValues { (_, group) -> group.mostRecent() }
 
         return desired.mapNotNull { want ->
             // An event with no owner is a foreign event the user has not adopted, or a
@@ -142,11 +153,33 @@ object GooglePushPlanner {
     }
 
     /**
+     * The shadow that speaks for a task, when more than one row names it.
+     *
+     * The most recently synced row wins, and the event id breaks a tie — so the answer is
+     * the same on every pass, whatever order the rows arrived in. Picking "the last one in
+     * the list" would make the plan depend on the table's mood, and a plan that changes
+     * between two identical passes is a plan that writes for no reason.
+     */
+    private fun List<EventShadowRef>.mostRecent(): EventShadowRef =
+        sortedWith(
+            compareByDescending<EventShadowRef> { it.lastSyncedAt ?: Long.MIN_VALUE }
+                .thenBy { it.eventId },
+        ).first()
+
+    /**
      * Whether [want] disagrees with what the shadow says Google last accepted.
      *
      * Compared against the shadow rather than against Google's current event, because the
      * shadow *is* the agreed ancestor: a difference from it means the task moved since the
      * last time both sides agreed, which is the only thing a push is for.
+     *
+     * The three fields compared here are the app's own: `title`, `description` and
+     * `startsAt`. Everything else in an event is Google's — the app has no field for the
+     * length of an event, and it does not parse `recurrenceRule`. In particular `endsAt` is
+     * not one of them: the task's end of the work is its deadline, a promise about the work
+     * rather than a duration, and writing it as the event's end put a deadline on the user's
+     * calendar as the end of a meeting and read a meeting's end back as a deadline the user
+     * never made.
      */
     private fun differsFromBase(
         want: GoogleEvent,
@@ -155,15 +188,14 @@ object GooglePushPlanner {
         val base = shadow.base
         return want.title != base.title ||
             want.description != base.description ||
-            want.startsAt != base.startsAt ||
-            want.endsAt != base.endsAt ||
-            (want.allDay ?: false) != (base.allDay ?: false)
+            want.startsAt != base.startsAt
     }
 
     /**
      * The event to send: the task's own fields, and Google's for the rest.
      *
-     * @see GooglePushPlanner for why `location` and `recurrenceRule` come from the shadow.
+     * @see GooglePushPlanner for why `location`, `recurrenceRule` and `endsAt` come from the
+     *   shadow.
      */
     fun desiredOverShadow(
         want: GoogleEvent,
@@ -178,10 +210,11 @@ object GooglePushPlanner {
             // rule would change how many occurrences a series has.
             location = base.location,
             recurrenceRule = base.recurrenceRule,
+            // The event's end is Google's too. The task has no field for it, so the task's
+            // side of the write carries nothing; without this the write would send the
+            // absence of an end and shorten the meeting on the user's real calendar.
+            endsAt = base.endsAt,
             etag = shadow.etag,
         )
     }
-
-    /** The app-owned field names, for tests and for the day someone adds a seventh. */
-    fun appOwnedFields(): List<String> = APP_OWNED_FIELDS
 }

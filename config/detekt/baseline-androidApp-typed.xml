@@ -1,0 +1,37 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>AbstractClassCanBeConcreteClass:InstrumentedTestBase.kt:InstrumentedTestBase$InstrumentedTestBase</ID>
+    <ID>Deprecation:IconPickerCustomInputTest.kt:IconPickerCustomInputTest$createAndroidComposeRule</ID>
+    <ID>Deprecation:NotificationPermissionRequesterComposeTest.kt:NotificationPermissionRequesterComposeTest$createAndroidComposeRule</ID>
+    <ID>Deprecation:ProjectIconEmojiRenderTest.kt:ProjectIconEmojiRenderTest$createAndroidComposeRule</ID>
+    <ID>ForbiddenVoid:PlayCoreOperations.kt:Void</ID>
+    <ID>ForbiddenVoid:UpdateDiGraphTest.kt:FakeAppUpdateManager$Void</ID>
+    <ID>ImplicitDefaultLocale:StepRecorder.kt:StepRecorder$"%.2f".format(duration)</ID>
+    <ID>ImplicitDefaultLocale:StepRecorder.kt:StepRecorder$"%.2f".format(seconds)</ID>
+    <ID>InjectDispatcher:UpdateDiGraphTest.kt:UpdateDiGraphTest.Companion$Default</ID>
+    <ID>LongParameterList:AppUpdateGate.kt:AppUpdateGate</ID>
+    <ID>LongParameterList:AppUpdateGateTest.kt:AppUpdateGateTest$private fun gate: AppUpdateGate</ID>
+    <ID>MapGetWithNotNullAssertionOperator:DebugSeedActivity.kt:DebugSeedActivity$params[SeedLinkKeys.NOTE]!!</ID>
+    <ID>MapGetWithNotNullAssertionOperator:DebugSeedActivity.kt:DebugSeedActivity$params[SeedLinkKeys.PROFILE]!!</ID>
+    <ID>MapGetWithNotNullAssertionOperator:DebugSeedActivity.kt:DebugSeedActivity$params[SeedLinkKeys.PROJECTS]!!</ID>
+    <ID>MapGetWithNotNullAssertionOperator:DebugSeedActivity.kt:DebugSeedActivity$params[SeedLinkKeys.PROJECT]!!</ID>
+    <ID>MapGetWithNotNullAssertionOperator:DebugSeedActivity.kt:DebugSeedActivity$params[SeedLinkKeys.SESSION]!!</ID>
+    <ID>MapGetWithNotNullAssertionOperator:DebugSeedActivity.kt:DebugSeedActivity$params[SeedLinkKeys.TASK]!!</ID>
+    <ID>NoNameShadowing:MenuSheetBoundsTest.kt:MenuSheetBoundsTest${ it in found }</ID>
+    <ID>NoRealDelayInTest:AndroidSecureStorageRecoveryTest.kt:AndroidSecureStorageRecoveryTest$sleep(50)</ID>
+    <ID>UnsafeCallOnNullableType:DebugSeedActivity.kt:DebugSeedActivity$params[SeedLinkKeys.NOTE]!!</ID>
+    <ID>UnsafeCallOnNullableType:DebugSeedActivity.kt:DebugSeedActivity$params[SeedLinkKeys.PROFILE]!!</ID>
+    <ID>UnsafeCallOnNullableType:DebugSeedActivity.kt:DebugSeedActivity$params[SeedLinkKeys.PROJECTS]!!</ID>
+    <ID>UnsafeCallOnNullableType:DebugSeedActivity.kt:DebugSeedActivity$params[SeedLinkKeys.PROJECT]!!</ID>
+    <ID>UnsafeCallOnNullableType:DebugSeedActivity.kt:DebugSeedActivity$params[SeedLinkKeys.SESSION]!!</ID>
+    <ID>UnsafeCallOnNullableType:DebugSeedActivity.kt:DebugSeedActivity$params[SeedLinkKeys.TASK]!!</ID>
+    <ID>UseOrEmpty:DebugSeedActivity.kt:DebugSeedActivity$params[SeedLinkKeys.CHECKLIST] ?.split(';') ?.map { it.trim() } ?.filter { it.isNotEmpty() } ?: emptyList()</ID>
+    <ID>UseOrEmpty:DebugSeedActivity.kt:DebugSeedActivity$params[SeedLinkKeys.TAG] ?.split(',') ?.map { it.trim() } ?.filter { it.isNotEmpty() } ?: emptyList()</ID>
+    <ID>UseOrEmpty:DebugSeedActivity.kt:uri.encodedQuery ?.split("&amp;") ?.mapNotNull { part -&gt; val kv = part.split("=", limit = 2) if (kv.size == 2) { val key = Uri.decode(kv[0]) val value = Uri.decode(kv[1]) if (key.isNotBlank() &amp;&amp; value.isNotBlank()) key to value else null } else { null } }?.toMap() ?: emptyMap()</ID>
+    <ID>UseOrEmpty:StepRecorder.kt:StepRecorder$record.detail?.let { "($it)" } ?: ""</ID>
+    <ID>UseOrEmpty:StepRecorder.kt:StepRecorder$record.errorLine?.let { " $it" } ?: ""</ID>
+    <ID>UseOrEmpty:StepRecorder.kt:StepRecorder$record.errorLine?.let { " → $it" } ?: ""</ID>
+  </CurrentIssues>
+</SmellBaseline>

@@ -20,15 +20,15 @@ profiles file names the answer, and this gate is what keeps the name honest.
 
 ## The rules
 
-1. **The vocabulary is exactly the declared one.** `fast`, `full`, `device`,
-   `e2e`, `all` — no more and no fewer. A profile nobody can ask for is a
-   paragraph; a profile the vocabulary promises and the file does not keep is
-   a promise.
+1. **The vocabulary is exactly the declared one.** `fast`, `full`,
+   `migrations`, `device`, `e2e`, `all` — no more and no fewer. A profile
+   nobody can ask for is a paragraph; a profile the vocabulary promises and the
+   file does not keep is a promise.
 2. **Every task is `module:task`, and the module exists.** Either a project in
    `settings.gradle.kts` or one of the declared pseudo-modules (`maestro` — a
    flow is not a Gradle task, and the pseudo-module says so instead of leaving
    the reader to guess why the project list has a hole in it).
-3. **`all` is the union of the other four.** A declared set, deliberately: the
+3. **`all` is the union of the other five.** A declared set, deliberately: the
    evidence reporter reads this file when it is asked for the `all` profile and
    expects exactly these tasks. A wildcard sweep over `build/` would count the
    reports of a task that nobody ran in this run — the reports of an unrelated
@@ -75,8 +75,8 @@ diff can change silently and a reviewer cannot see.
 
 The one judgement it makes about a source set is a small table: a Gradle task
 draws its testcases from a named source set, and a task whose module has no
-such source set cannot produce testcases at all. That is how
-`:androidApp:test` — which is NO-SOURCE, and runs zero tests — stays out of
+such source set cannot produce testcases at all. That is how a task that runs
+no test — a plugin creates it, and there is no report to expect — stays out of
 the expectations without a special case in the rule.
 
 One task is judged by its target rather than by its source sets:
@@ -145,9 +145,10 @@ INCLUDE = re.compile(r'include\("(:[^"]+)"\)')
 #: The source sets a test task draws its testcases from.
 #:
 #: A task whose module has no such source set cannot produce testcases, and
-#: that is the whole reason `:androidApp:test` — NO-SOURCE, zero tests — does
-#: not have to be declared by any profile. The table is small on purpose: it
-#: names the source sets this repository actually has.
+#: that is the whole reason a task that runs no test does not have to be
+#: declared by any profile: the task exists (a plugin creates it), and the
+#: expectation is a report, and there is no report to expect. The table is
+#: small on purpose: it names the source sets this repository actually has.
 #:
 #: `testAndroidHostTest` draws from `commonTest` as well as `androidHostTest`:
 #: the Android host test compiles the common test sources, so a module whose
@@ -197,8 +198,14 @@ TEST_SOURCE_SETS = ("test", "jvmTest", "commonTest", "androidTest", "androidHost
 #: The tiers a profile may declare.
 TIERS = ("jvm", "android", "maestro", "all")
 
-#: `--expect module:task` in a workflow's own command line.
-EXPECT_ARG = re.compile(r"--expect[= ]+[\"']?([\w:.-]+)")
+#: Manual override args in a workflow's own command line. The profile is the
+#: declared source of expectations and report locations; a workflow that spells
+#: them out itself carries a second definition that drifts.
+EXPECT_ARG = re.compile(r"--expect(?:=|\s+)[^\s|;&]+")
+GLOB_ARG = re.compile(r"--glob(?:=|\s+)[^\s|;&]+")
+#: The reporter invocation these overrides are forbidden on. A --glob/--expect
+#: flag on an unrelated tool or in a comment is not a test-evidence override.
+REPORTER_INVOCATION = re.compile(r"(^|[\s'\"/])test-evidence\.py(\s|$)")
 
 #: The artifact names that carry the evidence of a run. A step that writes or
 #: uploads one of them has to run even when the job was cancelled: a
@@ -553,13 +560,58 @@ def evaluate(verbose: bool = False) -> tuple[list[str], list[str], list[str]]:
     declared_all = set(wg.profile_tasks("all", PROFILES_FILE)) if "all" in declared else set()
     run_tasks: dict[str, list[str]] = {}
     for location, text in _surfaces():
-        # Rule 11: the expectations come from the profile registry.
-        for task in EXPECT_ARG.findall(text):
-            violations.append(
-                f"{location}: the workflow lists the expected task {task!r} of its own "
-                f"— the expectations come from the profile registry, and a second list "
-                f"is a definition that drifts away from it"
+        # Rule 11: the expectations/globs come from the profile registry.
+        # Scan only non-comment lines. A flag is an override only when it
+        # belongs to a test-evidence.py invocation (same line, or a continuation
+        # line of a reporter command started earlier in the same step).
+        in_reporter_cmd = False
+        reporter_cmd_continued = False
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                in_reporter_cmd = False
+                reporter_cmd_continued = False
+                continue
+            # A YAML step/key boundary ends any in-flight shell command.
+            is_yaml_key = bool(
+                re.match(r"-\s+(name|uses|run|if|id|with|env|shell)\s*:", line)
+                or (re.match(r"[A-Za-z_][A-Za-z0-9_-]*\s*:", line) and not line.startswith("-"))
             )
+            if is_yaml_key:
+                in_reporter_cmd = REPORTER_INVOCATION.search(line) is not None
+                reporter_cmd_continued = line.endswith("\\")
+            elif REPORTER_INVOCATION.search(line):
+                in_reporter_cmd = True
+                reporter_cmd_continued = line.endswith("\\")
+            elif in_reporter_cmd and (reporter_cmd_continued or line.startswith("-")):
+                # Continuation of the reporter command: previous line ended with
+                # '\' or this line is a flag/arg token.
+                reporter_cmd_continued = line.endswith("\\")
+            else:
+                in_reporter_cmd = False
+                reporter_cmd_continued = False
+
+            if not in_reporter_cmd:
+                continue
+
+            for match in EXPECT_ARG.findall(line):
+                violations.append(
+                    f"{location}: the workflow carries its own manual evidence override ({match!r}) "
+                    f"— the expectations and report locations come from the profile registry, and "
+                    f"a second definition drifts away from it"
+                )
+            for match in GLOB_ARG.findall(line):
+                violations.append(
+                    f"{location}: the workflow carries its own manual evidence override ({match!r}) "
+                    f"— the expectations and report locations come from the profile registry, and "
+                    f"a second definition drifts away from it"
+                )
+
+            # A non-continued, non-flag-following line ends the command context
+            # unless it was the reporter invocation line itself.
+            if not line.endswith("\\") and not line.startswith("-") and REPORTER_INVOCATION.search(line) is None:
+                in_reporter_cmd = False
+                reporter_cmd_continued = False
         for invocation in wg.iter_invocations(text, location):
             if not invocation.test_capable:
                 continue

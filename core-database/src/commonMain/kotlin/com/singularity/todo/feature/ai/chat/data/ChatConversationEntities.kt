@@ -117,6 +117,10 @@ interface ChatConversationDao {
     @Query("SELECT user_id FROM chat_conversations WHERE id = :id LIMIT 1")
     suspend fun ownerOfConversation(id: String): String?
 
+    /** Conversation identities for releasing runtime memory when a local transcript is removed. */
+    @Query("SELECT id, user_id FROM chat_conversations ORDER BY id")
+    fun observeConversationOwners(): Flow<List<ChatOwnerRow>>
+
     /**
      * The profiles that own the conversations with these ids — whoever owns them.
      *

@@ -1,873 +1,716 @@
 # Script tooling audit
 
-> **Reference, not a procedure.** This is the inventory of the repository's Python
-> and shell tooling, taken on 2026-10-20 against commit `59163997`. It goes stale
-> whenever the tooling changes, so a change to the tooling updates this file in the
-> same commit.
+> **Reference, not a procedure.** This is the inventory of the repository's
+> tooling under `scripts/`. The row-level inventory below is a snapshot taken
+> on 2026-12-12 against `af40cdc2f46` (the `origin/main` base before #3262).
+> It goes stale whenever the tooling changes; a change to the tooling updates
+> this file in the same commit.
 >
-> **Superseded in part (2026-12-04, issue #3351).** The gate dispatch and placement
-> framework this document audits — `sgate run-all`, `scripts/ci/static-gates.sh`,
-> `scripts/src/sgate/commands/_registry.py`, the placement manifest and the generated
-> registry doc — was deleted. GitHub Actions and `hk.pkl` now declare the checks
-> themselves (ADR `docs/decisions/2026-12-04-ci-declares-its-own-checks.md`). The
-> findings below that name those files describe the state at `59163997` and are kept
-> as a record of that audit; the current surfaces are documented in
-> `docs/architecture/ci.md` and `docs/architecture/registering-a-gate.md`.
+> **#3643 delta.** The pre-push hook and the machinery it owned are gone:
+> `.githooks/pre-push`, `scripts/pre-push-hook.py`, `scripts/pre-push-verdict.py`,
+> `scripts/pre-push-ratchet.py`, `scripts/measure-verdict-cost.py`,
+> `scripts/run-gate-tests.py`, `scripts/package-binding.py` and
+> `scripts/rumdl-advisory-files.py` are deleted, and the rows below that still
+> name them describe the `af40cdc` snapshot, not the current tree. CI judges
+> the merge result, and `main` requires it.
 >
-> **Superseded in part (2026-12-04, issue #3353).** The dependency-usage gate
-> itself — `scripts/check-dependency-usage.py`, its fixture, its allowlist and the
-> CI job that ran it — was deleted, because the scanner matched import *packages*
-> against the package roots artifacts contribute, and a namespace is not a Maven
-> coordinate (ADR
-> `docs/decisions/2026-12-04-the-dependency-usage-gate-is-removed.md`). The rows
-> below that name it describe the state at `59163997` and are kept as a record of
-> that audit; nothing in the tree detects unused dependencies now.
+> **#3637 delta.** `scripts/release_version.py` is gone. semantic-release
+> owns the version, the tag and the release notes, so the SemVer parser and
+> the prerelease classifier in that module had no remaining job. The Android
+> version code is no longer a counter in `config/release/version-code.txt`
+> either; it is derived from the commit count by
+> `scripts/release/release-versions.sh`, which replaces the module in the
+> release table below. The row that still names `scripts/release_version.py`
+> describes the `af40cdc` snapshot, not the current tree.
+>
+> **2026-12-17 delta.** The toolchain matrix gate is gone:
+> `scripts/check-build-toolchain-matrix.py` and
+> `scripts/tests/test_check_build_toolchain_matrix.py` are deleted, together
+> with the documentation page they policed,
+> `docs/architecture/build-toolchain-matrix.md`. Nothing replaced them: the
+> pinned toolchain is checked by the build, and the pins live in
+> `gradle.properties`, `gradle/libs.versions.toml` and the Gradle wrapper.
+> The tree now holds 654
+> tracked files under `scripts/` and 197 files matching
+> `scripts/tests/test_*.py`. The row below that still names the deleted script
+> describes the `af40cdc` snapshot, not the current tree. The deletion's own
+> ADR is the record.
+>
+> The same delta removed the `DETEKT_KOTLIN_COMPATIBILITY` table from
+> `scripts/build-version-catalog-gate.py` — a hand-written copy of a fact the
+> analyser itself knows — and added `--compile-tasks` to
+> `scripts/changed-modules.py`, which prints the compile task of every module
+> the build declares. The CI lane that reads it is `Toolchain build` in
+> `.github/workflows/ci.yml`; it is what makes a version bump compile before
+> it merges (ADR
+> `docs/decisions/2026-12-17-a-version-bump-is-compiled-before-it-merges.md`).
+>
+> **Later the same day, the catalog gate went too.** With Kover's version moved
+> to the one place that applies it (`gradle.properties`, through
+> `pluginManagement.plugins`; ADR
+> `docs/decisions/2026-12-17-one-version-one-place.md`), the gate had no
+> duplicated pair left to compare: every version it could compare was in the
+> catalogue by definition, and the catalogue's own versions are read by the
+> build through `libs.*`. So `scripts/build-version-catalog-gate.py` and
+> `scripts/tests/test_build_version_catalog_gate.py` are deleted, and with them
+> the step in `ci.yml` and the gate in `hk.pkl`. The row below that still names
+> the deleted script describes the `af40cdc` snapshot, not the current tree.
+>
+> **#3262 delta at `7ecbfb9a047`.** The current tree has 664 tracked files under
+> `scripts/` and 200 files matching `scripts/tests/test_*.py`; the snapshot
+> below still says 657 and 205. The package manifest is now the one under
+> `scripts/src/`; `scripts/documentation/requirements.txt` is gone, while
+> `scripts/pyproject.toml` remains as the Ruff-only configuration. Runtime dependencies are
+> `click`, `loguru`, `pyyaml`, `pydantic`, `pglast`, `pillow`, `GitPython` —
+> `rich` is not declared. This patch removes `sg`, `rm`,
+> `scripts/checkout-entry.py`, `scripts/setup-worktree.py`, `scripts/doctor.py`,
+> `scripts/ci/setup-local-tools.py`, `scripts/ci/preflight-gate-tools.py`,
+> `scripts/check-git-environment.py`, `scripts/git-env.sh` and
+> `scripts/git_layout.py`; the rows below that still name them describe the
+> `af40cdc` snapshot, not the current tree. The GitPython diagnostic in
+> `scripts/lint-changed.py` names `uv sync --project scripts/src --group docs
+> --locked` and the resulting PATH export, not only `just setup`.
+>
+> **This revision supersedes the 2026-10-20 audit** (commit `59163997`). That
+> document was written before the 2026-12-04 CI redesign, and its counts and
+> findings describe a tree that no longer exists: it counted 72 files in
+> `scripts/` and four packages under `scripts/src/`, where the tree now holds
+> 657 files and six packages. Its historical findings are not repeated here;
+> they are recorded in `docs/decisions/` and in the git history of this file.
+> Where the old document named a gate that has since been deleted, the
+> deletion's own ADR is the record.
 
-Scope: `scripts/**`, the four packages under `scripts/src/`, the gate registries, and
-the CI surfaces that invoke them. Product code (Kotlin) is out of scope.
+Scope: every tracked file under `scripts/`, the packages under `scripts/src/`,
+and the surfaces that invoke them: `.github/workflows/**` and composite
+actions, `hk.pkl`, `justfile` / `.just/**`, `check.sh`, `.githooks/**`,
+`mise.toml`, package console scripts, documentation and agent skills, and the
+tooling's own tests. Product code (Kotlin) is out of scope.
 
-The question this document answers is not "how few files can the tooling have". It is
-**which custom code enforces a rule of this repository, and which custom code
-re-implements something a library already does correctly.** The first kind stays. The
-second kind is a liability: it is maintained, tested, and reviewed like a rule, while
-behaving like a convenience.
+The question this document answers is not "how few files can the tooling have".
+It is **which custom code enforces a rule of this repository, which custom code
+is a convenience that a maintained tool already does correctly, and which code
+nothing calls**. The first kind stays. The second is a liability. The third is a
+trap for the next reader.
 
-Two rules decided the classification of every item below:
+## Method and limits
 
-1. **A rule that exists only here stays custom.** The repository has a floor per
-   scenario, a ratchet that moves one way, a waiver whose premise is checked, and a
-   corpus of decisions with a status field. No library enforces those.
-2. **A mechanism that only exists to carry a rule out moves to a library** — but only
-   when the library handles the actual input language. YAML parsed by regex is not
-   YAML; a scanner that finds nothing and reports success is not a check.
+Every count below is a `git ls-files` query over tracked files, written next to
+the number so it can be re-run. The caller map was produced by matching each
+entry point's exact file name (with its suffix, so `push.sh` does not match the
+word "push") against every tracked text file, bucketed by surface. Imports were
+read separately from `from`/`import` statements.
 
-## Baseline
+The limits of that method, stated once:
 
-Measured on the checkout at `59163997`, no local state:
+- A file invoked through a variable, a generated command line or an external
+  scheduler is invisible to a text match. The four declared surfaces (workflows,
+  hk, Just, hooks) were also checked directly for the entry points the tables
+  mark as wired; the match is the evidence, not a proof of absence.
+- A mention in a document is a consumer only when the document tells a human to
+  run it. The tables count document mentions, not document *use*.
+- A consumer outside this repository cannot be excluded. `sgate`, `emulator`,
+  `scanners` and `traceability` are repo-local packages installed from
+  `scripts/src/pyproject.toml`; nothing here is published.
+- "No test" means no test file names the entry point. Indirect coverage can
+  exist; absence of a reference is the evidence, not a claim of zero coverage.
 
-| Surface | Result |
-|---|---|
-| `python3 -m unittest discover -s scripts/tests` | **1190 tests, OK, 129 s** |
-| `sgate run-all` | **29 blocking + 1 advisory, all green**, 399 s of gate time |
-| `scripts/ci/static-gates.sh` | 30 gate lines |
-| `scripts/src/sgate/commands/_registry.py` | 45 `GateSpec` entries, 37 controls |
-| Static gates job wall time (CI) | 4 m 11 s |
-| `JVM tests, detekt, coverage` job wall time (CI) | 28 m |
+The tooling suite at this commit: **4732 tests, OK, 19 skipped** (416 s),
+`python3 -m unittest discover -s scripts/tests`.
 
-Two heaviest gates carry **57 % of all gate time**: `declared dependencies are used`
-(152 s) and `unwired surfaces` (74 s).
+## The tree
 
-## Inventory
+657 tracked files under `scripts/`, 177 530 lines. They are not 657 scripts:
 
-72 files in `scripts/` (21 598 lines): 61 Python and 11 shell. Plus 4 packages under
-`scripts/src/` (6 918 lines).
+| Class | Files | Rule |
+|---|---|---|
+| tests | 205 | `scripts/tests/test_*.py` + `git_sandbox.py` |
+| executable entry points | 171 | `*.py`/`*.sh`/`*.ps1` outside `tests/` and `src/` |
+| scenario data | 141 | `scripts/src/traceability/scenarios/**/*.yaml` |
+| package Python | 67 | `scripts/src/**/*.py` (63 modules + 4 `__main__.py`) |
+| fixtures | 35 | `scripts/source-roots-fixtures/**` |
+| test fixtures | 28 | `scripts/tests/fixtures/**` |
+| other | 6 | 4 `verify-large-restore/*.yaml`, `documentation/requirements.txt`, `scripts/pyproject.toml` |
+| declarative data | 2 | the two gate baselines at `scripts/*.txt` |
+| package config + lockfile | 2 | `scripts/src/pyproject.toml`, `scripts/src/uv.lock` |
+| **total** | **657** | |
 
-### Packages
+The commands, copy-pasteable (each count is the output of one of these):
 
-| Package | Files | Lines | Role |
+```bash
+git ls-files scripts | wc -l                                                        # 657
+git ls-files scripts | grep -E '\.(py|sh|ps1)$' | grep -vE '^scripts/(tests|src)/' | wc -l   # 171
+git ls-files scripts/tests | grep -E '^(scripts/tests/test_.*\.py|scripts/tests/git_sandbox\.py)$' | wc -l  # 205
+git ls-files scripts/tests/fixtures | wc -l                                         # 28
+git ls-files scripts/source-roots-fixtures | wc -l                                  # 35
+git ls-files scripts/src/traceability/scenarios | wc -l                             # 141
+git ls-files scripts/src | grep '\.py$' | wc -l                                     # 67
+git ls-files scripts/src/pyproject.toml scripts/src/uv.lock | wc -l                 # 2
+git ls-files scripts/check-dead-settings-baseline.txt scripts/find-unwired-surfaces-baseline.txt | wc -l  # 2
+git ls-files scripts/documentation/requirements.txt scripts/pyproject.toml 'scripts/verify-large-restore/*.yaml' | wc -l  # 6
+```
+
+The "other" six, named because a bucket called *other* hides things:
+`scripts/documentation/requirements.txt` (the documentation checker's
+dependencies), `scripts/pyproject.toml` (ruff configuration only; it carries no
+`[project]`), and the four Maestro YAML files under
+`scripts/verify-large-restore/`.
+
+**The executable share is smaller than the number suggests.** 205 tests, 141
+scenario files, 63 fixtures and 2 data files are 411 files (62 %) that are not
+tooling at all. Of the 171 entry points, 7 are root-level library modules with
+no `__main__` guard that other scripts import (`arch_suite.py`, `docs_tree.py`,
+`frame_time_evidence.py`, `git_changed.py`, `gitenv_loader.py`,
+`package-binding.py`, `scanning.py`), leaving **164 executable entry points**.
+The seven shell entry points under `scripts/` are owned by
+`docs/architecture/shell-inventory.md` and guarded by
+`scripts/check-shell-inventory.py`; this document links to that disposition
+instead of repeating it.
+
+Line counts by class: tests 81 281, entry points 73 718, package modules
+16 229, scenario data 3 844, test fixtures 779, module entry points 504,
+lockfile 433, fixtures 349, other 293, package config 54, declarative data 46.
+
+## The packages
+
+`scripts/src/pyproject.toml` is the only installable manifest (plus the
+ruff-only `scripts/pyproject.toml`):
+
+| Package | Python files | Lines | Role |
 |---|---|---|---|
-| `sgate` | 34 | 5 416 | The gate CLI: registry, dispatch, controls, reachability |
-| `traceability` | 13 | 3 991 | Scenario model, normalisation, rendering, JUnit mapping |
-| `emulator` (+ `emulator.maestro`) | 19 | 2 260 | Device acquisition, startup locking, Maestro execution |
-| `scanners` | 3 | 702 | Kotlin source scanning (`source_text`, `test_classes`) |
+| `sgate` | 25 | 5 975 | CLI: checkout questions, host load, gate cost, `gatekit` helpers |
+| `emulator` (+ `emulator.maestro`) | 23 | 4 773 | device acquisition, locking, Maestro execution |
+| `traceability` | 13 | 4 085 | scenario model, JUnit mapping, links, rendering |
+| `scanners` | 4 | 877 | Kotlin source scanning and the Maestro flow reader |
+| `scripts/src` root | 2 | 1 023 | `source_roots.py`, `workflow_gradle.py` |
 
-70 files and 12 597 lines in the four packages, counted with `__pycache__` excluded
-(the `sgate` figure includes its 24 command modules).
+Console scripts declared: `sgate`, `ensure-emulator`, `run-maestro`. Runtime
+dependencies: `click`, `loguru`, `rich`, `pyyaml`, `pydantic`, `pillow`,
+`GitPython`. Six are imported by the tree (`click` 72 files, `yaml` 23,
+`loguru` 8, `git` 4, `pydantic` 2, `PIL` 2). **`rich` is declared and imported by
+nothing** — the one dependency that violates the old audit's own "all six are
+in use" claim. Removing it is a one-line manifest change; this audit records it
+rather than making it, because the manifest is #3262's surface.
 
-Entry points installed by `scripts/src/pyproject.toml`: `sgate`, `ensure-emulator`,
-`run-maestro`. All six runtime dependencies (`click`, `loguru`, `rich`, `pyyaml`,
-`pydantic`, `GitPython`) are in use.
+`sgate/commands/` is discovered at import time by `sgate/cli.py`
+(`pkgutil.iter_modules`), so a command module with no literal importer
+(`checkout_state.py`, `device_holders.py`, `whereami.py`) is still reachable and
+is not dead code. The same is true of the gate commands: they are subcommands
+of one Click group, discovered, not statically imported.
+
+## The invocation surfaces
 
 GitPython reaches the local hooks through the tooling venv: `scripts/lint-changed.py`
 re-runs itself with the venv's interpreter when the `python3` of the shell has no
-`git` module, and names `scripts/ci/setup-local-tools.py` when there is no such
-venv to run with.
+`git` module. When that venv is missing, the error names
+`uv sync --project scripts/src --group docs --locked` and the PATH export for
+the project's `bin` directory.
 
-### The 38 gate-shaped scripts
+| Surface | Size at this commit | What it owns |
+|---|---|---|
+| `.github/workflows/**` + `.github/actions/**` | 16 workflows, 6 269 lines, 4 actions | CI orchestration; 92 entry points are named there |
+| `hk.pkl` | 590 lines | local check profiles and hooks; 60 entry points |
+| `justfile` + `.just/**` | 1 + 17 files | developer recipes; 19 entry points |
+| `check.sh` | 96 lines | thin entry over the hk `check` pipeline (ADR `2026-11-05-check-sh-is-an-hk-pipeline.md`); it names no script directly |
+| `.githooks/**` | 6 hooks | commit/push/rebase/checkout entry; they run `hk run …`, so hk owns the scripts they reach; only `pre-push` names one directly (`pre-push-hook.py`) |
+| `mise.toml` | tool pins | the environment the scripts run in |
+| `scripts/tests/**` | 205 test files | 143 entry points are named by a test |
+| `.agents/skills/**` + documentation | 129 skills, 1 414 docs files | manual invocation and explanation; 154 entry points are mentioned in docs, 34 in skills |
 
-`scripts/check-*.py`, `find-unwired-surfaces.py` and `measure-flake-rate.py` — 38 files
-in all. Most are gates: each has an entry in `_registry.GATES`, and each script is
-the thing a control sabotages to prove the gate can fail. (`check-gate-wiring.py` is
-the exception — it is a gate that is not in `GATES`, for the reason the ADR records.)
+The overlap is real: a gate is typically named by CI, hk, a test, its own
+documentation and one or two sibling scripts. **108 of the 164 entry points are
+wired into at least one of hk / CI / Just / hooks.**
 
-### The 34 other files
+## Entry points and dispositions
 
-23 Python scripts and 11 shell scripts. The Python ones:
+One row per executable entry point, grouped by owner/domain (the group heading
+is the domain). `I/O` is the CLI contract: the options name the inputs and
+outputs (`--root`, `--baseline`, `--report-dir`, `--out`, `--json`), a dash
+means the program takes none, and every one of them writes an exit status.
+`Callers` names the hk / CI / Just / hook files that invoke it, then counts the
+remaining surfaces. `Test` says whether a test file names it. `Disposition` is
+one of:
 
-| Script | Role |
-|---|---|
-| `adr_corpus.py` | ADR frontmatter reader, imported by 3 scripts |
-| `docs_tree.py` | Docs-tree walker, imported by the digest refresher |
-| `scanning.py` | Import shim for `scanners` |
-| `check_adr_status.py`, `check-openspec-stale.py` | ADR/spec policy gates |
-| `normalize-adr-frontmatter.py` | ADR frontmatter normaliser |
-| `refresh-decisions-digest.py` | Digest generator |
-| `openspec-import-all.py`, `refresh-issues-snapshot.py` | spec-kit bridge |
-| `release_version.py` | Release version computation |
-| `e2e-shard-plan.py` | E2E shard plan generator |
-| `run-maestro-e2e.py`, `run-android-ui-tests.py` | E2E runners |
-| `run-evals.py` | Workflow evals |
-| `junit-annotations.py`, `kover-markdown-table.py`, `instrumented-run-summary.py`, `step-duration-report.py` | Report renderers |
-| `measure-baseline-composition.py` | Detekt baseline report |
-| `print-source-tree.py` | Source-tree printer |
+- **KEEP** — enforced rule or named manual tool, correctly implemented.
+- **CONSOLIDATE** — the same mechanism is implemented more than once; the shared
+  reader exists and the differences that must survive are listed in the findings.
+- **REPLACE** — a maintained tool covers the same input language and failure
+  behaviour. None is proposed this round; see *What was measured and rejected*.
+- **DELETE** — no caller anywhere and no external/manual use. None is proposed
+  outright; the remaining candidate is INVESTIGATE until a human confirms.
+- **INVESTIGATE** — nothing in the tree calls it; either wire it or remove it.
 
-The 11 shell scripts are `scripts/ci/*.sh` (5), `scripts/release/*.sh` (3) and
-`scripts/*.sh` (3).
+### gate (53)
 
-### CLI conventions
+| Entry point | Purpose | I/O | Callers | Test | Disposition |
+|---|---|---|---|---|---|
+| `scripts/check-baseline-ratchet.py` | check-baseline-ratchet.py — a detekt baseline may shrink, never grow. | --baseline, --config, --max-growth, --base, --root | ci.yml; hk.pkl; scripts ×2; other ×2; docs ×12; imported by 1 | yes | KEEP |
+| `scripts/check-build-output-readers.py` | check-build-output-readers.py — a step that reads build output must read it first. | --verbose, --check, --json | ci.yml; hk.pkl; scripts ×1; docs ×10 | yes | KEEP |
+| `scripts/check-build-toolchain-matrix.py` | check-build-toolchain-matrix.py — pinned Kotlin/Gradle/AGP contract is explicit. | --verbose, --json | ci.yml; hk.pkl; docs ×2; imported by 1 | yes | KEEP |
+| `scripts/check-checkout-invariants.py` | check-checkout-invariants.py — the checkout has to be able to work. | --quiet | ci.yml; hk.pkl; other ×1; docs ×2 | yes | KEEP |
+| `scripts/check-compose-stability-config.py` | check-compose-stability-config.py — the stability contract must name real types, and be wired. | --conf, --source-root, --root, --register, --debt-baseline | ci.yml; hk.pkl; other ×4; docs ×3 | yes | KEEP |
+| `scripts/check-coverage-contract.py` | check_coverage_contract.py — what the coverage job promises, in three facts. | --only, --json | ci.yml; hk.pkl; docs ×1 | no | KEEP |
+| `scripts/check-coverage-floor-declaration.py` | check-coverage-floor-declaration.py — the coverage floor is declared where Kover reads it. | --quiet | scripts ×2; skills ×1; other ×3; docs ×12; imported by 1 | yes | KEEP |
+| `scripts/check-coverage-task-list.py` | check-coverage-task-list.py — the coverage report measures every module that is in it. | --quiet | ci.yml; scripts ×1; other ×1; docs ×3; imported by 1 | yes | KEEP |
+| `scripts/check-coverage-timeout.py` | check-coverage-timeout.py — the coverage job's timeout covers the measured cost. | --quiet, --root, --json | scripts ×2; other ×1; docs ×6; imported by 1 | yes | KEEP |
+| `scripts/check-dead-settings.py` | Find persisted settings that are collected, displayed, and read by no feature. | --quiet | ci.yml; hk.pkl; docs ×5 | yes | KEEP |
+| `scripts/check-detekt-registrations.py` | check-detekt-registrations.py — validate the custom detekt rule registry. | — | ci.yml; hk.pkl; mod.just; scripts ×1; skills ×3; other ×3; docs ×3 | yes | KEEP |
+| `scripts/check-di-fixture-sync.py` | check-di-fixture-sync.py — the DI fixture table must match the Koin definitions. | — | ci.yml; hk.pkl; scripts ×1; docs ×1; imported by 1 | yes | KEEP |
+| `scripts/check-flaky-tests.py` | check-flaky-tests.py — classify a test run against the previous one. | --current, --previous, --baseline, --summary, --allow-missing-previous | ci.yml, flake.yml; scripts ×1; skills ×2; other ×3; docs ×9; imported by 1 | yes | KEEP |
+| `scripts/check-gate-tooling-origin.py` | check-gate-tooling-origin.py — the gate CLI must serve THIS checkout. | --quiet | scripts ×1; docs ×4 | yes | KEEP |
+| `scripts/check-git-environment.py` | check-git-environment.py — a git command that reads a tree must not inherit GIT_DIR, | --quiet, --root | ci.yml; hk.pkl; scripts ×1; docs ×6; imported by 1 | yes | KEEP |
+| `scripts/check-gradle-test-population.py` | check-gradle-test-population.py — one test population per job, or the gate is noise. | --verbose, --check, --json | ci.yml; hk.pkl; scripts ×2; skills ×1; other ×1; docs ×9 | yes | KEEP |
+| `scripts/check-instrumented-test-floor.py` | check-instrumented-test-floor.py — the instrumented suite's floor, and the ratchet on it. | --report-dir, --floor, --json, --quiet, --update-floor, --allow-drop | android-device-tests.yml; hk.pkl; scripts ×1; other ×1; docs ×4; imported by 1 | yes | KEEP (A3 done) |
+| `scripts/check-maestro-flow-catalogue.py` | check-maestro-flow-catalogue.py — the flow catalogue must match the tree. | --json, --check | ci.yml; hk.pkl; scripts ×1; skills ×1; other ×1; docs ×4; imported by 1 | yes | KEEP |
+| `scripts/check-maestro-flow-qualification.py` | check-maestro-flow-qualification.py — a flow in a blocking scope is qualified. | --json, --check, --root, --catalogue, --baseline, --initial, --evidence, --init-baseline, --init-evidence, --print-initial-digest, --print-baseline-digest | ci.yml; hk.pkl; scripts ×1; other ×2; docs ×18 | yes | KEEP |
+| `scripts/check-maestro-keyboard-commands.py` | check-maestro-keyboard-commands.py — a `hideKeyboard` must have something to hide. | --json | ci.yml; hk.pkl; docs ×4; imported by 1 | yes | KEEP (A7 done) |
+| `scripts/check-maestro-screen-geometry.py` | check-maestro-screen-geometry.py — a flow must not name a pixel. | --json | ci.yml; hk.pkl; skills ×1; other ×1; docs ×4; imported by 1 | yes | KEEP |
+| `scripts/check-maestro-seeded-titles.py` | check-maestro-seeded-titles.py — a seeded fixture title carries no template variable. | --flows, --json, --check, --quiet | ci.yml; hk.pkl; docs ×1 | yes | KEEP |
+| `scripts/check-maestro-smoke-suite.py` | check-maestro-smoke-suite.py — the smoke suite is what the doc says it is. | --list, --json, --check | ci.yml, e2e.yml; hk.pkl; docs ×3; imported by 1 | yes | KEEP |
+| `scripts/check-memory-budget.py` | check-memory-budget.py — every test task runs with the heap the record holds. | --quiet, --root, --json | ci.yml; hk.pkl; other ×10; docs ×1; imported by 1 | yes | KEEP |
+| `scripts/check-mobile-isolation.py` | check-mobile-isolation.py — the mobile build carries no external-agent code. | --check, --json, --root | ci.yml; hk.pkl; docs ×1 | yes | KEEP |
+| `scripts/check-pro-licence-boundary.py` | check-pro-licence-boundary.py — prove the Apache-2.0 half contains no `pro` code. | --self-test, --verify-apk, --expect | ci.yml; hk.pkl; mod.just; scripts ×1; other ×7; docs ×4; imported by 1 | yes | KEEP |
+| `scripts/check-provenance.py` | check-provenance.py — a derivation marker in production code must be registered. | --self-test | ci.yml; hk.pkl; mod.just; docs ×5; imported by 1 | yes | KEEP |
+| `scripts/check-rebase-compiles.py` | Post-rebase compile gate for DI and import-sensitive modules. | --quiet | ci.yml; other ×1; docs ×1 | yes | KEEP |
+| `scripts/check-release-tags.py` | check-release-tags.py — every release must be able to describe itself. | --snapshot, --refresh, --dist, --tag, --prerelease | ci.yml, release.yml; hk.pkl; docs ×4; imported by 1 | yes | KEEP |
+| `scripts/check-resource-bundle-parity.py` | check-resource-bundle-parity.py — a locale bundle has every key the default one has. | --quiet | ci.yml; hk.pkl; other ×1; imported by 1 | yes | KEEP |
+| `scripts/check-room-schema-integrity.py` | check-room-schema-integrity.py — prove the declared schema, the exported | --self-test, --json, --write | ci.yml; hk.pkl; scripts ×1; skills ×1; other ×7; docs ×21; imported by 1 | yes | KEEP |
+| `scripts/check-rule-intent.py` | check-rule-intent.py — a rule that reports findings must be a rule you chose. | --baseline | ci.yml; hk.pkl; scripts ×1; skills ×2; other ×2; docs ×4; imported by 1 | yes | KEEP |
+| `scripts/check-selectable-text-coverage.py` | Find text surfaces that are neither selectable nor classified. | --quiet, --check, --json | ci.yml; hk.pkl; skills ×1; docs ×4 | no | KEEP |
+| `scripts/check-shell-inventory.py` | check-shell-inventory.py — every tracked shell entrypoint has a disposition. | --root | ci.yml; hk.pkl; docs ×2; imported by 2 | yes | KEEP |
+| `scripts/check-slow-tests-ran.py` | check-slow-tests-ran.py — every `@Tag("slow")` class ran in the full suite. | --quiet, --root | ci.yml; other ×3; docs ×5; imported by 1 | yes | KEEP (A3 done) |
+| `scripts/check-source-roots-fixtures.py` | check-source-roots-fixtures.py — what the build says about the fixtures. | --model, --quiet | other ×1; docs ×2; imported by 1 | yes | KEEP |
+| `scripts/check-source-roots.py` | check-source-roots.py — the source roots inventory against the build. | --model, --quiet | scripts ×3; other ×2; docs ×4; imported by 3 | yes | KEEP |
+| `scripts/check-spec-requirement-traceability.py` | check-spec-requirement-traceability.py — every requirement in a spec is traced, and every check a spec promises exists. | --check, --json, --root | ci.yml; hk.pkl; docs ×1 | yes | KEEP |
+| `scripts/check-suppression-intent.py` | check-suppression-intent.py — a file-level suppression must say what it is hiding. | --list | ci.yml; hk.pkl; docs ×6; imported by 1 | yes | KEEP |
+| `scripts/check-sync-allowlist-regenerated.py` | Gate: fails if the sync field lists and the server's field table disagree. | --self-test | ci.yml; hk.pkl; other ×1; docs ×13 | yes | KEEP |
+| `scripts/check-test-profiles.py` | check-test-profiles.py — the profiles are declared, and the declaration is true. | --verbose, --check, --json | ci.yml; hk.pkl; other ×1; docs ×3; imported by 1 | yes | KEEP |
+| `scripts/check-test-runs.py` | check-test-runs.py — fail when a test run executed fewer tests than the baseline. | --quiet, --since, --max-age, --update-baseline, --allow-drop, --require, --gradle-log | ci.yml; hk.pkl; scripts ×6; skills ×4; other ×8; docs ×41; imported by 1 | yes | KEEP (A3 done) |
+| `scripts/check-test-task-inputs.py` | check-test-task-inputs.py — a test task that reads a tree must declare it as an input. | --verbose, --json | ci.yml; hk.pkl; scripts ×1; skills ×1; other ×7; docs ×12 | yes | KEEP |
+| `scripts/check-touch-targets.py` | check-touch-targets.py — a touch target is 48 dp, and the order of the modifiers decides it. | --json, --quiet, --root | ci.yml; hk.pkl; other ×1; docs ×3; imported by 1 | yes | KEEP |
+| `scripts/check-traceability-ratchet.py` | check-traceability-ratchet.py — scenario coverage holes may shrink, never grow. | --config, --accept-growth | ci.yml; hk.pkl; other ×1; docs ×11; imported by 1 | yes | KEEP |
+| `scripts/check-ui-wait-budgets.py` | check-ui-wait-budgets.py — one number for the wait, in every layer that waits. | --json, --quiet, --update-floor, --root | ci.yml; hk.pkl; scripts ×2; other ×4; docs ×11; imported by 1 | yes | KEEP |
+| `scripts/check-workflow-env-context.py` | check-workflow-env-context.py — every `${{ env.X }}` in a workflow must resolve. | --json, --check | ci.yml; hk.pkl; docs ×4 | yes | KEEP |
+| `scripts/check-workflow-exit-status.py` | check-workflow-exit-status.py — a `run:` block must not swallow its exit status. | --quiet | ci.yml; hk.pkl; scripts ×1; docs ×6; imported by 1 | yes | KEEP |
+| `scripts/check_adr_status.py` | check_adr_status.py — catch ADR *drift*, not re-check what the writer enforces. | --stale-days | action.yml; scripts ×2; skills ×1; other ×3; docs ×14 | no | KEEP |
 
-29 scripts use Click, 21 use `argparse`, 11 parse `sys.argv` by hand. The hand-rolled
-parsers are not an oversight — `normalize-adr-frontmatter.py:251` and
-`refresh-decisions-digest.py:69` document that a silently-ignored flag is a lie, and
-they fail loudly on an unknown flag instead. That is the right behaviour; they are
-**not** duplication candidates.
+### CI (15)
+
+| Entry point | Purpose | I/O | Callers | Test | Disposition |
+|---|---|---|---|---|---|
+| `scripts/ci/allure_deploy.py` | allure_deploy.py — check that the deploy published what it was asked to. | --repo, --output, --branch, --expected-file, --snapshot-file, --attempts, --delay | ci.yml; docs ×1 | yes | KEEP |
+| `scripts/ci/allure_pages.py` | Allure Pages publication: history bootstrap, manifest, monotonic latest, and validation. | --run-id, --run-number, --run-attempt, --event, --sha, --population, --report-path, --results-dir, --gh-pages-dir, --tarball, --http-status, --site-dir, --keep-reports, --path | ci.yml; scripts ×1; docs ×7 | yes | KEEP |
+| `scripts/ci/allure_report_build.py` | allure_report_build.py — build the Allure report and the publish tree ourselves. | --dest, --version, --sha256, --attempts, --allure-dir, --allure-bin, --results-dir, --report-dir, --gh-pages-dir, --history-dir, --population, --run-number, --run-id, --repo, --site-url, --server-url, --report-name | ci.yml; docs ×2 | yes | KEEP |
+| `scripts/ci/allure_report_link.py` | allure_report_link.py — link the published Allure report on the merged PR and its issues. | --population, --run-number, --sha, --repo, --site-url | ci.yml; scripts ×1; docs ×4 | yes | KEEP |
+| `scripts/ci/check-agent-review.py` | check-agent-review.py — a pull request carries the review of a separate agent. | --pr, --comments-file, --files-file, --reviews-dir, --check, --json | ci.yml; scripts ×1; skills ×1; docs ×10 | yes | KEEP |
+| `scripts/ci/check-concurrency-classes-ran.py` | check-concurrency-classes-ran.py — every named test class really ran a test. | --quiet, --results-dir, --class | ci.yml; docs ×1 | yes | KEEP |
+| `scripts/ci/check-maestro-results.py` | check-maestro-results.py — measure a Maestro run against a committed floor. | --scope, --results-dir, --catalogue, --floor, --debt, --environment, --json, --quiet | e2e.yml; other ×7; docs ×10 | yes | KEEP (A3 done) |
+| `scripts/ci/check-profile-reset-inventory.py` | check-profile-reset-inventory.py — keep the profile reset's table list true. | --repo-root | ci.yml; hk.pkl; other ×5; docs ×2 | yes | KEEP |
+| `scripts/ci/check-tag-entity-normalized.py` | Fail if a TagEntity(...) construction omits nameNormalized. | — | ci.yml; hk.pkl | no | KEEP |
+| `scripts/ci/detekt-auto-fix.py` | detekt-auto-fix.py — run detekt --auto-correct, commit the result, push it. | — | ci.yml; mod.just; docs ×2 | yes | KEEP |
+| `scripts/ci/github_api.py` | github_api.py — the GitHub API client the CI helpers talk through. | — | docs ×1 | no | KEEP |
+| `scripts/ci/preflight-gate-tools.py` | Check that the tools the gate suite shells out to are present, and say how to get them. | — | ci.yml; hk.pkl; scripts ×2; skills ×3; docs ×3 | yes | KEEP |
+| `scripts/ci/provision-avd.py` | provision-avd.py — make an Android emulator, its system image and its AVD exist | — | _setup-avd.yml, android-device-tests.yml, e2e.yml, store-screenshots.yml; docs ×5 | yes | KEEP |
+| `scripts/ci/setup-local-tools.py` | Install the gate suite's Python package and link the external tools. | — | scripts ×8; skills ×5; other ×1; docs ×5 | yes | KEEP |
+| `scripts/ci/validate-maestro-selectors.py` | Validates Maestro flow id: selectors against the TestTags.kt catalogue. | — | ci.yml, e2e.yml; hk.pkl; scripts ×2; other ×3; docs ×14 | yes | KEEP |
+
+### release (9)
+
+| Entry point | Purpose | I/O | Callers | Test | Disposition |
+|---|---|---|---|---|---|
+| `scripts/release/install-and-smoke-msi.ps1` | install-and-smoke-msi.ps1 — install an MSI-built Singularity and run it. | — | manual (the release workflow stopped building an MSI on 2026-12-19) | no | KEEP |
+| `scripts/release/install-and-smoke.py` | install-and-smoke.py — install a packaged Singularity build and run it. | — | release.yml; docs ×1 | yes | KEEP |
+| `scripts/release/rpm_repository.py` | rpm_repository.py - turn the release RPM into a signed DNF repository. | --dist, --key-id, --gnupg-home, --site, --base-url, --package-base-url, --allow-external-packages | release.yml; docs ×3 | yes | KEEP |
+| `scripts/release/release-versions.sh` | The version facts of a release, derived from its tag: the SemVer string, the Android version code, the MSI-safe base and the Debian/RPM `~` form. | --version-code | release.yml; docs ×2 | yes | KEEP |
+| `scripts/release/smoke-rpm-repository.sh` | Run the Fedora HTTPS clean-install/upgrade smoke against one repository URL. | — | release.yml; docs ×1 | yes | KEEP |
+| `scripts/release/verify-production-rollback.sh` | Prove production is back at the repository tree saved before promotion. | — | release.yml | yes | KEEP |
+| `scripts/release/verify-rpm-prerelease-order.py` | Prove RPM orders prerelease versions below their final release. | — | docs ×2 | no | KEEP |
+| `scripts/release/verify-rpm-repository.py` | Verify an HTTPS DNF repository with a real Fedora package manager. | — | scripts ×1; docs ×1 | yes | KEEP |
+| `scripts/release/verify-staging-gone.sh` | Prove a run-scoped staging repository is no longer publicly readable. | — | release.yml; scripts ×1 | yes | KEEP |
+
+### hooks (2)
+
+| Entry point | Purpose | I/O | Callers | Test | Disposition |
+|---|---|---|---|---|---|
+| `scripts/hooks/post-checkout-tasks.sh` | post-checkout tasks: the worktree's private Gradle home | — | `.githooks/post-checkout`; docs ×1 | yes | KEEP |
+| `scripts/hooks/install-hooks.sh` | install the hooks into this worktree: a relative hooks path in the worktree's own config and the shared one | — | justfile; docs ×2 | yes | KEEP |
+
+### local loop (40)
+
+| Entry point | Purpose | I/O | Callers | Test | Disposition |
+|---|---|---|---|---|---|
+| `scripts/build-version-catalog-gate.py` | Build version catalog gate. | — | ci.yml; hk.pkl; scripts ×1; other ×1; docs ×9 | yes | DELETE (2026-12-17 — every version it compared was in the catalogue by definition; the catalogue is read by the build through `libs.*`) |
+| `scripts/changed-modules.py` | changed-modules.py — which checks a change makes worth running. | --base, --explain, --detekt-tasks | ci.yml; mod.just; scripts ×6; skills ×2; other ×4; docs ×23; imported by 4 | yes | KEEP |
+| `scripts/ci-verdict.py` | ci-verdict.py — the CI verdict of a commit, a branch or a pull request. | --workflow, --repo, --runs, --json | scripts ×2; docs ×8; imported by 1 | yes | KEEP |
+| `scripts/compare-test-selection.py` | compare-test-selection.py — what the change to the selector changed. | --base, --paths | docs ×2 | yes | KEEP |
+| `scripts/compile-changed.py` | compile-changed.py — compile the modules a change touches, and only those. | --base, --list, --json | hk.pkl; scripts ×1; docs ×4 | no | DELETE (2026-12-15, #3642 — Gradle owns the task graph) |
+| `scripts/dependabot_bump.py` | (deleted 2026-12-17) Dependabot PR bump classifier; removed with Dependabot→Renovate migration. | — | — | no | DELETE |
+| `scripts/dependency_decision.py` | (deleted 2026-12-17) dependency decision table reader for Dependabot auto-merge; removed with Dependabot→Renovate migration. | — | — | no | DELETE |
+| `scripts/doctor.py` | doctor.py — one call that says whether this checkout is sound. | — | scripts ×3; other ×1; docs ×1 | yes | KEEP |
+| `scripts/fetch-ci-failures.py` | fetch-ci-failures.py — the failures of a CI run, read from its artifacts. | --keep, --depth | skills ×1; docs ×2; imported by 1 | yes | KEEP |
+| `scripts/find-unwired-surfaces.py` | Find surfaces that are fully implemented but wired to nothing. | --quiet, --update-floor | scripts ×2; skills ×2; other ×16; docs ×79; imported by 1 | yes | KEEP |
+| `scripts/gen-detekt-rule-table.py` | Generate the rule inventory table in the detekt-rules-authoring skill from source. | --check | ci.yml; hk.pkl; skills ×2; docs ×5; imported by 1 | yes | KEEP |
+| `scripts/gen-detekt-rules-config.py` | Regenerate config/detekt/detekt-rules-module.yml from config/detekt/detekt.yml. | --check | ci.yml; hk.pkl; scripts ×1; other ×2; docs ×4; imported by 1 | yes | KEEP |
+| `scripts/generate-hk-pkl.py` | generate-hk-pkl.py — keep hk.pkl's pinned hk version in lockstep with mise.toml. | — | docs ×2; imported by 1 | yes | KEEP |
+| `scripts/git-env.sh` | The git environment a hook exports, dropped once. | — | scripts ×1; docs ×2 | yes | KEEP |
+| `scripts/git_layout.py` | git_layout.py — the layout of the checkout the caller stands in. | --exports, --start | scripts ×2; docs ×3; imported by 3 | yes | KEEP |
+| `scripts/gradle-daemons.py` | gradle-daemons.py — which Gradle daemons are running, and where. | — | docs ×1; imported by 1 | yes | KEEP |
+| `scripts/gradle-slot.py` | gradle-slot.py — run a command while holding one of N machine slots. | — | mod.just; other ×1; docs ×2; imported by 1 | yes | KEEP |
+| `scripts/gradle-stop-all.py` | gradle-stop-all.py — stop the Gradle daemons of every worktree. | — | mod.just; docs ×1; imported by 1 | yes | KEEP |
+| `scripts/gw-progress.py` | gw-progress.py — run `./gw` with a live progress line. | — | docs ×1; imported by 1 | yes | KEEP |
+| `scripts/ktlint-lint.py` | ktlint-lint.py — the Kotlin formatting gate, run by the ktlint CLI. | --root, --format, --require | autofix.yml, ci.yml; hk.pkl; mod.just; scripts ×3; skills ×3; other ×1; docs ×11 | yes | KEEP |
+| `scripts/lint-autofix.py` | lint-autofix.py — apply detekt's own corrections to the working tree. | — | autofix.yml; skills ×1; docs ×2; imported by 1 | yes | KEEP |
+| `scripts/lint-changed.py` | lint-changed.py — the scoped lint: ktlint and detekt over the changed files. | --base, --list, --print-command | hk.pkl; mod.just; other ×1; docs ×18; imported by 2 | yes | KEEP |
+| `scripts/pre-push-hook.py` | pre-push-hook.py — the pre-push hook, in Python. | — | pre-push; docs ×2; imported by 1 | yes | KEEP |
+| `scripts/pre-push-ratchet.py` | pre-push-ratchet.py — is this failure the push's own, or was it already there? | --pushed, --base, --pushed-rc, --base-rc, --pushed-tree, --base-tree, --report | scripts ×2; other ×1; docs ×4; imported by 1 | yes | KEEP (A3 done) |
+| `scripts/pre-push-verdict.py` | pre-push-verdict.py — the detekt verdict about the tree that is being pushed. | --sha, --repo, --fallback-tree, --gradle-cmd, --tasks, --base, --no-base, --log-dir, --json | scripts ×6; other ×1; docs ×10; imported by 1 | yes | KEEP |
+| `scripts/print-source-tree.py` | print-source-tree.py — emit core/ and feature/ package trees as markdown. | — | mod.just; skills ×1; docs ×5 | no | KEEP |
+| `scripts/prune-merged-branches.py` | prune-merged-branches.py — remove local branches whose pull request was merged. | --yes, --dry-run, --json, --repo, --owner | docs ×6; imported by 1 | yes | KEEP |
+| `scripts/push.sh` | a push that keeps git's exit code and its connection | — | docs ×2 | yes | KEEP |
+| `scripts/ram-bench.py` | ram-bench.py — JVM/Linux RAM measurement for the Singularity Todo desktop app. | — | mod.just; skills ×1; docs ×1; imported by 1 | yes | KEEP |
+| `scripts/release_version.py` | release_version — the version logic of `.github/workflows/release.yml`. | --version-code, --json, --format, --embedded, --tag, --file, --badging, --package, --previous, --exclude-tag, --ref | release.yml; docs ×5; imported by 2 | yes | REMOVED (#3637) |
+| `scripts/resolve_stale_adr_status.py` | resolve_stale_adr_status.py — verify the one-shot stale-status migration of 2026-10-05. | — | other ×4 | no | INVESTIGATE |
+| `scripts/rumdl-advisory-files.py` | Advisory rumdl check over an explicit newline-delimited file list (pre-push). | --files-from, --advisory | scripts ×1 | yes | KEEP |
+| `scripts/run-evals.py` | Workflow Evals Runner | --task, --verbose, --json | mod.just; skills ×1; docs ×2 | no | KEEP |
+| `scripts/session-start-check.py` | session-start-check.py — the automated session-start check. | — | docs ×1 | yes | KEEP |
+| `scripts/setup-gradle-home.py` | Build this worktree's private Gradle user home, and link back to the real one. | — | scripts ×2; other ×2; docs ×3; imported by 1 | yes | KEEP |
+| `scripts/setup-local-supabase.py` | setup-local-supabase.py — bootstrap a local Supabase stack for E2E testing. | — | docs ×1; imported by 1 | yes | KEEP |
+| `scripts/setup-worktree.py` | setup-worktree.py — make a worktree use its OWN .githooks, and prepare its private Gradle home. | — | scripts ×2; other ×1; docs ×11 | yes | KEEP |
+| `scripts/staged-tree.py` | staged-tree.py — hold the working tree at the index while the commit is checked. | --plan, --root | docs ×3; imported by 1 | yes | KEEP |
+| `scripts/test-impact-map.py` | test-impact-map.py — which tests a change actually requires. | --base, --explain, --command, --run, --population, --gradle | ci.yml; hk.pkl; mod.just; scripts ×1; other ×3; docs ×22 | yes | KEEP |
+| `scripts/toolchain-version.py` | toolchain-version.py — the pinned version of a tool, read out of mise.toml. | — | easement.yml; mise.toml; docs ×2 | yes | KEEP |
+
+### e2e / device (8)
+
+| Entry point | Purpose | I/O | Callers | Test | Disposition |
+|---|---|---|---|---|---|
+| `scripts/android-instrumentation.py` | android-instrumentation.py — run the instrumented suite on a connected device. | — | hk.pkl; docs ×3; imported by 1 | yes | KEEP |
+| `scripts/e2e-shard-plan.py` | e2e-shard-plan.py — which flows a nightly shard holds, and how to run it locally. | — | ci.yml, e2e.yml; scripts ×1; other ×1; docs ×5; imported by 2 | yes | KEEP |
+| `scripts/maestro-allure.py` | maestro-allure.py — converts existing Maestro JUnit artifacts into Allure results. | --results, --scope, --out, --root, --catalogue, --run-id, --run-number, --run-attempt, --commit, --maestro-version, --apk-sha256, --task-outcome, --now | e2e.yml; docs ×1; imported by 1 | yes | KEEP |
+| `scripts/maestro-flow-timings.py` | maestro-flow-timings.py — how long each Maestro flow takes. | --record, --list, --json, --results, --floor | ci.yml, e2e.yml; scripts ×1; other ×1; docs ×1; imported by 1 | yes | KEEP (A3 done) |
+| `scripts/maestro-flows.py` | maestro-flows.py — run the Maestro UI flows of this checkout. | — | hk.pkl; docs ×3; imported by 1 | yes | KEEP |
+| `scripts/maestro-qualify-flows.py` | maestro-qualify-flows.py — qualify new or changed Maestro flows by repeat runs. | --flow, --admission-needed, --list, --attempts, --serial, --engine, --skip-install, --allow-stale-apk, --out, --catalogue, --baseline, --initial, --evidence, --record, --no-write, --report | docs ×16; imported by 1 | yes | KEEP (A3 done) |
+| `scripts/run-android-ui-tests.py` | Run Android UI instrumentation tests on a connected device. | --artifact-dir | android-device-tests.yml; mod.just; scripts ×2; other ×1; docs ×12; imported by 1 | yes | KEEP |
+| `scripts/run-maestro-e2e.py` | Run Maestro E2E flows on a device acquired via ensure-emulator. | --apk, --suite, --shard, --shards, --serial, --artifact-dir, --skip-device-check, --engine | e2e.yml; scripts ×1; skills ×1; other ×1; docs ×13; imported by 2 | yes | KEEP (#3482) |
+
+### store (2)
+
+| Entry point | Purpose | I/O | Callers | Test | Disposition |
+|---|---|---|---|---|---|
+| `scripts/store-capture.py` | Capture the store screenshots locally, and check what came out. | --flow, --serial, --apk | store-screenshots.yml; capture.just; scripts ×2; other ×1; docs ×3; imported by 2 | yes | KEEP |
+| `scripts/store-render.py` | Render the store screenshots from the raw captures, and check what came out. | --raw-dir, --out-dir | store-screenshots.yml; capture.just; scripts ×1; other ×1; docs ×2; imported by 1 | yes | KEEP |
+
+### measurement (9)
+
+| Entry point | Purpose | I/O | Callers | Test | Disposition |
+|---|---|---|---|---|---|
+| `scripts/measure-baseline-composition.py` | measure-baseline-composition.py — where the detekt suppressions actually are. | --config, --top | mod.just; other ×1; docs ×2 | yes | KEEP |
+| `scripts/measure-compose-frame-time.py` | Measure Android frame times for the app's primary screens. | --serial, --profile-name, --scenario, --runs, --warmup, --project, --task, --out | scripts ×1; docs ×8; imported by 1 | yes | KEEP |
+| `scripts/measure-flake-rate.py` | measure-flake-rate.py — measure the per-test flake rate over N repeated runs. | --current, --runs, --baseline, --max-flaky-rate, --summary, --verdict-file | flake.yml; other ×1; docs ×3; imported by 1 | yes | KEEP |
+| `scripts/measure-verdict-cost.py` | measure-verdict-cost.py — what the local pre-push verdict costs, measured. | --repo, --out, --sha, --tasks, --together-tasks, --gradle-cmd, --verdict-script, --base, --no-base, --phases, --expires-days, --refresh | scripts ×1; docs ×5 | yes | KEEP |
+| `scripts/publish-android-frame-time-evidence.py` | Publish the Android frame-time evidence from the report of the script. | --out | docs ×4 | yes | KEEP |
+| `scripts/publish-desktop-frame-time-evidence.py` | Publish the desktop frame-time evidence from the runs of the test. | --out | docs ×9 | yes | KEEP |
+| `scripts/render-android-frame-time-table.py` | Render the Android results table of the document from the report. | — | scripts ×1; docs ×1 | yes | KEEP |
+| `scripts/render_rustore_icon.py` | Render the RuStore icon (512x512 PNG) from the adaptive icon sources. | --out, --size, --corner | docs ×1; imported by 1 | yes | KEEP |
+| `scripts/update-frame-time-doc-tables.py` | Write the result tables of the document from the artifacts. | --android-report, --desktop-evidence, --doc | docs ×1 | yes | KEEP |
+
+### test reporting (8)
+
+| Entry point | Purpose | I/O | Callers | Test | Disposition |
+|---|---|---|---|---|---|
+| `scripts/detekt-summary.py` | detekt-summary.py — the detekt findings, in a form that fits in a screen. | --root, --module, --limit, --report, --json | skills ×1; docs ×1 | no | KEEP |
+| `scripts/instrumented-run-summary.py` | instrumented-run-summary.py — what the instrumented tier actually did, in words. | --report-dir, --tier, --json | android-device-tests.yml; docs ×3 | no | KEEP (A3 done) |
+| `scripts/junit-annotations.py` | turn JUnit results into GitHub annotations | --glob | ci.yml; scripts ×2; docs ×11 | yes | KEEP |
+| `scripts/kover-markdown-table.py` | Parse Kover XML reports and emit a markdown coverage table. | — | other ×1; docs ×5; imported by 1 | yes | KEEP |
+| `scripts/print-test-failures.py` | print-test-failures.py — the failures of a Gradle test run, as text. | — | hk.pkl; docs ×5; imported by 1 | yes | KEEP |
+| `scripts/run-gate-tests.py` | run-gate-tests.py — the tooling's own tests, and the report the ratchet reads. | --tests-dir, --junit-xml, --module | scripts ×3; skills ×1; other ×1; docs ×11; imported by 1 | yes | KEEP |
+| `scripts/step-duration-report.py` | Aggregates step durations from desktop test step-recorder output. | — | skills ×1; docs ×4 | no | KEEP |
+| `scripts/test-evidence.py` | test-evidence.py — what failed, and where the evidence for it is. | --root, --glob, --expect, --profile, --metadata, --metadata-file, --task-outcome, --population, --commit, --run-id, --out-dir, --summary | android-device-tests.yml, ci.yml, e2e.yml; scripts ×2; docs ×3; imported by 1 | yes | KEEP |
+
+### docs / spec (7)
+
+| Entry point | Purpose | I/O | Callers | Test | Disposition |
+|---|---|---|---|---|---|
+| `scripts/adr_corpus.py` | adr_corpus.py — the single place that knows what the ADR corpus is. | — | scripts ×1; other ×2; docs ×5; imported by 4 | yes | KEEP |
+| `scripts/document_corpus.py` | document_corpus.py — the single place that knows what the document corpora are. | — | other ×2; docs ×3 | yes | KEEP |
+| `scripts/normalize-adr-frontmatter.py` | normalize-adr-frontmatter.py — report (or repair) YAML frontmatter in all ADR files. | — | scripts ×2; skills ×1; other ×3; docs ×6; imported by 1 | yes | KEEP |
+| `scripts/openspec-import-all.py` | Bulk-import all OpenSpec change stubs into spec-kit issues. | --dry-run, --replace, --only-active, --only-archive | scripts ×1; skills ×1; other ×715; docs ×16; imported by 1 | yes | KEEP |
+| `scripts/refresh-decisions-digest.py` | refresh-decisions-digest.py — generate the decision digests from ADR entries. | — | ci.yml; mod.just; scripts ×6; skills ×3; other ×8; docs ×20; imported by 1 | yes | KEEP |
+| `scripts/refresh-issues-snapshot.py` | refresh-issues-snapshot.py — fetch all issues and write a local snapshot. | --output, --dry-run | mod.just; other ×1; docs ×4 | no | KEEP |
+| `scripts/render-adr-tools-section.py` | render-adr-tools-section.py — write the "ADR tools" block into the agent skills. | --check | skills ×1; other ×2; docs ×8 | yes | KEEP |
+
+### verification (3)
+
+| Entry point | Purpose | I/O | Callers | Test | Disposition |
+|---|---|---|---|---|---|
+| `scripts/verify-consumer-boundary.py` | Judge the consumer fixture's resolved dependency graph against the allowed set. | --graph, --report | other ×1; docs ×3 | yes | KEEP |
+| `scripts/verify-large-restore.py` | Restore a synthetic backup into the Android app and check what came out. | --serial, --apk, --profile, --seed, --test-profile, --out | scripts ×1; docs ×7; imported by 1 | yes | KEEP |
+| `scripts/verify-source-roots-configuration-cache.py` | verify-source-roots-configuration-cache.py — does the cached configuration | — | ci.yml; other ×1; docs ×2 | yes | KEEP |
+
+### documentation (3)
+
+| Entry point | Purpose | I/O | Callers | Test | Disposition |
+|---|---|---|---|---|---|
+| `scripts/documentation/backtest.py` | One-off backtest harness: for each commit in a range, list affected concepts. | — | scripts::docs-backtest (Just); docs ×1 | no | KEEP (A1 wired) |
+| `scripts/documentation/benchmark.py` | AI benchmark harness for stale-knowledge detection (plan §6). | --branch, --task, --run, --stale-detected, --invariants-missed, --false-claims, --out | docs ×1 | no | KEEP |
+| `scripts/documentation/check.py` | check.py — documentation knowledge concept status checker (Phase 1a spike). | --git-diff, --verified, --by, --yes, --quiet | skills ×2; docs ×4 | yes | KEEP |
+
+### lint (1)
+
+| Entry point | Purpose | I/O | Callers | Test | Disposition |
+|---|---|---|---|---|---|
+| `scripts/lint/normalize-when-blank-lines.py` | Normalise the blank lines between `when` branches. | — | docs ×2 | no | KEEP |
+
+### probe (3)
+
+| Entry point | Purpose | I/O | Callers | Test | Disposition |
+|---|---|---|---|---|---|
+| `scripts/acp-bridge-probe.py` | acp-bridge-probe.py — the application's ACP client, against a real agent bridge. | — | other ×4; docs ×5; imported by 1 | yes | KEEP |
+| `scripts/mcp-toolbox-usage.py` | mcp-toolbox-usage.py — what the agents actually called. | --data-dir, --since-days, --json | other ×3; docs ×7 | yes | KEEP |
+| `scripts/probe-packaged-tool-server.py` | probe-packaged-tool-server.py — determine HOW the MCP tool server can be launched | --app-image, --build, -h | docs ×4; imported by 1 | yes | KEEP |
+
+### shared tooling (1)
+
+| Entry point | Purpose | I/O | Callers | Test | Disposition |
+|---|---|---|---|---|---|
+| `scripts/checkout-entry.py` | checkout-entry.py — the one place that binds a checkout and runs an entry point in it. | — | scripts ×1; other ×2; docs ×1 | yes | KEEP |
+
+## Shared library modules at the scripts root
+
+These seven are entry points by location but not by use: they have no
+`__main__` guard and are imported by other scripts. They are the "shared
+mechanism" layer that already exists. **All seven: KEEP** — each is the single
+owner of a mechanism, and the one bootstrap that remains duplicated (A5) is
+deliberately not folded into them.
+
+| Module | Importers | Role |
+|---|---|---|
+| `scripts/gitenv_loader.py` | 6 | load `sgate.gatekit.gitenv` by path when the package is out of reach |
+| `scripts/scanning.py` | 5 | import `scanners` from a gate script |
+| `scripts/package-binding.py` | 3 | bind the editable packages to this checkout |
+| `scripts/frame_time_evidence.py` | 4 | the rule of a complete measurement |
+| `scripts/arch_suite.py` | 4 | the architecture suite's declaration |
+| `scripts/git_changed.py` | 2 | changed paths via GitPython |
+| `scripts/docs_tree.py` | 1 | the bounded `docs/` tree |
+
+`scripts/checkout-entry.py` is the exception: no guard, but it is the runner
+`./sg` and `./rm` load by path, so it is an entry point with two callers.
 
 ## Findings
 
-Findings are ordered by consequence, not by line count.
-
-### F1 — `yaml_has_no_duplicate_keys` invokes a script that does not exist
-
-`scripts/src/sgate/commands/yaml_has_no_duplicate_keys.py:88` runs
-`scripts/check-yaml-duplicate-keys.py`. **That file is not in the repository.** The
-command therefore always exits `IO_ERROR` (2).
-
-It is also not registered in `scripts/ci/static-gates.sh` — only `YAML is structurally
-valid` (the `yamllint` function) is. So the gate is dormant and CI is green because
-it never runs.
-
-The property it claims is covered by a stronger parser that does run:
-`.yamllint.yml:41` sets `key-duplicates: level: error` (ruamel), invoked from
-`static-gates.sh:171` over every tracked YAML file.
-
-The `.yamllint.yml:44-46` comment nonetheless claims the in-repo gate "catches this
-too via a custom PyYAML loader". No such loader exists.
-
-**Status: FIXED (2026-10-20).** The command module and its registry entry are gone;
-the `.yamllint.yml` comment now says what is true (that `key-duplicates` is the only
-duplicate-key detector, and that `yaml.safe_load` overwrites duplicates silently). The
-gate's own secondary defect — a verdict re-derived by regex from a child's stderr —
-disappeared with it.
-
-### F2 — `ui wait budgets are consistent` skips 26 of 435 Maestro waits
-
-`scripts/check-ui-wait-budgets.py:133-135` matched Maestro waits with three regexes
-over raw lines. A wait whose `visible:` is not `id:` was skipped outright:
-
-```python
-# scripts/check-ui-wait-budgets.py:310-311
-            if not elements:
-                continue
-```
-
-Measured against the real corpus (`Maestro/flows/**`): **435 wait commands, 409
-recognised, 26 silently skipped**. The skipped ones are real, current flows:
-
-```yaml
-# Maestro/flows/attachments/01-add-url.yaml:54
-- extendedWaitUntil:
-    visible:
-      text: "Example Article"
-    timeout: 5000
-```
-
-```yaml
-# Maestro/flows/agenda/07-copy-to-profile.yaml:53
-- extendedWaitUntil:
-    visible: "Copy to profile"
-    timeout: 8000
-```
-
-A wait written as `visible: "Text"` or `visible: {text: …}` is invisible to the gate,
-and the gate still prints "ui wait budgets are consistent" and exits 0.
-
-The docstring at `check-ui-wait-budgets.py:266-272` justified the line scan by saying a
-YAML parse "answers a different, larger question" — but the repository already parses
-Maestro files with `yaml.safe_load_all` in `scripts/ci/validate-maestro-selectors.py:30`.
-The justification does not survive that.
-
-**Status: FIXED (2026-10-20).** The scanner is now a YAML parse; the 26 text waits are
-counted and held to a floor (`config/docs/ui-wait-text-waits-floor.txt`, currently 26),
-so a new one is a finding and lowering the count is the debt being paid down. The
-budget rule for id-bearing waits is unchanged (409 waits, 0 mismatches before and after).
-
-### F3 — `check-workflow-env-context` passes when there are no workflows
-
-```python
-# scripts/check-workflow-env-context.py:112-114
-def _workflow_files() -> list[pathlib.Path]:
-    if not WORKFLOWS.is_dir():
-        return []
-```
-
-If `.github/workflows/` is missing or renamed, `scan()` returns `[]` and the gate
-reports success. The sibling gate gets this right:
-
-```python
-# scripts/check-workflow-exit-status.py:233-235
-    if not workflows:
-        click.echo(f"::error::no workflows found under {WORKFLOWS}", err=True)
-        raise ctx.exit(IO_ERROR)
-```
-
-**Status: FIXED (2026-10-20).** The guard is in place; with the workflows directory
-absent the gate now exits `IO_ERROR` (2) instead of reporting success.
-
-The same file has a false-positive path: `_ENV_WRITE` (`:53-56`) recognises
-`echo "X=y" >> "$GITHUB_ENV"` but not a `printf` or a multi-line `echo`. That is loud
-(a false failure), not silent — noted, not urgent.
-
-### F4 — `check-script-conventions` has two permanently-dead rules
-
-The script was deleted in #3350, and the two rules that never fired died with it.
-For the record, R5.4 read (`scripts/check-script-conventions.py:76-80`):
-
-```python
-        if "gate" in name or len(content) > 500:
-            if "ADR" not in content and "#" not in content.split("\n")[0]:
-```
-
-`content.split("\n")[0]` is the shebang `#!/usr/bin/env python3`, which always contains
-`#`. The condition is therefore always false and **R5.4 can never fire**.
-
-`check_json_flag` (`:130-141`) is a no-op: every branch `continue`s or falls off the
-end, so `errors` is always empty. It documents itself as checking R2.2 and R3.7 — two
-rules nothing enforces.
-
-The shim's docstring (`scripts/src/sgate/commands/conventions.py:21-22`) advertises six
-rules; four of them (R1.1, R2.3, R3.3, R5.3) have no implementation at all.
-
-**Status: FIXED (2026-10-20).** R5.4 was removed rather than repaired: making it fire
-exposes 26 scripts that cite no ADR, which is *adding* lint coverage rather than
-simplifying it, and the plan forbids expanding lint rules indiscriminately.
-`check_json_flag` remains as a named function with an empty body, so the gap is a
-visible line instead of a rule that quietly disappeared. The docstring now lists the
-three rules that are enforced and names the ones that are not.
-
-### F5 — Three Kotlin comment-strippers, and the weakest one under-reports
-
-The canonical implementation is `scripts/src/scanners/source_text.py` — a single
-character walk with nesting-aware block comments (`_end_of_block_comment`, `:97`) and
-string-literal handling. ADR `2026-10-19-ast-grep-for-kotlin-parsing-in-python-gates`
-records that a Kotlin parser was measured and rejected (`tree-sitter-kotlin` mis-parses
-39 of 1646 files), and that decision holds.
-
-Two scripts nevertheless wrote their own:
-
-| Implementation | Nested `/* /* */ */` | Strips string literals? |
-|---|---|---|
-| `scanners/source_text.py` | yes | yes |
-| `find-unwired-surfaces.py:99-148` | **no** — `/\*.*?\*/` stops at the inner `*/` | yes |
-| `check-dependency-usage.py:89-91` | **no** | **no** |
-
-`check-dependency-usage.py` is the weaker of the two: a `//` inside a string literal
-eats the rest of the line, so a dependency reference on that line becomes invisible and
-the gate under-reports usage. The failure direction is silent.
-
-A third brace matcher sits in `scripts/src/scanners/test_classes.py:218-228`
-(`_has_test_member`) where `source_text.block_body` / `line_depths` already exist.
-
-**Verdict: CONSOLIDATE** — point both scripts at `scanners.source_text`, and delete
-the third brace matcher. The `find-unwired-surfaces` change needs a re-run against its
-allowlist (the ADR records that AST and regex agreed on P4, so the check is cheap).
-
-**Status: DONE 2026-10-21** (issues #773, #774, #775). Both scripts read `scanners.source_text`; the
-second brace matcher in `test_classes.py` is gone, and the class body is now read with
-`source_text.line_depths`. Measured on the corpus: 1676 Kotlin files, 447 test classes,
-**0 differences** in the inventory. The dependency gate's blind spot is gone with it.
-
-### F6 — Two hand-rolled parsers of the Maestro `tags:` header disagree
-
-`scripts/src/traceability/links.py:268-274` scans the **whole file** and treats every
-`---` as ending a tags block. `scripts/src/traceability/maestro_suggest.py:201-205`
-stops at the **first** `---`. The docstring of the second says "the same shape
-`scan_maestro` reads" — the duplication is acknowledged, not reconciled.
-
-A flow whose `tags:` block sits after a `---` is found by one and not the other.
-
-**Verdict: CONSOLIDATE** — one reader, and a test that asserts the other agrees.
-
-**Status: DONE 2026-10-21** (issues #773, #774, #775). The reader is `scanners/maestro_flow.py`, and
-it is the *runner's* rule — the runner is what filters on a tag, so a reader that
-disagrees with it is wrong about a fact the runner acts on. The runner
-(`emulator/maestro/_flow.py`), the traceability scanner (`traceability/links.py`) and
-the suggester (`traceability/maestro_suggest.py`) all read it now, and
-`scripts/tests/test_maestro_flow_reader.py` asserts that they agree against the real
-flows. Measured: 105 flows, **0 differences** — and the old Python reader and the old
-shell reader agree with it on all 105 as well.
-
-A fourth copy was found while consolidating: `scripts/maestro-flow-tags.sh`, a shell
-implementation of the same reader with no caller left. It is a deletion, not a
-consolidation, and it goes with the dead code of the next round.
-
-### F7 — `workflow_gradle.py` is the right pattern, applied to half the callers
-
-`scripts/src/workflow_gradle.py` is a genuine consolidation: it joins line
-continuations *before* splitting (`iter_invocations`, `:160`), and it reads YAML
-steps by ordinal rather than by line number (`iter_steps`, `:200`).
-
-Two scripts use it: `check-gradle-test-population.py:91` and
-`check-build-output-readers.py:93`. The largest script in the tree does not:
-
-```python
-# scripts/check-gate-wiring.py:1281
-    joined = re.sub(r"\\\n\s*", " ", text)
-```
-
-`workflow_gradle.py:89` is `_LINE_CONTINUATION = re.compile(r"\\\n\s*")` — the same
-rule, two copies. `check-gate-wiring.py:2099` additionally defines a third notion of
-"a Gradle task name" (`:a:b` anywhere in raw YAML) against `workflow_gradle.is_test_task`
-(`:144`, which works on shell tokens).
-
-**Verdict: CONSOLIDATE (partially)** — reuse the shared continuation join. The task-name
-rule is genuinely a different question over a different corpus and may stay separate.
-
-**Status: DONE 2026-10-21** (issue #775), for the join only. The rule is now public —
-`workflow_gradle.join_continuations` — and `check-gate-wiring.py` calls it instead of
-carrying a second copy of the regex. The task-name rule stays separate: it is a
-different question over a different corpus, and merging it would have changed what
-that gate measures.
-
-### F8 — `emulator`/`maestro` re-export layers with no callers
-
-`scripts/src/emulator/__init__.py` exports 24 names. Measured by AST import
-analysis (`from emulator import X`, excluding the package's own modules), **7 have
-no caller outside the package**: `adb`, `adb_on`, `list_avds`, `probe_device_ready`,
-`_avd_is_running`, `ensure_device`, `Config`. The rest are reached by
-`scripts/tests/test_ensure_emulator.py` and `scripts/run-android-ui-tests.py`.
-
-Two of the seventeen that a first pass listed as unused are in fact used —
-`Acquisition` and `acquire_device` are imported from `emulator._startup` by
-`scripts/tests/test_ensure_emulator.py` and `scripts/tests/test_device_contracts.py`,
-and `cli` is a submodule name that a plain grep matches in unrelated files. The
-list above is the AST result, not a grep result.
-
-`scripts/src/emulator/maestro/_device.py:12-27` re-exports `adb`, `adb_on`,
-`device_alive` from `emulator._device`; its only importer (`maestro/_types.py:67`)
-takes those three from `emulator._device` directly, so the aliases are dead.
-`maestro/_device.py:30` (`adb_check`) has no reference anywhere.
-`maestro/_testing.py:61-147` (`AdbCall`, ~90 lines) is referenced by no code — only
-mentioned in one ADR.
-
-The standalone E2E scripts duplicate a small primitive set rather than the package's
-responsibilities: `try_run` (`run-maestro-e2e.py:69`), `device_alive` (`:112`),
-device discovery (`:276`), wake/unlock/IME (`:322-325` — the packaged CLI does the
-same three calls again at `maestro/_cli.py:153-156`), ANSI colours (`:58-64`).
-Locking, fixture cleanup, artifacts and flow execution are **not** duplicated: the
-scripts delegate to `python3 -m emulator` / `python3 -m emulator.maestro`, so the
-package's guarantees are inherited.
-
-Two differences must survive any consolidation:
-
-- `emulator/_device.py:22` returns `None` on timeout/OSError; `maestro/_subprocess.py:12`
-  lets `TimeoutExpired` propagate. `maestro/_runner.py:69` relies on the second — a
-  300 s Maestro hang currently raises out of `run_one_flow`.
-- The standalone `device_alive` (`run-maestro-e2e.py:112`) probes with `echo ping`;
-  the packaged one (`emulator/_device.py:174`) does not. Dropping the probe changes
-  when a wedged device is declared dead.
-
-The exit-code namespaces also collide across four files with different meanings
-(`1` = "not ready" | "flow failed" | "validation failure"; `2` = "emulator crashed" |
-"assembleDebug failed" | "I/O error"). This is worth settling before any exit-code
-consolidation.
-
-**Verdict: DELETE** the dead aliases and `AdbCall`'s package export; **CONSOLIDATE**
-the duplicated primitives only where the semantics match; **DECIDE** the two semantic
-questions explicitly rather than by substitution.
-
-**Status: DONE 2026-10-21** (issue #776) — for the deletions. The eight dead exports,
-the `maestro` aliases, `adb_check` and `AdbCall` are gone; the two differing
-semantics (`None` vs a raised `TimeoutExpired`, the `echo ping` probe) are untouched,
-because they are answers to different questions.
-
-The deletion found something the count could not: the UPPER_CASE aliases of the
-configuration were **patched by three tests and read by nothing**. `emulator.LOCK_FILE
-= lock` changed a module-level copy while the code read `cfg.lock_file`, so the lock
-tests took the *shared* `/tmp/ensure-emulator.lock` instead of the temporary file
-they asked for — and one of them failed with `BrokenBarrierError` whenever another
-checkout held the lock. The tests now patch `cfg`, and the emulator test module went
-from 5.0 s to 1.2 s because it stopped contending for a lock it could not see.
-
-The **consolidation** half of the verdict is not done: the standalone E2E scripts
-still carry their own `try_run`, `device_alive`, discovery and wake/unlock/IME, and
-the two semantic questions are still open. That is a separate change, with its own
-decision record.
-
-### F9 — Five `sgate` adapters scrape human-readable output, and two already have a JSON contract
-
-`scripts/src/sgate/models.py` defines `GatePayload`, whose `honest_pass` (`:41`) ANDs
-the parser's verdict with the underlying exit code — "a gate that reports green on a
-failed underlying script is worse than no gate". The intent is right and the
-mechanism exists.
-
-Five adapters parse a child's stdout and never use it:
-
-| Adapter | Parses | Producer has `--json`? |
-|---|---|---|
-| `build_output_readers.py` | `check_build_output_readers: OK` | **yes** (`check-build-output-readers.py:168`) |
-| `gradle_test_population.py` | `check_gradle_test_population: OK` | **yes** (`check-gradle-test-population.py:183`) |
-| `room_schema_integrity.py` | `Room schema integrity: SCHEMA_VERSION …` | no |
-| `test_task_external_inputs_declared.py` | producer text | no |
-| `light_adr_modules_stay_light.py` | producer text | no — and the producer is gone (see below) |
-
-For the first two the producer already emits a stable JSON verdict, and the adapter
-re-derives the same verdict from a regex over prose. `check-gradle-test-population.py`
-emits exactly `{"passed", "blocking_errors", "warnings"}` — the same shape the adapter
-reconstructs.
-
-The mechanism is visible in `build_output_readers.py:85`: the adapter builds
-`py_cmd = [sys.executable, str(script)]` and runs it **without** `--json`, then
-reconstructs the verdict from the prose. The producer's JSON branch
-(`check-build-output-readers.py:182-186`) already emits `{"passed", "blocking_errors"}`
-— the same two fields, computed by the producer rather than inferred by a regex over
-its output. The adapter's `passed` is `bool(_OK_RE.search(stdout))`: a claim about
-the script's output text, not about the script's exit status.
-
-**Verdict: CONSOLIDATE → DONE (2026-10-20)** — the four live adapters now consume the
-contract; two producers gained the `--json` branch they needed to offer it; the fifth
-adapter was an orphan of a gate retired on 2026-10-15 and is gone. See
-`docs/decisions/2026-10-20-f9-adapters-read-the-contract.md`.
-
-### F10 — The registry is duplicated, and the duplication is checked rather than removed
-
-30 gate lines in `scripts/ci/static-gates.sh`; 45 `GateSpec` entries in
-`_registry.GATES`. `scripts/check-gate-registries.py` compared them — names, modes,
-and coverage — and failed on drift. (The comparator was deleted in #3350; the shell
-file is rendered from one table now.) Nine Python gates have no shell line because a
-cluster wrapper runs them; that membership is **inferred** by regex over the
-wrapper's source (`scripts/src/gate_reachability.py:197`), not declared. Renaming a
-line inside a wrapper would silently drop a gate from the covered set.
-
-**Verdict: CONSOLIDATE** — one declarative manifest generating both surfaces, and
-cluster membership declared as data. **Fixed 2026-10-21 (round 7)**: the shell
-registry is generated from `sgate/gate_manifest.PLACEMENTS`, the freshness of the
-file is a gate, and the cluster membership is declared data.
-
-### F11 — Two registries of "where does this live"
-
-`GATE_EXEMPTIONS` (13), `NOT_RUN_IN_STATIC` (6, already carrying
-`Placement(reason, tracked_by)`) and `GRADLE_TASK_PARITY` (11) are three dictionaries
-with different shapes answering the same question.
-
-**Verdict: CONSOLIDATE** — one placement record. **Fixed 2026-10-21 (round 7)**:
-`PLACEMENTS` holds every gate's placement, and `NOT_RUN_IN_STATIC` is a view over
-it rather than a table beside it. `GATE_EXEMPTIONS` and `GRADLE_TASK_PARITY`
-answer different questions — what proves a gate, and where a Gradle task runs —
-and stay where they are.
-
-### F12 — `measure-baseline-composition.py` has no callers
-
-Zero references across the repository, and it is not a gate. It is a manual
-measurement tool — it was written to answer a one-off question about detekt
-suppressions, and the question has been answered.
-
-**Verdict: INVESTIGATE** — it still documents *how* to recompute the numbers, which
-has some value. But an unrunnable, untested script that nothing invokes is a trap for
-the next reader. Either wire it into a `just` recipe (making it reachable) or delete
-it. It is the only script in `scripts/` with no caller at all.
-
-**Status: DONE 2026-10-21** (issue #777). It is wired: `just baseline`, and the
-consumer is named — a human reading a detekt baseline change, who needs to know which
-of the suppressions belong to a rule that can report at all. The script answers that
-question from the ratchet's own parser, which is why it was worth keeping: a
-measurement tool that disagrees with the gate it supports is worse than none.
-
-A fourth dead file was found and deleted in the same round:
-`scripts/maestro-flow-tags.sh` — the shell implementation of the Maestro tag reader,
-with no caller since the runner moved to Python.
-
-### F13 — Twelve gate scripts have no unit test
-
-Of 38 gate scripts, 26 have a matching `scripts/tests/test_*.py`. Twelve do not:
-`check_ci_workflow_shape`, `check_dead_settings`, `check_detekt_governance`,
-`check_gate_registries`, `check_hooks_path`, `check_openspec_stale`,
-`check_rebase_compiles`, `check_skill_drift`, `check_sync_allowlist_regenerated`,
-`check_traceability_ratchet`, `check_workflow_env_context`,
-`measure_baseline_composition`.
-
-Two of them are gates that watch the gates: `check_gate_registries` (the two
-registries agree) and `check_ci_workflow_shape`. A meta-gate with no test is the
-shape this repository has spent three rounds removing elsewhere.
-
-**Verdict: ADD TESTS** — starting with the two meta-gates.
-
-### F14 — The generated gate registry is stale and unwatched
-
-`docs/scripts/gate-registry.md` lists private modules (`-gate-runner`, `-parsers`,
-`-registry`, `-runner`) as gates, and reports `mode=unknown` for most rows. It is
-generated by `sgate render-registry`, whose source is the *command modules* directory
-rather than the registry, so it lists modules instead of gates.
-
-`render-registry --check` exists and passes — it compares the file against the same
-imperfect generator. **No CI step or `check.sh` step invokes it**, so the document can
-drift without anyone noticing.
-
-**Status: FIXED (2026-10-20).** The generator reads `_registry.GATES`; the table now has
-one row per registered gate (45 + header) with the registry's own mode. A new blocking
-gate, `gate registry is current`, ran `sgate render-registry --check` in the static
-job, with a sabotage control that edits the table's mode column and requires the gate
-to fail. (The gate was deleted in #3350; the command stays.)
-
-## Classification
-
-| Disposition | Count | Items | Status |
+### A1 — One entry point has no caller at all
+
+`scripts/documentation/backtest.py` is a one-off backtest harness: for each
+commit in a revision range it lists the knowledge concepts whose declared
+sources changed. No workflow, hk step, Just recipe, hook, test, script or
+document names it. Its sibling `scripts/documentation/check.py` is the
+documentation gate and is widely used; `benchmark.py` at least has
+`docs/how-to/ai-benchmark.md`.
+
+**Disposition: INVESTIGATE → resolved as WIRE (2026-12-12).** It is reachable
+now as `just scripts::docs-backtest [range]`, and the recipe names the consumer:
+whoever asks whether the docs index would have flagged the right concepts for
+a commit range. Verified: `just scripts::docs-backtest HEAD~2..HEAD` prints the
+CSV.
+
+### A2 — The one-shot migration verifier
+
+`scripts/resolve_stale_adr_status.py` verifies the 2026-10-05 stale-ADR-status
+migration. It writes nothing (it was reduced to a check in #518) and nothing
+invokes it. It is named only in code comments (`AdrCorpus.kt`, `AdrStorage.kt`,
+`config/docs/adr-corpus.json`) as the historical second reader that drifted.
+
+**Disposition: INVESTIGATE (still open).** The migration is history and its
+record lives in the ADRs and in the corpus contract. The script is a candidate
+for deletion, but it encodes the classification of 24 ADRs that no other file
+repeats, so a human should decide whether that table is worth keeping before it
+goes. Deliberately not deleted by this change: deleting it would throw away the
+only copy of that classification.
+
+### A3 — One JUnit XML reader is declared, and it is now the only one
+
+`scripts/src/traceability/junit_xml.py` is the JUnit XML reader. It has real
+contracts (`TestCaseResult` with `classname`, `name`, `status`, `time`,
+`message`, `file`, `flaky_attempts`, `stacktrace`, `timestamp`, plus `suite` and
+`raw_status` added for the consumers below; malformed files are reported and
+skipped by the tolerant reader, never raised) and is imported by
+`check-flaky-tests.py`, `fetch-ci-failures.py`, `junit-annotations.py`,
+`maestro-allure.py`, `measure-flake-rate.py`, `print-test-failures.py`,
+`test-evidence.py`, `ci/check-concurrency-classes-ran.py`, and now
+`check-instrumented-test-floor.py`, `check-slow-tests-ran.py`,
+`check-test-runs.py`, `ci/check-maestro-results.py`,
+`instrumented-run-summary.py`, `maestro-flow-timings.py`,
+`maestro-qualify-flows.py`, `pre-push-ratchet.py`.
+
+**Disposition: CONSOLIDATE (mechanism only) → DONE (2026-12-12).** The eight
+remaining scripts now read through the shared module. The mechanisms added to
+it are `parse_junit_file_raw` (the document, for callers that judge suite
+attributes) and `JUNIT_READ_ERRORS` (the errors a read can raise, so no caller
+imports ElementTree). The gates kept their policies, which the tests pin:
+
+| Script | Reader | Policy kept | Test |
 |---|---|---|---|
-| **Keep** (repo-specific rule, correctly implemented) | 30 | The gate scripts with tests; `workflow_gradle.py`; `source_text.py`; `traceability/spec.py`; `traceability/junit_xml.py`; `check-test-runs.py`; `check-workflow-exit-status.py`; `adr_corpus.py`; `scanning.py` | — |
-| **Fix** (a defect, not a simplification) | 6 | F1, F2, F3, F4, F9, F14 | **all fixed 2026-10-20/21** |
-| **Consolidate** (one authoritative implementation) | 5 | F5, F6, F7, F8 (partial), F10+F11 | **all fixed 2026-10-21** |
-| **Delete** | 1 | F1's dead gate (done); plus F8's dead aliases | partly done |
-| **Investigate** | 1 | F12 | open |
-| **Add tests** | 1 | F13 | **fixed 2026-10-21** |
+| `check-test-runs.py` | raw | `<testsuite>` attributes `tests`, `skipped`, `failures`; `[jvm]` suffix stripped | existing suite |
+| `check-slow-tests-ran.py` | raw | per-suite `skipped` counts keyed by class, target suffix stripped | existing suite |
+| `check-instrumented-test-floor.py` | tolerant | `classname` → `class` fallback; the `skipped` child as names | existing suite |
+| `instrumented-run-summary.py` | strict | unreadable reports counted, not zeroed | existing suite |
+| `ci/check-maestro-results.py` | strict | `file` as the flow identity; a finding for an unreadable report | existing suite |
+| `maestro-flow-timings.py` | tolerant | per-case `time`; a non-positive time is skipped, not recorded as a free flow | existing suite |
+| `maestro-qualify-flows.py` | strict | `failure`/`error` children and the raw `status`; unreadable report is an infra failure | existing suite |
+| `pre-push-ratchet.py` | strict | failure/error ids with the setUp/tearDown special case; an unreadable report says so | existing suite |
 
-### What the first round of fixes changed
+The reader is chosen by what the caller does with a malformed report: the
+tolerant one skips it (a measurement), the strict one raises (a verdict), and
+the raw one hands back the document for callers that judge suite attributes.
+`test_junit_xml.py` pins that difference directly.
 
-Five defects, each independently mergeable, landed on 2026-10-20:
+The full tooling suite is green with these changes (see *Verification* at the
+end).
 
-- **F1** — a gate whose script had been deleted in `9b3fa75a` (with `.yamllint.yml` as
-  its verified replacement) was still in the registry, still dispatchable, and would
-  have exited `IO_ERROR` on every run. It was not in `static-gates.sh`, so CI was
-  green because it never ran. Removed, and the stale `.yamllint.yml` comment that
-  claimed a second detector exists is corrected.
-- **F3** — `check-workflow-env-context` reported success when the workflows directory
-  was absent. It now refuses, as its sibling gate does.
-- **F4** — `check-script-conventions` advertised eight rules and enforced two. R5.4
-  could never fire (its condition tested the shebang line for a `#`); `check_json_flag`
-  was a no-op. Both are gone, and the docstring now names what is enforced.
-- **F14** — the generated gate catalogue listed private modules as gates, missed every
-  registry-generated gate, and reported `mode=unknown` for most rows. It is now
-  generated from `_registry.GATES`, and a new blocking gate keeps it current.
-- **F2** — the Maestro wait scanner skipped 26 of 435 waits and said nothing. It is now
-  a YAML parse, and the text waits it cannot price are counted against a floor.
+A malformed report is the case where policy still differs, deliberately: the
+tolerant reader skips it, while `check-maestro-results` records a finding,
+`maestro-qualify-flows` calls it an infra failure, and `pre-push-ratchet` raises.
+That difference is policy, and each caller still decides it.
 
-### What the second round of fixes changed (F9)
+### A4 — Thirteen wired entry points have no test
 
-**F9 — four `sgate` adapters now read their producer's JSON contract.** Two
-(`build_output_readers`, `gradle_test_population`) had producers that already emitted
-`--json`; the adapters ran them in text mode and asked the output for the word `OK`.
-The other two live adapters (`room_schema_integrity`, `test_task_external_inputs_declared`)
-had producers with no JSON branch at all — so the producers gained one, and the
-adapters read it. All four now contain no verdict-shaped regular expression, and their
-exit code is the honest one: the payload's `passed` ANDed with the producer's exit code
-(`GatePayload.honest_pass`). The reading itself lives in one place,
-`run_json_contract` in `scripts/src/sgate/commands/_runner.py`.
+Named by hk, CI, Just or a hook, and by no test file:
+`check-coverage-contract.py`, `check-selectable-text-coverage.py`,
+`ci/check-tag-entity-normalized.py`,
+`dependabot_bump.py` (deleted), `dependency_decision.py` (deleted),
+`instrumented-run-summary.py`, `print-source-tree.py`,
+`refresh-issues-snapshot.py`, `release/install-and-smoke-msi.ps1`,
+`run-evals.py`.
 
-**One orphan removed, not guarded.** The fifth adapter, `light_adr_modules_stay_light`,
-pointed at `scripts/check-adr-module-boundary.py`, which was deleted on 2026-10-15
-(commit `a2d6cba8`) when the owner retired that gate along with 25 others. The adapter
-was classified as a `gate` in `COMMAND_MODULES` but was in neither `_registry.GATES` nor
-`static-gates.sh`: it was in no suite and could only fail. Invoking it raised
-`NameError: name 'logger' is not defined`, so even its "script not found" path was
-broken. Guarding it would have made a retired gate callable again, so the module and
-its registry entry are gone — the second case of the `unwired_backlog_refs` shape.
+Two are gates over the coverage contract; one is the ADR status policy;
+one is a CI entity check. A gate with no test is a gate whose behaviour is
+pinned by nobody. **Disposition: KEEP, with the test gap named.** This is the
+same shape as the old audit's F13; it is a list of work, not a defect in the
+gate.
 
-**`--check` became true.** In all four adapters the flag was accepted and ignored,
-while its help text promised "Dry-run: print result without exiting non-zero". It now
-reports the verdict and exits 0, in both the human and the JSON path.
+### A5 — The `scripts/src` bootstrap is repeated in 71 files
 
-ADR: `docs/decisions/2026-10-20-f9-adapters-read-the-contract.md`.
+71 non-test files put `scripts/src` on `sys.path` before importing `sgate`,
+`scanners` or `traceability`; 17 more put a different directory (their own, or
+`scripts/`) on it for a sibling import.
+The repository already has the owners of the answers: `scanning.py` for
+`scanners`, `gitenv_loader.py` for the git environment, and
+`package-binding.py` for binding a checkout's packages (used by
+`checkout-entry.py`, `pre-push-ratchet.py`, `run-gate-tests.py`).
 
-### What the third round of fixes changed (the contract, closed)
+**Measured, not proposed.** The two-line insert is the minimum that works before
+the package is importable, and a shared helper would need the same bootstrap to
+import itself. Consolidating it would add a layer to remove two lines. The
+binding, which has semantics (first on the path, not merely on it), is already
+one implementation and should stay one. **Disposition: KEEP as is; do not
+consolidate.**
 
-**Two more holes in the contract, and the third found by the gate that was
-written to close them.** The GitHub Actions annotation is written to stdout,
-because that is where Actions reads workflow commands from — so a gate whose
-stdout carried a document had two claimants for one channel, and in CI the
-annotation won. Round 2 fixed the four adapters it had rewritten; the two
-places it did not reach were `handle_result` (what **every registry-generated
-gate** calls) and a hand-copied twin of it in `adr_status_policy`. Both are
-closed, and `adr_status_policy`'s `--check` — accepted and ignored, like the
-adapters' was — now reports and exits 0.
+### A6 — Device primitives are still duplicated in the standalone E2E runner
 
-**The opt-out became a mode.** `annotate=False` on every call site was a
-promise each future adapter had to remember. `contract_stdout()` in
-`sgate/output.py` claims stdout once, where the document is emitted, and the
-annotation goes to stderr inside it: still in the CI log, no longer a workflow
-command, and no longer competing with the document for the channel.
+`scripts/run-maestro-e2e.py` carries its own `try_run`, `device_alive`,
+device discovery and wake/unlock/IME calls, while `emulator/_device.py` and
+`emulator/maestro/` implement the same primitives for the packaged runner. The
+two differ on purpose: the package's `try_run_detailed` distinguishes a timeout
+from a failure, and the standalone `device_alive` probes with `echo ping` where
+the packaged one does not.
 
-**A gate keeps every gate to the contract.** `scripts/check-gate-json-contract.py`
-runs each gate the shell registry dispatches through `sgate` with `--json` and
-requires stdout to be exactly one JSON object carrying `passed`. It reuses the
-liveness probe's heavyweight filter, so the two gates skip the same gates, and
-it runs the module from *this* checkout rather than the `sgate` on PATH — on a
-machine with two checkouts of this repository, the binary on PATH is an
-editable install pointing at the other one.
+This is already filed as **#3482** (verify and consolidate only equivalent
+behaviour). The audit does not duplicate it. **Disposition: KEEP**, owned by
+issue #3482.
 
-Writing it found a third instance on the first run: `sgate render-registry
---check --json` printed `{"status": "current"}` — a status word, and no
-verdict. It carries `passed` now.
+### A7 — Two Maestro keyboard validators; one is a duplicate
 
-**The gate was removed on 2026-11-09.** `scripts/check-gate-json-contract.py`
-re-ran the whole gate corpus to ask a question the runner now asks itself:
-`sgate run-all` dispatches a gate, reads its JSON verdict, and treats a
-traceback as a failure — see
-`docs/decisions/2026-11-09-the-runner-is-the-only-judge-of-a-gate.md`. The
-paragraph above is a record of what was decided then, not a description of a
-gate that still runs.
+`check-maestro-hidekeyboard.py` and `check-maestro-keyboard-commands.py` both
+read the Maestro flows to judge `hideKeyboard` placement, from different sides
+(precedes an input vs. has something to hide). This is already **#3365**.
+**Disposition: DONE (#3365)** — `check-maestro-hidekeyboard.py` and its test
+are gone; the YAML-aware, stateful `check-maestro-keyboard-commands.py` owns the
+rule alone. Do not create a third implementation.
 
-ADR: `docs/decisions/2026-10-21-one-owner-of-stdout.md`.
+### A8 — The shell surface has its own disposition gate
 
-### The findings, as issues
+Seven shell entry points live under `scripts/`, and the repository root has
+more (`gw`, `sg`, `rm`, `check.sh`, hooks). Their dispositions are
+`docs/architecture/shell-inventory.md`, enforced by
+`scripts/check-shell-inventory.py` (hk and CI). This document does not repeat
+them. #3355 owns the remaining shell cleanup. **Disposition: KEEP, delegated.**
 
-Every finding above is filed, so that a reader of this document can follow the
-work without reading this document:
+### A9 — The packaging and environment work is tracked elsewhere
 
-| Finding | Issue | Shape of the work |
-|---|---|---|
-| F5 | [#773](https://github.com/gazon1/sing/issues/773) | three Kotlin comment-strippers become one canonical scanner — **done 2026-10-21** |
-| F6 | [#774](https://github.com/gazon1/sing/issues/774) | two Maestro `tags:` header readers that disagree become one — **done 2026-10-21** |
-| F7 | [#775](https://github.com/gazon1/sing/issues/775) | the third Gradle invocation caller uses the shared parser — **done 2026-10-21** |
-| F8 | [#776](https://github.com/gazon1/sing/issues/776) | dead `emulator` exports and the `maestro` aliases — **done 2026-10-21** |
-| F9 (round 2) | [#769](https://github.com/gazon1/sing/issues/769) | the last two contract holes: `handle_result`, `adr_status_policy` |
-| F9 (round 2) | [#770](https://github.com/gazon1/sing/issues/770) | one owner for stdout: the contract becomes a mode |
-| F9 (round 2) | [#771](https://github.com/gazon1/sing/issues/771) | meta-gate: every gate speaks the JSON contract — **the gate removed 2026-11-09; the runner judges the gate itself** |
-| F10 + F11 | [#779](https://github.com/gazon1/sing/issues/779) | one manifest of gates and one table of placements — **done 2026-10-21** |
-| F12 | [#777](https://github.com/gazon1/sing/issues/777) | `measure-baseline-composition.py`: wire it or delete it — **done 2026-10-21** |
-| F13 | [#778](https://github.com/gazon1/sing/issues/778) | 12 gate scripts have no unit test — **done 2026-10-21** |
-| — | [#772](https://github.com/gazon1/sing/issues/772) | `sgate run-all` should read the payload, not only the exit code |
-
-### What the fourth round of fixes changed (F5, F6, F7)
-
-**One implementation per question.** Four questions in this repository had two answers,
-and every divergence had a quiet direction:
-
-| Question | Before | After |
-|---|---|---|
-| what does this Kotlin file say, minus its comments | two private regexes | `scanners.source_text` |
-| where does this class body end | a second brace counter | `scanners.source_text.line_depths` |
-| what tags does this Maestro flow declare | three readers (two Python, one shell) | `scanners.maestro_flow` |
-| which command does this continued block run | two copies of the continuation regex | `workflow_gradle.join_continuations` |
-
-**The dependency gate's blind spot is gone with it.** `check-dependency-usage.py`
-stripped comments with a regex that did not know a `//` inside a string literal is not
-a comment. Everything after that quote on the line disappeared — including a real
-reference to the dependency — so the gate under-reported usage and a used dependency
-could look unused. It now reads the canonical reader.
-
-**The corpus did not move, and that is the measurement.** 1676 Kotlin files and 447
-test classes: the inventory before and after is identical. 105 Maestro flows: the tags
-before and after are identical — and the old Python reader and the old shell reader
-agree with the new one on all 105 as well. The change is in the failure direction, not
-in the answers.
-
-**The consolidation had a cost, and CI found it.** The canonical Kotlin reader
-is a character walk, and it costs 36× what the regexes it replaced cost (2.5 s
-against 0.07 s over 1654 files). `unwired surfaces` went from 39 s to 61 s in
-CI — inside its budget, but not invisible.
-
-The bigger cost was a pre-existing fragility this round walked into: the
-static job has no Gradle home to restore, so `declared dependencies are used`
-— the one gate that resolves the build — downloaded the distribution and
-resolved every configuration on every run. It measured 113 s on a good day and
-was killed at the 300 s budget on a bad one, with the same tree and the same
-code. The static job now restores the Gradle cache, and the gate has a budget
-of its own (540 s, under the job's ten-minute cap).
-
-**One reader found that the audit had not named.** `scripts/maestro-flow-tags.sh` — a
-shell implementation of the Maestro tag reader — has no caller left. The runner moved
-to Python and took the shell file's job with it. It is a deletion, and it goes with
-the rest of the dead code in the next round rather than in this one.
-
-ADR: `docs/decisions/2026-10-21-one-implementation-per-question.md`.
-
-### What the fifth and sixth rounds of fixes changed (F8, F12, F13)
-
-**The fifth round deleted what nothing calls.** The `emulator` package re-exported eight
-names no caller imported (`adb`, `adb_on`, `list_avds`, `probe_device_ready`,
-`Acquisition`, `acquire_device`, `ensure_device`, `Config`) plus five UPPER_CASE
-aliases of configuration constants, and `maestro/_testing.py` carried an `AdbCall`
-helper with no caller. `scripts/maestro-flow-tags.sh` — a shell implementation of the
-Maestro tag reader — had no caller left either, and the properties of the flow corpus
-it was supposed to check were asserted by nobody; both moved into
-`scripts/tests/test_maestro_flow_reader.py`.
-
-A hidden bug surfaced while deleting: the tests patched `ee.LOCK_FILE` (a module
-snapshot) while the code reads `cfg.lock_file`, so every checkout shared one lock file
-at `/tmp/ensure-emulator.lock`. The tests now patch the configuration object, and the
-module went from 5.0 s to 1.2 s.
-
-`scripts/measure-baseline-composition.py` was not deleted: it measures something, and
-the fix was to name its consumer — `just baseline`.
-
-**The sixth round gave twelve gates their own tests.** Twelve gate scripts had no
-unit test: a gate that cannot fail proves nothing, and a gate with no test is a gate
-whose behaviour is pinned by nobody. The new files assert the drift each script
-reports, the case it ignores, and the failure it turns into a non-zero exit — and
-plant the failure, so the test can see it. 191 new tests; the suite went from 1296 to
-1491.
-
-Writing the tests also surfaced four behaviours that are wrong but were not fixed
-there, because each is a behaviour change of its own: `check-rebase-compiles.py`
-matches directory patterns against file paths (so `core/di/` is never DI-sensitive),
-`check-sync-allowlist-regenerated.py --self-test` passes on an up-to-date seed
-although it promises to assert the opposite, `check-hooks-path.py` checked
-`.githooks` instead of the configured path, and `check-gate-registries.py` imported
-`click` twice. (Both scripts were deleted in #3350.) Issues #807, #808 and #809 carry the first three; the fourth went
-with the seventh round.
-
-### What the seventh round of fixes changed (F10, F11)
-
-**The registry is generated now.** The shell file was a second declaration of the
-gates: 32 `gate` lines carrying a name, a mode and a command that
-`_registry.GATES` also carried, kept in step by a check that compared them.
-Twenty-two of those lines dispatch through `sgate <command>`, a spelling the
-registry does not hold — it holds what the command means, not how it is
-written — so the file could not be generated from it in the first place.
-
-Now there is one table of placements (`sgate/gate_manifest.PLACEMENTS`), the
-manifest of gates says what each gate *is*, and `scripts/ci/static-gates.sh`
-holds a rendered region. `sgate render-static-gates --check` is the gate that
-says the file is current.
-
-**Before and after, both registries:**
-
-| | Before | After |
-|---|---|---|
-| `scripts/ci/static-gates.sh` — hand-written gate lines | 32 | 0 (33 rendered from the table) |
-| `scripts/ci/static-gates.sh` — rendered gate lines | 0 | 33 |
-| `_registry.GATES` — gate entries | 47 | 48 (the freshness gate joined them) |
-| Placement tables (`NOT_RUN_IN_STATIC`, cluster membership) | 2 tables, one of them inferred | 1 declared table |
-| Gates whose placement is a fact | 32 + 6 + 9 (inferred) | 48 (declared) |
-
-**The prose moved with the gates.** A comment that says why a gate exists is
-part of the declaration of that gate, so it moved into the table and is
-rendered back. The rendering was verified against the file it replaces: the
-table renders the old registry byte for byte, gate lines and prose alike,
-before the freshness gate itself was added.
-
-**The cluster membership is declared.** It used to be inferred by a regex over
-the wrapper's source, so renaming a line inside a wrapper dropped a gate from
-the covered set — silently, because a gate that is not known to run is a gate
-nobody looks for. `CLUSTERS` declares the membership, `covered_scripts` reads
-the declaration, and `check-gate-registries.py` compared it with the wrapper's
-own `MEMBERS` list. (Both were deleted in #3350.)
-
-ADR: `docs/decisions/2026-10-21-one-manifest-and-one-placement-table.md`.
+`scripts/src/pyproject.toml` + `scripts/src/uv.lock` define an installable
+project, while `scripts/ci/setup-local-tools.py` still owns a per-checkout venv
+lifecycle and tool symlinking. #3262 owns the uv project environment, including
+installed-wheel verification. The test-evidence/reporting scripts
+(`test-evidence.py`, `junit-annotations.py`, `instrumented-run-summary.py`,
+`maestro-allure.py`, `test-evidence` helpers) are #2762's scope. **Disposition:
+KEEP, delegated.**
 
 ## What was measured and rejected
 
-The plan this audit answers proposed replacing custom scanners with a Kotlin parser.
-**The repository already measured that and rejected it with data**: ADR
-`2026-10-19-ast-grep-for-kotlin-parsing-in-python-gates` records `ast-grep` as not
-adopted and `tree-sitter-kotlin` mis-parsing 39 of 1646 files. That decision stands,
-and `scanners/source_text.py` is the consolidation it produced. F5 is about *using*
-that scanner, not replacing it.
+**REPLACE candidates.** The issue asks for a maintained tool to be named before
+a custom implementation is removed. This round found no family where the
+substitution is proven:
 
-The same applies to YAML: PyYAML is already the parser everywhere it should be, except
-in the five places F2, F6 and F7 name. The finding is not "use a YAML library" — it is
-"stop writing one".
+- JUnit XML → `junitparser`: already evaluated and rejected in
+  `traceability/junit_xml.py`'s docstring, because it drops the `<testcase
+  file=…>` attribute the Maestro joins need.
+- Kotlin parsing → `tree-sitter-kotlin` / `ast-grep`: rejected with data in ADR
+  `2026-10-19-ast-grep-for-kotlin-parsing-in-python-gates` (39 of 1646 files
+  mis-parsed).
+- YAML → PyYAML: already the parser everywhere it should be; the remaining
+  hand parsers are ADR frontmatter (`adr_corpus.frontmatter`) and the Maestro
+  tag header (`scanners/maestro_flow`), both of which scan a header for
+  specific keys with strict failure behaviour that `safe_load` does not
+  reproduce.
+- git → GitPython: already the decision of
+  `2026-11-12-the-git-operations-are-gitpythons`; one-shot commands stay in
+  `subprocess` on purpose.
+- GitHub API → `gh`: already the client (`scripts/ci/github_api.py`); there is
+  no second HTTP client library to remove.
 
-## Sequencing
+A replacement without an equivalent-coverage demonstration is a removal, and
+this audit does not propose one.
 
-Ordered so that each step is independently mergeable and each fixes a defect before
-it consolidates code.
+**A count is not a claim.** Every number in this document moves with the tree.
+The previous audit's corpus figures (1676 Kotlin files) were true when written
+and are now wrong (`git ls-files '*.kt'` is 2974).
+This document therefore states the commit it measured and puts a reproduce
+command next to every number, rather than leaving a number that only looks
+true.
 
-1. ~~**Fix the four defects** (F1, F3, F4, F14)~~ — **done 2026-10-20**, PR #764.
-2. ~~**Fix F2**~~ — **done 2026-10-20**, PR #764. The measured count is 26 waits of
-   435, not 38 of 533: the first count included waits the gate was never asked about.
-3. **Delete the dead aliases** (F8) and `measure-baseline-composition.py`'s status
-   (F12) — no behaviour change, verified by the existing 1202 tests.
-4. **Add the two meta-gate tests** (F13).
-5. ~~**Consolidate the scanners and the Gradle parser** (F5, F7)~~ — **done 2026-10-21**
-   (issues #773, #774, #775), together with F6. Each was measured against the corpus before and after:
-   1676 files / 447 test classes and 105 flows, zero differences.
-6. ~~**Consolidate the adapters** (F9)~~ — **done 2026-10-20**. Four adapters read
-   their producer's JSON contract instead of scraping its prose; two producers gained
-   the `--json` branch they needed to offer it; the fifth adapter was an orphan of a
-   gate retired on 2026-10-15 and is gone.
-7. **One registry, one placement table** (F10, F11) — the largest change; needs its
-   own change record.
+## Linked work (not duplicated here)
 
-Steps 3–4 are independent and can ship separately. Steps 5–7 change what the gates
-measure, so each needs its own before/after measurement.
+| Issue | What it owns |
+|---|---|
+| #3480 | the parent epic |
+| #3262 | uv project environment for the scripts |
+| #2762 | extract the test evidence reporter into `scripts/src/evidence` |
+| #3365 | remove the duplicate Maestro `hideKeyboard` validator |
+| #3354 | the CI meta-framework (closed: dismantled) |
+| #3355 | Bash orchestration sweep (closed: minimal shell glue) |
+| #3482 | consolidate the E2E device primitives |
+| #620 | the earlier JUnit-reader unification (closed; A3 is the remaining list) |
+| #819 | the flake-rate measurement finding no JUnit XML (open; a consumer of the reader) |
 
-### The next round, concretely
+## Verification
 
-Two changes, in this order, each with its own measurement:
+The work this audit implemented was checked at this commit, not by reading:
 
-1. ~~**F5 + F6 + F7 — one implementation of each question.**~~ — **done 2026-10-21**
-   (issues #773, #774, #775). The two Kotlin strippers read `scanners/source_text.py`; the class body is
-   read with `source_text.line_depths`; the Maestro tag reader is `scanners/maestro_flow.py`
-   and all three consumers read it; the continuation join is
-   `workflow_gradle.join_continuations`. Measured before and after on the corpus:
-   zero differences, and the dependency gate's under-reporting is fixed.
-2. **F8 + F12 — delete what nothing calls.** Seven dead `emulator` exports, the
-   `maestro/_device.py` aliases, `AdbCall` (~90 lines), and either a `just` recipe
-   for `measure-baseline-composition.py` or the file itself. No behaviour change;
-   the 1202 tests are the check.
+| Command | Result |
+|---|---|
+| `python3 -m unittest discover -s scripts/tests` | **4737 tests, OK, 19 skipped** (384 s) |
+| `just scripts::docs-backtest HEAD~2..HEAD` | prints the CSV (`fd46b2e2,10,koin`) |
+| `easement check` | `easement passed: 0 violation(s), 0 stale, 0 legalized; 3441 files` |
+| `rumdl check docs/engineering/script-tooling-audit.md` | no issues |
 
-F10 and F11 stay out of that round. They are the ones that remove duplication
-rather than relocate it, and every gate name and mode moves when they land — that
-wants its own change record and its own before/after count of both registries.
+Changing `junit_xml.TestCaseResult` is a change to a shared contract, so the
+full suite was re-run rather than only the touched modules.
 
-### Sizing the remaining work
+## Limits
 
-Measured on 2026-10-20, so the next round starts from numbers rather than from a
-first impression:
-
-| Finding | What is left | Size | Risk if done |
-|---|---|---|---|
-| F5 | ~~3 Kotlin comment-strippers~~ — done 2026-10-21 (#773) | — | done: `scanners/source_text` reads Kotlin for both scripts |
-| F6 | ~~2 Maestro `tags:` header parsers that disagree~~ — done 2026-10-21 (#774) | — | done: `scanners/maestro_flow.py`, one reader, three consumers |
-| F7 | ~~the shared Gradle parser used by 2 of 3 callers~~ — done 2026-10-21 (#775) | — | done for the join; the task-name rule stays separate by design |
-| F8 | 7 dead `emulator` exports, `maestro/_device.py` aliases, `AdbCall` (~90 lines) | ~120 lines | low — no behaviour change; 1202 tests cover the rest |
-| F10, F11 | 2 registries → 1 manifest; 3 placement tables → 1 | large | **high** — every gate name and mode moves |
-| F12 | 1 script with no caller | 1 file | low — delete or wire into a `just` recipe |
-| F13 | 12 gate scripts with no unit test | 12 test files | low — additive |
-
-F9 is done (2026-10-20): the four live adapters read the contract, two producers
-gained the `--json` branch, and the orphan adapter is gone.
-
-The cheapest meaningful next round is F6 + F7 (about 40 lines, no behaviour change)
-followed by F8 + F12 (deletions). F10 and F11 are the ones that actually
-remove duplication rather than relocate it, and they are the ones that want their
-own change record.
-
-## Evidence and limits
-
-Every finding above was verified against the checkout at `59163997` (the fixes landed
-on `origin/main` at `12078fa2`). The F2 count is **26 waits of 435**, measured by
-replaying the gate's own regexes over `Maestro/flows/**` and confirmed afterwards by
-the YAML parser that replaced them.
-
-The "no callers" claims come from two passes: a repository-wide grep over `.py`,
-`.sh`, `.yml`, `.md`, `.toml` and `.just` files (excluding `.git`, `build` and
-`__pycache__`), and — for the emulator exports (F8) — an AST import analysis, which
-corrected the grep's first answer from eleven to seven. A caller outside this
-repository cannot be excluded, though `sgate`, `emulator` and `traceability` are
-repo-local packages installed from `scripts/src/pyproject.toml`.
-
-`scripts/src/traceability/links.py` and `maestro_suggest.py` diverge in code (F6); the
-number of flows where the divergence changes a finding was not measured.
-`check-doc-dead-refs.py` scans four top-level docs plus `SKILLS_DIR` and `shared/src`
-but not `docs/**` — whether another gate covers `docs/architecture/**` was not
-confirmed.
-
-### A note on running the suite locally
-
-`check.sh` runs `sgate run-all` from `PATH`, and the installed `sgate` on a developer
-machine is an **editable install** — which points at whichever checkout was installed,
-not necessarily this one. On this machine it resolves to
-`/home/max/orca/workspaces/singularity_cllone_kmp/gulper`, and the run fails there
-with `doc dead refs` — **with and without this change's commits**, so it is the
-environment, not the code.
-
-Everything in this document was therefore measured with
-`PYTHONPATH=$PWD/scripts/src python3 -m sgate run-all`, which uses this checkout. A
-failure that reproduces with the changes stashed is the environment; a failure that
-does not is the change. That distinction was applied to every measurement here, and
-it is the reason the baseline was re-taken with the work stashed.
-
-`scripts/src/sgate/commands/_registry.py` and `check-gate-wiring.py` load their
-modules **by path** rather than through `import sgate.<name>`, so they read this
-checkout's registry even when an editable install points elsewhere. That is not
-accidental: it is what makes a gate on the registry trustworthy on a machine with
-two checkouts of it.
-
-## Links
-
-- `docs/decisions/2026-10-20-a-gate-that-reads-less-than-it-claims.md` — the change
-  record for the five defects fixed here
-- `docs/decisions/2026-10-20-gate-truth-round-two.md` — the round that made the gate
-  corpus coherent without reading the gates
-- `docs/decisions/2026-10-19-ast-grep-for-kotlin-parsing-in-python-gates.md` — the
-  measured rejection of a Kotlin parser in Python gates, which F5 upholds
+- Caller evidence is a file-name match over tracked text plus a hand check of
+  the four declared surfaces. Dynamic invocation could still hide a caller.
+- Manual/external consumers are not exhaustively enumerable; an entry point
+  marked KEEP because a document names it is kept on that document's authority,
+  not on a measurement of use.
+- The test count and every tree count are of this commit; they will
+  drift, and the commands above are how they are re-taken.

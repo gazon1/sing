@@ -127,17 +127,81 @@
 # and seventy tests. The fixture moved with the floor, for the same reason it
 # moved the last time.
 #
-# The run the block below comes from delivered twenty-four classes and seventy
-# tests with the same four classes failing on the emulator it ran on —
-# `MenuSheetBoundsTest` (2), `TaskDetailOverflowActionsTest` (2),
-# `TaskDetailImeInsetsTest` (1) and `DebugSeedOrderTest` (2) — while
-# `NestedGraphRootBackTest` passed in it.
+# The run the block below comes from delivered twenty-five classes and seventy-two
+# tests on the emulator it ran on, with nothing failing in it: the classes that
+# used to fail there — `MenuSheetBoundsTest`, `TaskDetailOverflowActionsTest`,
+# `TaskDetailImeInsetsTest` and `DebugSeedOrderTest` — passed in it, and so did
+# `NestedGraphRootBackTest`.
 #
 # The floor records what the suite *delivered*, not what passed: the run the
-# numbers below come from delivered them with those failures in it.
+# numbers below come from delivered them without a failure in it.
+#
+# `TagsOverlayRecreateTest` — the tag rename dialog surviving a real
+# Activity recreation (`ActivityScenario.recreate()`, the overlay's own saved
+# state through the codec and the Bundle) — is the twenty-fifth class and one more
+# test, and the floor moved with it: twenty-four classes and seventy tests became
+# twenty-five classes and seventy-one tests. The fixture moved with the floor, for
+# the same reason it moved the last time.
+#
+#
+# `AndroidLocaleResourceTest` — the words the app says, resolved by the phone
+# (#3483) — is the twenty-fifth class and three more tests, and the floor moved
+# with it: twenty-four classes and seventy tests became twenty-five classes and
+# seventy-three tests. The fixture moved with the floor, for the same reason it
+# moved the last time.
+#
+# The class is the answer to a question the other lanes cannot answer: the
+# bundle is read through the platform on Android — the strings live in the
+# app's assets and the language is the one the resource environment names — and
+# a desktop test reads the same bundle through a different reader. It is also
+# the one class of the tier that runs on every pull request as a *blocking*
+# step of the device workflow, next to the advisory app-start smoke.
+#
+# The same class grew once more: the host owns its ViewModel through the Activity's
+# ViewModel store, so the recreation keeps one ViewModel — one observer of the
+# repository — and the finished Activity releases the scope that ViewModel owned.
+# One more test, and the floor moved with it: twenty-four classes and seventy
+# tests became twenty-five classes and seventy-two tests. The fixture moved with
+# the floor, for the same reason it moved the last time.
+#
+# The two classes arrived together, on two branches, and the rebase kept both:
+# twenty-five classes and seventy-two tests became twenty-six classes and
+# seventy-five tests. The floor counts the classes the tree holds, and the tree
+# holds twenty-six of them — the tag overlay's recreation and the phone's own
+# words are different lanes, and neither replaces the other.
+#
+# The upgrade class grew once more: the released schema (v54, the one the last
+# stable release wrote) is now a fixture the tier reads, so the class can say
+# what an in-place upgrade does to a database that already holds a profile —
+# and what it does to one the migration chain cannot carry, which is to refuse
+# it and not to replace it. Two more tests, and the floor moved with them:
+# twenty-six classes and seventy-five tests became twenty-six classes and
+# seventy-seven tests. The fixture moved with the floor, for the same reason it
+# moved the last time.
+#
+# The upgrade class grew once more: the upgrade is only half of what an update
+# touches, and the other half is the settings the user chose — the theme they
+# picked lives in a file of its own, which no migration chain ever sees. One more
+# test, and the floor moved with it: twenty-six classes and seventy-seven tests
+# became twenty-six classes and seventy-eight tests. The fixture moved with the
+# floor, for the same reason it moved the last time.
+#
+# The same class grew once more: the phone's own words now answer for the
+# profile's colours and for the sentence every destructive confirmation says,
+# so the two of them are read through the Android resource environment as well.
+# Two more tests, and the floor moved with them: twenty-six classes and
+# seventy-eight tests became twenty-six classes and eighty tests. The fixture
+# moved with the floor, for the same reason it moved the last time.
+#
+# The restart proof joined the tier: `CommittedDataSurvivesRestartTest` — the
+# committed rows read back in a process that did not write them, and a database
+# that cannot be read refused rather than replaced — is the twenty-seventh class
+# and two more tests, and the floor moved with it: twenty-six classes and eighty
+# tests became twenty-seven classes and eighty-two tests. The fixture moved with
+# the floor, for the same reason it moved the last time.
 #
 # GENERATED:BEGIN — rewritten by --update-floor; do not hand-edit
-classes 24
-tests 70
+classes 27
+tests 82
 skipped 0
 # GENERATED:END

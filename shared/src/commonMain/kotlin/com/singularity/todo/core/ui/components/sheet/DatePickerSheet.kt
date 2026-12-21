@@ -26,6 +26,10 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.date_today
+import singularity_todo.shared.generated.resources.date_tomorrow
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -131,7 +135,7 @@ private fun DateShortcutChips(
         FilterChip(
             selected = false,
             onClick = { onPick(today) },
-            label = { Text("Сегодня") },
+            label = { Text(stringResource(Res.string.date_today)) },
             modifier =
                 Modifier
                     .testTag(TestTags.DatePicker.TODAY)
@@ -140,7 +144,7 @@ private fun DateShortcutChips(
         FilterChip(
             selected = false,
             onClick = { onPick(today.plus(DatePeriod(days = 1))) },
-            label = { Text("Завтра") },
+            label = { Text(stringResource(Res.string.date_tomorrow)) },
         )
     }
 }

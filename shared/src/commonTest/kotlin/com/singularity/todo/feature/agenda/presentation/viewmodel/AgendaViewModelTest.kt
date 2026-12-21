@@ -7,14 +7,21 @@ import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.draft.FakeDraftStore
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.schedule.GreetingSettingsRepository
+import com.singularity.todo.core.ui.Greeting
 import com.singularity.todo.feature.agenda.domain.logic.AgendaPresets
 import com.singularity.todo.feature.agenda.domain.model.AgendaIntent
 import com.singularity.todo.feature.agenda.domain.model.AgendaUiEvent
 import com.singularity.todo.feature.agenda.domain.model.DateGrouping
 import com.singularity.todo.feature.agenda.presentation.state.AgendaUiState
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.reminders.CrossProcessReminderLock
+import com.singularity.todo.feature.reminders.Reminder
+import com.singularity.todo.feature.reminders.ReminderCancelOutcome
 import com.singularity.todo.feature.reminders.ReminderId
+import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.reminders.ReminderScheduler
+import com.singularity.todo.feature.reminders.ReminderType
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskDraftKeys
 import com.singularity.todo.feature.tasks.domain.model.TaskFilter
@@ -27,6 +34,7 @@ import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeDateGroupingSettingsRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeProjectsRepository
+import com.singularity.todo.test.fakes.FakeReminderRepository
 import com.singularity.todo.test.fakes.FakeSettingsRepository
 import com.singularity.todo.test.fakes.FakeTaskMutationsUseCase
 import com.singularity.todo.test.fakes.FakeTaskRepository
@@ -110,6 +118,7 @@ class AgendaViewModelTest {
     private val fakeSettings = FakeSettingsRepository()
     private val fakeCurrentUser: ProfileAwareCurrentUser = FakeProfileAwareCurrentUser()
     private val fakeTaskMutations = FakeTaskMutationsUseCase(fakeRepo)
+    private val fakeReminderRepo = FakeReminderRepository()
     private val fakeReminderScheduler =
         object : ReminderScheduler {
             override val isSupported: Boolean = true
@@ -119,12 +128,12 @@ class AgendaViewModelTest {
             override suspend fun cancel(
                 id: ReminderId,
                 userId: UserId,
-            ) {}
+            ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
 
             override suspend fun cancelByTask(
                 taskId: com.singularity.todo.feature.tasks.domain.model.TaskId,
                 userId: UserId,
-            ) {}
+            ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
         }
 
     private fun task(
@@ -146,14 +155,16 @@ class AgendaViewModelTest {
      *
      * The list of them grew with the feature — the merge of two series is one of
      * them now — and six copies of the same fourteen lines is how a test file
-     * grows past the size a class is allowed to be. One builder, four knobs:
+     * grows past the size a class is allowed to be. One builder, a few knobs:
      * what the clock says, which drafts are kept, which reminders are
-     * cancelled, and which greeting the hour produces.
+     * cancelled, and which hours the greeting is cut at.
      */
     private fun agendaDeps(
         clock: kotlin.time.Clock = FakeClock(now),
         draftStore: FakeDraftStore = FakeDraftStore(),
         reminderScheduler: ReminderScheduler = fakeReminderScheduler,
+        reminderRepo: FakeReminderRepository = fakeReminderRepo,
+        reminderMutationCoordinator: ReminderMutationCoordinator = ReminderMutationCoordinator(),
         greetingSettings: GreetingSettingsRepository = fakeSettings.greeting,
         taskRepo: FakeTaskRepository = fakeRepo,
         groupingSettings: FakeDateGroupingSettingsRepository = FakeDateGroupingSettingsRepository(),
@@ -163,7 +174,12 @@ class AgendaViewModelTest {
         timeZone = TEST_TZ,
         logger = Logger,
         draftStore = draftStore,
-        reminderScheduler = reminderScheduler,
+        reminderCleanup =
+            TaskReminderCleanup(
+                scheduler = reminderScheduler,
+                reminderRepo = reminderRepo,
+                coordinator = reminderMutationCoordinator,
+            ),
         currentUser = fakeCurrentUser,
         taskMutations = fakeTaskMutations,
         completion = completion,
@@ -761,14 +777,236 @@ class AgendaViewModelTest {
             override suspend fun cancel(
                 id: ReminderId,
                 userId: UserId,
-            ) {}
+            ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
 
             override suspend fun cancelByTask(
                 taskId: TaskId,
                 userId: UserId,
-            ) {
+            ): ReminderCancelOutcome {
                 sink += taskId
+                return ReminderCancelOutcome.Cancelled
             }
+        }
+
+    /** A reminder of [taskId], so the cleanup has a row to remove. */
+    private fun reminder(
+        id: String,
+        taskId: String,
+    ) = Reminder(
+        id = ReminderId(id),
+        taskId = TaskId(taskId),
+        userId = UserId("test-user"),
+        type = ReminderType.Gentle,
+        offsetMinutes = 10,
+        fireAt = 1_700_000_000_000,
+        recurringPattern = null,
+    )
+
+    /**
+     * A lock that says whether it is held.
+     *
+     * The coordinator takes it for the whole critical section, so a test can ask
+     * the question that matters for the delete: is the task row written while the
+     * lock is held? A lock that is released between the cleanup and the write would
+     * leave a window in which another owner could write a reminder for a task that
+     * is on its way out.
+     */
+    private class RecordingCrossProcessReminderLock : CrossProcessReminderLock {
+        var held: Boolean = false
+            private set
+
+        override suspend fun <T> withLock(block: suspend () -> T): T {
+            held = true
+            try {
+                return block()
+            } finally {
+                held = false
+            }
+        }
+    }
+
+    /**
+     * A soft delete of a task touches the task row and nothing else: the reminders of
+     * that task used to stay in the table — armed, deliverable, and attached to a
+     * task the user can no longer see in the active lists.
+     */
+    @Test
+    fun `deleting a task deletes its reminder rows`() =
+        withVm { vm ->
+            fakeRepo.seed(task("t1", "Doomed"))
+            fakeReminderRepo.seed(reminder("r1", "t1"))
+            runCurrent()
+
+            vm.onIntent(AgendaIntent.TaskDeleteClicked(TaskId("t1")))
+            runCurrent()
+
+            assertTrue(
+                fakeReminderRepo.reminders.value.isEmpty(),
+                "the reminder rows of a deleted task must go with it",
+            )
+            assertNotNull(archivedAt("t1"))
+        }
+
+    /**
+     * The rows are what make a leftover alarm harmless: an alarm that fires after the
+     * task is gone finds no row and shows nothing. A task that is gone while its rows
+     * are still there is a reminder the user can neither see nor remove, so a failed
+     * cleanup stops the delete.
+     */
+    @Test
+    fun `a failed reminder cleanup leaves the task alive`() =
+        withVm { vm ->
+            fakeRepo.seed(task("t1", "Doomed"))
+            fakeReminderRepo.seed(reminder("r1", "t1"))
+            fakeReminderRepo.deleteByTaskOverride = Result.failure(IllegalStateException("disk full"))
+            runCurrent()
+
+            val events = mutableListOf<AgendaUiEvent>()
+            val collector = launch { vm.events.collect { events += it } }
+            try {
+                vm.onIntent(AgendaIntent.TaskDeleteClicked(TaskId("t1")))
+                runCurrent()
+
+                assertNull(archivedAt("t1"), "the task survives a cleanup that failed")
+                assertNull(vm.pendingDelete.value, "a delete that never happened offers no undo")
+                assertTrue(events.any { it is AgendaUiEvent.ShowError }, "the user must be told: $events")
+                assertTrue(
+                    fakeReminderRepo.reminders.value.isNotEmpty(),
+                    "the rows that could not be deleted stay, so the task is still there to own them",
+                )
+            } finally {
+                collector.cancel()
+            }
+        }
+
+    /**
+     * The cleanup and the task write are one critical section: a reminder written for
+     * a task that is on its way out would otherwise outlive the task.
+     */
+    @Test
+    fun `the task is deleted while the reminder lock is held`() =
+        withVm { vm ->
+            fakeRepo.seed(task("t1", "Doomed"))
+            val lock = RecordingCrossProcessReminderLock()
+            var heldAtDelete: Boolean? = null
+            fakeRepo.onSoftDelete { heldAtDelete = lock.held }
+            val scoped =
+                createVmIn { scope ->
+                    AgendaViewModel(
+                        deps =
+                            agendaDeps(
+                                reminderMutationCoordinator = ReminderMutationCoordinator(lock),
+                            ),
+                        definition = AgendaPresets.Inbox,
+                        scope = scope,
+                    )
+                }
+            runCurrent()
+
+            scoped.onIntent(AgendaIntent.TaskDeleteClicked(TaskId("t1")))
+            runCurrent()
+
+            assertEquals(true, heldAtDelete, "the task row must be written while the reminder lock is held")
+            assertNotNull(archivedAt("t1"))
+        }
+
+    /**
+     * An alarm that could not be confirmed stopped is not a reason to keep the rows:
+     * the rows go, so an alarm that fires afterwards finds nothing to deliver. The
+     * alternative — blocking the delete — would make the task undeletable for as
+     * long as the platform's scheduler is unreachable.
+     */
+    @Test
+    fun `an unconfirmed cancellation still removes the rows and the task`() =
+        withVm { vm ->
+            fakeRepo.seed(task("t1", "Doomed"))
+            fakeReminderRepo.seed(reminder("r1", "t1"))
+            val scoped =
+                createVmIn { scope ->
+                    AgendaViewModel(
+                        deps =
+                            agendaDeps(
+                                reminderScheduler = unconfirmedScheduler(),
+                            ),
+                        definition = AgendaPresets.Inbox,
+                        scope = scope,
+                    )
+                }
+            runCurrent()
+
+            scoped.onIntent(AgendaIntent.TaskDeleteClicked(TaskId("t1")))
+            runCurrent()
+
+            assertTrue(fakeReminderRepo.reminders.value.isEmpty(), "the rows go with the task")
+            assertNotNull(archivedAt("t1"), "an unconfirmed alarm does not block the delete")
+        }
+
+    /** A scheduler that could not confirm that the alarm is stopped. */
+    private fun unconfirmedScheduler() =
+        object : ReminderScheduler {
+            override val isSupported: Boolean = true
+
+            override suspend fun schedule(reminder: com.singularity.todo.feature.reminders.Reminder) = Unit
+
+            override suspend fun cancel(
+                id: ReminderId,
+                userId: UserId,
+            ): ReminderCancelOutcome = ReminderCancelOutcome.Unconfirmed("the manager did not answer")
+
+            override suspend fun cancelByTask(
+                taskId: TaskId,
+                userId: UserId,
+            ): ReminderCancelOutcome = ReminderCancelOutcome.Unconfirmed("the manager did not answer")
+        }
+
+    /**
+     * A bulk delete is the same step as the single one: the tasks leave the active
+     * lists, and their reminders go with them. A soft delete touches the task rows
+     * and nothing else, so the reminder rows of a deleted task would stay — armed,
+     * deliverable, and attached to tasks the user can no longer see.
+     */
+    @Test
+    fun `a bulk delete removes the reminders of every deleted task`() =
+        withVm { vm ->
+            fakeRepo.seed(task("t1", "First"), task("t2", "Second"))
+            fakeReminderRepo.seed(reminder("r1", "t1"), reminder("r2", "t2"))
+            runCurrent()
+
+            vm.onIntent(AgendaIntent.EnterSelectionMode(TaskId("t1")))
+            vm.onIntent(AgendaIntent.ToggleSelection(TaskId("t2")))
+            runCurrent()
+            vm.onIntent(AgendaIntent.DeleteSelected)
+            runCurrent()
+
+            assertTrue(
+                fakeReminderRepo.reminders.value.isEmpty(),
+                "the reminder rows of the deleted tasks must go with them",
+            )
+            assertNotNull(archivedAt("t1"))
+            assertNotNull(archivedAt("t2"))
+        }
+
+    /**
+     * A cleanup that failed stops the delete: a task that is gone while its reminder
+     * rows are still there is a reminder the user can neither see nor remove.
+     */
+    @Test
+    fun `a failed reminder cleanup stops a bulk delete`() =
+        withVm { vm ->
+            fakeRepo.seed(task("t1", "First"), task("t2", "Second"))
+            fakeReminderRepo.seed(reminder("r1", "t1"), reminder("r2", "t2"))
+            fakeReminderRepo.deleteByTaskOverride = Result.failure(IllegalStateException("disk full"))
+            runCurrent()
+
+            vm.onIntent(AgendaIntent.EnterSelectionMode(TaskId("t1")))
+            vm.onIntent(AgendaIntent.ToggleSelection(TaskId("t2")))
+            runCurrent()
+            vm.onIntent(AgendaIntent.DeleteSelected)
+            runCurrent()
+
+            assertNull(archivedAt("t1"), "the tasks survive a cleanup that failed")
+            assertNull(archivedAt("t2"), "the tasks survive a cleanup that failed")
+            assertNull(vm.pendingDelete.value, "a delete that never happened offers no undo")
         }
 
     // ─────────────────────────── Selection ──────────────────────────────────────
@@ -885,7 +1123,7 @@ class AgendaViewModelTest {
      */
     private fun TestScope.awaitGreeting(
         vm: AgendaViewModel,
-        greeting: String,
+        greeting: Greeting?,
     ): AgendaUiState.Loaded {
         awaitState { (vm.stateFlow.value as? AgendaUiState.Loaded)?.greeting == greeting }
         return assertIs<AgendaUiState.Loaded>(vm.stateFlow.value)
@@ -920,24 +1158,24 @@ class AgendaViewModelTest {
     }
 
     @Test
-    fun `greeting is Good morning before noon`() =
+    fun `greeting is the morning greeting before noon`() =
         runTest {
             // fakeSettings default: morningEndHour=12, afternoonEndHour=18
-            // fakeClock default: 09:00 UTC → local hour < 12 → "Good morning"
+            // fakeClock default: 09:00 UTC → local hour < 12 → the morning greeting
             fakeRepo.seed(task("t1", "Morning task"))
             val vm = createVm()
             assertEquals(
-                "Good morning",
-                awaitGreeting(vm, "Good morning").greeting,
-                "9am UTC should produce Good morning",
+                Greeting.Morning,
+                awaitGreeting(vm, Greeting.Morning).greeting,
+                "9am UTC should produce the morning greeting",
             )
         }
 
     @Test
-    fun `greeting is Good afternoon between noon and 6pm`() =
+    fun `greeting is the afternoon greeting between noon and 6pm`() =
         runTest {
             // A settings that ends morning at 10 and afternoon at 14 (10am–2pm = afternoon).
-            // A clock at 11:00 UTC → local hour 11 is between 10 and 14 → "Good afternoon".
+            // A clock at 11:00 UTC → local hour 11 is between 10 and 14 → the afternoon greeting.
             val customGreeting =
                 object : GreetingSettingsRepository {
                     override val morningEndHour: kotlinx.coroutines.flow.Flow<Int> = kotlinx.coroutines.flow.flowOf(10)
@@ -964,14 +1202,14 @@ class AgendaViewModelTest {
                     )
                 }
             assertEquals(
-                "Good afternoon",
-                awaitGreeting(vm, "Good afternoon").greeting,
-                "11am UTC with morningEnd=10 should produce Good afternoon",
+                Greeting.Afternoon,
+                awaitGreeting(vm, Greeting.Afternoon).greeting,
+                "11am UTC with morningEnd=10 should produce the afternoon greeting",
             )
         }
 
     @Test
-    fun `greeting is Good evening after 6pm`() =
+    fun `greeting is the evening greeting after 6pm`() =
         runTest {
             fakeRepo.seed(task("t1", "Evening task"))
             val vm =
@@ -986,9 +1224,9 @@ class AgendaViewModelTest {
                     )
                 }
             assertEquals(
-                "Good evening",
-                awaitGreeting(vm, "Good evening").greeting,
-                "20:00 UTC should produce Good evening",
+                Greeting.Evening,
+                awaitGreeting(vm, Greeting.Evening).greeting,
+                "20:00 UTC should produce the evening greeting",
             )
         }
 
@@ -1004,16 +1242,16 @@ class AgendaViewModelTest {
             val clock = FakeClock(Instant.parse("2026-09-16T11:59:00Z"))
             val vm = createVmAt(clock)
             assertEquals(
-                "Good morning",
-                awaitGreeting(vm, "Good morning").greeting,
+                Greeting.Morning,
+                awaitGreeting(vm, Greeting.Morning).greeting,
                 "11:59 is before the 12:00 morning boundary",
             )
 
             crossHourBoundaryTo(clock, Instant.parse("2026-09-16T12:01:00Z"))
-            assertEquals("Good afternoon", awaitGreeting(vm, "Good afternoon").greeting)
+            assertEquals(Greeting.Afternoon, awaitGreeting(vm, Greeting.Afternoon).greeting)
 
             crossHourBoundaryTo(clock, Instant.parse("2026-09-16T18:01:00Z"))
-            assertEquals("Good evening", awaitGreeting(vm, "Good evening").greeting)
+            assertEquals(Greeting.Evening, awaitGreeting(vm, Greeting.Evening).greeting)
         }
 
     /**
@@ -1027,13 +1265,13 @@ class AgendaViewModelTest {
             fakeRepo.seed(task("t1", "Settings change"))
             // fakeClock: 09:00 UTC; the fake settings end the morning at 12.
             val vm = createVm()
-            assertEquals("Good morning", awaitGreeting(vm, "Good morning").greeting)
+            assertEquals(Greeting.Morning, awaitGreeting(vm, Greeting.Morning).greeting)
 
             // The user moves the morning boundary below the current hour: 09:00 is now
             // afternoon, and the observed settings flow is what carries the new value.
             fakeSettings.greeting.setMorningEndHour(8)
 
-            assertEquals("Good afternoon", awaitGreeting(vm, "Good afternoon").greeting)
+            assertEquals(Greeting.Afternoon, awaitGreeting(vm, Greeting.Afternoon).greeting)
         }
 
     /**
@@ -1078,11 +1316,11 @@ class AgendaViewModelTest {
 
             // 11:00 with morningEnd=10 is a real greeting, and it is what the user sees
             // before the settings become unreadable.
-            assertEquals("Good afternoon", awaitGreeting(vm, "Good afternoon").greeting)
+            assertEquals(Greeting.Afternoon, awaitGreeting(vm, Greeting.Afternoon).greeting)
 
             releaseFailure.complete(Unit)
 
-            assertEquals("", awaitGreeting(vm, "").greeting, "a failed read must degrade to no greeting")
+            assertEquals(null, awaitGreeting(vm, null).greeting, "a failed read must degrade to no greeting")
             assertIs<AgendaUiState.Loaded>(
                 vm.stateFlow.value,
                 "the failure is the greeting's, not the agenda's: the task list must still be the state",
@@ -1099,7 +1337,7 @@ class AgendaViewModelTest {
             fakeRepo.seed(task("t1", "Kept"))
             val clock = FakeClock(Instant.parse("2026-09-16T11:59:00Z"))
             val vm = createVmAt(clock)
-            val before = awaitGreeting(vm, "Good morning")
+            val before = awaitGreeting(vm, Greeting.Morning)
 
             vm.onIntent(AgendaIntent.ToggleSelection(TaskId("t1")))
             awaitState {
@@ -1108,7 +1346,7 @@ class AgendaViewModelTest {
             val selected = assertIs<AgendaUiState.Loaded>(vm.stateFlow.value)
 
             crossHourBoundaryTo(clock, Instant.parse("2026-09-16T12:01:00Z"))
-            val after = awaitGreeting(vm, "Good afternoon")
+            val after = awaitGreeting(vm, Greeting.Afternoon)
 
             assertEquals(before.sections, after.sections, "a greeting change must not rebuild the task list")
             assertEquals(
@@ -1134,8 +1372,12 @@ class AgendaViewModelTest {
         runTest {
             fakeRepo.seed(task("t1", "Wired"))
             val vm = createVm()
-            val state = awaitGreeting(vm, "Good morning")
-            assertEquals("Good morning", state.greeting, "9am UTC with default fakeSettings must produce Good morning")
+            val state = awaitGreeting(vm, Greeting.Morning)
+            assertEquals(
+                Greeting.Morning,
+                state.greeting,
+                "9am UTC with default fakeSettings must produce the morning greeting",
+            )
         }
 
     private fun loadedSelection(vm: AgendaViewModel): Set<TaskId> =

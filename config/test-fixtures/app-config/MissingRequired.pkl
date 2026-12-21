@@ -1,0 +1,5 @@
+// A required value that nothing provides: the evaluation fails, and the
+// diagnostics name the module and the property.
+module MissingRequired
+
+id: String(length > 0)

@@ -12,12 +12,14 @@ import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.tags.TagId
 import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec
 import com.singularity.todo.feature.tasks.domain.model.TaskPriority
+import com.singularity.todo.feature.tasks.domain.state.TaskCreateError
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskDraft
 import com.singularity.todo.feature.tasks.domain.usecase.CreateTaskFromDraftUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.MaterializeRecurringSeriesUseCase
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateDeps
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateViewModel
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDraftWriter
 import com.singularity.todo.test.fakes.FakeAttachmentRepository
 import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeChecklistRepository
@@ -92,6 +94,7 @@ class TaskCreateViewModelTest {
         initialProjectId: ProjectId? = null,
         initialTagIds: Set<TagId> = emptySet(),
     ): TaskCreateViewModel {
+        val writer = TaskDraftWriter(scope)
         val deps =
             TaskCreateDeps(
                 createFromDraft =
@@ -107,6 +110,7 @@ class TaskCreateViewModelTest {
                     ),
                 logger = Logger.withTag("TaskCreateTest"),
                 draftStore = fakeDraftStore,
+                writer = writer,
             )
         return TaskCreateViewModel(
             deps = deps,
@@ -449,9 +453,10 @@ class TaskCreateViewModelTest {
             runCurrent()
 
             assertEquals(
-                "Повтор отменён: выбрано несколько дат",
-                vm.state.value.error,
-                "the user is told that the rule was dropped",
+                TaskCreateError.RecurrenceDropped,
+                vm.createError.value,
+                "the user is told that the rule was dropped — as a value the screen can " +
+                    "translate, not as a sentence the ViewModel holds (#2330)",
             )
             vm.onIntent(TaskCreateIntent.SaveClicked)
             advanceTimeBy(1_000)

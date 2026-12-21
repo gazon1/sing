@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.ids.UserId
@@ -48,7 +49,7 @@ import com.singularity.todo.core.ui.textfields.rememberAnchoredTextFieldState
 import com.singularity.todo.feature.search.domain.SavedSearch
 import com.singularity.todo.feature.search.domain.SavedSearchId
 import com.singularity.todo.feature.search.savedSearchSuggestions
-import com.singularity.todo.preview.PreviewSamples
+import com.singularity.todo.preview.PreviewFixtures
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -216,6 +217,7 @@ private fun SavedSearchChipWithMenu(
                 Modifier
                     .testTag(TestTags.SavedSearches.chip(saved.name))
                     .combinedClickable(
+                        role = Role.Button,
                         onClick = onClick,
                         onLongClick = { onMenuExpandedChange(true) },
                     ),
@@ -349,6 +351,6 @@ private fun previewSavedSearch(
     userId = UserId.anonymous,
     name = name,
     queryString = query,
-    createdAt = PreviewSamples.now,
-    updatedAt = PreviewSamples.now,
+    createdAt = PreviewFixtures.now,
+    updatedAt = PreviewFixtures.now,
 )

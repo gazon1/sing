@@ -16,7 +16,7 @@ import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import com.singularity.todo.feature.tasks.presentation.state.TaskDetailUiState
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskDetailCoordinator
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.SlotFakes
-import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDraftWriter
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.task
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import kotlinx.coroutines.CoroutineScope
@@ -93,7 +93,7 @@ class DetailsOfTwoStacksStayApartTest {
             twoStackState()
 
             // One writer, as in production: it is the application-wide singleton.
-            val writer = TaskDetailDraftWriter(backgroundScope)
+            val writer = TaskDraftWriter(backgroundScope)
 
             // One detail per stack, each with its own scope — two entries of two stacks.
             val inStartStack = detail(fakes, writer, TASK_ONE)
@@ -190,7 +190,7 @@ private fun twoStackState(): Nav3State =
  */
 private fun TestScope.detail(
     fakes: SlotFakes,
-    writer: TaskDetailDraftWriter,
+    writer: TaskDraftWriter,
     taskId: TaskId,
 ): PendingDetail {
     val scope =

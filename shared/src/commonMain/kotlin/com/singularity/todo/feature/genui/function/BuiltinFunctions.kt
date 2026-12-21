@@ -1,7 +1,5 @@
 package com.singularity.todo.feature.genui.function
 
-import com.singularity.todo.core.ui.components.formatDueChip
-import com.singularity.todo.core.ui.components.formatRussianDueDate
 import com.singularity.todo.core.ui.formatFileSize
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.JsonArray
@@ -84,17 +82,17 @@ internal object A2uiDateFunctions {
         val style: String = text(args, 1) ?: "absolute"
         return when (style) {
             "relative" -> {
-                relative(date, ctx.today)?.let(::JsonPrimitive)
+                relative(date, ctx)?.let(::JsonPrimitive)
             }
 
             "both" -> {
-                val relativeText: String = relative(date, ctx.today) ?: return null
-                val absoluteText: String = formatRussianDueDate(date)
+                val relativeText: String = relative(date, ctx) ?: return null
+                val absoluteText: String = ctx.dateLabels.dueDate(date)
                 JsonPrimitive("$relativeText, $absoluteText")
             }
 
             else -> {
-                JsonPrimitive(formatRussianDueDate(date))
+                JsonPrimitive(ctx.dateLabels.dueDate(date))
             }
         }
     }
@@ -105,13 +103,13 @@ internal object A2uiDateFunctions {
         ctx: A2uiFunctionContext,
     ): JsonElement? {
         val date: LocalDate = localDate(args, 0) ?: return null
-        return relative(date, ctx.today)?.let(::JsonPrimitive)
+        return relative(date, ctx)?.let(::JsonPrimitive)
     }
 
     private fun relative(
         date: LocalDate,
-        today: LocalDate,
-    ): String? = formatDueChip(date, null, today)?.text
+        ctx: A2uiFunctionContext,
+    ): String? = ctx.dateLabels.dueChip(date, null, ctx.today)?.text
 
     /**
      * Groups thousands with spaces, the way the rest of the app writes them.

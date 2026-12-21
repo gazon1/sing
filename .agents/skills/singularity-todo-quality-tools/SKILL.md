@@ -1,6 +1,6 @@
 ---
 name: singularity-todo-quality-tools
-description: Run detekt, ktlint, and kover on the Singularity Todo KMP project. Use whenever you need to check code quality, auto-fix formatting, generate coverage reports, or run the full check pipeline. Covers detekt 2.0.0-alpha.6 (Kotlin 2.4.10 compatible), the standalone ktlint CLI 1.8.0 for formatting, and kover 0.9.9 for coverage.
+description: Run detekt, ktlint, and kover on the Singularity Todo KMP project. Use whenever you need to check code quality, auto-fix formatting, generate coverage reports, or run the full check pipeline. Covers detekt 2.0.0-alpha.8 (Kotlin 2.5.0 compatible), the standalone ktlint CLI 1.8.0 for formatting, and kover 0.9.9 for coverage.
 ---
 
 # Quality Tools — detekt, ktlint, kover
@@ -9,11 +9,11 @@ description: Run detekt, ktlint, and kover on the Singularity Todo KMP project. 
 
 | Tool | Version | Role |
 |---|---|---|
-| **detekt** | 2.0.0-alpha.6 | Static analysis: logic, complexity, naming, performance, exceptions |
+| **detekt** | 2.0.0-alpha.8 | Static analysis: logic, complexity, naming, performance, exceptions |
 | **ktlint** | 1.8.0 (standalone CLI) | Formatting, imports, whitespace — a separate tool, not a detekt plugin |
 | **kover** | 0.9.9 | Code coverage for `shared` (all KMP source sets) + `desktopApp` |
 
-**Why detekt 2.x alpha?** — Stable 1.23.8 was compiled against Kotlin 2.0.21 and refuses to run under Kotlin 2.4.10. 2.0.0-alpha.6 explicitly targets Kotlin 2.4.10 (2.0.0-alpha.3 was for Kotlin 2.3.21).
+**Why detekt 2.x alpha?** — Stable 1.23.8 was compiled against Kotlin 2.0.21 and refuses to run under Kotlin 2.5.0. 2.0.0-alpha.8 explicitly targets Kotlin 2.5.0 (2.0.0-alpha.6 was for Kotlin 2.4.10).
 
 ## Key conventions
 
@@ -37,7 +37,7 @@ just coverage-html   # aggregated kover HTML → build/reports/kover/html/
 just tcheck          # full pipeline: tests + assembleDebug + lint
 ```
 
-> **⚠️ Auto-fix is broken:** `--auto-correct` is inert in detekt 2.0.0-alpha.6 (Gradle plugin).
+> **⚠️ Auto-fix is broken:** `--auto-correct` is inert in detekt 2.0.0-alpha.8 (Gradle plugin).
 > `just detekt-fix` reports violations only — fix them manually. See ADR 2026-10-09.
 
 ## Direct Gradle commands
@@ -184,7 +184,7 @@ committing.
 Coverage is configured **once, at settings level** (`settings.gradle.kts`), and the
 report is aggregated across every module's test JVM. It instruments only
 `com.singularity.todo.*` — not a performance tweak: the IntelliJ coverage runtime
-keeps one `ClassData` per loaded class, and the Koog classpath alone contributes
+keeps one `ClassData` per loaded class, and the model-client classpath alone contributes
 3,000+ of them (ADR `2026-09-25-test-jvm-heap-default`).
 
 ```bash

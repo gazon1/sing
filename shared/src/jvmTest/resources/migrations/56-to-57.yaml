@@ -1,0 +1,55 @@
+# The semantics of the v56 -> v57 upgrade, as data.
+#
+# A Google event's identity is (user, calendar, event): the id is unique inside
+# one calendar and says nothing about the calendar next to it, so the old key
+# could not hold two of them. The step rebuilds both tables with the calendar in
+# the key and carries every row over untouched -- a shadow keeps its ancestor,
+# its task, its revision and its tombstone; an import offer keeps its title,
+# its calendar and the task it became.
+from: 56
+to: 57
+scenarios:
+  - name: a shadow keeps its ancestor, its task and its calendar
+    seed:
+      - sql: "INSERT INTO google_event_shadow (user_id, event_id, task_id, calendar_id, etag, base_json, remote_updated_at, cancelled_at, last_synced_at) VALUES ('u1', 'e1', 't1', 'work', 'etag-1', '{\"title\":\"Old\"}', 111, NULL, 222)"
+    expect:
+      - sql: "SELECT COUNT(*) FROM google_event_shadow"
+        equals: 1
+      - sql: "SELECT calendar_id FROM google_event_shadow WHERE event_id = 'e1'"
+        equals: work
+      - sql: "SELECT task_id FROM google_event_shadow WHERE event_id = 'e1'"
+        equals: t1
+      - sql: "SELECT etag FROM google_event_shadow WHERE event_id = 'e1'"
+        equals: etag-1
+      - sql: "SELECT base_json FROM google_event_shadow WHERE event_id = 'e1'"
+        equals: '{"title":"Old"}'
+      - sql: "SELECT remote_updated_at FROM google_event_shadow WHERE event_id = 'e1'"
+        equals: 111
+      - sql: "SELECT last_synced_at FROM google_event_shadow WHERE event_id = 'e1'"
+        equals: 222
+
+  - name: a cancelled event keeps its tombstone
+    seed:
+      - sql: "INSERT INTO google_event_shadow (user_id, event_id, task_id, calendar_id, etag, base_json, remote_updated_at, cancelled_at, last_synced_at) VALUES ('u1', 'e2', 't2', 'personal', 'etag-2', '{}', 333, 444, 555)"
+    expect:
+      - sql: "SELECT cancelled_at FROM google_event_shadow WHERE event_id = 'e2'"
+        equals: 444
+      - sql: "SELECT calendar_id FROM google_event_shadow WHERE event_id = 'e2'"
+        equals: personal
+
+  - name: an offered event keeps its title, its calendar and its task
+    seed:
+      - sql: "INSERT INTO calendar_import_event (user_id, event_id, calendar_id, title, description, location, starts_at, ends_at, all_day, recurrence_rule, etag, last_synced_at, imported_at, task_id, conflicted_field) VALUES ('u1', 'e3', 'work', 'Dentist', NULL, 'Clinic', 1000, 2000, 0, NULL, 'etag-3', 10, 20, 't3', NULL)"
+    expect:
+      - sql: "SELECT COUNT(*) FROM calendar_import_event"
+        equals: 1
+      - sql: "SELECT title FROM calendar_import_event WHERE event_id = 'e3'"
+        equals: Dentist
+      - sql: "SELECT calendar_id FROM calendar_import_event WHERE event_id = 'e3'"
+        equals: work
+      - sql: "SELECT task_id FROM calendar_import_event WHERE event_id = 'e3'"
+        equals: t3
+      - sql: "SELECT all_day FROM calendar_import_event WHERE event_id = 'e3'"
+        equals: 0
+      - sql: "SELECT starts_at FROM calendar_import_event WHERE event_id = 'e3'"
+        equals: 1000

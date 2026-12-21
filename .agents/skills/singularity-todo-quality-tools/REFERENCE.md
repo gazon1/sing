@@ -37,26 +37,16 @@ the actionlint and yamllint steps in `hk.pkl` and the `static` job) and
 `PATH`, and a missing one is a **loud failure, not a skip** — a gate that cannot
 run looks exactly like a gate that has nothing to report.
 
-Locally the whole gate toolchain comes from **mise plus one uv bootstrap**, the
-same shape CI uses:
+Locally the whole toolchain comes from **mise plus the uv project**, the same
+shape CI uses:
 
 ```bash
-mise install                                                 # the pinned binaries
-python3 scripts/ci/setup-local-tools.py                   # uv venv + the gate suite
-export PATH="$HOME/.venvs/singularity-todo-$(basename "$PWD")/bin:$PATH"   # the venv's bin
-python3 scripts/ci/preflight-gate-tools.py                # what is still missing
+just setup
 ```
 
-`mise.toml` is the one place the versions are written down: mise installs the
-binaries from it, on this machine and on a runner, so the local run and the CI
-run of a gate use the same bytes. `scripts/ci/setup-local-tools.py` creates
-`$HOME/.venvs/singularity-todo-$(basename "$PWD")` (one venv per checkout —
-override with `SINGULARITY_TOOLS_VENV`), installs the local `scripts/src`
-package **editable** into it, and links the mise-installed binaries into the
-venv's `bin`, so one PATH serves both the gate suite and the tools it shells out
-to. The binaries are shared by mise across checkouts — they are identical
-everywhere and expensive (`lychee` alone is 303 MB) — while the checkout's own
-code is not shared, and never is.
+`mise.toml` owns external tool versions. `scripts/src/pyproject.toml` and
+`scripts/src/uv.lock` own Python dependencies and entry points. `just setup`
+installs the first and synchronizes the second into `scripts/src/.venv`.
 
 Two details that are not negotiable:
 
@@ -74,16 +64,17 @@ Two details that are not negotiable:
   installing something the interpreter could not import). A venv on `PATH`
   answers all four.
 
-`hk.pkl` runs `scripts/ci/preflight-gate-tools.py` as its first step, so a missing
-tool is named — with the fix command — instead of surfacing as a traceback from
-inside a gate.
+Missing external tools fail in the command that needs them. The fix is always
+`mise install`; missing Python dependencies fail in `uv run` and the fix is
+`just setup`.
 
-**Three workflows, one required check.**
+**CI is the gate surface; device and Maestro workflows are separate.**
 
 | Workflow | Jobs | Notes |
 |---|---|---|
-| `.github/workflows/ci.yml` | `static`, `tests`, `android` (free/pro), `ci-gate` | `ci-gate` is the only branch-protection check. No path filters, on purpose: a required check skipped by a filter stays pending forever |
-| `.github/workflows/e2e.yml` | `plan`, `build-apk`, `e2e[shard]`, `nightly-alert` | Maestro. The APK is built once and shared |
+| `.github/workflows/ci.yml` | `static`, `tests`, `quick`, `concurrency`, `android` (free/pro), `detekt`, `ci-gate` | `CI gate` (GitHub Actions) is the intended single required check once rulesets are active. Its job graph carries the product verdicts; Android production and test compilation stay here |
+| `.github/workflows/android-device-tests.yml` | `plan`, `instrumented` | Separate hosted Android instrumentation workflow, not part of `CI gate`. `#2834` owns the local physical-device policy |
+| `.github/workflows/e2e.yml` | `plan`, `build-apk`, `e2e[shard]`, `nightly-alert` | Separate Maestro workflow, not part of `CI gate`. The APK is built once and shared; failures remain visible in Actions |
 | `.github/workflows/release.yml` | `meta`, `android`, `desktop`, `publish` | Tag-triggered; `workflow_dispatch` is a dry run |
 
 `tests` is deliberately **not** split further. Three couplings inside the old
@@ -108,9 +99,8 @@ reports success forever, so every gate ships a test that plants the defect
 it exists to catch and asserts the gate refuses it. That test lives beside
 the gate, in `scripts/tests/test_check_<name>.py`, and the suite runs them
 all with standard discovery — `python3 -m unittest discover -s scripts/tests`,
-in CI and in `hk.pkl`. The pre-push hook runs the same suite through
-`scripts/run-gate-tests.py`, which narrows the run to the modules the push
-touches and writes the report the push's ratchet reads.
+in CI and in `hk.pkl`. There is no separate runner: the suite is discovered,
+not selected.
 
 Two invariants that used to be checked by a separate meta-gate now live in
 the gates themselves:
@@ -264,7 +254,7 @@ This is a known detekt 2.x + Gradle 9.x CC incompatibility. Use `--no-configurat
 
 ### "detekt was compiled with Kotlin X but is currently running with Y"
 
-You are running the wrong detekt version. Stable 1.23.x supports Kotlin 2.0.x. For Kotlin 2.4.x use **detekt 2.0.0-alpha.6** (compiled against Kotlin 2.4.10).
+You are running the wrong detekt version. Stable 1.23.x supports Kotlin 2.0.x. For Kotlin 2.5.x use **detekt 2.0.0-alpha.8** (compiled against Kotlin 2.5.0).
 
 ### "Plugin not found" for detekt in submodule
 

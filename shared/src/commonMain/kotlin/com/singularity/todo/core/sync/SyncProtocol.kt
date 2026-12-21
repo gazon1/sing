@@ -1,8 +1,10 @@
 package com.singularity.todo.core.sync
 
+import com.singularity.todo.core.error.AppError
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 
 /**
  * Batch push request — sent to the `sync_batch_apply` RPC.
@@ -13,14 +15,14 @@ import kotlinx.serialization.json.JsonElement
  * session, and no value here can widen that. It lives on the request rather than
  * on [DeltaPatch] because one push is one profile's cycle, and putting it on the
  * patch would let a patch outlive the profile that built it.
+ *
+ * The request carries NO protocol version of its own. The version lives on the
+ * patch ([DeltaPatch.protocolVersion]), because that is where the server reads
+ * it: a version on the batch would be a second source of truth, and the server
+ * would ignore the one that is not the patch's.
  */
 @Serializable
-data class BatchPushRequest(
-    val protocolVersion: Int = 1,
-    val deviceId: String,
-    val profileId: String,
-    val patches: List<DeltaPatch>,
-)
+data class BatchPushRequest(val deviceId: String, val profileId: String, val patches: List<DeltaPatch>)
 
 /**
  * Batch push response from server.
@@ -43,12 +45,41 @@ data class DeltaPatch(
     val entityId: String,
     val entityType: DocType,
     val baseVersion: Long,
-    val protocolVersion: Int = 1,
+    /**
+     * The protocol version this patch speaks, or `null` when the patch says
+     * nothing about it.
+     *
+     * A patch that says nothing is a LEGACY patch, and the server gives it the
+     * oldest version it still accepts - which is not the same thing as a patch
+     * that claims the current version. The value is nullable so that the three
+     * states survive the trip from the wire to the server's arguments: absent,
+     * a version, and a version the server will refuse.
+     */
+    val protocolVersion: Int? = 1,
     val isDelete: Boolean = false,
     val ops: List<FieldChange> = emptyList(),
     /** Hybrid logical clock the server orders this patch by. */
     val hlc: Hlc? = null,
     val timestampMs: Long? = null,
+    /**
+     * The scope the row this patch is about lives in.
+     *
+     * The server reads the scope from the **patch**, not from the request: the
+     * request's profile id says which of the account's profiles the cycle belongs
+     * to, and a patch that is about a row of another scope carries that row's
+     * scope itself. That is what lets an account-scoped row — a profile document,
+     * which belongs to the account and not to one of its profiles — travel in the
+     * same request as the profile-scoped rows beside it.
+     *
+     * Null means "the request's scope": the patch does not say, and the request
+     * decides. Every patch the client builds says, so null is what a patch that
+     * was queued before this field existed carries.
+     *
+     * An empty string is the **account scope** — the scope whose profile id is
+     * empty — and it is not the same as null. See ADR
+     * `2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope`.
+     */
+    val profileId: String? = null,
 )
 
 /**
@@ -205,8 +236,64 @@ data class SyncEvent(
     fun belongsTo(scope: SyncScope): Boolean = profileId.isEmpty() || profileId == scope.profileId
 }
 
+/**
+ * One event the server sent with a document or event type this build cannot decode.
+ *
+ * The server filters events by capabilities, so a violation means a server or a
+ * response is wrong. It is carried rather than thrown so the rest of the page can
+ * still be applied and the violation can be reported.
+ */
+data class SyncProtocolViolation(
+    val serverLsn: Long,
+    val entityTypeKey: String,
+    val entityId: String,
+    val reason: String,
+    val code: String = "sync.unknown_entity_type",
+)
+
+/**
+ * The account's current profile documents, and the position the snapshot was taken at.
+ *
+ * ## Why the snapshot carries an LSN
+ *
+ * A snapshot is the account's state *now*, and the feed is a stream of events *since the
+ * client's cursor*. The two overlap: an event the feed delivers may be older than the
+ * state the snapshot holds, and applying it after the snapshot would put the older
+ * document back on top of the newer one — a regression the cursor would then make
+ * permanent.
+ *
+ * The boundary is what tells the two apart. Every event at or below [boundaryLsn] was
+ * committed before the snapshot was read, so the snapshot already carries it and the
+ * event is superseded; every event above it was committed after, so the snapshot does
+ * not carry it and the event applies.
+ *
+ * The server states the boundary as the LSN of the account's newest event at the moment
+ * it read the snapshot. A server that does not state it answers zero, which means
+ * "nothing is superseded" — the old behaviour, and the safe one to fall back to.
+ */
+data class ProfileSnapshot(val documents: List<JsonObject>, val boundaryLsn: Long)
+
+/**
+ * One page of the capabilities-aware feed.
+ *
+ * [nextLsn] is the position the cursor may advance to — it covers rows the server
+ * scanned and filtered out for this client, so unsupported events cannot pin a
+ * cursor forever. [hasMore] says whether any row (supported or not) remains after
+ * [nextLsn].
+ */
+data class SyncEventsPage(
+    val events: List<SyncEvent>,
+    val nextLsn: Long,
+    val hasMore: Boolean,
+    val protocolViolations: List<SyncProtocolViolation> = emptyList(),
+)
+
 object SyncProtocol {
-    /** Current protocol version. Events with protocolVersion > CURRENT are dropped. */
+    /**
+     * Current protocol version. An event with protocolVersion > CURRENT is not
+     * applied by this build, and the cursor holds at it rather than dropping it
+     * (see [ApplyOutcome.Unsupported]).
+     */
     const val CURRENT_PROTOCOL_VERSION = SyncContract.CURRENT_PROTOCOL_VERSION
 
     // ── The server's error vocabulary ────────────────────────────────────────
@@ -234,6 +321,27 @@ object SyncProtocol {
     const val ROW_UNAVAILABLE = "row_unavailable"
 
     /**
+     * The server refused the whole batch because its protocol version is not one the
+     * server accepts.
+     *
+     * A batch-level refusal and not a per-patch result: the server checks the
+     * versions of the whole batch before it applies any of it, so nothing in the
+     * batch was applied and a result per patch would say nothing about the patches
+     * that were not applied either.
+     */
+    const val UNSUPPORTED_PROTOCOL_VERSION = "unsupported_protocol_version"
+
+    /**
+     * The app-level code for that refusal.
+     *
+     * Distinct from the server's own code, because the two answer different
+     * questions: the server says *what* it refused, and this says *what the app
+     * does about it*. A client that sees this one knows the request was not a
+     * transient failure and that waiting will not make it succeed.
+     */
+    const val PROTOCOL_UNSUPPORTED = "sync.protocol_unsupported"
+
+    /**
      * Codes a retry cannot fix.
      *
      * A retry re-sends the same patch to the same server, so it can only help when the
@@ -259,6 +367,86 @@ object SyncProtocol {
             ROW_UNAVAILABLE,
         )
 }
+
+/**
+ * The server's refusal of a whole batch.
+ *
+ * ## What the fields are for
+ *
+ * - [error] is the machine-readable reason the server gives.
+ * - [protocolVersion] is the version the batch spoke, [minProtocolVersion] and
+ *   [maxProtocolVersion] are the versions the server accepts.
+ * - [updateRequired] says whether the caller can fix this by being a newer
+ *   client. It is true for a protocol-version refusal and false for anything the
+ *   server refuses for a reason the client cannot act on.
+ */
+data class BatchRejection(
+    val error: String,
+    val protocolVersion: Int? = null,
+    val minProtocolVersion: Int? = null,
+    val maxProtocolVersion: Int? = null,
+    val updateRequired: Boolean = false,
+)
+
+/**
+ * What the server did with a whole batch of patches.
+ *
+ * ## Why this is two arms and not a field
+ *
+ * A refusal carries no results, and an answer with no results is the answer
+ * to an empty batch. The two are told apart by a flag on the wire, and this
+ * type is what the flag becomes: the reader of a response says which of the
+ * two it is, rather than each transport re-deriving it from a shape.
+ *
+ * The JSON client turns a refusal into an [AppError]; the Protobuf ingress
+ * carries it in its answer so that the client can turn it into the very same
+ * error. Both read it from here, so the two transports cannot disagree about
+ * what a refusal is.
+ */
+sealed interface BatchPushOutcome {
+    /** The batch was applied, and this is what happened to each of its patches. */
+    data class Applied(val results: List<PatchResult>) : BatchPushOutcome
+
+    /** The batch was refused whole, and none of it was applied. */
+    data class Rejected(val rejection: BatchRejection) : BatchPushOutcome
+}
+
+/**
+ * The failure this refusal becomes.
+ *
+ * ## Why it is a failure and not an empty answer
+ *
+ * A batch the server refused was not applied, and the client's queued work is
+ * still queued. Reporting "nothing to report" would let the client believe the
+ * cycle succeeded while its edits sat in the outbox — a silent loss of the
+ * appearance of progress. So the refusal fails the push, and the rows stay in
+ * the outbox where the next cycle finds them.
+ *
+ * ## Why the message names the versions
+ *
+ * The person reading it cannot act on "unsupported_protocol_version" alone. The
+ * versions are what says whether this build is too old, and they are the one part
+ * of the answer that is not a code.
+ */
+fun BatchRejection.toAppError(): AppError =
+    when (error) {
+        SyncProtocol.UNSUPPORTED_PROTOCOL_VERSION -> {
+            AppError.Rejected(
+                message =
+                    "This build speaks sync protocol v${protocolVersion ?: SyncContract.CURRENT_PROTOCOL_VERSION}, " +
+                        "and the server accepts v${minProtocolVersion ?: 0}..v${maxProtocolVersion ?: 0}. " +
+                        "Update the app to sync again.",
+                code = SyncProtocol.PROTOCOL_UNSUPPORTED,
+            )
+        }
+
+        else -> {
+            AppError.Rejected(
+                message = "The server refused the batch: $error.",
+                code = "sync.batch_rejected",
+            )
+        }
+    }
 
 /**
  * Type of sync event.

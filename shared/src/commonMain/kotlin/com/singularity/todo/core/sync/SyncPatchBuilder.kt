@@ -40,6 +40,11 @@ internal class SyncPatchBuilder(
         scope: SyncScope,
         nowMillis: Long,
     ): DeltaPatch {
+        // The clock factory loads its node id and its stored clock in the
+        // background; the first patch of a freshly started instance can be built
+        // before those loads are done. Waiting for them here is what keeps a
+        // startup race from failing a push with a clock that was not ready yet.
+        hlcFactory.awaitReady()
         val shadow = shadowDao.get(scope.ownerId, scope.profileId, entity.docType.key, entity.syncId)
         val built = buildPatch(entity, scope, nowMillis, shadow, hlcFactory.tick())
         shadowDao.upsert(built.shadow)
@@ -86,6 +91,9 @@ internal class SyncPatchBuilder(
     ) {
         if (entities.isEmpty()) return
 
+        // The same readiness wait as in [build]: the clocks are minted up front,
+        // so the wait belongs before the batch, not inside it.
+        hlcFactory.awaitReady()
         val clocks = hlcFactory.batched { entities.map { hlcFactory.tick() } }
 
         var next = 0
@@ -150,7 +158,37 @@ internal class SyncPatchBuilder(
         // `field_not_writable` and nothing lands. The fields are dropped here,
         // where the patch is built: the client is the side that knows which fields
         // the server owns.
-        val ops = diff(base, state).filter { it.field !in SyncContract.SERVER_OWNED }
+        //
+        // ## Why the operations are restricted to the fields this client knows
+        //
+        // The base is the server's row, and the server's row can carry a field this
+        // client has never heard of: a newer client wrote it, and this build's model
+        // has nowhere to put it. The diff is symmetric — a field that is in the base
+        // and not in the local state reads as "removed" — so without a restriction
+        // this client would answer for a field it cannot even name, with an UNSET.
+        //
+        // The server would take that UNSET: its allowlist is the newest client's
+        // contract, so the field *is* writable there, and the value is deleted. The
+        // old client never intended to touch it — it simply cannot represent it —
+        // and the user loses a field of their own document because another device ran
+        // a newer build (#3758).
+        //
+        // So a client writes the fields it knows and is permitted to write, and
+        // nothing else. A field the contract does not name is not unset, and a known
+        // field the user cleared still is (a null value says so outright). Absence
+        // is not a deletion; only an explicit removal of a known field is.
+        val writable = SyncContract.SERVER_FIELDS[entity.docType]
+        val ops =
+            diff(base, state).filter { op ->
+                if (writable == null) {
+                    // A document type the contract does not name: there is nothing to
+                    // restrict against, so only the server-owned fields are dropped —
+                    // and the contract's own test says every syncable type is named.
+                    op.field !in SyncContract.SERVER_OWNED
+                } else {
+                    op.field in writable
+                }
+            }
 
         val patch =
             DeltaPatch(
@@ -171,6 +209,11 @@ internal class SyncPatchBuilder(
                 // while losing against one it touched later. That is the hybrid part.
                 hlc = hlc,
                 timestampMs = nowMillis,
+                // The scope the row lives in, said by the patch. The server reads the
+                // scope from the patch, so a row of another scope — an account-scoped
+                // profile document — is applied where it belongs rather than under
+                // the scope of the request that carried it.
+                profileId = scope.profileId,
             )
 
         val shadowRow =

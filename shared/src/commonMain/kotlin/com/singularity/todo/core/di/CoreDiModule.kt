@@ -19,6 +19,7 @@ import com.singularity.todo.core.auth.SupabaseAuthGateway
 import com.singularity.todo.core.auth.SupabaseAuthRepository
 import com.singularity.todo.core.auth.SupabaseClientProvider
 import com.singularity.todo.core.auth.SupabaseConfigResolver
+import com.singularity.todo.core.auth.buildTimeSupabaseConfig
 import com.singularity.todo.core.backup.ArchiveExporter
 import com.singularity.todo.core.backup.ArchiveImporter
 import com.singularity.todo.core.backup.BackupBucket
@@ -34,6 +35,7 @@ import com.singularity.todo.core.backup.RemoteBackupService
 import com.singularity.todo.core.backup.RemoteBackupServiceImpl
 import com.singularity.todo.core.backup.SecureStorageDeviceKeyStore
 import com.singularity.todo.core.backup.SupabaseBackupBucket
+import com.singularity.todo.core.config.BuildProfilePort
 import com.singularity.todo.core.coroutines.createBackgroundScope
 import com.singularity.todo.core.database.ReadSnapshot
 import com.singularity.todo.core.database.RoomReadSnapshot
@@ -47,6 +49,7 @@ import com.singularity.todo.core.linkpreview.LinkPreviewRepository
 import com.singularity.todo.core.linkpreview.LinkPreviewRepositoryImpl
 import com.singularity.todo.core.linkpreview.PageFetcher
 import com.singularity.todo.core.linkpreview.PageSource
+import com.singularity.todo.core.linkpreview.createLinkPreviewHttpClient
 import com.singularity.todo.core.network.createHttpClient
 import com.singularity.todo.core.notifications.DataStoreNotificationsSettingsRepository
 import com.singularity.todo.core.notifications.NotificationsContributor
@@ -71,11 +74,10 @@ import com.singularity.todo.core.sync.SeedPlanner
 import com.singularity.todo.core.sync.SyncScope
 import com.singularity.todo.core.sync.SyncScopeProvider
 import com.singularity.todo.core.tasks.TasksContributor
+import com.singularity.todo.core.ui.BundleGreetingLocalizer
+import com.singularity.todo.core.ui.GreetingLocalizer
 import com.singularity.todo.core.ui.onboarding.DataStoreOnboardingSettingsRepository
 import com.singularity.todo.core.ui.onboarding.OnboardingSettingsRepository
-import com.singularity.todo.core.wipe.ContentResetter
-import com.singularity.todo.core.wipe.ProfileContentResetter
-import com.singularity.todo.core.wipe.ProfileWipeDeps
 import com.singularity.todo.feature.agenda.DefaultAgendaViewContributor
 import com.singularity.todo.feature.ai.AiContributor
 import com.singularity.todo.feature.attachments.AttachmentsViewModel
@@ -91,6 +93,8 @@ import com.singularity.todo.feature.auth.OwnerScopedReassigner
 import com.singularity.todo.feature.backup.BackupViewModel
 import com.singularity.todo.feature.reminders.AlarmHandler
 import com.singularity.todo.feature.reminders.ReminderDelivery
+import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.reminders.data.ProjectRemindersRepositoryImpl
 import com.singularity.todo.feature.reminders.data.ReminderRepositoryImpl
 import com.singularity.todo.feature.reminders.domain.port.ProjectRemindersRepository
@@ -116,6 +120,12 @@ fun coreModule(): org.koin.core.module.Module =
         // resource: Ktor clients hold a connection pool, and a second one would mean a second
         // pool. Consumers must not close it — the graph owns its lifetime.
         single { createHttpClient() }
+
+        // The link-preview client, kept apart from the shared one because its DNS hook
+        // enforces the preview address policy at connect time (the only place DNS
+        // rebinding can be closed). Qualified so it cannot take over the process-wide
+        // client, and not closed by consumers like the shared one.
+        single(LinkPreviewHttpClientQualifier) { createLinkPreviewHttpClient() }
 
         // ─── Coroutine Scope ────────────────────────────────────────────────
 
@@ -187,47 +197,15 @@ fun coreModule(): org.koin.core.module.Module =
         // Two definitions of this port used to exist — this one and one in the tasks
         // module — and the later-loaded one won, so the wrapper was never built:
         // the editor saved and restored drafts under bare keys, and a draft written
-        // by one user was restored by the next user on the same device.
+        // by one user was restored by the next user on the same device. The graph is
+        // the evidence that the wrapper is the one that is built:
+        // `DraftStoreGraphTest` reads it off the application graph itself.
+        //
+        // The duplicate was removed on 2026-11-05 (`#2548`), so the port has
+        // resolved to this wrapper since then — before this change as well as
+        // after it. The keys on disk are the wrapper's keys either way; nothing
+        // here changes their shape.
         single<DraftStore> { UserScopedDraftStore(get(), get<DataStoreDraftStore>()) }
-
-        // ─── Profile wipe ─────────────────────────────────────────────────────
-        // The E2E suite reaches this through the debug deep link, but the list of
-        // tables it reaches is production behaviour: it lives in the library, and
-        // `scripts/ci/check-profile-reset-inventory.py` keeps it, the inventory document and
-        // the Room schema in step.
-        single<ContentResetter> {
-            ProfileContentResetter(
-                deps =
-                    ProfileWipeDeps(
-                        taskRepository = get(),
-                        notesRepository = get(),
-                        projectsRepository = get(),
-                        savedAgendaViewsRepository = get(),
-                        tagsRepository = get(),
-                        tagGroupRepository = get(),
-                        reminderDao = get(),
-                        projectReminderDao = get(),
-                        timeEntryDao = get(),
-                        savedSearchDao = get(),
-                        attachmentDao = get(),
-                        annotationDao = get(),
-                        attachmentStorage = get(),
-                        proposalDao = get(),
-                        proposalItemDao = get(),
-                        calendarImportEventDao = get(),
-                        calendarSyncTaskMapDao = get(),
-                        googleEventShadowDao = get(),
-                        chatConversationDao = get(),
-                        chatMessageDao = get(),
-                        // The reset runs in one transaction, so that a failure in the
-                        // middle of it leaves the profile whole rather than half
-                        // deleted. The repositories' own writes join it.
-                        unitOfWork = get(),
-                    ),
-                draftStore = get(),
-                currentUser = get(),
-            )
-        }
 
         // ─── Session / Auth ─────────────────────────────────────────────────
 
@@ -256,7 +234,18 @@ fun coreModule(): org.koin.core.module.Module =
         // (a stored value beats a build-time one) and the provider owns the client,
         // because the client cannot be built until a project is known and a fresh
         // install has none.
-        single { SupabaseConfigResolver(idGenerator = get()) }
+        //
+        // The build-time half is read through the profile of the running build
+        // (#3850): a debug build reads the development pair and a release build
+        // reads the production one, and the release never inherits the development
+        // pair. The profile is a platform port because the platform is what knows
+        // which variant is running.
+        single {
+            SupabaseConfigResolver(
+                idGenerator = get(),
+                buildTime = { buildTimeSupabaseConfig(get<BuildProfilePort>().profile()) },
+            )
+        }
         single<SecureStorage> { SecureStorageAdapter(get()) }
         single {
             SupabaseClientProvider(
@@ -362,16 +351,40 @@ fun coreModule(): org.koin.core.module.Module =
             )
         }
 
-        single<ReminderRepository> { ReminderRepositoryImpl(get(), get(), get()) }
+        single<ReminderRepository> { ReminderRepositoryImpl(get(), get(), get(), get()) }
+        // One lock for every change to a reminder, whoever makes it: the task detail
+        // slot, the calendar sync, the task lifecycle and the delivery all take it.
+        // A singleton on purpose — two instances would be two locks, which is the failure
+        // this binding exists to remove.
+        //
+        // The cross-process lock comes from the platform: on the Desktop the delivery
+        // runs in its own `fire-reminder` process, and a mutex does not reach it.
+        single { ReminderMutationCoordinator(get()) }
+        // The one implementation of "a task leaves the active lists and takes its
+        // reminders with it". Every owner of a delete goes through it — the task
+        // detail screen, the project screen, the proposal dispatch, the seed writer —
+        // so the rule about what may fail is stated once.
+        single { TaskReminderCleanup(get(), get(), get()) }
         // Both platforms fire reminders through this one object. It lives in common code
         // precisely so the Android BroadcastReceiver and the Desktop `fire-reminder` launcher
         // cannot drift on the four steps that decide what the user actually sees.
-        single { ReminderDelivery(get(), get(), get()) }
+        single { ReminderDelivery(get(), get(), get(), get()) }
         // Common code even though only Android raises alarms: the decisions live here so they
         // can be tested without a `BroadcastReceiver`, and the receiver is left with the
         // `Intent` parsing and `goAsync()` that are genuinely Android's.
-        single { AlarmHandler(get(), get(), get(), get(), get()) }
-        single<ProjectRemindersRepository> { ProjectRemindersRepositoryImpl(get(), get(), get()) }
+        // The coordinator is the same instance every other reminder owner takes, so the
+        // catch-up's arm is serialized with the user's own re-time of a reminder.
+        single {
+            AlarmHandler(
+                reminderRepo = get(),
+                reminderScheduler = get(),
+                delivery = get(),
+                notifier = get(),
+                clock = get(),
+                reminderMutationCoordinator = get(),
+            )
+        }
+        single<ProjectRemindersRepository> { ProjectRemindersRepositoryImpl(get(), get(), get(), get()) }
 
         // ─── Ports ───────────────────────────────────────────────────────────
 
@@ -408,6 +421,17 @@ fun coreModule(): org.koin.core.module.Module =
         // the encryption exists for.
         single<DeviceKeyStore> { SecureStorageDeviceKeyStore(get(), get(), get()) }
 
+        // ─── Words ───────────────────────────────────────────────────────────
+
+        // The agenda's greeting, in the app's language.
+        //
+        // A port rather than a direct call to the resource system, so that the
+        // screen which shows the greeting can hand it the environment to read it
+        // in: the composition's own, which is the language the rest of the screen
+        // is drawn in. The localizer itself holds no state — the words come from
+        // the bundle, and the bundle is read in the environment it is given.
+        single<GreetingLocalizer> { BundleGreetingLocalizer }
+
         // ─── IDs / Clock ────────────────────────────────────────────────────
 
         single<IdGenerator> { UuidIdGenerator }
@@ -422,10 +446,14 @@ fun coreModule(): org.koin.core.module.Module =
 
         // The fetcher is bound as the contract the repository reads, so the security
         // rules — scheme, public address, size, media type, redirect target — are the
-        // same single implementation for a page and for its image. It takes the graph's
-        // one HttpClient: a second client would mean a second connection pool and a
-        // second answer to "how long may a request take".
-        single<PageSource> { PageFetcher(client = get(), addresses = get()) }
+        // same single implementation for a page and for its image. It takes the
+        // link-preview client, not the shared one: that client's DNS hook re-judges the
+        // address at connect time, which is the only place DNS rebinding can be closed,
+        // and pinning that policy on the process-wide client would apply it to calendar
+        // sync and image loading too.
+        single<PageSource> {
+            PageFetcher(client = get(LinkPreviewHttpClientQualifier), addresses = get())
+        }
 
         // The preview cache. Bound here rather than in the tasks module because the
         // directory qualifier is a platform binding, and because the value it stores is
@@ -537,7 +565,6 @@ fun coreModule(): org.koin.core.module.Module =
                 get(), // chatMessageDao
                 get(), // attachmentStorage
                 get(), // codec
-                get(), // clock
                 createFileSource = get(),
                 tasksSettings = get(),
                 unitOfWork = get(),

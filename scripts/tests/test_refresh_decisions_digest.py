@@ -83,7 +83,7 @@ class BudgetIsDeclaredOnceTest(unittest.TestCase):
         everything that does not scale with the corpus, and what one decision may
         add to it.
         """
-        self.assertEqual(mod.DIGEST_FULL_FIXED_LINES, 81)
+        self.assertEqual(mod.DIGEST_FULL_FIXED_LINES, 74)
         self.assertEqual(mod.DIGEST_FULL_LINES_PER_DECISION, 0.30)
 
     def test_the_budget_grows_with_the_corpus(self):
@@ -250,6 +250,62 @@ class OrientationLayerTest(unittest.TestCase):
     def test_the_tree_is_deterministic(self):
         self.assertEqual(mod.render_doc_tree(5, 5, 5),
                          mod.render_doc_tree(5, 5, 5))
+
+
+class TheTagParagraphIsBoundedByLines(unittest.TestCase):
+    """A new tag cannot grow the layer that every session reads.
+
+    The tag paragraph is wrapped, so the names it holds decide how many lines it
+    costs, and the names are the corpus's. Bounded by entries alone, a tag that
+    entered the vocabulary pushed the paragraph from ten lines to eleven and the
+    always-loaded layer with it — over the budget, and over it again with the next
+    tag. The layer is bounded by kind, so the paragraph is bounded by lines: the
+    least-used tag is dropped until the paragraph fits.
+    """
+
+    def _corpus(self, tag_counts):
+        return mod.Corpus(
+            order=[], titles={}, tags={}, statuses={}, superseded={},
+            self_superseded=set(), critical=[], tag_counts=tag_counts,
+        )
+
+    def _layer(self, tag_counts):
+        return mod.render_orientation(self._corpus(tag_counts), [])
+
+    def test_a_new_tag_does_not_grow_the_layer(self):
+        counts = {f'tag-{i:03d}': 200 - i for i in range(200)}
+        before = len(self._layer(counts))
+        counts['a-new-tag-that-the-corpus-has-never-seen'] = 999
+        after = len(self._layer(counts))
+        self.assertEqual(before, after,
+                         'a new tag grew the always-loaded layer')
+
+    def test_the_paragraph_fits_its_line_budget(self):
+        counts = {f'tag-{i:03d}': 200 - i for i in range(200)}
+        counts['a-very-long-tag-name-that-the-corpus-has-never-seen'] = 999
+        lines = self._layer(counts)
+        self.assertLessEqual(len(lines), mod.MAX_ORIENTATION_LINES)
+
+    def test_the_tag_paragraph_never_costs_more_than_its_budget(self):
+        counts = {f'tag-{i:03d}': 200 - i for i in range(200)}
+        counts['a-very-long-tag-name-that-the-corpus-has-never-seen'] = 999
+        rendered = self._layer(counts)
+        start = rendered.index('## Decision tags')
+        paragraph = []
+        for line in rendered[start + 2:]:
+            if not line.startswith('`'):
+                break
+            paragraph.append(line)
+        self.assertLessEqual(len(paragraph), mod.ORIENTATION_TAG_LINES)
+
+    def test_the_layer_fits_its_budget_for_the_real_corpus(self):
+        """The corpus of today fits, measured rather than asserted."""
+        entries = mod.CORPUS.decisions(include_archived=False) + mod.CORPUS.deferred()
+        corpus = mod.read_corpus(entries)
+        lines = mod.render_orientation(corpus, mod.CORPUS.decisions(include_archived=False))
+        self.assertLessEqual(len(lines), mod.MAX_ORIENTATION_LINES,
+                             f'{len(lines)} lines do not fit the budget of '
+                             f'{mod.MAX_ORIENTATION_LINES}')
 
 
 def fake_adr(directory: pathlib.Path, index: int, *, title: str | None = '',
@@ -1114,7 +1170,7 @@ class TheDecisionRecordAgreesWithTheMeasurementTest(unittest.TestCase):
         measured['the whole corpus'] = (sizes[last] - sizes[0]) / last
         measured['the index section alone, the worst window of 50 in the history'] = (
             worst_window(index_history, 50)[0])
-        measured['the whole file, the worst window of 50 in the history, at N=80'] = (
+        measured['the whole file, the worst window of 50 in the history, at N=79'] = (
             worst_window(history, 50)[0])
 
         stated = self._stated()
@@ -1134,7 +1190,7 @@ class TheDecisionRecordAgreesWithTheMeasurementTest(unittest.TestCase):
         history = {n: sizes[n] for n in range(last + 1)}
         worst, at = worst_window(history, 50)
         stated = self._stated()
-        label = 'the whole file, the worst window of 50 in the history, at N=80'
+        label = 'the whole file, the worst window of 50 in the history, at N=79'
         self.assertIn(label, stated, 'the decision record does not name the worst '
                                      'window of the whole file')
         self.assertIn(f'at N={at}', label,

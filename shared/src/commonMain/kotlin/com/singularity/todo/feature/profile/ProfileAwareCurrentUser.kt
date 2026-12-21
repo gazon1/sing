@@ -2,6 +2,8 @@ package com.singularity.todo.feature.profile
 
 import com.singularity.todo.core.auth.CurrentUser
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.repository.CurrentUserContext
+import com.singularity.todo.core.sync.SyncScope
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -28,6 +30,21 @@ fun scopedUserIdFor(
         UserId.fromString("${profileId.value}/${userId.value}")
     }
 
+/** The sync scope represented by a profile-scoped user id. */
+fun syncScopeForScopedUserId(scopedUserId: UserId): SyncScope {
+    val value = scopedUserId.value
+    val separator = value.indexOf('/')
+    if (separator < 0) {
+        return SyncScope(ownerId = value, profileId = ProfileId.default.value)
+    }
+    val profileId = value.substring(0, separator)
+    val ownerId = value.substring(separator + 1)
+    require(profileId.isNotBlank() && ownerId.isNotBlank()) {
+        "a scoped user id needs a profile and an owner: '$value'"
+    }
+    return SyncScope(ownerId = ownerId, profileId = profileId)
+}
+
 /**
  * Wraps [CurrentUser] and adds per-profile isolation.
  *
@@ -45,9 +62,9 @@ fun scopedUserIdFor(
  */
 open class ProfileAwareCurrentUser(
     currentUser: CurrentUser,
-    profileRepository: ProfileRepository,
+    private val profileRepository: ProfileRepository,
     private val scope: CoroutineScope,
-) {
+) : CurrentUserContext {
     /** Computes the scoped userId from the current upstreams — synchronous, no dispatch. */
     private fun computeScopedUserId(
         userId: UserId,
@@ -91,7 +108,7 @@ open class ProfileAwareCurrentUser(
                 profileRepository.activeProfileId.value,
             ),
         )
-    open val scopedUserId: StateFlow<UserId> = _scopedUserId
+    override val scopedUserId: StateFlow<UserId> = _scopedUserId
 
     /**
      * Synchronously retargets the scoped userId to [profileId], so a one-shot
@@ -134,10 +151,23 @@ open class ProfileAwareCurrentUser(
      * Prefer this for every reactive read ([com.singularity.todo.core.repository.observeForCurrentUser]);
      * [scopedUserId] stays for imperative reads, where an eager seed is exactly what you want.
      */
-    val liveScopedUserId: Flow<UserId> =
+    override val liveScopedUserId: Flow<UserId> =
         combine(currentUser.liveUserId, profileRepository.activeProfileId) { userId, profileId ->
             computeScopedUserId(userId, profileId)
         }
+
+    /**
+     * Whether the profile that [scopedUserId] names still exists.
+     *
+     * The default profile is the account's own namespace — its scoped id is the
+     * account id, with no profile in front of it — so it is alive as long as
+     * the account is. A named profile is alive as long as its row is.
+     */
+    override suspend fun isScopeAlive(scopedUserId: UserId): Boolean {
+        val profileId = syncScopeForScopedUserId(scopedUserId).profileId
+        if (profileId == ProfileId.default.value) return true
+        return profileRepository.get(ProfileId.fromString(profileId)) != null
+    }
 
     /**
      * The **un-scoped** userId, derived from the session.
@@ -158,5 +188,5 @@ open class ProfileAwareCurrentUser(
      * Lags a switch by up to one dispatch, same as [scopedUserId]; see its KDoc for
      * which reads are safe and which must use [liveScopedUserId] / [liveLocalUserId].
      */
-    val current: UserId get() = scopedUserId.value
+    override val current: UserId get() = scopedUserId.value
 }

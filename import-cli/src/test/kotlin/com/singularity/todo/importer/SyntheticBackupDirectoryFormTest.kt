@@ -6,6 +6,8 @@ import kotlinx.coroutines.test.runTest
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -29,7 +31,7 @@ class SyntheticBackupDirectoryFormTest {
         runTest {
             val params = SyntheticBackupGenerator.defaultParams(GenerateProfile.TASKS_1K, seed = MEASUREMENT_SEED)
             val archiveFile = workDir("archive").resolve("dataset.zip").also { it.parentFile.mkdirs() }
-            val directory = workDir("directory")
+            val directory = destinationDir("directory")
 
             val archive = SyntheticBackupArchive.write(params, archiveFile.absolutePath)
             val dataset = SyntheticBackupArchive.writeDirectory(params, directory.absolutePath)
@@ -46,7 +48,7 @@ class SyntheticBackupDirectoryFormTest {
             )
             assertContentEquals(
                 dataset.payloadBytes,
-                File(directory, BackupFormat.ENTRY_PAYLOAD).readBytes(),
+                File(directory, BackupFormat.ENTRY_JSON_PAYLOAD).readBytes(),
                 "the payload on disk must be the payload that was generated",
             )
             assertContentEquals(
@@ -64,7 +66,7 @@ class SyntheticBackupDirectoryFormTest {
                     .defaultParams(GenerateProfile.TASKS_100K, seed = MEASUREMENT_SEED)
                     .copy(tags = 1)
             val archiveFile = workDir("over-budget").resolve("dataset.zip").also { it.parentFile.mkdirs() }
-            val directory = workDir("over-budget-directory")
+            val directory = destinationDir("over-budget-directory")
 
             val refused = runCatching { SyntheticBackupArchive.write(params, archiveFile.absolutePath) }
             assertTrue(
@@ -73,19 +75,44 @@ class SyntheticBackupDirectoryFormTest {
             )
 
             SyntheticBackupArchive.writeDirectory(params, directory.absolutePath)
-            val payload = File(directory, BackupFormat.ENTRY_PAYLOAD)
+            val payload = File(directory, BackupFormat.ENTRY_JSON_PAYLOAD)
             assertTrue(
                 payload.length() > ArchiveBudget.MAX_TOTAL_BYTES,
                 "the dataset must be over the budget, or it proves nothing: ${payload.length()} bytes",
             )
         }
 
+    @Test
+    fun `an existing destination is not overwritten`() =
+        runTest {
+            val params = SyntheticBackupGenerator.defaultParams(GenerateProfile.TASKS_1K, seed = MEASUREMENT_SEED)
+            val directory = destinationDir("existing-destination")
+            directory.mkdirs()
+            val sentinel = File(directory, "sentinel.txt")
+            sentinel.writeText("keep me")
+
+            assertFailsWith<IllegalArgumentException> {
+                SyntheticBackupArchive.writeDirectory(params, directory.absolutePath)
+            }
+
+            assertTrue(sentinel.exists())
+            assertEquals("keep me", sentinel.readText())
+        }
+
     /** A directory of this test's own, so a run leaves nothing behind. */
     private fun workDir(name: String): File =
         File("build/tmp/dataset-form-$name").apply {
             deleteRecursively()
-            mkdirs()
         }
+
+    /**
+     * The directory the dataset is written into.
+     *
+     * It is *inside* a fresh work directory and does not exist yet: the
+     * writer refuses a destination that is already there, so a fixture that
+     * creates the destination itself asks for a failure.
+     */
+    private fun destinationDir(name: String): File = workDir(name).resolve("dataset")
 
     private companion object {
         /** The seed the datasets were measured with. */

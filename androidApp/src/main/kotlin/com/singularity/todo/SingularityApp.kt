@@ -1,8 +1,7 @@
 package com.singularity.todo
 
 import android.app.Application
-import com.google.android.play.core.appupdate.AppUpdateManagerFactory
-import com.singularity.todo.core.config.RemoteConfigPort
+import com.singularity.todo.application.profile.ProfileCleanupRecovery
 import com.singularity.todo.core.coroutines.createBackgroundScope
 import com.singularity.todo.core.di.coreLoggingModule
 import com.singularity.todo.core.di.domainModule
@@ -20,53 +19,16 @@ import com.singularity.todo.feature.calendarSync.work.GoogleSyncPeriodicTrigger
 import com.singularity.todo.feature.gate.gateModule
 import com.singularity.todo.feature.profile.ProfileBootstrapper
 import com.singularity.todo.feature.tasks.domain.usecase.RepairRecurringSeriesUseCase
-import com.singularity.todo.update.AppUpdateGate
-import com.singularity.todo.update.AppUpdatePrefs
-import com.singularity.todo.update.DirectUrlUpdateStore
-import com.singularity.todo.update.GooglePlayUpdateStore
-import com.singularity.todo.update.RuStoreUpdateStore
+import com.singularity.todo.update.updateDiModule
 import kotlinx.coroutines.launch
 import okio.Path.Companion.toPath
 import org.koin.android.ext.android.getKoin
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.startKoin
 import org.koin.core.module.Module
-import org.koin.dsl.module
 import kotlin.time.Duration.Companion.minutes
 
 private const val UPDATE_URL = "https://github.com/gazon1/sing/releases"
-
-/**
- * Koin module for app-update store bindings.
- * Must be included after [gateModule] so that [RemoteConfigPort] is available.
- */
-private fun appUpdateModule() =
-    module {
-        // AppUpdateManager — only needed for Google Play
-        single { AppUpdateManagerFactory.create(get<android.content.Context>()) }
-
-        // Shared preferences for cooldown tracking
-        single { AppUpdatePrefs.create(get()) }
-
-        // Update store implementations
-        single { GooglePlayUpdateStore(get()) }
-        single { RuStoreUpdateStore(get()) }
-        single { DirectUrlUpdateStore(get(), UPDATE_URL) }
-
-        // Coordinator
-        single {
-            AppUpdateGate(
-                googlePlayStore = get(),
-                ruStore = get(),
-                directUrlStore = get(),
-                remoteConfigPort = get(),
-                prefs = get(),
-                // This APK is the GitHub Releases sideload channel. A Play build
-                // must pass null here to keep Play-only behavior.
-                sideloadUpdateUrl = UPDATE_URL,
-            )
-        }
-    }
 
 /**
  * Application class — the canonical place to start Koin.
@@ -138,7 +100,7 @@ open class SingularityApp : Application() {
             modules(
                 listOf(platformModule(), coreLoggingModule()) +
                     domainModule() +
-                    listOf(gateModule(UPDATE_URL), appUpdateModule()),
+                    listOf(gateModule(UPDATE_URL), updateDiModule(UPDATE_URL)),
             )
         }
         // Configuration-specific modules are loaded *after* `startKoin`, not inside the
@@ -179,6 +141,11 @@ open class SingularityApp : Application() {
         getKoin()
             .get<GoogleSyncPeriodicTrigger>()
             .start(GOOGLE_SYNC_INTERVAL_MINUTES.minutes)
+        // Finish the work a profile delete owed. A process that died between the
+        // commit of the delete and the cleanup that waited for it left the
+        // obligation behind, and the drafts of a deleted profile are still in the
+        // store until somebody pays it.
+        getKoin().get<ProfileCleanupRecovery>().start()
         // Seed the default 'Personal' profile on first launch (idempotent). The
         // profile switcher and the saved-view copy-to-profile picker list
         // ProfileRepository rows; without a seeded row both start empty on a

@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.text.OwnedText
 import com.singularity.todo.core.ui.TestTags
@@ -45,10 +46,16 @@ import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.presentation.components.ProjectDetailActions
 import com.singularity.todo.feature.projects.presentation.components.ProjectIcon
 import com.singularity.todo.feature.projects.presentation.model.ProjectDetailUi
+import com.singularity.todo.feature.projects.preview.ProjectPreviewSamples
 import com.singularity.todo.feature.tags.domain.model.TagGroupId
-import com.singularity.todo.preview.PreviewSamples
+import com.singularity.todo.feature.tasks.preview.TaskPreviewSamples
+import com.singularity.todo.preview.PreviewFixtures
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentSetOf
+import org.jetbrains.compose.resources.pluralStringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.project_sub_projects_count
+import singularity_todo.shared.generated.resources.project_tag_groups_count
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -117,6 +124,7 @@ fun ProjectHeroSection(
                         .clip(CircleShape)
                         .background(projectColor)
                         .clickable(
+                            role = Role.Button,
                             onClickLabel = "Change project icon and color",
                             onClick = actions::onOpenColorSheet,
                         ),
@@ -228,7 +236,15 @@ fun ProjectMetaChipsRow(
             FilterChip(
                 selected = false,
                 onClick = actions::onOpenChildrenSheet,
-                label = { Text("${ui.childProjects.size} sub-projects") },
+                label = {
+                    Text(
+                        pluralStringResource(
+                            Res.plurals.project_sub_projects_count,
+                            ui.childProjects.size,
+                            ui.childProjects.size,
+                        ),
+                    )
+                },
                 leadingIcon = { Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 // On Android the menu lists the root projects only, so this chip
                 // is the way into a nested project.
@@ -239,7 +255,15 @@ fun ProjectMetaChipsRow(
             FilterChip(
                 selected = false,
                 onClick = actions::onOpenInheritedTagGroupsSheet,
-                label = { Text("${ui.project.inheritedTagGroupIds.size} tag groups") },
+                label = {
+                    Text(
+                        pluralStringResource(
+                            Res.plurals.project_tag_groups_count,
+                            ui.project.inheritedTagGroupIds.size,
+                            ui.project.inheritedTagGroupIds.size,
+                        ),
+                    )
+                },
                 leadingIcon = {
                     Icon(
                         Icons.AutoMirrored.Filled.Label,
@@ -260,8 +284,8 @@ private fun ProjectHeroSectionPreview() =
     PreviewThemed(darkTheme = false) {
         ProjectHeroSection(
             ui = previewProjectDetailUi(),
-            lastEditedAt = PreviewSamples.now,
-            now = PreviewSamples.now,
+            lastEditedAt = PreviewFixtures.now,
+            now = PreviewFixtures.now,
             nameSource = OwnedText("Website redesign", 0),
             descriptionSource = OwnedText("Ship the new landing page by the end of the sprint.", 0),
             nameFlush = remember { TextFieldFlush() },
@@ -282,24 +306,24 @@ private fun ProjectMetaChipsRowPreview() =
 
 private fun previewProjectDetailUi(): ProjectDetailUi {
     val project =
-        PreviewSamples
+        ProjectPreviewSamples
             .project(
                 id = "p1",
                 name = "Website redesign",
                 color = 0xFF2196F3.toInt(),
                 description = "Ship the new landing page by the end of the sprint.",
             ).copy(
-                dueDate = PreviewSamples.today,
+                dueDate = PreviewFixtures.today,
                 parentId = ProjectId("p0"),
                 inheritedTagGroupIds = setOf(TagGroupId("tg1")),
             )
     return ProjectDetailUi(
         project = project,
-        tasks = listOf(PreviewSamples.task(id = "t1", title = "Design the hero section")),
+        tasks = listOf(TaskPreviewSamples.task(id = "t1", title = "Design the hero section")),
         totalCount = 4,
         completedCount = 1,
-        childProjects = persistentListOf(PreviewSamples.project(id = "p2", name = "Landing copy")),
-        parent = PreviewSamples.project(id = "p0", name = "Marketing"),
+        childProjects = persistentListOf(ProjectPreviewSamples.project(id = "p2", name = "Landing copy")),
+        parent = ProjectPreviewSamples.project(id = "p0", name = "Marketing"),
         inheritedTagGroupIds = persistentSetOf(TagGroupId("tg1")),
     )
 }

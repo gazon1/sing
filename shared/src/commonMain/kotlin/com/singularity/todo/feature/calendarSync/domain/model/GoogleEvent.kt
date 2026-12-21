@@ -66,9 +66,22 @@ data class GoogleEvent(
     val calendarId: String,
     val title: String? = null,
     val description: String? = null,
-    val startsAt: Instant? = null,
-    val endsAt: Instant? = null,
-    val allDay: Boolean? = null,
+    /**
+     * Where the event begins.
+     *
+     * A [EventBoundary.Day] is an all-day start — a calendar day, the same in every zone.
+     * A [EventBoundary.Moment] is a timed start. The kind is carried by the type, so there
+     * is no flag that can disagree with the value it describes.
+     */
+    val startsAt: EventBoundary? = null,
+    /**
+     * Where the event ends.
+     *
+     * Google's to own: the app has no field for the length of an event, and the task's
+     * deadline is a promise about the work, not a duration. The end of an all-day event is
+     * exclusive — the day after the one it covers.
+     */
+    val endsAt: EventBoundary? = null,
     val location: String? = null,
     /**
      * Google's RRULE string, stored and re-sent byte-for-byte.

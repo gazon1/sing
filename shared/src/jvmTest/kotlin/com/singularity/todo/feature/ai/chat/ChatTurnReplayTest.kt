@@ -2,6 +2,7 @@ package com.singularity.todo.feature.ai.chat
 
 import com.singularity.todo.arch.SourceScan
 import com.singularity.todo.core.llm.AgentEvent
+import com.singularity.todo.core.llm.contract.AgentSession
 import com.singularity.todo.feature.ai.TextGenPort
 import com.singularity.todo.feature.genui.catalog.SingularityCatalog
 import com.singularity.todo.feature.genui.core.A2uiMessageProcessor
@@ -53,7 +54,7 @@ class ChatTurnReplayTest {
             val agent = replaying(recording("task-list.jsonl"))
             val screen = screen()
 
-            ChatTurn(agent, screen, emptyList()).run("show my tasks").collect { }
+            ChatTurn(agent, screen, null).run("show my tasks").collect { }
 
             assertEquals(1, agent.calls, "A recorded good answer needs no correction: ${screen.readerFeedback()}")
             assertTrue(screen.rejections.isEmpty(), screen.readerFeedback())
@@ -108,7 +109,7 @@ class ChatTurnReplayTest {
             val agent = replaying(listOf(unknownKind))
             val screen = screen()
 
-            ChatTurn(agent, screen, emptyList()).run("show my chart").collect { }
+            ChatTurn(agent, screen, null).run("show my chart").collect { }
 
             assertTrue(agent.calls >= 2, "An unusable answer is corrected, not taken")
             // What the model was told — not what the screen holds afterwards. The screen
@@ -190,6 +191,7 @@ private open class ReplayingTextGen(responses: List<String>) : TextGenPort {
     override fun streamChat(
         message: String,
         instructions: String,
+        session: AgentSession?,
     ): Flow<AgentEvent> =
         flow {
             recorded += message

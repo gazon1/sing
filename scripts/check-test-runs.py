@@ -143,13 +143,12 @@ class stopped being selected, which is the defect.
 """
 from __future__ import annotations
 
-import click
 import pathlib
 import re
 import sys
 import time
-import xml.etree.ElementTree as ET
 
+import click
 
 # This script must resolve `sgate` against *this* checkout: an editable
 # install of a sibling worktree is a different tree under the same name.
@@ -162,8 +161,9 @@ _SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from sgate.commands.base import run  # noqa: PLC0415 — scripts are not a package
 import arch_suite  # noqa: PLC0415 — scripts are not a package
+from sgate.commands.base import run  # noqa: PLC0415 — scripts are not a package
+from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file_raw  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BASELINE = ROOT / "config" / "docs" / "test-runs-baseline.txt"
@@ -176,6 +176,10 @@ SOURCE_SETS = {
     "core-domain:jvmTest": "core-domain/build/test-results/jvmTest",
     "desktopApp:test": "desktopApp/build/test-results/test",
     "mcp-server:test": "mcp-server/build/test-results/test",
+    # The Android module's JVM unit tests. AGP writes the report of the
+    # `testDebugUnitTest` variant — the task CI names is the `:androidApp:test`
+    # lifecycle, and the variant task is the one that produces the XML.
+    "androidApp:test": "androidApp/build/test-results/testDebugUnitTest",
 }
 
 SUITE_RE = re.compile(r'tests="(\d+)"')
@@ -188,6 +192,8 @@ _TASK_PATH_TO_LABEL: dict[str, str] = {
     ":core-domain:jvmTest": "core-domain:jvmTest",
     ":desktopApp:test": "desktopApp:test",
     ":mcp-server:test": "mcp-server:test",
+    ":androidApp:test": "androidApp:test",
+    ":androidApp:testDebugUnitTest": "androidApp:test",
 }
 
 #: Pattern matching a Gradle task outcome line in the build log.
@@ -224,7 +230,7 @@ def parse_gradle_log_up_to_date(log_path: pathlib.Path) -> set[str]:
 #:
 #:   shared      `RecurrenceRuleMapperTest[jvm]`      — simple name, target suffix
 #:   desktopApp  `com.singularity.todo.core.ui.menu.MenuBarTest`
-#:   mcp-server  `com.singularity.todo.mcp.schema.KoogJsonSchemaBuilderTest`
+#:   mcp-server  `com.singularity.todo.mcp.schema.AppToolSchemaTest`
 #:
 #: Not a cosmetic difference: comparing a source class name against a
 #: fully-qualified report name reports every class as missing, and a check that
@@ -298,6 +304,7 @@ EXPECTED_CLASS_SOURCES = {
     ),
     "core-domain:jvmTest": ("core-domain/src/commonTest/kotlin",),
     "desktopApp:test": ("desktopApp/src/jvmTest/kotlin",),
+    "androidApp:test": ("androidApp/src/test/kotlin",),
     "mcp-server:test": ("mcp-server/src/test/kotlin",),
 }
 
@@ -479,8 +486,8 @@ def executed_classes(detail_dir: pathlib.Path) -> set[str]:
         return executed
     for xml in detail_dir.glob("**/*.xml"):
         try:
-            root = ET.parse(xml).getroot()
-        except (ET.ParseError, OSError):
+            root = parse_junit_file_raw(xml)
+        except JUNIT_READ_ERRORS:
             continue
         if root.tag != "testsuite":
             continue
@@ -548,8 +555,8 @@ def count(detail_dir: pathlib.Path, since: float | None = None, max_age: float |
     classes = tests = skipped = 0
     for xml in detail_dir.glob("**/*.xml"):
         try:
-            root = ET.parse(xml).getroot()
-        except (ET.ParseError, OSError):
+            root = parse_junit_file_raw(xml)
+        except JUNIT_READ_ERRORS:
             continue
         if root.tag != "testsuite":
             continue

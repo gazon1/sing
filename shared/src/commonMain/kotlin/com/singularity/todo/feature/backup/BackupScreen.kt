@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.material.icons.Icons
@@ -29,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedSecureTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -44,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,6 +79,52 @@ import kotlinx.datetime.TimeZone
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.action_cancel
+import singularity_todo.shared.generated.resources.backup_archive_contents
+import singularity_todo.shared.generated.resources.backup_authorize
+import singularity_todo.shared.generated.resources.backup_authorize_text
+import singularity_todo.shared.generated.resources.backup_authorize_title
+import singularity_todo.shared.generated.resources.backup_back
+import singularity_todo.shared.generated.resources.backup_cloud_backups
+import singularity_todo.shared.generated.resources.backup_create
+import singularity_todo.shared.generated.resources.backup_delete
+import singularity_todo.shared.generated.resources.backup_delete_dialog_text
+import singularity_todo.shared.generated.resources.backup_delete_dialog_title
+import singularity_todo.shared.generated.resources.backup_device_backs_up
+import singularity_todo.shared.generated.resources.backup_export_settings
+import singularity_todo.shared.generated.resources.backup_import_settings
+import singularity_todo.shared.generated.resources.backup_items_count
+import singularity_todo.shared.generated.resources.backup_last_backup
+import singularity_todo.shared.generated.resources.backup_let_device_back_up
+import singularity_todo.shared.generated.resources.backup_load_cloud
+import singularity_todo.shared.generated.resources.backup_local_backups
+import singularity_todo.shared.generated.resources.backup_no_archives_in_cloud
+import singularity_todo.shared.generated.resources.backup_none_yet
+import singularity_todo.shared.generated.resources.backup_password
+import singularity_todo.shared.generated.resources.backup_push
+import singularity_todo.shared.generated.resources.backup_push_text
+import singularity_todo.shared.generated.resources.backup_push_to_cloud
+import singularity_todo.shared.generated.resources.backup_restore
+import singularity_todo.shared.generated.resources.backup_restore_action
+import singularity_todo.shared.generated.resources.backup_restore_dialog_title
+import singularity_todo.shared.generated.resources.backup_restore_from_cloud
+import singularity_todo.shared.generated.resources.backup_restore_from_cloud_text
+import singularity_todo.shared.generated.resources.backup_restore_mode_keep
+import singularity_todo.shared.generated.resources.backup_restore_mode_keep_text
+import singularity_todo.shared.generated.resources.backup_restore_mode_replace
+import singularity_todo.shared.generated.resources.backup_restore_mode_replace_text
+import singularity_todo.shared.generated.resources.backup_restore_report_attachments
+import singularity_todo.shared.generated.resources.backup_restore_report_carried
+import singularity_todo.shared.generated.resources.backup_restore_report_kept
+import singularity_todo.shared.generated.resources.backup_restore_report_missing_attachments
+import singularity_todo.shared.generated.resources.backup_restore_report_title
+import singularity_todo.shared.generated.resources.backup_save_to_file
+import singularity_todo.shared.generated.resources.backup_settings_ready
+import singularity_todo.shared.generated.resources.backup_share
+import singularity_todo.shared.generated.resources.backup_title
+import singularity_todo.shared.generated.resources.backup_working
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,7 +135,14 @@ fun BackupScreen(
     onCreateBackup: () -> Unit,
     /** Called when user wants to restore — platform shell should open file picker and call [onRestore]. */
     onSelectRestoreFile: () -> Unit,
-    onRestore: (sourcePath: String) -> Unit,
+    /**
+     * Called when the person restored an archive.
+     *
+     * [keepExistingRows] is the mode they chose in the restore dialog: false,
+     * the archive wins; true, the rows the account already holds are left
+     * alone and only the missing ones are added.
+     */
+    onRestore: (sourcePath: String, keepExistingRows: Boolean) -> Unit,
     onDelete: (BackupId) -> Unit,
     /**
      * Called when the user wants to upload a backup to the cloud.
@@ -131,7 +187,7 @@ fun BackupScreen(
      * [password] is the key the archive was sealed with. The archive in the bucket
      * is ciphertext, and the person who pushed it is the one who can open it.
      */
-    onRestoreFromCloud: (remoteRef: String, password: CharArray) -> Unit,
+    onRestoreFromCloud: (remoteRef: String, password: CharArray, keepExistingRows: Boolean) -> Unit,
     /**
      * Called when the user wants this device to push backups on its own.
      *
@@ -152,6 +208,12 @@ fun BackupScreen(
     val notificationChannel = remember { Channel<Notification>(Channel.BUFFERED) }
     val notificationFlow = remember(notificationChannel) { notificationChannel.receiveAsFlow() }
 
+    // The snackbar's own copy is resolved here, outside the effect: the effect
+    // runs in a coroutine, not in a composition, so it cannot ask for a
+    // resource of its own.
+    val settingsReadyMessage = stringResource(Res.string.backup_settings_ready)
+    val shareLabel = stringResource(Res.string.backup_share)
+
     // Collect SettingsSnapshotExported events and show a snackbar with share action.
     LaunchedEffect(events) {
         events.collect { event ->
@@ -159,8 +221,8 @@ fun BackupScreen(
                 is BackupUiEvent.SettingsSnapshotExported -> {
                     val launched =
                         snackbarHostState.showSnackbar(
-                            message = "Settings snapshot ready",
-                            actionLabel = "Share",
+                            message = settingsReadyMessage,
+                            actionLabel = shareLabel,
                         )
                     // If user tapped "Share", trigger share.
                     if (launched == SnackbarResult.ActionPerformed) {
@@ -184,10 +246,10 @@ fun BackupScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Backup & Restore") },
+                title = { Text(stringResource(Res.string.backup_title)) },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag(TestTags.BACKUP_TOP_BAR_BACK)) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(Res.string.backup_back))
                     }
                 },
             )
@@ -215,14 +277,14 @@ fun BackupScreen(
                     modifier = Modifier.weight(1f).testTag(TestTags.BACKUP_CREATE_BUTTON),
                     enabled = !state.isWorking,
                 ) {
-                    Text("Create backup")
+                    Text(stringResource(Res.string.backup_create))
                 }
                 Button(
                     onClick = onSelectRestoreFile,
                     modifier = Modifier.weight(1f).testTag(TestTags.BACKUP_RESTORE_BUTTON),
                     enabled = !state.isWorking,
                 ) {
-                    Text("Restore…")
+                    Text(stringResource(Res.string.backup_restore))
                 }
             }
 
@@ -242,9 +304,7 @@ fun BackupScreen(
             // read as the whole of it, so the sentence says what the archive
             // is and leaves the rows to the document.
             Text(
-                "An archive carries your account's content — tasks, notes, projects, tags, reminders, " +
-                    "saved views, attachments and chat history, among others. Pending AI suggestions " +
-                    "and staged calendar imports are not carried, and settings are exported separately.",
+                stringResource(Res.string.backup_archive_contents),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -261,14 +321,14 @@ fun BackupScreen(
                     modifier = Modifier.weight(1f).testTag(TestTags.BACKUP_EXPORT_SETTINGS),
                     enabled = !state.isWorking,
                 ) {
-                    Text("Export settings")
+                    Text(stringResource(Res.string.backup_export_settings))
                 }
                 OutlinedButton(
                     onClick = onSelectSettingsFile,
                     modifier = Modifier.weight(1f).testTag(TestTags.BACKUP_IMPORT_SETTINGS),
                     enabled = !state.isWorking,
                 ) {
-                    Text("Import settings")
+                    Text(stringResource(Res.string.backup_import_settings))
                 }
             }
 
@@ -283,7 +343,7 @@ fun BackupScreen(
                 ) {
                     ButtonSpinner()
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Working…", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(Res.string.backup_working), style = MaterialTheme.typography.bodyMedium)
                 }
                 Spacer(modifier = Modifier.height(16.dp))
             }
@@ -298,24 +358,38 @@ fun BackupScreen(
                         ),
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
-                        Text("Last backup created", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            stringResource(Res.string.backup_last_backup),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
                         Text(formatFileSize(summary.byteSize), style = MaterialTheme.typography.bodyMedium)
-                        Text("${summary.entityCount} items", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            stringResource(Res.string.backup_items_count, summary.entityCount),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
             }
 
+            // What the last restore did. A restore that says only "done"
+            // leaves two outcomes looking the same: an archive that brought
+            // nothing new, and a restore that did not happen.
+            state.lastRestore?.let { report ->
+                RestoreReportCard(report)
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+
             // Backup list
             Text(
-                "Local backups",
+                stringResource(Res.string.backup_local_backups),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
 
             if (state.backups.isEmpty()) {
                 Text(
-                    "No backups yet",
+                    stringResource(Res.string.backup_none_yet),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -324,7 +398,7 @@ fun BackupScreen(
                     items(state.backups, key = { it.id.value }) { backup ->
                         BackupListItem(
                             backup = backup,
-                            onRestore = { onRestore(backup.path) },
+                            onRestore = { keepExisting -> onRestore(backup.path, keepExisting) },
                             onPush = { overlay.show(BackupDialog.Push(backup.id)) },
                             onSaveToFile = { onSaveToFile(backup.id) },
                             onDelete = { onDelete(backup.id) },
@@ -339,7 +413,7 @@ fun BackupScreen(
             // fetched is a feature that stops at the button: the person has no way back
             // to their own archive, and nothing on the screen says why.
             Text(
-                "Cloud backups",
+                stringResource(Res.string.backup_cloud_backups),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
@@ -349,7 +423,7 @@ fun BackupScreen(
             // its own, and getting that key needs the password exactly once.
             if (state.scheduledBackupAuthorized) {
                 Text(
-                    "This device backs up to the cloud on its own",
+                    stringResource(Res.string.backup_device_backs_up),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -359,7 +433,7 @@ fun BackupScreen(
                     modifier = Modifier.testTag(TestTags.BACKUP_AUTHORIZE_SCHEDULED_BUTTON),
                     enabled = !state.isWorking,
                 ) {
-                    Text("Let this device back up on its own")
+                    Text(stringResource(Res.string.backup_let_device_back_up))
                 }
             }
 
@@ -369,11 +443,11 @@ fun BackupScreen(
                     modifier = Modifier.testTag(TestTags.BACKUP_LOAD_REMOTE_BUTTON),
                     enabled = !state.isWorking,
                 ) {
-                    Text("Load cloud backups")
+                    Text(stringResource(Res.string.backup_load_cloud))
                 }
             } else if (state.remoteBackups.isEmpty()) {
                 Text(
-                    "No archives in the cloud",
+                    stringResource(Res.string.backup_no_archives_in_cloud),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -417,7 +491,7 @@ fun BackupScreen(
                                     ),
                                 enabled = !state.isWorking,
                             ) {
-                                Text("Restore")
+                                Text(stringResource(Res.string.backup_restore_action))
                             }
                         }
                     }
@@ -431,11 +505,9 @@ fun BackupScreen(
     when (val dialog = overlay.sheet) {
         is BackupDialog.Push -> {
             BackupPasswordDialog(
-                title = "Push to cloud",
-                text =
-                    "The archive is encrypted with this password before it leaves the device. " +
-                        "The server never sees it, and nobody can open the archive without it.",
-                confirmLabel = "Push",
+                title = stringResource(Res.string.backup_push_to_cloud),
+                text = stringResource(Res.string.backup_push_text),
+                confirmLabel = stringResource(Res.string.backup_push),
                 onConfirm = { password ->
                     overlay.dismissSheet()
                     onPush(dialog.backupId, password)
@@ -445,15 +517,17 @@ fun BackupScreen(
         }
 
         is BackupDialog.CloudRestore -> {
+            // The mode is a question of the restore, and the cloud restore is
+            // a restore: the same choice, asked in the same words.
+            var mode by remember { mutableStateOf(RestoreMode.DEFAULT) }
             BackupPasswordDialog(
-                title = "Restore from cloud",
-                text =
-                    "Restore overwrites the current data with the archive ${dialog.remote.name}. " +
-                        "The archive is encrypted — enter the password it was pushed with.",
-                confirmLabel = "Restore",
+                title = stringResource(Res.string.backup_restore_from_cloud),
+                text = stringResource(Res.string.backup_restore_from_cloud_text, dialog.remote.name),
+                confirmLabel = stringResource(Res.string.backup_restore_action),
+                extraContent = { BackupRestoreModeChoices(mode) { mode = it } },
                 onConfirm = { password ->
                     overlay.dismissSheet()
-                    onRestoreFromCloud(dialog.remote.ref, password)
+                    onRestoreFromCloud(dialog.remote.ref, password, mode.keepExistingRows)
                 },
                 onDismiss = { overlay.dismissSheet() },
             )
@@ -461,18 +535,13 @@ fun BackupScreen(
 
         is BackupDialog.Authorize -> {
             BackupPasswordDialog(
-                title = "Back up on its own",
+                title = stringResource(Res.string.backup_authorize_title),
                 // The honest sentence about what the password does: it wraps the key
                 // this device uses from now on. The archives that are already in the
                 // cloud carry the password they were made with, and saying so here
                 // is better than letting the person find out at a restore.
-                text =
-                    "This device will keep a copy of your data in the cloud every day, " +
-                        "with nobody here to type a password. Enter your backup password once: " +
-                        "it wraps a key that stays on this device, and you will need the same " +
-                        "password to restore an archive. Archives that are already in the cloud " +
-                        "keep the password they were made with.",
-                confirmLabel = "Authorize",
+                text = stringResource(Res.string.backup_authorize_text),
+                confirmLabel = stringResource(Res.string.backup_authorize),
                 onConfirm = { password ->
                     overlay.dismissSheet()
                     onAuthorizeScheduledBackup(password)
@@ -487,10 +556,174 @@ fun BackupScreen(
     }
 }
 
+/**
+ * The dialog that asks what a restore should do with the rows the account
+ * already holds.
+ *
+ * The two modes are named in words, because the difference between them is
+ * not a detail of the implementation: one replaces the account's rows with the
+ * archive's, the other leaves them alone and adds only what is missing. A
+ * person who does not know which one they are pressing cannot choose.
+ *
+ * The mode the person picks travels with the restore, and the report that
+ * comes back says how many rows were kept.
+ */
+@Composable
+internal fun BackupRestoreModeDialog(
+    title: String,
+    onConfirm: (RestoreMode) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var mode by remember { mutableStateOf(RestoreMode.DEFAULT) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        // A dialog is its own window on Android, so the app-root
+        // testTagsAsResourceId never reaches it. Without this the tags on the
+        // choices and the button are invisible to Maestro.
+        modifier = Modifier.mapTestTagsAsResourceIds(),
+        title = { Text(title) },
+        text = { BackupRestoreModeChoices(mode) { mode = it } },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(mode) },
+                modifier =
+                    Modifier
+                        .testTag(TestTags.BACKUP_RESTORE_MODE_CONFIRM)
+                        .mapTestTagsAsResourceIds(),
+            ) {
+                Text(stringResource(Res.string.backup_restore_action))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(Res.string.action_cancel))
+            }
+        },
+    )
+}
+
+/**
+ * The two modes, and what the chosen one does.
+ *
+ * The explanation sits under the choices and follows the choice: the person
+ * reads what the mode they picked does, not what the other one does.
+ */
+@Composable
+internal fun BackupRestoreModeChoices(
+    selected: RestoreMode,
+    onSelect: (RestoreMode) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        BackupRestoreModeChoice(
+            label = stringResource(Res.string.backup_restore_mode_replace),
+            selected = selected == RestoreMode.ARCHIVE_WINS,
+            tag = TestTags.BACKUP_RESTORE_MODE_REPLACE,
+            onSelect = { onSelect(RestoreMode.ARCHIVE_WINS) },
+        )
+        BackupRestoreModeChoice(
+            label = stringResource(Res.string.backup_restore_mode_keep),
+            selected = selected == RestoreMode.KEEP_EXISTING,
+            tag = TestTags.BACKUP_RESTORE_MODE_KEEP,
+            onSelect = { onSelect(RestoreMode.KEEP_EXISTING) },
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text =
+                stringResource(
+                    when (selected) {
+                        RestoreMode.ARCHIVE_WINS -> Res.string.backup_restore_mode_replace_text
+                        RestoreMode.KEEP_EXISTING -> Res.string.backup_restore_mode_keep_text
+                    },
+                ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** One mode: the radio button and the name of the mode. */
+@Composable
+private fun BackupRestoreModeChoice(
+    label: String,
+    selected: Boolean,
+    tag: String,
+    onSelect: () -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                // The whole line is the choice, not only the dot: a person
+                // taps the words they read, and a control that only answers
+                // to a small circle is a control that answers to the wrong
+                // thing.
+                .selectable(
+                    selected = selected,
+                    onClick = onSelect,
+                    role = Role.RadioButton,
+                ).testTag(tag)
+                .mapTestTagsAsResourceIds(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Text(text = label, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/**
+ * What the last restore did, in numbers.
+ *
+ * The counts are the ones the restore produced: what the archive carried, what
+ * was kept, and what happened to the attachments. Nothing is derived from
+ * them, because a derived number is one that can be wrong.
+ */
+@Composable
+private fun RestoreReportCard(report: RestoreReport) {
+    Card(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(TestTags.BACKUP_RESTORE_REPORT),
+        colors =
+            CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            ),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                stringResource(Res.string.backup_restore_report_title),
+                style = MaterialTheme.typography.labelMedium,
+            )
+            Text(
+                stringResource(Res.string.backup_restore_report_carried, report.carriedRows),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (report.keptAnything) {
+                Text(
+                    stringResource(Res.string.backup_restore_report_kept, report.keptRows),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            if (report.restoredAttachmentCount > 0) {
+                Text(
+                    stringResource(Res.string.backup_restore_report_attachments, report.restoredAttachmentCount),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            if (report.missingAttachments > 0) {
+                Text(
+                    stringResource(Res.string.backup_restore_report_missing_attachments, report.missingAttachments),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun BackupListItem(
     backup: BackupMetadata,
-    onRestore: () -> Unit,
+    onRestore: (keepExistingRows: Boolean) -> Unit,
     onPush: () -> Unit,
     onSaveToFile: () -> Unit,
     onDelete: () -> Unit,
@@ -526,32 +759,25 @@ fun BackupListItem(
                 )
             }
 
-            IconButton(onClick = { showRestoreConfirm = true }) {
-                Icon(Icons.Default.Restore, "Restore", tint = MaterialTheme.colorScheme.primary)
-            }
-            IconButton(
-                onClick = onPush,
-                modifier = Modifier.testTag(TestTags.BACKUP_PUSH_BUTTON),
-            ) {
-                Icon(Icons.Default.CloudUpload, "Push to cloud", tint = MaterialTheme.colorScheme.primary)
-            }
-            IconButton(onClick = onSaveToFile) {
-                Icon(Icons.Default.SaveAlt, "Save to file", tint = MaterialTheme.colorScheme.primary)
-            }
-            IconButton(onClick = { showDeleteConfirm = true }) {
-                Icon(Icons.Default.Delete, "Delete", tint = MaterialTheme.colorScheme.error)
-            }
+            BackupListActions(
+                restoreTag = TestTags.backupRestoreItem(backup.id.value),
+                onRestore = { showRestoreConfirm = true },
+                onPush = onPush,
+                onSaveToFile = onSaveToFile,
+                onDelete = { showDeleteConfirm = true },
+            )
         }
     }
 
     if (showRestoreConfirm) {
-        BackupConfirmDialog(
-            title = "Restore backup",
-            text = "Restore will overwrite current data. Are you sure?",
-            confirmLabel = "Restore",
-            onConfirm = {
+        // The mode is asked for, not assumed: an archive restored over an
+        // account that was edited since replaces the account's rows, and a
+        // person who wants to keep their own rows has to be able to say so.
+        BackupRestoreModeDialog(
+            title = stringResource(Res.string.backup_restore_dialog_title),
+            onConfirm = { mode ->
                 showRestoreConfirm = false
-                onRestore()
+                onRestore(mode.keepExistingRows)
             },
             onDismiss = { showRestoreConfirm = false },
         )
@@ -559,15 +785,65 @@ fun BackupListItem(
 
     if (showDeleteConfirm) {
         BackupConfirmDialog(
-            title = "Delete backup",
-            text = "This backup will be permanently deleted. This action cannot be undone.",
-            confirmLabel = "Delete",
+            title = stringResource(Res.string.backup_delete_dialog_title),
+            text = stringResource(Res.string.backup_delete_dialog_text),
+            confirmLabel = stringResource(Res.string.backup_delete),
             confirmColor = MaterialTheme.colorScheme.error,
             onConfirm = {
                 showDeleteConfirm = false
                 onDelete()
             },
             onDismiss = { showDeleteConfirm = false },
+        )
+    }
+}
+
+/**
+ * The four actions one archive offers.
+ *
+ * Four buttons and four names: the icons are affordances, and each of them says
+ * in words what it does, in the language the screen is drawn in.
+ */
+@Composable
+private fun BackupListActions(
+    restoreTag: String,
+    onRestore: () -> Unit,
+    onPush: () -> Unit,
+    onSaveToFile: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    IconButton(
+        onClick = onRestore,
+        modifier = Modifier.testTag(restoreTag),
+    ) {
+        Icon(
+            Icons.Default.Restore,
+            stringResource(Res.string.backup_restore_action),
+            tint = MaterialTheme.colorScheme.primary,
+        )
+    }
+    IconButton(
+        onClick = onPush,
+        modifier = Modifier.testTag(TestTags.BACKUP_PUSH_BUTTON),
+    ) {
+        Icon(
+            Icons.Default.CloudUpload,
+            stringResource(Res.string.backup_push_to_cloud),
+            tint = MaterialTheme.colorScheme.primary,
+        )
+    }
+    IconButton(onClick = onSaveToFile) {
+        Icon(
+            Icons.Default.SaveAlt,
+            stringResource(Res.string.backup_save_to_file),
+            tint = MaterialTheme.colorScheme.primary,
+        )
+    }
+    IconButton(onClick = onDelete) {
+        Icon(
+            Icons.Default.Delete,
+            stringResource(Res.string.backup_delete),
+            tint = MaterialTheme.colorScheme.error,
         )
     }
 }
@@ -622,7 +898,7 @@ private fun BackupConfirmDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(stringResource(Res.string.action_cancel))
             }
         },
     )
@@ -661,6 +937,8 @@ private fun BackupPasswordDialog(
     confirmLabel: String,
     onConfirm: (CharArray) -> Unit,
     onDismiss: () -> Unit,
+    /** What the dialog asks besides the password: the restore mode, for the cloud restore. */
+    extraContent: (@Composable () -> Unit)? = null,
 ) {
     val passwordState = rememberSecretTextFieldState()
     AlertDialog(
@@ -676,7 +954,7 @@ private fun BackupPasswordDialog(
                 Spacer(modifier = Modifier.height(12.dp))
                 OutlinedSecureTextField(
                     state = passwordState,
-                    label = { Text("Password") },
+                    label = { Text(stringResource(Res.string.backup_password)) },
                     textObfuscationMode = TextObfuscationMode.Hidden,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier =
@@ -685,6 +963,7 @@ private fun BackupPasswordDialog(
                             .testTag(TestTags.BACKUP_PASSWORD_FIELD)
                             .mapTestTagsAsResourceIds(),
                 )
+                extraContent?.invoke()
             }
         },
         confirmButton = {
@@ -701,7 +980,7 @@ private fun BackupPasswordDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(stringResource(Res.string.action_cancel))
             }
         },
     )
@@ -810,10 +1089,10 @@ private fun BackupScreenContentPreview(state: BackupUiState) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Backup & Restore") },
+                title = { Text(stringResource(Res.string.backup_title)) },
                 navigationIcon = {
                     IconButton(onClick = noopClick) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(Res.string.backup_back))
                     }
                 },
             )
@@ -836,14 +1115,14 @@ private fun BackupScreenContentPreview(state: BackupUiState) {
                     modifier = Modifier.weight(1f),
                     enabled = !state.isWorking,
                 ) {
-                    Text("Create backup")
+                    Text(stringResource(Res.string.backup_create))
                 }
                 Button(
                     onClick = noopClick,
                     modifier = Modifier.weight(1f),
                     enabled = !state.isWorking,
                 ) {
-                    Text("Restore...")
+                    Text(stringResource(Res.string.backup_restore))
                 }
             }
 
@@ -852,9 +1131,7 @@ private fun BackupScreenContentPreview(state: BackupUiState) {
             // What the archive carries, and what it does not — see the note on
             // the phone's screen above.
             Text(
-                "An archive carries your account's content — tasks, notes, projects, tags, reminders, " +
-                    "saved views, attachments and chat history, among others. Pending AI suggestions " +
-                    "and staged calendar imports are not carried, and settings are exported separately.",
+                stringResource(Res.string.backup_archive_contents),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -869,7 +1146,7 @@ private fun BackupScreenContentPreview(state: BackupUiState) {
                 ) {
                     ButtonSpinner()
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Working...", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(Res.string.backup_working), style = MaterialTheme.typography.bodyMedium)
                 }
                 Spacer(modifier = Modifier.height(16.dp))
             }
@@ -883,23 +1160,29 @@ private fun BackupScreenContentPreview(state: BackupUiState) {
                         ),
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
-                        Text("Last backup created", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            stringResource(Res.string.backup_last_backup),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
                         Text(formatFileSize(summary.byteSize), style = MaterialTheme.typography.bodyMedium)
-                        Text("${summary.entityCount} items", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            stringResource(Res.string.backup_items_count, summary.entityCount),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
             }
 
             Text(
-                "Local backups",
+                stringResource(Res.string.backup_local_backups),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
 
             if (state.backups.isEmpty()) {
                 Text(
-                    "No backups yet",
+                    stringResource(Res.string.backup_none_yet),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -908,7 +1191,7 @@ private fun BackupScreenContentPreview(state: BackupUiState) {
                     items(state.backups, key = { it.id.value }) { backup ->
                         BackupListItem(
                             backup = backup,
-                            onRestore = noopClick,
+                            onRestore = { noopClick() },
                             onPush = noopClick,
                             onSaveToFile = noopClick,
                             onDelete = noopClick,

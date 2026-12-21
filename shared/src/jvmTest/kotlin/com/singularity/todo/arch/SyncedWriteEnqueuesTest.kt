@@ -57,6 +57,20 @@ import kotlin.test.fail
  * because `saveOutgoingLinks` writes `updated_at` too, which is synced for every entity.
  * That is #229.
  *
+ * ## The bootstrap
+ *
+ * A profile travels as a document now, and the profile repository writes one next to the
+ * row it changes — so the repository is a file these rules scan, and its bootstrap is the
+ * one write in it that does not enqueue.
+ *
+ * `ensureDefaults` writes the default profile and the host's seed profiles. Neither is a
+ * row of the account's profile list: the default profile has a **fixed id** that every
+ * device writes, so two devices writing one document would fight over one row, and a seed
+ * is the host's own profile — the MCP host's agent workspace, which is not the user's.
+ * They are per-device rows with no owner, which is why the write is exempt twice: once
+ * because the server does not keep it, and once because there is no owner to write as and
+ * so no cross-user write to refuse.
+ *
  * ## What this does not prove
  *
  * It is a lexical rule over method bodies: it sees DAO calls whose names start with a write
@@ -78,7 +92,7 @@ class SyncedWriteEnqueuesTest {
         )
 
         val offenders =
-            repoImplFiles().flatMap { file ->
+            syncedWriteFiles().flatMap { file ->
                 val source = file.readText()
                 if (!hasSyncDependency(source)) return@flatMap emptyList()
                 SourceScan
@@ -86,6 +100,7 @@ class SyncedWriteEnqueuesTest {
                     .filter { WRITES_ROW_IN_BODY.containsMatchIn(it.body) }
                     .filter { it.name !in applyHandlers }
                     .filter { method -> NOT_SYNCED_WRITES.none { it.first == method.name } }
+                    .filterNot { method -> WRITES_WITHOUT_AN_OWNER.any { it.first == method.name } }
                     .filter { !ENQUEUES_IN_BODY.containsMatchIn(it.body) }
                     .map { "${file.name}:${it.line} ${it.name} writes a synced row with no enqueue" }
             }
@@ -124,7 +139,7 @@ class SyncedWriteEnqueuesTest {
         // already happened, and a presence check cannot tell the two apart.
         val applyHandlers = applyHandlerNames()
         val offenders =
-            repoImplFiles().flatMap { file ->
+            syncedWriteFiles().flatMap { file ->
                 val source = file.readText()
                 if (!hasSyncDependency(source)) return@flatMap emptyList()
                 SourceScan
@@ -133,6 +148,7 @@ class SyncedWriteEnqueuesTest {
                     .filter { method -> UNSCOPED_WRITE.containsMatchIn(method.body) }
                     .filterNot { method -> GUARD_BEFORE_WRITE.containsMatchIn(method.body) }
                     .filterNot { method -> AMBIENT_IDENTITY.containsMatchIn(method.body) }
+                    .filterNot { method -> WRITES_WITHOUT_AN_OWNER.any { it.first == method.name } }
                     .map { "${file.name}:${it.line} ${it.name} writes unscoped with no guard" }
             }
 
@@ -162,7 +178,7 @@ class SyncedWriteEnqueuesTest {
         val applyHandlers = applyHandlerNames()
         val notSynced = NOT_SYNCED_WRITES.map { it.first }.toSet()
         val offenders =
-            repoImplFiles().flatMap { file ->
+            syncedWriteFiles().flatMap { file ->
                 val source = file.readText()
                 if (!hasSyncDependency(source)) return@flatMap emptyList()
                 SourceScan
@@ -212,7 +228,7 @@ class SyncedWriteEnqueuesTest {
 
     // ── source helpers (SourceScan.eliminated to eliminate) ──────────────────────
 
-    private fun repoImplFiles() = SourceScan.productionFiles().filter { it.name.endsWith("RepositoryImpl.kt") }
+    private fun syncedWriteFiles() = SourceScan.syncedWriteCandidates()
 
     private fun applyHandlerNames(): Set<String> {
         val root = SourceScan.commonMainRoot()
@@ -289,6 +305,30 @@ class SyncedWriteEnqueuesTest {
             setOf(
                 "saveOutgoingLinks" to
                     "tasks.outgoing_links is not in the allowlist; the note column is, and that one enqueues",
+                "ensureDefaults" to
+                    "the default profile and the host's bootstrap seeds are per-device rows: " +
+                    "the default profile has a fixed id that every device writes, and a seed " +
+                    "is the host's own profile — neither is a row of the account's profile list",
+            )
+
+        /**
+         * Writes that carry no owner, because there is none to carry.
+         *
+         * The guard the unscoped rule asks for is about a row that belongs to somebody:
+         * `assertCanWrite` says "this scope is yours", and a row with no owner cannot be
+         * written into another user's scope by accident. The bootstrap rows are such rows —
+         * the default profile is a per-device sentinel with a fixed id, and the host's seed
+         * profiles are the host's own — so there is nothing to guard and nothing to take an
+         * identity from.
+         *
+         * A set of its own, and not the set above: "the server does not keep this write"
+         * and "this write has no owner" are different facts, and a method may answer the
+         * first and not the second.
+         */
+        val WRITES_WITHOUT_AN_OWNER =
+            setOf(
+                "ensureDefaults" to
+                    "the default profile and the host's seeds are per-device rows with no owner",
             )
     }
 }

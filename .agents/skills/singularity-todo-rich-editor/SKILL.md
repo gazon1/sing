@@ -1,367 +1,373 @@
 ---
 name: singularity-todo-rich-editor
-description: Rich-text (WYSIWYG) editor pattern for Kotlin Multiplatform notes using com.mohamedrejeb.richeditor:richeditor-compose 1.2.1. Use when adding or modifying the notes editor, markdown toolbar, EditorAction sealed interface, EditorToolbar, sticky bottom toolbar pattern, EditorSession hoisting, wikilink insertion, wikilink extraction from HTML, or markdown-to-HTML serialization via RichTextState.
+description: The shared rich-text (WYSIWYG) editor for Kotlin Multiplatform, built on com.mohamedrejeb.richeditor:richeditor-compose 1.2.1 and exposed through core/richtext (the conversions) and core/ui/rich (the Compose adapter). Use when adding or modifying the Notes editor, the Note preview, the Task description field, EditorSession, EditorAction, EditorToolbar, the internal-link picker, the external-link dialog, wikilink extraction from HTML, or markdown-to-HTML conversion.
 ---
 
-# Skill: Rich-Text Editor for Notes (WYSIWYG)
+# Skill: The Rich-Text Editor (Notes and Task Description)
 
 ## When to Use This Skill
 
-Use when implementing or modifying the rich-text editor in `feature/notes/`. This skill covers:
+Two features use the editor today:
 
-- Toolbar design (sticky bottom via `Scaffold.bottomBar`, overflow menu)
-- `EditorAction` sealed interface and `RichTextState.apply()`/`isActive()` extensions
-- `EditorSession` — the hoisting pattern for sharing `RichTextState` between toolbar and body
-- Internal link picker (Obsidian-style `[[Note Title]]` / `[[Task Title]]`)
-- External URL link dialog (`LinkUrlDialog`)
-- Wikilink insertion via `EditorSession.insertLink(url, text)` — a selection *and* a caret
-- Wikilink extraction via `extractOutgoingLinks` (HTML regex)
-- `RichTextState.toMarkdown()` / `setHtml()` for markdown round-trip (built-in, no port needed)
-- Debounced autosave with `AutosaveScheduler`
+- **Notes** — the note editor (`feature/notes`), the note preview, and the note's
+  canonical body (`NoteBody`).
+- **Task description** — the description field of the task detail and create editors
+  (`feature/tasks/.../detail/TaskDescriptionField.kt`).
 
-## Architecture Overview
+Both go through one shared package. This skill is that package's contract: what a
+feature may call, what a feature still owns, and where the library is not allowed to
+appear.
+
+## The Boundary
+
+The editor library (`com.mohamedrejeb.richeditor:richeditor-compose`) is a stateful
+document model: a mutable tree, an undo history, a serialiser, and a set of
+`internal` classes. Exactly two packages name it, and the split is by what a
+caller needs:
 
 ```
-feature/notes/
-├── NoteEditorScreen.kt          # Screen composable, EditorSession, EditorTitleAndBody
-├── NoteEditor.kt                # NoteEditor VM: editor state, autosave, persist()
-├── NotePreview.kt               # NotePreview VM: read-only view
-├── NotePreviewScreen.kt         # Read-only screen: RichText + backlinks + BottomAppBar
-├── NotesListViewModel.kt         # List VM: filter, sort, multi-select, quick-add
-├── NotesScreen.kt               # List screen with QuickAddRow + NotesEmptyState
-├── EditorSession.kt            # rememberEditorSession factory (the class is in core)
-├── OutgoingLinksExtractor.kt   # extractOutgoingLinks(html): List<LinkRef> via HTML regex
-├── NoteFormatters.kt           # formatNoteAiResult
-├── NotesUiEvent.kt             # Per-feature sealed UiEvent
-├── NotesDiModule.kt            # DI: 3 VMs + 2 repositories
-└── components/                 # Notes-specific toolbar pieces
+shared/src/commonMain/kotlin/com/singularity/todo/core/richtext/   ← the engine
+        │
+        └── RichTextCodec.kt      HTML ⇄ Markdown — a DOMAIN may ask for this
 
-core/ui/rich/                   # Shared with the task description editor
-├── EditorAction.kt             # Formatting/link vocabulary
-├── EditorToolbar.kt            # Stateless toolbar; optional link/AI callbacks
-├── EditorSession.kt            # RichTextState + dispatch + insertLink
-├── LinkResult.kt               # Generic picker result
-├── LinkUrlDialog.kt            # External URL dialog
-└── InternalLinkPickerSheet.kt  # Generic merged Notes+Tasks picker
+shared/src/commonMain/kotlin/com/singularity/todo/core/ui/rich/     ← the adapter
+        │
+        ├── EditorSession.kt      the state, the baseline, the dispatch
+        ├── EditorAction.kt       the formatting vocabulary
+        ├── EditorToolbar.kt      the bar, and the apply/isActive tables
+        ├── RichTextSurfaces.kt   RichTextEditor / RichTextEditorField / RichTextContent
+        ├── LinkUrlDialog.kt      the external-link dialog
+        ├── InternalLinkPickerSheet.kt  the generic note+task picker
+        └── LinkResult.kt         LinkResult, LinkKind, LinkKind.urlFor
+
+feature/notes/domain ─────▶ core/richtext ──▶ com.mohamedrejeb.richeditor
+feature/notes/presentation ┐
+feature/tasks/presentation ┴▶ core/ui/rich ──▶ com.mohamedrejeb.richeditor
 ```
 
-## Rule: `core/` Must Not Import Feature Types
+The library is declared as `implementation` in `:shared`, so no other module can
+import it — the compiler refuses. `:desktopApp` declares it for its **tests** (its
+tests drive the library's surfaces; its production sources name nothing of it).
+The architecture gate `RichTextVendorBoundaryTest`
+(`shared/src/jvmTest/.../arch/`) holds the rule inside `:shared`: **in production,
+only `core/richtext` and `core/ui/rich` may name the library.** A test inside the
+adapter's own packages may name it; a test outside them goes through the session
+or the codec, like any other caller.
 
-`core/ui/components/` is shared infrastructure. It must **never** import from `feature/notes/` or `feature/tasks/`. If a component needs feature-specific data, pass a generic adapter (e.g. `LinkResult`) from the feature layer.
+The gate holds two more directions too: **a production file in a `domain` or a
+`data` package may not reach `core/ui/rich`**, and **a file in `core/richtext`
+may not reach it either.** The model does not depend on the screens — a
+conversion is asked of `core/richtext`, and a session belongs to a screen. That
+rule is what keeps the domain out of the UI package; the Notes domain once
+imported `core/ui/rich.RichTextCodec` for a serialiser, and the import was
+invisible to the library rule because it named no library type. The fourth rule
+keeps the engine *below* the UI, so the two packages cannot form a cycle.
 
-## EditorSession Hoisting Pattern
+Both layer rules watch **both doors** into the package: the import list, and the
+fully qualified use that needs no import at all.
 
-`RichTextState` has no stable equality (it wraps an internal `MutableState`), so it **must** be created via `remember` and stored at the screen level.
+The session keeps the library's state **private**: nothing hands it out, and no
+feature can read or write the document as a library object. Kotlin's `internal` is
+module-wide, so the gate — not a visibility modifier — is what keeps feature code
+out of the adapter.
+
+**A feature must not:**
+
+- import `com.mohamedrejeb.richeditor.*`;
+- build a `RichTextState` of its own;
+- call `setHtml` / `toHtml` / `setMarkdown` / `toMarkdown` on its own;
+- reach into the paragraph tree to read a document (it is `internal` — read the HTML);
+- reach for the session's state (it is private — ask the session).
+
+**A feature must:** ask the session for the document's HTML, ask the codec for a
+projection, and render through the shared surfaces. **A domain must not import
+`core/ui/rich`** — it asks `core/richtext` for a conversion.
+
+## The Public API
+
+### The session
 
 ```kotlin
-// EditorSession.kt (top-level class)
-
-class EditorSession(
-    val richTextState: RichTextState,
-    private var lastDispatchedHtml: String,
-    private val onBodyChange: (id: String, html: String) -> Unit,
-    private val id: String,
-) {
-    private val insertedLinks = mutableListOf<Pair<IntRange, String>>()
-
-    fun recordLink(url: String) {
-        val sel = richTextState.selection
-        insertedLinks.add(sel.min..<sel.max to url)
-    }
-
-    /** Dispatches the current HTML if it differs from the last dispatched one. */
-    fun dispatchHtml() {
-        val html = richTextState.toHtml()
-        if (html != lastDispatchedHtml) {
-            lastDispatchedHtml = html
-            onBodyChange(id, html)
-        }
-    }
-}
-
-@Composable
-fun rememberEditorSession(
-    state: EditorState.Editing,
-    onBodyChange: (id: String, html: String) -> Unit,
-): EditorSession {
-    val onBodyChangeState = rememberUpdatedState(onBodyChange)
-    val session = remember(state.id) {
-        val richTextState = RichTextState().also { it.setHtml(state.html) }
-        EditorSession(
-            richTextState = richTextState,
-            // The baseline is the loaded content *as this editor renders it*:
-            // `state.html` and `toHtml()` can differ in normalisation only.
-            lastDispatchedHtml = richTextState.toHtml(),
-            onBodyChange = { id, html -> onBodyChangeState.value(id, html) },
-            id = state.id,
-        )
-    }
-    LaunchedEffect(state.id, session) {
-        snapshotFlow { session.richTextState.annotatedString }
-            .map { session.richTextState.toHtml() }
-            .distinctUntilChanged()
-            .collect { session.dispatchHtml() }
-    }
-    return session
+val session = rememberRichTextSession(key = noteId, initialHtml = bodyHtml) { html ->
+    viewModel.onIntent(NotesEditorIntent.EditBody(html))
 }
 ```
 
-**Why this pattern — and the trap it avoids:**
+| Call | What it does |
+|---|---|
+| `rememberRichTextSession(key, initialHtml, onHtmlChange)` | the session for one document |
+| `session.html` | the document as the editor renders it |
+| `session.isEmpty` | the document holds no text |
+| `session.canUndo` / `session.canRedo` | the library's history |
+| `session.replaceContent(html)` | the content was rewritten from outside |
+| `session.flush()` | dispatch the document now |
+| `session.apply(action)` | apply a formatting action and dispatch |
+| `session.insertLink(url, text)` | put a link in the document |
+| `session.select(range)` | move the caret or select a range |
+| `session.undo()` / `session.redo()` | the history |
 
-- `RichTextState` identity has no `equals()` — `remember` keyed on `state.id` guarantees a fresh state per note
-- `EditorToolbar` (in `Scaffold.bottomBar`) and `EditorTitleAndBody` (in the content area) share the same session
-- **A `LaunchedEffect` keyed on the `RichTextState` does not fire per keystroke.** The state object is the *same instance* for the whole session, so the effect starts once and never restarts. Keying the effect on the object and expecting it to re-run on every edit is the bug that silently lost every note body: the effect ran once, dispatched the loaded content, and never ran again. The effect has to *read* the state — `snapshotFlow` re-emits whenever what it reads changes.
-- **There is no "skip the first emission" guard.** The first emission *is* the loaded content, and `dispatchHtml()` compares it against the baseline (`lastDispatchedHtml` = the loaded content normalised through `toHtml()`), so it dispatches nothing. A positional guard (`drop(1)`) is wrong here: an edit made before the flow's first emission is a real edit, and dropping the first emission drops it along with the phantom.
-- **The save button flushes the editor before it saves.** The dispatch is asynchronous, so a save issued in the same frame as the last keystroke would persist the *previous* body — the user typed, pressed save, and the note came back without the text. `NoteEditorScreen` calls `session.dispatchHtml()` before `onSaveNow()`; the flush is a no-op when the dispatch has already happened.
-- The regression test for the whole chain is `NoteEditorFieldFlowTest.the_body_typed_in_the_editor_reaches_the_note` (desktopApp): it types into the body and asserts the text reaches the *note*, not just the editor's buffer.
-
-## EditorAction Sealed Interface
+### The surfaces
 
 ```kotlin
-sealed interface EditorAction {
-    data object Bold : EditorAction
-    data object Italic : EditorAction
-    data object Underline : EditorAction
-    data object Strike : EditorAction
-    data object Code : EditorAction
-    data object H1 : EditorAction
-    data object H2 : EditorAction
-    data object H3 : EditorAction
-    data object Bullet : EditorAction
-    data object Ordered : EditorAction
-    data object Quote : EditorAction       // ⚠️ no blockquote in library — no-op
-    data object AlignLeft : EditorAction
-    data object AlignCenter : EditorAction
-    data object AlignRight : EditorAction
-    data object ExternalLink : EditorAction  // opens LinkUrlDialog
-    data object InternalLink : EditorAction // opens InternalLinkPickerSheet
-
-    companion object {
-        // Three on the bar itself: with Undo, Redo, the overflow trigger and AI
-        // the row is seven 48 dp targets — 336 dp, the width of a 360 dp phone.
-        val primary = listOf(Bold, Italic, Underline)
-        // Headings first, so H1/H2/H3 sit together under their own glyphs.
-        // Quote is not offered: the library has no blockquote toggle.
-        val overflow = listOf(H1, H2, H3, Strike, Code, Bullet, Ordered, AlignLeft, AlignCenter, AlignRight, ExternalLink, InternalLink)
-    }
-}
+RichTextEditor(session = session)              // the editable surface, with a container
+RichTextEditorField(session = session)          // the editable surface, in the caller's text style
+RichTextContent(html = html)                   // the read-only surface
 ```
 
-## RichTextState.apply() and isActive() Extensions
-
-Located in `EditorToolbar.kt` — pure helpers, no Compose dependency, unit-testable.
+### The toolbar and the actions
 
 ```kotlin
-internal fun RichTextState.apply(action: EditorAction): RichTextState = when (action) {
-    EditorAction.Bold        -> apply { toggleSpanStyle(SpanStyle(fontWeight = FontWeight.Bold)) }
-    EditorAction.Italic     -> apply { toggleSpanStyle(SpanStyle(fontStyle = FontStyle.Italic)) }
-    EditorAction.Underline  -> apply { toggleSpanStyle(SpanStyle(textDecoration = TextDecoration.Underline)) }
-    EditorAction.Strike     -> apply { toggleSpanStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) }
-    EditorAction.Code       -> apply { toggleCodeSpan() }
-    EditorAction.H1         -> apply { setHeadingStyle(HeadingStyle.H1) }
-    EditorAction.H2         -> apply { setHeadingStyle(HeadingStyle.H2) }
-    EditorAction.H3         -> apply { setHeadingStyle(HeadingStyle.H3) }
-    EditorAction.Bullet     -> apply { toggleUnorderedList() }
-    EditorAction.Ordered    -> apply { toggleOrderedList() }
-    EditorAction.Quote      -> this   // ⚠️ no blockquote in richeditor-compose 1.2.1 — no-op
-    EditorAction.ExternalLink, EditorAction.InternalLink -> this  // handled via dialog
-    EditorAction.AlignLeft   -> apply { toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.Start)) }
-    EditorAction.AlignCenter -> apply { toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.Center)) }
-    EditorAction.AlignRight  -> apply { toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.End)) }
-}
-```
-
-## Internal Link Picker — Generic Merged (PR #3)
-
-**`LinkResult`** (`core/ui/rich/LinkResult.kt`):
-
-```kotlin
-data class LinkResult(val id: String, val title: String, val kind: LinkKind)
-enum class LinkKind { Note, Task }
-```
-
-**Generic sheet** (`core/ui/rich/InternalLinkPickerSheet.kt`):
-
-```kotlin
-@Composable
-fun InternalLinkPickerSheet(
-    queryFlow: MutableStateFlow<String>,
-    onSearch: suspend (String) -> List<LinkResult>,  // caller merges Notes + Tasks
-    onSelected: (LinkResult) -> Unit,
-    onDismiss: () -> Unit,
+EditorToolbar(
+    session = session,
+    onLinkClick = { showExternalDialog() },        // null hides the action
+    onInternalLinkClick = { showPicker() },       // null hides the action
+    trailingAction = { /* the feature's own action, e.g. the Notes AI button */ },
 )
 ```
 
-**NoteEditorScreen wiring:**
+`EditorAction` is the vocabulary (`Bold`, `Italic`, `Underline`, `Strike`, `Code`,
+`H1`–`H3`, `Bullet`, `Ordered`, `AlignLeft`/`Center`/`Right`,
+`ExternalLink`, `InternalLink`, `RemoveLink`). Each action carries a `Target` —
+`DOCUMENT`, `EXTERNAL_LINK`, `INTERNAL_LINK`, `REMOVE_LINK` — and the toolbar
+switches on that: the link actions are the caller's business, everything else lands
+on the document. A new action says what it needs.
+
+The overflow menu is not one flat list: `EditorAction.overflowGroups` declares the
+families — headings, inline formatting, lists, alignment, links — and the menu
+draws a divider between them. `EditorAction.overflow` is that list flattened, for
+callers that want the rows without the dividers. A family whose actions are all
+hidden is dropped whole: a divider with nothing between it and the next one reads
+as an accident. Every action's name is a resource (`Res.string.editor_*`), never a
+literal — the toolbar is read in the language the device is set to.
+
+### The links
 
 ```kotlin
-val linkQueryFlow = remember { MutableStateFlow("") }
+LinkUrlDialog(onConfirm = { url -> session.insertLink(url = url, text = url) }, onDismiss = {})
+
 InternalLinkPickerSheet(
-    queryFlow = linkQueryFlow,
-    onSearch = { q ->
-        val notes = linkRepo.searchNotes(currentUser.scopedUserId.value, q)
-            .map { LinkResult(it.id.value, it.title, LinkKind.Note) }
-        val tasks = linkRepo.searchTasks(q)
-            .map { LinkResult(it.id.value, it.title, LinkKind.Task) }
-        notes + tasks  // merged
-    },
+    onSearch = { query -> notes + tasks },        // the caller merges its own sources
     onSelected = { result ->
-        // The link text is the title; the address is the internal URL.
-        session.insertLink(
-            url = result.kind.urlFor(result.id),
-            text = result.title.ifBlank { "(Untitled)" },
-        )
-        linkQueryFlow.value = ""
+        session.insertLink(url = result.kind.urlFor(result.id), text = result.title)
     },
-    onDismiss = { internalLinkPickerVisible = false; linkQueryFlow.value = "" },
+    onDismiss = {},
 )
 ```
 
-## Wikilink Extraction from HTML (PR #2)
+`LinkKind.urlFor(id)` produces `note://<id>` or `task://<id>` through
+`core/links/InternalLinkSchemes` — the app's link vocabulary. Read such a link back
+with `InternalLinks.parse`; do not parse the scheme by hand.
 
-`RichTextState` paragraph tree (`RichParagraph.children`) is `internal`. Walking it from outside the library is impossible. Instead, parse the HTML output.
-
-**`OutgoingLinksExtractor.kt`** (pure function):
+### The codec
 
 ```kotlin
-internal fun extractOutgoingLinks(html: String): List<LinkRef> {
-    val seen = mutableSetOf<LinkRef>()
-    val regex = Regex("""<a\s[^>]*href="(note://[^"]+)""")
-    for (match in regex.findAll(html)) {
-        val url = match.groupValues[1]
-        when {
-            url.startsWith("note://") -> seen.add(LinkRef.Note(...))
-            url.startsWith("task://") -> seen.add(LinkRef.Task(...))
-        }
-    }
-    return seen.toList()
+RichTextCodec.markdownToHtml(markdown)   // Markdown → the editor's canonical HTML
+RichTextCodec.htmlToMarkdown(html)       // the editor's canonical HTML → Markdown
+```
+
+The codec lives in `core/richtext`, not in `core/ui/rich`. A conversion is not a
+screen's business, and the Notes domain asks this package for its projections
+without importing a UI package to get them. `core/ui/rich` holds no conversion
+of its own: the document it owns is HTML — the editor's own format — and a
+conversion a screen ever needs is asked of `core/richtext`, not written beside
+the toolbar.
+
+## The Session's Four Rules
+
+These are the rules the shared session holds, and they are the reason the session
+exists. They are pinned by `EditorSessionTest` and `RichTextSessionUiTest`.
+
+1. **Identity.** The session is keyed to the document (`key = noteId`). A different
+   key is a different document: a fresh state and a fresh history. A *new callback*
+   is not a new document — the callback is read through `rememberUpdatedState`, so
+   the selection and the history stay where they were.
+2. **Baseline.** The loaded content is the baseline, normalised through the editor.
+   The load is therefore never dispatched back as an edit. There is no "skip the
+   first emission" guard: a positional guard (`drop(1)`) would drop a real edit made
+   before the flow's first emission, along with the phantom.
+3. **Replacement.** A rewrite from outside the editor — a proposal, a sync, a
+   restored draft — reaches the editor as `replaceContent(html)`. The baseline moves
+   with it, so the replacement is not echoed back as a user edit, and the next
+   keystroke dispatches the *new* content, never the stale one.
+4. **Flush.** The dispatch is observed, so it lands a beat after the edit. A save or
+   a close issued in the same frame as the last keystroke would write the text from
+   before it: `flush()` closes that gap, and it is a no-op when the dispatch has
+   already happened. **Flush before every save, and before every close that keeps
+   the document.** A close that *discards* the draft must not flush it: the create
+   editor saves or throws the draft away, and a dispatch on the way out would hand
+   the upstream the text of a draft the person threw away — see the Task
+   Description below (`flushOnDispose = false`).
+
+One more, easy to get wrong: the session observes the document's **snapshot-backed
+state** and dispatches its **HTML**, not the text alone. A change that leaves the
+text alone — an alignment, a list — is still a change the owner has to hear about,
+and watching the text would not have shown it.
+
+## Who Owns What
+
+The adapter owns the *mechanics*: the state, the baseline, the observation, the
+dispatch, the formatting, the link insertion, the conversions.
+
+The feature owns the *policy*, and the two features' policies differ:
+
+| | Notes | Task description |
+|---|---|---|
+| The document | `NoteBody` — HTML is canonical | the task's `description` HTML |
+| The save | the editor autosaves; `Close` writes the draft | the detail autosaves into the row; create saves explicitly |
+| The draft | the ViewModel's draft, written on close | `TaskDraftSlot` (detail) / `DraftStore` (create) |
+| The navigation | back *writes* the draft and leaves | back flushes the draft, then navigates |
+| The rewrite | `bodySource.revision` → `replaceContent` | `source.revision` → `replaceContent` |
+| The URI routing | the app's URI handler (`rememberAppUriHandler`) | the app's URI handler, installed around the read-only surface |
+
+The adapter is deliberately ignorant of all of it: it never saves, never writes a
+draft, never navigates and never decides where a link leads.
+
+## Notes
+
+### The editor screen
+
+`feature/notes/presentation/screen/NoteEditorScreen.kt` holds the session **at the
+screen entry**, not in the content: the back gesture has to flush the editor's last
+keystrokes into the draft before the draft is written, and only the screen entry
+holds both the session and the ViewModel.
+
+```kotlin
+val session = rememberEditorSession(editorState.draft) { html ->
+    viewModel.onIntent(NotesEditorIntent.EditBody(html))
 }
-
-sealed interface LinkRef {
-    data class Note(val noteId: String) : LinkRef
-    data class Task(val taskId: String) : LinkRef
-}
 ```
 
-**Wired in `NoteEditor.persist()`** (called on every save):
+`feature/notes/EditorSession.kt` is the Notes-facing wrapper over
+`rememberRichTextSession`. It adds one thing: the reconciliation of a rewrite. The
+body's `revision` says "the content was replaced rather than typed" — a proposal
+applied to the note, a sync from another device — and the wrapper calls
+`session.replaceContent(...)` when it moves.
+
+Two flushes in that screen, both of them load-bearing:
 
 ```kotlin
-private suspend fun persist(html: String, title: String, id: String, navigateBack: Boolean) {
-    repo.updateContent(...).getOrThrow()
-    val outgoingLinks = extractOutgoingLinks(html).map { link ->
-        when (link) {
-            is LinkRef.Note -> "note://${link.noteId}"
-            is LinkRef.Task -> "task://${link.taskId}"
-        }
-    }
-    repo.setOutgoingLinks(NoteId.fromString(id), outgoingLinks).getOrThrow()
-    // ...
-}
+titleFlush.flush()
+session.flush()
+onSaveNow()
 ```
 
-## Markdown Round-trip (Built-in, No Port)
+The same pair runs on back (`onBack`). The regression test for the whole chain is
+`NoteEditorFieldFlowTest.the_body_typed_in_the_editor_reaches_the_note` (desktopApp).
 
-`RichTextState` from `richeditor-compose:1.2.1` has built-in markdown support:
+### The canonical body
 
-```kotlin
-// Serialize (editor → markdown for CLI/MCP tools)
-val markdown = RichTextState().apply { setHtml(html) }.toMarkdown()
+`feature/notes/domain/model/NoteBody.kt` holds the canonical **HTML**. Every other
+representation is a projection:
 
-// Deserialize (legacy note: markdown → HTML for editor)
-val html = RichTextState().apply { setMarkdown(markdown) }.toHtml()
-```
+| Projection | Computed | Stored |
+|---|---|---|
+| `plainText` | on write | as the `wordCount` / `charCount` columns |
+| `markdown` | on demand | never |
+| `outgoingLinks` | on write | as the `outgoing_links` column |
 
-**`MarkdownHtmlPort` interface and `ComposingMarkdownHtmlPort` are deleted** — the library handles this natively.
+`NoteBody.fromMarkdown` and `NoteBody.toMarkdown` delegate to `RichTextCodec`; the
+file itself names no vendor type and no UI package. `NoteContentMapper`
+(`feature/notes/domain/`) is the Notes-facing façade over the same codec — the AI
+tools, the seed writer and the rewrite watcher all ask it.
 
-For `CreateNoteTool` (MCP/CLI): use `RichTextState().apply { setMarkdown(args.bodyMarkdown) }.toHtml()` inline.
+### Outgoing links
 
-## NotePreview — Read-only View (PR #1)
+`feature/notes/domain/logic/OutgoingLinksExtractor.kt` parses the editor's HTML for
+anchors whose `href` uses the app's schemes (`note://`, `task://`), and returns the
+targets in order, each once. It knows the *shape* of the editor's output — a link is
+an anchor with an `href` — and it knows nothing about what a scheme is: that is
+`core/links/InternalLinks`' job.
 
-Uses `RichText(state)` composable (NOT `RichTextEditor`) for read-only display.
+## Task Description
 
-```kotlin
-NotePreviewScreen.kt:
-- Scaffold + TopAppBar: back, backlinks button, overflow
-- Hero: large title, relative timestamp, wordCount chip
-- Body: RichText(state = richTextState)  // read-only
-- BottomAppBar: Edit | Backlinks(count) | Delete
-- BacklinksSheet: ModalBottomSheet with linking notes
-```
+`feature/tasks/presentation/components/detail/TaskDescriptionField.kt` uses the
+same session, with two rules of its own:
 
-`NotePreview` VM observes via `repo.watchNote()`, fetches backlinks via `linkRepo.getBacklinkNotes()`.
+- **Two sources.** `OwnedText` (the detail: the value can be rewritten by the owner)
+  and `StaticText` (the create screen: the value is loaded once and the field owns it
+  afterwards). Which one a screen uses is a compile-time property of the parameter,
+  not a runtime question.
+- **Document style.** In the detail the description is text until it is tapped. That
+  is what makes links work: the read-only surface hands a tap on a link to the app's
+  URI handler, while the editable surface has no link tap.
 
-## richeditor-compose API (v1.2.1)
+The field binds a `TextFieldFlush` handle so the screen can ask for the dispatch to
+happen *now* — the create screen saves through it, and the detail flushes it on the
+way out. `flushOnDispose = false` is what the create editor uses: it saves or
+discards, and a dispatch on the way out would hand the upstream the text of a draft
+the person threw away.
 
-```kotlin
-val richState = remember { RichTextState() }
+## The Gate
 
-// Formatting
-richState.toggleSpanStyle(SpanStyle(fontWeight = FontWeight.Bold))
-richState.toggleSpanStyle(SpanStyle(fontStyle = FontStyle.Italic))
-richState.setHeadingStyle(HeadingStyle.H1)
-richState.toggleUnorderedList()
-richState.toggleOrderedList()
-richState.toggleCodeSpan()
-richState.toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.Center))
-richState.addLinkToSelection(url = "https://example.com")  // inserts link span
-// A collapsed selection is refused by the library. The app writes the link text at
-// the caret first and links the range it occupies — see EditorSession.insertLink.
-richState.addTextAfterSelection("https://example.com")    // writes plain text at the caret
-richState.addLinkToTextRange(url, TextRange(caret, caret + len))  // links a range
+`shared/src/jvmTest/kotlin/com/singularity/todo/arch/RichTextVendorBoundaryTest.kt`
+reads every production source set that can name the library — `:shared`'s commonMain
+and platform sets, and `:desktopApp`'s main — and fails on any file outside
+`com.singularity.todo.core.richtext` and `com.singularity.todo.core.ui.rich` that
+names it. It reads the **declared** package, not the path, and it reads the
+session's state seam as well: a production file outside the adapter may not name
+the state either. A **domain** or **data** file may not reach `core/ui/rich`, and
+neither may a file in `core/richtext` — the model does not depend on the
+screens, and the engine does not depend on them either.
 
-// Query state
-richState.currentSpanStyle.fontWeight >= FontWeight.Bold  // isBold
-richState.isCodeSpan
-richState.isUnorderedList
-richState.isOrderedList
-richState.isLink
-richState.history.undo()
-richState.history.redo()
+The roots it scans are **derived**, not written down: the gate reads the build
+files to find the modules that declare the library and reads the checkout for their
+production source sets. A root that is dropped from the scan fails the gate, and
+a source set that appears on disk fails it too. The roots are the task's inputs as
+well, so a change to one of them runs the gate again.
 
-// Serialization — BUILT-IN (no port needed)
-richState.toMarkdown()    // HTML → Markdown
-richState.setMarkdown(md) // Markdown → internal state
-richState.toHtml()        // internal state → HTML
-richState.setHtml(html)   // HTML → internal state
-```
+It runs in `:shared:archTest`, which CI and `./check.sh` both run. A new file that
+reaches for the library fails the build; the fix is to go through the adapter.
 
-**`RichSpanStyle.Link`** — serializes as `<a href="url">`:
+## Limitations of the Library
 
-```kotlin
-// Link URL schemes used:
-note://{noteId}
-task://{taskId}
-```
+### What the Desktop harness does not cover
 
-## Link Tap Navigation
+The Desktop Compose harness types into the editor's own text field. It is not the
+Android IME, and it does not stand in for it:
 
-`RichText` (read-only, used in NotePreview) handles link taps internally via `detectTapGestures` + `getLinkByOffset` (internal API).
+- **Composition** — a dead key, an autocorrect, a candidate window and the
+  composing text that is not yet a character are the IME's business, and the
+  harness does not have them.
+- **Paste** — the clipboard is the platform's, and pasting rich content (an
+  anchor, a list, a heading) into the editor is not the same as typing text.
 
-For the editable `RichTextEditor`: `EditorSession.insertLink(url, text)` inserts the link span correctly — on a selection it links the selected text, and on a caret it writes the link text at the caret and links that range. Tapping links in the editor for navigation is future work.
+A defect in either needs an Android device test. A green Desktop test says that
+the session's dispatch, the baseline and the flush hold — it does not say that the
+IME behaves.
 
-## Limitations
+That device test is **not** part of the shared-editor change: the gap is recorded,
+not closed. Report it as a gap, and never report a Desktop run as IME or paste
+coverage.
 
-- **Quote/blockquote**: `richeditor-compose 1.2.1` has no `toggleBlockquote()` or `isBlockquote` — `EditorAction.Quote` is a no-op
-- **Tables/Images**: HTML↔Markdown round-trip is lossy
-- **Keyboard shortcuts**: `RichTextEditor` lacks `onKeyEvent` — undo/redo buttons are used instead
-- **RichParagraph/RichSpan tree**: `internal` — wikilink extraction uses HTML regex
+- **Quote/blockquote** — the library has no blockquote toggle, so there is no
+  blockquote action at all. It was removed rather than kept as a no-op: a menu row
+  that does nothing is worse than a missing row. ADR
+  `docs/decisions/2026-12-14-the-blockquote-action-is-removed.md`.
+- **Tables and images** — the HTML ⇄ Markdown round trip is lossy.
+- **Keyboard shortcuts** — `RichTextEditor` has no `onKeyEvent`; undo and redo are
+  buttons.
+- **The paragraph tree** — `RichParagraph` and its children are `internal`. Read the
+  HTML, never the tree.
+- **`setHtml` does not create history.** An edit does (`addTextAfterSelection`), so
+  the undo button reflects the edits and not the load.
 
 ## Files Reference
 
 | File | Purpose |
 |---|---|
-| `NoteEditorScreen.kt` | Screen, EditorSession, EditorTitleAndBody, LinkUrlDialog |
-| `NoteEditor.kt` | NoteEditor VM: editorState, autosave, persist() |
-| `NotePreviewScreen.kt` | Read-only view: RichText + BottomAppBar + BacklinksSheet |
-| `NotePreview.kt` | NotePreview VM: observes note + backlinks |
-| `NotesScreen.kt` | List screen: QuickAddRow + NotesEmptyState + multi-select toolbar |
-| `NotesListViewModel.kt` | List VM: filter, sort, multi-select, quick-add, createNoteWithTitle |
-| `EditorSession.kt` | Top-level class: RichTextState + title + dispatch |
-| `EditorAction.kt` | Sealed interface (Bold, Italic, H1-H3, Bullet, Ordered, Quote, Align*, ExternalLink, InternalLink) |
-| `EditorToolbar.kt` | Sticky bottom toolbar; pure `apply()`/`isActive()` extensions |
-| `InternalLinkPickerSheet.kt` | Generic merged Notes+Tasks picker |
-| `LinkResult.kt` | `LinkResult` data class + `LinkKind` enum |
-| `OutgoingLinksExtractor.kt` | `extractOutgoingLinks(html)` + `LinkRef` sealed interface |
-| `NoteFormatters.kt` | `formatNoteAiResult` |
-| `Ids.kt` | NoteId, Note, NoteColor |
-| `NotesDiModule.kt` | DI: 3 VMs + NotesRepository + InternalLinkRepository |
+| `core/richtext/RichTextCodec.kt` | `markdownToHtml`, `htmlToMarkdown` — the conversions a domain may ask for |
+| `core/ui/rich/EditorSession.kt` | `EditorSession`, `rememberRichTextSession` — the state, the baseline, the dispatch |
+| `core/ui/rich/EditorAction.kt` | the formatting vocabulary and each action's `Target` |
+| `core/ui/rich/EditorToolbar.kt` | the bar; the pure `apply()` / `isActive()` tables |
+| `core/ui/rich/RichTextSurfaces.kt` | `RichTextEditor`, `RichTextEditorField`, `RichTextContent` |
+| `core/ui/rich/LinkUrlDialog.kt` | the external-link dialog |
+| `core/ui/rich/InternalLinkPickerSheet.kt` | the generic note+task picker |
+| `core/ui/rich/LinkResult.kt` | `LinkResult`, `LinkKind`, `LinkKind.urlFor` |
+| `feature/notes/EditorSession.kt` | the Notes wrapper: the rewrite reconciliation |
+| `feature/notes/presentation/screen/NoteEditorScreen.kt` | the Notes editor screen |
+| `feature/notes/presentation/screen/NotePreviewScreen.kt` | the read-only note view |
+| `feature/notes/domain/model/NoteBody.kt` | the canonical HTML body and its projections |
+| `feature/notes/domain/NoteContentMapper.kt` | the Notes-facing façade over the codec |
+| `feature/notes/domain/logic/OutgoingLinksExtractor.kt` | the anchors the editor wrote |
+| `feature/tasks/.../detail/TaskDescriptionField.kt` | the task description field |
+| `shared/src/jvmTest/.../arch/RichTextVendorBoundaryTest.kt` | the boundary gate |

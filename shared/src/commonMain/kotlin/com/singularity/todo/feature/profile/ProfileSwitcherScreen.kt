@@ -1,9 +1,7 @@
 package com.singularity.todo.feature.profile
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
@@ -32,9 +29,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,11 +42,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -58,11 +56,26 @@ import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.textfields.maxLengthTransformation
 import com.singularity.todo.core.ui.theme.ProfileIdentityColors
-import com.singularity.todo.core.ui.touchTarget
 import com.singularity.todo.feature.profile.presentation.ProfileAvatar
-import com.singularity.todo.preview.PreviewProfileRepository
+import com.singularity.todo.feature.profile.presentation.ProfileColorSwatches
+import com.singularity.todo.feature.profile.preview.PreviewProfileRepository
 import kotlinx.collections.immutable.ImmutableList
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.action_cancel
+import singularity_todo.shared.generated.resources.action_create
+import singularity_todo.shared.generated.resources.action_delete
+import singularity_todo.shared.generated.resources.back
+import singularity_todo.shared.generated.resources.profile_active
+import singularity_todo.shared.generated.resources.profile_default
+import singularity_todo.shared.generated.resources.profile_delete_message
+import singularity_todo.shared.generated.resources.profile_delete_title
+import singularity_todo.shared.generated.resources.profile_emoji
+import singularity_todo.shared.generated.resources.profile_name
+import singularity_todo.shared.generated.resources.profile_new
+import singularity_todo.shared.generated.resources.profile_new_profile
+import singularity_todo.shared.generated.resources.profile_profiles
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,6 +97,17 @@ private fun ProfileSwitcherContent(
     val state by viewModel.stateFlow.collectAsStateWithLifecycle()
     var showCreateDialog by remember { mutableStateOf(false) }
     var profileToDelete by remember { mutableStateOf<Profile?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    // A failure the user has to be told about: the delete that was stopped
+    // because its queue could not be counted, a profile that could not be
+    // deleted, a switch that did not happen. The ViewModel puts the message in
+    // its state; this is where the user reads it.
+    LaunchedEffect(state.errorMessage) {
+        val message = state.errorMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        viewModel.onIntent(ProfileSwitcherIntent.DismissError)
+    }
 
     if (state.isLoading) {
         LoadingIndicator(modifier = modifier)
@@ -91,14 +115,15 @@ private fun ProfileSwitcherContent(
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("Profiles") },
+                title = { Text(stringResource(Res.string.profile_profiles)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
+                            contentDescription = stringResource(Res.string.back),
                         )
                     }
                 },
@@ -137,6 +162,49 @@ private fun ProfileSwitcherContent(
             },
         )
     }
+
+    // The delete that is held back: the profile holds changes the server has
+    // not seen, and they go with it. The user is told how many, and decides.
+    state.deleteWarning?.let { warning ->
+        UnsentChangesDialog(
+            warning = warning,
+            onDismiss = { viewModel.onIntent(ProfileSwitcherIntent.DismissDeleteWarning) },
+            onConfirm = { viewModel.onIntent(ProfileSwitcherIntent.ConfirmDelete(warning.profileId)) },
+        )
+    }
+}
+
+/**
+ * The warning that stands between a profile and its deletion.
+ *
+ * It says what would be lost — the changes that are still waiting to be sent —
+ * and offers both answers: keep the profile, or delete it and lose them.
+ */
+@Composable
+private fun UnsentChangesDialog(
+    warning: ProfileDeleteWarning,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val changes = warning.unsentChanges
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Unsent changes") },
+        text = {
+            Text(
+                "\"${warning.profileName}\" has $changes change${if (changes == 1) "" else "s"} " +
+                    "that have not been sent yet. Deleting the profile now loses ${if (changes == 1) "it" else "them"}.",
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("Delete anyway", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Keep profile") }
+        },
+    )
 }
 
 @Composable
@@ -160,7 +228,7 @@ private fun ProfileListContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Profiles",
+                text = stringResource(Res.string.profile_profiles),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
             )
@@ -170,7 +238,7 @@ private fun ProfileListContent(
             ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("New")
+                Text(stringResource(Res.string.profile_new))
             }
         }
 
@@ -202,15 +270,15 @@ private fun DeleteProfileDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Delete profile?") },
-        text = { Text("\"${profile.name}\" will be permanently deleted. This cannot be undone.") },
+        title = { Text(stringResource(Res.string.profile_delete_title)) },
+        text = { Text(stringResource(Res.string.profile_delete_message, profile.name)) },
         confirmButton = {
             TextButton(onClick = onConfirm) {
-                Text("Delete", color = MaterialTheme.colorScheme.error)
+                Text(stringResource(Res.string.action_delete), color = MaterialTheme.colorScheme.error)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(stringResource(Res.string.action_cancel)) }
         },
     )
 }
@@ -227,7 +295,7 @@ private fun ProfileCard(
             Modifier
                 .fillMaxWidth()
                 .testTag(TestTags.profileItem(profile.name))
-                .clickable { onSelect() },
+                .clickable(role = Role.Button) { onSelect() },
         colors =
             if (isActive) {
                 androidx.compose.material3.CardDefaults.cardColors(
@@ -262,7 +330,7 @@ private fun ProfileCard(
                 )
                 if (profile.isDefault) {
                     Text(
-                        text = "Default",
+                        text = stringResource(Res.string.profile_default),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -272,7 +340,7 @@ private fun ProfileCard(
             if (isActive) {
                 Icon(
                     Icons.Default.Check,
-                    contentDescription = "Active",
+                    contentDescription = stringResource(Res.string.profile_active),
                     tint = MaterialTheme.colorScheme.primary,
                 )
             }
@@ -281,7 +349,7 @@ private fun ProfileCard(
                 IconButton(onClick = onDelete) {
                     Icon(
                         Icons.Default.Delete,
-                        contentDescription = "Delete",
+                        contentDescription = stringResource(Res.string.action_delete),
                         tint = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -302,12 +370,12 @@ private fun CreateProfileDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.mapTestTagsAsResourceIds(),
-        title = { Text("New Profile") },
+        title = { Text(stringResource(Res.string.profile_new_profile)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     state = nameState,
-                    label = { Text("Name") },
+                    label = { Text(stringResource(Res.string.profile_name)) },
                     lineLimits = TextFieldLineLimits.SingleLine,
                     modifier =
                         Modifier
@@ -317,7 +385,7 @@ private fun CreateProfileDialog(
                 )
                 OutlinedTextField(
                     state = emojiState,
-                    label = { Text("Emoji") },
+                    label = { Text(stringResource(Res.string.profile_emoji)) },
                     lineLimits = TextFieldLineLimits.SingleLine,
                     // The whole edit is rejected when the result would be longer than
                     // two characters, exactly as the old onValueChange guard did —
@@ -325,35 +393,10 @@ private fun CreateProfileDialog(
                     inputTransformation = maxLengthTransformation(maxLength = 2),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ProfileIdentityColors.ordered.forEachIndexed { idx, color ->
-                        Box(
-                            modifier =
-                                Modifier
-                                    .touchTarget()
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(color)
-                                    // A circle of colour is a button a screen reader has to be
-                                    // able to name — it carries no text, and the check inside
-                                    // is decorative.
-                                    .semantics {
-                                        contentDescription = "Colour ${ProfileIdentityColors.nameOf(color)}" +
-                                            if (idx == colorIdx) ", selected" else ""
-                                    }.clickable { colorIdx = idx },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (idx == colorIdx) {
-                                Icon(
-                                    Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    }
-                }
+                ProfileColorSwatches(
+                    selectedIndex = colorIdx,
+                    onSelect = { colorIdx = it },
+                )
             }
         },
         confirmButton = {
@@ -370,11 +413,11 @@ private fun CreateProfileDialog(
                         .testTag(TestTags.Dialog.CONFIRM)
                         .mapTestTagsAsResourceIds(),
             ) {
-                Text("Create")
+                Text(stringResource(Res.string.action_create))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(stringResource(Res.string.action_cancel)) }
         },
     )
 }

@@ -10,12 +10,12 @@ import android.content.SharedPreferences
  * - Only 2 fields, no transactions needed
  * - Already available as a transitive dependency of the Play Core library
  */
-class AppUpdatePrefs private constructor(private val prefs: SharedPreferences) {
+class AppUpdatePrefs private constructor(private val prefs: SharedPreferences) : UpdateCooldown {
     /** Returns the epoch millis of the last update offer, or 0 if never. */
     fun lastOfferedAt(): Long = prefs.getLong(KEY_LAST_OFFERED_AT, 0L)
 
     /** Days elapsed since the last offer. Returns [Long.MAX_VALUE] if never offered. */
-    fun daysSinceLastOffer(): Long {
+    override fun daysSinceLastOffer(): Long {
         val last = lastOfferedAt()
         if (last == 0L) return Long.MAX_VALUE
         val now = System.currentTimeMillis()
@@ -24,7 +24,7 @@ class AppUpdatePrefs private constructor(private val prefs: SharedPreferences) {
     }
 
     /** Records that an update offer was made. */
-    fun recordUpdateOffered() {
+    override fun recordUpdateOffered() {
         prefs.edit().putLong(KEY_LAST_OFFERED_AT, System.currentTimeMillis()).apply()
     }
 

@@ -70,7 +70,7 @@ For each `skill-gap` finding from the audit:
 Skills should be placed in `.agents/skills/speckit-engineering-*/` for
 engineering-specific skills, or `.agents/skills/` for cross-cutting skills.
 
-After authoring or updating a skill, run `singularity-adr validate` if an ADR was
+After authoring or updating a skill, run `just adr validate` if an ADR was
 created.
 
 ## Outputs

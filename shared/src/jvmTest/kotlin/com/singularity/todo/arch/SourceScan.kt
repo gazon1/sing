@@ -140,6 +140,23 @@ internal object SourceScan {
      */
     fun productionFiles(): List<File> = productionFileList
 
+    /**
+     * Production files that are candidates for the synced-write invariants: files under
+     * `feature/` that declare a `SyncRepository` dependency.
+     *
+     * Structural rather than name-based: a collaborator no longer has to be called
+     * `*RepositoryImpl` (or anything else) to be scanned — declaring the port is what
+     * makes it a synced-write site. `EnqueueSiteIsScannedTest` independently checks that
+     * every such candidate is actually covered.
+     */
+    fun syncedWriteCandidates(): List<File> =
+        productionFileList.filter { file ->
+            val path = file.path.replace('\\', '/')
+            path.contains("/feature/") &&
+                Regex("""private val \w+\s*:\s*SyncRepository""")
+                    .containsMatchIn(file.readText())
+        }
+
     private val productionFileList: List<File> by lazy {
         productionRoots()
             .flatMap { root -> root.walkTopDown().filter { it.isFile && it.name.endsWith(".kt") }.toList() }

@@ -423,6 +423,26 @@ ALLOWLIST: Set[str] = {
     "task_item_покупки",  # Cyrillic seeded task (search/02-cyrillic.yaml)
     # Seeded task from backup round-trip
     "task_item_backuproundtriptask",
+    # Seeded rows of the backup flows: the tasks, the note, the project and
+    # the step the backup flows seed and then restore. Every one of them is
+    # the slug of a title the flow itself seeds, so the id is what
+    # TestTags.taskItem()/noteItemByTitle()/projectCard()/checklistItem()
+    # stamps onto the row - the generator is live, and the slug is the flow's
+    # own title.
+    "task_item_backupprofiletask",
+    "task_item_backupprofileblocked",
+    "task_item_backupcanceltask",
+    "task_item_backupdeathtask",
+    "task_item_backupinvalidtask",
+    "task_item_backupcontenttask",
+    "note_item_by_title_backupprofilenote",
+    "project_card_backupprofileproject",
+    "project_card_backupdeathproject",
+    "checklist_item_backupcontentstep",
+    # The title of the system file picker: it belongs to the platform, not to
+    # the app, and it is the only way the flow can say that the picker is on
+    # the screen.
+    "android:id/title",
     # Seeded note titles
     "note_item_by_title_alpha",
     "note_item_by_title_beta",

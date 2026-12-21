@@ -8,8 +8,13 @@ package com.singularity.todo.core.wipe
  * The reset is reached from a debug deep link, but the behaviour it has is
  * production behaviour: the E2E suite depends on it, and so does any future
  * "start this profile from scratch" action. A debug entry point is not a place
- * to keep a list of twenty-one tables, so the list lives here, in the library,
- * and the entry point only says *reset*.
+ * to keep a list of twenty-three tables, so the list lives in the application
+ * layer, next to the code that empties them, and the entry point only says
+ * *reset*.
+ *
+ * What stays here is the contract and nothing else: a neutral port that names
+ * no feature and no table. The participant list is the application's, because
+ * the participants are the application's features.
  *
  * ## The contract
  *
@@ -29,11 +34,19 @@ interface ContentResetter {
     /**
      * Empties the active profile's content.
      *
+     * @param afterCommit the registrar of the transaction that is open around this
+     *   call, or null when no transaction is open. The reset has work that may only
+     *   happen after the commit — the deletion of the files the rows pointed at —
+     *   and a file is not a row: a rollback brings the row back and cannot bring the
+     *   file back. When the caller owns the transaction, it owns the registrar, and
+     *   the reset registers its work with it. When nobody owns one, the reset opens a
+     *   transaction of its own and registers the work with that one.
+     *
      * @return the tables the reset reached.
      * @throws Exception when a table could not be emptied. The reset does not
      *   continue past the first failure — a half-done reset is not a clean state.
      */
-    suspend fun resetContent(): ContentResetResult
+    suspend fun resetContent(afterCommit: ((suspend () -> Unit) -> Unit)? = null): ContentResetResult
 }
 
 /**
@@ -41,7 +54,7 @@ interface ContentResetter {
  *
  * @param wipedTables the tables the reset reached — the ones it deleted, and the
  *   ones it emptied because the table they index was deleted. The list comes from
- *   [ProfileWipePlan], and `scripts/ci/check-profile-reset-inventory.py`
+ *   the application's wipe plan, and `scripts/ci/check-profile-reset-inventory.py`
  *   is what keeps that list and the calls the reset actually makes in step.
  */
 data class ContentResetResult(val wipedTables: List<String>)

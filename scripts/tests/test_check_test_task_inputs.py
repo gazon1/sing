@@ -81,6 +81,31 @@ tasks.withType<Test>().configureEach {
 }
 '''
 
+# A repo-relative root: `rootProject.layout.projectDirectory` is the repository, not the
+# module. The string contains `layout.projectDirectory` as a substring, so a parser that
+# takes the shorter base reads it as module-relative — resolves the root INSIDE the
+# module, sees a root that needs no declaration, and skips the tree entirely.
+REPO_RELATIVE_ROOT = '''
+tasks.withType<Test>().configureEach {
+    systemProperty(
+        "coreDomain.root",
+        rootProject.layout.projectDirectory.dir("core-domain/src/commonMain/kotlin").asFile.absolutePath,
+    )
+}
+'''
+
+DECLARED_REPO_RELATIVE_ROOT = '''
+tasks.withType<Test>().configureEach {
+    systemProperty(
+        "coreDomain.root",
+        rootProject.layout.projectDirectory.dir("core-domain/src/commonMain/kotlin").asFile.absolutePath,
+    )
+    inputs.dir(rootProject.layout.projectDirectory.dir("core-domain/src/commonMain/kotlin"))
+        .withPropertyName("coreDomainSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+'''
+
 
 def run_gate(files: dict[str, str]) -> tuple[int, str]:
     """Materialise a fake repo — script included — and run the gate against it.
@@ -133,6 +158,23 @@ class RootIsADeclaredInput(unittest.TestCase):
 
     def test_a_root_inside_the_module_needs_no_declaration(self):
         code, out = run_gate({'shared/build.gradle.kts': GOOD})
+        self.assertEqual(code, 0, out)
+
+    def test_a_repo_relative_root_without_a_declared_input_fails(self):
+        """A root that resolves against the repository is outside the module.
+
+        The fixture is the shape that hid itself: the base expression contains
+        `layout.projectDirectory` as a substring of `rootProject.layout.projectDirectory`,
+        so a parser that takes the shorter base resolves the root INSIDE the module and
+        concludes that no declaration is needed. The tree is never checked.
+        """
+        code, out = run_gate({'shared/build.gradle.kts': REPO_RELATIVE_ROOT})
+        self.assertEqual(code, 1, out)
+        self.assertIn('coreDomain.root', out)
+        self.assertIn('core-domain/src/commonMain/kotlin', out)
+
+    def test_a_repo_relative_root_with_a_declared_input_passes(self):
+        code, out = run_gate({'shared/build.gradle.kts': DECLARED_REPO_RELATIVE_ROOT})
         self.assertEqual(code, 0, out)
 
 

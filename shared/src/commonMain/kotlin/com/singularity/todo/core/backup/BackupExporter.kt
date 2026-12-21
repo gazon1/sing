@@ -17,10 +17,15 @@ import com.singularity.todo.core.database.TagGroupDao
 import com.singularity.todo.core.database.TaskDao
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.files.FileSystem
+import com.singularity.todo.core.ids.nextId
 import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.feature.ai.chat.data.ChatConversationDao
 import com.singularity.todo.feature.ai.chat.data.ChatMessageDao
 import com.singularity.todo.feature.timetracking.data.TimeEntryDao
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 
 /**
@@ -71,126 +76,65 @@ class BackupExporter(
 ) : ArchiveExporter {
     private val json = StableJson
 
+    /**
+     * The entry the payload of an export is written in.
+     *
+     * The payload of a new archive is Protobuf, and it goes into the entry of
+     * the layout that carries it: `payload.pb`. The name of the entry says what
+     * the bytes are, the way `payload.json` said it before — and the manifest
+     * says it too, and is what the reader is routed by.
+     */
+    private val payloadEntryName = BackupFormat.payloadEntryFor(BackupPayloadEncoding.PROTOBUF)
+
     override suspend fun export(options: ExportOptions): Result<BackupResult> =
         runCatchingCancellable {
             val now = clock.now().toEpochMilliseconds()
             val userId = options.userId ?: throw IllegalStateException("userId required")
-
-            // 1. Read all entities for user
-            val tasks = taskDao.listAllForUser(userId.value)
-            val notes = noteDao.listAllForUser(userId.value)
-            val projects = projectDao.listAllForUser(userId.value)
-            val tags = tagDao.listAllForUser(userId.value)
-            val attachments = attachmentDao.listAllForUser(userId.value)
-            val annotations = annotationDao.listAllForUser(userId.value)
-            val taskDeps = taskDao.listAllDependenciesForUser(userId.value)
-            val taskTagRefs = taskDao.listAllTagsForUser(userId.value)
-            val agendaViews = agendaViewDao.listAllForUser(userId.value)
-            // MR-2: 8 new entity types
-            val taskReminders = reminderDao.listAllForUser(userId.value)
-            val projectReminders = projectReminderDao.listAllForUser(userId.value)
-            val checklistItems = checklistDao.listAllForUser(userId.value)
-            val tagGroups = tagGroupDao.listAllForUser(userId.value)
-            val projectTagGroups = projectTagGroupDao.listAllForUser(userId.value)
-            val savedSearches = savedSearchDao.listAllForUser(userId.value)
-            val timeEntries = timeEntryDao.listAllForUser(userId.value)
-            // The built-in chat transcript: the conversations, and the messages
-            // that hang off them.
-            //
-            // The two are read in one snapshot, on purpose. A message hangs off
-            // a conversation by a foreign key, and that key checks the id and
-            // not the owner: the two tables have to be read together, or the
-            // transcript is a picture of two moments. Read apart, a message
-            // written while the export runs is missed — a word of the account
-            // that the archive does not carry, and nobody is told — and a
-            // conversation created while the export runs can leave a message
-            // hanging off nothing: an archive that cannot be restored.
-            //
-            // The snapshot covers this pair and nothing else: the tables read
-            // above and below are read outside it, so the archive is not one
-            // atomic picture of the account. See [ReadSnapshot] for what the
-            // transaction does and does not promise.
-            val (chatMessages, chatConversations) =
-                snapshot.read {
-                    chatMessageDao.listAllForUser(userId.value) to
-                        chatConversationDao.listAllForUser(userId.value)
-                }
-            // The transcript is checked before it is written: a message whose
-            // conversation is not among the conversations of this profile has
-            // nowhere to hang off, and an archive that carries it cannot be
-            // restored. The export says so instead of writing an archive that
-            // lies about what it holds.
-            val conversationIds = chatConversations.mapTo(HashSet()) { it.id }
-            val misplaced = chatMessages.firstOrNull { it.conversationId !in conversationIds }
-            if (misplaced != null) {
-                throw BackupPayloadError.InvalidChatTranscript(
-                    "the message '${misplaced.id}' hangs off the conversation " +
-                        "'${misplaced.conversationId}', which the account does not hold",
-                )
-            }
             val ownerId = (options.ownerId ?: options.ownerUserId)?.value
-            val profiles = if (ownerId != null) profileDao.listOwnedBy(ownerId) else profileDao.listAll()
-            // 2. Map to DTOs
-            val payload =
-                BackupPayload(
-                    schemaVersion = BackupFormat.SCHEMA_VERSION,
-                    tasks = tasks.map { it.toDto() },
-                    notes = notes.map { it.toDto() },
-                    projects = projects.map { it.toDto() },
-                    tags = tags.map { it.toDto() },
-                    attachments = attachments.map { it.toDto() },
-                    attachmentAnnotations = annotations.map { it.toDto() },
-                    taskTags = taskTagRefs.map { it.toDto() },
-                    taskDependencies = taskDeps.map { it.toDto() },
-                    agendaViews = agendaViews.map { it.toDto() },
-                    taskReminders = taskReminders.map { it.toDto() },
-                    projectReminders = projectReminders.map { it.toDto() },
-                    checklistItems = checklistItems.map { it.toDto() },
-                    tagGroups = tagGroups.map { it.toDto() },
-                    projectTagGroups = projectTagGroups.map { it.toDto() },
-                    savedSearches = savedSearches.map { it.toDto() },
-                    timeEntries = timeEntries.map { it.toDto() },
-                    profiles = profiles.map { it.toDto() },
-                    chatConversations = chatConversations.map { it.toDto() },
-                    chatMessages = chatMessages.map { it.toDto() },
-                )
+
+            // 1. Read the account — every row of it, in one snapshot.
+            //
+            // The archive used to read its tables one after another, each on
+            // its own, and only the transcript in a transaction: the archive
+            // was a picture of twenty moments, and a link read after the row
+            // it names could name a row the archive does not carry. The reads
+            // now share one transaction, so the archive is a picture of one
+            // moment of the account. See [ReadSnapshot] for what the
+            // transaction does and does not promise.
+            //
+            // The transaction covers the reads and nothing else: the copying
+            // of the attachment files and the writing of the archive happen
+            // outside it, so a slow disk does not hold the account's state.
+            val payload = snapshot.read { readAccount(userId.value, ownerId) }
+
+            // 2. The payload must hold together before it is published.
+            //
+            // A link that names a row the archive does not carry is a row the
+            // restore cannot put anywhere, and the restore would write it
+            // without saying so. The export refuses the archive instead: the
+            // previous archive stays where it is, and the person is told.
+            val problems = BackupPayloadConsistency.problems(payload)
+            if (problems.isNotEmpty()) {
+                throw BackupPayloadError.InconsistentSnapshot(problems)
+            }
 
             // 3. Serialize payload
-            val payloadBytes =
-                json
-                    .encodeToString(BackupPayload.serializer(), payload)
-                    .encodeToByteArray()
+            //
+            // The payload is written in Protobuf: the bytes are the mirror of
+            // the rows in `backup.proto`, and the manifest says so, so the
+            // reader is routed by that name and never by what the bytes look
+            // like.
+            val payloadBytes = BackupPayloadProtobuf.encode(payload)
 
             // 4. Build manifest
-            val counts =
-                EntityCounts(
-                    tasks = tasks.size,
-                    notes = notes.size,
-                    projects = projects.size,
-                    tags = tags.size,
-                    attachments = attachments.size,
-                    attachmentAnnotations = annotations.size,
-                    taskTags = taskTagRefs.size,
-                    taskDependencies = taskDeps.size,
-                    agendaViews = agendaViews.size,
-                    taskReminders = taskReminders.size,
-                    projectReminders = projectReminders.size,
-                    checklistItems = checklistItems.size,
-                    tagGroups = tagGroups.size,
-                    projectTagGroups = projectTagGroups.size,
-                    savedSearches = savedSearches.size,
-                    timeEntries = timeEntries.size,
-                    profiles = profiles.size,
-                    chatConversations = chatConversations.size,
-                    chatMessages = chatMessages.size,
-                )
             val manifest =
                 BackupDomain.buildManifest(
                     appVersion = options.appVersion,
                     nowEpochMillis = now,
                     userId = userId,
                     payloadBytes = payloadBytes,
-                    counts = counts,
+                    counts = BackupDomain.countsOf(payload),
+                    payloadEncoding = BackupPayloadEncoding.PROTOBUF,
                 )
             val manifestBytes =
                 json
@@ -206,7 +150,7 @@ class BackupExporter(
             val attachmentEntries = mutableListOf<Pair<String, String>>()
 
             if (options.includeAttachments) {
-                for (att in attachments) {
+                for (att in payload.attachments) {
                     val path = att.localPath
                     if (path != null) {
                         attachmentEntries.add("${att.id}.dat" to path)
@@ -214,41 +158,79 @@ class BackupExporter(
                 }
             }
 
-            // 6. Write zip, then move it into place.
+            // The bytes of the attachment files and the bytes the rows
+            // describe are read at two different moments: the rows in the
+            // snapshot, the files after it. A file that was rewritten in
+            // between carries bytes its row does not describe, and the
+            // archive would hold a row and a file that disagree — an archive
+            // that restores without the attachments it says it has.
             //
-            // The archive is written under a temporary name and moved over the
-            // destination only once it is whole. An export that fails half way
-            // — an attachment that is not on the disk, a disk that fills up —
-            // used to leave the destination file behind, and the next scheduled
-            // push uploads exactly that file: it is the newest one in the
-            // directory, and it is not a backup.
-            val temporary = temporarySiblingOf(options.destPath)
-            if (temporary == null) {
-                // A destination the person picked on Android is a document, not a
-                // file: there is no sibling to write next to it and no rename to
-                // make. The archive goes straight into the document.
-                codec
-                    .export(manifestBytes, payloadBytes, attachmentEntries, options.destPath, fs)
-                    .getOrThrow()
-            } else {
-                try {
-                    codec
-                        .export(manifestBytes, payloadBytes, attachmentEntries, temporary, fs)
-                        .getOrThrow()
-                    fs.move(temporary, options.destPath)
-                } finally {
-                    // A temporary file that did not become the archive is litter,
-                    // and litter in the backup directory is a file the person may see.
-                    runCatchingCancellable { fs.delete(temporary) }
+            // So the copy is watched, and the archive is refused when the
+            // bytes that went into it are not the bytes the rows name. The
+            // refusal happens while the archive is still being written, so
+            // nothing is published and the archive that was there before
+            // stays there.
+            // Only the files that are actually copied are expected: an export
+            // without attachments copies none, and expects nothing of them.
+            val copiedPaths = attachmentEntries.mapTo(mutableSetOf()) { it.second }
+            val expectations =
+                BackupPayloadConsistency.attachmentExpectations(payload).filterKeys { it in copiedPaths }
+            val copied = mutableMapOf<String, CopiedFileDigest>()
+            val digesting =
+                DigestingFileSystem(fs) { path, digest ->
+                    copied[path] = digest
+                    val problems =
+                        expectations[path].orEmpty().mapNotNull { expectation ->
+                            BackupPayloadConsistency.attachmentProblem(expectation, digest)
+                        }
+                    if (problems.isNotEmpty()) {
+                        throw BackupPayloadError.InconsistentSnapshot(problems)
+                    }
                 }
-            }
 
-            // The archive's size is asked of the filesystem, not read back out of
-            // it: `fs.readBytes` here would load the whole archive into memory a
-            // second time, which is the cost the streaming encoder exists to avoid.
+            // 6. Write the archive, then publish it.
+            //
+            // Two kinds of destination, two kinds of promise — and the
+            // difference is the destination's own, not the archive's.
+            //
+            // A **file** on the device's own disk is written under a temporary
+            // sibling and moved over the destination only once it is whole.
+            // The destination is then either the old archive or the new one,
+            // never half of each other. An export that fails half way — an
+            // attachment that is not on the disk, a disk that fills up — used to
+            // leave the destination file behind, and the next scheduled push
+            // uploads exactly that file: it is the newest one in the directory,
+            // and it is not a backup.
+            //
+            // A **document** in somebody else's provider has no sibling to write
+            // beside it and no rename to make. There the archive is built in
+            // the app's own storage, checked there, and only then copied into
+            // the document — a document that is new. The copy into a provider's
+            // document is not atomic, and nobody pretends it is: what the
+            // staging buys is that the archive is whole, and checked, before
+            // the document is touched at all.
             val byteSize =
-                fs.stat(options.destPath)?.sizeBytes
-                    ?: throw BackupStorageError.FileNotFound(options.destPath)
+                if (isDocumentDestination(options.destPath)) {
+                    publishToDocument(
+                        options,
+                        manifestBytes,
+                        payloadBytes,
+                        attachmentEntries,
+                        expectations,
+                        copied,
+                        digesting,
+                    )
+                } else {
+                    publishToFile(
+                        options,
+                        manifestBytes,
+                        payloadBytes,
+                        attachmentEntries,
+                        expectations,
+                        copied,
+                        digesting,
+                    )
+                }
 
             // The change that follows this snapshot.
             //
@@ -268,6 +250,433 @@ class BackupExporter(
                 byteSize = byteSize,
             )
         }
+
+    /**
+     * The archive goes to a file on the device's own disk.
+     *
+     * The archive is written under a temporary sibling and moved over the
+     * destination only once it is whole, so the destination is either the old
+     * archive or the new one — never half of each other. The temporary file is
+     * deleted on every path, the failure and the cancellation alike.
+     *
+     * @return the size of the published archive.
+     */
+    private suspend fun publishToFile(
+        options: ExportOptions,
+        manifestBytes: ByteArray,
+        payloadBytes: ByteArray,
+        attachmentEntries: List<Pair<String, String>>,
+        expectations: Map<String, List<AttachmentBytesExpectation>>,
+        copied: Map<String, CopiedFileDigest>,
+        digesting: FileSystem,
+    ): Long {
+        val temporary = "${options.destPath}$TEMPORARY_SUFFIX"
+        try {
+            codec
+                .export(
+                    manifestBytes,
+                    payloadBytes,
+                    payloadEntryName,
+                    attachmentEntries,
+                    temporary,
+                    digesting,
+                ).getOrThrow()
+            // A file that was not read to its end has no digest, and a
+            // file whose bytes were never verified must not go into an
+            // archive that says it holds the file.
+            refuseAFileThatWasNotRead(expectations, copied)
+            fs.move(temporary, options.destPath)
+        } finally {
+            // A temporary file that did not become the archive is litter,
+            // and litter in the backup directory is a file the person may
+            // see. The cleanup happens even when the export was
+            // cancelled: `NonCancellable` keeps the deletion from being
+            // cut short by the very cancellation that is being handled.
+            withContext(NonCancellable) {
+                runCatchingCancellable { fs.delete(temporary) }
+            }
+        }
+
+        // The archive's size is asked of the filesystem, not read back out of
+        // it: `fs.readBytes` here would load the whole archive into memory a
+        // second time, which is the cost the streaming encoder exists to avoid.
+        return fs.stat(options.destPath)?.sizeBytes
+            ?: throw BackupStorageError.FileNotFound(options.destPath)
+    }
+
+    /**
+     * The archive goes to a document in somebody else's provider.
+     *
+     * ## What happens, in this order
+     *
+     * 1. The archive is built in the app's own storage, under a unique name,
+     *    and the copied attachments are checked there. A failure here touches
+     *    the document not at all.
+     * 2. The destination is checked: a document that already holds bytes is a
+     *    document somebody else wrote, and the export publishes into a **new**
+     *    document — never over one that is there. The question is asked just
+     *    before the publication, so the document is untouched until the
+     *    archive is whole, and the answer is fresh.
+     * 3. The staged archive is copied into the document, in pieces.
+     * 4. The staged file is deleted, on every path.
+     *
+     * ## What this does not promise
+     *
+     * The copy into a provider's document is not atomic: the provider decides
+     * what a write means, and a copy that dies half way can leave half an
+     * archive in the document. What the staging buys is that the archive is
+     * whole, and checked, before the document is opened for writing — and that
+     * a document which was there before is never the one that is written.
+     *
+     * @return the size of the published archive.
+     */
+    private suspend fun publishToDocument(
+        options: ExportOptions,
+        manifestBytes: ByteArray,
+        payloadBytes: ByteArray,
+        attachmentEntries: List<Pair<String, String>>,
+        expectations: Map<String, List<AttachmentBytesExpectation>>,
+        copied: Map<String, CopiedFileDigest>,
+        digesting: FileSystem,
+    ): Long {
+        val staging = stagingPath()
+        try {
+            codec
+                .export(
+                    manifestBytes,
+                    payloadBytes,
+                    payloadEntryName,
+                    attachmentEntries,
+                    staging,
+                    digesting,
+                ).getOrThrow()
+            // The refusal happens while the archive is still in the app's own
+            // storage: the document is not opened, and nothing is published.
+            refuseAFileThatWasNotRead(expectations, copied)
+            val byteSize =
+                fs.stat(staging)?.sizeBytes
+                    ?: throw BackupStorageError.FileNotFound(staging)
+            // The URI alone does not prove that a document is new: the
+            // provider does. A document that already holds bytes is
+            // somebody's file, and the export says so instead of
+            // overwriting it.
+            //
+            // The question is asked here, after the archive is whole and
+            // checked and just before the document is opened: until then the
+            // document is not touched at all, and the answer is fresh — the
+            // document may have been filled by somebody else while the
+            // archive was being built.
+            refuseADocumentThatAlreadyHoldsBytes(options.destPath)
+            publishStagedArchive(staging, options.destPath)
+            return byteSize
+        } finally {
+            // The staged archive is litter once it has been published, and
+            // it is litter when the export failed too. The cleanup happens
+            // even when the export was cancelled: `NonCancellable` keeps the
+            // deletion from being cut short by the very cancellation that is
+            // being handled.
+            withContext(NonCancellable) {
+                runCatchingCancellable { fs.delete(staging) }
+            }
+        }
+    }
+
+    /**
+     * The staged archive goes into the document, in pieces.
+     *
+     * The bytes are copied from the staged file to the document through the
+     * filesystem's own streams: the archive is never whole in memory, on
+     * either side of the copy.
+     *
+     * A copy that fails leaves the document half written. The document was
+     * new, so it is deleted when the provider lets it be deleted — and when it
+     * does not, the partial document stays, and the export still fails with
+     * the failure that actually happened: a cleanup that fails never replaces
+     * the reason the export failed.
+     *
+     * The close is part of the copy: the last piece of the archive is still
+     * in the provider's buffer until the stream is closed, so a close that
+     * failed is a failure of the export — the document may hold a truncated
+     * archive, and the export says so instead of reporting a success that is
+     * not there. A close that fails while the copy already failed does not
+     * replace the failure that made the copy fail.
+     *
+     * The copy is cancellable: the person's cancel is checked between two
+     * chunks and once more after the last write, so a cancelled export does
+     * not go on writing the archive into a document nobody is waiting for
+     * anymore. A cancelled copy leaves the publication unfinished — the
+     * document is half written — so the document is taken away when the
+     * provider lets it go, and the cancellation is what the export reports.
+     */
+    private suspend fun publishStagedArchive(
+        staging: String,
+        destination: String,
+    ) {
+        // Whether the document was opened for writing, and whether the copy of
+        // the archive into it finished: a document that was never opened is
+        // not half written, and a document that is not ours must not be taken
+        // away.
+        var opened = false
+        var copied = false
+        // The failure of the close that makes the bytes real. It is kept here
+        // and raised after the cleanup, so that it neither masks a failure
+        // that already happened nor is lost: a close that failed means the
+        // document may hold a truncated archive, and the export must not say
+        // "Backup created" about that.
+        var closeFailure: Throwable? = null
+        try {
+            val source = fs.openRead(staging)
+            try {
+                val out = fs.openWrite(destination)
+                opened = true
+                try {
+                    val buffer = ByteArray(COPY_CHUNK_BYTES)
+                    while (true) {
+                        // The copy is a long operation in somebody else's
+                        // storage, and the person's cancel has to land
+                        // between two chunks — not after the whole archive
+                        // has been written into the document.
+                        currentCoroutineContext().ensureActive()
+                        val read = source.read(buffer, 0, buffer.size)
+                        if (read < 0) break
+                        out.write(buffer, 0, read)
+                    }
+                    // The archive is whole in the stream, but not in the
+                    // provider's storage yet: the cancel is checked once
+                    // more, before the copy counts as finished.
+                    currentCoroutineContext().ensureActive()
+                } finally {
+                    // Closing is what makes the bytes real: the last piece of
+                    // the archive is still in the provider's buffer until the
+                    // stream is closed. The stream is closed even when the
+                    // copy failed: the provider holds the document open until
+                    // it is, and a document that is still open cannot be taken
+                    // away.
+                    closeFailure = runCatchingCancellable { out.close() }.exceptionOrNull()
+                }
+                // The copy is finished and the stream is closed — only now
+                // is the publication a publication. A cancel that landed
+                // after the last write still fails the export, and the
+                // document it wrote into is still taken away: an export
+                // that was cancelled must not leave a document behind that
+                // nobody was told about.
+                currentCoroutineContext().ensureActive()
+                // A close that failed means the archive may be truncated:
+                // the copy is not finished, whatever the loop said.
+                copied = closeFailure == null
+            } finally {
+                runCatchingCancellable { source.close() }
+            }
+        } finally {
+            // The document was new, and the copy left it half written: it is
+            // closed by now, so the provider can be asked to take it away.
+            // The cleanup happens on the cancelled copy too — the finally
+            // block runs on the way out — and it never replaces the failure
+            // that made the copy fail.
+            if (opened && !copied) {
+                removeTheHalfWrittenDocument(destination)
+            }
+        }
+        // A close that failed is the export's failure: the export does not
+        // report a success about a document that may hold half an archive.
+        closeFailure?.let { throw it }
+    }
+
+    /**
+     * The half-written document, taken away if the provider lets it go.
+     *
+     * The document was written into by this export, and the copy left it half
+     * written. It is closed by now, so the provider can be asked to take it
+     * away; the one that does not let it go leaves it where it is — the export
+     * does not promise a cleanup the provider does not support, and the
+     * failure of the cleanup does not replace the failure of the copy.
+     *
+     * A document this export never opened is not taken away: the export does
+     * not know whether it made that document or found it there, and a document
+     * it did not touch is not its to delete. A document it did open, it also
+     * emptied — and an emptied document is worse than a half-written one.
+     */
+    private suspend fun removeTheHalfWrittenDocument(destination: String) {
+        runCatchingCancellable {
+            withContext(NonCancellable) { fs.delete(destination) }
+        }
+    }
+
+    /**
+     * The file the archive is built in before it is published to a document.
+     *
+     * It lives in the app's own storage, under a name of its own: two exports
+     * at the same time, or an export that is retried, must not write into the
+     * same staged file. The name is not a `.zip`, so the scan of the backup
+     * directory — which looks for archives — never sees it.
+     */
+    private fun stagingPath(): String = "$backupDir/$STAGING_DIR/${nextId()}$TEMPORARY_SUFFIX"
+
+    /**
+     * The refusal for a destination that already holds bytes.
+     *
+     * The document the export is given is supposed to be a new one — the
+     * create-document flow makes it, and a name that is taken becomes another
+     * document rather than a replacement. The URI cannot prove that, so the
+     * provider is asked: a document that already holds bytes is somebody's
+     * file, and this export does not write into it.
+     *
+     * The check has two pieces of evidence, because one is not enough: the
+     * size the provider reports, and the bytes the document yields. A
+     * provider that does not report a size answers 0 for a document it knows
+     * nothing about — and 0 is what an empty document answers too — so the
+     * document's own bytes are what a size-less provider is asked for.
+     *
+     * An **empty** document is the limit of what the platform can say: a
+     * provider does not tell a document that was just created from a document
+     * that was there before and happened to be empty, so the export cannot
+     * tell them apart. What makes the document new is the flow that made it
+     * — the create-document dialog — and this check is the second line of
+     * defence, not the first.
+     *
+     * The question is asked just before the publication: until then the
+     * document is not touched at all, and the answer is fresh — the document
+     * may have been filled by somebody else while the archive was being
+     * built. The document is only read here; it is never written.
+     */
+    private suspend fun refuseADocumentThatAlreadyHoldsBytes(destination: String) {
+        // The provider's answer about the size is the first evidence: a
+        // document that already holds bytes is somebody's file.
+        val size = fs.stat(destination)?.sizeBytes
+        if (size != null && size > 0L) {
+            throw BackupStorageError.DestinationNotEmpty(destination)
+        }
+        // A provider that does not report a size answers 0 for a document it
+        // knows nothing about — and 0 is what an empty document answers too.
+        // The document's own bytes are the second evidence: a document that
+        // yields a byte holds bytes, whatever the provider said about its
+        // size. Without it, the export would open a document that holds an
+        // archive and truncate it — the one thing it must never do, and the
+        // one thing the read prevents as far as the provider lets it.
+        if (theDocumentHoldsAByte(destination)) {
+            throw BackupStorageError.DestinationNotEmpty(destination)
+        }
+    }
+
+    /**
+     * Whether the document yields at least one byte.
+     *
+     * A provider that will not let the document be read cannot be asked at
+     * all, and the answer it gives is the answer of the create-document flow:
+     * the document is new. The export does not fail on a provider it cannot
+     * question — it fails on a document it can see holding bytes.
+     *
+     * That is the hole in the check, and it is named rather than hidden: a
+     * provider that reports no size **and** refuses to let the document be
+     * read gives the export no evidence at all, and such a document is
+     * treated as empty — and opened for writing with a truncating mode. It
+     * is truncated. Failing closed instead would break every provider that
+     * cannot hand out an empty document for reading, and an export that
+     * always fails is not an export.
+     */
+    private fun theDocumentHoldsAByte(destination: String): Boolean =
+        runCatchingCancellable {
+            val source = fs.openRead(destination)
+            try {
+                val buffer = ByteArray(1)
+                // A source that answers 0 for a one-byte read has not said
+                // that the document is empty — the project's own `ByteSource`
+                // allows a short read that is not the end of the stream. Only
+                // a byte that was really read is a byte the document holds.
+                source.read(buffer, 0, 1) > 0
+            } finally {
+                runCatchingCancellable { source.close() }
+            }
+        }.getOrDefault(false)
+
+    /**
+     * The account's rows, read in one snapshot, and the archive they make.
+     *
+     * ## What is in here
+     *
+     * Every table the archive carries, read inside one read transaction, and
+     * the payload they make. The transaction is the contract: the archive is
+     * a picture of one moment of the account, not of twenty.
+     *
+     * ## The transcript
+     *
+     * The two tables of the transcript are read together, and the transcript
+     * is checked before it is written: a message whose conversation is not
+     * among the conversations of this profile has nowhere to hang off, and an
+     * archive that carries it cannot be restored.
+     *
+     * ## The links
+     *
+     * The links are checked before the archive is written — see
+     * [BackupPayloadConsistency].
+     */
+    private suspend fun readAccount(
+        userId: String,
+        ownerId: String?,
+    ): BackupPayload {
+        val tasks = taskDao.listAllForUser(userId)
+        val notes = noteDao.listAllForUser(userId)
+        val projects = projectDao.listAllForUser(userId)
+        val tags = tagDao.listAllForUser(userId)
+        val attachments = attachmentDao.listAllForUser(userId)
+        val annotations = annotationDao.listAllForUser(userId)
+        val taskDeps = taskDao.listAllDependenciesForUser(userId)
+        val taskTagRefs = taskDao.listAllTagsForUser(userId)
+        val agendaViews = agendaViewDao.listAllForUser(userId)
+        val taskReminders = reminderDao.listAllForUser(userId)
+        val projectReminders = projectReminderDao.listAllForUser(userId)
+        val checklistItems = checklistDao.listAllForUser(userId)
+        val tagGroups = tagGroupDao.listAllForUser(userId)
+        val projectTagGroups = projectTagGroupDao.listAllForUser(userId)
+        val savedSearches = savedSearchDao.listAllForUser(userId)
+        val timeEntries = timeEntryDao.listAllForUser(userId)
+        // The built-in chat transcript: the messages, and the conversations
+        // they hang off. The two are read together, on purpose: a message
+        // hangs off a conversation by a foreign key, and that key checks the
+        // id and not the owner.
+        val chatMessages = chatMessageDao.listAllForUser(userId)
+        val chatConversations = chatConversationDao.listAllForUser(userId)
+        val profiles = if (ownerId != null) profileDao.listOwnedBy(ownerId) else profileDao.listAll()
+
+        // The transcript is checked before it is written: a message whose
+        // conversation is not among the conversations of this profile has
+        // nowhere to hang off, and an archive that carries it cannot be
+        // restored. The export says so instead of writing an archive that
+        // lies about what it holds.
+        val conversationIds = chatConversations.mapTo(HashSet()) { it.id }
+        val misplaced = chatMessages.firstOrNull { it.conversationId !in conversationIds }
+        if (misplaced != null) {
+            throw BackupPayloadError.InvalidChatTranscript(
+                "the message '${misplaced.id}' hangs off the conversation " +
+                    "'${misplaced.conversationId}', which the account does not hold",
+            )
+        }
+
+        val payload =
+            BackupPayload(
+                schemaVersion = BackupFormat.json_schema_version,
+                tasks = tasks.map { it.toDto() },
+                notes = notes.map { it.toDto() },
+                projects = projects.map { it.toDto() },
+                tags = tags.map { it.toDto() },
+                attachments = attachments.map { it.toDto() },
+                attachmentAnnotations = annotations.map { it.toDto() },
+                taskTags = taskTagRefs.map { it.toDto() },
+                taskDependencies = taskDeps.map { it.toDto() },
+                agendaViews = agendaViews.map { it.toDto() },
+                taskReminders = taskReminders.map { it.toDto() },
+                projectReminders = projectReminders.map { it.toDto() },
+                checklistItems = checklistItems.map { it.toDto() },
+                tagGroups = tagGroups.map { it.toDto() },
+                projectTagGroups = projectTagGroups.map { it.toDto() },
+                savedSearches = savedSearches.map { it.toDto() },
+                timeEntries = timeEntries.map { it.toDto() },
+                profiles = profiles.map { it.toDto() },
+                chatConversations = chatConversations.map { it.toDto() },
+                chatMessages = chatMessages.map { it.toDto() },
+            )
+        return payload
+    }
 
     /**
      * Writes the change that follows the snapshot, and records where the backup
@@ -347,7 +756,7 @@ class BackupExporter(
     ) {
         val delta =
             BackupDelta(
-                schemaVersion = BackupFormat.SCHEMA_VERSION,
+                schemaVersion = BackupFormat.json_schema_version,
                 cursor = now,
                 payload = payload,
             )
@@ -362,8 +771,11 @@ class BackupExporter(
             fs.move(temporary, deltaPath)
         } finally {
             // A temporary file that did not become the change is litter, and
-            // litter in the backup directory is a file the person may see.
-            runCatchingCancellable { fs.delete(temporary) }
+            // litter in the backup directory is a file the person may see. The
+            // cleanup happens even when the export was cancelled.
+            withContext(NonCancellable) {
+                runCatchingCancellable { fs.delete(temporary) }
+            }
         }
 
         val entries =
@@ -425,23 +837,55 @@ class BackupExporter(
     }
 
     /**
-     * The file the archive is written to before it is moved over the
-     * destination, or `null` when the destination has no sibling to write one
-     * next to.
+     * Whether the destination is a document in somebody else's provider.
      *
-     * A `content://` URI is a document in somebody else's provider: the
-     * provider owns the name, there is no directory to put a temporary file
-     * in, and a rename is not a thing a document does. Writing the archive
-     * beside it and moving it over it cannot work, so the document is written
-     * directly — which is what the export did before the temporary file
-     * existed, and what the Android picker needs.
+     * A `content://` URI is a document: the provider owns the name, there is
+     * no directory to put a temporary file in, and a rename is not a thing a
+     * document does. The archive is therefore staged in the app's own storage
+     * and copied in — see [publishToDocument].
      */
-    private fun temporarySiblingOf(destPath: String): String? =
-        if (destPath.startsWith("content:")) null else "$destPath$TEMPORARY_SUFFIX"
+    private fun isDocumentDestination(destPath: String): Boolean = destPath.startsWith("content:")
+
+    /**
+     * The refusal for a file that was copied but not read to its end.
+     *
+     * ## Why this is asked
+     *
+     * The bytes of a file are checked against the row that describes them,
+     * and the check runs when the file has been read to its end — a digest of
+     * half a file is not the digest of the file. So a file that was opened
+     * and never read to the end has no digest at all, and an archive that
+     * carried it would carry bytes nobody compared with anything.
+     *
+     * A copy that failed outright is reported by the failure itself, and it
+     * never reaches this check: the check is for the file that was copied
+     * *as if* it were whole and was not.
+     */
+    private fun refuseAFileThatWasNotRead(
+        expectations: Map<String, List<AttachmentBytesExpectation>>,
+        copied: Map<String, CopiedFileDigest>,
+    ) {
+        val unread = expectations.keys - copied.keys
+        if (unread.isNotEmpty()) {
+            throw BackupPayloadError.InconsistentSnapshot(
+                unread.map { path -> "the file '$path' was not read to its end" },
+            )
+        }
+    }
 
     private companion object {
         /** The suffix of the file the change is written to, beside the snapshot. */
         const val DELTA_SUFFIX = ".delta"
+
+        /**
+         * The directory the archive is staged in before it is published to a
+         * document.
+         *
+         * It is a directory of its own, so the scan of the backup directory —
+         * which looks for archives — sees a directory and not a file, and the
+         * staged archive is not a backup anybody could push.
+         */
+        const val STAGING_DIR = ".staging"
 
         /**
          * The suffix of the file that is written before it is moved into place.
@@ -450,5 +894,8 @@ class BackupExporter(
          * half-written archive must not be one of the files that scan finds.
          */
         const val TEMPORARY_SUFFIX = ".tmp"
+
+        /** How many bytes are copied into the document at a time. */
+        const val COPY_CHUNK_BYTES = 64 * 1024
     }
 }

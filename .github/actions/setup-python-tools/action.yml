@@ -1,44 +1,9 @@
 name: 'Setup gate tooling'
 description: >-
-  Install the gate suite's Python package (editable from scripts/src/) into a
-  venv, and make the external binaries (actionlint, shellcheck, yamllint, lychee,
-  ktlint, rumdl, ...) available through mise (see mise.toml). The versions are
-  pinned in mise.toml, so local and CI runs agree.
-
-inputs:
-  python-version:
-    description: Python version for the venv
-    required: false
-    default: '3.12'
-  extra-packages:
-    description: Space-separated pip requirements to install alongside scripts/src.
-    required: false
-    default: ''
-  with-yaml-lint:
-    description: Kept for compatibility; yamllint is provided by mise.
-    required: false
-    default: 'true'
-  with-action-lint:
-    description: Kept for compatibility; actionlint and shellcheck are provided by mise.
-    required: false
-    default: 'true'
-  with-link-lint:
-    description: Kept for compatibility; lychee is provided by mise.
-    required: false
-    default: 'true'
-  with-kt-lint:
-    description: Kept for compatibility; ktlint is provided by mise.
-    required: false
-    default: 'false'
-  with-md-lint:
-    description: Kept for compatibility; rumdl is provided by mise.
-    required: false
-    default: 'false'
-
-outputs:
-  venv-bin:
-    description: The venv's bin directory
-    value: ${{ steps.venv.outputs.bin }}
+  Synchronize the scripts/src uv project and make the external binaries
+  (actionlint, shellcheck, yamllint, lychee, ktlint, rumdl, ...) available
+  through mise (see mise.toml). Local and CI runs read the same uv.lock and
+  external tool pins.
 
 runs:
   using: composite
@@ -49,29 +14,17 @@ runs:
     # the real latest release itself (https://mise.jdx.dev/VERSION) and the
     # download URL is one that exists. The gate-tool pins live in mise.toml;
     # mise itself is not pinned, same as the other mise-action call in ci.yml.
-    - uses: jdx/mise-action@v2
+    - uses: jdx/mise-action@v4
       with:
         install: true
         cache: true
 
-    - uses: astral-sh/setup-uv@v5
-      with:
-        python-version: ${{ inputs.python-version }}
-        enable-cache: true
-
-    - name: Create the venv and install the gate suite
-      id: venv
+    - name: Synchronize the Python project
       shell: bash
       run: |
         set -euo pipefail
-        VENV="$HOME/ci-venv"
-        uv venv "$VENV"
-        # shellcheck disable=SC2086
-        VIRTUAL_ENV="$VENV" uv pip install --editable scripts/src/ -r scripts/documentation/requirements.txt ${{ inputs.extra-packages }}
-        echo "bin=$VENV/bin" >> "$GITHUB_OUTPUT"
-        echo "$VENV/bin" >> "$GITHUB_PATH"
-        # mise shims must be on PATH for later steps too.
-        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        uv sync --project scripts/src --group docs --locked
+        echo "$GITHUB_WORKSPACE/scripts/src/.venv/bin" >> "$GITHUB_PATH"
 
     # The gate package and the traceability package have to be importable after
     # this action: the gates import them, and a gate that fails on an ImportError
@@ -80,11 +33,11 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        python3 -c "import sgate" || {
-          echo "::error ::sgate is not importable after this action"
+        "scripts/src/.venv/bin/python" -c "import sgate, sgate.gatekit" || {
+          echo "::error ::sgate or sgate.gatekit is not importable after this action"
           exit 1
         }
-        python3 -c "import traceability" || {
+        "scripts/src/.venv/bin/python" -c "import traceability" || {
           echo "::error ::traceability is not importable after this action"
           exit 1
         }

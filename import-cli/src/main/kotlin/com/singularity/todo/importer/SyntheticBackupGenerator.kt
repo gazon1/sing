@@ -1,17 +1,29 @@
 package com.singularity.todo.importer
 
-import com.singularity.todo.core.backup.BackupDomain
+import com.singularity.todo.core.backup.AgendaViewDto
 import com.singularity.todo.core.backup.BackupFormat
 import com.singularity.todo.core.backup.BackupPayload
 import com.singularity.todo.core.backup.ChecklistItemDto
 import com.singularity.todo.core.backup.NoteDto
 import com.singularity.todo.core.backup.ProjectDto
+import com.singularity.todo.core.backup.ProjectReminderDto
+import com.singularity.todo.core.backup.ProjectTagGroupDto
+import com.singularity.todo.core.backup.SavedSearchDto
 import com.singularity.todo.core.backup.TagDto
+import com.singularity.todo.core.backup.TagGroupDto
 import com.singularity.todo.core.backup.TaskDependencyDto
 import com.singularity.todo.core.backup.TaskDto
+import com.singularity.todo.core.backup.TaskReminderDto
 import com.singularity.todo.core.backup.TaskTagDto
+import com.singularity.todo.core.backup.TimeEntryDto
+import com.singularity.todo.feature.agenda.domain.logic.AgendaPresets
+import com.singularity.todo.feature.agenda.domain.model.toSectionsJson
 import kotlinx.datetime.LocalTime
 import kotlinx.serialization.Serializable
+import org.jgrapht.generate.GnmRandomGraphGenerator
+import org.jgrapht.graph.DefaultEdge
+import org.jgrapht.graph.SimpleGraph
+import org.jgrapht.util.SupplierUtil
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -44,6 +56,13 @@ data class GenerateParams(
     val dependencyDensity: Double,
     val notes: Int,
     val checklistItems: Int,
+    val agendaViews: Int = 0,
+    val taskReminders: Int = 0,
+    val projectReminders: Int = 0,
+    val tagGroups: Int = 0,
+    val projectTagGroups: Int = 0,
+    val savedSearches: Int = 0,
+    val timeEntries: Int = 0,
     /** Share of tasks that carry a due date, `0.0..1.0`. */
     val dueDateShare: Double = 0.75,
     /** First day of the due-date window, inclusive, as an offset in days from the base epoch. */
@@ -74,6 +93,8 @@ data class GenerateManifest(
     val actualCounts: ActualCounts,
     val schemaVersion: Int,
     val payloadChecksum: String,
+    /** Schema version of the scenario config this dataset was generated from; null for flat-flag runs. */
+    val configVersion: Int? = null,
 )
 
 @Serializable
@@ -85,8 +106,20 @@ data class ActualCounts(
     val checklistItems: Int,
     val taskDependencies: Int,
     val taskTags: Int,
+    val agendaViews: Int = 0,
+    val taskReminders: Int = 0,
+    val projectReminders: Int = 0,
+    val tagGroups: Int = 0,
+    val projectTagGroups: Int = 0,
+    val savedSearches: Int = 0,
+    val timeEntries: Int = 0,
 )
 
+/**
+ * The logical result of generation. Its [manifest] is generation metadata only:
+ * [GenerateManifest.payloadChecksum] is finalized by [SyntheticBackupPreparation],
+ * so consumers that need the published checksum must use [PreparedDataset].
+ */
 data class GeneratedDataset(val payload: BackupPayload, val manifest: GenerateManifest)
 
 /** Everything a named profile fixes besides its task count. */
@@ -100,7 +133,7 @@ data class ProfileComposition(
     val checklistItems: Int,
 )
 
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LargeClass")
 object SyntheticBackupGenerator {
     private const val BASE_EPOCH_MS = 1_735_689_600_000L // 2025-01-01T00:00:00Z
     private const val DAY_MS = 86_400_000L
@@ -188,20 +221,58 @@ object SyntheticBackupGenerator {
         )
     }
 
+    /**
+     * The built-in custom defaults, for callers that pass no profile: only
+     * `seed` and `tasks` are required, the rest keep their `GenerateParams`
+     * defaults.
+     */
+    fun customDefaults(
+        seed: Long,
+        tasks: Int,
+    ): GenerateParams =
+        GenerateParams(
+            seed = seed,
+            tasks = tasks,
+            projects = 0,
+            taskHierarchyDepth = 1,
+            subtaskShare = 0.0,
+            tags = 0,
+            dependencyDensity = 0.0,
+            notes = 0,
+            checklistItems = 0,
+        )
+
     fun generate(params: GenerateParams): GeneratedDataset {
         validate(params)
         val random = Random(params.seed)
-        val projects = generateProjects(params, random)
-        val tags = generateTags(params)
-        val tasks = generateTasks(params, projects, random)
+        // A separate, explicitly seeded random stream for decorative text. It never
+        // feeds the kotlin.random.Random stream above, so provider call order cannot
+        // perturb IDs, references, dates, status, priority or other domain fields.
+        val textProvider = SyntheticBackupDataProvider(params.seed xor 0x5EED_F00D_1234_5678L)
+        val projects = generateProjects(params, random, textProvider)
+        val tagGroups = generateTagGroups(params, textProvider)
+        val tags = generateTags(params, tagGroups, random, textProvider)
+        val tasks = generateTasks(params, projects, random, textProvider)
         val taskTags = generateTaskTags(tasks, tags, random)
-        val dependencies = generateDependencies(tasks, params, random)
-        val notes = generateNotes(params, tasks, projects, random)
-        val checklistItems = generateChecklistItems(params, tasks, random)
+        val notes = generateNotes(params, tasks, projects, random, textProvider)
+        val checklistItems = generateChecklistItems(params, tasks, random, textProvider)
+        val agendaViews = generateAgendaViews(params, textProvider)
+        val taskReminders = generateTaskReminders(params, tasks, agendaViews, random)
+        val projectReminders = generateProjectReminders(params, projects)
+        val projectTagGroups = generateProjectTagGroups(params, projects, tagGroups)
+        val savedSearches = generateSavedSearches(params, textProvider)
+        val timeEntries = generateTimeEntries(params, tasks)
+        // Dependencies use an independent deterministic RNG (derived from seed), so dependency
+        // generation does not consume the main Random stream. This keeps dependency selection
+        // independent, but it also means v3 shifts the main-stream positions for generators that
+        // previously ran after dependencies in v2 (notes/checklistItems/taskReminders). v3
+        // therefore intentionally changes dependency edges and those post-dependency random fields
+        // relative to v2; see GENERATOR_VERSION.
+        val dependencies = generateDependencies(tasks, params)
 
         val payload =
             BackupPayload(
-                schemaVersion = BackupFormat.SCHEMA_VERSION,
+                schemaVersion = BackupFormat.json_schema_version,
                 tasks = tasks,
                 notes = notes,
                 projects = projects,
@@ -209,34 +280,51 @@ object SyntheticBackupGenerator {
                 taskTags = taskTags,
                 taskDependencies = dependencies,
                 checklistItems = checklistItems,
+                agendaViews = agendaViews,
+                taskReminders = taskReminders,
+                projectReminders = projectReminders,
+                tagGroups = tagGroups,
+                projectTagGroups = projectTagGroups,
+                savedSearches = savedSearches,
+                timeEntries = timeEntries,
             )
-
-        val payloadBytes =
-            com.singularity.todo.core.serialization.StableJson
-                .encodeToString(BackupPayload.serializer(), payload)
-                .encodeToByteArray()
-        val checksum = BackupDomain.sha256Hex(payloadBytes)
 
         val manifest =
             GenerateManifest(
                 seed = params.seed,
                 profile = params.profile,
                 params = params,
-                actualCounts =
-                    ActualCounts(
-                        tasks = payload.tasks.size,
-                        projects = payload.projects.size,
-                        tags = payload.tags.size,
-                        notes = payload.notes.size,
-                        checklistItems = payload.checklistItems.size,
-                        taskDependencies = payload.taskDependencies.size,
-                        taskTags = payload.taskTags.size,
-                    ),
+                actualCounts = actualCountsOf(payload),
                 schemaVersion = payload.schemaVersion,
-                payloadChecksum = checksum,
+                payloadChecksum = "",
             )
         return GeneratedDataset(payload, manifest)
     }
+
+    /**
+     * The counts of the payload that was generated.
+     *
+     * The sidecar carries these counts, and the sidecar is checked against
+     * the payload it is published with — one function for both, so the two
+     * cannot drift apart.
+     */
+    fun actualCountsOf(payload: BackupPayload): ActualCounts =
+        ActualCounts(
+            tasks = payload.tasks.size,
+            projects = payload.projects.size,
+            tags = payload.tags.size,
+            notes = payload.notes.size,
+            checklistItems = payload.checklistItems.size,
+            taskDependencies = payload.taskDependencies.size,
+            taskTags = payload.taskTags.size,
+            agendaViews = payload.agendaViews.size,
+            taskReminders = payload.taskReminders.size,
+            projectReminders = payload.projectReminders.size,
+            tagGroups = payload.tagGroups.size,
+            projectTagGroups = payload.projectTagGroups.size,
+            savedSearches = payload.savedSearches.size,
+            timeEntries = payload.timeEntries.size,
+        )
 
     fun validate(params: GenerateParams) {
         require(params.tasks > 0) { "tasks must be > 0" }
@@ -247,6 +335,24 @@ object SyntheticBackupGenerator {
         require(params.dependencyDensity in 0.0..1.0) { "dependencyDensity must be in 0.0..1.0" }
         require(params.notes >= 0) { "notes must be >= 0" }
         require(params.checklistItems >= 0) { "checklistItems must be >= 0" }
+        require(params.agendaViews >= 0) { "agendaViews must be >= 0" }
+        require(params.taskReminders >= 0) { "taskReminders must be >= 0" }
+        require(params.projectReminders >= 0) { "projectReminders must be >= 0" }
+        require(params.tagGroups >= 0) { "tagGroups must be >= 0" }
+        require(params.projectTagGroups >= 0) { "projectTagGroups must be >= 0" }
+        require(params.savedSearches >= 0) { "savedSearches must be >= 0" }
+        require(params.timeEntries >= 0) { "timeEntries must be >= 0" }
+        if (params.projectTagGroups > 0) {
+            require(params.projects > 0 && params.tagGroups > 0) {
+                "projectTagGroups requires projects and tagGroups"
+            }
+            require(params.projectTagGroups.toLong() <= params.projects.toLong() * params.tagGroups.toLong()) {
+                "projectTagGroups exceeds available project/tagGroup pairs"
+            }
+        }
+        if (params.taskReminders > 0) require(params.tasks > 0) { "taskReminders requires tasks" }
+        if (params.projectReminders > 0) require(params.projects > 0) { "projectReminders requires projects" }
+        if (params.timeEntries > 0) require(params.tasks > 0) { "timeEntries requires tasks" }
         require(params.dueDateShare in 0.0..1.0) { "dueDateShare must be in 0.0..1.0" }
         require(params.dueDateWindowStartDays < params.dueDateWindowEndDays) {
             "dueDateWindowStartDays must be below dueDateWindowEndDays"
@@ -275,6 +381,7 @@ object SyntheticBackupGenerator {
     private fun generateProjects(
         params: GenerateParams,
         random: Random,
+        textProvider: SyntheticBackupDataProvider,
     ): List<ProjectDto> =
         List(params.projects) { index ->
             val id = deterministicId("project", index, params.seed)
@@ -290,9 +397,9 @@ object SyntheticBackupGenerator {
             val createdAt = BASE_EPOCH_MS + index * 1_000L
             ProjectDto(
                 id = id,
-                name = "Project ${index + 1}",
+                name = textProvider.projectName(),
                 color = deterministicColor(index, params.seed),
-                description = "Synthetic project ${index + 1}",
+                description = textProvider.projectDescription(),
                 createdAt = createdAt,
                 updatedAt = createdAt + 500L,
                 parentId = parentId,
@@ -305,55 +412,62 @@ object SyntheticBackupGenerator {
         maxDepth: Int,
     ): List<ProjectDto> {
         if (projects.isEmpty()) return projects
-        val byId = projects.associateBy { it.id }.toMutableMap()
-        val depthMemo = mutableMapOf<String, Int>()
+        val byId = LinkedHashMap<String, ProjectDto>(projects.size * 2)
+        projects.forEach { byId[it.id] = it }
 
-        fun depth(id: String): Int =
-            depthMemo.getOrPut(id) {
-                val parent = byId[id]?.parentId ?: return@getOrPut 1
-                val parentDepth = if (parent in byId) depth(parent) else 0
-                parentDepth + 1
-            }
-        // break depth violations by clearing parent; also break any accidental cycles
-        val visiting = mutableSetOf<String>()
-        val safe = mutableSetOf<String>()
-
-        fun ensureAcyclic(id: String) {
-            if (id in safe) return
-            if (!visiting.add(id)) {
-                byId[id] = byId.getValue(id).copy(parentId = null)
-                safe.add(id)
-                return
-            }
-            val parent = byId[id]?.parentId
-            if (parent != null && parent in byId) ensureAcyclic(parent)
-            visiting.remove(id)
-            safe.add(id)
+        // Break any accidental cycles using the library cycle detector.
+        // Project generation already produces parent-earlier-index edges (acyclic by construction),
+        // but this keeps the sanitizer correct for defensive/future changes.
+        while (true) {
+            val graph = SyntheticBackupGraphs.hierarchyGraph(byId.keys) { id -> byId[id]?.parentId }
+            val cycleVertex = SyntheticBackupGraphs.findCycleVertex(graph) ?: break
+            val project = byId.getValue(cycleVertex)
+            byId[cycleVertex] = project.copy(parentId = null)
         }
-        projects.forEach { ensureAcyclic(it.id) }
-        // enforce depth
-        val adjusted =
-            projects.map { p ->
-                var cur = p
-                while (cur.parentId != null && depth(cur.id) > maxDepth) {
-                    cur = cur.copy(parentId = null)
-                    byId[cur.id] = cur
-                    depthMemo.clear()
+
+        // Enforce depth deterministically by walking from roots downward (BFS depths). Detach only
+        // nodes exactly at maxDepth + 1, then recompute depths. This preserves the internal
+        // hierarchy of detached subtrees (same repair policy as the previous implementation) while
+        // using JGraphT's iterative traversal for depth computation.
+        var changed = true
+        while (changed) {
+            changed = false
+            val graph = SyntheticBackupGraphs.hierarchyGraph(byId.keys) { id -> byId[id]?.parentId }
+            val depths = SyntheticBackupGraphs.depthsByParentChildBfs(graph)
+            for (project in projects) {
+                val current = byId.getValue(project.id)
+                val depth = depths[current.id] ?: 1
+                if (current.parentId != null && depth == maxDepth + 1) {
+                    byId[current.id] = current.copy(parentId = null)
+                    changed = true
                 }
-                cur
             }
-        return adjusted
+        }
+
+        return projects.map { byId.getValue(it.id) }
     }
 
-    private fun generateTags(params: GenerateParams): List<TagDto> =
+    private fun generateTags(
+        params: GenerateParams,
+        tagGroups: List<TagGroupDto>,
+        random: Random,
+        textProvider: SyntheticBackupDataProvider,
+    ): List<TagDto> =
         List(params.tags) { index ->
             val createdAt = BASE_EPOCH_MS + index * 500L
+            val groupId =
+                if (tagGroups.isNotEmpty() && random.nextDouble() < 0.6) {
+                    tagGroups[random.nextInt(tagGroups.size)].id
+                } else {
+                    null
+                }
             TagDto(
                 id = deterministicId("tag", index, params.seed),
-                name = "tag-${index + 1}",
+                name = textProvider.tagName(),
                 color = deterministicColor(index + 10_000, params.seed),
                 createdAt = createdAt,
                 updatedAt = createdAt + 100L,
+                groupId = groupId,
                 sortOrder = index,
             )
         }
@@ -362,6 +476,7 @@ object SyntheticBackupGenerator {
         params: GenerateParams,
         projects: List<ProjectDto>,
         random: Random,
+        textProvider: SyntheticBackupDataProvider,
     ): List<TaskDto> {
         val subtaskCount = min(params.tasks - 1, (params.tasks * params.subtaskShare).roundToInt()).coerceAtLeast(0)
         val topLevelCount = params.tasks - subtaskCount
@@ -375,6 +490,7 @@ object SyntheticBackupGenerator {
                     params = params,
                     projects = projects,
                     random = random,
+                    textProvider = textProvider,
                 ),
             )
         }
@@ -403,6 +519,8 @@ object SyntheticBackupGenerator {
                     projects = projects,
                     random = random,
                     forceProjectId = parent.projectId,
+                    forceProjectSpecified = true,
+                    textProvider = textProvider,
                 )
             tasks.add(child)
             val childDepth = parentDepth + 1
@@ -425,6 +543,8 @@ object SyntheticBackupGenerator {
         projects: List<ProjectDto>,
         random: Random,
         forceProjectId: String? = null,
+        forceProjectSpecified: Boolean = false,
+        textProvider: SyntheticBackupDataProvider,
     ): TaskDto {
         val id = deterministicId("task", index, params.seed)
         val createdAt = BASE_EPOCH_MS + index * 60_000L
@@ -449,13 +569,17 @@ object SyntheticBackupGenerator {
             }
         val priority = pickPriority(params.priorityWeights, random)
         val projectId =
-            forceProjectId ?: projects.takeIf { it.isNotEmpty() }?.let {
-                if (random.nextDouble() < 0.8) it[random.nextInt(it.size)].id else null
+            if (forceProjectSpecified) {
+                forceProjectId
+            } else {
+                projects.takeIf { it.isNotEmpty() }?.let {
+                    if (random.nextDouble() < 0.8) it[random.nextInt(it.size)].id else null
+                }
             }
         return TaskDto(
             id = id,
-            title = "Task ${index + 1}",
-            description = "Synthetic task ${index + 1} for perf dataset",
+            title = textProvider.taskTitle(),
+            description = textProvider.taskDescription(),
             priority = priority,
             kind = "task",
             projectId = projectId,
@@ -540,27 +664,55 @@ object SyntheticBackupGenerator {
     private fun generateDependencies(
         tasks: List<TaskDto>,
         params: GenerateParams,
-        random: Random,
     ): List<TaskDependencyDto> {
-        if (tasks.size < 2 || params.dependencyDensity <= 0.0) return emptyList()
-        val maxEdges = tasks.size * 3 // keep sane; density is relative
-        val targetEdges = (tasks.size * params.dependencyDensity).roundToInt().coerceIn(0, maxEdges)
-        if (targetEdges == 0) return emptyList()
+        if (params.dependencyDensity <= 0.0) return emptyList()
 
-        // DAG by construction: edge from later index to earlier index.
-        val edges = LinkedHashSet<Pair<String, String>>(targetEdges * 2)
+        val nodeCount = tasks.size
+        val possibleEdges = nodeCount.toLong() * (nodeCount - 1L) / 2L
+        val requestedEdges =
+            (nodeCount.toDouble() * params.dependencyDensity).roundToInt().coerceAtLeast(0)
+
+        require(requestedEdges.toLong() <= possibleEdges) {
+            "dependencyDensity requests $requestedEdges edges but only $possibleEdges unique DAG edges are possible for $nodeCount tasks"
+        }
+
+        if (requestedEdges == 0) return emptyList()
+
+        // DAG by construction: pick unique undirected pairs with JGraphT's GnmRandomGraphGenerator,
+        // then orient each pair as (laterIndex -> earlierIndex). The vertex rank is the task list
+        // index, which is stable and already deterministic.
+        //
+        // Determinism: use an independent RNG derived from the seed (not the main Random stream)
+        // so changing the dependency algorithm does not shift unrelated random consumption for
+        // notes/checklist items/reminders/etc. The dependency output itself is versioned (v3).
+        val jgraphtRandom = java.util.Random(Random(params.seed xor DEPENDENCY_RANDOM_SALT).nextLong())
+        val graph =
+            SimpleGraph<Int, DefaultEdge>(
+                SupplierUtil.createIntegerSupplier(),
+                SupplierUtil.DEFAULT_EDGE_SUPPLIER,
+                false,
+            )
+        GnmRandomGraphGenerator<Int, DefaultEdge>(nodeCount, requestedEdges, jgraphtRandom, false, false)
+            .generateGraph(graph)
+
         val ids = tasks.map { it.id }
-        var attempts = 0
-        val maxAttempts = targetEdges * 30 + 100
-        while (edges.size < targetEdges && attempts < maxAttempts) {
-            attempts++
-            val fromIdx = random.nextInt(1, ids.size)
-            val toIdx = random.nextInt(0, fromIdx)
-            edges.add(ids[fromIdx] to ids[toIdx])
+        val result = ArrayList<TaskDependencyDto>(requestedEdges)
+        for (edge in graph.edgeSet()) {
+            val source = graph.getEdgeSource(edge)
+            val target = graph.getEdgeTarget(edge)
+            val fromIndex = maxOf(source, target)
+            val toIndex = minOf(source, target)
+            result.add(TaskDependencyDto(taskId = ids[fromIndex], dependsOnTaskId = ids[toIndex], verb = "BLOCKS"))
         }
-        return edges.map { (taskId, dependsOnId) ->
-            TaskDependencyDto(taskId = taskId, dependsOnTaskId = dependsOnId, verb = "BLOCKS")
+        // Stable output order: by (fromIndex, toIndex) derived from ids list positions.
+        // JGraphT edge set iteration order is tied to the graph's edge store; sort explicitly.
+        val indexById = ids.withIndex().associate { (i, id) -> id to i }
+        result.sortWith(compareBy({ indexById.getValue(it.taskId) }, { indexById.getValue(it.dependsOnTaskId) }))
+
+        require(result.size == requestedEdges) {
+            "dependency generation produced ${result.size} edges but requested $requestedEdges"
         }
+        return result
     }
 
     private fun generateNotes(
@@ -568,6 +720,7 @@ object SyntheticBackupGenerator {
         tasks: List<TaskDto>,
         projects: List<ProjectDto>,
         random: Random,
+        textProvider: SyntheticBackupDataProvider,
     ): List<NoteDto> {
         if (params.notes <= 0) return emptyList()
         return List(params.notes) { index ->
@@ -580,12 +733,12 @@ object SyntheticBackupGenerator {
                 } else {
                     null
                 }
-            val body = "Synthetic note ${index + 1}\nSeed dataset note body."
+            val body = textProvider.noteBody()
             NoteDto(
                 id = deterministicId("note", index, params.seed),
-                title = "Note ${index + 1}",
+                title = textProvider.noteTitle(),
                 bodyMarkdown = body,
-                bodyHtml = "<p>Synthetic note ${index + 1}</p><p>Seed dataset note body.</p>",
+                bodyHtml = LegacyText.toHtml(body),
                 taskId = taskId,
                 projectId = projectId,
                 wordCount = wordCount(body),
@@ -600,6 +753,7 @@ object SyntheticBackupGenerator {
         params: GenerateParams,
         tasks: List<TaskDto>,
         random: Random,
+        textProvider: SyntheticBackupDataProvider,
     ): List<ChecklistItemDto> {
         if (params.checklistItems <= 0 || tasks.isEmpty()) return emptyList()
         return List(params.checklistItems) { index ->
@@ -608,11 +762,158 @@ object SyntheticBackupGenerator {
             ChecklistItemDto(
                 id = deterministicId("check", index, params.seed),
                 taskId = task.id,
-                title = "Checklist item ${index + 1}",
+                title = textProvider.checklistTitle(),
                 isCompleted = random.nextDouble() < 0.35,
                 sortOrder = index / tasks.size,
                 createdAt = createdAt,
                 updatedAt = createdAt + 100L,
+            )
+        }
+    }
+
+    private fun generateAgendaViews(
+        params: GenerateParams,
+        textProvider: SyntheticBackupDataProvider,
+    ): List<AgendaViewDto> {
+        if (params.agendaViews <= 0) return emptyList()
+        return List(params.agendaViews) { index ->
+            val createdAt = BASE_EPOCH_MS + index * 100_000L
+            val definition =
+                when (index % 3) {
+                    0 -> AgendaPresets.Today
+                    1 -> AgendaPresets.Inbox
+                    else -> AgendaPresets.Upcoming
+                }
+            AgendaViewDto(
+                id = deterministicId("agendaview", index, params.seed),
+                name = textProvider.agendaViewName(),
+                sectionsJson = definition.toSectionsJson(),
+                createdAt = createdAt,
+                updatedAt = createdAt + 500L,
+            )
+        }
+    }
+
+    private fun generateTaskReminders(
+        params: GenerateParams,
+        tasks: List<TaskDto>,
+        agendaViews: List<AgendaViewDto>,
+        random: Random,
+    ): List<TaskReminderDto> {
+        if (params.taskReminders <= 0 || tasks.isEmpty()) return emptyList()
+        return List(params.taskReminders) { index ->
+            val task = tasks[index % tasks.size]
+            val createdAt = BASE_EPOCH_MS + index * 40_000L
+            val viewId =
+                if (agendaViews.isNotEmpty() && random.nextDouble() < 0.4) {
+                    agendaViews[random.nextInt(agendaViews.size)].id
+                } else {
+                    null
+                }
+            TaskReminderDto(
+                id = deterministicId("taskreminder", index, params.seed),
+                taskId = task.id,
+                type = if (random.nextDouble() < 0.5) "gentle" else "annoying",
+                offsetMinutes = listOf(0, 15, 30, 60)[random.nextInt(4)],
+                fireAt = createdAt + 3_600_000L,
+                recurringPattern = null,
+                viewId = viewId,
+                lastFiredAt = null,
+                createdAt = createdAt,
+                updatedAt = createdAt + 100L,
+            )
+        }
+    }
+
+    private fun generateProjectReminders(
+        params: GenerateParams,
+        projects: List<ProjectDto>,
+    ): List<ProjectReminderDto> {
+        if (params.projectReminders <= 0 || projects.isEmpty()) return emptyList()
+        return List(params.projectReminders) { index ->
+            val project = projects[index % projects.size]
+            val createdAt = BASE_EPOCH_MS + index * 45_000L
+            ProjectReminderDto(
+                id = deterministicId("projectreminder", index, params.seed),
+                projectId = project.id,
+                fireAt = createdAt + 3_600_000L,
+                lastFiredAt = null,
+                createdAt = createdAt,
+                updatedAt = createdAt + 100L,
+            )
+        }
+    }
+
+    private fun generateTagGroups(
+        params: GenerateParams,
+        textProvider: SyntheticBackupDataProvider,
+    ): List<TagGroupDto> {
+        if (params.tagGroups <= 0) return emptyList()
+        return List(params.tagGroups) { index ->
+            val createdAt = BASE_EPOCH_MS + index * 70_000L
+            TagGroupDto(
+                id = deterministicId("taggroup", index, params.seed),
+                name = textProvider.tagGroupName(),
+                color = deterministicColor(index + 20_000, params.seed),
+                createdAt = createdAt,
+                updatedAt = createdAt + 100L,
+                deletedAt = null,
+            )
+        }
+    }
+
+    private fun generateProjectTagGroups(
+        params: GenerateParams,
+        projects: List<ProjectDto>,
+        tagGroups: List<TagGroupDto>,
+    ): List<ProjectTagGroupDto> {
+        if (params.projectTagGroups <= 0 || projects.isEmpty() || tagGroups.isEmpty()) return emptyList()
+        val out = ArrayList<ProjectTagGroupDto>(params.projectTagGroups)
+        outer@ for (project in projects) {
+            for (group in tagGroups) {
+                if (out.size >= params.projectTagGroups) break@outer
+                out.add(ProjectTagGroupDto(projectId = project.id, tagGroupId = group.id))
+            }
+        }
+        return out
+    }
+
+    private fun generateSavedSearches(
+        params: GenerateParams,
+        textProvider: SyntheticBackupDataProvider,
+    ): List<SavedSearchDto> {
+        if (params.savedSearches <= 0) return emptyList()
+        return List(params.savedSearches) { index ->
+            val createdAt = BASE_EPOCH_MS + index * 80_000L
+            SavedSearchDto(
+                id = deterministicId("savedsearch", index, params.seed),
+                name = textProvider.savedSearchName(),
+                queryString = "state:active",
+                createdAt = createdAt,
+                updatedAt = createdAt + 100L,
+            )
+        }
+    }
+
+    private fun generateTimeEntries(
+        params: GenerateParams,
+        tasks: List<TaskDto>,
+    ): List<TimeEntryDto> {
+        if (params.timeEntries <= 0 || tasks.isEmpty()) return emptyList()
+        return List(params.timeEntries) { index ->
+            val task = tasks[index % tasks.size]
+            val startedAt = BASE_EPOCH_MS + index * 50_000L
+            TimeEntryDto(
+                id = deterministicId("timeentry", index, params.seed),
+                taskId = task.id,
+                startedAt = startedAt,
+                endedAt = startedAt + 3_600_000L,
+                kind = "Work",
+                source = "Manual",
+                note = null,
+                createdAt = startedAt,
+                updatedAt = startedAt + 100L,
+                deletedAt = null,
             )
         }
     }
@@ -666,4 +967,26 @@ object SyntheticBackupGenerator {
     private fun wordCount(s: String): Int = s.split(Regex("\\s+")).count { it.isNotBlank() }
 }
 
-internal const val GENERATOR_VERSION = 1
+// internal, not private: the benchmark command measures the dependency graph with the very
+// same salt the generator uses, so the two cannot drift apart.
+internal const val DEPENDENCY_RANDOM_SALT = 0x3D3D_5EED_1A2B_3C4DL
+
+/**
+ * Bumped to 3 when dependency generation switched from a hand-written retry loop to
+ * JGraphT GnmRandomGraphGenerator + deterministic orientation.
+ *
+ * v3 contract (same fully resolved seed/params):
+ * - Same generator version + same seed/params => deterministic payload, including stable
+ *   ordered relation lists across repeated runs and fresh JVM processes.
+ * - v2 and v3 with the same seed/params are NOT required to produce identical payloads.
+ * - v3 intentionally changes RNG-dependent selections that were consumed after dependency
+ *   generation in v2 (note task/project attachment picks, checklist isCompleted picks,
+ *   task reminder type/offset/view picks) because dependency generation now uses an
+ *   independent RNG and runs after those main-stream fields are no longer interleaved with
+ *   the old dependency retry loop. Task dependency edge set/ordering also changes because
+ *   the selection algorithm changed.
+ * - Preserved in v3: backup schema/DTO shape, IDs, timestamps, task/project/tag structure,
+ *   task-tag/agenda/project-reminder/project-tag-group/saved-search/time-entry generation,
+ *   and dependency semantics (acyclic, unique, non-self, within density/edge-count contract).
+ */
+internal const val GENERATOR_VERSION = 3

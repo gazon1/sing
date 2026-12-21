@@ -15,6 +15,7 @@ import com.singularity.todo.feature.agenda.presentation.viewmodel.AgendaDeps
 import com.singularity.todo.feature.agenda.presentation.viewmodel.AgendaViewModel
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectId
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskPriority
@@ -31,7 +32,7 @@ import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateDeps
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateViewModel
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskDetailCoordinator
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.SlotFakes
-import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDraftWriter
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeDateGroupingSettingsRepository
 import com.singularity.todo.test.fakes.FakeSettingsRepository
@@ -566,7 +567,7 @@ private class JourneyScreens(private val scope: TestScope) {
                         deps = fakes.deps(),
                         taskId = TaskId(taskId),
                         scope = vmScope,
-                        writer = TaskDetailDraftWriter(vmScope),
+                        writer = TaskDraftWriter(vmScope),
                     )
                 }.vm
         return TaskDetailScreenIntrospection(vm)
@@ -578,6 +579,7 @@ private class JourneyScreens(private val scope: TestScope) {
                 stateAccessor = { vm: TaskCreateViewModel -> vm.state },
                 vmScope = VmScope.Background,
             ) { vmScope ->
+                val writer = TaskDraftWriter(vmScope)
                 TaskCreateViewModel(
                     deps =
                         TaskCreateDeps(
@@ -594,6 +596,7 @@ private class JourneyScreens(private val scope: TestScope) {
                                 ),
                             logger = Logger,
                             draftStore = draftStore,
+                            writer = writer,
                         ),
                     initialDueDate = seed.initialDueDate,
                     draftKey = seed.draftKey,
@@ -633,7 +636,12 @@ private class JourneyScreens(private val scope: TestScope) {
             timeZone = TEST_TZ,
             logger = Logger,
             draftStore = draftStore,
-            reminderScheduler = fakes.scheduler,
+            reminderCleanup =
+                TaskReminderCleanup(
+                    scheduler = fakes.scheduler,
+                    reminderRepo = fakes.reminderRepo,
+                    coordinator = fakes.reminderMutationCoordinator,
+                ),
             currentUser = fakes.currentUser,
             taskMutations = FakeTaskMutationsUseCase(fakes.taskRepo),
             completion = TaskReopenUseCase(fakes.taskRepo, fakes.projectsRepo, clock),

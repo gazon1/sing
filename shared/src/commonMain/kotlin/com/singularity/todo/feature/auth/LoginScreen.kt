@@ -29,7 +29,21 @@ import com.singularity.todo.feature.nav.AgendaStartRoute
 import com.singularity.todo.feature.nav.AppDestination
 import com.singularity.todo.feature.nav.LocalAppNavigator
 import kotlinx.coroutines.flow.Flow
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.auth_anon_key_publishable
+import singularity_todo.shared.generated.resources.auth_connect_server
+import singularity_todo.shared.generated.resources.auth_continue_offline
+import singularity_todo.shared.generated.resources.auth_continue_without_account
+import singularity_todo.shared.generated.resources.auth_project_url
+import singularity_todo.shared.generated.resources.auth_save
+import singularity_todo.shared.generated.resources.auth_server_config_help
+import singularity_todo.shared.generated.resources.auth_sign_in
+import singularity_todo.shared.generated.resources.auth_sign_up
+import singularity_todo.shared.generated.resources.auth_sync_ingress_url
+import singularity_todo.shared.generated.resources.auth_toggle_have_account
+import singularity_todo.shared.generated.resources.auth_toggle_no_account
 
 @Composable
 fun LoginScreen(viewModel: AuthViewModel = koinViewModel()) {
@@ -61,7 +75,9 @@ fun LoginScreen(viewModel: AuthViewModel = koinViewModel()) {
     // would be invisible to exactly the people who have nothing to configure.
     if (state is AuthUiState.SignedOutWithNoServer) {
         ServerConfigForm(
-            onSave = { url, key -> viewModel.onIntent(AuthIntent.SaveServerConfig(url, key)) },
+            onSave = { url, key, ingress ->
+                viewModel.onIntent(AuthIntent.SaveServerConfig(url, key, ingress))
+            },
             onContinueOffline = { viewModel.onIntent(AuthIntent.ContinueOffline) },
         )
         return
@@ -99,7 +115,14 @@ fun LoginScreen(viewModel: AuthViewModel = koinViewModel()) {
                 emailTag = TestTags.AUTH_EMAIL_INPUT,
                 passwordTag = TestTags.AUTH_PASSWORD_INPUT,
                 submitTag = TestTags.AUTH_SIGN_IN_BUTTON,
-                submitLabel = if (form.value.isSignUp) "Sign Up" else "Sign In",
+                submitLabel =
+                    if (form.value.isSignUp) {
+                        stringResource(
+                            Res.string.auth_sign_up,
+                        )
+                    } else {
+                        stringResource(Res.string.auth_sign_in)
+                    },
                 emailState = emailState,
                 passwordState = passwordState,
                 isLoading = state is AuthUiState.Loading,
@@ -127,9 +150,9 @@ fun LoginScreen(viewModel: AuthViewModel = koinViewModel()) {
             ) {
                 Text(
                     if (form.value.isSignUp) {
-                        "Already have an account? Sign In"
+                        stringResource(Res.string.auth_toggle_have_account)
                     } else {
-                        "Don't have an account? Sign Up"
+                        stringResource(Res.string.auth_toggle_no_account)
                     },
                 )
             }
@@ -143,7 +166,7 @@ fun LoginScreen(viewModel: AuthViewModel = koinViewModel()) {
                         .fillMaxWidth()
                         .testTag(TestTags.AUTH_CONTINUE_OFFLINE_BUTTON),
             ) {
-                Text("Continue Offline")
+                Text(stringResource(Res.string.auth_continue_offline))
             }
         }
     }
@@ -183,11 +206,12 @@ fun LoginScreenEffects(
  */
 @Composable
 private fun ServerConfigForm(
-    onSave: (String, String) -> Unit,
+    onSave: (String, String, String?) -> Unit,
     onContinueOffline: () -> Unit,
 ) {
     val urlState = rememberTextFieldState()
     val anonKeyState = rememberTextFieldState()
+    val ingressState = rememberTextFieldState()
 
     Column(
         modifier =
@@ -197,12 +221,11 @@ private fun ServerConfigForm(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(text = "Connect your server", style = MaterialTheme.typography.headlineSmall)
+        Text(text = stringResource(Res.string.auth_connect_server), style = MaterialTheme.typography.headlineSmall)
         Spacer(modifier = Modifier.height(8.dp))
         SelectableText(
             text =
-                "Paste the project URL and the anon key from your Supabase project settings. " +
-                    "The anon key is publishable, not a secret.",
+                stringResource(Res.string.auth_server_config_help),
             style = MaterialTheme.typography.bodySmall,
         )
 
@@ -210,7 +233,7 @@ private fun ServerConfigForm(
 
         OutlinedTextField(
             state = urlState,
-            label = { Text("Project URL") },
+            label = { Text(stringResource(Res.string.auth_project_url)) },
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -222,7 +245,7 @@ private fun ServerConfigForm(
 
         OutlinedTextField(
             state = anonKeyState,
-            label = { Text("Anon key (publishable)") },
+            label = { Text(stringResource(Res.string.auth_anon_key_publishable)) },
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -230,16 +253,33 @@ private fun ServerConfigForm(
             lineLimits = TextFieldLineLimits.SingleLine,
         )
 
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // The binary ingress is optional, and the field says so: a project
+        // without one syncs over the JSON wire, and the app must not look
+        // broken to a user whose project simply does not have one.
+        OutlinedTextField(
+            state = ingressState,
+            label = { Text(stringResource(Res.string.auth_sync_ingress_url)) },
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag(TestTags.AUTH_SERVER_INGRESS_URL_INPUT),
+            lineLimits = TextFieldLineLimits.SingleLine,
+        )
+
         Spacer(modifier = Modifier.height(24.dp))
 
         Button(
-            onClick = { onSave(urlState.text.toString(), anonKeyState.text.toString()) },
+            onClick = {
+                onSave(urlState.text.toString(), anonKeyState.text.toString(), ingressState.text.toString())
+            },
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .testTag(TestTags.AUTH_SAVE_SERVER_BUTTON),
         ) {
-            Text("Save")
+            Text(stringResource(Res.string.auth_save))
         }
 
         Spacer(modifier = Modifier.height(24.dp))
@@ -251,7 +291,7 @@ private fun ServerConfigForm(
                     .fillMaxWidth()
                     .testTag(TestTags.AUTH_CONTINUE_OFFLINE_BUTTON),
         ) {
-            Text("Continue without an account")
+            Text(stringResource(Res.string.auth_continue_without_account))
         }
     }
 }
@@ -327,7 +367,14 @@ private fun LoginScreenFormContent(
             emailTag = TestTags.AUTH_EMAIL_INPUT,
             passwordTag = TestTags.AUTH_PASSWORD_INPUT,
             submitTag = TestTags.AUTH_SIGN_IN_BUTTON,
-            submitLabel = if (isSignUp) "Sign Up" else "Sign In",
+            submitLabel =
+                if (isSignUp) {
+                    stringResource(
+                        Res.string.auth_sign_up,
+                    )
+                } else {
+                    stringResource(Res.string.auth_sign_in)
+                },
             emailState = emailState,
             passwordState = passwordState,
             isLoading = isLoading,
@@ -335,7 +382,15 @@ private fun LoginScreenFormContent(
         )
         Spacer(modifier = Modifier.height(8.dp))
         TextButton(onClick = onToggleMode, modifier = Modifier.fillMaxWidth()) {
-            Text(if (isSignUp) "Already have an account? Sign In" else "Don't have an account? Sign Up")
+            Text(
+                if (isSignUp) {
+                    stringResource(
+                        Res.string.auth_toggle_have_account,
+                    )
+                } else {
+                    stringResource(Res.string.auth_toggle_no_account)
+                },
+            )
         }
     }
 }

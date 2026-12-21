@@ -44,7 +44,6 @@ from __future__ import annotations
 import os
 import pathlib
 import sys
-import xml.etree.ElementTree as ET
 
 import click
 
@@ -59,8 +58,9 @@ _SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from sgate.commands.base import run
 import arch_suite  # noqa: PLC0415 — scripts are not a package
+from sgate.commands.base import run
+from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file_raw
 
 CLEAN = 0
 VALIDATION_FAILURE = 1
@@ -86,12 +86,32 @@ SOURCES = (
     ('adr-core/src/jvmTest/kotlin', 'adr-core/build/test-results/jvmTest'),
 )
 
-#: The fewest slow classes the check must look at. It is a backstop, not the
-#: completeness guard: a module dropping out of the mapping is caught by
-#: `unmapped_slow_classes`, which compares the mapping with the repository.
-#: This floor catches the case where the gate is looking at a tree it does
-#: not understand at all.
-MIN_SLOW_CLASSES = 10
+#: The suite that applies the repository's migrations to a real PostgreSQL.
+#:
+#: It is a LANE of its own: it needs Docker, it pulls a 2.9 GB image and it
+#: starts five containers, so it runs on the pull request that merges `dev`
+#: into `main` and nowhere else (ADR
+#: docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md). The
+#: ordinary lanes do not run it, so they do not owe its report either — the
+#: gate that asks for a report nobody produced is a gate that fails on a tree
+#: that is fine.
+MERGE_SOURCES = (
+    ('integration-tests/src/test/kotlin', 'integration-tests/build/test-results/test'),
+)
+
+#: The fewest slow classes each lane's check must look at. It is a backstop,
+#: not the completeness guard: a module dropping out of the mapping is caught
+#: by `unmapped_slow_classes`, which compares the mapping with the repository.
+#: The floor catches the case where the gate is looking at a tree it does not
+#: understand at all.
+#:
+#: The ordinary lane's floor is the one it has always had: the ordinary tree
+#: carries hundreds of slow classes, and a check that suddenly sees a handful
+#: of them is looking at the wrong tree. The merge lane's floor is one: the
+#: lane owns ONE module — the migration suite — and its slow classes are the
+#: suite's own. A floor that demanded most of them would fail the day the
+#: suite legitimately lost a class, which is a false alarm and not a finding.
+MIN_SLOW_CLASSES = {'ordinary': 10, 'merge': 1}
 
 
 def _scanner():
@@ -118,7 +138,7 @@ def _scanner():
 #: The tag that makes a class slow. A slow class carries the primary tag
 #: `slow` — that is the one the full population (`-Ptest.population=full`) selects
 #: it by — and, since 2026-10-22, a second tag from a dictionary: `slow:konsist`,
-#: `slow:migration`, `slow:data`, `slow:compose`, `slow:platform`. The sub-tag
+#: `slow:migration`, `slow:data`, `slow:compose`, `slow:load`, `slow:platform`. The sub-tag
 #: says what is slow; the primary tag says that the class is.
 SLOW_TAG = "slow"
 
@@ -164,8 +184,8 @@ def reported_suites(results_dir: pathlib.Path) -> dict[str, int]:
         return suites
     for xml in sorted(results_dir.glob('**/*.xml')):
         try:
-            root = ET.parse(xml).getroot()
-        except ET.ParseError:
+            root = parse_junit_file_raw(xml)
+        except JUNIT_READ_ERRORS:
             continue
         if root.tag != 'testsuite':
             continue
@@ -232,12 +252,26 @@ def unmapped_slow_classes(root: pathlib.Path, mapped: set[str]) -> list[str]:
     return sorted(unmapped)
 
 
-def find_problems(root: pathlib.Path) -> tuple[list[str], list[str]]:
+#: The lanes that own a report, and the source roots each of them owns.
+#:
+#: The ordinary lane is the full JVM run: it owes a report for every slow
+#: class of the tree it ran. The merge lane owns the migration suite alone —
+#: that suite runs in the merge lane and nowhere else, so the merge lane is
+#: the one that owes its report.
+LANES = {'ordinary': SOURCES, 'merge': MERGE_SOURCES}
+
+
+def sources_of(lane: str) -> tuple[tuple[str, object], ...]:
+    """The source roots a lane owns."""
+    return LANES[lane]
+
+
+def find_problems(root: pathlib.Path, lane: str = 'ordinary') -> tuple[list[str], list[str]]:
     """The slow classes that did not run, and the ones that were skipped."""
     problems: list[str] = []
     checked: list[str] = []
 
-    for source_rel, results_rel in SOURCES:
+    for source_rel, results_rel in sources_of(lane):
         source_root = root / source_rel
         results_dirs = results_rel if isinstance(results_rel, tuple) else (results_rel,)
         expected = slow_classes(source_root)
@@ -276,15 +310,29 @@ def find_problems(root: pathlib.Path) -> tuple[list[str], list[str]]:
     default=None,
     help='the tree to read (default: the repository this script lives in)',
 )
+@click.option(
+    '--lane',
+    type=click.Choice(sorted(LANES)),
+    default='ordinary',
+    help=(
+        'the lane whose reports are checked: `ordinary` (the full JVM run) or '
+        '`merge` (the migration suite, which runs at the merge of dev into main)'
+    ),
+)
 @click.pass_context
-def cli(ctx: click.Context, quiet: bool, root: str | None) -> None:
+def cli(ctx: click.Context, quiet: bool, root: str | None, lane: str) -> None:
     tree = pathlib.Path(root).resolve() if root else ROOT
-    problems, checked = find_problems(tree)
+    problems, checked = find_problems(tree, lane)
 
     for problem in problems:
         click.echo(f'ERROR: {problem}')
 
-    unmapped = unmapped_slow_classes(tree, {source for source, _ in SOURCES})
+    # Every root is mapped — to SOME lane. A root that belongs to the merge
+    # lane is not an unmapped root of the ordinary lane: it is a root whose
+    # report another lane owes, and the check that owns it is the one that
+    # runs it.
+    mapped = {source for source, _ in SOURCES} | {source for source, _ in MERGE_SOURCES}
+    unmapped = unmapped_slow_classes(tree, mapped)
     for entry in unmapped:
         click.echo(
             f'ERROR: {entry} is tagged slow and lives in a root the gate does not map — '
@@ -299,10 +347,11 @@ def cli(ctx: click.Context, quiet: bool, root: str | None) -> None:
         )
         raise ctx.exit(VALIDATION_FAILURE)
 
-    if len(checked) < MIN_SLOW_CLASSES:
+    floor = MIN_SLOW_CLASSES[lane]
+    if len(checked) < floor:
         click.echo(
-            f'ERROR: the check found {len(checked)} slow class(es); fewer than '
-            f'{MIN_SLOW_CLASSES} means it is not looking at the tree it thinks it is'
+            f'ERROR: the {lane} lane found {len(checked)} slow class(es); fewer than '
+            f'{floor} means it is not looking at the tree it thinks it is'
         )
         raise ctx.exit(VALIDATION_FAILURE)
 
@@ -318,7 +367,8 @@ def cli(ctx: click.Context, quiet: bool, root: str | None) -> None:
 
     if not quiet:
         click.echo(
-            f'check-slow-tests-ran: OK — {len(checked)} slow classes ran, none skipped'
+            f'check-slow-tests-ran: OK — the {lane} lane: {len(checked)} slow classes '
+            f'ran, none skipped'
         )
     raise ctx.exit(CLEAN)
 

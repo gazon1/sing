@@ -60,17 +60,17 @@ because the map is the piece whose failure mode is silent.
 | `test_test_impact_map.py::CommandTest::test_a_missing_base_ref_is_refused` | an unresolvable base reference is an error, not an empty selection |
 | `test_test_impact_map.py::CommandTest::test_a_class_outside_the_population_is_dropped` | a selected class the chosen population does not contain is dropped from the selection and named in the report |
 | `test_test_impact_map.py::CommandTest::test_an_empty_selection_says_so` | an empty selection is reported as an empty selection, on a channel the caller can read |
-| `test_ci_pr_path.py::PrPathHasNoCoverage::test_no_pr_path_job_names_a_coverage_task` | no pull-request job names a coverage task |
-| `test_ci_pr_path.py::PrPathHasNoCoverage::test_a_pull_request_reports_no_coverage_verdict` | the pull-request path has no step that reports a coverage verdict |
-| `test_ci_pr_path.py::PrPathRunsTheWholeSuite::test_the_tests_job_names_every_test_task_it_runs` | the suite job names every test task it runs |
-| `test_ci_pr_path.py::OnePopulationPerJob::test_the_quick_job_names_one_population_in_one_spelling` | the affected-test job's invocation carries one population spelling |
-| `test_ci_pr_path.py::DetektIsJudgedOnce::test_exactly_one_pr_path_job_judges_detekt` | exactly one pull-request job judges detekt |
-| `test_ci_pr_path.py::QuickJobReportsItsOwnOutcome::test_the_quick_job_names_which_of_its_three_outcomes_happened` | the affected-test job's outcome names which of the three it was |
-| `test_ci_pr_path.py::QuickJobRunsTheAffectedSubset::test_the_quick_job_runs_beside_the_full_suite` | the affected-test job and the suite job are parallel, and the merge gate waits for both |
-| `test_ci_pr_path.py::MergeGateRequiresTheNewJobs::test_the_merge_gate_needs_the_quick_and_detekt_jobs` | the merge gate's `needs` names the new jobs |
-| `test_ci_pr_path.py::ControlHarnessPlacement::test_the_control_phase_runs_on_a_gate_change_and_not_otherwise` | the control phase's condition is the gate corpus and the schedule |
+| test_ci_pr_path.py::PrPathHasNoCoverage::test_no_pr_path_job_names_a_coverage_task | no pull-request job names a coverage task |
+| test_ci_pr_path.py::PrPathHasNoCoverage::test_a_pull_request_reports_no_coverage_verdict | the pull-request path has no step that reports a coverage verdict |
+| test_ci_pr_path.py::PrPathRunsTheWholeSuite::test_the_tests_job_names_every_test_task_it_runs | the suite job names every test task it runs |
+| test_ci_pr_path.py::OnePopulationPerJob::test_the_quick_job_names_one_population_in_one_spelling | the affected-test job's invocation carries one population spelling |
+| test_ci_pr_path.py::DetektIsJudgedOnce::test_exactly_one_pr_path_job_judges_detekt | exactly one pull-request job judges detekt |
+| test_ci_pr_path.py::QuickJobReportsItsOwnOutcome::test_the_quick_job_names_which_of_its_three_outcomes_happened | the affected-test job's outcome names which of the three it was |
+| test_ci_pr_path.py::QuickJobRunsTheAffectedSubset::test_the_quick_job_runs_beside_the_full_suite | the affected-test job and the suite job are parallel, and the merge gate waits for both |
+| test_ci_pr_path.py::MergeGateRequiresTheNewJobs::test_the_merge_gate_needs_the_quick_and_detekt_jobs | the merge gate's `needs` names the new jobs |
+| test_ci_pr_path.py::ControlHarnessPlacement::test_the_control_phase_runs_on_a_gate_change_and_not_otherwise | the control phase's condition is the gate corpus and the schedule |
 
-The new file `scripts/tests/test_ci_pr_path.py` is where the pull-request path's shape
+The new file scripts/tests/test_ci_pr_path.py is where the pull-request path's shape
 is pinned. One file, because the shape is one fact: which jobs the pull request runs,
 what each of them names, and what each of them reports. Splitting it per job would
 make the shape readable only by assembling three files.

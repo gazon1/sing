@@ -26,6 +26,23 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 @LargeTest
 class TaskDetailImeInsetsTest : InstrumentedTestBase() {
+    /**
+     * The bottom of the status bar, read from the window insets of the device.
+     *
+     * It is the top of the band that is safe to touch: a tap above it belongs
+     * to the status bar, and the test needs its taps to reach the app.
+     */
+    private var statusBarBottom: Int? = null
+
+    /**
+     * The bottom of the app's own content area, measured on the shell.
+     *
+     * It is the top of the app's bottom bar: below that line the screen
+     * belongs to the app's navigation, not to the task detail, and a tap there
+     * is a tap on the navigation.
+     */
+    private var appContentBottom: Int? = null
+
     @Test
     fun focused_task_detail_fields_stay_above_ime() {
         val intent =
@@ -43,25 +60,25 @@ class TaskDetailImeInsetsTest : InstrumentedTestBase() {
             val taskTitle = "IME ${UUID.randomUUID().toString().take(8)}"
             openCreatedTaskDetail(taskTitle)
 
-            val statusBarBottom = requireStatusBarBottom()
+            statusBarBottom = requireStatusBarBottom()
 
             focusAndAssertAboveIme(TestTags.TASK_EDITOR_TITLE_INPUT, scrollAnchorTag = null)
-            assertContentBelowStatusBar(statusBarBottom)
+            assertContentBelowStatusBar(requireNotNull(statusBarBottom))
 
             focusAndAssertAboveIme(TestTags.TASK_EDITOR_DESCRIPTION_INPUT, scrollAnchorTag = null)
-            assertContentBelowStatusBar(statusBarBottom)
+            assertContentBelowStatusBar(requireNotNull(statusBarBottom))
 
             focusAndAssertAboveIme(
                 TestTags.CHECKLIST_INLINE_ADD_INPUT,
                 scrollAnchorTag = TestTags.TASK_CHECKLIST_SECTION,
             )
-            assertContentBelowStatusBar(statusBarBottom)
+            assertContentBelowStatusBar(requireNotNull(statusBarBottom))
 
             focusAndAssertAboveIme(
                 TestTags.SUBTASK_ADD_INPUT,
                 scrollAnchorTag = TestTags.SUBTASKS_SECTION,
             )
-            assertContentBelowStatusBar(statusBarBottom)
+            assertContentBelowStatusBar(requireNotNull(statusBarBottom))
         } finally {
             scenario.close()
             clearTaskEditorDrafts()
@@ -70,6 +87,7 @@ class TaskDetailImeInsetsTest : InstrumentedTestBase() {
 
     private fun openCreatedTaskDetail(taskTitle: String) {
         device.tapTag(TODAY_TAB)
+        measureAppContentBottom()
         device.tapTag(TestTags.TASKS_FAB)
         val titleInput =
             device.awaitTag(
@@ -146,20 +164,30 @@ class TaskDetailImeInsetsTest : InstrumentedTestBase() {
         val bounds = requireFieldBounds(fieldTag)
         assertFieldAboveIme(fieldTag, bounds, imeTop)
 
-        // With IME open, back closes keyboard and keeps Task Detail open.
-        device.tapBack()
-        waitForImeHidden()
+        // With IME open, back closes keyboard and keeps Task Detail open. The
+        // back press is only given to the keyboard: with the keyboard already
+        // closed the press belongs to the screen, and it would take the detail
+        // down with it.
+        if (imeIsShown()) {
+            device.tapBack()
+            waitForImeHidden()
+        }
         assertTaskDetailOpen()
     }
 
     private fun clickFieldAndRequireIme(fieldTag: String) {
-        repeat(2) { attempt ->
-            scrollToTag(fieldTag).tap(fieldTag)
-            if (waitForImeShown()) return
-            if (attempt == 0) SystemClock.sleep(250)
+        var lastState = "the IME was never shown"
+        repeat(3) { attempt ->
+            val field = scrollToTag(fieldTag)
+            tapSafely(field, fieldTag)
+            device.waitForIdle()
+            if (waitForImeShown(IME_WAIT_MS)) return
+            lastState = imeStateDescription()
+            if (attempt < 2) SystemClock.sleep(400)
         }
         throw AssertionError(
-            "IME did not become visible with measurable bounds for $fieldTag. ${device.diagnostics()}",
+            "IME did not become visible with measurable bounds for $fieldTag. $lastState " +
+                device.diagnostics(),
         )
     }
 
@@ -173,14 +201,48 @@ class TaskDetailImeInsetsTest : InstrumentedTestBase() {
     ) {
         if (scrollAnchorTag != null) {
             scrollToTag(scrollAnchorTag)
-            val existing = device.findObject(By.res(fieldTag))
-            if (existing == null || existing.visibleBounds.isEmpty) {
-                runCatching { device.tapTag(scrollAnchorTag) }
+            repeat(REVEAL_ATTEMPTS) { attempt ->
+                if (isOnScreen(fieldTag)) return
+                // The header of a folded section is the way to open it, and the
+                // tap has to land on the header itself: the tap is made on the
+                // part of the header that is inside the content area, so the
+                // section opens instead of the tap going to the navigation
+                // below it.
+                runCatching { tapSafely(scrollAnchorTag) }
                 device.waitForIdle()
                 SystemClock.sleep(350)
+                // The section is open now, and what it opened is below the
+                // fold: the field is on the screen only after the list has been
+                // scrolled to it. Tapping the header again without that would
+                // close the section again.
+                scrollUntilOnScreen(fieldTag)
+                if (isOnScreen(fieldTag)) return
+                if (attempt < REVEAL_ATTEMPTS - 1) scrollToTag(scrollAnchorTag)
             }
         }
         scrollToTag(fieldTag)
+    }
+
+    /** Whether the node with the test-tag [tag] is on the screen right now. */
+    private fun isOnScreen(tag: String): Boolean {
+        val obj = device.findObject(By.res(tag)) ?: return false
+        return !obj.visibleBounds.isEmpty
+    }
+
+    /**
+     * Scrolls the content until the node with the test-tag [tag] is on screen.
+     *
+     * It gives up quietly: the caller decides what a field that never came is
+     * worth, and a scroll that cannot find the node is not a failure of its
+     * own.
+     */
+    private fun scrollUntilOnScreen(tag: String) {
+        val deadline = SystemClock.uptimeMillis() + SCROLL_TIMEOUT_MS
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (isOnScreen(tag)) return
+            swipeUp()
+            SystemClock.sleep(POLL_MS)
+        }
     }
 
     private fun typeWithIme(text: String) {
@@ -270,14 +332,20 @@ class TaskDetailImeInsetsTest : InstrumentedTestBase() {
         )
     }
 
-    private fun waitForImeShown(): Boolean {
-        val deadline = SystemClock.uptimeMillis() + IME_TIMEOUT_MS
+    private fun waitForImeShown(timeoutMs: Long = IME_TIMEOUT_MS): Boolean {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
         while (SystemClock.uptimeMillis() < deadline) {
             if (imeTopOrNull() != null) return true
             SystemClock.sleep(POLL_MS)
         }
         return false
     }
+
+    /** Whether the platform says the IME is on screen, whatever its measured height is. */
+    private fun imeIsShown(): Boolean =
+        runCatching { device.executeShellCommand("dumpsys input_method") }
+            .getOrDefault("")
+            .contains("mInputShown=true")
 
     private fun requireImeTop(): Int =
         imeTopOrNull()
@@ -363,14 +431,128 @@ class TaskDetailImeInsetsTest : InstrumentedTestBase() {
 
     private fun scrollToTag(tag: String): UiObject2 {
         val deadline = SystemClock.uptimeMillis() + SCROLL_TIMEOUT_MS
+        var lastBounds: Rect? = null
         while (SystemClock.uptimeMillis() < deadline) {
-            device.findObject(By.res(tag))?.let { obj ->
-                if (!obj.visibleBounds.isEmpty) return obj
+            val obj = device.findObject(By.res(tag))
+            val bounds = obj?.visibleBounds
+            if (obj != null && bounds != null && !bounds.isEmpty) {
+                if (isInSafeBand(bounds)) return obj
+                // The content cannot be moved any further: the node is as far
+                // from the edge as the screen allows. It is returned as it is,
+                // and the tap is clamped into the safe band instead.
+                if (lastBounds == bounds) return obj
+                lastBounds = bounds
+                // The node is on the screen but half of it is under an edge
+                // the platform answers with a gesture of its own. It has to be
+                // moved into the band before it is tapped.
+                if (bounds.bottom > safeBottom()) {
+                    swipeUp()
+                } else if (bounds.top < safeTop()) {
+                    swipeDown()
+                }
+            } else {
+                lastBounds = null
+                swipeUp()
             }
-            swipeUp()
             SystemClock.sleep(POLL_MS)
         }
         return device.awaitTag(tag, "scroll target $tag", TAB_TIMEOUT_MS)
+    }
+
+    /**
+     * Taps the node with the test-tag [tag] at a point the platform cannot claim.
+     *
+     * The bottom band of the screen belongs to the system: a tap there is a back
+     * or a home gesture, and the app leaves the screen instead of reacting. The
+     * node is therefore tapped at a point clamped into the band that is safe,
+     * and the tap is recorded as a step of its own so the log says what it did.
+     */
+    private fun tapSafely(tag: String) {
+        val obj = device.findObject(By.res(tag)) ?: return
+        tapSafely(obj, tag)
+    }
+
+    /**
+     * Taps [obj] at a point clamped into the band of the screen that is safe to
+     * touch, and records the tap.
+     *
+     * The clamp is the whole point: a node that is only half on screen has a
+     * visible-bounds centre that lies on the screen edge, and a tap there never
+     * reaches the app.
+     */
+    private fun tapSafely(
+        obj: UiObject2,
+        tag: String,
+    ) {
+        val bounds = obj.visibleBounds
+        if (bounds.isEmpty) return
+        // The tap has to land on the node AND inside the content area: a tap
+        // below the content area belongs to the navigation, and a tap above the
+        // node belongs to whatever is above it. The node is often half below
+        // the content area, and its centre is then in the navigation.
+        val top = maxOf(bounds.top, safeTop())
+        val bottom = minOf(bounds.bottom, safeBottom())
+        if (bottom <= top) return
+        val x = bounds.centerX().coerceIn(1, device.displayWidth - 2)
+        val y = (top + bottom) / 2
+        step("tap", "$tag at $x,$y in $bounds") { device.click(x, y) }
+        device.waitForIdle()
+    }
+
+    /** Whether [bounds] lie wholly inside the band of the screen that is safe to touch. */
+    private fun isInSafeBand(bounds: Rect): Boolean = bounds.top >= safeTop() && bounds.bottom <= safeBottom()
+
+    /** The top of the band that is safe to touch: below the status bar. */
+    private fun safeTop(): Int = statusBarBottom ?: SAFE_TOP_PX
+
+    /** The bottom of the band that is safe to touch: the bottom of the app's content area. */
+    private fun safeBottom(): Int = (appContentBottom ?: measuredAppContentBottom()).coerceAtLeast(safeTop() + 1)
+
+    /**
+     * Measures the bottom of the app's content area on the shell.
+     *
+     * The app's bottom bar is the top of the navigation row, and the row is
+     * on the shell: the line between the content and the navigation is read
+     * from the navigation itself, not guessed from the size of the screen.
+     */
+    private fun measureAppContentBottom() {
+        val tab = device.findObject(By.res(TODAY_TAB)) ?: return
+        val top = tab.visibleBounds.top
+        if (top in 1..device.displayHeight) appContentBottom = top
+    }
+
+    /**
+     * The bottom of the content area on a device where the navigation row was
+     * not on the screen when it was measured.
+     *
+     * The app's bottom bar is 80 dp tall and the system navigation bar sits
+     * below it, so the content ends that much above the bottom of the display.
+     */
+    private fun measuredAppContentBottom(): Int {
+        val density =
+            Regex("""Physical density:\s*(\d+)""")
+                .find(device.executeShellCommand("wm density"))
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.toIntOrNull()
+                ?: DEFAULT_DENSITY
+        val navigationBar =
+            Regex("""type=navigationBars[^\n]*frame=\[0,(\d+)\]\[\d+,\d+]""")
+                .find(device.executeShellCommand("dumpsys window displays"))
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.toIntOrNull()
+                ?: device.displayHeight
+        val appBar = (APP_BOTTOM_BAR_DP * density) / 160
+        return (navigationBar - appBar).coerceAtLeast(1)
+    }
+
+    /** What the IME is doing, for the failure message. */
+    private fun imeStateDescription(): String {
+        val input = runCatching { device.executeShellCommand("dumpsys input_method") }.getOrDefault("")
+        val shown = input.contains("mInputShown=true")
+        val foreground = device.currentPackageName
+        return "imeShown=$shown currentPackage=$foreground"
     }
 
     private fun swipeUp() {
@@ -409,10 +591,23 @@ class TaskDetailImeInsetsTest : InstrumentedTestBase() {
             .replace("'", "\\'")
 
     companion object {
+        /** How many times a folded section is tapped before the test gives up on it. */
+        private const val REVEAL_ATTEMPTS = 3
+
+        /** The height of the app's bottom navigation row, in dp. */
+        private const val APP_BOTTOM_BAR_DP = 80
+
+        /** The density of a device that does not report one. */
+        private const val DEFAULT_DENSITY = 160
+
         private const val IME_TIMEOUT_MS = 12_000L
+        private const val IME_WAIT_MS = 6_000L
         private const val BOUNDS_TIMEOUT_MS = 12_000L
         private const val SCROLL_TIMEOUT_MS = 12_000L
         private const val POLL_MS = 250L
         private const val IME_GAP_PX = 2
+
+        /** The top of the safe band, for a device that reports no status bar. */
+        private const val SAFE_TOP_PX = 100
     }
 }

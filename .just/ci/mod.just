@@ -114,7 +114,7 @@ detekt:
     set -euo pipefail
     # Mirrors the `detekt` job (`.github/workflows/ci.yml`, step "Gradle
     # (detekt)"). The eight modules are the ones
-    # `config/hooks/pre-push.json` names. Nothing compares that record with
+    # the detekt job names. Nothing compares that record with
     # the workflow any more — the gate that did is gone (#3350) — and nothing
     # reads this recipe either:
     # nothing reads a `.just` file, so a module added here and not to the
@@ -124,7 +124,7 @@ detekt:
     # The auto-fix is NOT here: the job's first step runs
     # `scripts/ci/detekt-auto-fix.py`, which commits and pushes a correction
     # branch — a CI action with a branch of its own. Locally the correction is
-    # the pre-push hook's `--auto-correct` run.
+    # the commit hook's formatting step.
         ./gw --continue --no-parallel \
             :shared:detekt \
             :desktopApp:detekt \

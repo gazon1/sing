@@ -53,15 +53,15 @@ contract with a named format**, not a convention.
 
 ### 2. The worktree recipe
 
-`scripts/setup-worktree.py` states the contract in its own header: "Run once per worktree,
+`just setup` states the contract in its own header: "Run once per worktree,
 right after creating it." The script performs four repairs, each with a stated reason:
 
-- `scripts/setup-worktree.py` — writes `core.bare = false` and `core.hooksPath = .githooks`
+- `just setup` — writes `core.bare = false` and `core.hooksPath = .githooks`
   into the *per-worktree* config, by `--file`, never `--worktree` (`:51-69`).
-- `scripts/setup-worktree.py` — copies `.env` from the canonical checkout, refusing to
+- `just setup` — copies `.env` from the canonical checkout, refusing to
   overwrite one that already exists.
-- `scripts/setup-worktree.py` — creates a per-checkout Python venv for the gate tooling.
-- `scripts/setup-worktree.py` — resolves the worktree-private `GRADLE_USER_HOME`.
+- `just setup` — creates a per-checkout Python venv for the gate tooling.
+- `just setup` — resolves the worktree-private `GRADLE_USER_HOME`.
 
 `gw:84-85` is the other half: `./gw` exports `GRADLE_USER_HOME` from `scripts/setup-gradle-home.py`
 when it is not already set.
@@ -310,12 +310,12 @@ Every item below was read in the code or observed in a command's output.
    wontfix`, with `needs-info` returning to `needs-triage`. (`.agents/skills/triage/SKILL.md:33-45`)
 6. The agent brief is the authoritative specification and has four binding rules plus a fixed
    template. (`.agents/skills/triage/AGENT-BRIEF.md:3,9-68`)
-7. `scripts/setup-worktree.py` is documented as mandatory once per worktree and performs the
+7. `just setup` is documented as mandatory once per worktree and performs the
    `core.bare` repair, the `core.hooksPath` repair, the `.env` copy, the per-checkout venv and the
-   private Gradle home. (`scripts/setup-worktree.py`)
+   private Gradle home. (`just setup`)
 8. `core.hooksPath` is set **per worktree** via `git config --file`, never `--worktree`, and the
    extension `extensions.worktreeConfig` is switched on last.
-   (`scripts/setup-worktree.py`)
+   (`just setup`)
 9. `./gw` exports a worktree-private `GRADLE_USER_HOME` when one is not already set. (`gw:84-85`)
 10. The agent-review marker must be the **first non-blank line** of the comment; a comment that
     quotes the format is not a review. (`scripts/ci/check-agent-review.py:164-178`)
@@ -345,7 +345,7 @@ Every item below was read in the code or observed in a command's output.
     the source of truth. (`scripts/ci/static-gates.sh:20-29`)
 21. Every registered gate script needs a positive control.
     (`scripts/check-gate-wiring.py:30,2716`)
-22. `check-doc-dead-refs.py` scans `AGENTS.md`, `CODING_STANDARDS.md`, `ARCHITECTURE.md`,
+22. `check-doc-dead-refs.py` (removed in PR #3674) scanned `AGENTS.md`, `CODING_STANDARDS.md`, `ARCHITECTURE.md`,
     `README.md`, `PROGRESS.md`, every skill's `SKILL.md`, `shared/src/**/*.kt`, `specs/**/*.md`
     and the **module build files** from `module_build_relpaths`. It does **not** scan
     `openspec/changes/`. (`scripts/check-doc-dead-refs.py:100,409-440`)
@@ -418,7 +418,7 @@ These are the load-bearing corrections. Each is stated as *the plan says X; the 
 - **D4 — the plan's "904 ADRs" matches no count.** The repository's own corpus rule yields 900 live
   dated ADRs, 914 including the archive, and 917 `.md` files. The number 904 appears nowhere in
   this repository except the plan itself (`:613`, `:719`).
-- **D5 — `check-doc-dead-refs.py` does not scan `scripts/` build scripts.** The plan says it
+- **D5 — `check-doc-dead-refs.py` does not scan `scripts/` build scripts.** The script was removed in PR #3674; the finding below describes it as it was. The plan says it
   "scans `scripts/` build scripts for dangling paths" (`:205-206`). The script's target list is
   `AGENTS.md`, `CODING_STANDARDS.md`, `ARCHITECTURE.md`, `README.md`, `PROGRESS.md`, skills,
   `shared/src/**/*.kt`, `specs/**/*.md` and the **module build files** from
@@ -429,7 +429,7 @@ These are the load-bearing corrections. Each is stated as *the plan says X; the 
   --help` says `--provider <agent>  Agent id such as codex, claude, or gemini` — `gemini` is
   offered, and the plan's list omits it. The plan's exact set is not confirmable from the CLI.
 - **D7 — `orca worktree create` has a setup policy the plan ignores.** The plan says orca "makes
-  its own checkout; it does not run this repo's `scripts/setup-worktree.py`" (`:153-156`). The
+  its own checkout; it does not run this repo's `just setup`" (`:153-156`). The
   command has `--setup run|skip|inherit` ("Setup policy for repo-defined setup hooks") and
   `--run-hooks`. Whether either reaches *this* repository's script is unverified — but the
   statement as written ignores the flags that exist to do exactly that.
@@ -495,7 +495,7 @@ here.
   out.** (plan `:118`)
   *Confirms:* the free model answers and the defaults do not, in the same environment.
   *Refutes:* both behave the same.
-- **H4 — `orca worktree create --setup run` executes this repository's `scripts/setup-worktree.py`.**
+- **H4 — `orca worktree create --setup run` executes this repository's `just setup`.**
   *Confirms:* after the command, the created worktree answers
   `git rev-parse --is-bare-repository` → `false` and has a `.env`. *Refutes:* the worktree is
   still treated as bare, or has no `.env`.
@@ -594,9 +594,9 @@ competes with the author's for the machine's Gradle slots.
 (`.agents/skills/code-review-pr-workflow/SKILL.md:175-180`) The review has a 25-minute budget and
 must state its start time. (`:230-246`)
 
-**Worktrees need `scripts/setup-worktree.py`, and Gradle needs `./gw`.** Every worktree gets its
+**Worktrees need `just setup`, and Gradle needs `./gw`.** Every worktree gets its
 own `GRADLE_USER_HOME`, its own daemon registry, its own `.env` and its own gate-tooling venv.
-(`scripts/setup-worktree.py`, `gw:84-85`) Two Gradle invocations at once is the
+(`just setup`, `gw:84-85`) Two Gradle invocations at once is the
 prohibition the plan already respects (`AGENTS.md`, "Два Gradle-вызова одновременно не запускай").
 
 **One issue per run, one process.** The plan's "a crash loses one issue, not the queue" is the
@@ -652,9 +652,9 @@ Files read in this repository:
 - `openspec/specs/MODULE-INDEX.md` — spec coverage
 - `docs/CONTEXT.md` — domain vocabulary
 - `docs/decisions/2026-10-04-one-gate-recipe.md` — the ADR that owns `just gate`
-- `docs/decisions/2026-10-04-gradle-daemon-isolation.md` — referenced by `scripts/setup-worktree.py`
-- `docs/decisions/2026-10-23-the-bare-flag-lives-in-the-worktree-config.md` — referenced by `scripts/setup-worktree.py`
-- `scripts/setup-worktree.py` — the worktree recipe
+- `docs/decisions/2026-10-04-gradle-daemon-isolation.md` — referenced by `just setup`
+- `docs/decisions/2026-10-23-the-bare-flag-lives-in-the-worktree-config.md` — referenced by `just setup`
+- `just setup` — the worktree recipe
 - `gw`, `scripts/setup-gradle-home.py` — the private Gradle home
 - `check.sh` — the local gate
 - `justfile`, `.just/tests/mod.just` — `just gate`
@@ -664,7 +664,7 @@ Files read in this repository:
 - `scripts/check-review-verdicts.py` — the verdict-file gate
 - `scripts/check-issue-registry.py` — the issue registry gate
 - `scripts/src/sgate/gatekit/verdicts.py` — the shared verdict vocabulary
-- `scripts/check-doc-dead-refs.py`, `scripts/check-agents-size.py` — the documentation gates
+- `scripts/check-agents-size.py` — the documentation gates
 - `scripts/refresh-issues-snapshot.py` — the orphaned issue snapshot
 - `.github/workflows/ci.yml` — the `agent-review` job and the `ci-gate` assertion
 - `.agents/skills/triage/SKILL.md`, `.agents/skills/triage/AGENT-BRIEF.md` — the issue contract

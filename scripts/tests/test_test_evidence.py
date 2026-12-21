@@ -24,21 +24,38 @@ the report must not present it as one.
 
 from __future__ import annotations
 
-import importlib.util
 import json
+import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
 
-MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / "test-evidence.py"
-spec = importlib.util.spec_from_file_location("test_evidence", MODULE_PATH)
-mod = importlib.util.module_from_spec(spec)
-# The module has to be in `sys.modules` before it runs: a dataclass resolves
-# its own module through `sys.modules` when it reads the annotations, and a
-# module that was never registered is a module it cannot find.
-sys.modules[spec.name] = mod
-spec.loader.exec_module(mod)
+# Make the in-checkout package importable before any installed copy.
+# The path is removed after import: modules are already cached in sys.modules,
+# and leaving the checkout path in sys.path would leak into other tests.
+SCRIPTS_SRC = pathlib.Path(__file__).resolve().parent.parent / "src"
+_sys_path_added = str(SCRIPTS_SRC) not in sys.path
+if _sys_path_added:
+    sys.path.insert(0, str(SCRIPTS_SRC))
+try:
+    from evidence import reporter as mod  # noqa: E402
+    from evidence.reporter import (  # noqa: E402
+        Evidence,
+        collect,
+        profile_expectations,
+        render_index,
+        render_manifest,
+    )
+finally:
+    if _sys_path_added:
+        try:
+            sys.path.remove(str(SCRIPTS_SRC))
+        except ValueError:
+            pass
+
+SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "test-evidence.py"
 
 SUITE = (
     '<testsuite name="{cls}" tests="1">'
@@ -108,7 +125,14 @@ class TestcaseOutcomeTest(TreeTestCase):
 
 
 class DiagnosticsAssociationTest(TreeTestCase):
-    """#2664 — the direct path from a failing test to its bundle."""
+    """#2664 — the direct path from a failing test to its bundle.
+
+    Without a marker in the failure, the only thing the reader has is the
+    shape of the tree, and the shape is a proof only when it leaves no room
+    for a second reading. Several invocation directories under one class
+    directory are exactly that room: the age of a directory says which run
+    wrote last, not which run this failure belongs to.
+    """
 
     def test_the_bundle_of_the_failing_class_is_named(self):
         self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
@@ -170,6 +194,311 @@ class DiagnosticsAssociationTest(TreeTestCase):
             evidence.failures[0].diagnostics,
             ["shared/build/diagnostics/OuterTest"],
         )
+
+    def test_the_invocation_scoped_bundle_is_named(self):
+        # #3431 — the attempt directory belongs to an invocation, so it sits
+        # one level below the class directory.
+        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        self.write("desktopApp/build/diagnostics/MenuBarTest/9f2c/attempt-1/tree.txt", "tree")
+        evidence = self.collect()
+        self.assertEqual(
+            evidence.failures[0].diagnostics,
+            ["desktopApp/build/diagnostics/MenuBarTest/9f2c/attempt-1"],
+        )
+
+    def test_the_highest_attempt_of_one_invocation_wins(self):
+        # One invocation, two attempts: the last attempt of the run is the one
+        # the report talks about. The attempts of one invocation are ordered
+        # by their number, and that order is a fact about the run.
+        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        self.write("desktopApp/build/diagnostics/MenuBarTest/only/attempt-1/tree.txt", "one")
+        self.write("desktopApp/build/diagnostics/MenuBarTest/only/attempt-2/tree.txt", "two")
+        evidence = self.collect()
+        self.assertEqual(
+            evidence.failures[0].diagnostics,
+            ["desktopApp/build/diagnostics/MenuBarTest/only/attempt-2"],
+        )
+
+    def test_several_invocations_are_not_resolved(self):
+        # Two invocations of one class: two methods of one class that failed
+        # in the same run leave exactly this. Nothing in the tree says which
+        # of them this failure belongs to, so nothing is attached.
+        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        self.write("desktopApp/build/diagnostics/MenuBarTest/old/attempt-1/tree.txt", "old")
+        self.write("desktopApp/build/diagnostics/MenuBarTest/new/attempt-1/tree.txt", "new")
+        evidence = self.collect()
+        self.assertEqual(evidence.failures[0].diagnostics, [])
+
+    def test_the_age_of_an_invocation_does_not_resolve_it(self):
+        # The newer invocation is not the answer either: the age of a
+        # directory says which run wrote last, not which run this failure
+        # belongs to. A wrong link is worse than no link.
+        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        old = self.write("desktopApp/build/diagnostics/MenuBarTest/old/attempt-1/tree.txt", "old")
+        new = self.write("desktopApp/build/diagnostics/MenuBarTest/new/attempt-1/tree.txt", "new")
+        os.utime(old.parent.parent, (1000, 1000))
+        os.utime(new.parent.parent, (2000, 2000))
+        evidence = self.collect()
+        self.assertEqual(evidence.failures[0].diagnostics, [])
+
+    def test_several_invocations_are_not_resolved_whatever_the_attempt_numbers_are(self):
+        # The old run failed twice and the new one once. The attempt number
+        # belongs to the attempt, not to the run, and neither of them says
+        # which run the failure came from.
+        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        old = self.write("desktopApp/build/diagnostics/MenuBarTest/old/attempt-2/tree.txt", "old")
+        new = self.write("desktopApp/build/diagnostics/MenuBarTest/new/attempt-1/tree.txt", "new")
+        os.utime(old.parent.parent, (1000, 1000))
+        os.utime(new.parent.parent, (2000, 2000))
+        evidence = self.collect()
+        self.assertEqual(evidence.failures[0].diagnostics, [])
+
+    def test_a_legacy_attempt_beside_an_invocation_is_not_resolved(self):
+        # The legacy layout (the attempt directory directly under the class
+        # directory) is still read — a report can travel from a run of either
+        # layout — but a legacy attempt beside an invocation is a second
+        # candidate, and two candidates are not a proof.
+        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        self.write("desktopApp/build/diagnostics/MenuBarTest/attempt-2/tree.txt", "legacy")
+        self.write("desktopApp/build/diagnostics/MenuBarTest/new/attempt-1/tree.txt", "new")
+        evidence = self.collect()
+        self.assertEqual(evidence.failures[0].diagnostics, [])
+
+    def test_the_legacy_layout_with_one_candidate_still_works(self):
+        # The layout before #3431 on its own: one candidate, and the reader
+        # says it.
+        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        self.write("desktopApp/build/diagnostics/MenuBarTest/attempt-2/tree.txt", "legacy")
+        evidence = self.collect()
+        self.assertEqual(
+            evidence.failures[0].diagnostics,
+            ["desktopApp/build/diagnostics/MenuBarTest/attempt-2"],
+        )
+
+def _marked_xml(cases, cls: str = "com.example.MenuBarTest") -> str:
+    """A JUnit XML whose failures name their own diagnostics bundle.
+
+    The desktop harness adds a suppressed exception `<diagnostics: ...>` to the
+    failing exception, and Gradle prints suppressed exceptions into the stack
+    trace of the report — so the report carries the exact path of the bundle.
+
+    A testcase names one bundle, so `path` is one path; a list of paths names
+    several, which is what a failure with two markers looks like.
+    """
+    body = "".join(
+        '<testcase classname="{cls}" name="{name}">'
+        '<failure message="assertion failed">java.lang.AssertionError: boom{markers}\n'
+        "</failure></testcase>".format(
+            cls=cls, name=name, markers=_marker_text(path)
+        )
+        for name, path in cases
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        f'<testsuite name="suite" tests="{len(cases)}">{body}</testsuite>'
+    )
+
+
+def _marker_text(path) -> str:
+    """The marker text of one failure: one path, or several."""
+    paths = [path] if isinstance(path, str) else list(path)
+    return "".join(
+        "\n\tSuppressed: java.lang.Exception: &lt;diagnostics: {p}&gt;".format(p=one)
+        for one in paths
+    )
+
+
+class DiagnosticsMarkerTest(TreeTestCase):
+    """#3476 — a failure names its own bundle, and the reader believes it.
+
+    Every harness invocation owns a directory of its own
+    (`<Class>/<invocationId>/attempt-N/`), so two methods of one class that
+    fail in the same run leave two directories under one class directory. The
+    class directory alone cannot say which of them belongs to which failure,
+    and the marker the failure carries can: it names the exact attempt
+    directory.
+    """
+
+    def test_two_failures_of_one_class_keep_their_own_bundle(self):
+        first = self.write("desktopApp/build/diagnostics/MenuBarTest/aaa/attempt-1/tree.txt", "a")
+        second = self.write("desktopApp/build/diagnostics/MenuBarTest/bbb/attempt-1/tree.txt", "b")
+        # The second invocation is the newer one — the layout lookup alone
+        # would give its bundle to BOTH failures.
+        os.utime(first.parent.parent, (1000, 1000))
+        os.utime(second.parent.parent, (2000, 2000))
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _marked_xml(
+                [
+                    ("testCreate", str(first.parent)),
+                    ("testDelete", str(second.parent)),
+                ]
+            ),
+        )
+        evidence = self.collect()
+        by_name = {failure.name: failure.diagnostics for failure in evidence.failures}
+        self.assertEqual(
+            by_name["testCreate"], ["desktopApp/build/diagnostics/MenuBarTest/aaa/attempt-1"]
+        )
+        self.assertEqual(
+            by_name["testDelete"], ["desktopApp/build/diagnostics/MenuBarTest/bbb/attempt-1"]
+        )
+
+    def test_the_order_of_the_testcases_does_not_matter(self):
+        first = self.write("desktopApp/build/diagnostics/MenuBarTest/aaa/attempt-1/tree.txt", "a")
+        second = self.write("desktopApp/build/diagnostics/MenuBarTest/bbb/attempt-1/tree.txt", "b")
+        os.utime(first.parent.parent, (1000, 1000))
+        os.utime(second.parent.parent, (2000, 2000))
+        cases = [("testCreate", str(first.parent)), ("testDelete", str(second.parent))]
+        results = []
+        for order in (cases, list(reversed(cases))):
+            self.write(
+                "desktopApp/build/test-results/test/TEST-x.xml", _marked_xml(order)
+            )
+            evidence = self.collect()
+            results.append(
+                {failure.name: failure.diagnostics for failure in evidence.failures}
+            )
+        self.assertEqual(results[0], results[1])
+
+    def test_parallel_invocations_of_one_class_do_not_mix(self):
+        # Two invocations of one class, one after the other, and the older one
+        # is the one whose failure the report talks about. The age of a run
+        # says nothing about which failure it belongs to.
+        older = self.write("desktopApp/build/diagnostics/MenuBarTest/aaa/attempt-1/tree.txt", "a")
+        newer = self.write("desktopApp/build/diagnostics/MenuBarTest/bbb/attempt-1/tree.txt", "b")
+        os.utime(older.parent.parent, (1000, 1000))
+        os.utime(newer.parent.parent, (2000, 2000))
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _marked_xml([("testCreate", str(older.parent))]),
+        )
+        evidence = self.collect()
+        self.assertEqual(
+            evidence.failures[0].diagnostics,
+            ["desktopApp/build/diagnostics/MenuBarTest/aaa/attempt-1"],
+        )
+
+    def test_a_relative_marker_is_read_against_the_repository_root(self):
+        # A report that travels between machines carries a path whose prefix
+        # belongs to somebody else's checkout; the part below `build/` is the
+        # part that means something here.
+        self.write("desktopApp/build/diagnostics/MenuBarTest/aaa/attempt-1/tree.txt", "a")
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _marked_xml([("testCreate", "desktopApp/build/diagnostics/MenuBarTest/aaa/attempt-1")]),
+        )
+        evidence = self.collect()
+        self.assertEqual(
+            evidence.failures[0].diagnostics,
+            ["desktopApp/build/diagnostics/MenuBarTest/aaa/attempt-1"],
+        )
+
+    def test_a_marker_of_the_legacy_layout_is_read(self):
+        # The layout before #3431 named the attempt directory directly under
+        # the class directory; the marker names it either way.
+        self.write("desktopApp/build/diagnostics/MenuBarTest/attempt-1/tree.txt", "a")
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _marked_xml([("testCreate", "desktopApp/build/diagnostics/MenuBarTest/attempt-1")]),
+        )
+        evidence = self.collect()
+        self.assertEqual(
+            evidence.failures[0].diagnostics,
+            ["desktopApp/build/diagnostics/MenuBarTest/attempt-1"],
+        )
+
+    def test_a_marker_whose_bundle_is_missing_attaches_nothing(self):
+        # The bundle of that run was not uploaded. The failure has said where
+        # its bundle is, so every other directory is somebody else's — and
+        # the only other directory here is exactly that.
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _marked_xml([("testCreate", "desktopApp/build/diagnostics/MenuBarTest/gone/attempt-1")]),
+        )
+        self.write("desktopApp/build/diagnostics/MenuBarTest/new/attempt-1/tree.txt", "new")
+        evidence = self.collect()
+        self.assertEqual(evidence.failures[0].diagnostics, [])
+
+    def test_a_marker_of_another_class_is_rejected(self):
+        # The marker of another class's bundle is not a link to it.
+        self.write("desktopApp/build/diagnostics/OtherTest/aaa/attempt-1/tree.txt", "other")
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _marked_xml([("testCreate", "desktopApp/build/diagnostics/OtherTest/aaa/attempt-1")]),
+        )
+        evidence = self.collect()
+        self.assertEqual(evidence.failures[0].diagnostics, [])
+
+    def test_a_marker_of_another_module_is_rejected(self):
+        # The bundle of another module is not this report's bundle.
+        self.write("shared/build/diagnostics/MenuBarTest/aaa/attempt-1/tree.txt", "other")
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _marked_xml([("testCreate", "shared/build/diagnostics/MenuBarTest/aaa/attempt-1")]),
+        )
+        evidence = self.collect()
+        self.assertEqual(evidence.failures[0].diagnostics, [])
+
+    def test_two_markers_of_the_same_bundle_name_one_bundle(self):
+        # The same bundle named twice is still one bundle: the failure owns
+        # it, and the reader attaches it once.
+        bundle = self.write("desktopApp/build/diagnostics/MenuBarTest/aaa/attempt-1/tree.txt", "a")
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _marked_xml([("testCreate", [str(bundle.parent), str(bundle.parent)])]),
+        )
+        evidence = self.collect()
+        self.assertEqual(
+            evidence.failures[0].diagnostics,
+            ["desktopApp/build/diagnostics/MenuBarTest/aaa/attempt-1"],
+        )
+
+    def test_two_different_markers_attach_nothing(self):
+        # Two bundles are named, and the reader does not know which one of
+        # them is this failure's. It does not pick one and does not attach
+        # both: the link is missing, not guessed.
+        first = self.write("desktopApp/build/diagnostics/MenuBarTest/aaa/attempt-1/tree.txt", "a")
+        second = self.write("desktopApp/build/diagnostics/MenuBarTest/bbb/attempt-1/tree.txt", "b")
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _marked_xml([("testCreate", [str(first.parent), str(second.parent)])]),
+        )
+        evidence = self.collect()
+        self.assertEqual(evidence.failures[0].diagnostics, [])
+
+    def test_a_marker_of_the_invocation_directory_is_rejected(self):
+        # The invocation directory holds several attempts and is not a
+        # bundle: only an attempt directory is one.
+        invocation = self.write("desktopApp/build/diagnostics/MenuBarTest/aaa/attempt-1/tree.txt", "a")
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _marked_xml([("testCreate", str(invocation.parent.parent))]),
+        )
+        evidence = self.collect()
+        self.assertEqual(evidence.failures[0].diagnostics, [])
+
+    def test_a_marker_of_a_directory_inside_an_attempt_is_rejected(self):
+        # A directory below the attempt directory is a part of the bundle,
+        # not the bundle: the reader attaches the attempt itself.
+        inside = self.write("desktopApp/build/diagnostics/MenuBarTest/aaa/attempt-1/nested/tree.txt", "a")
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _marked_xml([("testCreate", str(inside.parent))]),
+        )
+        evidence = self.collect()
+        self.assertEqual(evidence.failures[0].diagnostics, [])
+
+    def test_a_marker_outside_the_class_directory_is_rejected(self):
+        # A directory that merely has a `diagnostics` component in its path is
+        # not a bundle: the bundle lives under `build/diagnostics/<Class>`.
+        self.write("desktopApp/build/diagnostics/elsewhere/aaa/attempt-1/tree.txt", "other")
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _marked_xml([("testCreate", "desktopApp/build/diagnostics/elsewhere/aaa/attempt-1")]),
+        )
+        evidence = self.collect()
+        self.assertEqual(evidence.failures[0].diagnostics, [])
 
 
 class TaskOutcomeTest(TreeTestCase):
@@ -324,21 +653,47 @@ class ProfileAndMetadataTest(TreeTestCase):
         manifest = self.root / "build" / "evidence" / "manifest.json"
         return json.loads(manifest.read_text(encoding="utf-8"))
 
-    def test_the_explicit_expectations_win_over_the_profile(self):
-        # A run that knows exactly which tasks it ran says so. Merging the
-        # profile's tasks into that list would report the tasks the run never
-        # promised as missing evidence — an accusation, not a measurement.
+    def test_profile_mode_rejects_manual_expect_override(self):
+        # The profile is the declared source of expectations. Mixing a manual
+        # --expect with --profile would create a second definition that can
+        # drift (the exact defect #2762 closes for the CLI contract).
+        with self.assertRaises(SystemExit) as raised:
+            mod.main(
+                [
+                    "--root", str(self.root),
+                    "--out-dir", "build/evidence",
+                    "--profile", "fast",
+                    "--expect", "shared:jvmTest",
+                ]
+            )
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_profile_mode_rejects_manual_glob_override(self):
+        # --glob is also a manual override of the profile's declared report
+        # locations; mixing it with --profile is rejected for the same reason.
+        with self.assertRaises(SystemExit) as raised:
+            mod.main(
+                [
+                    "--root", str(self.root),
+                    "--out-dir", "build/evidence",
+                    "--profile", "fast",
+                    "--glob", "**/build/test-results/**/*.xml",
+                ]
+            )
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_manual_mode_still_accepts_expect_and_glob(self):
+        # Local/manual mode remains available: explicit --expect/--glob without
+        # --profile is the escape hatch for ad-hoc local runs.
         self.write("shared/build/test-results/jvmTest/TEST-a.xml", _xml(FAILURE))
         manifest = self.run_main(
-            "--profile", "fast",
+            "--glob", "**/build/test-results/**/*.xml",
             "--expect", "shared:jvmTest",
             "--task-outcome", "failed",
         )
         self.assertEqual(manifest["missing_tasks"], [])
-        self.assertEqual(manifest["profile"], "fast")
-        # The profile really does declare more than one task, so the assertion
-        # above is about the merge and not about a profile with a single task.
-        self.assertGreater(len(mod.profile_expectations("fast")), 1)
+        self.assertEqual(manifest["profile"], "")
+        self.assertEqual(len(manifest["reports"]), 1)
 
     def test_the_profile_alone_declares_what_the_run_owes(self):
         manifest = self.run_main("--profile", "fast", "--task-outcome", "passed")
@@ -510,3 +865,166 @@ class MarkdownTest(TreeTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WrapperCliTest(TreeTestCase):
+    """The standalone script remains a working compatibility wrapper."""
+
+    def test_wrapper_script_runs_via_python(self):
+        # The entry point stays usable as `python3 scripts/test-evidence.py ...`
+        # for existing workflows and local usage.
+        self.write("shared/build/test-results/jvmTest/TEST-a.xml", _xml(FAILURE))
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "--root",
+                str(self.root),
+                "--out-dir",
+                "build/evidence",
+                "--profile",
+                "fast",
+                "--task-outcome",
+                "failed",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        manifest = json.loads(
+            (self.root / "build" / "evidence" / "manifest.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(manifest["task_outcome"], "failed")
+        self.assertEqual(manifest["profile"], "fast")
+        self.assertEqual(len(manifest["failures"]), 1)
+        self.assertEqual(manifest["failures"][0]["outcome"], "failed")
+
+    def test_wrapper_rejects_profile_with_manual_override(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "--root",
+                str(self.root),
+                "--out-dir",
+                "build/evidence",
+                "--profile",
+                "fast",
+                "--expect",
+                "shared:jvmTest",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        # argparse usage error: the profile/manual-override conflict is rejected.
+        self.assertEqual(result.returncode, 2, msg=result.stderr + result.stdout)
+        self.assertIn("cannot be combined", result.stderr + result.stdout)
+        self.assertIn("--expect", result.stderr + result.stdout)
+
+    def test_wrapper_runs_from_another_working_directory(self):
+        # The CLI is invoked by workflows/scripts from varying working dirs.
+        self.write("shared/build/test-results/jvmTest/TEST-a.xml", _xml(FAILURE))
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "--root",
+                str(self.root),
+                "--out-dir",
+                "build/evidence",
+                "--profile",
+                "fast",
+                "--task-outcome",
+                "failed",
+            ],
+            cwd=elsewhere,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr + result.stdout)
+        manifest = json.loads(
+            (self.root / "build" / "evidence" / "manifest.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(manifest["profile"], "fast")
+        self.assertEqual(len(manifest["reports"]), 1)
+
+
+class ManifestSchemaContractTest(TreeTestCase):
+    """#2762 — manifest schema is explicit/controlled, not accidental."""
+
+    def test_manifest_has_only_the_controlled_top_level_keys(self):
+        self.write("shared/build/test-results/jvmTest/TEST-a.xml", _xml(FAILURE))
+        evidence = self.collect(task_outcome="failed")
+        evidence.population = "fast"
+        evidence.profile = "fast"
+        evidence.commit = "abc1234"
+        evidence.run_id = "42"
+        manifest = mod.render_manifest(evidence)
+        self.assertEqual(
+            set(manifest.keys()),
+            {
+                "task_outcome",
+                "population",
+                "profile",
+                "commit",
+                "run_id",
+                "metadata",
+                "reports",
+                "failures",
+                "missing_tasks",
+                "unreadable",
+                "expected_tasks",
+                "deferred_tasks",
+                "conditional_tasks",
+                "incomplete",
+            },
+        )
+
+    def test_report_entry_has_only_controlled_keys(self):
+        self.write("shared/build/test-results/jvmTest/TEST-a.xml", _xml(FAILURE))
+        manifest = mod.render_manifest(self.collect(task_outcome="failed"))
+        self.assertEqual(
+            set(manifest["reports"][0].keys()),
+            {"path", "module", "task", "readable", "reason", "counts"},
+        )
+
+    def test_failure_entry_has_only_controlled_keys(self):
+        self.write("shared/build/test-results/jvmTest/TEST-a.xml", _xml(FAILURE))
+        manifest = mod.render_manifest(self.collect(task_outcome="failed"))
+        self.assertEqual(
+            set(manifest["failures"][0].keys()),
+            {"classname", "name", "outcome", "message", "report", "diagnostics"},
+        )
+
+    def test_unreadable_entry_has_only_controlled_keys(self):
+        self.write("shared/build/test-results/jvmTest/TEST-broken.xml", "<testsuite")
+        manifest = mod.render_manifest(self.collect())
+        self.assertEqual(set(manifest["unreadable"][0].keys()), {"path", "reason"})
+
+    def test_relative_path_conversion_preserved_for_reports_and_failures(self):
+        self.write("shared/build/test-results/jvmTest/TEST-a.xml", _xml(FAILURE))
+        evidence = self.collect(task_outcome="failed")
+        manifest = mod.render_manifest(evidence)
+        # Report path is relative.
+        self.assertEqual(
+            manifest["reports"][0]["path"],
+            "shared/build/test-results/jvmTest/TEST-a.xml",
+        )
+        # Failure report path is relative.
+        self.assertEqual(
+            manifest["failures"][0]["report"],
+            "shared/build/test-results/jvmTest/TEST-a.xml",
+        )
+        # No absolute paths leak.
+        for report in manifest["reports"]:
+            self.assertFalse(os.path.isabs(report["path"]), report["path"])
+        for failure in manifest["failures"]:
+            self.assertFalse(os.path.isabs(failure["report"]), failure["report"])

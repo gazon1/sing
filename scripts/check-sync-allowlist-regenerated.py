@@ -73,10 +73,13 @@ out of the bytes the same literal spells.
 
 ## What the reader does not read, it says
 
-The reader is not a SQL parser, and it does not pretend to be one. Everything
-it cannot interpret is REPORTED, never passed over:
+PostgreSQL syntax is parsed by `pglast`. A static insert, including a static
+`insert ... select`, is read from the parsed tree. The fallback below handles the
+dynamic PL/pgSQL forms pglast cannot evaluate; everything it cannot interpret is
+REPORTED, never passed over:
 
-* a row whose values come from a query (`insert ... select`);
+* a row whose values come from a computed query (`insert ... select` with
+  expressions rather than constants);
 * a row whose values it cannot read (a value it does not know, a row whose
   arity does not match the column list, an insert without a column list);
 * an operation that changes the table in a way the reader does not model — an
@@ -210,6 +213,13 @@ import sys
 
 import click
 
+try:
+    from pglast import parse_sql as _pglast_parse_sql
+    from pglast.visitors import Visitor as _PglastVisitor
+except ImportError:  # pragma: no cover - the uv project installs pglast
+    _pglast_parse_sql = None
+    _PglastVisitor = None
+
 # This script must resolve `sgate` against *this* checkout: an editable
 # install of a sibling worktree is a different tree under the same name.
 _SCRIPTS_SRC = str(pathlib.Path(__file__).resolve().parent / "src")
@@ -234,10 +244,16 @@ _SCHEMA = "public"
 _COLUMNS = ("entity_type", "field", "writable")
 
 #: The types the server has of its own. A row of one of them is the server's
-#: business — its profile table is one — and the gate says nothing about its
-#: fields. A type that is neither the client's nor the server's is a row the
-#: server never reads, and the gate names it.
-_SERVER_TYPES = frozenset({"profile"})
+#: business and the gate says nothing about its fields. A type that is neither
+#: the client's nor the server's is a row the server never reads, and the gate
+#: names it.
+#:
+#: It is empty: the profile table used to be the server's own — the profile record
+#: did not travel, so the server held it beside the document tables and the client
+#: had no type to send it under. The profile is a document now (ADR
+#: `2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope`), so
+#: its fields are the client's fields and the gate checks them like any other.
+_SERVER_TYPES = frozenset()
 
 #: The words PostgreSQL accepts for a boolean, unquoted and quoted.
 _TRUE_WORDS = frozenset({"true", "t", "yes", "y", "on", "1"})
@@ -2326,6 +2342,125 @@ def _interpret(item: str) -> tuple[str, object] | None:
     return None
 
 
+def _pglast_value(node) -> tuple[str, object] | None:
+    """The typed value of one constant in a pglast tree, or None.
+
+    This is deliberately a value reader, not a SQL parser: pglast already
+    parsed the grammar, and the gate only needs the small set of constants a
+    migration can write into the field table.
+    """
+    # A cast wraps the constant: `'task'::text` and `'t'::boolean` are still
+    # constants, and the parser says which node holds the value.
+    while type(node).__name__ == "TypeCast":
+        node = node.arg
+    value = getattr(node, "val", None)
+    if value is None or getattr(node, "isnull", False):
+        return None
+    if hasattr(value, "sval"):
+        return "string", str(value.sval)
+    if hasattr(value, "boolval"):
+        return "bool", bool(value.boolval)
+    if hasattr(value, "ival"):
+        return "number", int(value.ival)
+    if hasattr(value, "fval"):
+        return "number", value.fval
+    return None
+
+
+def _sql_literal_value(value: tuple[str, object]) -> str:
+    """Render a pglast constant in the small literal vocabulary `_row` reads."""
+    kind, payload = value
+    if kind == "bool":
+        return "true" if payload else "false"
+    if kind == "number":
+        return str(payload)
+    return "'" + str(payload).replace("'", "''") + "'"
+
+
+def _pglast_insert_node(statement: str, insert_start: int, table_end: int):
+    """The parsed `InsertStmt` at this `INSERT`, or None when it cannot be told.
+
+    `pglast` is the PostgreSQL grammar. Its `RawStmt` locations give the exact
+    statement containing the `INSERT` the reader matched; the insert's target
+    location then selects that node when the statement also holds a data-
+    modifying CTE. No SQL boundary is guessed here, so dollar quotes, semicolons
+    inside them and several top-level statements are the parser's business.
+    """
+    if _pglast_parse_sql is None or _PglastVisitor is None:
+        return None
+    try:
+        parsed = _pglast_parse_sql(statement)
+    except Exception:
+        return None
+
+    exact = ""
+    exact_start = 0
+    for raw in parsed:
+        start = getattr(raw, "stmt_location", 0) or 0
+        length = getattr(raw, "stmt_len", 0) or (len(statement) - start)
+        end = start + length
+        if start <= insert_start < end:
+            exact = statement[start:end]
+            exact_start = start
+            break
+    if not exact:
+        return None
+
+    # Parse the exact statement rather than relying on a node borrowed from a
+    # larger file: a second `INSERT` in that file must not be able to supply
+    # this one's rows.
+    try:
+        parsed_exact = _pglast_parse_sql(exact)
+    except Exception:
+        return None
+
+    class _InsertCollector(_PglastVisitor):
+        def __init__(self) -> None:
+            self.nodes = []
+
+        def visit(self, _ancestors, node) -> None:
+            if type(node).__name__ == "InsertStmt":
+                self.nodes.append(node)
+
+    collector = _InsertCollector()
+    collector(parsed_exact)
+    candidates = []
+    for node in collector.nodes:
+        relation = getattr(node, "relation", None)
+        location = getattr(relation, "location", None)
+        if location is None:
+            continue
+        location += exact_start
+        if insert_start <= location < table_end:
+            candidates.append(node)
+    if len(candidates) != 1:
+        return None
+    return candidates[0]
+
+
+def _pglast_insert_rows(
+    statement: str, insert_start: int, table_end: int
+) -> list[list[tuple[str, object]]] | None:
+    """Read the constant rows of the `INSERT` at `insert_start`, or None."""
+    insert = _pglast_insert_node(statement, insert_start, table_end)
+    if insert is None:
+        return None
+    select = getattr(insert, "selectStmt", None)
+    if select is None:
+        return None
+    values = getattr(select, 'valuesLists', None)
+    if values:
+        rows = [[_pglast_value(item) for item in row] for row in values]
+    else:
+        targets = getattr(select, 'targetList', None)
+        if not targets:
+            return None
+        rows = [[_pglast_value(target.val) for target in targets]]
+    if any(value is None for row in rows for value in row):
+        return None
+    return rows
+
+
 #: The words that may stand where an alias may stand but are not one: they
 #: are the source of the rows an insert takes them from.
 _NOT_AN_ALIAS = frozenset(
@@ -2786,7 +2921,12 @@ class _Reader:
             if not _is_our_table(_table_key(match.group("table"))):
                 continue
             handled = self._insert(
-                rows_text, rows_masked, match.end(), len(rows_text), origin
+                rows_text,
+                rows_masked,
+                match.start(),
+                match.end(),
+                len(rows_text),
+                origin,
             ) or handled
 
         # A write verb whose target is written as a string cannot run: the
@@ -2872,7 +3012,8 @@ class _Reader:
         self,
         text: str,
         masked: str,
-        pos: int,
+        insert_start: int,
+        table_end: int,
         end: int,
         origin: str,
     ) -> bool:
@@ -2883,14 +3024,14 @@ class _Reader:
         """
         # The upsert belongs to THIS insert: another table's upsert in the
         # same statement is another table's business.
-        own = masked[pos:end]
+        own = masked[table_end:end]
         if _ON_CONFLICT.search(own) and _DO_UPDATE.search(own):
             self._problem(
                 origin, "unmodelled", "an upsert that renames a row of the field table"
             )
             return True
 
-        index = pos
+        index = table_end
         while index < end and masked[index].isspace():
             index += 1
 
@@ -2917,6 +3058,13 @@ class _Reader:
 
         while index < end and masked[index].isspace():
             index += 1
+        if columns is not None:
+            parsed_rows = _pglast_insert_rows(text, insert_start, table_end)
+            if parsed_rows is not None:
+                for row in parsed_rows:
+                    rendered = ", ".join(_sql_literal_value(value) for value in row)
+                    self._row(columns, rendered, rendered, origin)
+                return True
         source = masked[index:end].lower()
         if not source.startswith("values"):
             self._problem(

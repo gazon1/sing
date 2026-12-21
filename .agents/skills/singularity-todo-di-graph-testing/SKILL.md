@@ -90,21 +90,22 @@ When adding a new repository, use case, or ViewModel:
    `get<Context>()` inside the factory lambda — the plugin resolves it through
    the `androidContext()` call in `SingularityApp`.
 
-## AI tools and PromptExecutor
+## AI tools and the model transport
 
-AI tools registered via `aiToolsModule()` may depend on `PromptExecutor` from Koog.
-Koog is JVM-only — on Android the dependency must be nullable:
+AI tools registered via `aiToolsModule()` depend on the app-owned `CompletionPort`
+(`core/llm/contract/`) and on `ModelResolver` (`core/llm/`). Both are **multiplatform**: the
+transport behind `CompletionPort` is bound the same way on JVM and on Android, so a tool that
+asks the model a question takes them as ordinary, non-null constructor parameters:
 
 ```kotlin
-// commonMain — nullable so Android builds without Koog
-class MyViewModel(
-    private val promptExecutor: PromptExecutor? = null,
-    // ...
-)
+class RefineTaskTool(
+    private val completionPort: CompletionPort,
+    private val models: ModelResolver,
+) : JsonTool<RefineTaskInput>(RefineTaskInput.serializer(), NAME, DESCRIPTION)
 ```
 
-The JVM `aiToolsModule` binds the real executor; the Android one binds `null`.
-The compiler plugin validates the JVM graph; Android gets a null at runtime.
+There is no platform-split transport and no nullable fallback any more — the agent framework that
+made that necessary is gone (ADR `2026-12-16-koog-removal-migration`).
 
 ## KOIN-W003 acceptable locations
 

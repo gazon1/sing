@@ -166,5 +166,81 @@ jobs:
 """
 
 
+class PopulationFileValidationTest(unittest.TestCase):
+    """The one populations reader validates the whole file and its keys."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.path = pathlib.Path(self._tmp.name) / 'test-populations.properties'
+
+    def _write(self, text: str) -> None:
+        self.path.write_text(text, encoding='utf-8')
+
+    def test_a_valid_file_reads_populations_properties_and_tags(self):
+        self._write(
+            "# comment\n"
+            "\n"
+            "fast=fast\n"
+            "full=fast,slow\n"
+            "fast.includes-slow: false\n"
+            "full.includes-slow: true\n"
+        )
+        populations, properties, problems = wg.read_populations(self.path)
+        self.assertEqual([], problems)
+        self.assertEqual(
+            {'fast': ('fast',), 'full': ('fast', 'slow')},
+            populations,
+        )
+        self.assertEqual(
+            {
+                ('fast', 'includes-slow'): 'false',
+                ('full', 'includes-slow'): 'true',
+            },
+            properties,
+        )
+        self.assertEqual(populations, wg.load_populations(self.path))
+        self.assertEqual(('fast', 'slow'), wg.population_tags('full', self.path))
+
+    def test_duplicate_population_key_is_a_problem(self):
+        self._write("fast=fast\nfast=fast,slow\n")
+        _, _, problems = wg.read_populations(self.path)
+        self.assertTrue(any('duplicate population' in p for p in problems), problems)
+        with self.assertRaisesRegex(RuntimeError, 'duplicate population'):
+            wg.load_populations(self.path)
+
+    def test_duplicate_property_key_is_a_problem(self):
+        self._write(
+            "fast=fast\n"
+            "fast.includes-slow: false\n"
+            "fast.includes-slow: true\n"
+        )
+        _, _, problems = wg.read_populations(self.path)
+        self.assertTrue(any('duplicate property' in p for p in problems), problems)
+
+    def test_a_miswritten_property_with_equals_has_its_own_finding(self):
+        self._write("fast=fast\nfast.includes-slow=false\n")
+        _, _, problems = wg.read_populations(self.path)
+        self.assertTrue(any("written with '='" in p for p in problems), problems)
+
+    def test_an_unknown_line_is_a_problem(self):
+        self._write("fast=fast\nnot a population\n")
+        _, _, problems = wg.read_populations(self.path)
+        self.assertTrue(any('unrecognized line' in p for p in problems), problems)
+
+    def test_a_property_for_an_undeclared_population_is_a_problem(self):
+        self._write("fast=fast\ngone.includes-slow: false\n")
+        _, _, problems = wg.read_populations(self.path)
+        self.assertTrue(
+            any('undeclared population' in p for p in problems),
+            problems,
+        )
+
+    def test_a_population_without_tags_is_a_problem(self):
+        self._write("fast=\n")
+        _, _, problems = wg.read_populations(self.path)
+        self.assertTrue(any('has no tags' in p for p in problems), problems)
+
+
 if __name__ == '__main__':
     unittest.main()

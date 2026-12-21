@@ -19,12 +19,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.attachments.Attachment
 import com.singularity.todo.core.ui.formatFileSize
 import com.singularity.todo.core.ui.preview.PreviewThemed
-import com.singularity.todo.preview.PreviewSamples
+import com.singularity.todo.feature.attachments.preview.AttachmentPreviewSamples
 
 /**
  * One row in an attachment list.
@@ -49,7 +50,7 @@ fun AttachmentTile(
                 .fillMaxWidth()
                 .then(
                     if (onOpen != null) {
-                        Modifier.clickable(onClick = onOpen)
+                        Modifier.clickable(onClick = onOpen, role = Role.Button)
                     } else {
                         Modifier
                     },
@@ -136,7 +137,7 @@ private fun AttachmentTileFileLightPreview() =
     PreviewThemed(darkTheme = false) {
         AttachmentTile(
             attachment =
-                PreviewSamples.attachment(
+                AttachmentPreviewSamples.attachment(
                     type = com.singularity.todo.core.attachments.AttachmentType.File,
                     title = "quarterly-report.pdf",
                 ),
@@ -150,7 +151,7 @@ private fun AttachmentTileUrlDarkPreview() =
     PreviewThemed(darkTheme = true) {
         AttachmentTile(
             attachment =
-                PreviewSamples.attachment(
+                AttachmentPreviewSamples.attachment(
                     type = com.singularity.todo.core.attachments.AttachmentType.Url,
                     title = "https://example.com/article",
                 ),
@@ -167,7 +168,7 @@ private fun AttachmentTileImagePurpleDarkPreview() =
     ) {
         AttachmentTile(
             attachment =
-                PreviewSamples.attachment(
+                AttachmentPreviewSamples.attachment(
                     type = com.singularity.todo.core.attachments.AttachmentType.Image,
                     title = "screenshot.png",
                 ),

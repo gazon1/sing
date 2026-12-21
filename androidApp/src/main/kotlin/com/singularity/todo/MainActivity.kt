@@ -7,8 +7,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.navigation3.runtime.deeplink.DeepLinkRequest
 import androidx.navigation3.runtime.deeplink.invoke
+import com.google.android.play.core.appupdate.AppUpdateManager
 import com.singularity.todo.feature.nav.deeplink.DeepLinkRegistry
 import com.singularity.todo.feature.nav.deeplink.DeepLinkTarget
+import com.singularity.todo.update.ActivityPlayUpdateHost
 import com.singularity.todo.update.AppUpdateGate
 import org.koin.android.ext.android.inject
 
@@ -20,6 +22,9 @@ import org.koin.android.ext.android.inject
  */
 class MainActivity : ComponentActivity() {
     private val appUpdateGate: AppUpdateGate by inject()
+
+    /** The Play update API — the gate needs it to start the update flow. */
+    private val appUpdateManager: AppUpdateManager by inject()
 
     /**
      * The deep-link registry — the single place that knows which links the app
@@ -69,6 +74,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        appUpdateGate.tryOfferUpdateOnMain(this)
+        // A new host per resume: it holds the Activity weakly, so a check
+        // that is still in flight cannot keep a destroyed Activity alive.
+        appUpdateGate.tryOfferUpdate(ActivityPlayUpdateHost(this, appUpdateManager))
     }
 }

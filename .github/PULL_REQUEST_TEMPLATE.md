@@ -30,10 +30,7 @@
 - [ ] The change is reviewed by an agent that did not write it, and the review
       is written down on this pull request as a comment that **opens** with
       `<!-- agent-review -->` and states a verdict — `**Verdict:** pass` or
-      `**Verdict:** fail`, and nothing else on that line. The `Agent review`
-      job checks it, and the CI gate waits for it — a pull request without the
-      review does not go green.
+      `**Verdict:** fail`, and nothing else on that line. This is a convention
+      of the team, not a CI job: no gate waits for the comment.
 - [ ] If the review said `fail`, this pull request says what was done about
       the findings, and a later review says `pass` again.
-- [ ] After the review is posted, the gate is counted again — the
-      `agent-reviewed` label, or a push.

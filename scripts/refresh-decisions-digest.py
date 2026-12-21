@@ -50,12 +50,36 @@ MAX_ORIENTATION_LINES = 120
 # How many recent decisions the always-loaded layer names. 20 was picked from the
 # measured digest, not tuned: each entry is one `- \`slug\` — title` line, so 20 entries
 # cost ~22 of the 120-line budget and leave the rest for the tree and the pointers.
-ORIENTATION_RECENT = 20
+#
+# It is 13 now, and the four lines are the price of four new architecture
+# documents (the sync module boundary, #3747, the Protobuf toolchain spike,
+# #3753, the Protobuf contract gate, #3754, and the Protobuf backup audit,
+# #3779). The layer's ceiling is 120 and it was already at 120, so a document
+# that the tree names by name has nowhere to go: the ADR of 2026-10-15 chose
+# to trim the generator rather than raise the ceiling, and this is that trade.
+# The oldest of the recent decisions are still in `DIGEST-full.md` — the layer
+# names fewer of them, not none of them.
+ORIENTATION_RECENT = 13
 
 # How many tags the always-loaded layer names. The corpus carries 421 of them, and
 # the layer is read in every session — so it names the most-used ones and points at
 # the full index for the whole vocabulary. Fixed count, like the recent list above.
 ORIENTATION_TAGS = 120
+
+# How many lines the tag paragraph may cost. The count of tags above is a bound on
+# *entries*, and an entry is not a line: the paragraph is wrapped, so its lines depend
+# on the names it holds, and the names are the corpus's. A tag that entered the
+# vocabulary pushed the paragraph from thirteen lines to fourteen, and the
+# always-loaded layer grew a line with it — the wall the budget must not be,
+# reached by a name rather than by a decision.
+#
+# So the paragraph is bounded by lines as well: the least-used tag is dropped until
+# the paragraph fits, and the layer keeps the size it had whatever the vocabulary
+# does. Thirteen is the measured size of the paragraph, not a number tuned to today's
+# corpus — and the number of tags the layer names shrinks as the vocabulary grows,
+# which is the trade the layer makes: the vocabulary it names is the most-used slice
+# of a slice, and the whole of it is one line away in `DIGEST-full.md`.
+ORIENTATION_TAG_LINES = 13
 
 # ── The fold (2026-10-23, `2026-10-23-the-full-digest-does-not-grow`) ──────────
 #
@@ -102,12 +126,12 @@ ORIENTATION_TAGS = 120
 #                                  prefix series (the corpus as it stood at every
 #                                  earlier date, rendered and measured):
 #
-#                                    the last 50 decisions   0.200 lines each
-#                                    the last 100 decisions  0.190 lines each
+#                                    the last 50 decisions   0.220 lines each
+#                                    the last 100 decisions  0.200 lines each
 #                                    the last 200 decisions  0.225 lines each
-#                                    the whole corpus         0.289 lines each
+#                                    the whole corpus         0.2887 lines each
 #                                    the index section alone, the worst window
-#                                    of 50 in the whole history  0.240 lines each
+#                                    of 50 in the whole history  0.220 lines each
 #
 #                                  The ceiling is 0.30, above every one of them.
 #
@@ -115,26 +139,26 @@ ORIENTATION_TAGS = 120
 #                                  does not scale with the corpus. Measured the
 #                                  same way: the covering of the whole prefix
 #                                  series, max over every prefix N of
-#                                  (file(N) - 0.30*N) = 80.0, at N=130.
+#                                  (file(N) - 0.30*N) = 73.4, at N=132.
 #
 #                                  The constant is the smallest integer strictly
 #                                  above that covering, so the file never touches
 #                                  the budget: at the tightest point of the
 #                                  history the margin is one line. A constant of
-#                                  80 would cover the history exactly, and the
+#                                  73 would cover the history exactly, and the
 #                                  file would sit on the line there.
 #
 # The two constants are read together, and the intercept is not the size of the
 # empty file (30 lines): the file grew faster than the ceiling while the capped
-# sections were still filling up — up to 0.98 lines per decision over a window
-# of 50 decisions, at N≈80, where the readable head of the absolute rules was
+# sections were still filling up — up to 0.92 lines per decision over a window
+# of 50 decisions, at N≈79, where the readable head of the absolute rules was
 # filling — and the intercept is what covers that ramp. A line through the
 # prefix series that is fitted to one point is a wall; a line that lies above
 # the whole measured path is a budget.
 #
 # The effective budget is therefore:
 #
-#     budget(N) = 81 + ceil(0.30 * N)
+#     budget(N) = 74 + ceil(0.30 * N)
 #
 # It is monotone in N and grows with it — there is no floor under it and no
 # ceiling over it that the corpus alone can reach. The corpus's own growth is
@@ -148,7 +172,7 @@ ORIENTATION_TAGS = 120
 # (`DIGEST-full.md is N lines (budget: M)`), so the number has one owner: here.
 # The printed budget and the applied budget come from the same function, so they
 # cannot drift apart, and a test holds them together.
-DIGEST_FULL_FIXED_LINES = 81
+DIGEST_FULL_FIXED_LINES = 74
 DIGEST_FULL_LINES_PER_DECISION = 0.30
 
 # How wide one packed line of the index may get. Markdown here is not manually
@@ -183,9 +207,9 @@ def parse_argv(argv: list[str]) -> None:
 
 
 # Root documents that answer "where do I look", with the question each one answers.
-# Existence is not checked here on purpose — `check-doc-dead-refs` already resolves every
-# backticked path in the repo, so a pointer to a file that stops existing is caught there,
-# and duplicating that resolution here would be a second rule to keep in step.
+# Existence is not checked here on purpose — a pointer to a file that stops existing is a
+# documentation problem, not a digest problem, and resolving it here would be a second
+# rule to keep in step.
 # The labels are the part that cannot be derived from the filesystem, and they are the
 # entire reason this section is prose rather than generated names.
 ROOT_POINTERS = (
@@ -776,7 +800,22 @@ def render_orientation(corpus: Corpus, live_decisions: list[Path]) -> list[str]:
     # corpus (421 tags) would be paid for in every session. The layer is bounded by
     # kind, like its other sections: a fixed number of the most-used tags.
     ranked_tags = sorted(tag_counts.items(), key=lambda kv: (-kv[1], kv[0]))
-    light_tags = sorted(tag for tag, _ in ranked_tags[:ORIENTATION_TAGS])
+    kept_tags = [tag for tag, _ in ranked_tags[:ORIENTATION_TAGS]]
+    # Bounded by lines as well as by entries: the paragraph is wrapped, so the tags
+    # it holds decide how many lines it costs, and the names are the corpus's. The
+    # least-used tag is dropped until the paragraph fits its line budget, so a new
+    # tag cannot grow the layer that every session reads.
+    #
+    # The order of the drops is the order of the paragraph: the tags are dropped
+    # least-used first, and among the equally used the alphabetically last first —
+    # the paragraph is alphabetical, so the tag at its end is the one whose removal
+    # lets the rest of it move up. Dropping a tag from the middle instead would free
+    # a few characters, and the paragraph would keep its line count for a dozen tags.
+    for victim in sorted(kept_tags, key=lambda tag: (tag_counts[tag], tag[::-1])):
+        if len(wrap_tags(sorted(kept_tags))) <= ORIENTATION_TAG_LINES:
+            break
+        kept_tags.remove(victim)
+    light_tags = sorted(kept_tags)
     if light_tags:
         light.append("## Decision tags")
         light.append("")

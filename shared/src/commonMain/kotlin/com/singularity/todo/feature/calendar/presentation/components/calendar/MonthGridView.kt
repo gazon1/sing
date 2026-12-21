@@ -17,30 +17,32 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.singularity.todo.core.ui.LocalHaptic
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.core.ui.components.rememberDateLabels
 import com.singularity.todo.feature.calendar.domain.logic.YearMonth
 import com.singularity.todo.feature.calendar.domain.logic.isoLocalDate
 import com.singularity.todo.feature.calendar.domain.logic.monthGridDates
-import com.singularity.todo.feature.calendar.domain.logic.pageForYearMonth
+import com.singularity.todo.feature.calendar.domain.logic.supportedMonthOf
 import com.singularity.todo.feature.calendar.domain.logic.toLocalDate
-import com.singularity.todo.feature.calendar.domain.logic.toYearMonth
-import com.singularity.todo.feature.calendar.domain.logic.yearMonthForPage
 import com.singularity.todo.feature.calendar.domain.model.CalendarTaskUi
 import com.singularity.todo.feature.calendar.domain.state.CalendarIntent
 import com.singularity.todo.feature.calendar.presentation.theme.LocalCalendarPalette
@@ -53,23 +55,34 @@ import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
 
 /**
+ * The weekday headers' tag keys stay English in every locale.
+ *
+ * A Maestro flow addresses `calendar_weekday_mon`; the word the user reads is
+ * the one their language writes. The two are separate on purpose: the label
+ * is localized, the tag is an identity.
+ */
+private val WEEKDAY_TAG_KEYS = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+/**
  * Swipeable month grid. Hosts a [HorizontalPager] of [MonthGridPage]s, one per
  * (YearMonth) page, indexed via [PagerState]. The initial page corresponds to
  * the anchor month; user swipes shift the page index and the committed month
- * is reported up to the caller via [onMonthPageChanged] (fired only when
- * [PagerState.settledPage] differs from the current anchor).
+ * is reported up to the caller via [onMonthPageChanged] (fired once per settled
+ * page, for the month that page holds).
  *
- * Page count is fixed at [pageCount]; long-range jumps are handled by the
- * mini-calendar panel which dispatches [CalendarIntent.MonthPageChanged]
- * directly (the caller is responsible for re-anchoring [pagerState] then).
+ * Which month a page holds is said by the pager's window, not by the anchor — see
+ * [MonthPager]. Long-range jumps are handled by the mini-calendar panel, which
+ * dispatches [CalendarIntent.MonthPageChanged] directly; the effect below follows
+ * the anchor there and scrolls the pager to the page that holds the month.
  *
  * @param monthAnchor Reference month — pager starts here. Recomputing this
  *   triggers [LaunchedEffect] to animate the pager to the matching page.
- * @param pageCount Total pages in the pager (default 240 ⇒ ±120 months).
  * @param onEmptyCellLongPress Called when user long-presses an empty current-month cell.
  * @param selectedDates The days picked for one task, when the selection mode is on.
  * @param onDayLongPress Called when user long-presses a day that holds tasks — the
  *   gesture that enters the date-selection mode.
+ * @param pager The pager and its window. When it is not given, the grid makes its own —
+ *   a pager whose window holds every month the calendar supports.
  */
 @Composable
 fun MonthGridView(
@@ -82,19 +95,26 @@ fun MonthGridView(
     onMonthPageChanged: (YearMonth) -> Unit,
     onEmptyCellLongPress: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
-    pageCount: Int = 240,
-    pagerState: PagerState = rememberPagerState(initialPage = pageCount / 2) { pageCount },
+    pager: MonthPager? = null,
     selectedDates: ImmutableSet<LocalDate> = persistentSetOf(),
     onDayLongPress: (LocalDate) -> Unit = {},
 ) {
     val palette = LocalCalendarPalette.current
-    val anchorYearMonth = remember(monthAnchor) { monthAnchor.toYearMonth() }
-    val weekdayLabels = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    // The window says which month each page holds, and it does not follow the anchor:
+    // a page index means the same month before and after the anchor changes. See
+    // [MonthPager] for why that matters.
+    val monthPager = pager ?: rememberMonthPager(supportedMonthOf(monthAnchor))
+    val state = monthPager.state
+    val window = monthPager.window
+    // The weekday the user reads is the one their language writes; the tag a
+    // flow addresses stays the English key (see [WEEKDAY_TAG_KEYS]).
+    val weekdayLabels = rememberDateLabels().weekdayHeaders
 
     Column(
         modifier =
             modifier
                 .fillMaxSize()
+                .testTag(TestTags.CALENDAR_MONTH_GRID)
                 .background(palette.background),
     ) {
         // Fixed weekday header — does not scroll with pages.
@@ -104,7 +124,7 @@ fun MonthGridView(
                     .fillMaxWidth()
                     .padding(vertical = 8.dp),
         ) {
-            weekdayLabels.forEach { label ->
+            weekdayLabels.forEachIndexed { index, label ->
                 Text(
                     text = label,
                     color = palette.textSecondary,
@@ -113,47 +133,111 @@ fun MonthGridView(
                         Modifier
                             .weight(1f)
                             .padding(start = 12.dp)
-                            .testTag(TestTags.calendarWeekdayHeader(label)),
+                            .testTag(TestTags.calendarWeekdayHeader(WEEKDAY_TAG_KEYS[index])),
                 )
             }
         }
 
         HorizontalPager(
-            state = pagerState,
+            state = state,
             beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxSize(),
         ) { page ->
-            val pageYearMonth = yearMonthForPage(anchorYearMonth, page)
-            MonthGridPage(
-                pageAnchor = pageYearMonth.toLocalDate(),
-                today = today,
-                selectedDate = selectedDate,
-                tasksByDate = tasksByDate,
-                onDayClick = onDayClick,
-                onTaskClick = onTaskClick,
-                onEmptyCellLongPress = onEmptyCellLongPress,
-                selectedDates = selectedDates,
-                onDayLongPress = onDayLongPress,
-            )
+            val pageYearMonth = window.monthForPage(page)
+            if (pageYearMonth != null) {
+                MonthGridPage(
+                    pageAnchor = pageYearMonth.toLocalDate(),
+                    today = today,
+                    selectedDate = selectedDate,
+                    tasksByDate = tasksByDate,
+                    onDayClick = onDayClick,
+                    onTaskClick = onTaskClick,
+                    onEmptyCellLongPress = onEmptyCellLongPress,
+                    selectedDates = selectedDates,
+                    onDayLongPress = onDayLongPress,
+                )
+            }
         }
     }
 
-    // Settled-page → commit. Dedupes against the current anchor to avoid
-    // spurious Room re-subscribes when the fling settles on the same page.
-    LaunchedEffect(pagerState.settledPage, anchorYearMonth) {
-        val settledMonth = yearMonthForPage(anchorYearMonth, pagerState.settledPage)
-        if (settledMonth != anchorYearMonth) {
+    MonthGridPagerEffects(
+        monthAnchor = monthAnchor,
+        monthPager = monthPager,
+        onMonthPageChanged = onMonthPageChanged,
+    )
+}
+
+/**
+ * The two movements of the month pager: the month a settled page holds, and the page
+ * the anchor's month holds.
+ *
+ * They live together because they share one piece of state — the month the calendar
+ * has committed — and because they are two halves of one rule: a swipe commits the
+ * month of the page it settled on, and the anchor moves the pager to the month the
+ * calendar is on.
+ */
+@Composable
+private fun MonthGridPagerEffects(
+    monthAnchor: LocalDate,
+    monthPager: MonthPager,
+    onMonthPageChanged: (YearMonth) -> Unit,
+) {
+    val state = monthPager.state
+    val window = monthPager.window
+
+    // The month the calendar has committed. The pager opens on the anchor's month, so
+    // that is what it starts with: the page the pager settles on first is the month the
+    // calendar is already on, and a month the calendar is already on is not news.
+    var committedMonth by remember { mutableStateOf<YearMonth?>(supportedMonthOf(monthAnchor)) }
+
+    // The page the pager was on when the month view opened. The month view opens on
+    // the anchor's month, so this page is the anchor's page — unless an earlier month
+    // view left the pager on another one, which is the page the pager is on when the
+    // calendar comes back to the month view.
+    val openedOnPage = remember { state.currentPage }
+
+    // Whether the page the month view opened on has been seen. It is not a commit:
+    // the calendar opens the month view on the anchor's month, and a page that is not
+    // that page is a page the calendar was never asked to show — the page an earlier
+    // month view left the pager on. The calendar does not commit what it did not ask
+    // for; the pager is brought to the anchor's month below, and that month is the
+    // one the month view shows.
+    var openedPageSeen by remember { mutableStateOf(false) }
+
+    // Settled-page → commit. The window holds still, so the page the pager settled on
+    // holds the same month before and after the calendar moves: one swipe is one
+    // month, and the month is the one the page holds.
+    LaunchedEffect(state.settledPage) {
+        val settledMonth = window.monthForPage(state.settledPage) ?: return@LaunchedEffect
+        if (!openedPageSeen) {
+            openedPageSeen = true
+            if (state.settledPage == openedOnPage) {
+                return@LaunchedEffect
+            }
+        }
+        if (settledMonth != committedMonth) {
+            committedMonth = settledMonth
             onMonthPageChanged(settledMonth)
         }
     }
 
-    // External jump: if a different intent (e.g. mini-calendar pick) sets
-    // [monthAnchor] to a month not equal to the current page, animate to it.
+    // The anchor the calendar was sent to. The pager follows it to the page that holds
+    // the month — a move of the pager, not of the window, so the page the user is
+    // looking at keeps holding the month it held.
     LaunchedEffect(monthAnchor) {
-        val targetMonth = monthAnchor.toYearMonth()
-        val targetPage = pageForYearMonth(anchorYearMonth, targetMonth)
-        if (targetPage != null && targetPage != pagerState.currentPage) {
-            pagerState.animateScrollToPage(targetPage)
+        val targetMonth = supportedMonthOf(monthAnchor)
+        // The anchor is the month the calendar is on, and the calendar gets there by
+        // committing it — so the anchor *is* the committed month. Marking it here keeps
+        // the pager's move to that month from reporting it a second time: the move
+        // settles on a page, and a page that settles on the month the calendar was
+        // already sent to has nothing new to say.
+        committedMonth = targetMonth
+        val targetPage = window.pageForMonth(targetMonth) ?: return@LaunchedEffect
+        if (targetPage == state.currentPage) return@LaunchedEffect
+        if (targetPage == state.currentPage + 1 || targetPage == state.currentPage - 1) {
+            state.animateScrollToPage(targetPage)
+        } else {
+            state.scrollToPage(targetPage)
         }
     }
 }
@@ -231,7 +315,12 @@ private fun MonthDayCell(
     val scope = rememberCoroutineScope()
     val visibleTasks = remember(tasks) { tasks.take(3) }
     val overflow = tasks.size - visibleTasks.size
-    val dayNumberColor = if (isCurrentMonth) palette.textPrimary else palette.textMuted
+    val dayNumberColor =
+        when {
+            isSelected -> palette.accent
+            isCurrentMonth -> palette.textPrimary
+            else -> palette.textMuted
+        }
     val hasNoTasks = tasks.isEmpty() && isCurrentMonth
 
     Box(
@@ -242,11 +331,28 @@ private fun MonthDayCell(
                 ).border(width = 0.5.dp, color = palette.divider)
                 .let { box ->
                     when {
-                        isDateSelected -> box.background(palette.accent.copy(alpha = 0.25f))
-                        isSelected -> box.background(palette.surface)
-                        else -> box
+                        isDateSelected -> {
+                            box.background(palette.accent.copy(alpha = 0.25f))
+                        }
+
+                        // The selected day was painted in `palette.surface`
+                        // against a grid in `palette.background` — two names
+                        // for one colour under the shipped Material theme, so
+                        // the selected day was invisible. The selection is now
+                        // an outline and a tint of the accent: a shape, not a
+                        // near-identical fill, so it reads in both themes.
+                        isSelected -> {
+                            box
+                                .background(palette.accent.copy(alpha = 0.14f))
+                                .border(width = 1.5.dp, color = palette.accent)
+                        }
+
+                        else -> {
+                            box
+                        }
                     }
                 }.combinedClickable(
+                    role = Role.Button,
                     onClick = {
                         scope.launch { haptic.perform() }
                         onClick()

@@ -56,6 +56,10 @@ class PublicAddressesOracleTest {
             "2002::1" to "6to4 for 0.0.0.1 — the embedded address decides",
             "2002:a00:1::1" to "6to4 for 10.0.0.1",
             "2002:7f00:1::1" to "6to4 for 127.0.0.1",
+            // Inside the IETF Protocol Assignments parent 2001::/23 but outside every
+            // more-specific allocation: the registry marks the parent not globally
+            // reachable, and the policy follows the registry.
+            "2001:2:1::1" to "remainder of 2001::/23",
         )
 
     /**
@@ -162,7 +166,121 @@ class PublicAddressesOracleTest {
         assertTrue(allowed > 5, "the table must contain addresses the policy allows, or it proves nothing")
     }
 
+    // ── IANA registry fixture ────────────────────────────────────────────────
+    //
+    // The library oracle above answers "is this address global unicast". It does not
+    // encode the IANA IPv6 Special-Purpose Address Registry's own footnote on
+    // `2001::/23` ("Globally Reachable: False [1] ... Unless allowed by a more specific
+    // allocation"). So this second oracle reads a checked-in, dated snapshot of that
+    // registry and derives the expected answer from it by the footnote's own rule:
+    // the most specific matching row decides. It does not restate the production
+    // conditions, and it never downloads the registry during a test.
+
+    /**
+     * One row of the registry snapshot: a block and the "Globally Reachable" cell
+     * verbatim (which may carry a footnote marker such as `False [1]`).
+     */
+    private class IanaRow(val block: IPAddress, val globallyReachable: String) {
+        val prefix: Int get() = block.networkPrefixLength ?: (block.byteCount * 8)
+    }
+
+    /** The snapshot, parsed from the checked-in CSV. */
+    private fun loadRegistry(): List<IanaRow> {
+        val stream =
+            checkNotNull(javaClass.getResourceAsStream(REGISTRY_RESOURCE)) {
+                "missing IANA registry snapshot $REGISTRY_RESOURCE"
+            }
+        return stream.bufferedReader().useLines { lines ->
+            lines
+                .filter { it.isNotBlank() && !it.startsWith("#") && !it.startsWith("Address Block,") }
+                .mapNotNull { line ->
+                    val fields = line.split(',')
+                    // The block cell may carry a footnote suffix ("2002::/16 [3]").
+                    val block = IPAddressString(fields[0].substringBefore(' ')).address ?: return@mapNotNull null
+                    // The name may contain commas, so the reachable cell is counted from
+                    // the end: the registry's last column is Reserved-by-Protocol.
+                    IanaRow(block, fields[fields.size - 2].trim())
+                }.toList()
+        }
+    }
+
+    /**
+     * What the registry implies for [address], or null when it does not decide.
+     *
+     * The most specific matching row wins, which is the footnote's "unless allowed by a
+     * more specific allocation" applied uniformly: a `True` allocation inside the
+     * `2001::/23` parent overrides the parent's `False`, and a `False` or terminated
+     * (blank) allocation overrides it downward. `N/A` rows are embedded-IPv4 forms whose
+     * answer depends on the carried address, and are left to the library oracle.
+     */
+    private fun registryExpectation(
+        rows: List<IanaRow>,
+        address: IPAddress,
+    ): Boolean? {
+        val best = rows.filter { it.block.contains(address) }.maxByOrNull { it.prefix }
+        if (best == null) {
+            // Nothing special assigned here: inside global unicast that is ordinary space.
+            return if (inBlock(address, "2000::/3")) true else null
+        }
+        return when {
+            best.globallyReachable == "True" -> true
+            best.globallyReachable.startsWith("N/A") -> null
+            else -> false // "False", "False [1]", or a terminated (blank) allocation.
+        }
+    }
+
+    /** Both ends of every registry row, plus the addresses immediately outside them. */
+    private fun registryBoundaries(rows: List<IanaRow>): List<IPAddress> =
+        rows
+            .flatMap { row ->
+                // Drop the row's prefix length first: an address that keeps it renders
+                // with a `/n` suffix, and the policy judges literals, not prefixes.
+                val lower = row.block.getLower().withoutPrefixLength()
+                val upper = row.block.getUpper().withoutPrefixLength()
+                listOfNotNull(lower, upper, lower.decrementOrNull(), upper.incrementOrNull())
+            }.filter { inBlock(it, "2000::/3") }
+            .distinct()
+
+    private fun IPAddress.decrementOrNull(): IPAddress? = runCatching { decrement() }.getOrNull()
+
+    private fun IPAddress.incrementOrNull(): IPAddress? = runCatching { increment() }.getOrNull()
+
+    @Test
+    fun `the classifier follows the checked-in IANA special-purpose registry`() {
+        val rows = loadRegistry()
+        assertTrue(rows.size > 15, "the registry snapshot parsed into too few rows: ${rows.size}")
+        val addresses =
+            (registryBoundaries(rows) + V6.mapNotNull { IPAddressString(it).address })
+                .filter { inBlock(it, "2000::/3") }
+                .distinct()
+        val checked =
+            addresses.mapNotNull { address ->
+                registryExpectation(rows, address)?.let { expected ->
+                    Triple(address, expected, PublicAddresses.isPublic(address.toString()))
+                }
+            }
+        val disagreements = checked.filter { (_, expected, actual) -> expected != actual }
+        assertTrue(
+            disagreements.isEmpty(),
+            "PublicAddresses disagrees with the IANA registry snapshot:\n" +
+                disagreements.joinToString("\n") { (address, expected, actual) ->
+                    "  - $address: policy says public=$actual, registry says $expected"
+                },
+        )
+        assertTrue(
+            checked.count { it.second } > 5,
+            "the registry sweep must cover reachable allocations, not only refusals",
+        )
+        assertTrue(
+            checked.count { !it.second } > 5,
+            "the registry sweep must cover refusals, not only allowed addresses",
+        )
+    }
+
     private companion object {
+        /** The dated IANA IPv6 Special-Purpose Address Registry snapshot. */
+        const val REGISTRY_RESOURCE = "/iana-ipv6-special-registry/2026-12-11.csv"
+
         /** The IPv4 blocks the registries set aside. */
         val RESERVED_V4 =
             listOf(

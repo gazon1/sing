@@ -205,7 +205,7 @@ class NavigationSmokeTest : InstrumentedTestBase() {
      */
     private fun openMenuDestination(tag: String) {
         device.tapTag(TestTags.NAV_MENU_BUTTON)
-        val sheet = device.awaitTag(TestTags.MENU_SHEET, "the app menu sheet", TAB_TIMEOUT_MS)
-        device.menuEntry(sheet, tag).tap()
+        device.awaitTag(TestTags.MENU_SHEET, "the app menu sheet", TAB_TIMEOUT_MS)
+        device.menuEntry(tag).tap()
     }
 }

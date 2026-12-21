@@ -11,7 +11,7 @@ import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailExtras
 import com.singularity.todo.feature.tasks.presentation.state.TaskDetailUiState
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskDetailCoordinator
-import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDraftWriter
 import com.singularity.todo.test.fakes.testTask
 import com.singularity.todo.test.helpers.testPlatformModule
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -86,7 +86,7 @@ class TaskDetailCoordinatorGraphTest {
                         taskId = TaskId("graph-test-task-0"),
                         crashReporter = NoOpCrashReportingPort(),
                         scope = testScope(this.backgroundScope),
-                        writer = TaskDetailDraftWriter(testScope(this.backgroundScope)),
+                        writer = TaskDraftWriter(testScope(this.backgroundScope)),
                     )
                 runCurrent()
                 val state = coordinator.state.value
@@ -148,6 +148,8 @@ class TaskDetailCoordinatorGraphTest {
                 com.singularity.todo.feature.tasks.domain.model.TaskSchedulingDeps(
                     reminderRepo = koin.get(),
                     reminderScheduler = koin.get(),
+                    reminderMutationCoordinator = koin.get(),
+                    reminderCleanup = koin.get(),
                     timeZoneProvider = koin.get(),
                     notifier = koin.get(),
                 ),

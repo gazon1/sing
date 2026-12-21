@@ -23,6 +23,11 @@ open class FakeSyncRepository(private val testScope: TestScope? = null) : SyncRe
     override val lastPull: StateFlow<Result<PullSummary>?> = _lastPull.asStateFlow()
 
     val enqueuedEntities = mutableListOf<SyncableEntity>()
+    val enqueuedScopes = mutableListOf<SyncScope>()
+
+    /** Set to make every enqueue fail with this error. */
+    var enqueueFailure: Throwable? = null
+
     var syncOnceCalled = false
     var syncOnceCallCount = 0
 
@@ -47,11 +52,23 @@ open class FakeSyncRepository(private val testScope: TestScope? = null) : SyncRe
     }
 
     override suspend fun enqueue(entity: SyncableEntity): Result<Unit> {
+        enqueueFailure?.let { return Result.failure(it) }
         enqueuedEntities.add(entity)
         return Result.success(Unit)
     }
 
     override suspend fun enqueue(entities: List<SyncableEntity>): Result<Unit> {
+        enqueueFailure?.let { return Result.failure(it) }
+        enqueuedEntities.addAll(entities)
+        return Result.success(Unit)
+    }
+
+    override suspend fun enqueue(
+        entities: List<SyncableEntity>,
+        scope: SyncScope,
+    ): Result<Unit> {
+        enqueueFailure?.let { return Result.failure(it) }
+        enqueuedScopes.add(scope)
         enqueuedEntities.addAll(entities)
         return Result.success(Unit)
     }

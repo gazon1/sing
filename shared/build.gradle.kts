@@ -1,18 +1,25 @@
-import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.file.RegularFile
+import org.gradle.api.tasks.PathSensitive
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.io.File
 import java.util.Properties
 import java.time.Duration as JavaDuration
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
-    alias(libs.plugins.androidMultiplatformLibrary)
+    id("com.android.kotlin.multiplatform.library")
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.kotlinxSerialization)
+    alias(libs.plugins.wire)
     // Koin Compiler Plugin — validates classic DSL (single { ... }) at compile time.
     // No @Single/@Factory annotations needed; koin-annotations 4.x is incompatible (see AGENTS.md).
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     alias(libs.plugins.detekt)
+    // The Pkl codegen plugin (#3798) — the Pkl-to-Kotlin generation and its
+    // registration in `commonMain`. It is an included build of this
+    // repository (`build-logic/pkl`), not a published artifact.
+    id("singularity.pkl")
 }
 
 koinCompiler {
@@ -30,6 +37,336 @@ koinCompiler {
     strictSafetyForceOff = true
 }
 
+// ── The Pkl configuration codegen (#3665, #3798) ───────────────────────────
+//
+// Pkl ships an official Gradle plugin (`org.pkl-lang`) that evaluates the
+// configuration modules and runs the official Kotlin code generator over them.
+// The plugin registers the generated Kotlin into a JVM `SourceSet` and fails
+// at CONFIGURATION time when there is none — and in this build there is none:
+// `:shared` is a Kotlin Multiplatform module, the Kotlin Multiplatform plugin
+// refuses the `java` plugin outright ("'java' Plugin Incompatible with
+// 'org.jetbrains.kotlin.multiplatform' Plugin"), and the source roots
+// inventory refuses a plain Java module as well.
+//
+// So the official PLUGIN does not fit this build, but the official CODE
+// GENERATOR does: `org.pkl.codegen.kotlin.Main` turns a Pkl module into plain
+// Kotlin, and plain Kotlin is what `commonMain` compiles — for the Android
+// target and for the JVM Desktop one, out of ONE generated directory.
+//
+// What is left is a plugin of THIS repository: `singularity.pkl`, built in
+// `build-logic/pkl`. It owns the tasks that run the official generator over
+// the configuration modules, the declaration of their inputs and outputs, the
+// sanitized environment the evaluation may read, and the registration of the
+// generated directory as a source directory of `commonMain`. Nothing of Pkl
+// reaches an application artifact — the tools sit on the classpath of the
+// TASK, not of a compilation.
+//
+// The POLICY of the evaluation — what it may read, and what it must refuse —
+// lives in the plugin, and the plugin is the ONLY thing the pipeline runs:
+// the official Pkl CLI evaluates the modules and generates the Kotlin, and
+// everything else — the allowlist, the secret scan, the value channel and
+// the check of the generated tree — is Kotlin of the plugin. A pipeline that
+// runs a script and a plugin that runs another copy of the same rules is a
+// pipeline with two answers to the question "what may this read".
+
+// The configuration modules of the application, and the three artifacts the
+// pipeline produces. All of them are under `build/` — nothing generated is
+// ever committed, and a clean checkout builds the configuration from the Pkl
+// modules alone.
+//
+//   types/   the Kotlin the official generator writes: the SHAPE of the
+//            configuration;
+//   .json    the evaluated module: the VALUES of the configuration;
+//   values/  the Kotlin that carries the values: the CHANNEL between them.
+//
+// The directory and the output root can be pointed elsewhere by a build
+// property, and the reason is the FINGERPRINT check: the contract of the
+// environment allowlist is that a changed approved value re-runs the
+// evaluation, and a contract that can only be checked against the PRODUCTION
+// allowlist is not checkable at all — the production allowlist is empty on
+// purpose. The check therefore runs the real tasks against a temporary
+// configuration and a temporary allowlist, and the properties are how it
+// points the build at them. The defaults are the production paths, so a
+// build that says nothing about them is the production build.
+val appConfigConfigDir =
+    providers.gradleProperty("appConfig.configDir").orNull
+        ?: rootProject.layout.projectDirectory
+            .dir("config/app-config")
+            .asFile.absolutePath
+val appConfigModules = rootProject.layout.projectDirectory.dir(appConfigConfigDir)
+val appConfigOutput =
+    layout.buildDirectory.dir(
+        providers.gradleProperty("appConfig.outputDir").orNull ?: "generated/pkl/appConfig",
+    )
+
+// The approved environment variables. The list is DECLARED in the repository
+// and not in a build property: a name nobody reviewed is a name nobody read.
+val appConfigAllowlist =
+    rootProject.layout.projectDirectory.file(
+        providers.gradleProperty("appConfig.allowlist").orNull
+            ?: "config/app-config/approved-environment.tsv",
+    )
+
+// The declaration of the configuration.
+//
+// The name is `AppConfig` because the TASKS are named after it —
+// `generateAppConfig`, `evaluateAppConfig`, `generateAppConfigValues` and
+// `checkAppConfigPolicy` — and those names are what the CI, the hooks and
+// the scripts of the repository know. The source set is `commonMain` on
+// purpose: the generated Kotlin is plain Kotlin, and both targets — Android
+// and JVM Desktop — must compile the same configuration. A platform-specific
+// registration would compile it once per platform and let the two drift.
+// The checkout's own `local.properties`: the per-checkout channel of the
+// build-time values. A developer puts the project their build talks to
+// there, and CI puts it in the environment instead; the environment wins.
+//
+// The file is the one in the root of the checkout, unless a build points the
+// channel at another one with the `appConfig.localProperties` property. A
+// check that has to prove what the channel reads cannot use the developer's
+// own file: it would have to write to it, and a check that writes to a
+// developer's file is a check that breaks their checkout.
+val appConfigLocalPropertiesFile: Provider<RegularFile> =
+    providers
+        .gradleProperty("appConfig.localProperties")
+        .map { rootProject.layout.projectDirectory.file(it) }
+        .orElse(rootProject.layout.projectDirectory.file("local.properties"))
+
+pklCodegen {
+    name.set("AppConfig")
+    modules.set(appConfigModules)
+    rootModule.set("AppConfig.pkl")
+    rootClass.set("AppConfig")
+    allowlist.set(appConfigAllowlist)
+    localProperties.set(appConfigLocalPropertiesFile)
+    fixtures.set(rootProject.layout.projectDirectory.dir("config/test-fixtures/app-config"))
+    outputDir.set(appConfigOutput)
+    sourceSets.add("commonMain")
+}
+
+//
+// The gate of the release build: the release names a production project
+// (#3850).
+//
+// The task reads the EVALUATED configuration — the same JSON the value channel
+// turns into Kotlin — and not the environment: the evaluated configuration is
+// what the build decided, after the policy and the schema have had their say
+// about it.
+//
+// The gate is Kotlin and not a script: the Pkl pipeline runs no Python, and a
+// gate that is a script is a gate that needs an interpreter the build does not
+// control.
+abstract class ProductionAppConfigCheck : DefaultTask() {
+    /** The evaluated configuration the gate reads. */
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val evaluated: RegularFileProperty
+
+    /** Whether a release that names no production project at all stops the build. */
+    @get:Input
+    abstract val requireProduction: Property<Boolean>
+
+    /** Whether a release may carry the development values on purpose. */
+    @get:Input
+    abstract val allowDevelopmentValues: Property<Boolean>
+
+    /** The names the values to supply have. */
+    @get:Input
+    abstract val productionVariables: ListProperty<String>
+
+    /** The keys the values to supply have in the checkout's own file. */
+    @get:Input
+    abstract val productionLocalKeys: ListProperty<String>
+
+    /** The names the production Google client id has in the environment. */
+    @get:Input
+    abstract val googleProductionVariables: ListProperty<String>
+
+    /** The keys the production Google client id has in the checkout's own file. */
+    @get:Input
+    abstract val googleProductionLocalKeys: ListProperty<String>
+
+    /** The names the development values have in the environment. */
+    @get:Input
+    abstract val developmentVariables: ListProperty<String>
+
+    /** The keys the development values have in the checkout's own file. */
+    @get:Input
+    abstract val developmentLocalKeys: ListProperty<String>
+
+    @TaskAction
+    fun check() {
+        val file = evaluated.get().asFile
+        if (!file.isFile) {
+            throw GradleException("the evaluated configuration ${file.path} does not exist")
+        }
+        val evaluated = groovy.json.JsonSlurper().parse(file) as? Map<*, *>
+        val supabase = evaluated?.get("supabase") as? Map<*, *> ?: emptyMap<String, Any?>()
+        val google = evaluated?.get("google") as? Map<*, *> ?: emptyMap<String, Any?>()
+
+        // A pair is a URL and a key, or nothing at all: the schema declares the
+        // pair as ONE value, and half a pair is not a pair.
+        fun pair(name: String): Boolean {
+            val value = supabase[name] as? Map<*, *> ?: return false
+            val url = value["url"] as? String
+            val key = value["anonKey"] as? String
+            return !url.isNullOrEmpty() && !key.isNullOrEmpty()
+        }
+
+        // A client id is one value: a blank one is no client id, and the
+        // schema refuses a client id that is not one.
+        fun clientId(name: String): Boolean {
+            val value = google[name] as? Map<*, *> ?: return false
+            val id = value["value"] as? String
+            return !id.isNullOrEmpty()
+        }
+
+        val problems = mutableListOf<String>()
+
+        val names = productionVariables.get().joinToString(" and ")
+        val keys = productionLocalKeys.get().joinToString(" and ")
+        val googleNames = googleProductionVariables.get().joinToString(" and ")
+        val googleKeys = googleProductionLocalKeys.get().joinToString(" and ")
+
+        // The release must not CARRY the development values.
+        //
+        // The runtime reads the pair its own profile names, so the release
+        // never uses the development one — but the COMPILED configuration is
+        // one artifact: the Kotlin Multiplatform plugin compiles the Android
+        // target of the library once, and both build types of the application
+        // link that one copy. A release build that names the development
+        // values therefore ships the development anon key and the development
+        // client id inside the APK, beside the production ones. The keys are
+        // publishable, and a reader of the APK sees them.
+        //
+        // The gate is where this is caught: the build refuses to package a
+        // release that carries the development values, and the release that
+        // ships carries the production ones alone. A second compiled copy for
+        // the release build type would need a second generation architecture
+        // (ADR `2026-12-21-the-variant-declares-its-profile.md`).
+        val developmentNamed = pair("development") || clientId("development")
+        if (developmentNamed && !allowDevelopmentValues.get()) {
+            problems +=
+                "the release build names the development values, and a release must not carry them.\n" +
+                "\n" +
+                "The compiled configuration is ONE artifact: the Kotlin Multiplatform plugin compiles\n" +
+                "the Android target of the library once, and both build types of the application link\n" +
+                "that one copy. A release that names the development values therefore ships the\n" +
+                "development anon key and the development client id inside the APK, beside the\n" +
+                "production ones — a reader of the APK sees them, even though the release reads the\n" +
+                "production ones alone.\n" +
+                "\n" +
+                "Build the release without the development values:\n" +
+                "  environment:      ${developmentVariables.get().joinToString(", ")}\n" +
+                "  local.properties: ${developmentLocalKeys.get().joinToString(", ")}\n" +
+                "\n" +
+                "And with the production ones:\n" +
+                "  environment:      ${productionVariables.get().joinToString(", ")}, $googleNames\n" +
+                "  local.properties: ${productionLocalKeys.get().joinToString(", ")}, $googleKeys\n" +
+                "\n" +
+                "A release that carries the development values on purpose — a release build a\n" +
+                "developer assembles to look at — is one property away:\n" +
+                "  -PappConfig.allowDevelopmentValuesInRelease=true"
+        } else {
+            if (pair("production")) {
+                logger.lifecycle("the release build names a production Supabase project")
+            } else if (pair("development")) {
+                problems +=
+                    "the release build names a development Supabase project and no production one, so the\n" +
+                    "release would ship a build-time configuration of no project at all.\n" +
+                    "\n" +
+                    "Name the production project:\n" +
+                    "  environment:      $names\n" +
+                    "  local.properties: $keys\n" +
+                    "\n" +
+                    "Both halves are required: half a pair is no configuration at all, and the release\n" +
+                    "would not have one either."
+            } else if (requireProduction.get()) {
+                problems +=
+                    "the release build names no production Supabase project, and this build requires one.\n" +
+                    "\n" +
+                    "Name the production project:\n" +
+                    "  environment:      $names\n" +
+                    "  local.properties: $keys\n" +
+                    "\n" +
+                    "Both halves are required: half a pair is no configuration at all."
+            } else {
+                logger.lifecycle(
+                    "the release build names no Supabase project at all — the application asks the user " +
+                        "for one, which is a supported state",
+                )
+            }
+
+            // The Google client id of the release is the one of the production
+            // project: an OAuth client id of an installed application is bound to
+            // the SIGNING CERTIFICATE, and the release is signed with another one
+            // than the debug build. A release that carries the development client
+            // id signs in with an id Google does not know for that certificate, and
+            // the failure names no cause.
+            if (!clientId("production") && clientId("development")) {
+                problems +=
+                    "the release build names the development Google client id and no production one, so the\n" +
+                    "release would sign in with a client id that belongs to the development certificate.\n" +
+                    "\n" +
+                    "Name the production client id:\n" +
+                    "  environment:      $googleNames\n" +
+                    "  local.properties: $googleKeys\n" +
+                    "\n" +
+                    "A release without a client id is a supported state — the application asks the user\n" +
+                    "for one — but a release with the WRONG one fails the sign-in with an error that\n" +
+                    "names no cause."
+            } else if (clientId("production")) {
+                logger.lifecycle("the release build names a production Google client id")
+            }
+        }
+
+        if (problems.isNotEmpty()) {
+            throw GradleException(problems.joinToString("\n\n"))
+        }
+    }
+}
+
+//
+// The release build of the Android application stops when it names a
+// development project and no production one: the release would ship a
+// build-time configuration of no project at all. A build that names NO project
+// is a supported state — the application asks the user for one — so the gate
+// allows it, unless the packager asks for the strict rule with the
+// `appConfig.requireProductionSupabase` property.
+//
+// The gate also stops a release that names the development values ALONGSIDE
+// the production ones: the compiled configuration is one artifact, and both
+// build types link it, so such a release would ship the development anon key
+// and the development client id inside the APK. A developer who assembles a
+// release to look at can say so with the
+// `appConfig.allowDevelopmentValuesInRelease` property.
+val checkProductionAppConfig =
+    tasks.register<ProductionAppConfigCheck>("checkProductionAppConfig") {
+        group = "verification"
+        description =
+            "Refuses a release build that names the development values, and one that names a " +
+            "development project and no production one."
+        dependsOn("evaluateAppConfig")
+        evaluated.set(appConfigOutput.map { it.file("AppConfig.json") })
+        requireProduction.set(
+            providers
+                .gradleProperty("appConfig.requireProductionSupabase")
+                .map { it.toBoolean() }
+                .orElse(false),
+        )
+        allowDevelopmentValues.set(
+            providers
+                .gradleProperty("appConfig.allowDevelopmentValuesInRelease")
+                .map { it.toBoolean() }
+                .orElse(false),
+        )
+        productionVariables.set(listOf("SUPABASE_PRODUCTION_URL", "SUPABASE_PRODUCTION_ANON_KEY"))
+        productionLocalKeys.set(listOf("supabase.production.url", "supabase.production.anonKey"))
+        googleProductionVariables.set(listOf("GOOGLE_PRODUCTION_CLIENT_ID"))
+        googleProductionLocalKeys.set(listOf("google.production.clientId"))
+        developmentVariables.set(listOf("SUPABASE_URL", "SUPABASE_ANON_KEY", "GOOGLE_CLIENT_ID"))
+        developmentLocalKeys.set(listOf("supabase.url", "supabase.anonKey", "google.client.id"))
+    }
+
 /** kotlinx-coroutines-debug agent for jvmTest only. */
 val coroutinesDebugAgent =
     configurations.create("coroutinesDebugAgent") {
@@ -46,10 +383,25 @@ composeCompiler {
 }
 
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask<*>>().configureEach {
+    // The generated configuration is a source directory of the common source
+    // set, so every compilation that compiles `commonMain` needs it to exist.
+    // The DEPENDENCY on the generation is declared by the Pkl codegen plugin
+    // (#3798), which registers the source directory; what is left here is the
+    // Compose stability contract, which is this module's own.
     inputs
         .file(composeStabilityConfiguration)
         .withPropertyName("composeStabilityConfiguration")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
+// The ART profile of the Android library reads the baseline profiles of the
+// module, and the generated configuration is among the directories it reads:
+// the profile is prepared from a build whose configuration EXISTS. Gradle
+// refuses a task that reads an output it does not depend on, and the release
+// build of the application fails without this declaration — the debug build
+// does not reach the task at all.
+tasks.matching { it.name == "prepareAndroidMainArtProfile" }.configureEach {
+    dependsOn("generateAppConfig")
 }
 
 kotlin {
@@ -142,6 +494,18 @@ kotlin {
     }
 
     sourceSets {
+        // The Wire-generated Protobuf sources (#3779) — the codec of the backup
+        // payload. The codegen writes them into `build/generated/source/wire`,
+        // and the generated Kotlin is plain Kotlin, so it belongs to `commonMain`:
+        // both targets — Android and JVM Desktop — compile the same payload types.
+        //
+        // The Pkl-generated configuration is NOT registered here: the Pkl codegen
+        // plugin (#3798) owns that registration, and two owners of one source
+        // directory is how the two drift.
+        commonMain {
+            kotlin.srcDir(layout.buildDirectory.dir("generated/source/wire"))
+        }
+
         // Production code that only the JVM and Android targets can compile, and that
         // both of them need. There is exactly one inhabitant today: the screen-inspector
         // runtime (`mcp/introspection`), which the desktop tool-server host drives and
@@ -161,8 +525,33 @@ kotlin {
         val jvmAndroidMain by creating {
             dependsOn(commonMain.get())
         }
+        jvmAndroidMain.dependencies {
+            // OkHttp is the link-preview client's engine on both platforms: it is the
+            // one that can opt a single client out of the system proxy, which the
+            // connect-time DNS check needs to stay meaningful. The shared JVM client
+            // stays on CIO (declared in jvmMain below).
+            implementation(libs.ktor.client.okhttp)
+
+            // Google ADK — the agent runtime (#3777, #3778). It owns the run loop,
+            // the model/tool-call sequencing and the run lifecycle; the app keeps
+            // the tools, the policy and the persistence.
+            //
+            // The artifacts live in `jvmAndroidMain` and not in `commonMain`: ADK
+            // publishes JVM and Android variants (and a common metadata one), and
+            // the adapter that speaks ADK is JVM-and-Android bytecode. ADK's types
+            // therefore never reach a `commonMain` contract.
+            implementation(libs.google.adk.core)
+            // The maintained OpenAI-compatible provider integration: MiniMax and
+            // CommandCode both answer on Chat Completions, and this is ADK's own
+            // transport for them — the app keeps none.
+            implementation(libs.google.adk.integrations.openai)
+        }
         jvmMain.get().dependsOn(jvmAndroidMain)
         androidMain.get().dependsOn(jvmAndroidMain)
+
+        // The ADK wire tests use the JDK loopback HTTP server. Run the same suite
+        // against both the JVM and the Android host compilation of the adapter.
+        getByName("androidHostTest").kotlin.srcDir("src/jvmTest/kotlin/com/singularity/todo/core/adk")
 
         commonMain.dependencies {
             // The MVI runtime (#3270): `MviViewModel`, `EventBus`, the intent/event markers
@@ -171,12 +560,22 @@ kotlin {
             api(project(":mvi"))
 
             // ADR rules live in `:adr-core` so that `:adr-cli` can use them without
-            // depending on this module. `api` because the Koog adapters in
+            // depending on this module. `api` because the ADR tools in
             // `feature/ai/tools/AdrTools.kt` hand `AdrStorage.AdrFile` back to callers.
             api(project(":adr-core"))
 
             // The pure domain models: :shared and :core-database compile against them.
             api(project(":core-domain"))
+
+            // The Protobuf contract of the sync protocol (#3755): the Kotlin the
+            // generator writes from `proto/sync/v1/sync.proto`, and the mapping
+            // between the contract's value type and JSON.
+            //
+            // `api` because the sync core's mapping functions speak the
+            // contract's types, and a consumer of `:shared` compiles against
+            // them. Nothing of the application's features may import them -
+            // `SyncProtobufTypesStayOutOfFeaturesTest` holds that line.
+            api(project(":sync-proto"))
 
             // Room/KSP and the persistence layer. The feature data implementations and
             // the DI graph use the AppDatabase/DAOs; KSP runs only in :core-database.
@@ -217,6 +616,9 @@ kotlin {
             // Serialization
             implementation(libs.kotlinx.serialization.json)
 
+            // Wire (Protobuf) runtime for backup payload
+            implementation(libs.wire.runtime)
+
             // Koin
             implementation(libs.koin.core)
             implementation(libs.koin.compose)
@@ -255,12 +657,6 @@ kotlin {
 
             // Rich Text Editor
             implementation(libs.rich.editor.compose)
-
-            implementation(libs.openai.client)
-            implementation(libs.koog.agents)
-            implementation(libs.koog.prompt.executor.openai.client)
-            implementation(libs.koog.prompt.llm)
-            implementation(libs.koog.prompt.executor.model)
 
             // Vanniktech Emoji — the catalog, search and text analysis the project
             // icon picker reads (#2919).
@@ -340,8 +736,7 @@ kotlin {
             implementation(libs.androidx.navigation3.ui.android)
             implementation(libs.androidx.lifecycle.viewmodel.navigation3)
 
-            // Ktor OkHttp
-            implementation(libs.ktor.client.okhttp)
+            // Ktor OkHttp engine: declared once in jvmAndroidMain, which this set depends on.
 
             // DataStore
             implementation(libs.androidx.datastore.preferences)
@@ -354,9 +749,6 @@ kotlin {
 
             // WorkManager — background job scheduling for SyncEngine
             implementation(libs.androidx.work.runtime)
-
-            // Koog OkHttp HTTP backend — needed by Android actual of createKoogPromptExecutor
-            implementation(libs.koog.http.client.okhttp)
 
             // NO AppTracer here. The SDK is proprietary (© VK, "Tracer's License
             // Agreement", not OSI-approved) and this module is about to be published
@@ -414,9 +806,6 @@ kotlin {
             // Coil Ktor network
             implementation(libs.coil.network.ktor3)
 
-            // Koog OkHttp HTTP backend — JVM-only
-            implementation(libs.koog.http.client.okhttp)
-
             // Clikt — JVM CLI parsing (tool server / screen inspector / agent mode)
             implementation(libs.clikt)
 
@@ -448,6 +837,11 @@ kotlin {
         jvmTest.dependencies {
             implementation(libs.androidx.sqlite.bundled)
             implementation(libs.androidx.room3.testing)
+            // The shared sync server (#2686): a double that speaks the production
+            // sync contract, and that the shipped artefacts must not carry. It lives
+            // in `:shared-test-fixtures` because the Kotlin Multiplatform plugin does
+            // not publish a consumable test-fixtures variant out of this module.
+            implementation(project(":shared-test-fixtures"))
             // Architecture boundary tests (ArchitectureTest) — structural assertions
             // over commonMain sources, enforced as part of the regular test run.
             implementation(libs.konsist)
@@ -474,6 +868,14 @@ kotlin {
             implementation(libs.junit.platform.launcher)
         }
     }
+}
+
+// ── Wire (Protobuf) codegen ──────────────────────────────────────────────────
+wire {
+    sourcePath {
+        srcDir("src/commonMain/proto")
+    }
+    kotlin {}
 }
 
 // ── The memory budget ───────────────────────────────────────────────────────
@@ -534,6 +936,45 @@ val archPackage =
             "config/docs/arch-suite.properties declares no arch.package — the package the " +
                 "architecture gates live in has to be recorded somewhere.",
         )
+// The production source roots outside :shared's own commonMain that the
+// architecture gates read as *sources*.
+//
+// They are declared once and used twice: as the roots the gate scans, and as the
+// task's inputs. Both matter. A root that is not declared is a root that is not
+// scanned, and a scan of less code reports green exactly like a scan of all of
+// it. A root that is scanned but not an *input* is worse: the task is
+// UP-TO-DATE after a change to that root, so the gate does not run and reports
+// the answer it gave yesterday — a stale green, which is the failure mode that
+// costs the most to notice.
+val archScannedRoots =
+    listOf(
+        "shared/src/androidMain/kotlin",
+        "shared/src/jvmMain/kotlin",
+        "shared/src/jvmAndroidMain/kotlin",
+        "desktopApp/src/main/kotlin",
+    )
+
+// The production root every gate reads but that is not one of the roots above:
+// `:shared`'s own `commonMain`. The rich-text boundary gate walks it, so a change
+// to it has to run the gate again — a root that is scanned but not an *input*
+// leaves the task UP-TO-DATE and reports the answer it gave yesterday.
+val archCommonMainRoot = "shared/src/commonMain/kotlin"
+
+// The other production roots the architecture gates read through the shared
+// Konsist scope — `:core-domain`, `:core-database` and `:mvi`.
+//
+// They are read as *sources* by the gates (the rich-text boundary gate walks them
+// with the rest of the scope), so a change to one of them has to run the gates
+// again. A root that is scanned but not an *input* leaves the task UP-TO-DATE and
+// the gates answer with yesterday's verdict — the stale green, which is the
+// failure mode that costs the most to notice.
+val archScopeRoots =
+    listOf(
+        "core-domain/src/commonMain/kotlin",
+        "core-database/src/commonMain/kotlin",
+        "mvi/src/commonMain/kotlin",
+    )
+
 val archTest =
     tasks.register<Test>("archTest") {
         description = "The architecture gates — the ones that read the whole tree."
@@ -542,6 +983,60 @@ val archTest =
         testClassesDirs = jvmTestSources.output.classesDirs
         classpath = jvmTestSources.runtimeClasspath
         filter { includeTestsMatching("$archPackage.*") }
+
+        // The roots the gates read, declared as inputs: a change to any of them
+        // has to run the gates again, or the answer is the one from yesterday.
+        archScannedRoots.forEachIndexed { index, path ->
+            inputs
+                .dir(rootProject.layout.projectDirectory.dir(path))
+                .withPropertyName("archScannedRoot$index")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+        }
+        // `commonMain` is read by the gates as well — the rich-text boundary
+        // gate walks it for the adapter's own files — so it is an input here.
+        inputs
+            .dir(rootProject.layout.projectDirectory.dir(archCommonMainRoot))
+            .withPropertyName("archCommonMainRoot")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+        // The rest of the scope's roots: read by the gates, so they are inputs too.
+        archScopeRoots.forEachIndexed { index, path ->
+            inputs
+                .dir(rootProject.layout.projectDirectory.dir(path))
+                .withPropertyName("archScopeRoot$index")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+        }
+        // The fixtures the positive controls read. They are files on disk that
+        // never compile, so nothing else would tell the task that they changed.
+        inputs
+            .dir(layout.projectDirectory.dir("src/jvmTest/fixtures"))
+            .withPropertyName("archFixtureRoot")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+        // The Koog-removal gate (#3569) reads the whole repository: every Kotlin
+        // source — production *and* tests — and every Gradle file that could name
+        // the dependency. Koog can come back in two ways, and a gate that watched
+        // only one of them would watch the easier one.
+        //
+        // Declared as a file collection rather than a directory: the build
+        // directories are excluded, so the task stays UP-TO-DATE when only build
+        // output changed, and a new module is picked up without a list to keep in
+        // sync. A root that is scanned but not an *input* leaves the task
+        // UP-TO-DATE and the gate reports the answer it gave yesterday — the stale
+        // green, which is the failure mode that costs the most to notice.
+        inputs
+            .files(
+                rootProject.fileTree(rootProject.projectDir) {
+                    exclude(
+                        "**/build/**",
+                        "**/.git/**",
+                        "**/.gradle/**",
+                        "**/node_modules/**",
+                        "**/out/**",
+                        "**/.idea/**",
+                    )
+                    include("**/*.kt", "**/*.gradle.kts", "**/*.gradle", "**/libs.versions.toml")
+                },
+            ).withPropertyName("koogScanFiles")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
         // The fork count is set in the `jvmTest`/`archTest` block below, where both
         // tasks are configured together: one fork for this one, four for the rest.
         // The merge is the same — a retried class must not be counted twice by the
@@ -875,6 +1370,15 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
             .dir("src/commonMain/kotlin")
             .asFile.absolutePath,
     )
+    // The repository root, for the gates that read the whole tree rather than one
+    // module — the Koog-removal gate (#3569) walks every Kotlin source and every
+    // Gradle file from here. A path rather than an assumption about where the JVM
+    // was started: the test task's working directory is the Allure output folder,
+    // so a relative path would resolve against the wrong place.
+    systemProperty(
+        "repo.root",
+        rootProject.layout.projectDirectory.asFile.absolutePath,
+    )
     // The search grammar's rule and citations moved to :core-domain with core/search.
     systemProperty(
         "coreDomain.root",
@@ -896,6 +1400,34 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
         "mvi.root",
         rootProject.layout.projectDirectory
             .dir("mvi/src/commonMain/kotlin")
+            .asFile.absolutePath,
+    )
+    // The production source sets that are NOT the commonMain roots, and that can
+    // name the rich-editor library at all.
+    //
+    // `CommonMainKonsistScope` reads the commonMain roots. Outside them the
+    // library is not on the compile classpath — `:shared` declares it as
+    // `implementation`, so no consumer of `:shared` inherits it, and the compiler
+    // refuses the import there. Two places can still name it: `:shared`'s own
+    // platform source sets (they see the module's own dependency) and `:desktopApp`
+    // (it declares the library itself). Those are the roots the rich-text boundary
+    // gate has to read; a root that is not declared is a root that is not scanned,
+    // and a scan of less code reports green exactly like a scan of all of it.
+    systemProperty(
+        "platformProductionRoots",
+        archScannedRoots.joinToString(File.pathSeparator) { path ->
+            rootProject.layout.projectDirectory
+                .dir(path)
+                .asFile.absolutePath
+        },
+    )
+    // The fixtures the architecture gates' positive controls read. They sit
+    // outside the Kotlin source path — they exist to be wrong — so the gates
+    // have to be told where they are.
+    systemProperty(
+        "jvmTestFixtures.root",
+        layout.projectDirectory
+            .dir("src/jvmTest/fixtures")
             .asFile.absolutePath,
     )
     // Absolute paths to :shared's own test sources and resources, for the tests that
@@ -1203,6 +1735,20 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
             .dir(layout.projectDirectory.dir("src/jvmMain/kotlin"))
             .withPropertyName("jvmMainSources")
             .withPathSensitivity(PathSensitivity.RELATIVE)
+        // The two trees the architecture gates read outside this module and outside
+        // the compilation: the MVI runtime and the ADR core. `CommonMainKonsistScope`,
+        // `SourceScan`, `MviBoundaryTest` and `PlatformSeamGuardTest` read them, and a
+        // root that is not a compile input of this module is a dependency only Gradle
+        // cannot see — so the gate would re-report the previous run's verdict about a
+        // file it had never re-read.
+        inputs
+            .dir(rootProject.layout.projectDirectory.dir("mvi/src/commonMain/kotlin"))
+            .withPropertyName("mviSources")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+        inputs
+            .dir(rootProject.layout.projectDirectory.dir("adr-core/src/commonMain/kotlin"))
+            .withPropertyName("adrCoreCommonMainSources")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
     }
     // Scan roots for ViewModelTestCoverageTest: it matches a production ViewModel
     // against the test classes that mention it, so it needs the commonTest and
@@ -1268,6 +1814,29 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
             .dir("src/jvmMain/kotlin")
             .asFile.absolutePath,
     )
+    // The two trees the roots above point at, declared as inputs of BOTH test tasks.
+    //
+    // They used to be declared nowhere at all, and the roots are handed to BOTH test
+    // tasks — `SearchCostDoesNotGrowTest` and `FtsTaskTitleOrderingTest` read
+    // `coreDatabase.root`, `SearchQueryGrammarAgreementTest` reads `coreDomain.root`,
+    // and none of them live in the architecture package.
+    //
+    // A root handed to a task that does not declare it is a dependency Gradle cannot
+    // see: the tree of `:core-database` is not on the JVM classpath at all, so editing
+    // it invalidated nothing — and the gate that reads it went UP-TO-DATE and
+    // re-reported the previous run's verdict about files it had never re-read.
+    //
+    // The trees are named, not the repository: two directories, each with the module it
+    // belongs to. A whole-repo input would make the task re-run on a change to any file
+    // anywhere, and re-introduce at module scale the staleness this gate exists to prevent.
+    inputs
+        .dir(rootProject.layout.projectDirectory.dir("core-domain/src/commonMain/kotlin"))
+        .withPropertyName("coreDomainSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs
+        .dir(rootProject.layout.projectDirectory.dir("core-database/src/commonMain/kotlin"))
+        .withPropertyName("coreDatabaseCommonMainSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
     // Enable TAGS.md golden regeneration:
     //   ./gradlew :shared:jvmTest -PupdateGoldens=true
     if (project.findProperty("updateGoldens")?.toString() == "true") {
@@ -1301,6 +1870,12 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
 dependencies {
     coroutinesDebugAgent(libs.kotlinx.coroutines.debug)
     androidRuntimeClasspath(libs.compose.ui.tooling)
+
+    // The Pkl tools — the fat jar with the Pkl evaluator AND the official
+    // Kotlin code generator. They are on the classpath of the CODE GENERATION
+    // TASK only: no compilation, no runtime and no application artifact ever
+    // sees them.
+    add("pklTools", libs.pkl.tools)
 
     // androidHostTest — the Android/Robolectric-capable source set. It holds the
     // Android-only tests — the ones whose code lives in `androidMain`, which the JVM
@@ -1465,6 +2040,7 @@ afterEvaluate {
         // ~2600 tests already covered by :shared:jvmTest. Narrow to this source
         // set's own classes only (Robolectric platform seams).
         include(
+            "com/singularity/todo/core/adk/AdkCancellationAndroidTest.class",
             "com/singularity/todo/mcp/ToolSurfaceWiringTest.class",
             "com/singularity/todo/core/di/AndroidGraphResolutionTest.class",
             "com/singularity/todo/core/notifications/AndroidNotifierTest.class",
@@ -1475,6 +2051,12 @@ afterEvaluate {
             // says "the phone reads an archive under a budget" has to live here, and
             // this list is what makes the task run it.
             "com/singularity/todo/core/backup/AndroidBackupCodecBudgetTest.class",
+            // The phone's half of the rule that a name appears only once in an
+            // archive. The decoder lives in androidMain and the JVM lane cannot
+            // reach it, so the phone's own copy of the rule needs its own
+            // witness — the desktop's copy is proved by
+            // `BackupCodecContractTest`.
+            "com/singularity/todo/core/backup/AndroidBackupCodecDuplicateEntryTest.class",
             // The phone's move. `AndroidFileSystem` lives in androidMain and the
             // contract test that pins the `FileSystem` port lives in jvmTest, so
             // the phone's own implementation had no test at all — and the move is
@@ -1491,9 +2073,25 @@ afterEvaluate {
             // silent non-execution that `AndroidFileSourceTest`'s own row in
             // `docs/testing/android-test-inventory.md` recorded as `investigate` (#3087).
             "com/singularity/todo/core/files/AndroidFileSourceTest.class",
+            // The phone's document branch. The export publishes into a document of
+            // somebody else's provider, and two things about that branch are the
+            // app's business: the deletion of a document the export created and
+            // failed to fill, and the size the provider reports for a document that
+            // is there.
+            "com/singularity/todo/core/files/AndroidFileSystemSafTest.class",
             // The E2E build starts after the spotlight tour (#2819). The module lives
             // in androidMain, so the JVM lane cannot reach it.
             "com/singularity/todo/test/stubs/TestOnboardingModuleTest.class",
+            // The link-preview DNS hook as the Android artifacts see it. The client
+            // lives in jvmAndroidMain (OkHttp on both platforms), but this class runs
+            // it under Robolectric against the Android build of those dependencies, so
+            // the Android wiring is exercised and not just the JVM one.
+            "com/singularity/todo/core/linkpreview/LinkPreviewDnsHookTest.class",
+            // The Android contract of the reminder's expected fire moment: the scheduler
+            // puts the moment into the PendingIntent, the receiver reads it back, and the
+            // delivery acts on it. Only the framework can hold that chain - the extras
+            // live in a PendingIntent the shadow holds - so the JVM lane cannot reach it.
+            "com/singularity/todo/feature/reminders/AlarmExpectedFireAtContractTest.class",
         )
     }
 }

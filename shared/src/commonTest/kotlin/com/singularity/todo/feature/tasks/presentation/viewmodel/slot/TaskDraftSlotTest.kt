@@ -36,7 +36,7 @@ class TaskDraftSlotTest {
                     core = fakes.core(),
                     context = fakes.context(),
                     scope = testSlotScope(backgroundScope),
-                    writer = TaskDetailDraftWriter(backgroundScope),
+                    writer = TaskDraftWriter(backgroundScope),
                     taskFlow = source.state,
                     onError = {},
                     onSaved = {},
@@ -55,7 +55,7 @@ class TaskDraftSlotTest {
                     core = fakes.core(),
                     context = fakes.context(),
                     scope = testSlotScope(backgroundScope),
-                    writer = TaskDetailDraftWriter(backgroundScope),
+                    writer = TaskDraftWriter(backgroundScope),
                     taskFlow = source.state,
                     onError = {},
                     onSaved = {},
@@ -77,7 +77,7 @@ class TaskDraftSlotTest {
                     core = fakes.core(),
                     context = fakes.context(),
                     scope = testSlotScope(backgroundScope),
-                    writer = TaskDetailDraftWriter(backgroundScope),
+                    writer = TaskDraftWriter(backgroundScope),
                     taskFlow = source.state,
                     onError = {},
                     onSaved = {},
@@ -101,7 +101,7 @@ class TaskDraftSlotTest {
                     core = fakes.core(),
                     context = fakes.context(),
                     scope = testSlotScope(backgroundScope),
-                    writer = TaskDetailDraftWriter(backgroundScope),
+                    writer = TaskDraftWriter(backgroundScope),
                     taskFlow = source.state,
                     onError = {},
                     onSaved = {},
@@ -127,7 +127,7 @@ class TaskDraftSlotTest {
                     core = fakes.core(),
                     context = fakes.context(),
                     scope = testSlotScope(backgroundScope),
-                    writer = TaskDetailDraftWriter(backgroundScope),
+                    writer = TaskDraftWriter(backgroundScope),
                     taskFlow = source.state,
                     onError = {},
                     onSaved = {},
@@ -157,7 +157,7 @@ class TaskDraftSlotTest {
                     core = fakes.core(),
                     context = fakes.context(),
                     scope = testSlotScope(backgroundScope),
-                    writer = TaskDetailDraftWriter(backgroundScope),
+                    writer = TaskDraftWriter(backgroundScope),
                     taskFlow = source.state,
                     onError = {},
                     onSaved = {},
@@ -189,7 +189,7 @@ class TaskDraftSlotTest {
                     core = fakes.core(),
                     context = fakes.context(),
                     scope = testSlotScope(backgroundScope),
-                    writer = TaskDetailDraftWriter(backgroundScope),
+                    writer = TaskDraftWriter(backgroundScope),
                     taskFlow = source.state,
                     onError = {},
                     onSaved = {},
@@ -233,7 +233,7 @@ class TaskDraftSlotTest {
                     core = fakes.core(),
                     context = fakes.context(),
                     scope = testSlotScope(backgroundScope),
-                    writer = TaskDetailDraftWriter(backgroundScope),
+                    writer = TaskDraftWriter(backgroundScope),
                     taskFlow = source.state,
                     onError = {},
                     onSaved = {},
@@ -261,7 +261,7 @@ class TaskDraftSlotTest {
                     core = fakes.core(),
                     context = fakes.context(),
                     scope = testSlotScope(backgroundScope),
-                    writer = TaskDetailDraftWriter(backgroundScope),
+                    writer = TaskDraftWriter(backgroundScope),
                     taskFlow = source.state,
                     onError = {},
                     onSaved = {},
@@ -292,6 +292,128 @@ class TaskDraftSlotTest {
                 "a refused edit leaves the draft clean",
             )
         }
+
+    /**
+     * The person empties the title to type a new one.
+     *
+     * Every step of the way is a shorter title than the one the task had, and none of
+     * them is a name the person chose. A write of one of them would leave the task
+     * named after the last character standing — and the blank title that ends the run
+     * is refused, so the task would keep that mangled name for good.
+     */
+    @Test
+    fun `a title that is only the stored title with its end cut off is not written`() =
+        runTest {
+            val fakes = SlotFakes()
+            fakes.taskRepo.seed(task("t1", title = "Original"))
+            val source = TaskSource(task("t1", title = "Original"))
+            val slot =
+                TaskDraftSlot(
+                    core = fakes.core(),
+                    context = fakes.context(),
+                    scope = testSlotScope(backgroundScope),
+                    writer = TaskDraftWriter(backgroundScope),
+                    taskFlow = source.state,
+                    onError = {},
+                    onSaved = {},
+                )
+            slot.seed("Original", "")
+            runCurrent()
+
+            slot.onIntent(TaskDetailIntent.Domain.TitleChanged("Orig"))
+            advanceTimeBy(DEBOUNCE_PLUS_SETTLE)
+            runCurrent()
+
+            assertEquals(
+                "Original",
+                fakes.taskRepo.tasks.value["t1"]
+                    ?.title,
+                "a title the person is still cutting short must not reach the store",
+            )
+        }
+
+    /**
+     * The same erasing, all the way to the blank title.
+     *
+     * The blank title is refused, so the field goes back to the title the store holds —
+     * and the store still holds it, because none of the steps in between was written.
+     */
+    @Test
+    fun `emptying the title leaves the stored title alone`() =
+        runTest {
+            val fakes = SlotFakes()
+            fakes.taskRepo.seed(task("t1", title = "Original"))
+            val source = TaskSource(task("t1", title = "Original"))
+            val slot =
+                TaskDraftSlot(
+                    core = fakes.core(),
+                    context = fakes.context(),
+                    scope = testSlotScope(backgroundScope),
+                    writer = TaskDraftWriter(backgroundScope),
+                    taskFlow = source.state,
+                    onError = {},
+                    onSaved = {},
+                )
+            slot.seed("Original", "")
+            runCurrent()
+
+            slot.onIntent(TaskDetailIntent.Domain.TitleChanged("O"))
+            advanceTimeBy(DEBOUNCE_PLUS_SETTLE)
+            runCurrent()
+            slot.onIntent(TaskDetailIntent.Domain.TitleChanged(""))
+            advanceTimeBy(DEBOUNCE_PLUS_SETTLE)
+            runCurrent()
+
+            assertEquals(
+                "Original",
+                fakes.taskRepo.tasks.value["t1"]
+                    ?.title,
+                "the task must not keep the name the person erased on the way to a new one",
+            )
+            assertEquals(
+                "Original",
+                slot.state.value.title.value,
+                "the field settles back on the title the store holds",
+            )
+        }
+
+    /**
+     * A title the person meant to shorten is written when the screen is left.
+     *
+     * The debounced write holds the shortened title back; the flush is the last chance
+     * the edit has, and it writes it.
+     */
+    @Test
+    fun `a shortened title is written when the draft is flushed`() =
+        runTest {
+            val fakes = SlotFakes()
+            fakes.taskRepo.seed(task("t1", title = "Original"))
+            val source = TaskSource(task("t1", title = "Original"))
+            val slot =
+                TaskDraftSlot(
+                    core = fakes.core(),
+                    context = fakes.context(),
+                    scope = testSlotScope(backgroundScope),
+                    writer = TaskDraftWriter(backgroundScope),
+                    taskFlow = source.state,
+                    onError = {},
+                    onSaved = {},
+                )
+            slot.seed("Original", "")
+            runCurrent()
+
+            slot.onIntent(TaskDetailIntent.Domain.TitleChanged("Orig"))
+            advanceTimeBy(DEBOUNCE_PLUS_SETTLE)
+            runCurrent()
+            slot.flush().await()
+
+            assertEquals(
+                "Orig",
+                fakes.taskRepo.tasks.value["t1"]
+                    ?.title,
+                "the flush is the last chance the shortened title has",
+            )
+        }
 }
 
 @Test
@@ -306,7 +428,7 @@ fun `a task-field change after a saved title edit does not replay the edit or pu
                 core = fakes.core(),
                 context = fakes.context(),
                 scope = testSlotScope(backgroundScope),
-                writer = TaskDetailDraftWriter(backgroundScope),
+                writer = TaskDraftWriter(backgroundScope),
                 taskFlow = source.state,
                 onError = {},
                 onSaved = { saved++ },

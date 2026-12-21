@@ -27,15 +27,28 @@ name: open-menu-item
     element:
       id: "${ENTRY_ID}"
     direction: DOWN
-    # The sheet is taller than the list, so its last row can be "visible" while
-    # sitting on the gesture-navigation strip. A tap there is a home gesture: the
-    # app goes to the background and the destination never opens (measured on
-    # RMX3938/API 35 — `menu_pomodoro` at y=1480 of 1600). Centering moves the row
-    # to the middle of the screen before it is tapped.
-    centerElement: true
+    # No `centerElement` here, for the same reason the attachments sheet does
+    # not centre its last row: Maestro's centering keeps scrolling until the row
+    # sits in the middle of the screen, and the sheet's last row cannot scroll
+    # any further — the loop ran to its timeout and the step failed on a row
+    # that was on the screen all along (the API 36 emulator, 2026-12-11:
+    # `menu_all_projects` at y=2102 of 2400). The plain scroll stops as soon as
+    # the row is visible.
     timeout: 5000
 - tapOn:
     id: "${ENTRY_ID}"
+    # The sheet is taller than the list, so its last row can be "visible" while
+    # sitting on the gesture-navigation strip. A tap there is a home gesture: the
+    # app goes to the background and the destination never opens (measured on
+    # RMX3938/API 35 — `menu_pomodoro` at y=1480 of 1600).
+    #
+    # Centering was also what kept the tap off the system bar, and that part of
+    # it is kept: the row is the last thing in the sheet, so the scroll leaves it
+    # at the bottom of the window, and on a phone with gesture navigation the
+    # bottom of the window is under the gesture strip. The tap therefore lands in
+    # the upper quarter of the row — a place that is on the row and never on the
+    # bar — and it does not depend on how far the sheet could scroll.
+    point: "50%,25%"
 - extendedWaitUntil:
     visible:
       id: "${DEST_ID}"

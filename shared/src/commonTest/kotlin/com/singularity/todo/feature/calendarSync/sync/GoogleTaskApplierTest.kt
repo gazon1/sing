@@ -6,11 +6,14 @@ import com.singularity.todo.feature.calendarSync.domain.logic.EventShadowCodec
 import com.singularity.todo.feature.calendarSync.domain.logic.FieldOutcome
 import com.singularity.todo.feature.calendarSync.domain.logic.MergeResult
 import com.singularity.todo.feature.calendarSync.domain.logic.toShadow
+import com.singularity.todo.feature.calendarSync.domain.model.EventBoundary
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEvent
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventId
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventStatus
 import com.singularity.todo.feature.reminders.Reminder
+import com.singularity.todo.feature.reminders.ReminderCancelOutcome
 import com.singularity.todo.feature.reminders.ReminderId
+import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.fakes.FakeAppDatabase
@@ -24,7 +27,9 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.toInstant
+import kotlinx.datetime.toLocalDateTime
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -61,10 +66,11 @@ class GoogleTaskApplierTest {
         taskRepo.tasks.value.values
             .toList()
 
-    private fun applier() =
+    private fun applier(scheduler: FakeReminderScheduler = this.scheduler) =
         GoogleTaskApplier(
             taskRepository = taskRepo,
             reminderRepository = reminders,
+            reminderMutationCoordinator = ReminderMutationCoordinator(),
             reminderScheduler = scheduler,
             shadowDao = db.googleEventShadowDao(),
             importDao = db.calendarImportEventDao(),
@@ -88,9 +94,9 @@ class GoogleTaskApplierTest {
         calendarId = "primary",
         title = title,
         description = null,
-        startsAt = startsAt,
-        endsAt = endsAt,
-        allDay = allDay,
+        // The kind of a boundary is carried by its type: a calendar day, or a moment.
+        startsAt = startsAt?.boundary(allDay),
+        endsAt = endsAt?.boundary(allDay),
         location = null,
         recurrenceRule = null,
         status = status,
@@ -98,6 +104,14 @@ class GoogleTaskApplierTest {
         updatedAt = null,
         taskId = null,
     )
+
+    /** An all-day boundary names a calendar day; a timed one names a moment. */
+    private fun Instant.boundary(allDay: Boolean): EventBoundary =
+        if (allDay) {
+            EventBoundary.Day(toLocalDateTime(utc).date)
+        } else {
+            EventBoundary.Moment(this)
+        }
 
     private fun importRow(
         eventId: String = "evt-1",
@@ -162,7 +176,7 @@ class GoogleTaskApplierTest {
 
             applier().adoptPendingImports()
 
-            val row = assertNotNull(db.calendarImportEventDao().get(userId.value, "evt-1"))
+            val row = assertNotNull(db.calendarImportEventDao().get(userId.value, "primary", "evt-1"))
             assertNotNull(row.taskId)
         }
 
@@ -175,7 +189,7 @@ class GoogleTaskApplierTest {
 
             applier().adoptPendingImports()
 
-            val shadow = assertNotNull(db.googleEventShadowDao().get(userId.value, "evt-1"))
+            val shadow = assertNotNull(db.googleEventShadowDao().get(userId.value, "primary", "evt-1"))
             assertEquals(assertNotNull(shadow.taskId), allTasks().single().id.value)
             assertEquals(EventShadowCodec.encode(event().toShadow()), shadow.baseJson)
         }
@@ -217,6 +231,50 @@ class GoogleTaskApplierTest {
         }
 
     @Test
+    fun `an all-day import keeps the exact day Google gave`() =
+        runTest {
+            // The import row stores an all-day boundary as the UTC midnight of that day —
+            // the one instant that names the day itself. Reading it as a moment in the
+            // device's zone is what moved an imported all-day event to the neighbouring
+            // day east of Greenwich.
+            db.calendarImportEventDao().upsert(
+                importRow(
+                    startsAt = LocalDate(2026, 3, 4).atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds(),
+                    endsAt = LocalDate(2026, 3, 5).atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds(),
+                    allDay = true,
+                ),
+            )
+
+            applier().adoptPendingImports()
+
+            val created = allTasks().single()
+            assertEquals(LocalDate(2026, 3, 4), created.dueDate)
+            assertNull(created.dueTime)
+        }
+
+    @Test
+    fun `an imported all-day event goes back to Google with the same days`() =
+        runTest {
+            // The round trip: Google says «the 4th», the app keeps «the 4th», and the event
+            // the app writes back says «the 4th» again — with the end on the 5th, because
+            // the end of an all-day event is the exclusive next day.
+            db.calendarImportEventDao().upsert(
+                importRow(
+                    startsAt = LocalDate(2026, 3, 4).atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds(),
+                    endsAt = LocalDate(2026, 3, 5).atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds(),
+                    allDay = true,
+                ),
+            )
+            val applier = applier()
+            applier.adoptPendingImports()
+
+            val event = applier.desiredEvents("primary").single()
+
+            assertEquals(EventBoundary.Day(LocalDate(2026, 3, 4)), event.startsAt)
+            assertEquals(EventBoundary.Day(LocalDate(2026, 3, 5)), event.endsAt)
+        }
+
+    @Test
     fun `a remote change applies on the row the database holds, not on a stale snapshot`() =
         runTest {
             // A local writer lands between the applier reading the row and the applier
@@ -243,7 +301,7 @@ class GoogleTaskApplierTest {
                     TaskId("task-1"),
                     mergeOf(
                         title = FieldOutcome.ApplyToTask("Dentist moved"),
-                        startsAt = FieldOutcome.ApplyToTask(onePm),
+                        startsAt = FieldOutcome.ApplyToTask(EventBoundary.Moment(onePm)),
                     ),
                     remote,
                 )
@@ -305,7 +363,7 @@ class GoogleTaskApplierTest {
 
             assertEquals(2, result.failed)
             // Nothing linked, so both remain eligible on a later pass.
-            assertNull(db.calendarImportEventDao().get(userId.value, "evt-1")?.taskId)
+            assertNull(db.calendarImportEventDao().get(userId.value, "primary", "evt-1")?.taskId)
         }
 
     // ─── Remote change application ───────────────────────────────────────
@@ -422,7 +480,13 @@ class GoogleTaskApplierTest {
             taskRepo.seed(task)
             reminders.seed(reminderFor("task-1", fireAt = noon.toEpochMilliseconds() - 600_000))
             // Google moved the event two days later.
-            val merge = mergeOf(startsAt = FieldOutcome.ApplyToTask(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)))
+            val merge =
+                mergeOf(
+                    startsAt =
+                        FieldOutcome.ApplyToTask(
+                            EventBoundary.Moment(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
+                        ),
+                )
 
             val result =
                 applier().applyRemoteChange(
@@ -470,7 +534,12 @@ class GoogleTaskApplierTest {
             val result =
                 applier().applyRemoteChange(
                     TaskId("task-1"),
-                    mergeOf(startsAt = FieldOutcome.ApplyToTask(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc))),
+                    mergeOf(
+                        startsAt =
+                            FieldOutcome.ApplyToTask(
+                                EventBoundary.Moment(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
+                            ),
+                    ),
                     event(startsAt = LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
                 )
 
@@ -486,12 +555,154 @@ class GoogleTaskApplierTest {
             val result =
                 applier().applyRemoteChange(
                     TaskId("task-1"),
-                    mergeOf(startsAt = FieldOutcome.ApplyToTask(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc))),
+                    mergeOf(
+                        startsAt =
+                            FieldOutcome.ApplyToTask(
+                                EventBoundary.Moment(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
+                            ),
+                    ),
                     event(startsAt = LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
                 )
 
             assertEquals(1, result.updated)
             assertEquals(0, result.remindersMoved)
+        }
+
+    /**
+     * MAJOR: a move whose cancellation could not be confirmed changes nothing.
+     *
+     * The old alarm may still be armed. A row that said the new time would make that
+     * alarm deliver the reminder at the *old* moment — before the time the user chose —
+     * and a replacement could not be armed over it either. So the row keeps the time it
+     * had, and the alarm that may still be armed still matches it.
+     */
+    @Test
+    fun `an unconfirmed cancellation leaves the reminder where it was`() =
+        runTest {
+            val unconfirmed =
+                FakeReminderScheduler(
+                    cancelOutcome =
+                        ReminderCancelOutcome.Unconfirmed("the systemd user manager did not answer"),
+                )
+            val task = task(dueDate = LocalDate(2026, 3, 4), dueTime = LocalTime(12, 0))
+            taskRepo.seed(task)
+            val original = noon.toEpochMilliseconds() - 600_000
+            val reminder = reminderFor("task-1", fireAt = original)
+            reminders.seed(reminder)
+            // The reminder was armed before the move: that is the alarm the unconfirmed
+            // cancellation is about.
+            unconfirmed.schedule(reminder)
+
+            val result =
+                applier(unconfirmed).applyRemoteChange(
+                    TaskId("task-1"),
+                    mergeOf(
+                        startsAt =
+                            FieldOutcome.ApplyToTask(
+                                EventBoundary.Moment(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
+                            ),
+                    ),
+                    event(startsAt = LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
+                )
+
+            assertEquals(0, result.remindersMoved, "a reminder that did not move is not counted as moved")
+            assertEquals(
+                original,
+                assertNotNull(reminders.get(ReminderId("rem-1"))).fireAt,
+                "the row must keep the time the alarm it may still carry fires at",
+            )
+            assertEquals(
+                original,
+                assertNotNull(unconfirmed.armedFor(ReminderId("rem-1"), userId)).fireAt,
+                "the alarm that could not be confirmed stopped is still the one for the old time",
+            )
+        }
+
+    /**
+     * MAJOR: a replacement alarm the platform refused leaves the reminder where it was.
+     *
+     * The row is written only after the alarm exists, so a refused arm cannot leave a
+     * row that says a time nothing will fire. The previous alarm is put back, so the
+     * reminder the user set up survives the move instead of being silently lost.
+     */
+    @Test
+    fun `a refused replacement alarm leaves the reminder where it was`() =
+        runTest {
+            val refusing = FakeReminderScheduler(refuseFirstReplacementArm = true)
+            val task = task(dueDate = LocalDate(2026, 3, 4), dueTime = LocalTime(12, 0))
+            taskRepo.seed(task)
+            val original = noon.toEpochMilliseconds() - 600_000
+            val reminder = reminderFor("task-1", fireAt = original)
+            reminders.seed(reminder)
+            // The first arming succeeds; the replacement is the one that is refused.
+            refusing.schedule(reminder)
+
+            val result =
+                applier(refusing).applyRemoteChange(
+                    TaskId("task-1"),
+                    mergeOf(
+                        startsAt =
+                            FieldOutcome.ApplyToTask(
+                                EventBoundary.Moment(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
+                            ),
+                    ),
+                    event(startsAt = LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
+                )
+
+            assertEquals(0, result.remindersMoved)
+            assertEquals(
+                original,
+                assertNotNull(reminders.get(ReminderId("rem-1"))).fireAt,
+                "a refused arm must not leave the new time in the row",
+            )
+            assertEquals(
+                original,
+                assertNotNull(refusing.armedFor(ReminderId("rem-1"), userId)).fireAt,
+                "the previous alarm is the one that belongs to the row that stayed",
+            )
+        }
+
+    /**
+     * MAJOR: a row the database refused leaves the reminder where it was.
+     *
+     * The alarm was armed for the new time and the row could not be written, so the two
+     * would disagree: the alarm would fire at a moment the row does not name. The new
+     * alarm is dropped and the previous one restored.
+     */
+    @Test
+    fun `a refused row write leaves the reminder where it was`() =
+        runTest {
+            val task = task(dueDate = LocalDate(2026, 3, 4), dueTime = LocalTime(12, 0))
+            taskRepo.seed(task)
+            val original = noon.toEpochMilliseconds() - 600_000
+            val reminder = reminderFor("task-1", fireAt = original)
+            reminders.seed(reminder)
+            scheduler.schedule(reminder)
+            reminders.upsertOverride = Result.failure(IllegalStateException("write rejected"))
+
+            val result =
+                applier().applyRemoteChange(
+                    TaskId("task-1"),
+                    mergeOf(
+                        startsAt =
+                            FieldOutcome.ApplyToTask(
+                                EventBoundary.Moment(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
+                            ),
+                    ),
+                    event(startsAt = LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
+                )
+
+            assertEquals(0, result.remindersMoved)
+            assertEquals(
+                original,
+                assertNotNull(reminders.get(ReminderId("rem-1"))).fireAt,
+                "a write the database refused must not leave the new time in the row",
+            )
+            assertEquals(
+                original,
+                assertNotNull(scheduler.armedFor(ReminderId("rem-1"), userId)).fireAt,
+                "the alarm that belongs to the row that stayed is the previous one",
+            )
         }
 
     @Test
@@ -506,7 +717,12 @@ class GoogleTaskApplierTest {
             val result =
                 applier().applyRemoteChange(
                     TaskId("task-1"),
-                    mergeOf(startsAt = FieldOutcome.ApplyToTask(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc))),
+                    mergeOf(
+                        startsAt =
+                            FieldOutcome.ApplyToTask(
+                                EventBoundary.Moment(LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
+                            ),
+                    ),
                     event(startsAt = LocalDateTime(2026, 3, 6, 12, 0).toInstant(utc)),
                 )
 
@@ -572,7 +788,6 @@ class GoogleTaskApplierTest {
                 title,
                 description,
                 startsAt,
-                FieldOutcome.NoOp,
                 FieldOutcome.NoOp,
                 FieldOutcome.NoOp,
                 FieldOutcome.NoOp,

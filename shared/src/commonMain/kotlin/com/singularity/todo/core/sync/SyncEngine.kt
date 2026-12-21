@@ -172,17 +172,39 @@ sealed interface SyncEngineStatus {
  * makes that possible lives on the push side. If a version comparison is ever added
  * here, the arm comes back with it — and `ApplyOutcomeArmsTest` fails until someone
  * explains why.
+ *
+ * ## Why there is an Unsupported arm
+ *
+ * The arms answer three questions a pull event can ask: was it applied ( [Applied] ),
+ * is it gone for good ( [Skipped] ), or did it not happen ( [Failed] ). A fourth event
+ * does not fit any of them: the event was delivered, this build cannot read it, and
+ * nobody else is going to send it again.
+ *
+ * That is the event a *newer* client wrote — a protocol version this build does not
+ * speak, or a payload it cannot decode. The client that wrote it believes it succeeded,
+ * so nothing will re-send it; and this build cannot apply it, so advancing the cursor
+ * past it would consume the one copy of a change this device never saw. [Skipped] says
+ * the opposite — that the event is consumed and the sender will send it again — and
+ * using it here is what made the pull drop a change on the floor while reporting the
+ * pull as successful (#3760).
+ *
+ * So [Unsupported] is the arm that holds the cursor: the event stays on the server,
+ * the server offers it again on the next pull, and a build that *can* read it applies
+ * it then. The condition is reported (see `PullPhase`), because a pull that stops for
+ * this reason is a pull the user has to act on.
  */
 sealed interface ApplyOutcome {
     data object Applied : ApplyOutcome
 
     /**
-     * This event cannot be applied and never will be — a payload that is absent or is
-     * not a document. Retrying re-delivers the same bytes, so the cursor advances past
-     * it and the event is counted as dropped.
+     * This event cannot be applied, and the sender will send it again — a document that
+     * predates the series model, whose sender repairs and re-pushes it. Retrying
+     * re-delivers the same bytes, so the cursor advances past it and the event is counted
+     * as dropped.
      *
-     * Advancing is the whole point. A permanently unusable event that blocked the cursor
-     * would stop the account syncing anything else, forever, over one bad row.
+     * Advancing is safe here and only here: the change is not lost, because the device
+     * that made it is going to make it again. A permanently unusable event whose sender
+     * will *not* repeat it is [Unsupported], not this.
      */
     data class Skipped(val reason: String) : ApplyOutcome
 
@@ -192,6 +214,22 @@ sealed interface ApplyOutcome {
      * event is delivered again on the next cycle.
      */
     data class Failed(val reason: String) : ApplyOutcome
+
+    /**
+     * This event was delivered and this build cannot read it — a protocol version
+     * above the one this build speaks, or a payload that does not decode.
+     *
+     * The cursor stays where it is. The event is not consumed and not discarded: the
+     * server still holds it, the next pull is offered it again, and a build that can
+     * read it applies it then. Nothing re-sends it in the meantime — the client that
+     * wrote it believes it succeeded — so advancing past it would lose the change for
+     * this device for good.
+     *
+     * The pull stops here rather than skipping the event and carrying on: the events
+     * after it are newer than it, and applying them while this one is missing would
+     * put the device in a state that no ordering of the feed could explain.
+     */
+    data class Unsupported(val reason: String) : ApplyOutcome
 }
 
 /**
@@ -294,6 +332,14 @@ internal class SyncEngine(
     private val scope: AutoCloseableCoroutineScope,
     private val crashReporter: CrashReportingPort,
     private val hlcFactory: HlcFactory,
+    /**
+     * Registers this installation and refreshes its heartbeat as part of a sync cycle.
+     *
+     * Optional so test engines constructed without it stay lightweight. A failure is
+     * logged and reported as `sync.device_registration_failed`; it never stops push/pull,
+     * and it is not remembered as a success, so the next cycle retries.
+     */
+    private val deviceRegistration: DeviceRegistrationService? = null,
     /**
      * Per-entity pull handlers (registered by TasksDiModule, NotesDiModule, etc.).
      *
@@ -456,6 +502,29 @@ internal class SyncEngine(
         }
 
     /**
+     * Enqueues an entity change for sync, under an explicit scope.
+     *
+     * The same contract as [enqueue], with the scope named rather than read: the
+     * entity may not belong to the profile the device is working in. A profile
+     * document belongs to the account, and it is queued in the account scope.
+     *
+     * @see REQ-OS-028
+     */
+    suspend fun enqueue(
+        entity: SyncableEntity,
+        scope: SyncScope,
+    ): Result<Unit> =
+        runCatchingResult { outboxService.enqueue(entity, scope).getOrThrow() }.also { result ->
+            val error = result.exceptionOrNull() ?: return@also
+            val appError = error as? AppError ?: error.toAppError()
+            log.e(appError.original()) {
+                "enqueue failed for ${entity.docType.key} ${entity.syncId} under $scope: " +
+                    "the change is saved locally and will never be pushed"
+            }
+            crashReporter.report(appError.original(), "sync.enqueue_failed")
+        }
+
+    /**
      * Enqueues many entities for sync in one batch.
      *
      * The same contract as [enqueue] — one patch per entity, each replacing that
@@ -479,6 +548,20 @@ internal class SyncEngine(
             crashReporter.report(appError.original(), "sync.enqueue_failed")
         }
 
+    /** Enqueues a captured batch under an explicit sync scope. */
+    suspend fun enqueueAll(
+        entities: List<SyncableEntity>,
+        scope: SyncScope,
+    ): Result<Unit> =
+        runCatchingResult { outboxService.enqueueAll(entities, scope).getOrThrow() }.also { result ->
+            val error = result.exceptionOrNull() ?: return@also
+            val appError = error as? AppError ?: error.toAppError()
+            log.e(appError.original()) {
+                "enqueue failed for a batch of ${entities.size} entities under $scope"
+            }
+            crashReporter.report(appError.original(), "sync.enqueue_failed")
+        }
+
     /**
      * Runs one push + pull cycle.
      */
@@ -495,6 +578,8 @@ internal class SyncEngine(
                 .localStorage("sync.cursor.read", "read the download cursor") {
                     stateRepository.get(active).lastLsn
                 }.getOrElse { return state.phases.cycleFailed(it.toAppError()) }
+
+        registerDeviceIfDue()
 
         val pushResult = pushPhase.push()
         val pullResult = pullPhase.pull(active, sinceLsn = cursor)
@@ -542,6 +627,21 @@ internal class SyncEngine(
                 }
             }
         return SyncOutcome.Completed(push = push, pull = pull)
+    }
+
+    /**
+     * Registers the device and refreshes its heartbeat without letting a registry
+     * failure affect push or pull.
+     */
+    private suspend fun registerDeviceIfDue() {
+        val registration = deviceRegistration ?: return
+        val outcome = runCatchingResult { registration.registerIfDue().getOrThrow() }
+        val failure = outcome.exceptionOrNull() ?: return
+        val error = failure as? AppError ?: failure.toAppError()
+        log.w(error.original()) {
+            "Device registration failed; sync continues and will retry next cycle: ${error.message}"
+        }
+        crashReporter.report(error.original(), "sync.device_registration_failed")
     }
 
     /**

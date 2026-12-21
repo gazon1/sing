@@ -20,9 +20,13 @@ import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.test.fakes.FakeTasksSettingsRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.BeforeEach
@@ -49,10 +53,16 @@ import kotlin.time.Clock
  *
  * ## How the failure is injected
  *
- * Where a real restore fails: a row that points at a row that is not there.
- * `notes.project_id` is a foreign key, so a note that belongs to a project the
- * archive does not carry cannot be written, and the write that fails sits in
- * the middle of the chain - where the damage is.
+ * Where a real restore fails: a row that cannot be written at all. A chat
+ * message hangs off its conversation by a foreign key, so a message whose
+ * conversation the archive does not carry and the account does not hold
+ * cannot be written, and the write that fails sits in the middle of the chain
+ * - where the damage is.
+ *
+ * A note that belongs to a project the archive does not carry would not do:
+ * a reference to a row that is not there is cleared, and the note comes back
+ * on its own - see `BackupReferences`, which is the one rule every reference
+ * the importer writes is resolved against.
  *
  * ## The files are a separate thing
  *
@@ -99,11 +109,14 @@ class BackupRestoreRollbackTest {
         runTest {
             val base = writeArchive(payload(tasks = listOf(taskRow("task-1"))), "base.zip")
             val first = delta(payload(tasks = listOf(taskRow("task-2"))))
-            val failing = delta(payload(notes = listOf(noteWithoutItsProject())))
+            val failing = delta(payload(chatMessages = listOf(messageWithoutItsConversation())))
 
             val restored = restore(base, entries = listOf(first, failing))
 
-            assertTrue(restored.isFailure, "the restore must fail: the note points at a project that is not there")
+            assertTrue(
+                restored.isFailure,
+                "the restore must fail: the message hangs off a conversation that is not there",
+            )
             assertEquals(
                 emptyList(),
                 db
@@ -120,11 +133,14 @@ class BackupRestoreRollbackTest {
     fun `a failure in the last change rolls the whole chain back`() =
         runTest {
             val base = writeArchive(payload(tasks = listOf(taskRow("task-1"))), "base.zip")
-            val failing = delta(payload(notes = listOf(noteWithoutItsProject())))
+            val failing = delta(payload(chatMessages = listOf(messageWithoutItsConversation())))
 
             val restored = restore(base, entries = listOf(failing))
 
-            assertTrue(restored.isFailure, "the restore must fail: the note points at a project that is not there")
+            assertTrue(
+                restored.isFailure,
+                "the restore must fail: the message hangs off a conversation that is not there",
+            )
             assertEquals(
                 emptyList(),
                 db
@@ -154,11 +170,14 @@ class BackupRestoreRollbackTest {
                     payload(tasks = listOf(taskRow("task-1", "the archive\u0027s row"), taskRow("task-2"))),
                     "base.zip",
                 )
-            val failing = delta(payload(notes = listOf(noteWithoutItsProject())))
+            val failing = delta(payload(chatMessages = listOf(messageWithoutItsConversation())))
 
             val restored = restore(base, entries = listOf(failing), keepExisting = true)
 
-            assertTrue(restored.isFailure, "the restore must fail: the note points at a project that is not there")
+            assertTrue(
+                restored.isFailure,
+                "the restore must fail: the message hangs off a conversation that is not there",
+            )
             assertEquals(
                 listOf("task-1"),
                 db
@@ -207,11 +226,14 @@ class BackupRestoreRollbackTest {
                     ),
                     "base.zip",
                 )
-            val failing = delta(payload(notes = listOf(noteWithoutItsProject())))
+            val failing = delta(payload(chatMessages = listOf(messageWithoutItsConversation())))
 
             val restored = restore(base, entries = listOf(failing))
 
-            assertTrue(restored.isFailure, "the restore must fail: the note points at a project that is not there")
+            assertTrue(
+                restored.isFailure,
+                "the restore must fail: the message hangs off a conversation that is not there",
+            )
             assertEquals(
                 listOf("task-0"),
                 db
@@ -251,11 +273,14 @@ class BackupRestoreRollbackTest {
                     "base.zip",
                     attachments = listOf("attachment-1.dat" to source.absolutePath),
                 )
-            val failing = delta(payload(notes = listOf(noteWithoutItsProject())))
+            val failing = delta(payload(chatMessages = listOf(messageWithoutItsConversation())))
 
             val restored = restore(base, entries = listOf(failing))
 
-            assertTrue(restored.isFailure, "the restore must fail: the note points at a project that is not there")
+            assertTrue(
+                restored.isFailure,
+                "the restore must fail: the message hangs off a conversation that is not there",
+            )
             assertEquals(
                 emptyList(),
                 db.attachmentDao().listAllForUser(owner.value).map { it.id },
@@ -350,11 +375,14 @@ class BackupRestoreRollbackTest {
                     "base.zip",
                     attachments = listOf("attachment-1.dat" to source.absolutePath),
                 )
-            val failing = delta(payload(notes = listOf(noteWithoutItsProject())))
+            val failing = delta(payload(chatMessages = listOf(messageWithoutItsConversation())))
 
             val restored = restore(base, entries = listOf(failing))
 
-            assertTrue(restored.isFailure, "the restore must fail: the note points at a project that is not there")
+            assertTrue(
+                restored.isFailure,
+                "the restore must fail: the message hangs off a conversation that is not there",
+            )
             assertEquals(
                 accountBytes.toList(),
                 fs.readBytes(accountPath).toList(),
@@ -416,6 +444,51 @@ class BackupRestoreRollbackTest {
                 copy > begin && copy < end,
                 "the copy is taken inside the transaction, where the restores are serialized: $events",
             )
+        }
+
+    @Test
+    fun `a restore holds the path lock until its transaction commits`() =
+        runTest {
+            val source = File(fixture.directory(), "attachment-1.dat")
+            source.writeBytes("the bytes of the archive".encodeToByteArray())
+            val base =
+                writeArchive(
+                    payload(
+                        tasks = listOf(taskRow("task-1")),
+                        attachments = listOf(attachmentRow()),
+                    ),
+                    "base.zip",
+                    attachments = listOf("attachment-1.dat" to source.absolutePath),
+                )
+            val reachedEnd = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            val restored =
+                async {
+                    importer(
+                        unitOfWork = GatedUnitOfWork(RoomUnitOfWork(db), reachedEnd, finish),
+                    ).import(
+                        ImportOptions(
+                            sourcePath = base,
+                            targetUserId = owner,
+                        ),
+                    )
+                }
+
+            reachedEnd.await()
+            val acquired = CompletableDeferred<Unit>()
+            val contender =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    AttachmentStorage.pathLock.withLock { acquired.complete(Unit) }
+                }
+            assertFalse(
+                acquired.isCompleted,
+                "another path operation acquired the lock while the restore transaction was open",
+            )
+
+            finish.complete(Unit)
+            assertTrue(restored.await().isSuccess, "the restore must land once the transaction commits")
+            contender.join()
+            assertTrue(acquired.isCompleted, "the path lock is released after the commit")
         }
 
     /**
@@ -525,12 +598,25 @@ class BackupRestoreRollbackTest {
             updatedAt = now,
         )
 
-    /** A note that belongs to a project the archive does not carry. */
-    private fun noteWithoutItsProject() =
-        NoteDto(
-            id = "note-1",
-            title = "A note without its project",
-            projectId = "project-missing",
+    /**
+     * A message that hangs off a conversation the archive does not carry.
+     *
+     * The row cannot be written: the message hangs off the conversation by a
+     * foreign key, and there is no conversation to hang it off. The importer
+     * refuses the payload rather than repairing it — a message whose
+     * conversation is missing is a word of the archive that would be lost on
+     * the way in.
+     *
+     * A note whose project is missing would not do: a reference to a row that
+     * is not there is cleared, and the note comes back on its own — see
+     * `BackupReferences`.
+     */
+    private fun messageWithoutItsConversation() =
+        ChatMessageDto(
+            id = "message-1",
+            conversationId = "conversation-missing",
+            content = "A message without its conversation",
+            position = 0,
             createdAt = now,
             updatedAt = now,
         )
@@ -543,14 +629,16 @@ class BackupRestoreRollbackTest {
         taskTags: List<TaskTagDto> = emptyList(),
         removals: Map<BackupEntityKind, List<String>> = emptyMap(),
         attachments: List<AttachmentDto> = emptyList(),
+        chatMessages: List<ChatMessageDto> = emptyList(),
     ) = BackupPayload(
-        schemaVersion = BackupFormat.SCHEMA_VERSION,
+        schemaVersion = BackupFormat.json_schema_version,
         tasks = tasks,
         notes = notes,
         tags = tags,
         taskTags = taskTags,
         removals = removals,
         attachments = attachments,
+        chatMessages = chatMessages,
     )
 
     // \u2500\u2500 the archive \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
@@ -572,13 +660,22 @@ class BackupRestoreRollbackTest {
                 userId = owner,
                 payloadBytes = payloadBytes,
                 counts = BackupDomain.countsOf(payload),
+                payloadEncoding = BackupPayloadEncoding.JSON,
             )
         val manifestBytes =
             StableJson
                 .encodeToString(BackupManifest.serializer(), manifest)
                 .encodeToByteArray()
         val path = File(fixture.directory(), name).absolutePath
-        val written = JvmBackupCodec().export(manifestBytes, payloadBytes, attachments, path, fs)
+        val written =
+            JvmBackupCodec().export(
+                manifestBytes,
+                payloadBytes,
+                BackupFormat.ENTRY_JSON_PAYLOAD,
+                attachments,
+                path,
+                fs,
+            )
         assertTrue(written.isSuccess, "the archive was not written: ${written.exceptionOrNull()}")
         return path
     }
@@ -589,7 +686,7 @@ class BackupRestoreRollbackTest {
             .encodeToString(
                 BackupDelta.serializer(),
                 BackupDelta(
-                    schemaVersion = BackupFormat.SCHEMA_VERSION,
+                    schemaVersion = BackupFormat.json_schema_version,
                     cursor = now,
                     payload = payload,
                 ),
@@ -628,7 +725,6 @@ class BackupRestoreRollbackTest {
         chatMessageDao = db.chatMessageDao(),
         attachmentStorage = storage,
         codec = JvmBackupCodec(),
-        clock = Clock.System,
         createFileSource = JvmFileSourceFactory(),
         tasksSettings = settings,
         unitOfWork = unitOfWork,
@@ -715,5 +811,37 @@ class BackupRestoreRollbackTest {
                 events += "end"
             }
         }
+
+        override suspend fun <R> writeWithAfterCommit(block: suspend ((suspend () -> Unit) -> Unit) -> R): R {
+            events += "begin"
+            try {
+                return delegate.writeWithAfterCommit(block)
+            } finally {
+                events += "end"
+            }
+        }
+    }
+
+    /** A transaction that stays open after its block, before the commit. */
+    private class GatedUnitOfWork(
+        private val delegate: UnitOfWork,
+        private val reachedEnd: CompletableDeferred<Unit>,
+        private val finish: CompletableDeferred<Unit>,
+    ) : UnitOfWork {
+        override suspend fun <R> write(block: suspend () -> R): R =
+            delegate.write {
+                val result = block()
+                reachedEnd.complete(Unit)
+                finish.await()
+                result
+            }
+
+        override suspend fun <R> writeWithAfterCommit(block: suspend ((suspend () -> Unit) -> Unit) -> R): R =
+            delegate.writeWithAfterCommit { register ->
+                val result = block(register)
+                reachedEnd.complete(Unit)
+                finish.await()
+                result
+            }
     }
 }

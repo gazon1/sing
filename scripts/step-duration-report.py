@@ -5,6 +5,10 @@ Reads every steps.txt under desktopApp/build/diagnostics/ (one per test class,
 written on failure always and on success with -Dsingularity.test.steps=true) and
 prints a per-step-name duration profile: count, median, p95, max.
 
+The attempt directory of the desktop bundle belongs to an invocation, so the
+path is `<Class>/<invocationId>/attempt-N/steps.txt`; the older layout put the
+attempt directory directly under the class directory. Both are read.
+
 Usage:
     ./gradlew :desktopApp:test -Dsingularity.test.steps=true   # produce steps.txt
     python3 scripts/step-duration-report.py                    # print the profile
@@ -25,6 +29,10 @@ DIAGNOSTICS = Path("desktopApp/build/diagnostics")
 # contain spaces, so the separator run is what delimits fields.
 STEP_LINE = re.compile(r"^\+(?P<offset>[\d.]+)s\s+(?P<name>.+?)\s{2,}(?P<ok>OK|FAIL)\s+(?P<dur>[\d.]+)s")
 
+#: An attempt directory: `attempt-1`, `attempt-10`. The steps of a test live in
+#: the attempt directory of an invocation.
+_ATTEMPT = re.compile(r"^attempt-\d+$")
+
 # detail varies in width; name without detail is recovered by trimming a trailing
 # " (detail)" only when the detail was parenthesised, otherwise kept whole.
 
@@ -38,7 +46,11 @@ def main() -> int:
     fails: dict[str, int] = defaultdict(int)
     files = 0
 
-    for steps in DIAGNOSTICS.glob("*/attempt-*/steps.txt"):
+    for steps in sorted(DIAGNOSTICS.rglob("steps.txt")):
+        # The report is about the attempts of a test, not about every file
+        # that happens to be called steps.txt.
+        if not _ATTEMPT.match(steps.parent.name):
+            continue
         files += 1
         for line in steps.read_text().splitlines():
             m = STEP_LINE.match(line)

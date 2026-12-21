@@ -51,8 +51,11 @@ data class AppearanceSnapshot(
 @Serializable
 data class AiSnapshot(
     val providerId: String = "openai",
-    val baseUrl: String = "https://api.openai.com/v1",
-    val model: String = "gpt-4o-mini",
+    // The endpoint and the model come from the Pkl configuration
+    // (`config/app-config/AppConfig.pkl`), evaluated at build time: a mirror
+    // of the value here would be a second source of truth.
+    val baseUrl: String = SettingsDefaults.Ai.BASE_URL,
+    val model: String = SettingsDefaults.Ai.MODEL,
     val systemPrompt: String = "You are a helpful productivity assistant. Be concise and actionable.",
 )
 

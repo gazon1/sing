@@ -121,7 +121,10 @@ class ModuleListTest(unittest.TestCase):
         tasks = [call[3] for call in runner.gradle_calls()]
         self.assertEqual([':shared:detekt', ':desktopApp:detekt'], tasks)
         for call in runner.gradle_calls():
-            self.assertIn('--auto-correct', call)
+            # The PROPERTY, not `--auto-correct`: the command-line option is a
+            # task option, so it reaches the task it is written next to and no
+            # other task -- the typed tasks are other tasks.
+            self.assertIn('-Pdetekt.autoCorrect=true', call)
 
     def test_an_empty_module_list_is_a_refusal(self):
         runner = build_runner(python3=(0, ''))
@@ -163,6 +166,57 @@ class SelectionTest(unittest.TestCase):
             lint_autofix.main([], runner, root=REPO_ROOT, env={'BASE_REF': 'main'})
         tasks = [call[3] for call in runner.gradle_calls()]
         self.assertEqual([':shared:detekt', ':desktopApp:detekt'], tasks)
+
+    def test_a_change_of_the_detekt_configuration_keeps_every_module(self):
+        runner = self._runner('config/detekt/detekt.yml\n')
+        with contextlib.redirect_stdout(io.StringIO()):
+            lint_autofix.main([], runner, root=REPO_ROOT, env={'BASE_REF': 'main'})
+        tasks = [call[3] for call in runner.gradle_calls()]
+        self.assertEqual([':shared:detekt', ':desktopApp:detekt'], tasks)
+
+    def test_the_build_file_of_a_module_reaches_that_module(self):
+        # The build file of a MODULE is an input of that module. The root build
+        # file is the one that reaches every module.
+        runner = self._runner('shared/build.gradle.kts\n')
+        with contextlib.redirect_stdout(io.StringIO()):
+            lint_autofix.main([], runner, root=REPO_ROOT, env={'BASE_REF': 'main'})
+        tasks = [call[3] for call in runner.gradle_calls()]
+        self.assertEqual([':shared:detekt'], tasks)
+
+    def test_the_application_configuration_reaches_the_module_that_consumes_it(self):
+        # The application configuration is an input of ONE module. A change of it
+        # is not a change of the build: the auto-fix run stays on the module
+        # that consumes it, and the job does not walk over every module.
+        runner = self._runner(
+            'config/app-config/AppConfig.pkl\nshared/src/commonMain/kotlin/Foo.kt\n'
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            lint_autofix.main([], runner, root=REPO_ROOT, env={'BASE_REF': 'main'})
+        tasks = [call[3] for call in runner.gradle_calls()]
+        self.assertEqual([':shared:detekt'], tasks)
+
+    def test_the_application_configuration_alone_reaches_its_consumer(self):
+        # The configuration lives OUTSIDE every module directory, so the
+        # ownership of the path is what decides the module — and the ownership
+        # is a fact of the graph, not of the files that changed alongside it.
+        # The test changes ONLY the configuration: a file of the module next to
+        # it would prove nothing about the external ownership.
+        runner = self._runner('config/app-config/AppConfig.pkl\n')
+        with contextlib.redirect_stdout(io.StringIO()):
+            lint_autofix.main([], runner, root=REPO_ROOT, env={'BASE_REF': 'main'})
+        tasks = [call[3] for call in runner.gradle_calls()]
+        self.assertEqual([':shared:detekt'], tasks)
+
+    def test_several_configuration_paths_select_the_module_once(self):
+        # The configuration is a tree of modules, and a change of several of
+        # them is still a change of ONE consumer.
+        runner = self._runner(
+            'config/app-config/AppConfig.pkl\nconfig/app-config/parts/Llm.pkl\n'
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            lint_autofix.main([], runner, root=REPO_ROOT, env={'BASE_REF': 'main'})
+        tasks = [call[3] for call in runner.gradle_calls()]
+        self.assertEqual([':shared:detekt'], tasks)
 
 
 class CorrectionTest(unittest.TestCase):

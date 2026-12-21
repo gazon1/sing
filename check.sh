@@ -35,6 +35,15 @@ if command -v mise >/dev/null 2>&1; then
     mise install --quiet || true
 fi
 
+# Python tools come from the checkout-local uv project. Put its bin first so
+# every hk step and the scripts they spawn use this checkout's environment.
+if ! command -v uv >/dev/null 2>&1; then
+    echo "uv is required; run 'mise install' first." >&2
+    exit 1
+fi
+uv sync --project scripts/src --group docs --locked
+export PATH="$ROOT/scripts/src/.venv/bin:$PATH"
+
 YELLOW='\033[1;33m'
 GREEN='\033[0;32m'
 RED='\033[0;31m'
@@ -80,7 +89,21 @@ export HK_TIMING_JSON="$COST_FILE"
 
 echo -e "${YELLOW}=== check.sh [$LANE lane] — the steps are declared in hk.pkl ===${NC}"
 
-hk check --all --profile "$LANE" || {
+# `--jobs 1` is not a performance choice -- it is a correctness one.
+#
+# hk splits the file list of a step into batches (auto-batching: 1 MB of file
+# content per batch) and runs the batches in parallel. The check steps below
+# are not file-scoped -- they run the same command whatever the batch is -- so
+# a batch is a second copy of the whole step. Two Gradle invocations at once,
+# in one project, corrupt each other's intermediates: the lane fails with
+# `java.io.EOFException` on a test task, `Unable to delete directory`, or a
+# missing `processDebugMainManifest` output -- and the failing step is a
+# different one on every run.
+#
+# One batch at a time removes the second copy. CI is not affected: it declares
+# its own checks (ADR docs/decisions/2026-12-04-ci-declares-its-own-checks.md)
+# and runs each Gradle task once.
+hk check --all --profile "$LANE" --jobs 1 || {
     echo -e "${RED}the ${LANE} lane FAILED — see the step named above${NC}"
     exit 1
 }
@@ -88,9 +111,8 @@ hk check --all --profile "$LANE" || {
 echo ""
 echo -e "${YELLOW}=== what the loop cost ===${NC}"
 # The report, not a verdict: it names what got slower than the recorded
-# baseline and exits zero either way. `./sg`, not `sgate`: the console script
-# belongs to whichever checkout was installed last.
-./sg gate-costs
+# baseline and exits zero either way.
+uv run --project scripts/src --group docs sgate gate-costs
 
 echo ""
 echo -e "${GREEN}=== ALL CHECKS PASSED ===${NC}"

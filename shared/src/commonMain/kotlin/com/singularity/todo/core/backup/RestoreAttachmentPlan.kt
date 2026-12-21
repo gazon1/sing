@@ -4,6 +4,7 @@ import co.touchlab.kermit.Logger
 import com.singularity.todo.core.attachments.AttachmentStorage
 import com.singularity.todo.core.ids.nextId
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -40,22 +41,26 @@ internal class RestoreAttachmentPlan(val files: List<RestoreAttachmentFile>) {
     suspend fun giveBack(
         storage: AttachmentStorage,
         log: Logger,
+        lockPaths: Boolean = true,
     ) {
         for (file in files) {
             val copyPath = file.copyPath
             if (copyPath == null) {
-                storage.deleteFile(file.finalPath).fold(
-                    onSuccess = { deleted ->
-                        if (!deleted) {
-                            log.d { "The attachment file ${file.finalPath} was not there to give back" }
-                        }
-                    },
-                    onFailure = { error ->
-                        log.w(error) { "The attachment file ${file.finalPath} was not given back" }
-                    },
-                )
+                withPathLock(lockPaths) { storage.deleteFile(file.finalPath) }
+                    .fold(
+                        onSuccess = { deleted ->
+                            if (!deleted) {
+                                log.d { "The attachment file ${file.finalPath} was not there to give back" }
+                            }
+                        },
+                        onFailure = { error ->
+                            log.w(error) { "The attachment file ${file.finalPath} was not given back" }
+                        },
+                    )
             } else {
-                storage.moveFile(copyPath, file.finalPath).onFailure { error ->
+                withPathLock(lockPaths) {
+                    storage.moveFile(copyPath, file.finalPath)
+                }.onFailure { error ->
                     log.w(error) { "The attachment file ${file.finalPath} was not put back" }
                 }
             }
@@ -69,20 +74,22 @@ internal class RestoreAttachmentPlan(val files: List<RestoreAttachmentFile>) {
     suspend fun release(
         storage: AttachmentStorage,
         log: Logger,
+        lockPaths: Boolean = true,
     ) {
         for (file in files) {
             val copyPath = file.copyPath
             if (copyPath != null) {
-                storage.deleteFile(copyPath).fold(
-                    onSuccess = { deleted ->
-                        if (!deleted) {
-                            log.d { "The copy of the attachment file ${file.finalPath} was not there to remove" }
-                        }
-                    },
-                    onFailure = { error ->
-                        log.w(error) { "The copy of the attachment file ${file.finalPath} was not removed" }
-                    },
-                )
+                withPathLock(lockPaths) { storage.deleteFile(copyPath) }
+                    .fold(
+                        onSuccess = { deleted ->
+                            if (!deleted) {
+                                log.d { "The copy of the attachment file ${file.finalPath} was not there to remove" }
+                            }
+                        },
+                        onFailure = { error ->
+                            log.w(error) { "The copy of the attachment file ${file.finalPath} was not removed" }
+                        },
+                    )
             }
         }
     }
@@ -103,12 +110,30 @@ internal class RestoreAttachmentPlan(val files: List<RestoreAttachmentFile>) {
  * A planning that fails gives the copies it took back - in a `finally`, under
  * `NonCancellable`, so that a cancelled planning does not leave copies of the
  * account behind either.
+ *
+ * ## The files of the rows the account keeps
+ *
+ * A restore that keeps the rows the account holds does not write the file of
+ * such a row either: the row stays as it is, its `localPath` stays as it is,
+ * and the bytes on the disk stay as they are. So there is nothing to reserve
+ * for it - and reserving it is worse than nothing: the copy of a file the
+ * restore is not going to write can fail (the disk gave up, the path is not
+ * there to be copied), and a restore that fails over a file it was never
+ * going to touch fails over nothing.
+ *
+ * So the ids of the attachments the account holds are given to the planning,
+ * and the planning leaves them alone. The files that really will be written
+ * are still reserved, and a reservation that fails there is still fatal:
+ * that file is about to be overwritten, and a copy that could not be taken is
+ * a file the restore must not overwrite.
  */
 internal suspend fun planRestoreFiles(
     storage: AttachmentStorage,
     payload: BackupPayload,
     attachmentBytes: Map<String, ByteArray>,
     log: Logger,
+    lockPaths: Boolean = true,
+    keptAttachmentIds: Set<String> = emptySet(),
 ): RestoreAttachmentPlan {
     val token = nextId()
     val files = mutableListOf<RestoreAttachmentFile>()
@@ -117,13 +142,13 @@ internal suspend fun planRestoreFiles(
         val writable =
             payload.attachments.filter { att ->
                 val bytes = attachmentBytes["${att.id}.dat"]
-                bytes != null && isIntact(att, bytes)
+                bytes != null && isIntact(att, bytes) && att.id !in keptAttachmentIds
             }
         for (att in writable) {
             val ext = att.mimeType?.substringAfterLast('/') ?: ""
             val finalPath = storage.localPathFor(att.taskId, att.id, ext)
             if (files.none { it.finalPath == finalPath }) {
-                val copy = copyOfTheAccountFile(storage, att.taskId, att.id, ext, finalPath, token)
+                val copy = copyOfTheAccountFile(storage, att.taskId, att.id, ext, finalPath, token, lockPaths)
                 val failure = copy.exceptionOrNull()
                 if (failure != null) {
                     throw failure
@@ -136,7 +161,7 @@ internal suspend fun planRestoreFiles(
     } finally {
         if (!planned) {
             withContext(NonCancellable) {
-                RestoreAttachmentPlan(files).release(storage, log)
+                RestoreAttachmentPlan(files).release(storage, log, lockPaths)
             }
         }
     }
@@ -156,13 +181,21 @@ private suspend fun copyOfTheAccountFile(
     ext: String,
     finalPath: String,
     token: String,
+    lockPaths: Boolean,
 ): Result<String?> =
-    if (!storage.fileExists(finalPath)) {
-        Result.success(null)
-    } else {
-        val path = storage.restoreBackupPathFor(taskId, id, ext, token)
-        storage.copyFile(finalPath, path).map { copied -> if (copied) path else null }
+    withPathLock(lockPaths) {
+        if (!storage.fileExists(finalPath)) {
+            Result.success(null)
+        } else {
+            val path = storage.restoreBackupPathFor(taskId, id, ext, token)
+            storage.copyFile(finalPath, path).map { copied -> if (copied) path else null }
+        }
     }
+
+private suspend fun <T> withPathLock(
+    lockPaths: Boolean,
+    block: suspend () -> T,
+): T = if (lockPaths) AttachmentStorage.pathLock.withLock { block() } else block()
 
 /**
  * Whether the bytes in the archive are the bytes the row describes.

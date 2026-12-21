@@ -18,6 +18,7 @@ import com.singularity.todo.core.backup.BackupDomain
 import com.singularity.todo.core.backup.BackupFormat
 import com.singularity.todo.core.backup.BackupManifest
 import com.singularity.todo.core.backup.BackupPayload
+import com.singularity.todo.core.backup.BackupPayloadEncoding
 import com.singularity.todo.core.backup.JvmBackupCodec
 import com.singularity.todo.core.files.JvmFileSystem
 import com.singularity.todo.core.ids.UserId
@@ -28,7 +29,7 @@ import java.io.File
 
 class ImporterCommand : CliktCommand(name = "singularity-import") {
     init {
-        subcommands(ConvertCommand(), VerifyCommand(), GenerateCommand())
+        subcommands(ConvertCommand(), VerifyCommand(), GenerateCommand(), GeneratorBenchCommand())
     }
 
     override fun run() = Unit
@@ -66,12 +67,23 @@ class ConvertCommand : CliktCommand(name = "convert") {
                 userId = UserId.anonymous,
                 payloadBytes = payloadBytes,
                 counts = BackupDomain.countsOf(result.payload),
+                payloadEncoding = BackupPayloadEncoding.JSON,
             )
         val manifestBytes = StableJson.encodeToString(BackupManifest.serializer(), manifest).encodeToByteArray()
 
         val fs = JvmFileSystem()
         val codec = JvmBackupCodec()
-        runBlocking { codec.export(manifestBytes, payloadBytes, emptyList(), output, fs).getOrThrow() }
+        runBlocking {
+            codec
+                .export(
+                    manifestBytes,
+                    payloadBytes,
+                    BackupFormat.payloadEntryFor(BackupPayloadEncoding.JSON),
+                    emptyList(),
+                    output,
+                    fs,
+                ).getOrThrow()
+        }
         System.err.println("\r[4/4] Done.                    ")
 
         println(
@@ -113,17 +125,33 @@ class ConvertCommand : CliktCommand(name = "convert") {
 
 class VerifyCommand : CliktCommand(name = "verify") {
     val input by option("--input", help = "Native backup ZIP path").required()
+    val sidecar by option(
+        "--sidecar",
+        help =
+            "Generator sidecar to check the archive against. A sidecar that describes another " +
+                "dataset is refused: the two are one publication unit.",
+    )
 
     override fun run() {
         val fs = JvmFileSystem()
         val codec = JvmBackupCodec()
         val read = runBlocking { codec.import(input, fs).getOrThrow() }
         val manifest = StableJson.decodeFromString(BackupManifest.serializer(), read.manifestBytes.decodeToString())
-        val payload = StableJson.decodeFromString(BackupPayload.serializer(), read.payloadBytes.decodeToString())
+        // The verifier reads the datasets it publishes: their payload is JSON,
+        // in the entry of the layout of v1. An archive of the app — the one
+        // with a Protobuf payload in `payload.pb` — is not a dataset, and the
+        // verifier says so instead of failing to decode it.
+        val payloadBytes =
+            read.payloadEntries[BackupFormat.ENTRY_JSON_PAYLOAD]
+                ?: throw IllegalStateException(
+                    "the archive carries no ${BackupFormat.ENTRY_JSON_PAYLOAD} entry: " +
+                        "it is not one of the JSON datasets the verifier reads",
+                )
+        val payload = StableJson.decodeFromString(BackupPayload.serializer(), payloadBytes.decodeToString())
         println(
             "manifest appName=${manifest.appName} appVersion=${manifest.appVersion} " +
                 "formatVersion=${manifest.formatVersion} schemaVersion=${manifest.schemaVersion} " +
-                "(this build reads schema ${BackupFormat.MIN_SUPPORTED_SCHEMA_VERSION}..${BackupFormat.SCHEMA_VERSION})",
+                "(this build reads schema ${BackupFormat.MIN_SUPPORTED_SCHEMA_VERSION}..${BackupFormat.json_schema_version})",
         )
         println("payload schemaVersion=${payload.schemaVersion}")
         println(
@@ -132,6 +160,15 @@ class VerifyCommand : CliktCommand(name = "verify") {
                 "timeEntries=${payload.timeEntries.size} taskTags=${payload.taskTags.size} " +
                 "taskReminders=${payload.taskReminders.size}",
         )
+        val sidecarPath = sidecar
+        if (sidecarPath != null) {
+            SyntheticBackupArchive.verifySidecarMatches(
+                read.manifestBytes,
+                payloadBytes,
+                File(sidecarPath).readBytes(),
+            )
+            println("Sidecar: matches the archive")
+        }
     }
 }
 
@@ -153,7 +190,13 @@ class GenerateCommand : CliktCommand(name = "generate") {
                 "app does not read and that the archive budget does not bound, for datasets too large " +
                 "to fit an archive.",
     ).default("zip")
-    val seed by option("--seed", help = "Deterministic generation seed").long().default(1L)
+    val config by option(
+        "--config",
+        help =
+            "Path to a versioned JSON scenario config. With --config, only --output and " +
+                "--format may be combined with it: the config owns seed and every parameter.",
+    )
+    val seed by option("--seed", help = "Deterministic generation seed").long()
     val profileName by option(
         "--profile",
         help = "Named profile: 1k, 10k, 50k, 100k (sets defaults; explicit params override)",
@@ -169,6 +212,13 @@ class GenerateCommand : CliktCommand(name = "generate") {
     ).double()
     val notes by option("--notes", help = "Number of notes").int()
     val checklistItems by option("--checklist-items", help = "Number of checklist items").int()
+    val agendaViews by option("--agenda-views", help = "Number of agenda views").int()
+    val taskReminders by option("--task-reminders", help = "Number of task reminders").int()
+    val projectReminders by option("--project-reminders", help = "Number of project reminders").int()
+    val tagGroups by option("--tag-groups", help = "Number of tag groups").int()
+    val projectTagGroups by option("--project-tag-groups", help = "Number of project-tag-group links").int()
+    val savedSearches by option("--saved-searches", help = "Number of saved searches").int()
+    val timeEntries by option("--time-entries", help = "Number of time entries").int()
     val dueDateShare by option(
         "--due-date-share",
         help = "Share of tasks with a due date (0.0..1.0)",
@@ -200,35 +250,67 @@ class GenerateCommand : CliktCommand(name = "generate") {
     )
 
     override fun run() {
-        val params = resolveParams()
+        if (config != null) {
+            rejectParamsFlagsWhenConfig()
+        }
+        val (params, configVersion) = resolveRequestedParams()
+        SyntheticBackupGenerator.validate(params)
         val asDirectory = resolveFormat()
+        val publication = GeneratePublication(output, asDirectory)
         val form = if (asDirectory) "dataset directory" else "archive"
-        System.err.print("\r[1/3] Generating the dataset and writing the $form...")
+        System.err.print("\r[1/2] Generating the dataset...")
         System.err.flush()
-        File(output).parentFile?.mkdirs()
-        // The archive is written by the same helper the desktop measurement
-        // uses, so both platforms restore the same file of the same dataset.
-        val archive =
+        val archive = SyntheticBackupArchive.prepare(params)
+        val sidecarBytes = publication.sidecarBytes(archive, configVersion)
+        System.err.print("\r[2/2] Publishing the $form and its sidecar...")
+        System.err.flush()
+        // The dataset is published in one step: staged, verified and moved
+        // onto the destination, so the destination never holds a half-written
+        // dataset and the sidecar never describes a different one.
+        //
+        // The verification is the one the publisher makes, on the staged
+        // bytes, under the publication lock. A second check of the published
+        // paths would run *after* the lock is released — and a concurrent run
+        // could be halfway through its own commit by then, so the check would
+        // read one run's archive next to the other run's sidecar and report a
+        // failure that did not happen. The publisher verifies the exact bytes
+        // it publishes, and the checksum in the sidecar is what a reader
+        // checks later.
+        val outcome =
             runBlocking {
+                val publisher = SyntheticDatasetPublisher()
                 if (asDirectory) {
-                    SyntheticBackupArchive.writeDirectory(params, output)
+                    publisher.publishDirectory(archive, output, sidecarBytes)
                 } else {
-                    SyntheticBackupArchive.write(params, output)
+                    publisher.publishArchive(archive, output, sidecarBytes, publication.sidecarPath)
                 }
             }
-        val generated = archive.dataset
-        val sidecarPath = writeSidecar(generated, archive.manifest, asDirectory)
-        if (asDirectory) verifyDataset() else verifyArchive()
+        reportLeftovers(outcome)
 
         printSummary(
-            generated.payload,
+            archive.dataset.payload,
             archive.manifest,
-            sidecarPath,
-            generated,
+            publication.sidecarPath,
+            archive.dataset,
             archive.payloadBytes,
             archive.manifestBytes,
             asDirectory,
         )
+    }
+
+    /**
+     * Reports the copies of the previous files that could not be removed.
+     *
+     * The publication stands — the dataset is at its destination and it is
+     * complete — but a file was left behind, and a run that leaves files
+     * behind has to say so rather than let the next run trip over them.
+     */
+    private fun reportLeftovers(outcome: PublicationResult) {
+        outcome.leftoverBackups.forEach { leftover ->
+            System.err.println(
+                "Warning: the previous file could not be removed: ${leftover.path} (${leftover.reason})",
+            )
+        }
     }
 
     /**
@@ -250,36 +332,37 @@ class GenerateCommand : CliktCommand(name = "generate") {
             profileName?.let { requested ->
                 GenerateProfile.fromCliName(requested) ?: error(unsupportedProfileMessage(requested))
             }
-        val base = profile?.let { SyntheticBackupGenerator.defaultParams(it, seed) } ?: customBaseParams()
-        return overlayExplicitParams(base).copy(profile = profile?.cliName ?: base.profile)
+        val seedValue = seed ?: DEFAULT_SEED
+        if (profile == null && tasks == null) {
+            error("--tasks is required when --profile is not set")
+        }
+        val overrides =
+            ScenarioOverrides(
+                tasks = tasks,
+                projects = projects,
+                taskHierarchyDepth = taskHierarchyDepth,
+                subtaskShare = subtaskShare,
+                tags = tags,
+                dependencyDensity = dependencyDensity,
+                notes = notes,
+                checklistItems = checklistItems,
+                agendaViews = agendaViews,
+                taskReminders = taskReminders,
+                projectReminders = projectReminders,
+                tagGroups = tagGroups,
+                projectTagGroups = projectTagGroups,
+                savedSearches = savedSearches,
+                timeEntries = timeEntries,
+                dueDateShare = dueDateShare,
+                dueDateWindowStartDays = dueDateWindowStartDays,
+                dueDateWindowEndDays = dueDateWindowEndDays,
+                completedShare = completedShare,
+                nextUpShare = nextUpShare,
+                inProgressShare = inProgressShare,
+                priorityWeights = priorityWeights?.let(::parsePriorityWeights),
+            )
+        return ScenarioConfigLoader.resolve(seedValue, profile, overrides)
     }
-
-    /**
-     * Overlays the flags the caller actually passed onto [base].
-     *
-     * The overlay is a separate function from the profile lookup so neither carries
-     * the whole set of nullable options in one branch — the profile is resolved once,
-     * and every other parameter is one "flag or default" pair.
-     */
-    private fun overlayExplicitParams(base: GenerateParams): GenerateParams =
-        base.copy(
-            seed = seed,
-            tasks = tasks ?: base.tasks,
-            projects = projects ?: base.projects,
-            taskHierarchyDepth = taskHierarchyDepth ?: base.taskHierarchyDepth,
-            subtaskShare = subtaskShare ?: base.subtaskShare,
-            tags = tags ?: base.tags,
-            dependencyDensity = dependencyDensity ?: base.dependencyDensity,
-            notes = notes ?: base.notes,
-            checklistItems = checklistItems ?: base.checklistItems,
-            dueDateShare = dueDateShare ?: base.dueDateShare,
-            dueDateWindowStartDays = dueDateWindowStartDays ?: base.dueDateWindowStartDays,
-            dueDateWindowEndDays = dueDateWindowEndDays ?: base.dueDateWindowEndDays,
-            completedShare = completedShare ?: base.completedShare,
-            nextUpShare = nextUpShare ?: base.nextUpShare,
-            inProgressShare = inProgressShare ?: base.inProgressShare,
-            priorityWeights = priorityWeights?.let(::parsePriorityWeights) ?: base.priorityWeights,
-        )
 
     /** The weights arrive as free text, so a typo has to fail with the flag named. */
     private fun parsePriorityWeights(raw: String): List<Double> {
@@ -296,94 +379,62 @@ class GenerateCommand : CliktCommand(name = "generate") {
         return weights
     }
 
-    private fun unsupportedProfileMessage(requested: String): String {
-        val supported = GenerateProfile.entries.joinToString(", ") { it.cliName }
-        return "Unknown profile '$requested'. Supported: $supported"
-    }
-
-    private fun customBaseParams(): GenerateParams =
-        GenerateParams(
-            seed = seed,
-            profile = null,
-            tasks = tasks ?: error("--tasks is required when --profile is not set"),
-            projects = projects ?: 0,
-            taskHierarchyDepth = taskHierarchyDepth ?: 1,
-            subtaskShare = subtaskShare ?: 0.0,
-            tags = tags ?: 0,
-            dependencyDensity = dependencyDensity ?: 0.0,
-            notes = notes ?: 0,
-            checklistItems = checklistItems ?: 0,
-            dueDateShare = dueDateShare ?: 0.75,
-            dueDateWindowStartDays = dueDateWindowStartDays ?: -30,
-            dueDateWindowEndDays = dueDateWindowEndDays ?: 120,
-            completedShare = completedShare ?: 0.20,
-            nextUpShare = nextUpShare ?: 0.19,
-            inProgressShare = inProgressShare ?: 0.13,
-        )
-
-    private fun writeSidecar(
-        generated: GeneratedDataset,
-        manifest: BackupManifest,
-        asDirectory: Boolean,
-    ): String {
-        System.err.print("\r[2/3] Writing sidecar...")
-        System.err.flush()
-        val payload = generated.payload
-        val sidecar =
-            generated.manifest.copy(
-                actualCounts =
-                    generated.manifest.actualCounts.copy(
-                        tasks = payload.tasks.size,
-                        projects = payload.projects.size,
-                        tags = payload.tags.size,
-                        notes = payload.notes.size,
-                        checklistItems = payload.checklistItems.size,
-                        taskDependencies = payload.taskDependencies.size,
-                        taskTags = payload.taskTags.size,
-                    ),
-                schemaVersion = manifest.schemaVersion,
-                payloadChecksum = manifest.payloadChecksum,
-            )
-        val sidecarPath = if (asDirectory) File(output, SIDECAR_NAME).path else sidecarPathFor(output)
-        File(sidecarPath).writeText(StableJson.encodeToString(GenerateManifest.serializer(), sidecar))
-        return sidecarPath
-    }
-
-    private fun verifyArchive() {
-        System.err.print("\r[3/3] Verifying...      ")
-        System.err.flush()
-        val read = runBlocking { JvmBackupCodec().import(output, JvmFileSystem()).getOrThrow() }
-        verifyBytes(read.manifestBytes, read.payloadBytes)
+    /**
+     * With `--config`, only the output form flags may be combined with it: the
+     * config owns seed and every parameter, so a per-field flag next to it is
+     * a contradiction, not a silent override.
+     */
+    @Suppress("CyclomaticComplexMethod")
+    private fun rejectParamsFlagsWhenConfig() {
+        val set = mutableListOf<String>()
+        if (seed != null) set += "--seed"
+        if (profileName != null) set += "--profile"
+        if (tasks != null) set += "--tasks"
+        if (projects != null) set += "--projects"
+        if (taskHierarchyDepth != null) set += "--task-hierarchy-depth"
+        if (subtaskShare != null) set += "--subtask-share"
+        if (tags != null) set += "--tags"
+        if (dependencyDensity != null) set += "--dependency-density"
+        if (notes != null) set += "--notes"
+        if (checklistItems != null) set += "--checklist-items"
+        if (agendaViews != null) set += "--agenda-views"
+        if (taskReminders != null) set += "--task-reminders"
+        if (projectReminders != null) set += "--project-reminders"
+        if (tagGroups != null) set += "--tag-groups"
+        if (projectTagGroups != null) set += "--project-tag-groups"
+        if (savedSearches != null) set += "--saved-searches"
+        if (timeEntries != null) set += "--time-entries"
+        if (dueDateShare != null) set += "--due-date-share"
+        if (dueDateWindowStartDays != null) set += "--due-date-window-start-days"
+        if (dueDateWindowEndDays != null) set += "--due-date-window-end-days"
+        if (completedShare != null) set += "--completed-share"
+        if (nextUpShare != null) set += "--next-up-share"
+        if (inProgressShare != null) set += "--in-progress-share"
+        if (priorityWeights != null) set += "--priority-weights"
+        if (set.isNotEmpty()) {
+            error("--config owns the params: cannot combine --config with " + set.joinToString(" "))
+        }
     }
 
     /**
-     * Verifies the dataset directory the way the archive is verified: the manifest
-     * is checked against the payload it describes, and the payload is validated.
+     * Resolves the requested params: from the scenario config when `--config`
+     * is given, otherwise from the flat flags.
      *
-     * The archive path reads the file back through the codec; here the two files
-     * are read back directly, because the codec is the archive reader and a
-     * dataset directory is not an archive.
+     * @return the resolved params and the scenario config version (null for
+     * flat-flag runs).
      */
-    private fun verifyDataset() {
-        System.err.print("\r[3/3] Verifying...      ")
-        System.err.flush()
-        val directory = File(output)
-        val manifestBytes = File(directory, BackupFormat.ENTRY_MANIFEST).readBytes()
-        val payloadBytes = File(directory, BackupFormat.ENTRY_PAYLOAD).readBytes()
-        verifyBytes(manifestBytes, payloadBytes)
+    private fun resolveRequestedParams(): Pair<GenerateParams, Int?> {
+        val configPath = config
+        if (configPath == null) {
+            return resolveParams() to null
+        }
+        val scenario = ScenarioConfigLoader.load(configPath)
+        return ScenarioConfigLoader.resolve(scenario) to scenario.configVersion
     }
 
-    private fun verifyBytes(
-        manifestBytes: ByteArray,
-        payloadBytes: ByteArray,
-    ) {
-        val decodedPayload = StableJson.decodeFromString(BackupPayload.serializer(), payloadBytes.decodeToString())
-        BackupDomain
-            .validateManifest(
-                StableJson.decodeFromString(BackupManifest.serializer(), manifestBytes.decodeToString()),
-                payloadBytes,
-            ).getOrThrow()
-        SyntheticBackupValidator.validate(decodedPayload)
+    private fun unsupportedProfileMessage(requested: String): String {
+        val supported = GenerateProfile.entries.joinToString(", ") { it.cliName }
+        return "Unknown profile '$requested'. Supported: $supported"
     }
 
     private fun printSummary(
@@ -395,14 +446,18 @@ class GenerateCommand : CliktCommand(name = "generate") {
         manifestBytes: ByteArray,
         asDirectory: Boolean,
     ) {
-        System.err.println("\r[3/3] Done.                    ")
+        System.err.println("\r[2/2] Done.                    ")
         println("Generated: ${File(output).path}")
         println("Sidecar: $sidecarPath")
         println("Profile: ${generated.manifest.profile ?: "custom"} seed=${generated.manifest.seed}")
         println(
             "Counts: tasks=${payload.tasks.size} projects=${payload.projects.size} tags=${payload.tags.size} " +
                 "notes=${payload.notes.size} checklistItems=${payload.checklistItems.size} " +
-                "taskDependencies=${payload.taskDependencies.size} taskTags=${payload.taskTags.size}",
+                "taskDependencies=${payload.taskDependencies.size} taskTags=${payload.taskTags.size} " +
+                "agendaViews=${payload.agendaViews.size} taskReminders=${payload.taskReminders.size} " +
+                "projectReminders=${payload.projectReminders.size} tagGroups=${payload.tagGroups.size} " +
+                "projectTagGroups=${payload.projectTagGroups.size} savedSearches=${payload.savedSearches.size} " +
+                "timeEntries=${payload.timeEntries.size}",
         )
         println(
             "Manifest: schemaVersion=${manifest.schemaVersion} formatVersion=${manifest.formatVersion} payloadChecksum=${manifest.payloadChecksum}",
@@ -422,13 +477,6 @@ class GenerateCommand : CliktCommand(name = "generate") {
         }
     }
 
-    private fun sidecarPathFor(archivePath: String): String =
-        if (archivePath.endsWith(".zip")) {
-            archivePath.removeSuffix(".zip") + ".manifest.json"
-        } else {
-            "$archivePath.manifest.json"
-        }
-
     private companion object {
         /** Priorities the format knows: none, low, medium, high, urgent. */
         const val PRIORITY_COUNT = 5
@@ -439,7 +487,7 @@ class GenerateCommand : CliktCommand(name = "generate") {
         /** The output form that writes a dataset directory instead of an archive. */
         const val FORMAT_DIR = "dir"
 
-        /** The generator's own record of what it made, next to the dataset. */
-        const val SIDECAR_NAME = "dataset.json"
+        /** Seed used when --seed is not passed: the flat-flag default. */
+        const val DEFAULT_SEED = 1L
     }
 }

@@ -237,14 +237,25 @@ configuration cache и требует, чтобы второй прогон пе
 приложение, запускает те классы, которые изменение может сломать, линтит только изменённые
 файлы и гоняет деревянные статические гейты. Пропускает она медленную половину: весь
 JVM-набор, арх-гейты, ADR- и desktop-наборы, модульный detekt-обход и гейты гейтовой машинерии
-(5 минут на проверку самих гейтов). Пропущенное судит не «никто»: полный цикл гоняет CI, и
-merge-пайплайн гоняет его снова на ветке, которую пришлось двигать. Полный цикл —
-`./check.sh` без `--fast`; ADR — `2026-11-01-the-agent-runs-the-fast-lane.md`.
+(5 минут на проверку самих гейтов). Пропущенное судит не «никто»: полный контур живёт на
+`dev -> main`, nightly и manual dispatch, а не на каждом развивающем PR
+(`2026-12-16-dev-prs-run-the-fast-signal-only`). Полный цикл — `./check.sh` без `--fast`;
+ADR — `2026-11-01-the-agent-runs-the-fast-lane.md`.
 
 **Под-тег `slow` — что именно медленно.** Медленный класс несёт второй тег из словаря:
-`slow:konsist`, `slow:migration`, `slow:compose`, `slow:data`, `slow:platform`. Основной тег
+`slow:konsist`, `slow:migration`, `slow:compose`, `slow:data`, `slow:load`, `slow:platform`. Основной тег
 (`fast`/`slow`) остаётся: CI выбирает по нему, и класс без него не попал бы ни в один прогон.
 Словарь закрытый — гейт `TestTagCoverageTest` проверяет и основной тег, и под-тег.
+
+`slow:load` — класс, у которого бюджет реального времени зависит от загрузки хоста. Такой
+класс всё равно остаётся в `slow`; под-тег позволяет отличить красный прогон под нагрузкой от
+дефекта и выбрать только эту группу через `-Ptest.tags=slow:load`.
+
+**Бюджеты desktop-тестов явные.** Один тест целиком ограничен
+`DESKTOP_TEST_TIMEOUT = 5.minutes` — это детектор зависания, а не утверждение о скорости.
+Асинхронное условие, которое обязано наступить, ждёт `DESKTOP_CONDITION_TIMEOUT_MS = 30_000`:
+на загруженном хосте полноэкранному приложению нужно больше десяти секунд на dispatch и
+запись, но условие, которое не наступает никогда, всё равно падает.
 
 ```kotlin
 // Три формы теста (singularity-todo-test-helpers skill):
@@ -303,6 +314,7 @@ awaitState { vm.state.value is UiState.Content }   // виртуальное в�
 | `jvmTest` | `:desktopApp` | Compose Multiplatform UI-тесты (харнесс `runDesktopAppTest`) | `:desktopApp:test` |
 | `test` | `:mcp-server` | MCP-сервер: CLI stdout, конфиг inspector host, end-to-end | `:mcp-server:test` |
 | `androidHostTest` | `:shared` | Android-порты на JVM: Robolectric, где нужен фреймворк, и JUnit 4 — где не нужен | `:shared:testAndroidHostTest` |
+| `test` | `:androidApp` | JVM-тесты логики апдейта: гейт обновления (приоритет, cooldown, один оффер за сессию, повтор после упавшей проверки Play, её попадание в crash-reporting, живость Activity-хоста по `isAlive`, каналы RuStore и DirectUrl) и клиент Play (комплит загрузки — один раз, повтор после неудачи и отмены) | `:androidApp:test` |
 | `androidTest` | `:androidApp` | приборные тесты на устройстве/эмуляторе | `:androidApp:connectedDebugAndroidTest` |
 | `Maestro/flows` | — | потоки устройства | `maestro:flows` |
 
@@ -322,6 +334,12 @@ Robolectric — это JUnit 4 runner, и Jupiter его не запускает
 instrumentation runner Android), но это другой набор: он не выполняется на JVM и
 фильтр платформенных тегов к нему не относится.
 
+JVM-набор `androidApp/src/test` — Jupiter, и к нему относятся все правила тегов
+(`fast`/`slow`): в `androidApp/build.gradle.kts` для него тот же фильтр
+`useJUnitPlatform`, что и в остальных модулях. Набор появился вместе с
+решением #3397 — до него у модуля не было JVM-source set'а, и логика апдейта
+проверялась только приборными тестами на устройстве.
+
 ## Идиомы JUnit Jupiter
 
 Jupiter уже умеет то, что чаще всего пишут руками. Прежде чем писать свой вариант —
@@ -334,6 +352,7 @@ Jupiter уже умеет то, что чаще всего пишут рукам
 | `@Nested` | семейство кейсов одного объекта | когда у одного класса есть «свои» сценарии, а не второй независимый класс |
 | `@TempDir` | обычные временные файлы | **не** для базы: у БД свой владелец, `DatabaseTestFixture` |
 | `@field:AutoClose` | closeable-поле теста | фикстура закрывается движком — в том числе когда тест **упал** |
+| `@ResourceLock("…")` | ресурс, общий для нескольких классов | имя ресурса — это то, что класс меняет **глобально** (у нас — `Dispatchers.Main`); классы с одним именем не идут внахлёст |
 
 **`@field:AutoClose` вместо пары `@BeforeTest`/`@AfterTest`.** Поле, помеченное
 `@field:AutoClose`, закрывается Jupiter'ом **после каждого тестового метода** —
@@ -366,6 +385,30 @@ private val fixture = DatabaseTestFixture.onDisk()   // закрывается �
 повторяется во многих тестах, и (б) инъекция параметров заметно повышает читаемость.
 До этого — обычный хелпер в `shared/src/commonTest/.../test/helpers/`.
 
+### Планировщик теста — свой, а не глобальный
+
+`runTest` без контекста **берёт планировщик у подменённого `Dispatchers.Main`**, если
+тот подменён в момент создания scope: `TestScope(context)` смотрит на
+`TestMainDispatcher.currentTestScheduler` и, найдя его, использует ровно его
+(`kotlinx-coroutines-test` 1.11). Планировщик — это очередь задач, и очередь одна на
+всех: два класса, идущие внахлёст, крутят один и тот же список из двух потоков.
+
+Что из этого следует:
+
+- тест, который кладёт работу в `backgroundScope`, должен **закрепить свой
+  планировщик**: `runTest(StandardTestDispatcher(TestCoroutineScheduler()))`. Иначе
+  фоновая работа попадает в чужую очередь, и соседний поток может забрать её
+  событие и выполнить его, пока этот поток проверяет результат;
+- класс, который подменяет `Dispatchers.Main`, — это класс, который меняет состояние
+  **всего JVM**. Такие классы сериализуются `@ResourceLock("Dispatchers.Main")`:
+  подмена и снятие подмены из двух потоков — это `IllegalStateException` из
+  `NonConcurrentlyModifiable`, а не «тест не прошёл».
+
+Симптом первого правила — утверждение, которое не сработало без исключения: работа
+«не произошла». В CI это выглядит как сломанный продукт, хотя сломана изоляция
+теста. ADR `2026-12-11-the-play-update-path-is-asynchronous-and-observable.md`
+разбирает такой случай на `AppUpdateGateTest`.
+
 ## Диагностика падения
 
 Красный тест должен отвечать на вопрос «что было на экране и как далеко дошёл тест» без
@@ -376,7 +419,7 @@ private val fixture = DatabaseTestFixture.onDisk()   // закрывается �
 |---|---|---|---|
 | `shared` — `FailureContextExtension` | `coroutines.txt` | `shared/build/diagnostics/<TestClass>/` | `ci-evidence-<run_id>` |
 | `shared` — `TestFailureDetailsWriter` | `failure-details.txt` | `shared/build/diagnostics/<TestClass>/` | `ci-evidence-<run_id>` |
-| `desktopApp` — `FailureBundle` | screenshot, screen tree, steps, nodes, db-state, kermit log, coroutines | `desktopApp/build/diagnostics/<TestClass>/attempt-N/` | `ci-evidence-<run_id>` |
+| `desktopApp` — `FailureBundle` | screenshot, screen tree, steps, nodes, db-state, kermit log, coroutines | `desktopApp/build/diagnostics/<TestClass>/<invocationId>/attempt-N/` | `ci-evidence-<run_id>` |
 | `androidApp` (instrumented) — `FailureBundle` | screenshot, screen tree, steps, environment | `/data/local/tmp/singularity-diagnostics/<TestClass>/attempt-N/`, затем `androidApp/build/diagnostics/` | `android-failure-diagnostics-<run_id>` |
 
 Правила контракта:
@@ -386,9 +429,26 @@ private val fixture = DatabaseTestFixture.onDisk()   // закрывается �
    отвечает на «как далеко дошёл тест».
 2. **Имена артефактов едут в сообщение об ошибке.** Бандл добавляет себя в исключение как
    suppressed-exceptions, поэтому отчёт сам называет файлы, и до артефакта доходишь по отчёту.
-3. **Каждая попытка — свой каталог.** `attempt-N/` перезаписывается на старте попытки: два
-   ретрая не смешивают артефакты. На Android файлы лежат плоско (`<Class>-attempt-N-<name>`),
-   потому что umask приложения (0077) делает созданный им подкаталог недоступным оболочке.
+   Туда же едет **путь бандла** (`<diagnostics: ...>`): репортер (`scripts/test-evidence.py`)
+   идёт по этой ссылке, а не угадывает каталог по имени класса — у одного класса несколько
+   вызовов harness'а, и имя класса их не различает. Если ссылки нет, репортер привязывает
+   бандл по имени класса только когда кандидат один: несколько — это неоднозначность, и
+   лучше не указать ничего, чем указать чужой.
+   Ссылка авторитетна: если она есть, fallback не запускается даже когда ссылка указывает
+   не туда, а два **разных** маркера в одном stacktrace не прикрепляют ничего — одна ошибка
+   владеет одним бандлом, а отсутствие доказанной связи лучше угаданной.
+3. **Каждая попытка — свой каталог, и его никто не удаляет.** На десктопе каталог попытки
+   принадлежит **вызову** harness'а: `build/diagnostics/<TestClass>/<invocationId>/attempt-N/`,
+   где `invocationId` — UUID, взятый один раз на вызов. Два метода одного класса не делят
+   каталог, а удаления нет вовсе: путь уникален, чистить нечего, и подготовка каталога
+   (создание) лежит внутри охраняемого сбора — ошибка файловой системы там не заменяет
+   падение, ради которого бандл и собирается. Создание каталога **эксклюзивное**: его
+   делает владелец путей (`DiagnosticsDirs.prepareAttemptDir`) — `Files.createDirectory`
+   либо создаёт каталог, либо падает; создавший оставляет в нём метку владельца
+   (`.attempt-owner`), повторный доступ того же вызова её узнаёт, а чужой каталог
+   отвергается и не трогается. На Android файлы лежат плоско
+   (`<Class>-attempt-N-<name>`), потому что umask приложения (0077) делает созданный им
+   подкаталог недоступным оболочке.
 4. **Два `FailureBundle` — две реализации одного контракта.** Кодом они не делятся:
    `desktopApp/jvmTest` и `androidApp/androidTest` — разные модули и разные source set'ы, и
    общий код означал бы тестовую зависимость, которую тащит ещё и прод-сборка. Набор
@@ -610,11 +670,10 @@ warn`): шаг с `always()` выполняется и тогда, когда о
 ## Тесты гейт-сьюта
 
 Сьют гейтов живёт в `scripts/tests/`, и запускается он стандартной
+Сьют гейтов живёт в `scripts/tests/`, и запускается он стандартной
 discovery: `python3 -m unittest discover -s scripts/tests` — так же, как в
-CI и в `hk.pkl`. Отдельный раннер `python3 scripts/run-gate-tests.py` остался
-у хука: он умеет выбрать модули (`--module`), которых касается пуш, и пишет
-JUnit-отчёт, который читает ратчет пуша (`scripts/pre-push-ratchet.py`).
-Раннер сам привязывает пакет `sgate` к своему дереву и передаёт привязку
+CI и в `hk.pkl`. Отдельного раннера нет: хук сьюта гейтов ушёл вместе с
+pre-push хуком (#3643), и выбирать модули сьюта теперь нечем.
 дочерним процессам, поэтому прямой запуск тестового модуля
 (`python3 scripts/tests/test_*.py`) обходит её — и измеряет не тот checkout,
 который имеет в виду автор.

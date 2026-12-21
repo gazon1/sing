@@ -33,7 +33,8 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from git_sandbox import git as _git, sandbox_env  # noqa: E402
+from git_sandbox import git as _git  # noqa: E402
+from git_sandbox import sandbox_env
 
 
 class GitSandboxTest(unittest.TestCase):

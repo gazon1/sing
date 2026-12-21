@@ -153,6 +153,59 @@ def build_run(
 CALIBRATED_ENVIRONMENT = {'kind': 'emulator', 'api': 36, 'device': 'sdk_gphone64_x86_64'}
 
 
+class ReadReportsTest(unittest.TestCase):
+    """A failing testcase must never read as a passing flow.
+
+    `<failure>` used to be the only failing child that mattered: an `<error>`
+    without a `status` attribute carried no message and the flow looked green.
+    Each case is one JUnit shape a real runner writes.
+    """
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = pathlib.Path(tmp.name)
+
+    def _read(self, body, status=''):
+        (self.dir / 'flow.xml').write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            f'<testsuite name="s"><testcase file="Maestro/flows/x.yaml" '
+            f'status="{status}">{body}</testcase></testsuite>'
+        )
+        reports, findings = mod.read_reports(self.dir)
+        self.assertEqual(findings, [])
+        return reports[0]
+
+    def test_an_error_without_a_status_is_a_failure(self):
+        report = self._read('<error message="boom"/>')
+        self.assertEqual(report.messages, ('boom',))
+
+    def test_a_failure_with_only_a_message_attribute_keeps_it(self):
+        report = self._read('<failure message="assert failed"/>')
+        self.assertEqual(report.messages, ('assert failed',))
+
+    def test_an_error_with_only_a_message_attribute_keeps_it(self):
+        report = self._read('<error message="infra failed"/>')
+        self.assertEqual(report.messages, ('infra failed',))
+
+    def test_a_failure_with_text_keeps_the_text(self):
+        report = self._read('<failure>stack trace here</failure>')
+        self.assertEqual(report.messages, ('stack trace here',))
+
+    def test_a_failure_prefers_the_message_over_the_text(self):
+        report = self._read('<failure message="short">long trace</failure>')
+        self.assertEqual(report.messages, ('short',))
+
+    def test_a_status_without_a_child_is_still_reported(self):
+        report = self._read('', status='FAILED')
+        self.assertEqual(len(report.messages), 1)
+        self.assertIn('FAILED', report.messages[0])
+
+    def test_a_passing_case_carries_no_message(self):
+        report = self._read('', status='SUCCESS')
+        self.assertEqual(report.messages, ())
+
+
 class NormalisationTest(unittest.TestCase):
     """The cause behind a message, with the run-specific parts removed."""
 

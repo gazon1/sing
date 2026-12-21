@@ -5,7 +5,8 @@
 #
 # Backup/restore in this app is a local file round-trip; the test proves the task
 # survives a full data wipe and restore without corruption.
-# прогнан на устройстве: да (2026-11-06) — realme RMX3938, 0O65321F32204DD5
+# прогнан на устройстве: да (2026-12-09) — Medium_Phone (эмулятор, API 36),
+# сборка 6d8c3217; ранее да (2026-11-06) — realme RMX3938, 0O65321F32204DD5
 appId: com.singularity.todo
 name: backup-round-trip
 tags:

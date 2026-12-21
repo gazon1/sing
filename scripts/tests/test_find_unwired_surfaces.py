@@ -269,6 +269,25 @@ class TestDetectorTable(unittest.TestCase):
             "line count must not shift",
         )
 
+    def test_a_brace_in_a_preview_string_does_not_end_the_preview_body(self):
+        """A preview's string literal is not the end of its Kotlin block."""
+        code = self._fake_code(
+            {
+                "Tile.kt": (
+                    "@Composable\nfun PreviewOnlyTile() = Unit\n"
+                    "@Preview\n@Composable\nfun P() {\n"
+                    '    val marker = "}"\n'
+                    "    PreviewOnlyTile()\n"
+                    "}\n"
+                ),
+            }
+        )
+        findings = fus._check_composable(code, self._corpus(code))
+        self.assertTrue(
+            any(k == "preview-only" and "PreviewOnlyTile" in f for k, f in findings),
+            findings,
+        )
+
     def test_a_composable_called_from_another_file_is_not_reported(self):
         # The negative control: the check must not fire on a normally wired component,
         # and it must not fire on one merely *co-located* with its caller in a different
@@ -606,7 +625,26 @@ class TestSourceRootsCoverProduction(unittest.TestCase):
         # `:detekt-rules` is deliberately not covered: it is a Gradle plugin whose
         # rules are instantiated through `RuleSetProvider`, which a call-site scan
         # cannot see, so listing it would produce findings that are all noise.
-        excluded = {"detekt-rules", "build-logic"}
+        # `:integration-tests` is deliberately not covered: it holds tests only, so
+        # it has no production surface a call-site scan could judge.
+        #
+        # `:shared-test-fixtures` is not covered for the same kind of reason, and the
+        # same kind of fact: it holds the doubles of the application's own types and
+        # ships in no artefact. A call-site scan of a fake sync server reports the
+        # fake's own call sites — the server answering a fake client — and every one
+        # of them is noise. The source-roots selector excludes the module for the
+        # same reason (`config/source-roots-excluded.tsv`).
+        excluded = {
+            "detekt-rules",
+            "build-logic",
+            "integration-tests",
+            "shared-test-fixtures",
+            # `:spike:protobuf` is not covered for the same kind of reason: it holds
+            # no production Kotlin at all. Its schema is a `.proto` file and its
+            # Kotlin is generated into `build/`, so a call-site scan would read
+            # nothing and report nothing — the gate has nothing to judge there.
+            "spike:protobuf",
+        }
         missing = sorted(
             name for name in listed
             if name.lstrip(":").replace(":", "/") not in covered

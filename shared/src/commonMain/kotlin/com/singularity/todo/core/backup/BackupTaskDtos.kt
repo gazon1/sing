@@ -68,7 +68,16 @@ data class TaskDto(
     val startDate: String? = null,
     @Serializable(with = LocalTimeSerializer::class)
     val startTime: LocalTime? = null,
+    /**
+     * The deadline — the bound by which the work has to be done.
+     *
+     * The payload's shape is unchanged across v1–v9; what the field *means* is written
+     * down in `2026-12-13-the-deadline-is-a-deadline-and-an-event-end-is-not-a-task-field.md`. A value that
+     * came from the Google sync is the end of a calendar event rather than a promise, and
+     * the two cannot be told apart after the fact — see that ADR's classification table.
+     */
     val endDate: String? = null,
+    /** The deadline's time, when the value carries one. */
     @Serializable(with = LocalTimeSerializer::class)
     val endTime: LocalTime? = null,
     val accentColor: Long? = null,
@@ -176,18 +185,6 @@ fun TaskDto.toEntity(userId: String): TaskEntity =
         sync = SyncColumns(), // a restore is a fresh import: sync state is not carried by a backup
     )
 
-/**
- * The task with a parent link that names a task this restore will not write
- * cleared.
- *
- * A parent can be gone by the time the archive is read: the row was deleted, or
- * the export never included it. The task comes back as a top-level task rather
- * than as the child of a task nothing will ever write — the restore keeps the
- * hierarchy it can prove, and a dangling id would hide the task from every list
- * that asks for top-level tasks.
- */
-fun TaskDto.withResolvedParent(knownTaskIds: Set<String>): TaskDto =
-    if (parentTaskId != null && parentTaskId !in knownTaskIds) copy(parentTaskId = null) else this
 // ─── TaskTagDto ───────────────────────────────────────────────────────────────
 
 @Serializable

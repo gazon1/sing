@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.tags
 
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.GenericUserScopedRepository
 import com.singularity.todo.core.repository.SoftDeletable
 import kotlinx.coroutines.flow.Flow
@@ -26,6 +27,8 @@ interface TagsRepository :
      * @return how many rows were deleted.
      */
     suspend fun deleteAllForCurrentProfile(): Result<Int>
+
+    suspend fun deleteAllForUser(userId: UserId): Result<Int>
 
     // ─── Domain methods ─────────────────────────────────────────────────────────
 

@@ -326,6 +326,12 @@ class ArchitectureTest {
                 "CalendarSyncTaskMapDao.deleteByEventId",
                 "CalendarSyncTaskMapDao.deleteStale",
                 "CalendarSyncTaskMapDao.clearAll",
+                // attachment_cleanup holds the paths of the files a reset has to
+                // delete from the device: it is device-local bookkeeping about the
+                // file system, not user-owned data, and it carries no owner column
+                // to scope by. The row is keyed by the path it names, so the delete
+                // reaches exactly the row it was asked to remove — ledger #19.
+                "AttachmentCleanupDao.delete",
             )
 
         /**
@@ -346,7 +352,7 @@ class ArchitectureTest {
                 // protects is kept, and the ownership it asks for is meaningless for
                 // a reset that owns nothing. The tables it reaches and the ones it
                 // leaves are in `docs/architecture/wipe-inventory.md`.
-                "core/wipe/ProfileContentResetter.kt",
+                "application/profile/ProfileContentResetCoordinator.kt",
             )
 
         /**
@@ -391,17 +397,6 @@ class ArchitectureTest {
         /** Packages whose DAOs are legitimately written by the class that owns them. */
         private val CORE_DAO_OWNER_PACKAGES =
             listOf("$PKG.core.database", "$PKG.core.sync", "$PKG.core.llm")
-
-        /** Packages allowed to import Koog (AGENTS.md ban #7; genui sanctioned). */
-
-        private val KOOG_ALLOWED_PACKAGES =
-            listOf(
-                "$PKG.feature.ai",
-                "$PKG.feature.genui",
-                "$PKG.core.di",
-                "$PKG.core.llm",
-                "$PKG.core.ai",
-            )
     }
 
     @Test
@@ -432,7 +427,7 @@ class ArchitectureTest {
         // a rule the index cannot narrow at all.
         //
         // The rule and the shape it produces live in `core/search`, next to the
-        // plan and the port. Everything else asks the rule.
+        // plan. Everything else asks the rule.
         val offenders =
             scope.files
                 .filter { file -> buildsTheQuestionByHand(file.packageName(), file.codeOnly()) }
@@ -524,8 +519,8 @@ class ArchitectureTest {
         // the port/implementation separation. UseCases must depend only on the
         // repository interface (which lives in commonMain) and on core ports.
         //
-        // Allowlist: AI use cases legitimately call Koog tool implementations, which
-        // are not RepositoryImpl by name — they are checked by the koog-import rule.
+        // Allowlist: AI use cases legitimately call the AI tool implementations, which
+        // are not RepositoryImpl by name — they are checked by the tool-surface rules.
         val offenders =
             scope.files
                 .filter { file ->
@@ -601,7 +596,7 @@ class ArchitectureTest {
                 .filter { "MaterialTheme {" in it.codeOnly() }
         assertNoOffenders(
             offenders,
-            "a @Preview must wrap in PreviewThemed, not a bare MaterialTheme — see PreviewSamples.kt",
+            "a @Preview must wrap in PreviewThemed, not a bare MaterialTheme — see the preview samples",
         ) { it.path }
     }
 
@@ -652,15 +647,16 @@ class ArchitectureTest {
     }
 
     @Test
-    fun `koog imports are confined to ai-related packages`() {
-        val offenders =
-            scope.files
-                .filter { file -> file.importFqns().any { it.startsWith("ai.koog") } }
-                .filter { file ->
-                    val pkg = file.packageName()
-                    KOOG_ALLOWED_PACKAGES.none { allowed -> pkg == allowed || pkg.startsWith("$allowed.") }
-                }
-        assertNoOffenders(offenders, "ai.koog imports are allowed only in $KOOG_ALLOWED_PACKAGES") { it.path }
+    fun `no file imports koog`() {
+        // Koog was removed (#3569). What was an allowlist — "Koog may only be imported in
+        // these packages" — is now an empty list: the framework is gone, and the app owns
+        // its LLM contracts (`core/llm/contract`) and its tools (`core/ai/AppTool`).
+        //
+        // The repository-wide gate lives in `KoogRemovalGateTest`, which reads every
+        // Kotlin source root and every Gradle file; this rule is the commonMain half of
+        // it, kept inside the Konsist scope so a change to commonMain re-runs it.
+        val offenders = scope.files.filter { file -> file.importFqns().any { it.startsWith("ai.koog") } }
+        assertNoOffenders(offenders, "no file may import ai.koog: the framework was removed in #3569") { it.path }
     }
 
     @Test
@@ -832,8 +828,9 @@ class ArchitectureTest {
             scope.files
                 .filterNot { file -> CORE_DAO_WRITE_ALLOWLIST.any { file.path.endsWith(it) } }
                 .map { it.packageName() to it }
-                .filter { (pkg, _) -> pkg.startsWith("$PKG.core.") }
-                .filter { (pkg, _) -> CORE_DAO_OWNER_PACKAGES.none { pkg == it || pkg.startsWith("$it.") } }
+                .filter { (pkg, _) ->
+                    pkg.startsWith("$PKG.core.") || pkg.startsWith("$PKG.application.")
+                }.filter { (pkg, _) -> CORE_DAO_OWNER_PACKAGES.none { pkg == it || pkg.startsWith("$it.") } }
                 .filter { (_, file) -> writesADao(file.codeOnly()) }
                 .filterNot { (_, file) ->
                     Regex("""class\s+(\w+)""")
@@ -844,7 +841,8 @@ class ArchitectureTest {
                 }.map { (_, file) -> file.path }
         assertNoOffenders(
             offenders,
-            "core/ must not write DAOs directly unless it *is* the repository for that DAO, " +
+            "core/ and application/ must not write DAOs directly unless it *is* the " +
+                "repository for that DAO, " +
                 "or it is a documented allowlist entry (BackupImporter restores for an arbitrary " +
                 "userId, which ambient-scoped repositories cannot express; the profile reset is " +
                 "a cross-repository operation that owns nothing and deletes only the profile's " +

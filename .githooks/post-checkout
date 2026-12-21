@@ -1,13 +1,24 @@
 #!/usr/bin/env bash
-# post-checkout hook: run via hk (lifecycle wrapper)
+# post-checkout hook: provision this worktree's Gradle home
+#
+# Git calls it as `post-checkout <previous HEAD> <new HEAD> <branch flag>`.
+# The arguments matter: the third one is 1 when a branch was checked out and 0
+# when a single file was, and only the first is branch work.
+#
+# The task script is called directly rather than through hk. hk does not hand a
+# hook's arguments to its steps, and a post-checkout that cannot tell a branch
+# checkout from a file checkout runs the branch-only setup on every file.
+
 set -euo pipefail
+
+HOOK_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GITENV_UNSET="$(python3 "$HOOK_ROOT/scripts/src/sgate/gatekit/gitenv.py" --shell)" || {
+    echo "post-checkout: the git environment cleanup could not be read, so the hook refuses to run." >&2
+    exit 1
+}
+eval "$GITENV_UNSET"
 
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"
 
-if ! command -v hk >/dev/null 2>&1; then
-    echo "post-checkout: hk is required but not found. Run 'mise install'." >&2
-    exit 0
-fi
-
-hk run post-checkout "$@"
+bash "$ROOT/scripts/hooks/post-checkout-tasks.sh" "$@"

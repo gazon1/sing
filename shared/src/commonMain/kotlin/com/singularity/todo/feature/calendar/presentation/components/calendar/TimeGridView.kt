@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -44,7 +45,7 @@ import com.singularity.todo.core.ui.LocalHaptic
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.TouchTarget
 import com.singularity.todo.core.ui.components.platformVerticalScrollbar
-import com.singularity.todo.feature.calendar.domain.logic.dayOfWeekShort
+import com.singularity.todo.core.ui.components.rememberDateLabels
 import com.singularity.todo.feature.calendar.domain.logic.isoLocalDate
 import com.singularity.todo.feature.calendar.domain.model.CalendarTaskUi
 import com.singularity.todo.feature.calendar.presentation.theme.CalendarPalette
@@ -55,9 +56,7 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
-import kotlin.time.Clock
+import kotlinx.datetime.LocalDateTime
 
 private val HOUR_ROW_HEIGHT = 64.dp
 private val TIME_COLUMN_WIDTH = 56.dp
@@ -96,12 +95,16 @@ private val SINGLE_DAY_ALL_DAY_MAX_HEIGHT = 160.dp
  *
  * @param onDayClick Opens [date] in DAY view. Only called from a multi-day grid;
  *   the single-day view has nowhere to go.
+ * @param now The current local date-time. The grid does not read a clock of its
+ *   own: the value comes from the screen's state, so a test can place the
+ *   now-line at an exact minute and the date that decides whether the line is
+ *   drawn at all is the same date the line is drawn on.
  */
 @Composable
 fun TimeGridView(
     dates: ImmutableList<LocalDate>,
     tasksByDate: ImmutableMap<LocalDate, ImmutableList<CalendarTaskUi>>,
-    today: LocalDate,
+    now: LocalDateTime,
     selectedTaskId: String? = null,
     onTaskClick: (CalendarTaskUi) -> Unit = {},
     onDayClick: ((LocalDate) -> Unit)? = null,
@@ -110,7 +113,9 @@ fun TimeGridView(
     val palette: CalendarPalette = LocalCalendarPalette.current
     val haptic = LocalHaptic.current
     val scope = rememberCoroutineScope()
-    val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
+    // The date that decides whether the line is drawn, and the hour it is drawn
+    // at, come from one value: the day the line lands on is the day "now" is.
+    val today = now.date
     val showNowLineToday = today in dates
     val listState = rememberLazyListState()
     LaunchedEffect(today, now.hour) {
@@ -149,7 +154,11 @@ fun TimeGridView(
             // Hourly grid
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize().platformVerticalScrollbar(listState),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .testTag(TestTags.CALENDAR_HOUR_GRID)
+                        .platformVerticalScrollbar(listState),
             ) {
                 items(24, key = { it }) { hour ->
                     HourRow(
@@ -179,11 +188,15 @@ private fun DayHeaderRow(
     palette: CalendarPalette,
     onDayClick: ((LocalDate) -> Unit)?,
 ) {
+    // The weekday the user reads is the one their language writes; the tag the
+    // flow addresses stays English (see [WEEKDAY_TAG_KEYS]).
+    val weekdayLabels = rememberDateLabels().weekdayHeaders
     Row(modifier = Modifier.fillMaxWidth()) {
         Spacer(modifier = Modifier.width(TIME_COLUMN_WIDTH))
         dates.forEach { date ->
             DayHeaderCell(
                 date = date,
+                weekday = weekdayLabels[date.dayOfWeek.ordinal],
                 isToday = date == today,
                 compact = compact,
                 palette = palette,
@@ -237,6 +250,7 @@ private fun AllDayStrip(
 @Composable
 private fun DayHeaderCell(
     date: LocalDate,
+    weekday: String,
     isToday: Boolean,
     compact: Boolean,
     palette: CalendarPalette,
@@ -252,7 +266,7 @@ private fun DayHeaderCell(
         modifier =
             modifier
                 .testTag(TestTags.CALENDAR_DAY_CELL)
-                .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+                .then(if (onClick != null) Modifier.clickable(role = Role.Button) { onClick() } else Modifier)
                 .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.Start,
     ) {
@@ -284,9 +298,9 @@ private fun DayHeaderCell(
                 )
             }
         }
-        val weekday: @Composable () -> Unit = {
+        val weekdayLabel: @Composable () -> Unit = {
             Text(
-                text = date.dayOfWeekShort(),
+                text = weekday,
                 color = palette.textSecondary,
                 fontSize = if (compact) 11.sp else 14.sp,
                 // One line: in a narrow column "Wed" used to break into single
@@ -300,13 +314,13 @@ private fun DayHeaderCell(
             // 20 dp badge plus the label). Stack them; each stays one line.
             Column {
                 dayNumber()
-                weekday()
+                weekdayLabel()
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 dayNumber()
                 Spacer(modifier = Modifier.width(6.dp))
-                weekday()
+                weekdayLabel()
             }
         }
     }
@@ -401,7 +415,7 @@ private fun NarrowTaskMarker(
             Modifier
                 .fillMaxWidth()
                 .height(TouchTarget.MinSize)
-                .clickable(onClick = onClick)
+                .clickable(onClick = onClick, role = Role.Button)
                 .semantics { contentDescription = task.title }
                 .testTag(TestTags.CALENDAR_ALL_DAY_MARKER),
         verticalAlignment = Alignment.CenterVertically,
@@ -430,6 +444,7 @@ private fun HourRow(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .testTag(TestTags.calendarHourRow(hour))
                 .height(HOUR_ROW_HEIGHT),
     ) {
         Row(
@@ -455,7 +470,7 @@ private fun HourRow(
             }
 
             // Day columns
-            dates.forEach { date ->
+            dates.forEachIndexed { index, date ->
                 val timedTasks =
                     tasksByDate[date].orEmpty().filter {
                         !it.isAllDay && it.startTime?.hour == hour
@@ -465,6 +480,7 @@ private fun HourRow(
                         Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .testTag(TestTags.calendarHourColumn(hour, index))
                             .border(width = 0.5.dp, color = palette.gridLine),
                 ) {
                     Column(modifier = Modifier.padding(2.dp)) {
@@ -478,16 +494,29 @@ private fun HourRow(
                     }
                 }
             }
-            if (showNowLine) {
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .offset(y = (nowMinute / 60f * HOUR_ROW_HEIGHT.value).dp)
-                            .height(2.dp)
-                            .background(palette.todayBadge),
-                )
-            }
+        }
+
+        // The now-line is an overlay over the row, never a child of the Row.
+        //
+        // A Row measures its unweighted children before its weighted ones, and
+        // a child that fills the width takes everything that is left: as a
+        // child of this Row the line swallowed the whole width the day
+        // columns had, and the hour the line was drawn in had no columns at
+        // all — the tasks of that hour were squeezed out of the grid.
+        //
+        // It starts after the hour gutter, because the line belongs to the
+        // days and not to the labels of the hours.
+        if (showNowLine) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = TIME_COLUMN_WIDTH)
+                        .offset(y = (nowMinute / 60f * HOUR_ROW_HEIGHT.value).dp)
+                        .height(2.dp)
+                        .testTag(TestTags.CALENDAR_NOW_LINE)
+                        .background(palette.nowIndicator),
+            )
         }
     }
 }

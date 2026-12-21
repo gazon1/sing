@@ -3,11 +3,13 @@ package com.singularity.todo.feature.agenda.data
 
 import com.singularity.todo.core.database.AgendaViewDao
 import com.singularity.todo.core.database.AgendaViewEntity
+import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.database.toEpochMillis
 import com.singularity.todo.core.database.toInstant
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.assertCanWrite
+import com.singularity.todo.core.repository.assertScopeAlive
 import com.singularity.todo.core.repository.observeForCurrentUser
 import com.singularity.todo.feature.agenda.SavedAgendaViewId
 import com.singularity.todo.feature.agenda.domain.model.SavedAgendaView
@@ -21,6 +23,7 @@ import kotlin.time.Clock
 class SavedAgendaViewsRepositoryImpl(
     private val agendaViewDao: AgendaViewDao,
     private val currentUser: ProfileAwareCurrentUser,
+    private val unitOfWork: UnitOfWork,
     private val clock: Clock = Clock.System,
 ) : SavedAgendaViewsRepository {
     // ─── GenericUserScopedRepository ──────────────────────────────────────────
@@ -60,14 +63,19 @@ class SavedAgendaViewsRepositoryImpl(
 
     override suspend fun upsert(view: SavedAgendaView): Result<SavedAgendaView> =
         runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value
-            // Legacy rows may hold the "" sentinel; normalise to UserId.anonymous so
-            // assertCanWrite treats both consistently with other repositories.
-            val entityUserId = if (view.userId.value == "") UserId.anonymous else view.userId
-            currentUser.assertCanWrite(entityId = view.id.raw, entityUserId = entityUserId)
-            val toInsert = view.copy(userId = uid)
-            agendaViewDao.upsert(toInsert.toEntity())
-            toInsert
+            // The guard and the row are one transaction: the guard reads the
+            // profile row, and a delete that commits between the read and the
+            // write would leave the view in a profile that is gone.
+            unitOfWork.write {
+                val uid = currentUser.scopedUserId.value
+                // Legacy rows may hold the "" sentinel; normalise to UserId.anonymous so
+                // assertCanWrite treats both consistently with other repositories.
+                val entityUserId = if (view.userId.value == "") UserId.anonymous else view.userId
+                currentUser.assertCanWrite(entityId = view.id.raw, entityUserId = entityUserId)
+                val toInsert = view.copy(userId = uid)
+                agendaViewDao.upsert(toInsert.toEntity())
+                toInsert
+            }
         }
 
     /**
@@ -79,22 +87,36 @@ class SavedAgendaViewsRepositoryImpl(
      * definition. It must write through the DAO directly: `upsert` re-stamps
      * `userId` with the current scoped user, which would silently file the
      * copy under the source profile instead of the target one.
+     *
+     * The cross-user rule does not apply, but the stale-scope rule does: the
+     * copy lands in the **target** profile, so the target is the scope that has
+     * to be alive. A copy in a profile that is gone is a row nobody reads and no
+     * sync cycle ever pushes — the same stranded row the guard refuses everywhere
+     * else, reached by a different door. So the target is checked, inside the
+     * write's own transaction, with the same rule
+     * ([assertScopeAlive]). The deliberate bypass of [assertCanWrite] is
+     * unchanged by it: this stays the one sanctioned cross-user write, and the
+     * target scope is now the scope that has to be alive.
      */
     override suspend fun duplicateForProfile(
         view: SavedAgendaView,
         targetUserId: String,
-    ): Result<SavedAgendaView> {
-        val now = clock.now()
-        val copy =
-            view.copy(
-                id = SavedAgendaViewId.generate(),
-                userId = UserId(targetUserId),
-                createdAt = now,
-                updatedAt = now,
-            )
-        agendaViewDao.upsert(copy.toEntity())
-        return Result.success(copy)
-    }
+    ): Result<SavedAgendaView> =
+        runCatchingCancellable {
+            unitOfWork.write {
+                currentUser.assertScopeAlive(UserId(targetUserId))
+                val now = clock.now()
+                val copy =
+                    view.copy(
+                        id = SavedAgendaViewId.generate(),
+                        userId = UserId(targetUserId),
+                        createdAt = now,
+                        updatedAt = now,
+                    )
+                agendaViewDao.upsert(copy.toEntity())
+                copy
+            }
+        }
 
     override suspend fun delete(id: SavedAgendaViewId): Result<Unit> =
         runCatchingCancellable {
@@ -113,11 +135,13 @@ class SavedAgendaViewsRepositoryImpl(
      * The views are local content — they are not part of the sync protocol —
      * so nothing is pushed for them.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
         runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value.value
+            val uid = userId.value
             agendaViewDao.deleteAllForUser(uid)
         }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUser.scopedUserId.value)
 
     // ─── Mapping ───────────────────────────────────────────────────────────────
 

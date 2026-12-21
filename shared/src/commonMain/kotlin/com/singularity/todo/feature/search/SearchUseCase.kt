@@ -1,11 +1,9 @@
 package com.singularity.todo.feature.search
 
 import com.singularity.todo.core.search.FreeTextRule
-import com.singularity.todo.core.search.IndexedRecord
 import com.singularity.todo.core.search.SearchColumn
 import com.singularity.todo.core.search.SearchLimits
 import com.singularity.todo.core.search.SearchMode
-import com.singularity.todo.core.search.SearchTextIndex
 import com.singularity.todo.core.search.TextMatch
 import com.singularity.todo.core.search.TextMatchPlan
 import com.singularity.todo.core.search.TextMatchRange
@@ -13,6 +11,8 @@ import com.singularity.todo.feature.notes.Note
 import com.singularity.todo.feature.notes.domain.port.NotesRepository
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
+import com.singularity.todo.feature.search.domain.IndexedRecord
+import com.singularity.todo.feature.search.domain.port.SearchTextIndex
 import com.singularity.todo.feature.search.query.Options
 import com.singularity.todo.feature.search.query.Query
 import com.singularity.todo.feature.search.query.ResolvedSearchQuery
@@ -362,7 +362,7 @@ class SearchUseCase(
      * ## Why the word mode reports nothing here
      *
      * In the word mode the positions are the index's, and only the index's
-     * (see [com.singularity.todo.core.search.IndexedRecord]): a record read
+     * (see [com.singularity.todo.feature.search.domain.IndexedRecord]): a record read
      * through the index arrives with them, and a record a broad scan read
      * arrives *without* them — the scan read the rows and never tokenized them,
      * so it has no beginning of a word to report. Measuring them again in

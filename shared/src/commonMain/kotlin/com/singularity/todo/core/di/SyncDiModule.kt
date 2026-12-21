@@ -1,12 +1,15 @@
 package com.singularity.todo.core.di
 
 import co.touchlab.kermit.Logger
+import com.singularity.todo.bootstrap.AppSeedComposition
 import com.singularity.todo.core.config.RemoteConfigPort
 import com.singularity.todo.core.coroutines.createBackgroundScope
 import com.singularity.todo.core.coroutines.loggingBackgroundFailureHandler
 import com.singularity.todo.core.platform.monoClockMillis
 import com.singularity.todo.core.sync.DataStoreHlcStore
 import com.singularity.todo.core.sync.DataStoreSyncPrefs
+import com.singularity.todo.core.sync.DeviceRegistrationService
+import com.singularity.todo.core.sync.DeviceRegistryRepository
 import com.singularity.todo.core.sync.HlcFactory
 import com.singularity.todo.core.sync.HlcStore
 import com.singularity.todo.core.sync.OutboxService
@@ -20,10 +23,11 @@ import com.singularity.todo.core.sync.RemoteConfigRepositoryImpl
 import com.singularity.todo.core.sync.RoomSyncStateRepository
 import com.singularity.todo.core.sync.SeedPlanner
 import com.singularity.todo.core.sync.SupabaseSyncApiClient
-import com.singularity.todo.core.sync.SyncApiClient
 import com.singularity.todo.core.sync.SyncAuthBridge
 import com.singularity.todo.core.sync.SyncBootstrapper
 import com.singularity.todo.core.sync.SyncCoordinator
+import com.singularity.todo.core.sync.SyncDeviceApi
+import com.singularity.todo.core.sync.SyncDeviceRepository
 import com.singularity.todo.core.sync.SyncDocumentWriter
 import com.singularity.todo.core.sync.SyncEngine
 import com.singularity.todo.core.sync.SyncEngineState
@@ -35,8 +39,10 @@ import com.singularity.todo.core.sync.SyncRpc
 import com.singularity.todo.core.sync.SyncRunner
 import com.singularity.todo.core.sync.SyncScopeProvider
 import com.singularity.todo.core.sync.SyncStateRepository
+import com.singularity.todo.core.version.appVersion
 import com.singularity.todo.feature.notes.domain.port.NotesRepository
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.sync.presentation.SyncViewModel
 import com.singularity.todo.feature.tags.TagsRepository
@@ -90,7 +96,14 @@ fun syncModule(): org.koin.core.module.Module =
         // so the parsing — where a 64-bit log position is read, and where a malformed
         // response has to become an AppError — is testable without a network.
         single<SyncRpc> { PostgrestSyncRpc(get()) }
-        single<SyncApiClient> { SupabaseSyncApiClient(get<SyncRpc>()) }
+        single { SupabaseSyncApiClient(get(), get()) }
+
+        single<SyncDeviceApi> { get<SupabaseSyncApiClient>() }
+
+        // Device registration and heartbeat: one implementation of the payload, used by
+        // the sync cycle and matched against the server's registry contract.
+        single { deviceRegistrationService() }
+        single<DeviceRegistryRepository> { SyncDeviceRepository(get()) }
 
         // SyncPrefs: DataStore-backed (not in-memory).
         single<SyncPrefs> { DataStoreSyncPrefs(get(), get(), clock = get()) }
@@ -227,9 +240,9 @@ fun syncModule(): org.koin.core.module.Module =
         // two lists would be two answers to that question. See #203.
         single { syncDocumentWriter() }
 
-        // SeedPlanner: the one-time upload of data that existed before sign-in. It
-        // shares the bootstrapper's reach into the feature repositories for the same
-        // reason — a bootstrapper is the one place that knows every entity type.
+        // SeedPlanner: the one-time upload of data that existed before sign-in. The
+        // planner itself is generic; which features contribute to the seed, and in
+        // which order, is assembled by the application in the bootstrap package.
         single { seedPlanner() }
 
         // ─── Sync ViewModel ─────────────────────────────────────────────────
@@ -251,6 +264,7 @@ fun syncModule(): org.koin.core.module.Module =
                 repository = get(),
                 stateRepository = get(),
                 scopeProvider = get(),
+                deviceRegistry = get(),
                 crashReporter = get(),
             )
         }
@@ -300,6 +314,7 @@ private fun Scope.syncEngine(): SyncEngine {
             writerProvider = { get<SyncDocumentWriter>() },
             retryPolicy = get(),
             scope = get(),
+            deviceIdProvider = get(),
         )
     // getHandlers lambda uses get<SyncEngine>() — Koin resolves engine as a singleton,
     // so this returns the same instance. The lambda is not invoked during construction.
@@ -334,6 +349,7 @@ private fun Scope.syncEngine(): SyncEngine {
         scope = get(),
         crashReporter = get(),
         hlcFactory = get(),
+        deviceRegistration = get(),
         state = state,
         pushPhase = pushPhase,
         pullPhase = pullPhase,
@@ -341,6 +357,15 @@ private fun Scope.syncEngine(): SyncEngine {
         syncAuthBridge = get(),
     )
 }
+
+private fun Scope.deviceRegistrationService(): DeviceRegistrationService =
+    DeviceRegistrationService(
+        deviceIdProvider = get(),
+        metadata = get(),
+        api = get(),
+        appVersionName = appVersion().name,
+        clock = get(),
+    )
 
 private fun Scope.syncRunner(): SyncRunner =
     SyncRunner(
@@ -362,16 +387,25 @@ private fun Scope.syncDocumentWriter(): SyncDocumentWriter =
         tagRepo = get<TagsRepository>(),
         tagGroupRepo = get<TagGroupRepository>(),
         timeTrackingRepo = get<TimeTrackingRepository>(),
+        profileRepo = get<ProfileRepository>(),
         currentUser = get<ProfileAwareCurrentUser>(),
     )
 
-private fun Scope.seedPlanner(): SeedPlanner =
-    SeedPlanner(
+private fun Scope.seedPlanner(): SeedPlanner {
+    // Which features contribute to the seed, and in which order, is the
+    // application's decision; it is assembled in the bootstrap package, and the
+    // planner here only knows the generic mechanism.
+    val composition =
+        AppSeedComposition.of(
+            taskRepo = get<TaskRepository>(),
+            noteRepo = get<NotesRepository>(),
+            projectRepo = get<ProjectsRepository>(),
+            tagRepo = get<TagsRepository>(),
+            tagGroupRepo = get<TagGroupRepository>(),
+        )
+    return SeedPlanner(
         stateRepository = get(),
         enqueue = { entity -> get<SyncEngine>().enqueue(entity) },
-        taskRepo = get<TaskRepository>(),
-        noteRepo = get<NotesRepository>(),
-        projectRepo = get<ProjectsRepository>(),
-        tagRepo = get<TagsRepository>(),
-        tagGroupRepo = get<TagGroupRepository>(),
+        contributors = composition.contributors,
     )
+}

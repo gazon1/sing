@@ -22,9 +22,13 @@ attempt, in ways that would have shipped a gate that could not fail:
 import contextlib
 import importlib.util
 import io
+import os
 import pathlib
 import tempfile
 import unittest
+import unittest.mock
+
+from click.testing import CliRunner
 
 SCRIPT = (
     pathlib.Path(__file__).resolve().parent.parent / 'check-baseline-ratchet.py'
@@ -34,8 +38,8 @@ _spec = importlib.util.spec_from_file_location('check_baseline_ratchet', SCRIPT)
 ratchet = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ratchet)
 
-from git_sandbox import git as _git, sandbox_env  # noqa: E402
-
+from git_sandbox import git as _git  # noqa: E402
+from git_sandbox import sandbox_env
 
 # A config with one disabled rule, one enabled rule, and a ruleset-level
 # `active:` — the three shapes the parser has to tell apart.
@@ -294,6 +298,291 @@ class MergeBaseComparisonTest(unittest.TestCase):
         comparison_ref, label = ratchet.resolve_comparison_ref(None)
         self.assertEqual('HEAD', comparison_ref)
         self.assertIn('no base branch found', label)
+
+    def test_a_missing_explicit_base_is_not_replaced_by_head(self):
+        with self.assertRaises(ratchet.UnmeasurableComparison):
+            ratchet.resolve_comparison_ref('origin/does-not-exist')
+
+    def test_a_missing_sgate_base_ref_is_not_replaced_by_head(self):
+        with unittest.mock.patch.dict(
+            os.environ,
+            {'SGATE_BASE_REF': 'origin/does-not-exist'},
+        ):
+            with self.assertRaises(ratchet.UnmeasurableComparison):
+                ratchet.resolve_comparison_ref(None)
+
+    def test_the_zero_revision_falls_back_to_the_base_branch_and_says_so(self):
+        """The first push of a branch has no previous revision.
+
+        The zero SHA names no commit, so it is the absence of a baseline and
+        not a measurement that found nothing wrong: the ratchet says so and
+        measures against a base that exists.
+        """
+        stderr = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, {'SGATE_BASE_REF': '0' * 40}):
+            with contextlib.redirect_stderr(stderr):
+                comparison_ref, label = ratchet.resolve_comparison_ref(None)
+        self.assertIn('zero revision', stderr.getvalue())
+        self.assertIn('merge-base(main, HEAD)', label)
+        self.assertTrue(comparison_ref)
+
+
+class MissingNamedBaseCliTest(unittest.TestCase):
+    """A named base that cannot be measured fails the CLI closed."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.repo = pathlib.Path(self._tmp.name) / 'repo'
+        (self.repo / 'config' / 'detekt').mkdir(parents=True)
+        self.env = sandbox_env(self.repo)
+        _git('init', '-b', 'main', cwd=self.repo, env=self.env)
+        (self.repo / 'config' / 'detekt' / 'detekt.yml').write_text(
+            'style:\n  MagicNumber:\n    active: false\n',
+            encoding='utf-8',
+        )
+        (self.repo / 'config' / 'detekt' / 'baseline-shared.xml').write_text(
+            '<?xml version="1.0" ?>\n'
+            '<SmellBaseline>\n'
+            '  <ManuallySuppressedIssues/>\n'
+            '  <CurrentIssues>\n'
+            '    <ID>Rule0:File.kt:Fqcn$member0</ID>\n'
+            '  </CurrentIssues>\n'
+            '</SmellBaseline>\n',
+            encoding='utf-8',
+        )
+        _git('add', '-A', cwd=self.repo, env=self.env)
+        _git('commit', '-m', 'the base', cwd=self.repo, env=self.env)
+        self._original_root = ratchet.ROOT
+        ratchet.ROOT = self.repo
+        self.addCleanup(lambda: setattr(ratchet, 'ROOT', self._original_root))
+
+    def _invoke(self, *args: str) -> str:
+        result = CliRunner().invoke(ratchet.cli, ['--root', str(self.repo), *args])
+        self.assertNotEqual(0, result.exit_code, result.output)
+        self.assertNotIn('WARNING', result.output)
+        return result.output
+
+    def test_missing_explicit_base_fails(self):
+        output = self._invoke('--base', 'origin/does-not-exist')
+        self.assertIn('origin/does-not-exist', output)
+        self.assertIn('does not exist', output)
+
+    def test_missing_sgate_base_ref_fails(self):
+        with unittest.mock.patch.dict(
+            os.environ,
+            {'SGATE_BASE_REF': 'origin/does-not-exist'},
+        ):
+            output = self._invoke()
+        self.assertIn('SGATE_BASE_REF', output)
+        self.assertIn('does not exist', output)
+
+
+class TypedBaselineTest(unittest.TestCase):
+    """The typed baselines are baselines, and the ratchet watches them.
+
+    The type-resolution run writes its findings into a baseline of its own
+    (`config/detekt/baseline-<module>-typed.xml`). A file nobody names in the
+    ratchet is a file nobody ratchets, and a baseline that can grow without
+    being seen is a dumping ground with a different name.
+
+    The second test is about the CONFIG, not the file list: `:mvi-consumer`
+    and `:detekt-rules` are held to their own detekt config, so a baseline of
+    theirs must be read against THAT config. Read against `detekt.yml`, a rule
+    that is off in the default config and on in the minimal one is called a
+    phantom — and the phantom invariant then fails on a real finding.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.repo = pathlib.Path(self._tmp.name) / 'repo'
+        (self.repo / 'config' / 'detekt').mkdir(parents=True)
+        self.env = sandbox_env(self.repo)
+        _git('init', '-b', 'main', cwd=self.repo, env=self.env)
+        (self.repo / 'config' / 'detekt' / 'detekt.yml').write_text(
+            'style:\n  MagicNumber:\n    active: false\n', encoding='utf-8'
+        )
+        self.typed = self.repo / 'config' / 'detekt' / 'baseline-shared-typed.xml'
+        self.typed.write_text(self._baseline(1), encoding='utf-8')
+        _git('add', '-A', cwd=self.repo, env=self.env)
+        _git('commit', '-m', 'the base', cwd=self.repo, env=self.env)
+
+    @staticmethod
+    def _baseline(entries: int) -> str:
+        body = '\n'.join(
+            f'    <ID>Rule{i}:File.kt:Fqcn$member{i}</ID>' for i in range(entries)
+        )
+        return (
+            '<?xml version="1.0" ?>\n'
+            '<SmellBaseline>\n'
+            '  <ManuallySuppressedIssues/>\n'
+            '  <CurrentIssues>\n'
+            f'{body}\n'
+            '  </CurrentIssues>\n'
+            '</SmellBaseline>\n'
+        )
+
+    def test_a_branch_that_grows_the_typed_baseline_is_caught(self):
+        _git('checkout', '-b', 'feature', cwd=self.repo, env=self.env)
+        self.typed.write_text(self._baseline(2), encoding='utf-8')
+        _git('add', '-A', cwd=self.repo, env=self.env)
+        _git('commit', '-m', 'the branch grows the typed baseline', cwd=self.repo, env=self.env)
+
+        result = CliRunner().invoke(ratchet.cli, ['--root', str(self.repo)])
+        self.assertNotEqual(0, result.exit_code, result.output)
+        self.assertIn('baseline-shared-typed.xml grew by 1', result.output)
+
+    def test_a_module_on_another_config_is_read_against_that_config(self):
+        original_root = ratchet.ROOT
+        ratchet.ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
+        self.addCleanup(lambda: setattr(ratchet, 'ROOT', original_root))
+
+        typed = ratchet.config_for_baseline(
+            pathlib.Path('config/detekt/baseline-mvi-consumer-typed.xml')
+        )
+        self.assertIsNotNone(typed, 'the typed baseline of a module on its own config must say so')
+        self.assertTrue(str(typed).endswith('detekt-minimal.yml'), str(typed))
+
+        default = ratchet.config_for_baseline(
+            pathlib.Path('config/detekt/baseline-shared-typed.xml')
+        )
+        self.assertIsNone(default, 'a module on the default config keeps the default set')
+
+
+class BootstrapManifestTest(unittest.TestCase):
+    """A baseline that arrives with a branch has to declare its debt.
+
+    ## The hole this covers
+
+    The ratchet fails on GROWTH. A file that was not there at the merge-base
+    cannot have grown, so it passed — and a branch that added a baseline of
+    hundreds of findings passed a gate whose whole job is to keep the debt
+    from growing. The debt of a NEW baseline is therefore declared in
+    `config/detekt/baseline-bootstrap.json`, with a ceiling and a reason, and
+    the file is held to it.
+
+    The tests below are the three shapes of that rule: the debt is declared
+    and fits, the debt is declared and does not fit, and the debt is not
+    declared at all. The last one is the hole.
+    """
+
+    MANIFEST = 'config/detekt/baseline-bootstrap.json'
+    TYPED = 'config/detekt/baseline-shared-typed.xml'
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.repo = pathlib.Path(self._tmp.name) / 'repo'
+        (self.repo / 'config' / 'detekt').mkdir(parents=True)
+        self.env = sandbox_env(self.repo)
+        _git('init', '-b', 'main', cwd=self.repo, env=self.env)
+        (self.repo / 'config' / 'detekt' / 'detekt.yml').write_text(
+            'style:\n  MagicNumber:\n    active: false\n', encoding='utf-8'
+        )
+        _git('add', '-A', cwd=self.repo, env=self.env)
+        _git('commit', '-m', 'the base', cwd=self.repo, env=self.env)
+
+    @staticmethod
+    def _baseline(entries: int) -> str:
+        body = '\n'.join(
+            f'    <ID>Rule{i}:File.kt:Fqcn$member{i}</ID>' for i in range(entries)
+        )
+        return (
+            '<?xml version="1.0" ?>\n'
+            '<SmellBaseline>\n'
+            '  <ManuallySuppressedIssues/>\n'
+            '  <CurrentIssues>\n'
+            f'{body}\n'
+            '  </CurrentIssues>\n'
+            '</SmellBaseline>\n'
+        )
+
+    def _add_new_baseline(self, entries: int) -> None:
+        """A baseline that the base branch does not have."""
+        _git('checkout', '-b', 'feature', cwd=self.repo, env=self.env)
+        (self.repo / self.TYPED).write_text(self._baseline(entries), encoding='utf-8')
+        _git('add', '-A', cwd=self.repo, env=self.env)
+        _git('commit', '-m', 'the branch adds a baseline', cwd=self.repo, env=self.env)
+
+    def _write_manifest(self, entries: int | None, reason: str = 'the debt is measured') -> None:
+        import json
+
+        item = {'path': self.TYPED, 'reason': reason}
+        if entries is not None:
+            item['entries'] = entries
+        (self.repo / self.MANIFEST).write_text(
+            json.dumps({'baselines': [item]}), encoding='utf-8'
+        )
+
+    def _run(self) -> tuple[int, str]:
+        result = CliRunner().invoke(ratchet.cli, ['--root', str(self.repo)])
+        return result.exit_code, result.output
+
+    def test_a_new_baseline_without_a_bootstrap_is_refused(self):
+        """The hole: a file that was not there cannot have grown."""
+        self._add_new_baseline(3)
+        code, output = self._run()
+        self.assertNotEqual(0, code, output)
+        self.assertIn('is not registered as a bootstrap', output)
+
+    def test_a_registered_baseline_that_fits_passes(self):
+        self._add_new_baseline(3)
+        self._write_manifest(3)
+        code, output = self._run()
+        self.assertEqual(0, code, output)
+        self.assertIn('registered as a bootstrap', output)
+
+    def test_a_registered_baseline_may_shrink(self):
+        """Paying the debt down is always allowed."""
+        self._add_new_baseline(1)
+        self._write_manifest(3)
+        code, output = self._run()
+        self.assertEqual(0, code, output)
+
+    def test_a_baseline_bigger_than_its_bootstrap_is_refused(self):
+        """The case the review asked for: a new baseline with a surprise in it."""
+        self._add_new_baseline(9)
+        self._write_manifest(3)
+        code, output = self._run()
+        self.assertNotEqual(0, code, output)
+        self.assertIn('holds 9 entries, while its bootstrap registered 3', output)
+
+    def test_a_baseline_without_a_reason_is_refused(self):
+        """A baseline nobody agreed to is not a bootstrap."""
+        self._add_new_baseline(3)
+        self._write_manifest(3, reason='')
+        code, output = self._run()
+        self.assertNotEqual(0, code, output)
+        self.assertIn("no 'reason'", output)
+
+    def test_a_manifest_that_is_not_json_is_refused_loudly(self):
+        """A broken manifest is not an empty manifest."""
+        self._add_new_baseline(3)
+        (self.repo / self.MANIFEST).write_text('not json at all', encoding='utf-8')
+        code, output = self._run()
+        self.assertNotEqual(0, code, output)
+        self.assertIn('cannot be read', output)
+
+    def test_a_baseline_that_is_not_new_is_not_measured_by_the_manifest(self):
+        """Once the baseline is in the base branch, the ordinary ratchet rules it.
+
+        The manifest is a rule about NEW files. A file the base branch already
+        has is governed by the shrink-only ratchet, which is stricter, and the
+        manifest must not get in the way of that.
+        """
+        _git('checkout', '-b', 'feature', cwd=self.repo, env=self.env)
+        (self.repo / self.TYPED).write_text(self._baseline(3), encoding='utf-8')
+        _git('add', '-A', cwd=self.repo, env=self.env)
+        _git('commit', '-m', 'the branch adds a baseline', cwd=self.repo, env=self.env)
+        _git('checkout', 'main', cwd=self.repo, env=self.env)
+        _git('merge', '--ff-only', 'feature', cwd=self.repo, env=self.env)
+        # A ceiling BELOW the file's size: if the manifest were applied to a
+        # baseline the base branch already has, this would fail. It must not.
+        self._write_manifest(0)
+        code, output = self._run()
+        self.assertEqual(0, code, output)
+        self.assertIn('unchanged', output)
 
 
 if __name__ == '__main__':

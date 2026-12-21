@@ -43,7 +43,12 @@ import json
 import pathlib
 import re
 import sys
-import xml.etree.ElementTree as ET
+
+_SCRIPTS_SRC = str(pathlib.Path(__file__).resolve().parent / "src")
+if _SCRIPTS_SRC not in sys.path:
+    sys.path.insert(0, _SCRIPTS_SRC)
+
+from traceability.junit_xml import parse_junit_file  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FLOOR_FILE = ROOT / "config" / "docs" / "maestro-flow-timings.txt"
@@ -76,27 +81,25 @@ def _measured(results_dir: pathlib.Path) -> dict[str, float]:
     if not results_dir.is_dir():
         return measured
     for xml in sorted(results_dir.glob("**/*.xml")):
-        try:
-            root = ET.parse(xml).getroot()
-        except (ET.ParseError, OSError):
-            continue
-        suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
-        for suite in suites:
-            for case in suite.findall("testcase"):
-                flow = case.get("file") or case.get("classname") or ""
-                if not flow:
-                    continue
-                try:
-                    elapsed = float(case.get("time") or 0.0)
-                except ValueError:
-                    continue
-                flow = _relative(flow)
-                previous = measured.get(flow)
-                # The floor is the SHORTEST time: the suite's cost estimate is
-                # a lower bound, and a run that was slow once does not make
-                # every later plan worse.
-                if previous is None or elapsed < previous:
-                    measured[flow] = elapsed
+        # parse_junit_file is tolerant: an unreadable report is skipped with a
+        # warning, so there is no exception to catch here.
+        for result in parse_junit_file(xml):
+            flow = result.file or result.classname
+            if not flow:
+                continue
+            # A malformed `time` must not be recorded as a free flow: the
+            # shared reader turns it into 0.0, and a 0-second floor would make
+            # the shard plan think the flow is instant.
+            elapsed = result.time
+            if elapsed <= 0:
+                continue
+            flow = _relative(flow)
+            previous = measured.get(flow)
+            # The floor is the SHORTEST time: the suite's cost estimate is
+            # a lower bound, and a run that was slow once does not make
+            # every later plan worse.
+            if previous is None or elapsed < previous:
+                measured[flow] = elapsed
     return measured
 
 

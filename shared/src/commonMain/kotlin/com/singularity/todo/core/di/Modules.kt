@@ -1,6 +1,7 @@
 package com.singularity.todo.core.di
 
 import co.touchlab.kermit.Logger
+import com.singularity.todo.application.di.applicationModule
 import com.singularity.todo.core.appearance.di.appearanceSettingsModule
 import com.singularity.todo.core.settings.settingsContributorsModule
 import com.singularity.todo.core.work.backgroundWorkModule
@@ -12,6 +13,7 @@ import com.singularity.todo.feature.nav.deeplink.deepLinkModule
 import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.feature.profile.profileModule
 import com.singularity.todo.feature.proposals.proposalModule
+import com.singularity.todo.feature.search.searchModule
 import com.singularity.todo.feature.whatsnew.di.whatsNewModule
 import org.koin.core.module.Module
 import org.koin.dsl.module
@@ -64,6 +66,17 @@ fun domainModule(fixedProfileId: ProfileId? = null): List<Module> =
         add(profileModule(fixedProfileId))
         add(coreModule())
         add(syncModule())
+        // The two wires the application can sync over, and the choice between
+        // them. Added to this list, NOT included: the choice is made per
+        // request, and an included module would put the binary wire in a
+        // child scope the sync engine could not see.
+        add(syncWiresModule())
+        // The application-level workflows — the ones that coordinate several
+        // features at once. The profile content reset is the first of them: it
+        // reaches the tasks, the notes, the projects, the tags, the agenda views
+        // and the attachments in one transaction, which is a property of the
+        // product and not of any one feature.
+        add(applicationModule())
         // The refresh gesture's owner. Added to this list, NOT included: the
         // coordinator is a singleton that every screen's refresh asks, and an
         // included module would put it in a child scope where the sibling
@@ -80,7 +93,7 @@ fun domainModule(fixedProfileId: ProfileId? = null): List<Module> =
 
 /**
  * AI tools, GenUI, and AI use cases — platform-specific.
- * JVM: real Koog executor + all AI tools.
+ * JVM: the real model transport + all AI tools.
  * Android: stub (AI features disabled).
  */
 expect fun aiToolsModule(): Module

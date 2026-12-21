@@ -15,17 +15,21 @@ import com.singularity.todo.feature.calendar.presentation.viewmodel.CalendarView
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.fakes.FakeAuthRepository
+import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeReminderRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.Month
+import kotlinx.datetime.TimeZone
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -33,22 +37,30 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
 
 /**
  * Tests for [CalendarViewModel] intents and state transitions.
  *
  * ## Virtual-time note
  *
- * [FakeProfileAwareCurrentUser] starts collectors eagerly on `Dispatchers.Default`.
- * The test dispatcher cannot advance virtual time for that work, so the VM's state
- * may not transition from `Loading` to `Loaded` within the test. Tests focus on
- * verifying intent-handler logic (which is synchronous) and the Loading state.
+ * [FakeProfileAwareCurrentUser] starts collectors eagerly, so the calendar's data
+ * reaches the ViewModel without the test having to wait for anything: the state
+ * moves from `Loading` to `Loaded` as soon as the collector runs.
+ *
+ * The clock is read again once a minute, and the minute is a `delay` in the
+ * ViewModel's own scope: the tests that are about the clock advance the virtual
+ * time of the coroutine test scheduler, and no test waits on the wall clock.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @Tag("fast")
 class CalendarViewModelTest {
     private val testUserId = UserId("test-user")
     private val anchor = LocalDate(2026, Month.SEPTEMBER, 1)
+
+    /** A minute of the calendar's clock, in virtual milliseconds. */
+    private val aMinute = 60_000L
 
     private val fakeTaskRepo = FakeTaskRepository()
     private val fakeCurrentUser =
@@ -61,20 +73,24 @@ class CalendarViewModelTest {
         )
 
     // Must share the same ProfileAwareCurrentUser so that all internal collectors
-    // run on the test dispatcher — advanceUntilIdle() can then drive them to completion.
+    // run on the test dispatcher — the test scheduler can then drive them to completion.
     private val fakeReminderRepo = FakeReminderRepository(fakeCurrentUser)
 
     private fun createVm(
         initialDate: LocalDate = anchor,
         initialMode: CalendarViewMode = CalendarViewMode.MONTH,
         scope: CoroutineScope,
+        clock: FakeClock = FakeClock(Instant.parse("2026-09-01T00:00:00Z")),
     ) = CalendarViewModel(
         deps =
             CalendarDeps(
                 taskRepo = fakeTaskRepo,
                 reminderRepo = fakeReminderRepo,
                 logger = Logger.withTag("CalendarTest"),
-                today = anchor, // deterministic — same as anchor so date math is predictable
+                // Deterministic — the same moment as the anchor, so the date
+                // math is predictable and the now-line has a known hour.
+                clock = clock,
+                timeZone = TimeZone.UTC,
                 draftStore = FakeDraftStore(),
             ),
         initialDate = initialDate,
@@ -260,6 +276,131 @@ class CalendarViewModelTest {
             assertEquals(LocalDate(2026, Month.AUGUST, 1), vm.calendarState.value.anchor)
         }
 
+    // ─── the supported years are the end of the road ────────────────────────
+    //
+    // The calendar supports the years 1900 … 2200, and its month pager holds a page
+    // for every month of them. A month step past the end of that domain leaves the
+    // state on a month the pager has no page for: the data and the header move on,
+    // and the grid stays where it was.
+
+    @Test
+    fun `GoNext in MONTH at the last supported month stays there`() =
+        runTest {
+            val lastMonth = LocalDate(2200, Month.DECEMBER, 1)
+            val vm = createVm(scope = backgroundScope, initialDate = lastMonth, initialMode = CalendarViewMode.MONTH)
+
+            vm.onIntent(CalendarIntent.GoNext)
+
+            assertEquals(lastMonth, vm.calendarState.value.anchor)
+        }
+
+    @Test
+    fun `GoPrevious in MONTH at the first supported month stays there`() =
+        runTest {
+            val firstMonth = LocalDate(1900, Month.JANUARY, 1)
+            val vm = createVm(scope = backgroundScope, initialDate = firstMonth, initialMode = CalendarViewMode.MONTH)
+
+            vm.onIntent(CalendarIntent.GoPrevious)
+
+            assertEquals(firstMonth, vm.calendarState.value.anchor)
+        }
+
+    @Test
+    fun `GoNext in MONTH from the month before the last one reaches the last one`() =
+        runTest {
+            val vm =
+                createVm(
+                    scope = backgroundScope,
+                    initialDate = LocalDate(2200, Month.NOVEMBER, 1),
+                    initialMode = CalendarViewMode.MONTH,
+                )
+
+            vm.onIntent(CalendarIntent.GoNext)
+
+            assertEquals(LocalDate(2200, Month.DECEMBER, 1), vm.calendarState.value.anchor)
+        }
+
+    @Test
+    fun `GoPrevious in MONTH from the month after the first one reaches the first one`() =
+        runTest {
+            val vm =
+                createVm(
+                    scope = backgroundScope,
+                    initialDate = LocalDate(1900, Month.FEBRUARY, 1),
+                    initialMode = CalendarViewMode.MONTH,
+                )
+
+            vm.onIntent(CalendarIntent.GoPrevious)
+
+            assertEquals(LocalDate(1900, Month.JANUARY, 1), vm.calendarState.value.anchor)
+        }
+
+    @Test
+    fun `GoNext and GoPrevious in MONTH move exactly one month`() =
+        runTest {
+            val vm = createVm(scope = backgroundScope, initialDate = anchor, initialMode = CalendarViewMode.MONTH)
+
+            vm.onIntent(CalendarIntent.GoNext)
+            assertEquals(LocalDate(2026, Month.OCTOBER, 1), vm.calendarState.value.anchor)
+
+            vm.onIntent(CalendarIntent.GoPrevious)
+            assertEquals(LocalDate(2026, Month.SEPTEMBER, 1), vm.calendarState.value.anchor)
+        }
+
+    @Test
+    fun `the day and week views step past the supported years unchanged`() =
+        runTest {
+            val lastDay = LocalDate(2200, Month.DECEMBER, 31)
+            val dayVm = createVm(scope = backgroundScope, initialDate = lastDay, initialMode = CalendarViewMode.DAY)
+            dayVm.onIntent(CalendarIntent.GoNext)
+            assertEquals(LocalDate(2201, Month.JANUARY, 1), dayVm.calendarState.value.anchor)
+
+            val weekVm = createVm(scope = backgroundScope, initialDate = lastDay, initialMode = CalendarViewMode.WEEK)
+            weekVm.onIntent(CalendarIntent.GoNext)
+            assertEquals(LocalDate(2201, Month.JANUARY, 7), weekVm.calendarState.value.anchor)
+
+            val fourDaysVm =
+                createVm(scope = backgroundScope, initialDate = lastDay, initialMode = CalendarViewMode.FOUR_DAYS)
+            fourDaysVm.onIntent(CalendarIntent.GoNext)
+            assertEquals(LocalDate(2201, Month.JANUARY, 4), fourDaysVm.calendarState.value.anchor)
+        }
+
+    @Test
+    fun `the month view opens on the nearest supported month`() =
+        runTest {
+            val vm =
+                createVm(
+                    scope = backgroundScope,
+                    initialDate = LocalDate(2201, Month.JANUARY, 15),
+                    initialMode = CalendarViewMode.MONTH,
+                )
+
+            assertEquals(LocalDate(2200, Month.DECEMBER, 1), vm.calendarState.value.anchor)
+        }
+
+    @Test
+    fun `entering the month view from an anchor outside the supported years normalizes the month`() =
+        runTest {
+            val vm =
+                createVm(
+                    scope = backgroundScope,
+                    initialDate = LocalDate(2201, Month.JANUARY, 15),
+                    initialMode = CalendarViewMode.DAY,
+                )
+            runCurrent()
+
+            vm.onIntent(CalendarIntent.ViewModeChanged(CalendarViewMode.MONTH))
+            runCurrent()
+
+            assertEquals(CalendarViewMode.MONTH, vm.calendarState.value.viewMode)
+            assertEquals(LocalDate(2200, Month.DECEMBER, 1), vm.calendarState.value.anchor)
+
+            // The state names the same month the calendar shows: the header, the
+            // grid and the pager are one month, not three.
+            val loaded = assertIs<CalendarUiState.Loaded>(vm.stateFlow.value)
+            assertEquals("December 2200", loaded.headerLabel)
+        }
+
     @Test
     fun `GoNext moves anchor forward one day in DAY mode`() =
         runTest {
@@ -325,7 +466,12 @@ class CalendarViewModelTest {
             val taskId = TaskId.generate()
 
             vm.onIntent(CalendarIntent.TaskClicked(taskId))
-            advanceUntilIdle()
+            // runCurrent(), not advanceUntilIdle(): the calendar reads its
+            // clock once a minute, and a ticker that never runs out makes
+            // “advance until idle” a wait that never ends. What this
+            // test needs is the emission of the event, and that is a task of
+            // the current virtual moment.
+            runCurrent()
 
             val event = vm.events.first()
             assertIs<CalendarUiEvent.NavigateToTask>(event)
@@ -362,5 +508,151 @@ class CalendarViewModelTest {
             )
             val tasks = fakeTaskRepo.tasks.first()
             assertNotNull(tasks["t1"]?.completedAt)
+        }
+
+    // ─── the clock ─────────────────────────────────────────────────────────
+    //
+    // The calendar's "now" is a reading of the injected clock, and a screen
+    // left open has to keep telling the truth: a now-line that stops at the
+    // hour the calendar was opened at is a lie told by a calendar that looks
+    // alive. The clock is therefore read again every minute — whether or not
+    // the repository has anything to say.
+    //
+    // The repository is the quiet one in these tests on purpose: a repository
+    // that emitted every minute would hide the defect, because the emission
+    // would refresh the clock on the way through.
+    //
+    // Virtual time only: the minute is a delay in the ViewModel's own scope,
+    // and the test advances it with the coroutine test scheduler.
+
+    @Test
+    fun `the state's now follows the clock while the repository stays quiet`() =
+        runTest {
+            val clock = FakeClock(Instant.parse("2026-09-01T10:00:00Z"))
+            val vm = createVm(scope = backgroundScope, clock = clock)
+            runCurrent()
+
+            val loaded = vm.stateFlow.value
+            assertIs<CalendarUiState.Loaded>(loaded, "the calendar did not load")
+            assertEquals(LocalDateTime(2026, 9, 1, 10, 0), loaded.now)
+
+            // The clock moves; the repository says nothing at all.
+            clock.setNow(Instant.parse("2026-09-01T10:00:30Z"))
+            advanceTimeBy(aMinute + 1_000)
+            runCurrent()
+
+            val after = vm.stateFlow.value
+            assertIs<CalendarUiState.Loaded>(after)
+            assertEquals(
+                LocalDateTime(2026, 9, 1, 10, 0, 30),
+                after.now,
+                "the state did not follow the clock — nothing else would have refreshed it",
+            )
+        }
+
+    @Test
+    fun `the crossing of midnight moves today`() =
+        runTest {
+            val clock = FakeClock(Instant.parse("2026-09-01T23:59:30Z"))
+            val vm = createVm(scope = backgroundScope, clock = clock)
+            runCurrent()
+
+            val before = vm.stateFlow.value
+            assertIs<CalendarUiState.Loaded>(before)
+            assertEquals(LocalDate(2026, Month.SEPTEMBER, 1), before.today)
+
+            clock.setNow(Instant.parse("2026-09-02T00:00:30Z"))
+            advanceTimeBy(aMinute + 1_000)
+            runCurrent()
+
+            val after = vm.stateFlow.value
+            assertIs<CalendarUiState.Loaded>(after)
+            assertEquals(
+                LocalDate(2026, Month.SEPTEMBER, 2),
+                after.today,
+                "today is still the day the clock left behind",
+            )
+            assertEquals(LocalDate(2026, Month.SEPTEMBER, 2), after.now.date)
+        }
+
+    @Test
+    fun `the calendar does not have to be reopened for the clock to be read again`() =
+        runTest {
+            val clock = FakeClock(Instant.parse("2026-09-01T08:00:00Z"))
+            val vm = createVm(scope = backgroundScope, clock = clock)
+            runCurrent()
+            val before = vm.stateFlow.value
+            assertIs<CalendarUiState.Loaded>(before)
+
+            // No intent is sent: the same instance, still open, has to notice
+            // that the clock moved.
+            clock.setNow(Instant.parse("2026-09-01T08:05:00Z"))
+            advanceTimeBy(aMinute + 1_000)
+            runCurrent()
+
+            val after = vm.stateFlow.value
+            assertIs<CalendarUiState.Loaded>(after)
+            assertEquals(LocalDateTime(2026, 9, 1, 8, 5), after.now)
+        }
+
+    @Test
+    fun `the ticks do not ask the repository for its tasks again`() =
+        runTest {
+            val clock = FakeClock(Instant.parse("2026-09-01T10:00:00Z"))
+            val vm = createVm(scope = backgroundScope, clock = clock)
+            runCurrent()
+            assertIs<CalendarUiState.Loaded>(vm.stateFlow.value)
+            val callsAfterLoad = fakeTaskRepo.observeByFilterCalls
+
+            // Five minutes of ticks: the clock moves five times, and the
+            // calendar's query is opened once — not once per minute.
+            repeat(5) { minute ->
+                clock.advance(1.minutes)
+                advanceTimeBy(aMinute + 1_000)
+                runCurrent()
+                assertEquals(
+                    callsAfterLoad,
+                    fakeTaskRepo.observeByFilterCalls,
+                    "the minute $minute re-opened the calendar's query",
+                )
+            }
+        }
+
+    @Test
+    fun `the clock is not read again once the ViewModel's scope is closed`() =
+        runTest {
+            val clock = FakeClock(Instant.parse("2026-09-01T10:00:00Z"))
+            val scope = testScope(backgroundScope)
+            val vm =
+                CalendarViewModel(
+                    deps =
+                        CalendarDeps(
+                            taskRepo = fakeTaskRepo,
+                            reminderRepo = fakeReminderRepo,
+                            clock = clock,
+                            timeZone = TimeZone.UTC,
+                            logger = Logger.withTag("CalendarTest"),
+                            draftStore = FakeDraftStore(),
+                        ),
+                    initialDate = anchor,
+                    initialMode = CalendarViewMode.MONTH,
+                    scope = scope,
+                )
+            runCurrent()
+            val before = vm.stateFlow.value
+            assertIs<CalendarUiState.Loaded>(before)
+
+            scope.close()
+            clock.setNow(Instant.parse("2026-09-01T10:30:00Z"))
+            advanceTimeBy(aMinute + 1_000)
+            runCurrent()
+
+            val after = vm.stateFlow.value
+            assertIs<CalendarUiState.Loaded>(after)
+            assertEquals(
+                before.now,
+                after.now,
+                "the clock was still read after the ViewModel's scope was closed",
+            )
         }
 }

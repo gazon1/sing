@@ -16,7 +16,10 @@ plugins {
 }
 
 kotlin {
-    jvmToolchain(17)
+    // 21, not 17 (ADR 2026-12-17-the-build-needs-one-jdk-not-a-portal-plugin).
+    // The whole build asks for one JDK, and 21 is the one that needs no
+    // portal: the daemon JVM criteria provision it, and CI installs it.
+    jvmToolchain(21)
 }
 
 dependencies {

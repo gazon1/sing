@@ -1,0 +1,141 @@
+# Backup: an archive the app cannot read leaves the profile alone.
+#
+# Covers: seed a task -> Restore -> pick a file that is not an archive -> the
+# app says what is wrong and the profile is unchanged -> pick an archive whose
+# payload schema is newer than this app says -> the same.
+#
+# Two failures, two shapes: a file that is not an archive at all, and an
+# archive whose payload this app is too old to read. The second is the one that
+# matters in the field - an archive written by a newer build must be refused
+# with words that say so, and must be refused *before* anything is written.
+#
+# The two files are not made by the app: it writes well-formed archives, so
+# the malformed ones are placed on the device before the run. The recipe is
+# below - it is two commands and a file, and the file is the only thing the
+# flow needs that the app cannot produce.
+#
+#   python3 -c "open('/tmp/not-an-archive.zip','w').write('this is not a zip')"
+#   adb -s emulator-5554 push /tmp/not-an-archive.zip /sdcard/Download/
+#
+#   python3 - <<'EOF'
+#   import json, zipfile
+#   manifest = {
+#       "formatVersion": 1, "appName": "singularity-todo",
+#       "appVersion": "99.0.0", "createdAtEpochMillis": 0, "userIdHash": "",
+#       "schemaVersion": 99, "entityCounts": {}, "payloadChecksum": "",
+#   }
+#   with zipfile.ZipFile('/tmp/future-schema.zip', 'w') as z:
+#       z.writestr('manifest.json', json.dumps(manifest))
+#       z.writestr('payload.json', '{}')
+#   EOF
+#   adb -s emulator-5554 push /tmp/future-schema.zip /sdcard/Download/
+#
+# The flow is `manual`: it needs the files above, so the nightly suite cannot
+# run it as it stands - it would fail on a device that has never seen them.
+#
+# прогнан на устройстве: да (2026-12-10) — Medium_Phone (эмулятор, API 36),
+# сборка 10cdb4da754; maestro 2.10.0, три прогона подряд.
+#
+# The picker lists Downloads by the moment a file was last touched, so the two
+# files pushed by hand sit below the archives the app itself wrote - the flow
+# scrolls to the file it names instead of hoping the file is on the first
+# screen.
+appId: com.singularity.todo
+name: backup-invalid-archive
+tags:
+  - manual
+  - backup
+---
+- runFlow: ../../helpers/launch-clean.yaml
+
+# ── A task that must survive the two failures ──────────────────────────────
+- runFlow:
+    file: ../../helpers/seed.yaml
+    env:
+      QUERY: "task=BackupInvalidTask"
+- tapOn:
+    id: nav_tab_inbox
+- extendedWaitUntil:
+    visible:
+      id: task_item_backupinvalidtask
+    timeout: 8000
+
+# ── A file that is not an archive ──────────────────────────────────────────
+- runFlow: ../../helpers/open-settings.yaml
+- runFlow:
+    file: ../../helpers/settings-tab.yaml
+    env:
+      SETTINGS_TAB: settings_tab_backup
+- extendedWaitUntil:
+    visible:
+      id: backup_restore_button
+    timeout: 8000
+- tapOn:
+    id: backup_restore_button
+# The picker lists Downloads by the moment a file was last touched, and the
+# archives the app itself wrote sit above the two pushed by hand - so the file
+# the flow names is not on the first screen. The flow scrolls to it instead of
+# hoping it is there: the name is a regex, and it matches the whole name, so
+# it names the tile and not the preview icon's description.
+- scrollUntilVisible:
+    element:
+      text: 'not-an-archive\.zip'
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    text: 'not-an-archive\.zip'
+- extendedWaitUntil:
+    visible:
+      id: dialog_confirm
+    timeout: 8000
+- tapOn:
+    id: dialog_confirm
+# The app says what is wrong instead of failing quietly: the failure is an
+# error dialog, and the profile behind it is untouched.
+- extendedWaitUntil:
+    visible:
+      id: result_dialog
+    timeout: 20000
+- tapOn:
+    id: result_dialog_confirm
+
+# ── An archive from a newer build ──────────────────────────────────────────
+- extendedWaitUntil:
+    visible:
+      id: backup_restore_button
+    timeout: 8000
+- tapOn:
+    id: backup_restore_button
+- scrollUntilVisible:
+    element:
+      text: 'future-schema\.zip'
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    text: 'future-schema\.zip'
+- extendedWaitUntil:
+    visible:
+      id: dialog_confirm
+    timeout: 8000
+- tapOn:
+    id: dialog_confirm
+- extendedWaitUntil:
+    visible:
+      id: result_dialog
+    timeout: 20000
+- tapOn:
+    id: result_dialog_confirm
+
+# ── The profile is as it was ───────────────────────────────────────────────
+- tapOn:
+    id: nav_tab_inbox
+- extendedWaitUntil:
+    visible:
+      id: task_item_backupinvalidtask
+    timeout: 8000
+
+# ── Leave the device as the flow found it ─────────────────────────────────
+- runFlow:
+    file: ../../helpers/seed.yaml
+    env:
+      QUERY: "cleanup=BackupInvalidTask"

@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package buf.fixture.v1;
+
+// A new field with a new number: the additive change a client can ignore.
+message Fixture {
+  int64 lsn = 1;
+  string document_id = 2;
+  optional string summary = 3;
+  Kind kind = 4;
+  string extra = 5;
+}
+
+enum Kind {
+  KIND_UNSPECIFIED = 0;
+  KIND_TEXT = 1;
+  KIND_BLOB = 2;
+}

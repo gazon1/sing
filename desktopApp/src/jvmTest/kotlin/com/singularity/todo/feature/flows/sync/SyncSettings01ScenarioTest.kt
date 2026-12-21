@@ -9,6 +9,7 @@ import com.singularity.todo.core.sync.SyncStateRepository
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.test.fakes.FakeAppDatabase
 import com.singularity.todo.test.fakes.FakeSyncRepository
+import com.singularity.todo.test.helpers.DESKTOP_CONDITION_TIMEOUT_MS
 import com.singularity.todo.test.helpers.assertTagDisplayed
 import com.singularity.todo.test.helpers.clickContentDescriptionScrolled
 import com.singularity.todo.test.helpers.clickSettingsTab
@@ -37,6 +38,7 @@ import kotlin.test.Test
 @OptIn(ExperimentalTestApi::class)
 @Tag("slow")
 @Tag("slow:compose")
+@Tag("slow:load")
 class SyncSettings01ScenarioTest {
     @Test
     @DisplayName("the interval row cycles its value when it is tapped")
@@ -83,9 +85,16 @@ class SyncSettings01ScenarioTest {
         lateinit var selectedInterval: String
 
         runDesktopAppTest(overrides = overrides) { koin ->
+            val scope = SyncScope("user-1", "profile-1")
+            val stateRepository = koin.get<SyncStateRepository>()
+            // The screen starts with auto-sync off, and an adopted per-scope row
+            // inherits the legacy preference rather than inventing a default. Seed
+            // the precondition this scenario claims, then wait for it to reach the UI.
+            stateRepository.setAutoSyncEnabled(scope, true)
             openSyncSettings()
-            // Auto-sync is on by default for a fresh scope; changing the interval while
-            // it is enabled must re-arm scheduled sync immediately (the "applied" proof).
+            awaitSettingsLoaded()
+            // Changing the interval while auto-sync is enabled must re-arm scheduled
+            // sync immediately (the "applied" proof).
             val before = intervalValue()
             val scheduledBeforeChange = sync.scheduledIntervals.size
             clickTag(TestTags.Sync.INTERVAL_ROW)
@@ -98,7 +107,7 @@ class SyncSettings01ScenarioTest {
             val expectedMinutes = minutesOf(selectedInterval)
             waitUntil(
                 conditionDescription = "interval change re-arms scheduled sync with $expectedMinutes min",
-                timeoutMillis = 10_000,
+                timeoutMillis = DESKTOP_CONDITION_TIMEOUT_MS,
             ) {
                 sync.scheduledIntervals.drop(scheduledBeforeChange).any {
                     it.inWholeMinutes.toInt() == expectedMinutes
@@ -108,10 +117,8 @@ class SyncSettings01ScenarioTest {
             // The ViewModel persists the interval asynchronously, while re-arming is
             // synchronous. Wait for the DB write before leaving this mount so the reload
             // boundary below proves persistence, not a scheduler-only race.
-            val stateRepository = koin.get<SyncStateRepository>()
-            val scope = SyncScope("user-1", "profile-1")
             val persisted =
-                withTimeoutOrNull(10_000) {
+                withTimeoutOrNull(DESKTOP_CONDITION_TIMEOUT_MS) {
                     while (persistedMinutes(stateRepository, scope) != expectedMinutes) {
                         delay(50)
                     }
@@ -127,6 +134,7 @@ class SyncSettings01ScenarioTest {
         // flow cannot make.
         runDesktopAppTest(overrides = overrides) {
             openSyncSettings()
+            awaitSettingsLoaded()
             val reloaded = intervalValue()
             check(reloaded == selectedInterval) {
                 "interval did not survive restart/reload: expected $selectedInterval, got $reloaded"
@@ -139,6 +147,16 @@ class SyncSettings01ScenarioTest {
         clickContentDescriptionScrolled("Settings")
         clickSettingsTab("Sync")
         assertTagDisplayed(TestTags.Sync.INTERVAL_ROW)
+    }
+
+    /** The interval row can be drawn before the per-scope sync setting arrives. */
+    private fun DesktopComposeUiTest.awaitSettingsLoaded() {
+        waitUntil(
+            conditionDescription = "sync settings have loaded with automatic sync on",
+            timeoutMillis = DESKTOP_CONDITION_TIMEOUT_MS,
+        ) {
+            textsOfTag(TestTags.Sync.INTERVAL_ROW).any { it.startsWith("Tap to cycle through ") }
+        }
     }
 
     private fun DesktopComposeUiTest.intervalValue(): String? = textsOfTag(TestTags.Sync.INTERVAL_ROW).lastOrNull()

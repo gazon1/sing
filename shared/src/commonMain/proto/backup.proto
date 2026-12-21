@@ -1,0 +1,335 @@
+syntax = "proto3";
+
+package com.singularity.todo.core.backup;
+
+// The Protobuf backup payload — the mirror of BackupPayload.
+//
+// ## What this file is
+//
+// One message per row type of the payload, and one message that holds the
+// lists. The mirror is exact: every field of every row type is here, with the
+// same name and the same meaning, so that a payload written in JSON and a
+// payload written here say the same thing.
+//
+// ## The rules the schema follows
+//
+// - Field numbers are immutable. A number that is taken stays with the field
+//   that had it; a field that is removed leaves its number reserved.
+// - Every field has presence. Every scalar is optional, so "the row does not
+//   carry this" and "the row carries the default" are two different things.
+// - The names the format owns travel as they are. A priority, a workflow
+//   state, a chat role: these are the format's own words (none, next_up,
+//   user), not the names of the Kotlin constants, and they are carried as
+//   strings so that a value this build does not know is still carried whole.
+// - The times travel as they travel in the JSON payload: HH:mm:ss.
+// - The versions are separate. schema_version is the shape of the rows (the
+//   same number the JSON payload carries); payload_schema_version is the shape
+//   of this schema and moves on its own.
+//
+// ## The rule that goes with the versions
+//
+// **Any change to this file raises BackupFormat.protobuf_schema_version.**
+//
+// The number is what the reader is routed by, and a reader that meets a
+// payload of a version it does not read refuses it — before it reads a byte
+// of the rows. A schema that changes without the number moving is a schema
+// whose rows are read as if they meant what this build knows: the fields
+// that are new are dropped on the way through, and the archive restores
+// without saying that it lost them.
+//
+// Adding a field is a change of the schema, and raises the number like any
+// other: an archive written by the newer build is refused by the older one
+// rather than read with the new field missing. The number is not the version
+// of the application and not the version of the rows — see
+// BackupFormat.json_schema_version for the shape of the rows themselves.
+//
+// ## The reader
+//
+// The reader is routed by the manifest, never by the bytes: the manifest says
+// which encoding the payload is in, and the payload says which version of this
+// schema it is. An archive whose manifest does not say is a legacy archive,
+// and it is read as one.
+
+message BackupPayloadProto {
+  // The shape of the rows — the same number the JSON payload carries.
+  optional int32 schema_version = 1;
+  // The shape of this schema. Independent of schema_version on purpose: the
+  // rows and the encoding of the rows are two different contracts.
+  optional int32 payload_schema_version = 2;
+
+  repeated TaskProto tasks = 3;
+  repeated NoteProto notes = 4;
+  repeated ProjectProto projects = 5;
+  repeated TagProto tags = 6;
+  repeated AttachmentProto attachments = 7;
+  repeated AttachmentAnnotationProto attachment_annotations = 8;
+  repeated TaskTagProto task_tags = 9;
+  repeated TaskDependencyProto task_dependencies = 10;
+  repeated AgendaViewProto agenda_views = 11;
+  repeated TaskReminderProto task_reminders = 12;
+  repeated ProjectReminderProto project_reminders = 13;
+  repeated ChecklistItemProto checklist_items = 14;
+  repeated TagGroupProto tag_groups = 15;
+  repeated ProjectTagGroupProto project_tag_groups = 16;
+  repeated SavedSearchProto saved_searches = 17;
+  repeated TimeEntryProto time_entries = 18;
+  repeated ProfileProto profiles = 19;
+  repeated ChatConversationProto chat_conversations = 20;
+  repeated ChatMessageProto chat_messages = 21;
+
+  // The rows that are gone, by kind. A removal is a key, not a row.
+  repeated RemovalProto removals = 22;
+}
+
+// The rows that are not there any more, of one kind.
+//
+// The kind is the name of the row's kind — the same name the JSON payload
+// writes as the key of its removal map.
+message RemovalProto {
+  optional string kind = 1;
+  repeated string ids = 2;
+}
+
+message TaskProto {
+  optional string id = 1;
+  optional string title = 2;
+  optional string description = 3;
+  optional string description_html = 4;
+  // The format's own name of the priority: none, low, medium, high, urgent.
+  optional string priority = 5;
+  // task or note.
+  optional string kind = 6;
+  optional string project_id = 7;
+  optional string parent_task_id = 8;
+  optional int32 sort_order = 9;
+  optional string due_date = 10;
+  // HH:mm:ss.
+  optional string due_time = 11;
+  optional string start_date = 12;
+  optional string start_time = 13;
+  optional string end_date = 14;
+  optional string end_time = 15;
+  optional int64 accent_color = 16;
+  optional string emoji = 17;
+  optional int64 completed_at = 18;
+  optional bool someday = 19;
+  optional int64 archived_at = 20;
+  optional bool is_pinned = 21;
+  optional int32 estimate_minutes = 22;
+  optional string recurrence_rule = 23;
+  optional string series_id = 24;
+  // open, next_up or in_progress.
+  optional string workflow_state = 25;
+  repeated string outgoing_links = 26;
+  repeated string ai_suppressed_tag_ids = 27;
+  optional int64 created_at = 28;
+  optional int64 updated_at = 29;
+}
+
+message NoteProto {
+  optional string id = 1;
+  optional string title = 2;
+  optional string body_markdown = 3;
+  optional string body_html = 4;
+  optional bool is_folder = 5;
+  // plain, daily or template.
+  optional string kind = 6;
+  optional string parent_note_id = 7;
+  optional bool is_pinned = 8;
+  optional int64 pinned_at = 9;
+  optional int32 color = 10;
+  optional int32 sort_order = 11;
+  optional int32 word_count = 12;
+  optional int32 char_count = 13;
+  repeated string outgoing_links = 14;
+  optional string task_id = 15;
+  optional string project_id = 16;
+  optional int64 created_at = 17;
+  optional int64 updated_at = 18;
+  optional int64 deleted_at = 19;
+  optional int64 archived_at = 20;
+}
+
+message ProjectProto {
+  optional string id = 1;
+  optional string name = 2;
+  optional int32 color = 3;
+  optional string icon = 4;
+  optional string description = 5;
+  optional int64 created_at = 6;
+  optional int64 updated_at = 7;
+  optional bool is_default = 8;
+  optional string due_date = 9;
+  optional string team = 10;
+  optional bool is_deleted = 11;
+  optional int64 deleted_at = 12;
+  optional string parent_id = 13;
+  optional int32 sort_order = 14;
+  optional string idempotency_key = 15;
+  optional string external_id = 16;
+  optional int64 closed_at = 17;
+}
+
+message TagProto {
+  optional string id = 1;
+  optional string name = 2;
+  optional int32 color = 3;
+  optional int64 created_at = 4;
+  optional int64 updated_at = 5;
+  optional string group_id = 6;
+  optional int32 sort_order = 7;
+  optional int64 deleted_at = 8;
+}
+
+message AttachmentProto {
+  optional string id = 1;
+  optional string task_id = 2;
+  optional string type = 3;
+  optional string url = 4;
+  optional string title = 5;
+  optional string local_path = 6;
+  optional string remote_url = 7;
+  optional int64 file_size_bytes = 8;
+  optional string mime_type = 9;
+  optional string checksum = 10;
+  optional string sync_status = 11;
+  optional int64 created_at = 12;
+  optional int64 updated_at = 13;
+  optional int64 deleted_at = 14;
+}
+
+message AttachmentAnnotationProto {
+  optional string id = 1;
+  optional string attachment_id = 2;
+  optional int32 range_start = 3;
+  optional int32 range_end = 4;
+  optional string quote = 5;
+  optional string note = 6;
+  optional int64 created_at = 7;
+  optional int64 updated_at = 8;
+  optional int64 deleted_at = 9;
+}
+
+message TaskTagProto {
+  optional string task_id = 1;
+  optional string tag_id = 2;
+}
+
+message TaskDependencyProto {
+  optional string task_id = 1;
+  optional string depends_on_task_id = 2;
+  // BLOCKS, FOLLOWS_UP or DUPLICATES.
+  optional string verb = 3;
+}
+
+message AgendaViewProto {
+  optional string id = 1;
+  optional string name = 2;
+  optional string sections_json = 3;
+  optional int64 created_at = 4;
+  optional int64 updated_at = 5;
+}
+
+message TaskReminderProto {
+  optional string id = 1;
+  optional string task_id = 2;
+  // gentle or annoying.
+  optional string type = 3;
+  optional int32 offset_minutes = 4;
+  optional int64 fire_at = 5;
+  optional string recurring_pattern = 6;
+  optional string view_id = 7;
+  optional int64 last_fired_at = 8;
+  optional int64 created_at = 9;
+  optional int64 updated_at = 10;
+}
+
+message ProjectReminderProto {
+  optional string id = 1;
+  optional string project_id = 2;
+  optional int64 fire_at = 3;
+  optional int64 last_fired_at = 4;
+  optional int64 created_at = 5;
+  optional int64 updated_at = 6;
+}
+
+message ChecklistItemProto {
+  optional string id = 1;
+  optional string task_id = 2;
+  optional string title = 3;
+  optional bool is_completed = 4;
+  optional int32 sort_order = 5;
+  optional int64 created_at = 6;
+  optional int64 updated_at = 7;
+  optional string checked_by = 8;
+  optional int64 checked_at = 9;
+  optional int32 row_version = 10;
+}
+
+message TagGroupProto {
+  optional string id = 1;
+  optional string name = 2;
+  optional int32 color = 3;
+  optional int64 created_at = 4;
+  optional int64 updated_at = 5;
+  optional int64 deleted_at = 6;
+}
+
+message ProjectTagGroupProto {
+  optional string project_id = 1;
+  optional string tag_group_id = 2;
+}
+
+message SavedSearchProto {
+  optional string id = 1;
+  optional string name = 2;
+  optional string query_string = 3;
+  optional int64 created_at = 4;
+  optional int64 updated_at = 5;
+}
+
+message TimeEntryProto {
+  optional string id = 1;
+  optional string task_id = 2;
+  optional int64 started_at = 3;
+  optional int64 ended_at = 4;
+  // Work or Recording.
+  optional string kind = 5;
+  // Timer, Manual, Pomodoro or AiProposal.
+  optional string source = 6;
+  optional string note = 7;
+  optional int64 created_at = 8;
+  optional int64 updated_at = 9;
+  optional int64 deleted_at = 10;
+}
+
+message ProfileProto {
+  optional string id = 1;
+  optional string name = 2;
+  optional string emoji = 3;
+  optional int32 color_idx = 4;
+  optional bool is_default = 5;
+  optional int64 created_at = 6;
+  optional int64 updated_at = 7;
+  optional string user_id = 8;
+}
+
+message ChatConversationProto {
+  optional string id = 1;
+  optional int64 created_at = 2;
+  optional int64 updated_at = 3;
+}
+
+message ChatMessageProto {
+  optional string id = 1;
+  optional string conversation_id = 2;
+  // user or assistant.
+  optional string role = 3;
+  optional string content = 4;
+  // completed or interrupted.
+  optional string status = 5;
+  optional int32 position = 6;
+  optional int64 created_at = 7;
+  optional int64 updated_at = 8;
+}
+

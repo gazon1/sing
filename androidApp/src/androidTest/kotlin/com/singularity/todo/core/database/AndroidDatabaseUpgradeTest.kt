@@ -10,7 +10,9 @@ import androidx.test.filters.MediumTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.singularity.todo.core.database.contract.createSqlDriver
 import com.singularity.todo.core.error.runCatchingCancellable
+import com.singularity.todo.core.settings.ThemeMode
 import com.singularity.todo.testing.InstrumentedTestBase
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
@@ -21,6 +23,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * A populated database, carried from the oldest supported schema to the head — on a device.
@@ -142,6 +145,230 @@ class AndroidDatabaseUpgradeTest : InstrumentedTestBase() {
 
             assertTheRelationshipsSurvived(head)
         }
+
+    /**
+     * The schema the last published release wrote, carried to the head on a device.
+     *
+     * The two fixtures above answer older questions. This one answers the question
+     * an existing installation asks: the release a user is running today is v54, and
+     * the update the runbook tells people to do installs a newer build over it.
+     */
+    @Test
+    fun theReleasedSchemaReachesTheHeadWithTheDataItHeld() =
+        runBlocking {
+            val attachment = attachmentFile()
+            plant(RELEASED_VERSION, releasedStatements(), attachment)
+
+            val head = openHead()
+
+            assertTheSchemaIsTheHeadSchema(head)
+            assertTheReleasedRowsSurvived(head)
+            assertTheReleasedLinksSurvived(head)
+            assertTheAttachmentFileSurvived(head, attachment)
+        }
+
+    /**
+     * A database at the released schema whose `tasks` table is missing is refused, not wiped.
+     *
+     * The first step of the chain adds a column to that table, so a database without it
+     * cannot be carried. The refusal has to be a refusal: the rows that are still there
+     * have to stay there, and no empty database may appear in their place.
+     */
+    @Test
+    fun theIncompleteDatabaseAtTheReleasedSchemaIsRefusedNotWiped() =
+        runBlocking {
+            plant(RELEASED_VERSION, releasedStatements())
+            dropTable(fixtureFile(), "tasks")
+
+            val failure =
+                runCatching {
+                    openHead()
+                }.exceptionOrNull()
+            assertTrue(
+                "a database the chain cannot carry must be refused, was: $failure",
+                failure != null,
+            )
+            assertTrue(
+                "the refusal has to say something — a silent failure reads as an empty account",
+                failure?.message.orEmpty().isNotEmpty(),
+            )
+            assertEquals(
+                "a database the chain cannot carry must still hold its rows — a refusal is not a wipe",
+                "Kitchen plan",
+                rawText("SELECT title FROM notes WHERE id = 'n1'"),
+            )
+        }
+
+    /**
+     * The setting the user changed survives the upgrade, on a device.
+     *
+     * The database is only half of what an update touches. The settings live in a
+     * file of their own, and a user who chose the dark theme must still be in it
+     * after a newer build was installed over them — the migration chain never sees
+     * that file, so a chain that is right can still leave the user in the light
+     * theme without anything failing.
+     *
+     * The file is the one the app writes on a device —
+     * `filesDir/user_settings.preferences_pb` — and the value is written and read
+     * through the production repository, so the guard is about the app's own
+     * behaviour and not about a test-only store.
+     */
+    @Test
+    fun theUserSettingSurvivesTheUpgrade() =
+        runBlocking {
+            val appearance = DeviceUserSettings.appearance()
+            val themeBefore = appearance.themeMode.first()
+            try {
+                appearance.setThemeMode(ThemeMode.Dark)
+
+                plant(RELEASED_VERSION, releasedStatements())
+                openHead()
+
+                assertEquals(
+                    "the theme the user chose must survive the upgrade — the settings file is not " +
+                        "the database's business, and an update that loses it loses the user's choice",
+                    ThemeMode.Dark,
+                    DeviceUserSettings.readThemeMode(context),
+                )
+            } finally {
+                // The theme the device had before this test — the app under test keeps
+                // using it, and a test that left the device in a dark theme would change
+                // what the tests after it see.
+                appearance.setThemeMode(themeBefore)
+            }
+        }
+
+    /** The rows of the profile, with the values that are not the defaults. */
+    private suspend fun assertTheReleasedRowsSurvived(head: AppDatabase) {
+        assertTheReleasedTaskRowsSurvived(head)
+        assertTheReleasedArrangedRowsSurvived(head)
+    }
+
+    /** The tasks: the values a user set on them, and the column the chain added. */
+    private suspend fun assertTheReleasedTaskRowsSurvived(head: AppDatabase) {
+        assertEquals(
+            "the task, its priority, its dates and its pin — the values a user set",
+            "Pay the rent|High|2026-12-20|2026-12-18|1",
+            text(
+                head,
+                "SELECT title || '|' || priority || '|' || due_date || '|' || start_date || '|' || is_pinned " +
+                    "FROM tasks WHERE id = 't1'",
+            ),
+        )
+        assertEquals(
+            "the subtask still hangs under its task — the hierarchy is a link, not a title",
+            "t1",
+            text(head, "SELECT parent_task_id FROM tasks WHERE id = 't2'"),
+        )
+        assertEquals(
+            "the finished task is still finished",
+            "1500",
+            text(head, "SELECT completed_at FROM tasks WHERE id = 't3'"),
+        )
+        assertEquals(
+            "the deferred task is still deferred",
+            "1",
+            text(head, "SELECT someday FROM tasks WHERE id = 't4'"),
+        )
+        assertEquals(
+            "the column the chain added must have its default on the rows that were there before it",
+            "0",
+            text(head, "SELECT sort_order FROM tasks WHERE id = 't1'"),
+        )
+    }
+
+    /** The rows around the tasks: the profile, and everything a user arranged. */
+    private suspend fun assertTheReleasedArrangedRowsSurvived(head: AppDatabase) {
+        assertEquals(
+            "the project still hangs under its parent project",
+            "p0",
+            text(head, "SELECT parent_id FROM projects WHERE id = 'p1'"),
+        )
+        assertEquals(
+            "the project's own fields — its name, its icon and its description",
+            "Kitchen|🍳|The room we rebuilt",
+            text(head, "SELECT name || '|' || icon || '|' || description FROM projects WHERE id = 'p1'"),
+        )
+        assertEquals("the profile the rows belong to", "Work", text(head, "SELECT name FROM profiles WHERE id = 'pr1'"))
+        assertEquals(
+            "the note still points at its task and its project",
+            "t1|p1",
+            text(head, "SELECT task_id || '|' || project_id FROM notes WHERE id = 'n1'"),
+        )
+        assertEquals(
+            "the note inside the note",
+            "n1",
+            text(head, "SELECT parent_note_id FROM notes WHERE id = 'n2'"),
+        )
+        assertEquals(
+            "the tag's own fields — its name, its normalised name and its colour",
+            "Errands|errands|2",
+            text(head, "SELECT name || '|' || name_normalized || '|' || color FROM tags WHERE id = 'g1'"),
+        )
+        assertEquals(
+            "the reminder, its task and its offset",
+            "r1|t1|30",
+            text(head, "SELECT id || '|' || task_id || '|' || offset_minutes FROM task_reminders WHERE id = 'r1'"),
+        )
+        assertEquals(
+            "the checklist row and the task it belongs to",
+            "c1|t1",
+            text(head, "SELECT id || '|' || task_id FROM checklist_items WHERE id = 'c1'"),
+        )
+        assertEquals(
+            "the saved search",
+            "Rent|rent",
+            text(head, "SELECT name || '|' || query_string FROM saved_searches WHERE id = 's1'"),
+        )
+        assertEquals("the agenda view", "My day", text(head, "SELECT name FROM agenda_views WHERE id = 'av1'"))
+        assertEquals(
+            "the saved view's own definition — a setting the user arranged, not a row of content",
+            "My day|{\"title\":\"My day\",\"sections\":[]}",
+            text(head, "SELECT name || '|' || sections_json FROM agenda_views WHERE id = 'av1'"),
+        )
+        assertEquals(
+            "the time entry, its task and its kind",
+            "te1|t1|Work",
+            text(head, "SELECT id || '|' || task_id || '|' || kind FROM time_entries WHERE id = 'te1'"),
+        )
+    }
+
+    /** The links between the rows: the rows are there, but are they still connected? */
+    private suspend fun assertTheReleasedLinksSurvived(head: AppDatabase) {
+        assertEquals(
+            "the tag the task carries — the join table is what a tag on a task is",
+            "g1",
+            text(head, "SELECT tag_id FROM task_tags WHERE task_id = 't1'"),
+        )
+        assertEquals(
+            "the dependency between two tasks",
+            "t3|t1|BLOCKS",
+            text(head, "SELECT task_id || '|' || depends_on_task_id || '|' || verb FROM task_dependencies"),
+        )
+        assertEquals(
+            "no foreign key may be broken after the upgrade",
+            "0",
+            text(head, "SELECT COUNT(*) FROM pragma_foreign_key_check"),
+        )
+    }
+
+    /** The attachment row, and the bytes of the file that row names. */
+    private suspend fun assertTheAttachmentFileSurvived(
+        head: AppDatabase,
+        attachment: File,
+    ) {
+        assertEquals(
+            "the attachment row, its size and its type",
+            "receipt.pdf|13|application/pdf",
+            text(head, "SELECT title || '|' || file_size_bytes || '|' || mime_type FROM attachments WHERE id = 'a1'"),
+        )
+        assertEquals(
+            "the bytes of the attachment file must be the bytes the upgrade found — the row " +
+                "surviving is not the attachment surviving",
+            sha256(ATTACHMENT_BYTES),
+            sha256(attachment.readBytes()),
+        )
+    }
 
     /**
      * The links the step that rebuilds the `tasks` table can lose.
@@ -516,6 +743,7 @@ class AndroidDatabaseUpgradeTest : InstrumentedTestBase() {
     private suspend fun plant(
         version: Int,
         statements: List<String>,
+        attachment: File? = null,
     ) {
         deleteFixtureFiles()
         fixtureFile().parentFile?.mkdirs()
@@ -524,10 +752,40 @@ class AndroidDatabaseUpgradeTest : InstrumentedTestBase() {
             for (statement in statements) {
                 connection.execSQL(statement)
             }
+            if (attachment != null) {
+                connection.execSQL(
+                    "UPDATE attachments SET local_path = '${attachment.absolutePath}', " +
+                        "checksum = '${sha256(ATTACHMENT_BYTES)}' WHERE id = 'a1'",
+                )
+            }
         } finally {
             connection.close()
         }
     }
+
+    /**
+     * Drops a table of the planted database.
+     *
+     * The file is opened for writing without Room's runtime: the point is to make the
+     * database incomplete *before* the chain sees it.
+     */
+    private fun dropTable(
+        file: File,
+        table: String,
+    ) {
+        val connection = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
+        connection.use { it.execSQL("DROP TABLE $table") }
+    }
+
+    /** The file the attachment row names, with the bytes it must still hold after the upgrade. */
+    private fun attachmentFile(): File = File(context.filesDir, "receipt.pdf").apply { writeBytes(ATTACHMENT_BYTES) }
+
+    /** The SHA-256 of the bytes, as the attachment row stores it. */
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest
+            .getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { it.toUByte().toString(16).padStart(2, '0') }
 
     /**
      * The rows a user of the oldest supported schema would have had.
@@ -545,6 +803,14 @@ class AndroidDatabaseUpgradeTest : InstrumentedTestBase() {
      * tiers, so the two cannot carry different databases and call it the same claim.
      */
     private fun relationshipStatements(): List<String> = statementsOf(RELATIONSHIP_FIXTURE_ASSET)
+
+    /**
+     * The rows a user of the last published release would have had.
+     *
+     * They live in their own file, which the JVM tier reads too — the same rows on both
+     * tiers, so the two cannot carry different databases and call it the same claim.
+     */
+    private fun releasedStatements(): List<String> = statementsOf(RELEASED_FIXTURE_ASSET)
 
     /** The statements of a fixture asset, in the order they are planted. */
     private fun statementsOf(asset: String): List<String> =
@@ -596,5 +862,14 @@ class AndroidDatabaseUpgradeTest : InstrumentedTestBase() {
 
         /** The version whose rows carry the dependencies, the profiles and the links. */
         const val RELATIONSHIP_VERSION = 45
+
+        /** The schema the last published release wrote — v0.2.2 shipped v54. */
+        const val RELEASED_VERSION = 54
+
+        /** The rows of the fixture of the last published release, as an asset of the test APK. */
+        const val RELEASED_FIXTURE_ASSET = "released-v54.sql"
+
+        /** The bytes of the attachment file the row names. */
+        val ATTACHMENT_BYTES = "%PDF-1.4 rent".toByteArray(Charsets.US_ASCII)
     }
 }

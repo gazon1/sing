@@ -3,8 +3,10 @@ package com.singularity.todo.feature.profile
 import com.singularity.todo.core.auth.CurrentUser
 import com.singularity.todo.core.coroutines.createBackgroundScope
 import com.singularity.todo.core.database.ProfileDao
+import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.observability.crashReportingFailureHandler
+import com.singularity.todo.core.repository.CurrentUserContext
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.feature.profile.presentation.AccountSettingsViewModel
 import com.singularity.todo.feature.profile.presentation.ChangePasswordViewModel
@@ -56,8 +58,20 @@ fun profileModule(fixedProfileId: ProfileId? = null): Module =
                     clock = clock,
                     scope = scope,
                     fixedProfileId = fixedProfileId,
-                    contentResetterProvider = { get<com.singularity.todo.core.wipe.ContentResetter>() },
-                    currentUserProvider = { get<ProfileAwareCurrentUser>() },
+                    collaborators =
+                        ProfileRepositoryCollaborators(
+                            contentResetterProvider = { get<com.singularity.todo.core.wipe.ContentResetter>() },
+                            currentUserProvider = { get<ProfileAwareCurrentUser>() },
+                            syncOutboxDaoProvider = { get<com.singularity.todo.core.sync.SyncOutboxDao>() },
+                            unitOfWorkProvider = { getOrNull<UnitOfWork>() },
+                            // The queue the profile's own document is written to. A
+                            // provider and not the repository itself: the profile
+                            // repository and the sync engine reach each other (the
+                            // engine writes the documents the profile repository
+                            // stores), and a direct dependency would close the loop
+                            // at construction time.
+                            syncRepositoryProvider = { getOrNull<com.singularity.todo.core.sync.SyncRepository>() },
+                        ),
                 )
             } else {
                 ProfileRepositoryImpl(
@@ -69,8 +83,14 @@ fun profileModule(fixedProfileId: ProfileId? = null): Module =
                     legacyProfileStateStore = get(named("user_settings")),
                     clock = clock,
                     scope = scope,
-                    contentResetterProvider = { get<com.singularity.todo.core.wipe.ContentResetter>() },
-                    currentUserProvider = { get<ProfileAwareCurrentUser>() },
+                    collaborators =
+                        ProfileRepositoryCollaborators(
+                            contentResetterProvider = { get<com.singularity.todo.core.wipe.ContentResetter>() },
+                            currentUserProvider = { get<ProfileAwareCurrentUser>() },
+                            syncOutboxDaoProvider = { get<com.singularity.todo.core.sync.SyncOutboxDao>() },
+                            unitOfWorkProvider = { getOrNull<UnitOfWork>() },
+                            syncRepositoryProvider = { getOrNull<com.singularity.todo.core.sync.SyncRepository>() },
+                        ),
                 )
             }
         }
@@ -81,6 +101,11 @@ fun profileModule(fixedProfileId: ProfileId? = null): Module =
                 createBackgroundScope(crashReportingFailureHandler(get<CrashReportingPort>())),
             )
         }
+        // The neutral port the generic repository contract speaks. Bound explicitly,
+        // so `core` can ask for the ambient identity without naming this feature's
+        // implementation — and so the binding is a decision rather than a lookup
+        // that happens to find the only `CurrentUserContext` in the graph.
+        single<CurrentUserContext> { get<ProfileAwareCurrentUser>() }
         factory { ProfileBootstrapper(get()) }
         // Explicit lambda (not viewModelOf(::AccountSettingsViewModel)): Koin's reflective
         // constructor resolution does NOT apply Kotlin default arguments. The constructor

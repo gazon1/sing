@@ -35,8 +35,10 @@ import kotlinx.io.readByteArray
  * It returns the bytes it was allowed to read and nothing else; the caller parses
  * them and drops them. No HTML is persisted anywhere.
  *
- * @param client the shared client. Its timeouts apply; this class adds none, so the
- *   process has one answer to "how long may a request take" and not two.
+ * @param client the long-lived link-preview client, separate from the process-wide HTTP
+ *   client. Its timeouts apply; this class adds none, so the process has one answer to
+ *   "how long may a request take" and not two. It is also the client whose engine DNS
+ *   re-checks the address at connect time, which is what closes DNS rebinding.
  * @param addresses resolves host names, so the SSRF check can see the address behind
  *   a name.
  */

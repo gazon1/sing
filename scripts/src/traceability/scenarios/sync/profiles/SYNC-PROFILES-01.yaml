@@ -14,15 +14,13 @@ priority: P2
 status: confirmed
 targets: [android, desktop]
 
-# Claimed on both tiers and reachable on neither. The hole is real and
-# counted; what this records is *what kind* of supply it needs, so the
-# next agent does not read `○` as "write a Compose test" and burn a
-# probe on a scenario no single-device harness can express.
-# Every step is stated across device A and device B, including the racing
-# case (switch profile on B *while a sync is running*). One harness cannot
-# observe two devices, so this cell is an obligation with no test-shaped
-# supply.
-unreachable: [android, desktop]
+# The android tier is still unreachable: it has no second device, and the
+# scenario is *defined* by two of them — device A creates the profile, device B
+# receives it — so a single-device run would assert a different thing. The
+# desktop tier is reachable and is carried: two desktop instances against one
+# shared server are the two devices the scenario asks for, and the harness can
+# hold a pull open while the second device switches profile.
+unreachable: [android]
 preconditions: Two devices signed into the same account.
 steps:
   - Create a profile on device A.

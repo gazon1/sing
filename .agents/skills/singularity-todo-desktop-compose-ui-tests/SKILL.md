@@ -167,6 +167,29 @@ the platform holds a pointer down — the semantic action tests exactly that.
 | `seedTask(...)` / `seedBuyMilk()` | Writes a task through the repository |
 | `DesktopShell.TABS` / `.MENU_ENTRIES` | The drawer's labels |
 
+### A stopped frame clock does not move on its own
+
+`mainClock.autoAdvance = false` freezes the frames, and a frozen clock stays
+frozen: `waitUntil` polls the condition, but it does not advance the frames the
+clock owes. A test that stops the clock and then waits for something that only
+appears on the next frame waits for a frame that never comes — the wait times
+out, and the failure reads like a broken screen rather than a stopped clock.
+
+So the order is: stop the clock, make the change, let the clock run again, and
+only then wait:
+
+```kotlin
+mainClock.autoAdvance = false
+// ... the change, and the assertion that nothing has answered it yet
+mainClock.autoAdvance = true
+waitUntil { owner.hasTheNewDocument }
+```
+
+This is the way to test what happens **before** the next frame: with the clock
+stopped, the effect that a frame would have produced has not happened yet, and
+the test can say so. The rich-text editor's flush-before-save is tested that
+way — see `RichTextSessionUiTest`.
+
 ## Rules
 
 **Select the shell by contentDescription, not testTag.** The desktop drawer
@@ -258,7 +281,9 @@ in `EXEMPT_RAW_TAGS`; exemptions without actual raw calls are caught as stale.
 ## Reading a failure bundle
 
 When a flow test fails, a bundle is written to
-`build/diagnostics/<TestClass>/attempt-N/`. Read it in this order:
+`build/diagnostics/<TestClass>/<invocationId>/attempt-N/`. The invocation id is
+one per harness invocation, so two methods of one class never share a directory
+and nothing deletes what an earlier attempt wrote. Read it in this order:
 
 ```
 steps.txt        → what the test was doing (step name, detail, duration, OK/FAIL)
@@ -283,6 +308,15 @@ New `-D` flags for the suite:
 | `-Dsingularity.test.baseline=true` | On passing runs, snapshot `baseline/` (screen + tag inventory); on failures, `nodes-diff.txt` reports which tags appeared/disappeared vs that snapshot |
 
 ## Timing profile
+
+The desktop harness owns its wall-clock budget. `runDesktopAppTest` and
+`runIsolatedComposeTest` go through `runDesktopComposeTest`, which passes
+`DESKTOP_TEST_TIMEOUT` (5 minutes) to the real `runTest`; it does not inherit the
+hidden one-minute default from `runDesktopComposeUiTest`. The budget is a hang
+detector, not a latency assertion. An asynchronous UI condition that must
+succeed gets `DESKTOP_CONDITION_TIMEOUT_MS` (30 seconds), not an unexplained
+magic number. A class whose budget can expire under host load also carries
+`@Tag("slow:load")`.
 
 ```bash
 ./gradlew :desktopApp:test -Dsingularity.test.steps=true
@@ -323,7 +357,7 @@ one it was written in.
 ## Debugging
 
 **When a test fails**, the harness bundles diagnostics automatically into
-`desktopApp/build/diagnostics/<TestClass>/attempt-N/`:
+`desktopApp/build/diagnostics/<TestClass>/<invocationId>/attempt-N/`:
 
 | Artifact | What it contains |
 |---|---|
@@ -385,7 +419,7 @@ test worker while it is stuck and follow the hang protocol in
 `debugging-investigation` (step 4): test thread in `EventQueue.invokeAndWait` plus a
 100%-busy `AWT-EventQueue-0` in `RenderNode_nDrawInto` means a never-idle
 composition; for silent coroutine death (VM stuck on its initial state, no events),
-read `build/diagnostics/<TestClass>/coroutines.txt` — the coroutine snapshot shows
+read `build/diagnostics/<TestClass>/<invocationId>/attempt-N/coroutines.txt` — the coroutine snapshot shows
 the last observed stack trace of every active coroutine and flags the one that died.
 The headless probe pattern — build `domainModule()` + `testPlatformModule()` in a plain
 `runTest`, construct the VM directly, wait for `Loaded` — splits "VM never resolves"

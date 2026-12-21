@@ -123,7 +123,6 @@ class BackupAnnotationRoundTripTest {
             chatMessageDao = db.chatMessageDao(),
             attachmentStorage = AttachmentStorage(fs, File(fixture.directory(), "attachment-files").absolutePath),
             codec = codec,
-            clock = clock,
             createFileSource = fileSourceFactory,
             tasksSettings = FakeTasksSettingsRepository(),
             unitOfWork = RoomUnitOfWork(db),
@@ -285,7 +284,7 @@ class BackupAnnotationRoundTripTest {
                 StableJson
                     .encodeToString(
                         BackupPayload.serializer(),
-                        BackupPayload(schemaVersion = BackupFormat.SCHEMA_VERSION),
+                        BackupPayload(schemaVersion = BackupFormat.json_schema_version),
                     ).encodeToByteArray()
             val manifest =
                 StableJson
@@ -297,9 +296,18 @@ class BackupAnnotationRoundTripTest {
                             userId = user,
                             payloadBytes = payload,
                             counts = EntityCounts(),
+                            payloadEncoding = BackupPayloadEncoding.JSON,
                         ),
                     ).encodeToByteArray()
-            codec.export(manifest, payload, emptyList(), zipPath("legacy.zip"), fs).getOrThrow()
+            codec
+                .export(
+                    manifest,
+                    payload,
+                    BackupFormat.ENTRY_JSON_PAYLOAD,
+                    emptyList(),
+                    zipPath("legacy.zip"),
+                    fs,
+                ).getOrThrow()
 
             val result =
                 importer(targetDb)

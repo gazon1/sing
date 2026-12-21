@@ -1,0 +1,7 @@
+# Keys that are deliberately left out of a locale bundle.
+#
+# One `locale:key` per line, e.g. `values-ru:brand_wordmark`. A key named here
+# is exempt from the parity gate for that locale only; every other key must be
+# present in the locale bundle.
+#
+# The gate: scripts/check-resource-bundle-parity.py

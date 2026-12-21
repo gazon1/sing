@@ -8,9 +8,13 @@ import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.agenda.data.SavedAgendaViewsRepositoryImpl
 import com.singularity.todo.feature.agenda.domain.model.SavedAgendaView
 import com.singularity.todo.feature.agenda.domain.port.SavedAgendaViewsRepository
+import com.singularity.todo.feature.profile.Profile
+import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.test.fakes.FakeAppDatabase
 import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
+import com.singularity.todo.test.fakes.FakeProfileRepository
+import com.singularity.todo.test.fakes.FakeUnitOfWork
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
@@ -27,7 +31,12 @@ import kotlin.test.assertTrue
  */
 @Tag("fast")
 class SavedAgendaViewsRepositoryImplTest {
-    private fun repo(): SavedAgendaViewsRepository = repoWithDao().first
+    private companion object {
+        /** The name of the profile the copy lands in. */
+        const val TARGET_PROFILE = "work"
+    }
+
+    private suspend fun repo(): SavedAgendaViewsRepository = repoWithDao().first
 
     /**
      * The repository under test together with its DAO, so a test can assert which
@@ -35,14 +44,31 @@ class SavedAgendaViewsRepositoryImplTest {
      * *current* user, so it cannot express "the row is in someone else's
      * namespace" — the whole point of the duplicateForProfile contract.
      */
-    private fun repoWithDao(): Pair<SavedAgendaViewsRepository, AgendaViewDao> {
+    private suspend fun repoWithDao(): Pair<SavedAgendaViewsRepository, AgendaViewDao> {
         val db = FakeAppDatabase()
         val auth =
             FakeAuthRepository(
                 initialSession = Session.SignedIn(UserId("u1"), "test@test.com", "token", "refresh"),
             )
-        val currentUser = FakeProfileAwareCurrentUser(authRepository = auth)
-        return SavedAgendaViewsRepositoryImpl(db.agendaViewDao(), currentUser) to db.agendaViewDao()
+        // The copy lands in the *target* profile, so the target profile has to
+        // exist: the write is refused when the scope it names is gone, and a
+        // scope that was never there is gone too. The profile row is what says
+        // so, so the fixture has one.
+        val profiles = FakeProfileRepository()
+        profiles
+            .create(
+                Profile(
+                    id = ProfileId.fromString(TARGET_PROFILE),
+                    name = "Work",
+                    emoji = "W",
+                    colorIdx = 0,
+                    isDefault = false,
+                    createdAt = kotlin.time.Instant.fromEpochMilliseconds(0),
+                    updatedAt = kotlin.time.Instant.fromEpochMilliseconds(0),
+                ),
+            ).getOrThrow()
+        val currentUser = FakeProfileAwareCurrentUser(authRepository = auth, profileRepository = profiles)
+        return SavedAgendaViewsRepositoryImpl(db.agendaViewDao(), currentUser, FakeUnitOfWork()) to db.agendaViewDao()
     }
 
     private fun makeView(
@@ -234,7 +260,7 @@ class SavedAgendaViewsRepositoryImplTest {
                     .upsert(makeView(id = "v1", userId = UserId("u1"), name = "Shared"))
                     .getOrThrow()
 
-            val targetScoped = "work/u1"
+            val targetScoped = "$TARGET_PROFILE/u1"
             val copy =
                 r
                     .duplicateForProfile(original, targetScoped)
@@ -264,7 +290,7 @@ class SavedAgendaViewsRepositoryImplTest {
                     .getOrThrow()
 
             r
-                .duplicateForProfile(original, "work/u1")
+                .duplicateForProfile(original, "$TARGET_PROFILE/u1")
                 .getOrThrow()
 
             val inSource = dao.listAllForUser("u1")

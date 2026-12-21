@@ -1,15 +1,14 @@
 import org.gradle.api.provider.Provider
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-import java.util.Properties
 
 plugins {
-    alias(libs.plugins.androidApplication)
+    id("com.android.application")
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.detekt)
     // NOTE: `alias(libs.plugins.tracer)` used to be here. The vendor plugin and SDK
     // are in :pro (FSL-1.1-ALv2) — see pro/build.gradle.kts. Applying it here would
     // put proprietary code in an Apache-2.0 module. ADR 2026-10-05-provenance-audit §3.
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     `maven-publish`
 }
 
@@ -29,6 +28,26 @@ kotlin {
     compilerOptions {
         jvmTarget = JvmTarget.JVM_11
     }
+}
+
+// The Google ADK (`:shared` declares it) arrives with `net.sf.kxml:kxml2` — a
+// desktop implementation of the legacy `org.xmlpull.v1` XML pull parser API.
+// Android ships that API in the platform: `android.content.res.XmlResourceParser`
+// implements `org.xmlpull.v1.XmlPullParser`. The jar is therefore a SECOND,
+// program-class copy of an API the platform provides as a library class, and R8
+// refuses to merge the two:
+//
+//   ERROR: R8: Library class android.content.res.XmlResourceParser implements
+//   program class org.xmlpull.v1.XmlPullParser
+//   (origin: .../net.sf.kxml/kxml2/2.3.0/kxml2-2.3.0.jar)
+//
+// The release build died in `minifyReleaseWithR8` before it produced an APK
+// (#3851). The exclusion is HERE, in the module whose Android runtime classpath
+// R8 reads: on Android the platform's own parser factory is the one that
+// answers, and the desktop application keeps the jar — the JVM has no such API
+// of its own.
+configurations.matching { it.name.endsWith("RuntimeClasspath") }.configureEach {
+    exclude(group = "net.sf.kxml", module = "kxml2")
 }
 
 dependencies {
@@ -60,6 +79,15 @@ dependencies {
     implementation(libs.play.app.update)
     implementation(libs.play.app.update.ktx)
 
+    // `Task.await()` — the way a Play Task is awaited without reading
+    // `Task.result` synchronously. Play's own KTX wrapper around it is
+    // `internal`, so the coroutine adapter is a separate artifact.
+    implementation(libs.kotlinx.coroutines.play.services)
+
+    // `Dispatchers.Main` — Play's update flow has to be started from the main
+    // thread, and the gate's scope lives there.
+    implementation(libs.kotlinx.coroutines.android)
+
     // Compose
     implementation(libs.compose.ui.tooling.preview)
     debugImplementation(libs.compose.ui.tooling)
@@ -78,6 +106,13 @@ dependencies {
     androidTestImplementation(libs.androidx.uiautomator)
     androidTestImplementation(libs.compose.foundation)
     androidTestImplementation(libs.compose.ui.test.junit4)
+    // The Compose Multiplatform resources API. `:shared` declares it as
+    // `implementation`, so the app does not see the types of the resource
+    // environment on its own compile classpath — and the locale test names
+    // them: it asks the platform for an environment and reads the bundle in
+    // it. The artifact is already on the runtime classpath through `:shared`;
+    // this declaration is about seeing it from the test.
+    androidTestImplementation(libs.compose.components.resources)
     androidTestImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.koin.test)
 
@@ -92,6 +127,13 @@ dependencies {
     // depends on `:core-database` with `implementation`, so the seam is not
     // visible here on its own.
     androidTestImplementation(project(":core-database"))
+
+    // JVM unit tests. The update gate's decision — priority, cooldown, retry
+    // after a failed check, the lifetime of the Activity that hosts the offer
+    // — is logic, not device behaviour, and it is exercised on the JVM.
+    testImplementation(libs.junit.jupiter)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testRuntimeOnly(libs.junit.platform.launcher)
 }
 
 // ---------------------------------------------------------------------------
@@ -125,63 +167,6 @@ val gitShaProvider: Provider<String> =
         .orElse("unknown")
 
 // ---------------------------------------------------------------------------
-// Google OAuth client id
-//
-// An OAuth client id is per-install-and-per-CI, and it identifies *this* app to Google
-// rather than protecting anything secret. It is still not committed: a default one in the
-// tree would be a value that silently works for whoever cloned it and fails for everyone
-// else, which is the worst of both — a build that looks configured and cannot authorise.
-//
-// So the id is read from `local.properties` (gitignored, per-checkout) and defaults to the
-// empty string. The empty default is a supported build, not a degraded one:
-// `buildTimeGoogleClientId()` treats blank as "no id baked in" and the app asks the user
-// to paste one, so a contributor without credentials gets a working app and a clear
-// prompt rather than a build failure at configuration time.
-//
-// The file is read defensively because it is genuinely optional in this repo: worktrees
-// and CI do not have one, and a missing file must not fail a build that has no use for
-// its contents.
-// ---------------------------------------------------------------------------
-val googleClientId: String =
-    run {
-        val localProperties = rootProject.file("local.properties")
-        if (!localProperties.isFile) {
-            ""
-        } else {
-            val properties = Properties()
-            localProperties.inputStream().use(properties::load)
-            // `getProperty(key, default)` rather than a null check afterwards: an absent key
-            // and a key explicitly set to an empty value both mean "not configured", and only
-            // one of them arrives as null.
-            properties.getProperty("google.client.id", "").trim()
-        }
-    }
-
-val supabaseUrl: String =
-    run {
-        val localProperties = rootProject.file("local.properties")
-        if (!localProperties.isFile) {
-            ""
-        } else {
-            val properties = Properties()
-            localProperties.inputStream().use(properties::load)
-            properties.getProperty("supabase.url", "").trim()
-        }
-    }
-
-val supabaseAnonKey: String =
-    run {
-        val localProperties = rootProject.file("local.properties")
-        if (!localProperties.isFile) {
-            ""
-        } else {
-            val properties = Properties()
-            localProperties.inputStream().use(properties::load)
-            properties.getProperty("supabase.anonKey", "").trim()
-        }
-    }
-
-// ---------------------------------------------------------------------------
 // Test auth bypass
 //
 // When true, the app bypasses the auth screen using in-memory stubs.
@@ -207,16 +192,6 @@ val testAuthBypass: Boolean? =
         .gradleProperty("TEST_AUTH_BYPASS")
         .orNull
         ?.toBoolean()
-
-// Escaped for embedding in a generated Java string literal.
-//
-// A client id is `NNNNNNNNNN-abcdefghijklmnop.apps.googleusercontent.com`, which contains
-// no character needing this — but the value comes from a file a developer edits, and an
-// unescaped backslash or quote there would produce a `BuildConfig.java` that does not
-// compile, with an error pointing at generated code rather than at the file that caused it.
-// Cheap to be right about, and it keeps the failure impossible instead of unlikely.
-val googleClientIdLiteral: String =
-    "\"" + googleClientId.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {
     namespace = "com.singularity.todo"
@@ -253,22 +228,15 @@ android {
 
         // Instrumentation test runner
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        // Consumed reflectively by shared's `buildTimeGoogleClientId()` — shared compiles
-        // before this module's BuildConfig exists, so it cannot import the field.
-        // `GOOGLE_CLIENT_ID` is the field name that lookup asks for.
-        buildConfigField("String", "GOOGLE_CLIENT_ID", googleClientIdLiteral)
-
-        // Consumed reflectively by shared's `buildTimeSupabaseConfig()` — shared compiles
-        // before this module's BuildConfig exists, so it cannot import the field.
-        // `SUPABASE_URL` and `SUPABASE_ANON_KEY` are the field names that lookup asks for.
-        // The values come from local.properties (CI: injected, dev: personal project).
-        buildConfigField("String", "SUPABASE_URL", "\"" + supabaseUrl + "\"")
-        buildConfigField("String", "SUPABASE_ANON_KEY", "\"" + supabaseAnonKey + "\"")
     }
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            // ADK's Google API/auth JARs each contain a classpath index. The APK contains
+            // dexed classes, so the Java JAR indexes are unnecessary and collide on merge.
+            excludes += "/META-INF/INDEX.LIST"
+            // Preserve both dependency reports from the Apache HTTP client libraries.
+            merges += "/META-INF/DEPENDENCIES"
         }
     }
     buildTypes {
@@ -303,8 +271,10 @@ android {
             // asks for it in so many words.
             buildConfigField("boolean", "TEST_AUTH_BYPASS", (testAuthBypass ?: false).toString())
             // Signing is driven by GitHub Actions secrets (ANDROID_KEYSTORE_BASE64 etc.)
-            // set as env vars by release.yml.  The workflow fails-closed if any secret
-            // is absent, so a missing key never silently produces an unsigned APK.
+            // set as env vars by release.yml.  The production job fails-closed if any
+            // secret is absent, so a missing key never silently produces an unsigned
+            // APK.  The manual dry-run job holds no key at all and builds an unsigned
+            // APK on purpose: it is the artefact of a build that had no credential.
             val keystorePath = System.getenv("SIGNING_KEYSTORE_PATH")
             val keystorePassword = System.getenv("SIGNING_KEYSTORE_PASSWORD")
             val keyAlias = System.getenv("SIGNING_KEY_ALIAS")
@@ -352,6 +322,16 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
+    }
+    testOptions {
+        unitTests {
+            // The framework's methods are stubs in a JVM unit test, and a
+            // stub throws by default. `Log.w` is how a failed update check is
+            // made observable, and a test that exercises the failure path
+            // would fail on the log call rather than on the decision — the
+            // default value is the log line the check would have written.
+            isReturnDefaultValues = true
+        }
     }
     buildFeatures {
         compose = true
@@ -414,8 +394,62 @@ detekt {
     // without a signal. Only *compilation* is gated on `withPro`, not linting.
     source.setFrom(
         "src/main/kotlin",
+        "src/test/kotlin",
         "src/androidTest/kotlin",
         "src/debug/kotlin",
         "src/pro/kotlin",
     )
+}
+
+// The release build names a PRODUCTION Supabase project, and the debug build
+// names the development one (#3850). The build stops when the release names a
+// development project and no production one: the release would ship a
+// build-time configuration of no project at all, and the message of the gate
+// names the values to supply.
+//
+// The gate reads the EVALUATED configuration of the library, so it is a task
+// of `:shared` and not a check of this build script: what it judges is what
+// the build decided, and not what the environment happened to carry.
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(":shared:checkProductionAppConfig")
+}
+
+// JUnit Platform (Jupiter) — the JVM unit tests.
+//
+// The tag filter is the same one every other module applies, so the
+// population a run selects is the population every module sees: an absent
+// selector runs everything except the slow half.
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform {
+        systemProperty("junit.jupiter.execution.parallel.enabled", "true")
+        systemProperty("junit.jupiter.execution.parallel.mode.default", "concurrent")
+        systemProperty("junit.jupiter.execution.parallel.mode.classes.default", "concurrent")
+        systemProperty("junit.jupiter.execution.parallel.config.strategy", "dynamic")
+
+        val tags =
+            (project.findProperty("test.tags") as String?)
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() } ?: emptyList()
+        when {
+            tags.isEmpty() -> {
+                // Default: run everything EXCEPT @Tag("slow") — slow requires -Ptest.tags=slow
+                excludeTags("slow")
+            }
+
+            tags == listOf("all") -> {
+                Unit
+            }
+
+            else -> {
+                includeTags(*tags.toTypedArray())
+            }
+        }
+    }
+
+    // Discovering nothing is a configuration error, not a pass — the same rule
+    // every other module carries. This module's classes are `@Tag("fast")`,
+    // so a run that selects the fast population discovers them, and a run
+    // that selects nothing is a broken selector rather than an empty suite.
+    failOnNoDiscoveredTests = true
 }

@@ -9,6 +9,8 @@ import com.singularity.todo.core.auth.oauth.OAuthBrowser
 import com.singularity.todo.core.auth.oauth.OAuthRedirectSocket
 import com.singularity.todo.core.backup.BackupCodec
 import com.singularity.todo.core.backup.JvmBackupCodec
+import com.singularity.todo.core.config.BuildProfilePort
+import com.singularity.todo.core.config.JvmBuildProfile
 import com.singularity.todo.core.coroutines.createBackgroundScope
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.AppDatabaseFactory
@@ -41,7 +43,9 @@ import com.singularity.todo.core.observability.JvmFileToolCallLog
 import com.singularity.todo.core.observability.ToolCallLog
 import com.singularity.todo.core.observability.ToolCallRecorder
 import com.singularity.todo.core.observability.crashReportingFailureHandler
+import com.singularity.todo.core.platform.DeviceMetadata
 import com.singularity.todo.core.platform.HostEnvironmentPort
+import com.singularity.todo.core.platform.JvmDeviceMetadata
 import com.singularity.todo.core.platform.JvmHostEnvironment
 import com.singularity.todo.core.platform.haptics.Haptic
 import com.singularity.todo.core.platform.haptics.createHaptic
@@ -79,7 +83,10 @@ import com.singularity.todo.feature.pomodoro.JvmPomodoroTaskListProvider
 import com.singularity.todo.feature.pomodoro.JvmPomodoroTimer
 import com.singularity.todo.feature.pomodoro.PomodoroTaskListProvider
 import com.singularity.todo.feature.pomodoro.PomodoroTimer
+import com.singularity.todo.feature.reminders.CrossProcessReminderLock
+import com.singularity.todo.feature.reminders.JvmCrossProcessReminderLock
 import com.singularity.todo.feature.reminders.JvmReminderScheduler
+import com.singularity.todo.feature.reminders.ReminderArming
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -95,7 +102,7 @@ import java.io.File
  * Database layout mirrors `PlatformModule.android.kt`: one [AppDatabase] singleton, all
  * DAOs wired through Koin.
  */
-actual fun platformModule(): Module = jvmPlatformModule(applicationRoot = File(System.getProperty("user.home")))
+actual fun platformModule(): Module = jvmPlatformModule(applicationRoot = resolveApplicationRoot())
 
 /**
  * The JVM platform bindings, with every file rooted at [applicationRoot].
@@ -150,6 +157,11 @@ fun jvmPlatformModule(applicationRoot: File): Module =
         single { get<AppDatabase>().remoteConfigDao() }
         single { get<AppDatabase>().remoteConfigCacheDao() }
         single { get<AppDatabase>().attachmentDao() }
+        single { get<AppDatabase>().attachmentCleanupDao() }
+        // The journal of the work a profile wipe owes outside the database. Bound
+        // here for the same reason as the cleanup journal above: the wipe resolves
+        // it by type.
+        single { get<AppDatabase>().profileCleanupObligationDao() }
         single { get<AppDatabase>().annotationDao() }
         single { get<AppDatabase>().reminderDao() }
         single { get<AppDatabase>().projectReminderDao() }
@@ -235,7 +247,16 @@ fun jvmPlatformModule(applicationRoot: File): Module =
 
         // ─── Platform Ports ────────────────────────────────────────────────
 
-        single<SecureStoragePort> { JvmSecureStorage() }
+        // The secure store's directory is the root this module was given, not a
+        // property read inside the store: `user.home` is process-global, so a store
+        // that resolved it itself could only ever point at one directory per JVM.
+        single<SecureStoragePort> { JvmSecureStorage(storageDirectory = applicationRoot.toPath()) }
+
+        // Which Supabase project this build talks to (#3850). The desktop
+        // application is a developer's tool: it talks to the development
+        // project, and a developer points it at another one with the system
+        // properties the desktop override reads.
+        single<BuildProfilePort> { JvmBuildProfile() }
 
         // The cryptography of the encrypted backup archive. The JDK's providers, so the
         // desktop adds no dependency for it — see `ArchiveCrypto`.
@@ -248,6 +269,8 @@ fun jvmPlatformModule(applicationRoot: File): Module =
         single<FileSystem> { JvmFileSystem() }
 
         single<HostEnvironmentPort> { JvmHostEnvironment(userHome = applicationRoot.absolutePath) }
+
+        single<DeviceMetadata> { JvmDeviceMetadata() }
 
         // The tool-call records. The same writer serves the desktop app and the MCP server,
         // which is why it lives in the platform module rather than in one of them: two
@@ -332,21 +355,44 @@ fun jvmPlatformModule(applicationRoot: File): Module =
         }
 
         // ─── Notifications ────────────────────────────────────────────────
-        // `JvmNotifier` probes `notify-send` once, lazily, so `isSupported` reflects the
-        // host rather than a constant. The scheduler's own capability is the conjunction of
+        // `JvmNotifier` probes the host rather than reporting a constant: the
+        // `notify-send` binary is measured once (an installed binary stays installed) and
+        // the session bus is read at every check (the bus belongs to the running session
+        // and comes and goes with it). The scheduler's own capability is the conjunction of
         // this and systemd's, so a headless box correctly reports no reminders.
-        single<Notifier> { JvmNotifier(get()) }
+        single<Notifier> { JvmNotifier() }
 
         // The desktop has no system notification settings to open — the permission is
         // never refused there — so the port reports that it has nothing to open.
         single<NotificationSettingsPort> { JvmNotificationSettingsPort() }
+
+        // ─── Reminders across processes ───────────────────────────────────
+        //
+        // The Desktop delivers a one-shot reminder in a `fire-reminder` process that
+        // systemd runs — a second JVM with its own Koin graph and its own mutex. The
+        // reminder rows are in the shared database, so the two processes write the same
+        // state; the lock that keeps them from interleaving has to be something both can
+        // see, and a file is.
+        //
+        // The path is the app's own directory, so the app and the unit lock the same
+        // file: it does not depend on the profile or on the reminder, and the operating
+        // system releases it if the holder dies.
+        single<CrossProcessReminderLock> {
+            JvmCrossProcessReminderLock(File(applicationDir, "reminder.lock"))
+        }
 
         // ─── Reminder Scheduler ────────────────────────────────────────────
         // Arms one `systemd --user` transient timer per reminder. `ReminderRepository` is
         // needed by `cancelByTask` to enumerate the task's reminders; there is no
         // system-wide job list to enumerate, which is the containment property that
         // outlived the deleted `at` backend.
-        single<ReminderScheduler> { JvmReminderScheduler(get(), get(), get()) }
+        //
+        // Bound as the narrow arming contract first: the launch-time re-arm asks the
+        // alarm store what is armed before it arms anything, and only the Desktop backend
+        // can answer that. One instance, two views of it — the re-arm asks for the narrow
+        // one, everything else for the port.
+        single<ReminderArming> { JvmReminderScheduler(get(), get(), get()) }
+        single<ReminderScheduler> { get<ReminderArming>() }
 
         // ─── Sync Scheduler ─────────────────────────────────────────────────
 

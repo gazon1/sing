@@ -9,13 +9,18 @@ import com.singularity.todo.feature.calendarSync.data.CalendarImportEventDao
 import com.singularity.todo.feature.calendarSync.data.CalendarImportEventEntity
 import com.singularity.todo.feature.calendarSync.data.GoogleEventShadowDao
 import com.singularity.todo.feature.calendarSync.data.GoogleEventShadowEntity
+import com.singularity.todo.feature.calendarSync.domain.logic.DefaultEventWindow
 import com.singularity.todo.feature.calendarSync.domain.logic.EventShadowCodec
+import com.singularity.todo.feature.calendarSync.domain.logic.EventWindow
 import com.singularity.todo.feature.calendarSync.domain.logic.GoogleEventTaskMapper
 import com.singularity.todo.feature.calendarSync.domain.logic.MergeResult
 import com.singularity.todo.feature.calendarSync.domain.logic.toShadow
+import com.singularity.todo.feature.calendarSync.domain.model.EventBoundary
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEvent
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventId
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventStatus
+import com.singularity.todo.feature.calendarSync.domain.model.isAllDay
+import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
 import com.singularity.todo.feature.tasks.domain.model.Task
@@ -24,8 +29,7 @@ import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.atTime
-import kotlinx.datetime.toInstant
+import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -49,7 +53,7 @@ import kotlin.time.Instant
  */
 class GoogleTaskApplier(
     private val taskRepository: TaskRepository,
-    private val reminderRepository: ReminderRepository,
+    reminderRepository: ReminderRepository,
     /**
      * Re-arms the OS alarm for a reminder whose time moved.
      *
@@ -60,7 +64,18 @@ class GoogleTaskApplier(
      * had no alarm at all. Correct data, no user-visible effect, which is the hardest kind to
      * notice. Both platforms implement the port, so there is no desktop path to stub out.
      */
-    private val reminderScheduler: ReminderScheduler,
+    reminderScheduler: ReminderScheduler,
+    /**
+     * The lock every change to a reminder takes.
+     *
+     * The applier moves reminders that the task detail screen also changes, and the two
+     * used to hold different locks — the slot's own mutex and the scheduler's mutex around
+     * the `systemctl` calls — so nothing stopped them from interleaving: the sync could
+     * read a row, the user could change it, and the sync could then write its own row and
+     * alarm over the user's change. With one lock the move is a single mutation of the
+     * reminder, from the row as it is when the lock was taken.
+     */
+    private val reminderMutationCoordinator: ReminderMutationCoordinator,
     private val shadowDao: GoogleEventShadowDao,
     private val importDao: CalendarImportEventDao,
     private val userId: UserId,
@@ -140,7 +155,7 @@ class GoogleTaskApplier(
             return false
         }
 
-        importDao.linkTask(userId.value, row.eventId, saved.id.value)
+        importDao.linkTask(userId.value, row.calendarId, row.eventId, saved.id.value)
         // The shadow is what makes this event two-way from now on. Without it the next pass
         // sees an event with no recorded ancestor, every field reads as a conflict, and the
         // event is stuck: imported once, never synced again.
@@ -199,13 +214,54 @@ class GoogleTaskApplier(
         remote: GoogleEvent,
     ): GoogleEvent? {
         val task = taskRepository.get(taskId) ?: return null
+        val tz = timeZone()
+        // The start of the event the task wants: the same window the device
+        // calendar gives it, so the two paths cannot drift apart.
+        val window = DefaultEventWindow.forTask(task.dueDate, task.dueTime, tz)
+        val start = window?.start ?: remote.startsAt
         return remote.copy(
             title = task.title,
             description = task.description,
-            startsAt = task.dueDate?.atTime(task.dueTime ?: MIDNIGHT)?.toInstant(timeZone()),
-            endsAt = task.endDate?.atTime(task.endTime ?: MIDNIGHT)?.toInstant(timeZone()),
-            allDay = task.dueTime == null,
+            // A task with no date of its own has no opinion about the start: the
+            // event keeps the time Google has, rather than the write asking Google
+            // to move a real appointment to a day the user never chose.
+            startsAt = start,
+            // The event's end is Google's, not the task's. The task has no field for it —
+            // the one it used to borrow is the deadline, and a promise about the work is
+            // not the length of a meeting — so the remote's own end is carried over
+            // untouched. The merge then reads it as "nobody moved it", and the write that
+            // follows cannot shorten the user's meeting.
+            endsAt = desiredEnd(window, remote),
         )
+    }
+
+    /**
+     * The end the app wants the event to have.
+     *
+     * The end of an event is Google's: the task has no field for it, and the one it used
+     * to borrow — the deadline — is a promise about the work, not a length. So Google's end
+     * is carried over, and the merge reads that as "nobody moved it".
+     *
+     * Two cases are not Google's to keep:
+     *
+     * - the event changed kind. An all-day event that became timed (or the other way
+     *   round) cannot keep the old end: a moment is not an exclusive day, and a day is
+     *   not a moment. The window rule is the only end the app knows how to make for the
+     *   new shape.
+     * An event with no end stays without one: the app does not invent an end for a
+     * meeting whose end it was never told about.
+     */
+    private fun desiredEnd(
+        window: EventWindow?,
+        remote: GoogleEvent,
+    ): EventBoundary? {
+        if (window == null) return remote.endsAt
+        val remoteIsAllDay = remote.startsAt?.isAllDay
+        val startIsAllDay = window.start.isAllDay
+        val kindChanged =
+            remoteIsAllDay != null && startIsAllDay != null && remoteIsAllDay != startIsAllDay
+        if (kindChanged) return window.end
+        return remote.endsAt
     }
 
     /**
@@ -215,6 +271,11 @@ class GoogleTaskApplier(
      * worker and the dirty-hash provider. It used to be spelled out here with a comment
      * saying it "deliberately matches" the other two, which is the arrangement that let
      * them drift.
+     *
+     * A task with no date of its own still gets an event: Google needs a start for an
+     * event and rejects a request without one, so the window falls back to the device
+     * calendar's rule for such a task — all-day, today. The rule is the app's own and it
+     * lives in one place, so the two paths cannot drift apart.
      */
     suspend fun desiredEvents(calendarId: String): List<GoogleEvent> =
         taskRepository
@@ -233,6 +294,18 @@ class GoogleTaskApplier(
      */
     private fun Task.asDesiredEvent(calendarId: String): GoogleEvent {
         val tz = timeZone()
+        // The window of an event the app creates. Google's API wants a start and an
+        // end, and it does not invent the end: an event with a start and no end is a
+        // rejected request, not an event. The rule is the app's own — the same window
+        // the device calendar gives a task — and it is in one place, so the two paths
+        // cannot drift apart.
+        val window =
+            DefaultEventWindow.forTaskOrToday(
+                dueDate,
+                dueTime,
+                clock.now().toLocalDateTime(tz).date,
+                tz,
+            )
         return GoogleEvent(
             // A placeholder. Nothing local knows a Google event id: the planner substitutes
             // the stored one for an existing event, and `insert` mints the first real one.
@@ -240,12 +313,11 @@ class GoogleTaskApplier(
             calendarId = calendarId,
             title = title,
             description = description,
-            startsAt = dueDate?.atTime(dueTime ?: MIDNIGHT)?.toInstant(tz),
-            endsAt = endDate?.atTime(endTime ?: MIDNIGHT)?.toInstant(tz),
-            // "No time" is how this model spells an all-day task, and an all-day task has no
-            // moment to be reminded about. Reading it any other way would put every
-            // date-only task on the calendar at midnight.
-            allDay = dueTime == null,
+            startsAt = window.start,
+            // The end of an event the app creates. It is not the task's deadline: a
+            // promise about the work is not the length of a meeting. Once the event
+            // exists, its end is Google's, and every later write carries it over.
+            endsAt = window.end,
             // Never from the task. The app does not parse RFC 5545 and the rule has to
             // round-trip byte-identical, so it stays null and the planner keeps Google's copy.
             location = null,
@@ -276,11 +348,45 @@ class GoogleTaskApplier(
         remote: GoogleEvent,
     ): ApplyResult {
         val edits = editsToApply(merge, remote) ?: return ApplyResult()
-        return when (val outcome = writeEdits(taskId, edits)) {
+        // The task write and the move of its reminders are **one** mutation, and they
+        // happen under one lock.
+        //
+        // The order inside the mutation is not free: the task write is what decides the
+        // new due moment, and the reminder rows are read after it. If the task write
+        // happened outside the lock, the task detail screen could change the reminder in
+        // between — it would write a row computed from the *new* due moment, and the move
+        // would then shift that row by the same delta a second time, landing the
+        // notification a whole delta away from the moment the user picked.
+        //
+        // The lock is taken only when the change actually moves the task: a rename does
+        // not touch reminders and does not wait for one. It is not held for the whole
+        // import either — the rest of the pass does not touch reminders.
+        if (!edits.movesTime) {
+            return applyEdits(taskId, edits, moveRemindersWithTask = false)
+        }
+        return reminderMutationCoordinator.mutate {
+            applyEdits(taskId, edits, moveRemindersWithTask = true)
+        }
+    }
+
+    /**
+     * Writes the edits and, when the task moved, moves its reminders with it.
+     *
+     * The reminder move is the caller's decision to make under the lock: [applyRemoteChange]
+     * decides whether the lock is taken at all, and takes it around this call when the
+     * task moved.
+     */
+    private suspend fun applyEdits(
+        taskId: TaskId,
+        edits: GoogleEventTaskMapper.TaskEdits,
+        moveRemindersWithTask: Boolean,
+    ): ApplyResult =
+        when (val outcome = writeEdits(taskId, edits)) {
             is WriteOutcome.Written -> {
                 // Only a move drags the reminders. Rescheduling on a rename would shift a
                 // notification by however many characters the new title happens to have.
-                val moved = if (edits.movesTime) moveReminders(outcome.before, outcome.after) else 0
+                val moved =
+                    if (moveRemindersWithTask) mover.move(outcome.before, outcome.after) else 0
                 ApplyResult(updated = 1, remindersMoved = moved)
             }
 
@@ -295,7 +401,6 @@ class GoogleTaskApplier(
                 ApplyResult()
             }
         }
-    }
 
     /**
      * The edits the merge asks for, or null when there is nothing to write.
@@ -308,7 +413,7 @@ class GoogleTaskApplier(
         remote: GoogleEvent,
     ): GoogleEventTaskMapper.TaskEdits? {
         if (!remote.isLive) return null
-        val edits = GoogleEventTaskMapper.editsFor(merge, remote, timeZone())
+        val edits = GoogleEventTaskMapper.editsFor(merge, timeZone())
         return edits.takeIf { !it.isEmpty }
     }
 
@@ -385,75 +490,19 @@ class GoogleTaskApplier(
     }
 
     /**
-     * Moves a task's one-shot reminders to follow its new due time.
+     * The move of a task's reminders, and the compensation for every way it can fail.
      *
-     * The offset is preserved rather than recomputed: the user chose "10 minutes before",
-     * and a task that moved from Tuesday to Thursday should still be "10 minutes before".
-     *
-     * Recurring reminders are left alone. Their `fireAt` is the next occurrence of a
-     * pattern the app recomputes, not a single point in time, and rewriting it from a new
-     * due date would corrupt the series rather than move it.
-     *
-     * A reminder that lands in the past is still written. The alternative — dropping it —
-     * would delete something the user asked for on the strength of a scheduling detail they
-     * never saw, and the notification layer already has a defined behaviour for a
-     * past-due reminder.
+     * A class of its own because the compensation is as much code as the move, and
+     * because it is about the *pair* — the row and the alarm — rather than about the
+     * calendar sync that started it.
      */
-    private suspend fun moveReminders(
-        before: Task,
-        after: Task,
-    ): Int {
-        val tz = timeZone()
-        val oldDue =
-            before.dueDate
-                ?.atTime(before.dueTime ?: MIDNIGHT)
-                ?.toInstant(tz)
-                ?.toEpochMilliseconds()
-        val newDue =
-            after.dueDate
-                ?.atTime(after.dueTime ?: MIDNIGHT)
-                ?.toInstant(tz)
-                ?.toEpochMilliseconds()
-        if (oldDue == null || newDue == null || oldDue == newDue) return 0
-
-        val deltaMs = newDue - oldDue
-        val taskId = before.id
-        var moved = 0
-        reminderRepository
-            .watchByTask(taskId)
-            .first()
-            .filter { it.recurringPattern == null }
-            .forEach { reminder ->
-                val shifted = reminder.copy(fireAt = reminder.fireAt + deltaMs)
-                val result = runCatchingResult { reminderRepository.upsert(shifted) }
-                if (result.isSuccess) {
-                    // The row write above is not the reschedule. The alarm is armed once, at
-                    // creation, and nothing observes the table; without this the notification
-                    // fires at the *old* time and the new time is never armed at all.
-                    // Cancel first because Android's alarm is keyed by reminder id, and
-                    // re-scheduling without cancelling leaves the old one in place.
-                    val rescheduled =
-                        runCatchingResult {
-                            reminderScheduler.cancel(shifted.id, userId)
-                            reminderScheduler.schedule(shifted)
-                        }
-                    if (rescheduled.isFailure) {
-                        // Counted, not thrown: a failed alarm leaves the notification late,
-                        // which is recoverable, whereas throwing here would abandon the rest
-                        // of the import and the task edits already applied.
-                        logger.w(rescheduled.exceptionOrNull()) {
-                            "Moved reminder ${shifted.id.value} in the database but could not re-arm its alarm"
-                        }
-                    }
-                    moved++
-                } else {
-                    logger.w(result.exceptionOrNull()) {
-                        "Could not move reminder ${reminder.id.value} with task $taskId"
-                    }
-                }
-            }
-        return moved
-    }
+    private val mover =
+        ReminderMover(
+            reminderRepository = reminderRepository,
+            reminderScheduler = reminderScheduler,
+            userId = userId,
+            timeZone = timeZone,
+        )
 
     private fun Task.withEdits(edits: GoogleEventTaskMapper.TaskEdits): Task =
         copy(
@@ -473,8 +522,6 @@ class GoogleTaskApplier(
                 },
             dueDate = if (GoogleEventTaskMapper.TaskField.DueDate in edits.changed) edits.dueDate else dueDate,
             dueTime = if (GoogleEventTaskMapper.TaskField.DueTime in edits.changed) edits.dueTime else dueTime,
-            endDate = if (GoogleEventTaskMapper.TaskField.EndDate in edits.changed) edits.endDate else endDate,
-            endTime = if (GoogleEventTaskMapper.TaskField.EndTime in edits.changed) edits.endTime else endTime,
             updatedAt = clock.now(),
         )
 
@@ -493,9 +540,8 @@ class GoogleTaskApplier(
             calendarId = calendarId,
             title = title,
             description = description,
-            startsAt = startsAt?.let { Instant.fromEpochMilliseconds(it) },
-            endsAt = endsAt?.let { Instant.fromEpochMilliseconds(it) },
-            allDay = allDay,
+            startsAt = startsAt?.let { boundaryOf(it) },
+            endsAt = endsAt?.let { boundaryOf(it) },
             location = location,
             recurrenceRule = recurrenceRule,
             status = GoogleEventStatus.Confirmed,
@@ -503,6 +549,22 @@ class GoogleTaskApplier(
             updatedAt = null,
             taskId = null,
         )
+
+    /**
+     * The boundary a staged row carries.
+     *
+     * The row stores an all-day boundary as the UTC midnight of the day, which is the one
+     * instant that names the day itself; reading it back gives the same calendar day in
+     * every zone.
+     */
+    private fun CalendarImportEventEntity.boundaryOf(millis: Long): EventBoundary {
+        val instant = Instant.fromEpochMilliseconds(millis)
+        return if (allDay) {
+            EventBoundary.Day(instant.toLocalDateTime(TimeZone.UTC).date)
+        } else {
+            EventBoundary.Moment(instant)
+        }
+    }
 
     private companion object {
         val MIDNIGHT = LocalTime(0, 0)

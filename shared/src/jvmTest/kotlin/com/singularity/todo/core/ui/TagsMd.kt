@@ -82,6 +82,7 @@ object TagsMd {
             "Plans",
             "Projects",
             "Pomodoro",
+            "Sync",
             "Dialog",
             "Backup",
             "Profile",
@@ -402,7 +403,7 @@ object TagsMd {
             }
 
             "agendaSectionTemplate" -> {
-                DynamicMeta(fnName, "Agenda", "By tag", "Section *types* in the add-section sheet")
+                DynamicMeta(fnName, "Agenda", "ByTag", "Section *types* in the add-section sheet, named by their kind")
             }
 
             "agendaSelectorOption" -> {
@@ -462,8 +463,29 @@ object TagsMd {
                 )
             }
 
+            "backupRestoreItem" -> {
+                DynamicMeta(
+                    fnName,
+                    "Backup",
+                    "singularity_backup_1.zip",
+                    "The Restore button of one archive in the list of local backups",
+                )
+            }
+
             "SavedSearches.chip" -> {
                 DynamicMeta(fnName, "Search", "My search", "Saved search chips")
+            }
+
+            "Sync.deviceRow" -> {
+                DynamicMeta(fnName, "Sync", "device-1", "Device rows in the Sync settings Devices section")
+            }
+
+            "Sync.deviceStatus" -> {
+                DynamicMeta(fnName, "Sync", "device-1", "Compatibility/activity status of one registered device")
+            }
+
+            "Sync.deviceDelete" -> {
+                DynamicMeta(fnName, "Sync", "device-1", "Remove button on one registered device")
             }
 
             "attentionNudge" -> {

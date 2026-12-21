@@ -442,4 +442,92 @@ class SyncApiClientTest {
                 patch.keys,
             )
         }
+
+    @Test
+    fun `a batch refused for its protocol version fails the push`() =
+        runTest {
+            // The server refuses the WHOLE batch when one patch speaks a protocol it
+            // does not accept, and the refusal says so in fields a client can read.
+            val (client, _) =
+                clientReturning(
+                    """{"results":[],"rejected":true,"error":"unsupported_protocol_version",
+                    "protocolVersion":2,"minProtocolVersion":1,"maxProtocolVersion":1,"updateRequired":true}""",
+                )
+
+            val error =
+                assertFailsWith<AppError.Rejected> {
+                    client.batchPush(
+                        BatchPushRequest(
+                            deviceId = "device-9",
+                            profileId = "work",
+                            patches =
+                                listOf(
+                                    deltaPatch {
+                                        patchId = "p1"
+                                        hlc = Hlc.of(1, 0, "n")
+                                    },
+                                ),
+                        ),
+                    )
+                }
+
+            assertEquals("sync.protocol_unsupported", error.code)
+            // The versions are what a person can act on: "update the app" is only
+            // useful next to the numbers that say which build is too old.
+            assertTrue(error.message!!.contains("v2"), error.message)
+            assertTrue(error.message!!.contains("v1..v1"), error.message)
+        }
+
+    @Test
+    fun `a refusal that is not about the protocol is a different failure`() =
+        runTest {
+            val (client, _) =
+                clientReturning(
+                    """{"results":[],"rejected":true,"error":"something_else"}""",
+                )
+
+            val error =
+                assertFailsWith<AppError.Rejected> {
+                    client.batchPush(
+                        BatchPushRequest(
+                            deviceId = "device-9",
+                            profileId = "work",
+                            patches =
+                                listOf(
+                                    deltaPatch {
+                                        patchId = "p1"
+                                        hlc = Hlc.of(1, 0, "n")
+                                    },
+                                ),
+                        ),
+                    )
+                }
+
+            assertEquals("sync.batch_rejected", error.code)
+        }
+
+    @Test
+    fun `a batch with no results is not a refusal`() =
+        runTest {
+            // The refusal is a flag, not a shape: an ordinary answer to an empty
+            // batch has no `results` either, and it is not a failure.
+            val (client, _) = clientReturning("""{"results":[],"applied":0}""")
+
+            val response =
+                client.batchPush(
+                    BatchPushRequest(
+                        deviceId = "device-9",
+                        profileId = "work",
+                        patches =
+                            listOf(
+                                deltaPatch {
+                                    patchId = "p1"
+                                    hlc = Hlc.of(1, 0, "n")
+                                },
+                            ),
+                    ),
+                )
+
+            assertTrue(response.results.isEmpty())
+        }
 }

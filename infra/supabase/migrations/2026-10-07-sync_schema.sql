@@ -43,8 +43,8 @@
 --
 -- md5 of `pg_proc.prosrc` for each function in this file, as captured:
 --
---   619f00ec0fba39171e46b257500bb125  sync_apply_ops(p_type text, p_profile text, p_entity text, p_ops jsonb, p_hlc jsonb)
---   2e679b3ce743b6098b6efaae54f3d0f9  sync_batch_apply(p_patches jsonb)
+--   87c7877538ebf72a96f86e2447ac80c5  sync_apply_ops(p_type text, p_profile text, p_entity text, p_ops jsonb, p_hlc jsonb)
+--   376586f9d17ce73267dc8f335ba8ec34  sync_batch_apply(p_patches jsonb)
 --   135b89cadeff6bc51db9a8c1529c3d0b  sync_events_since(p_since_lsn bigint, p_limit integer)
 --   13768178a7d4ea540c78955e7f4e08f9  sync_health()
 --   e8367279ac9e9025851d80ce1febff83  sync_hlc_newer(incoming jsonb, stored jsonb)
@@ -69,10 +69,13 @@
 -- so "the rule is right" now depends on this seed being right, and it was
 -- checked rather than assumed.
 --
--- A verification is still a measurement, not a gate — nothing re-runs it. See
--- issue #221: the live half needs credentials this host's CI does not have, and
--- a gate that silently passes when it cannot connect is the defect class this
--- repository already has an ADR against.
+-- The measurement became a gate: the integration suite (`:integration-tests`)
+-- applies these files to a real PostgreSQL and reads the fingerprints back out
+-- of the catalog that resulted. A file's block describes the bodies that file
+-- installs, and a LATER file that replaces a body owns the fingerprint from
+-- then on — so the catalog is checked against the last block that claims each
+-- function. A block that has quietly gone false is worse than no block, because
+-- the block is the part a reader trusts.
 --
 -- ## Drift
 --
@@ -645,7 +648,7 @@ begin
             server_version = t.server_version + 1
         where t.id = $4 and t.owner_id = $5 and t.profile_id = $6
           and (select count(*) from jsonb_array_elements($1) op where %4$s) > 0
-        returning t.server_version + 1
+        returning t.server_version
     $q$, v_table, v_merged, v_clocks, v_writes);
 
     execute v_sql using p_ops, p_type, p_hlc, p_entity, v_owner, p_profile
@@ -848,7 +851,10 @@ begin
         )
         on conflict do nothing;
 
-        if v_touched = 1 then
+        -- `v_touched > 0` rather than `= 1`: an update returns the row's new
+        -- server_version, which is greater than 1 for every change after the first.
+        -- Checking `= 1` silently skipped every update event after a row's creation.
+        if v_touched > 0 then
             insert into sync_events (owner_id, profile_id, entity_type, entity_id, event_type,
                                      protocol_version, data, hlc, server_ts)
             values (
@@ -925,13 +931,23 @@ revoke all on function public.sync_row_exists(text, text, text) from public, ano
 revoke all on function public.sync_apply_ops(text, text, text, jsonb, jsonb) from public, anon, authenticated;
 revoke all on function public.sync_insert_row(text, text, text, jsonb, jsonb) from public, anon, authenticated;
 
+-- PostgreSQL grants EXECUTE on a new function to PUBLIC by default. Revoke the
+-- four entry points from PUBLIC and anon as well as authenticated before granting
+-- the intended roles: otherwise an unauthenticated caller reaches a function that
+-- still has its internal `auth.uid() is null` check, but should never be called
+-- at all.
+revoke all on function public.sync_batch_apply(jsonb)      from public, anon, authenticated;
+revoke all on function public.sync_events_since(bigint, integer, text) from public, anon, authenticated;
+revoke all on function public.sync_health()                 from public, anon, authenticated;
+revoke all on function public.sync_transfer_ownership(uuid) from public, anon, authenticated;
+
 grant execute on function public.sync_batch_apply(jsonb)      to authenticated;
-grant execute on function public.sync_events_since(bigint, integer) to authenticated;
+grant execute on function public.sync_events_since(bigint, integer, text) to authenticated;
 grant execute on function public.sync_health()                 to authenticated;
 grant execute on function public.sync_transfer_ownership(uuid) to authenticated;
 
 grant execute on function public.sync_batch_apply(jsonb)      to service_role;
-grant execute on function public.sync_events_since(bigint, integer) to service_role;
+grant execute on function public.sync_events_since(bigint, integer, text) to service_role;
 grant execute on function public.sync_health()                 to service_role;
 grant execute on function public.sync_transfer_ownership(uuid) to service_role;
 grant execute on function public.sync_apply_ops(text, text, text, jsonb, jsonb) to service_role;

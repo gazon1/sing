@@ -35,6 +35,7 @@ fun proposalModule(): Module =
                 items = get(),
                 clock = get(),
                 currentUser = get(),
+                unitOfWork = get(),
                 log = get(),
                 crashReporter = get(),
             )
@@ -54,6 +55,7 @@ fun proposalModule(): Module =
                 projects = get<ProjectsRepository>(),
                 deleteProject = get<DeleteProjectUseCase>(),
                 clock = get<Clock>(),
+                reminderCleanup = get(),
                 log = get(),
                 crashReporter = get(),
             )

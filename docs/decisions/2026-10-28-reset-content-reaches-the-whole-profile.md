@@ -55,8 +55,14 @@ the wipe calls those instead of iterating `observeAll()`.
 otherwise, and a store that can only delete by name cannot be emptied.
 `DataStoreDraftStore` removes every key under the prefix; `UserScopedDraftStore`
 prepends the current user's prefix, so the reset empties the active user's
-drafts and no one else's. The debug activity calls it with the empty prefix,
-which means "everything this user has".
+drafts and no one else's.
+
+**The prefix is the editor's own list (2026-12-13, #2549).** The reset used to
+call it with the empty prefix, which means "everything this user has" — and
+the store shares its `DataStore` with the app's settings, so the reset took the
+settings with it. The reset now clears the prefixes the task editor restores
+from (`TaskDraftKeys.EDITOR_RESTORE_PREFIXES`) and nothing else: the drafts
+are the profile's content, the settings are not.
 
 **The flows that type into a restored field erase it first.** `eraseText`
 before `inputText` in the two flows that create a task by typing. This is

@@ -1,8 +1,10 @@
 package com.singularity.todo.feature.calendarSync.data.google
 
+import com.singularity.todo.feature.calendarSync.domain.model.EventBoundary
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEvent
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventId
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventStatus
+import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -78,18 +80,12 @@ internal fun JsonObject.toGoogleEventOrNull(): GoogleEvent? {
     val start = objOrNull("start")
     val end = objOrNull("end")
 
-    // `date` (all-day) and `dateTime` (timed) are mutually exclusive on one object. The
-    // presence of `date` is what marks an all-day event, and reading only `dateTime` would
-    // silently drop every all-day event the user has.
-    val allDay = start?.containsKey("date") == true
-    val startsAt =
-        start?.let {
-            it.stringOrNull("dateTime")?.let(::parseInstantText) ?: it.stringOrNull("date")?.let(::parseDateText)
-        }
-    val endsAt =
-        end?.let {
-            it.stringOrNull("dateTime")?.let(::parseInstantText) ?: it.stringOrNull("date")?.let(::parseDateText)
-        }
+    // `date` (all-day) and `dateTime` (timed) are mutually exclusive on one object, and
+    // they are two different kinds of value: a date is a calendar day, a dateTime is a
+    // moment. Reading both through one conversion is what made an all-day event shift to
+    // the neighbouring day in every zone but UTC.
+    val startsAt = start?.toBoundary()
+    val endsAt = end?.toBoundary()
 
     return GoogleEvent(
         id = GoogleEventId(id),
@@ -98,7 +94,6 @@ internal fun JsonObject.toGoogleEventOrNull(): GoogleEvent? {
         description = stringOrNull("description"),
         startsAt = startsAt,
         endsAt = endsAt,
-        allDay = allDay,
         location = stringOrNull("location"),
         // Verbatim. See the file comment.
         recurrenceRule = readRecurrenceRule(),
@@ -126,11 +121,22 @@ private fun parseInstantText(text: String): Instant? =
     runCatching { Instant.parse(text) }.getOrNull()
         ?: runCatching { Instant.parse("${text}Z") }.getOrNull()
 
-/** An all-day `date` is a bare `yyyy-MM-dd`; read it as the start of that day in UTC. */
-private fun parseDateText(text: String): Instant? =
-    runCatching {
-        Instant.parse("${text}T00:00:00Z")
-    }.getOrNull()
+/**
+ * Reads Google's `start` or `end` object as a boundary.
+ *
+ * A `date` is a bare `yyyy-MM-dd`: a calendar day, and nothing else. It is read as a
+ * [EventBoundary.Day] and never as an instant, because a date is not a moment and turning
+ * it into one shifts it to the neighbouring day in every zone that is not UTC.
+ */
+private fun JsonObject.toBoundary(): EventBoundary? {
+    stringOrNull("dateTime")?.let { text ->
+        parseInstantText(text)?.let { return EventBoundary.Moment(it) }
+    }
+    stringOrNull("date")?.let { text ->
+        runCatching { LocalDate.parse(text) }.getOrNull()?.let { return EventBoundary.Day(it) }
+    }
+    return null
+}
 
 /**
  * Reads the repeat rule out of Google's `recurrence` field.
@@ -178,30 +184,20 @@ internal fun GoogleEvent.toRequestJson(): String =
         put("description", description?.let(::JsonPrimitive) ?: JsonNull)
         put("location", location?.let(::JsonPrimitive) ?: JsonNull)
 
-        startsAt?.let { start ->
-            endsAt?.let { end ->
-                put(
-                    "start",
-                    buildJsonObject {
-                        if (allDay == true) {
-                            put("date", JsonPrimitive(start.toDateText()))
-                        } else {
-                            put("dateTime", JsonPrimitive(start.toIsoText()))
-                        }
-                    },
-                )
-                put(
-                    "end",
-                    buildJsonObject {
-                        if (allDay == true) {
-                            put("date", JsonPrimitive(end.toDateText()))
-                        } else {
-                            put("dateTime", JsonPrimitive(end.toIsoText()))
-                        }
-                    },
-                )
-            }
-        }
+        // The start and the end are written separately, and the end is written
+        // only when there is one.
+        //
+        // The two used to be nested inside one another — the end was written
+        // only if the start was there, and the start only if the end was — so an
+        // event with a start and no end produced a request with neither, and
+        // Google rejected it. The start is what the request is about; the end is
+        // what the app may not know.
+        //
+        // An absent end is *absent*, not null: a patch that carries `"end": null`
+        // is a command to clear the end of a meeting that is on the user's
+        // calendar, and omitting the field leaves the end alone.
+        startsAt?.let { put("start", it.toRequestJson()) }
+        endsAt?.let { put("end", it.toRequestJson()) }
 
         recurrenceRule?.let { rule ->
             // A list of strings, with the `RRULE:` prefix — the same shape `readRecurrenceRule`
@@ -225,8 +221,18 @@ internal fun GoogleEvent.toRequestJson(): String =
         }
     }.toString()
 
-/** `yyyy-MM-dd` for an all-day boundary, in UTC. */
-private fun Instant.toDateText(): String = toString().substring(0, 10)
-
-/** RFC 3339 with a `Z`, which is what Google stores. */
-private fun Instant.toIsoText(): String = toString()
+/**
+ * The wire form of one boundary.
+ *
+ * A calendar day goes out as `{"date": "yyyy-MM-dd"}` — the date the user sees, in the
+ * date Google will read back the same way — and a moment goes out as `{"dateTime": ...}`.
+ * Neither is derived by truncating the UTC rendering of an instant: that is what moved an
+ * all-day event to the previous day in every zone east of Greenwich.
+ */
+private fun EventBoundary.toRequestJson(): JsonObject =
+    buildJsonObject {
+        when (this@toRequestJson) {
+            is EventBoundary.Day -> put("date", JsonPrimitive(date.toString()))
+            is EventBoundary.Moment -> put("dateTime", JsonPrimitive(instant.toString()))
+        }
+    }

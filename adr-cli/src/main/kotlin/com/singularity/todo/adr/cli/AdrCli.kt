@@ -1,5 +1,6 @@
 package com.singularity.todo.adr.cli
 
+import com.singularity.todo.core.process.StandardProcessRunner
 import com.singularity.todo.feature.ai.tools.AdrStorage
 import com.singularity.todo.feature.ai.tools.AdrStorage.AdrSummary
 import kotlinx.datetime.LocalDate
@@ -9,6 +10,8 @@ import kotlinx.datetime.todayIn
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.nio.file.Path
+import java.time.Duration
 import kotlin.time.Clock
 
 /**
@@ -38,26 +41,22 @@ data class ParsedArgs(
     val json: Boolean,
     val days: Int?,
     val status: String?,
-    val keep: List<String>,
     val reviewBy: String?,
     // `version --check`. Boolean rather than a value flag: there is nothing to
     // compare *against* to put here — the checkout sha is read from git by the
     // command itself, so an argument spelling it would be a second way to be
     // wrong.
     val check: Boolean = false,
-    val force: Boolean = false,
 ) {
     companion object {
-        private val VALUE_FLAGS = setOf("--days", "--status", "--keep", "--review-by")
+        private val VALUE_FLAGS = setOf("--days", "--status", "--review-by")
 
         fun parse(argv: List<String>): ParsedArgs {
             var json = false
             var check = false
-            var force = false
             var days: Int? = null
             var status: String? = null
             var reviewBy: String? = null
-            val keep = mutableListOf<String>()
             val rest = mutableListOf<String>()
 
             var i = 0
@@ -65,27 +64,14 @@ data class ParsedArgs(
                 val arg = argv[i]
                 when {
                     arg == "--json" -> json = true
-
                     arg == "--check" -> check = true
-
-                    arg == "--force" -> force = true
-
-                    // Accepted and ignored: `prune` has no delete path at all, so
-                    // there is nothing for the flag to switch off.
-                    arg == "--dry-run" -> Unit
-
                     arg == "--days" -> days = argv.getOrNull(i + 1)?.toIntOrNull()
-
                     arg == "--status" -> status = argv.getOrNull(i + 1)
-
                     arg == "--review-by" -> reviewBy = argv.getOrNull(i + 1)
-
-                    arg == "--keep" -> argv.getOrNull(i + 1)?.let { keep += it }
-
                     else -> rest += arg
                 }
-                // Skip the value of a flag that takes one; otherwise `--keep x`
-                // would leave `x` sitting in the positional list as a fake slug.
+                // Skip the value of a flag that takes one; otherwise the value
+                // would sit in the positional list as a fake slug.
                 if (arg in VALUE_FLAGS) i++
                 i++
             }
@@ -96,10 +82,8 @@ data class ParsedArgs(
                 json = json,
                 days = days,
                 status = status,
-                keep = keep,
                 reviewBy = reviewBy,
                 check = check,
-                force = force,
             )
         }
     }
@@ -111,13 +95,9 @@ data class ParsedArgs(
  * Every command returns an exit code instead of terminating the JVM, so the whole
  * surface is testable in-process. Only `main` exits.
  *
- * Two of the commands shell out to the repository's own Python gates rather than
- * reimplementing what they check. That is deliberate and it is the rule, not a
- * shortcut: `stale` and `validate` must agree with `check_adr_status.py`, and `prune`
- * must agree with `check-adr-references.py`, down to which files count as a citation.
- * A preview that can disagree with the thing it previews is worse than no preview —
- * and two implementations of one rule is the failure this whole toolchain exists to
- * prevent (see `2026-10-10-adr-file-local-rules-live-in-the-writer`).
+ * Every command answers from the corpus itself: there is no Python gate behind the
+ * command line any more, so the command line and the corpus cannot disagree about
+ * what the corpus says (see `2026-10-10-adr-file-local-rules-live-in-the-writer`).
  */
 class AdrCli(
     private val storage: AdrStorage,
@@ -166,20 +146,8 @@ class AdrCli(
                 stale(args)
             }
 
-            "prune" -> {
-                prune(args)
-            }
-
-            "validate" -> {
-                validate()
-            }
-
             "version" -> {
                 version(args)
-            }
-
-            "upgrade" -> {
-                upgrade(args)
             }
 
             "help", "--help", "-h" -> {
@@ -356,11 +324,11 @@ class AdrCli(
     }
 
     /**
-     * `adr stale` — what the gate will reject on the next push (#521).
+     * `adr stale` — the decisions that have been open past the review threshold (#521).
      *
-     * Shares the gate's traversal and its threshold instead of re-deriving them. The
-     * one thing this adds is the *age*, because the gate reports only the failure and
-     * the whole cost of the rule is that you learn about it fifteen minutes too late.
+     * Shares the corpus traversal and the threshold of the review policy instead of
+     * re-deriving them. The one thing this adds is the *age*, because a rule that
+     * reports only the failure is a rule you learn about fifteen minutes too late.
      */
     private fun stale(args: ParsedArgs): Int {
         val days = args.days ?: DEFAULT_STALE_DAYS
@@ -390,73 +358,6 @@ class AdrCli(
         }
     }
 
-    /**
-     * `adr prune` — list what could go, never delete it (#525).
-     *
-     * `--dry-run` is accepted and ignored on purpose. A command that can destroy a
-     * decision record has to earn that capability on its own merits; until then the
-     * listing and the deletion are the same code path and there is nothing to disable.
-     *
-     * "Cited" is answered by `check-adr-references.py --list-cited`, not by a second
-     * traversal written here: `iter_sources()` there is the definition of where a
-     * citation counts, and the two must not be allowed to disagree.
-     */
-    private fun prune(args: ParsedArgs): Int {
-        val script = java.io.File(repoRoot, "scripts/check-adr-references.py")
-        if (!script.exists()) {
-            err.appendLine("adr prune: scripts/check-adr-references.py not found — run from the repository root")
-            return ExitCode.ERROR
-        }
-        return guarded {
-            val process =
-                ProcessBuilder("python3", script.absolutePath, "--list-cited")
-                    .directory(java.io.File(repoRoot))
-                    .redirectErrorStream(true)
-                    .start()
-            val stdout = process.inputStream.bufferedReader().readText()
-            val code = process.waitFor()
-            if (code != 0) throw CliFailure("check-adr-references.py failed:\n$stdout")
-
-            val cited =
-                stdout
-                    .lines()
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .toSet()
-            val keep = args.keep.toSet()
-            val candidates =
-                storage
-                    .listAdrs()
-                    .filter { it.slug !in cited && it.slug !in keep }
-                    .sortedByDescending { it.date }
-
-            if (args.json) {
-                emit(PruneResult(cited.size, candidates.map { PruneCandidate(it.slug, it.date, it.title) }))
-            } else if (candidates.isEmpty()) {
-                out.appendLine("Every decision is cited somewhere.")
-            } else {
-                out.appendLine("${candidates.size} uncited decision(s), listed only — nothing is deleted:")
-                candidates.forEach { out.appendLine("  ${it.slug}  ${it.date}  ${it.title}") }
-            }
-        }
-    }
-
-    private fun validate(): Int {
-        val script = java.io.File(repoRoot, "scripts/check_adr_status.py")
-        if (!script.exists()) {
-            err.appendLine("adr validate: scripts/check_adr_status.py not found — run from the repository root")
-            return ExitCode.ERROR
-        }
-        val process =
-            ProcessBuilder("python3", script.absolutePath)
-                .directory(java.io.File(repoRoot))
-                .redirectErrorStream(true)
-                .start()
-        val stdout = process.inputStream.bufferedReader().readText()
-        out.append(stdout)
-        return process.waitFor()
-    }
-
     // ─── plumbing ────────────────────────────────────────────────────────────
 
     /**
@@ -473,15 +374,12 @@ class AdrCli(
      */
     private fun version(args: ParsedArgs): Int {
         val checkout =
-            ProcessBuilder("git", "rev-parse", "--short=12", "HEAD")
-                .directory(java.io.File(repoRoot))
-                .redirectErrorStream(true)
-                .start()
-                .let { process ->
-                    val stdout = process.inputStream.bufferedReader().readText()
-                    process.waitFor() to stdout.trim()
-                }
-        val headSha = if (checkout.first == 0) checkout.second else AdrProvenance.UNKNOWN
+            StandardProcessRunner().run(
+                listOf("git", "rev-parse", "--short=12", "HEAD"),
+                Duration.ofMinutes(1),
+                Path.of(repoRoot),
+            )
+        val headSha = if (checkout.exitCode == 0) checkout.stdout.trim() else AdrProvenance.UNKNOWN
 
         if (!args.check) {
             if (args.json) {
@@ -500,7 +398,7 @@ class AdrCli(
         if (AdrProvenance.isKnown && !AdrProvenance.matches(headSha)) {
             err.appendLine(
                 "adr: binary was built from ${AdrProvenance.gitSha}, checkout is at $headSha — " +
-                    "rebuild with ./gradlew :adr-cli:installDist",
+                    "rebuild with 'just adr' (or ./gradlew :adr-cli:installDist)",
             )
             return ExitCode.ERROR
         }
@@ -540,24 +438,6 @@ class AdrCli(
         const val DEFAULT_STALE_DAYS = 30
         const val DEFAULT_STALE_STATUS = "open"
     }
-
-    /**
-     * Rebuild this binary when it no longer matches the checkout.
-     *
-     * The mechanism lives in [AdrUpgrade] — the isolation argument, the lock, and
-     * the corpus fingerprint all belong with the code that acts on the filesystem,
-     * not with the command surface that renders its result.
-     */
-    private fun upgrade(args: ParsedArgs): Int {
-        val report = AdrUpgrade.run(java.io.File(repoRoot), args.force, args.check)
-        if (args.json) {
-            emit(UpgradeResult(report.action, report.wasStale, report.sha, report.sha, report.seconds))
-        } else {
-            report.outcome?.let { out.appendLine(it) }
-            report.failure?.let { err.appendLine("adr upgrade: $it") }
-        }
-        return report.exitCode
-    }
 }
 
 internal class CliFailure(message: String) : RuntimeException(message)
@@ -574,16 +454,6 @@ data class ListResult(val adrs: List<AdrSummary>)
 /** `singularity-adr version --json`. Both shas are 12 chars or `unknown`. */
 @Serializable
 data class VersionResult(val builtFrom: String, val gitDirty: String, val checkout: String)
-
-/** `singularity-adr upgrade --json`. `action` is one of the three values below. */
-@Serializable
-data class UpgradeResult(
-    val action: String,
-    val wasStale: Boolean,
-    val before: String,
-    val after: String,
-    val seconds: Double,
-)
 
 @Serializable
 data class WriteResult(val slug: String, val path: String, val title: String)
@@ -613,9 +483,3 @@ data class StaleResult(val days: Int, val status: String, val entries: List<Stal
 
 @Serializable
 data class StaleEntry(val slug: String, val date: String, val ageDays: Int)
-
-@Serializable
-data class PruneResult(val citedCount: Int, val uncited: List<PruneCandidate>)
-
-@Serializable
-data class PruneCandidate(val slug: String, val date: String, val title: String)

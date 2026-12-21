@@ -13,9 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -25,9 +23,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import com.mohamedrejeb.richeditor.model.RichTextState
-import com.mohamedrejeb.richeditor.ui.BasicRichTextEditor
-import com.mohamedrejeb.richeditor.ui.material3.RichText
 import com.singularity.todo.core.text.OwnedText
 import com.singularity.todo.core.text.StaticText
 import com.singularity.todo.core.ui.TestTags
@@ -37,14 +32,15 @@ import com.singularity.todo.core.ui.rich.EditorToolbar
 import com.singularity.todo.core.ui.rich.InternalLinkPickerSheet
 import com.singularity.todo.core.ui.rich.LinkResult
 import com.singularity.todo.core.ui.rich.LinkUrlDialog
+import com.singularity.todo.core.ui.rich.RichTextContent
+import com.singularity.todo.core.ui.rich.RichTextEditorField
+import com.singularity.todo.core.ui.rich.rememberRichTextSession
 import com.singularity.todo.core.ui.rich.urlFor
 import com.singularity.todo.core.ui.text.SelectableTextGroup
 import com.singularity.todo.core.ui.text.rememberAppUriHandler
 import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.feature.tasks.presentation.theme.TaskSpacing
 import com.singularity.todo.feature.tasks.presentation.theme.placeholderTextColor
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import org.jetbrains.compose.resources.stringResource
 import singularity_todo.shared.generated.resources.Res
 import singularity_todo.shared.generated.resources.task_description_placeholder
@@ -158,7 +154,7 @@ private fun TaskDescriptionField(
     var hasUserEdited by remember(taskId) { mutableStateOf(false) }
     var seededText by remember(taskId) { mutableStateOf(text) }
     val session =
-        rememberTaskDescriptionSession(taskId, text) { html ->
+        rememberRichTextSession(key = taskId, initialHtml = text) { html ->
             hasUserEdited = true
             onDescriptionChange(html)
         }
@@ -166,7 +162,7 @@ private fun TaskDescriptionField(
     // The task-create save writes the draft through the field's dispatch, and the
     // field dispatches through the session: the flush asks for that dispatch now,
     // instead of waiting for the debounce to land it.
-    val pushNow = remember(session) { { session.dispatchHtml() } }
+    val pushNow = remember(session) { { session.flush() } }
     DisposableEffect(flush, pushNow, flushOnDispose) {
         flush?.bind(pushNow)
         onDispose {
@@ -205,16 +201,6 @@ private fun TaskDescriptionField(
         session.replaceContent(text)
     }
 
-    // Dispatch every edit. The state object is the same instance for the whole
-    // session, so the effect has to *read* it: `snapshotFlow` re-emits whenever
-    // the text it reads changes.
-    LaunchedEffect(taskId, session) {
-        snapshotFlow { session.richTextState.annotatedString }
-            .map { session.richTextState.toHtml() }
-            .distinctUntilChanged()
-            .collect { session.dispatchHtml() }
-    }
-
     TaskDescriptionEditorBody(
         taskId = taskId,
         session = session,
@@ -222,27 +208,6 @@ private fun TaskDescriptionField(
         modifier = modifier,
         onSearchInternalLinks = onSearchInternalLinks,
     )
-}
-
-/** One editor state per task id; the source is the editor's starting content. */
-@Composable
-private fun rememberTaskDescriptionSession(
-    taskId: String,
-    initialHtml: String,
-    onDescriptionChange: (String) -> Unit,
-): EditorSession {
-    val onDescriptionChangeState = rememberUpdatedState(onDescriptionChange)
-    return remember(taskId) {
-        val richTextState = RichTextState().also { it.setHtml(initialHtml) }
-        EditorSession(
-            richTextState = richTextState,
-            // The baseline is the loaded content as the editor renders it, so the
-            // load itself is not echoed back as an edit.
-            lastDispatchedHtml = richTextState.toHtml(),
-            onBodyChange = { _, html -> onDescriptionChangeState.value(html) },
-            id = taskId,
-        )
-    }
 }
 
 @Composable
@@ -287,7 +252,6 @@ private fun TaskDescriptionEditorBody(
                 session = session,
                 bodyStyle = bodyStyle,
                 modifier = editorModifier,
-                onFormatChange = { session.dispatchHtml() },
                 onExternalLink = { showExternalLink = true },
                 onInternalLink =
                     if (onSearchInternalLinks != null) {
@@ -298,7 +262,8 @@ private fun TaskDescriptionEditorBody(
             )
         } else {
             DescriptionText(
-                state = session.richTextState,
+                html = session.html,
+                isEmpty = session.isEmpty,
                 bodyStyle = bodyStyle,
                 onClick = enterEditing,
             )
@@ -320,35 +285,25 @@ private fun DescriptionEditorSurface(
     session: EditorSession,
     bodyStyle: TextStyle,
     modifier: Modifier,
-    onFormatChange: () -> Unit,
     onExternalLink: () -> Unit,
     onInternalLink: (() -> Unit)?,
 ) {
-    BasicRichTextEditor(
-        state = session.richTextState,
+    RichTextEditorField(
+        session = session,
         textStyle = bodyStyle,
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         modifier = modifier,
-        decorationBox = { innerTextField ->
-            if (session.richTextState.annotatedString.text
-                    .isEmpty()
-            ) {
-                Text(
-                    text = stringResource(Res.string.task_description_placeholder),
-                    color = placeholderTextColor(),
-                    style = bodyStyle,
-                )
-            }
-            innerTextField()
+        placeholder = {
+            Text(
+                text = stringResource(Res.string.task_description_placeholder),
+                color = placeholderTextColor(),
+                style = bodyStyle,
+            )
         },
     )
 
     EditorToolbar(
-        richTextState = session.richTextState,
-        onHtmlChange = onFormatChange,
-        // The task editor has its own AI affordances; the toolbar's generic
-        // "improve" action has nothing to call here.
-        onAiClick = null,
+        session = session,
         onLinkClick = onExternalLink,
         onInternalLinkClick = onInternalLink,
     )
@@ -398,17 +353,18 @@ private fun TaskDescriptionLinkDialogs(
  */
 @Composable
 private fun DescriptionText(
-    state: RichTextState,
+    html: String,
+    isEmpty: Boolean,
     bodyStyle: TextStyle,
     onClick: () -> Unit,
 ) {
     CompositionLocalProvider(LocalUriHandler provides rememberAppUriHandler()) {
         SelectableTextGroup {
-            if (state.annotatedString.text.isEmpty()) {
+            if (isEmpty) {
                 DescriptionPlaceholder(bodyStyle = bodyStyle, onClick = onClick)
             } else {
-                RichText(
-                    state = state,
+                RichTextContent(
+                    html = html,
                     style = bodyStyle,
                     modifier =
                         Modifier

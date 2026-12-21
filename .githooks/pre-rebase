@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import pathlib
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -62,6 +63,28 @@ REMOTE_PREFIXES = ('origin/', 'refs/remotes/origin/')
 
 #: The markers the call chain carries when the hook is asked to be skipped.
 NO_VERIFY_MARKERS = ('no-verify', 'NO_VERIFY')
+
+
+def scrub_git_environment() -> None:
+    """Remove the repository names git exports to the hook it runs.
+
+    Git hands a hook the environment it runs in, and that environment may name
+    a repository that is not this checkout: a hook that inherits `GIT_DIR`
+    reads the branches of somebody else's repository, and answers about them.
+    The list of names is owned by `sgate.gatekit.gitenv`; this hook reaches it
+    by path, the way the commit hook does, because the package itself pulls
+    in dependencies an ambient `python3` cannot count on.
+
+    A hook that cannot clear the names does not run: it says so and stops,
+    because a guard that reads the wrong repository is worse than no guard.
+    """
+    root = pathlib.Path(__file__).resolve().parent.parent
+    scripts = root / 'scripts'
+    if str(scripts) not in sys.path:
+        sys.path.insert(0, str(scripts))
+    from gitenv_loader import load_gitenv
+
+    load_gitenv().scrub_environment()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -317,6 +340,16 @@ def main(argv: Sequence[str]) -> int:
         return 0
     if not argv:
         return 0
+    try:
+        scrub_git_environment()
+    except Exception as exc:  # noqa: BLE001 - the hook must not guess
+        print(
+            'pre-rebase: the git environment cleanup could not be loaded: '
+            f'{exc}',
+            file=sys.stderr,
+        )
+        print('pre-rebase: ABORTED.', file=sys.stderr)
+        return 1
     upstream = argv[0]
 
     upstream_name = abbrev_ref(upstream) or ''

@@ -1,0 +1,14 @@
+{
+  "configVersion": 1,
+  "seed": 1,
+  "overrides": {
+    "tasks": 20,
+    "projects": 4,
+    "taskHierarchyDepth": 2,
+    "subtaskShare": 0.25,
+    "tags": 4,
+    "dependencyDensity": 0.1,
+    "notes": 8,
+    "checklistItems": 16
+  }
+}

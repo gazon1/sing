@@ -38,7 +38,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import java.io.File
-import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.TimeSource
 
@@ -226,19 +225,21 @@ private data class ModeRun(
 /**
  * The two pictures of a restored dataset the harness measures.
  *
- * A restore writes `updated_at = now` for every row — see the import path in
- * `BackupImporter`. The picker's candidates come out of an
- * `ORDER BY updated_at DESC`, so on restored data that order says nothing: every
- * row looks equally fresh, and the candidates are whatever the write order
- * leaves behind. The dataset carries its own order in `created_at`.
+ * A restore keeps the `updated_at` the archive carried — see
+ * `docs/decisions/2026-12-09-a-restored-row-keeps-its-source-timestamps.md`.
+ * The picker's candidates come out of an `ORDER BY updated_at DESC`, so the
+ * restored rows keep the order the dataset had, and the candidates are the ones
+ * the person would have seen on the device the archive came from. The dataset
+ * carries that order in its own timestamps, and in `created_at`.
  *
- * Both pictures are measured, because the picker's cost depends on which
- * candidates the order hands it, and only one of the two is what a restore
- * produces. Reporting one of them alone would claim a load the app never has.
+ * Both pictures are measured: the first is what a restore leaves, the second
+ * writes the dataset's order in explicitly. They carry the same order today, so
+ * the second is the control — it says that the measurement does not depend on
+ * how the rows got into the database.
  */
 private enum class RecencyMode(val label: String) {
-    /** The state the restore path leaves: every row carries the same `updated_at`. */
-    AsRestored("as restored — every row carries the same `updated_at`"),
+    /** The state the restore path leaves: the archive's own `updated_at`. */
+    AsRestored("as restored — the archive's own `updated_at`"),
 
     /** The dataset's own order, put back into `updated_at`. */
     DatasetOrder("dataset order put back into `updated_at`"),
@@ -319,7 +320,6 @@ internal suspend fun restore(
             chatMessageDao = db.chatMessageDao(),
             attachmentStorage = AttachmentStorage(fs, File(fixture.directory(), "attachments").absolutePath),
             codec = codec,
-            clock = Clock.System,
             createFileSource = JvmFileSourceFactory(),
             tasksSettings = FakeTasksSettingsRepository(),
             unitOfWork = RoomUnitOfWork(db),
@@ -374,21 +374,17 @@ private suspend fun readStats(
 /**
  * Gives the restored rows back their recency order.
  *
- * A restore writes `updated_at = now` for every row — every restored task looks
- * like it was touched in the same instant. The picker orders its candidates by
- * `updated_at`, so on restored data that order says nothing: the rows come back
- * in whatever order SQLite hands them out for a tie, not in the order they were
- * written and not in the order they were touched.
+ * The picker orders its candidates by `updated_at`, and a restore keeps the
+ * timestamps the archive carried — so the restored rows come back in the order
+ * the person had, not in whatever order SQLite hands them out for a tie.
  *
  * The dataset carries its own order in `created_at` (the generator grows it
  * with the task index, and the restore keeps it), so one statement puts the
- * recency order back.
+ * recency order back — which is what the second picture does.
  *
- * This is *not* the state a restore produces — it is the state a working
- * database is in once its rows have been touched one by one. The harness
- * measures both pictures (see [RecencyMode]): the one the restore leaves, and
- * this one. The flattening itself is a fact about the restore, and the report
- * says so.
+ * The harness measures both pictures (see [RecencyMode]): the one the restore
+ * leaves, and this one — the order written down explicitly, as a control that
+ * says the measurement does not depend on the way the rows got in.
  */
 private suspend fun AppDatabase.restoreRecencyOrder() {
     useConnection(isReadOnly = false) { transactor ->

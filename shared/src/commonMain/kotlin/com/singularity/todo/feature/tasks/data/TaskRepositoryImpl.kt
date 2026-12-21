@@ -12,11 +12,11 @@ import com.singularity.todo.core.database.toLocalTimeIsoOrNull
 import com.singularity.todo.core.database.toTask
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.error.runCatchingCancellable
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.platform.TimeConstants
 import com.singularity.todo.core.repository.assertCanWrite
 import com.singularity.todo.core.repository.observeForCurrentUser
 import com.singularity.todo.core.search.FreeTextRule
-import com.singularity.todo.core.search.SearchTextIndex
 import com.singularity.todo.core.search.TextMatchPlan
 import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.core.sync.SyncRepository
@@ -24,6 +24,8 @@ import com.singularity.todo.core.sync.SyncableEntity
 import com.singularity.todo.core.text.TaskDescriptionHtml
 import com.singularity.todo.feature.agenda.domain.logic.toDateRange
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.profile.syncScopeForScopedUserId
+import com.singularity.todo.feature.search.domain.port.SearchTextIndex
 import com.singularity.todo.feature.tags.TagId
 import com.singularity.todo.feature.tags.domain.model.TagEditActor
 import com.singularity.todo.feature.tasks.blockingDependencyIdsForUser
@@ -64,8 +66,8 @@ class TaskRepositoryImpl(
     private val dependencyValidator: DependencyValidator,
     private val log: Logger = Logger.withTag("TaskRepository"),
 ) : TaskRepository {
-    private val writer: TaskWriterRepositoryImpl =
-        TaskWriterRepositoryImpl(
+    private val writer: TaskWriter =
+        TaskWriter(
             taskDao = taskDao,
             currentUser = currentUser,
             syncRepository = syncRepository,
@@ -551,10 +553,10 @@ class TaskRepositoryImpl(
      * The snapshot is taken *before* the delete: afterwards the rows are gone and
      * there is nothing left to describe.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
         runCatchingCancellable {
             unitOfWork.write {
-                val uid = currentUser.scopedUserId.value.value
+                val uid = userId.value
                 val doomed = taskDao.listAllForUser(uid)
                 // The tag and dependency lists are read while they still exist: the
                 // pushed copy of a wiped task is a faithful one, not a task that
@@ -590,10 +592,12 @@ class TaskRepositoryImpl(
                             )
                         task.copy(archivedAt = task.archivedAt ?: now)
                     }
-                syncRepository.enqueue(tombstones).getOrThrow()
+                syncRepository.enqueue(tombstones, syncScopeForScopedUserId(userId)).getOrThrow()
                 removed
             }
         }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUser.scopedUserId.value)
 
     // ── Remote apply (pull handler) ────────────────────────────────────────────
 

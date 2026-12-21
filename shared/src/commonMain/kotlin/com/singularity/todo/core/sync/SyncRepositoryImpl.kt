@@ -47,7 +47,17 @@ internal class SyncRepositoryImpl(
 
     override suspend fun enqueue(entity: SyncableEntity): Result<Unit> = engine.enqueue(entity)
 
+    override suspend fun enqueue(
+        entity: SyncableEntity,
+        scope: SyncScope,
+    ): Result<Unit> = engine.enqueue(entity, scope)
+
     override suspend fun enqueue(entities: List<SyncableEntity>): Result<Unit> = engine.enqueueAll(entities)
+
+    override suspend fun enqueue(
+        entities: List<SyncableEntity>,
+        scope: SyncScope,
+    ): Result<Unit> = engine.enqueueAll(entities, scope)
 
     /**
      * Requests a cycle and waits for its outcome.

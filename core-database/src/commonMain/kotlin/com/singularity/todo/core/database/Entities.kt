@@ -42,7 +42,7 @@ data class TaskEntity(
     @ColumnInfo("due_time") val dueTime: String?, // ISO "HH:mm:ss"; map to kotlinx LocalTime via Mappers
     @ColumnInfo("start_date") val startDate: String?, // ISO LocalDate — when the task becomes active
     @ColumnInfo("start_time") val startTime: String?, // ISO "HH:mm:ss"
-    @ColumnInfo("end_date") val endDate: String?, // ISO LocalDate — deadline / end of active window
+    @ColumnInfo("end_date") val endDate: String?, // ISO LocalDate — the deadline
     @ColumnInfo("end_time") val endTime: String?, // ISO "HH:mm:ss"
     @ColumnInfo("accent_color") val accentColor: Long?, // ARGB color value, null = use default
     @ColumnInfo("emoji") val emoji: String?, // task-level emoji, null = none

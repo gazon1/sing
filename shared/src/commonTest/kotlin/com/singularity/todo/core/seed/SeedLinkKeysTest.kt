@@ -43,4 +43,32 @@ class SeedLinkKeysTest {
     fun `every key has a kind`() {
         assertEquals(SeedLinkKeys.all, SeedLinkKeys.kinds.keys)
     }
+
+    @Test
+    fun `a reset without a target is the content reset`() {
+        // The suite has always sent `reset=content`, and a link that says
+        // `reset=` alone has always meant the same thing. The second target
+        // was added beside it, not in place of it.
+        assertEquals(SeedResetTargets.CONTENT, SeedResetTargets.parse(null))
+        assertEquals(SeedResetTargets.CONTENT, SeedResetTargets.parse(""))
+        assertEquals(SeedResetTargets.CONTENT, SeedResetTargets.parse(SeedResetTargets.CONTENT))
+    }
+
+    @Test
+    fun `the device key is a reset target of its own`() {
+        assertEquals(SeedResetTargets.BACKUP_KEY, SeedResetTargets.parse(SeedResetTargets.BACKUP_KEY))
+    }
+
+    @Test
+    fun `an unknown reset target names no target`() {
+        // A target nobody knows is a typo, and a typo that silently wiped the
+        // rows of the profile would be worse than one that says so.
+        assertEquals(null, SeedResetTargets.parse("backupKeys"))
+        assertEquals(null, SeedResetTargets.parse("everything"))
+    }
+
+    @Test
+    fun `every reset target is known`() {
+        assertEquals(SeedResetTargets.all, setOf(SeedResetTargets.CONTENT, SeedResetTargets.BACKUP_KEY))
+    }
 }

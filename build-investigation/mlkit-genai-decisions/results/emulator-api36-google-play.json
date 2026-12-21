@@ -1,0 +1,1956 @@
+{
+  "phase": "full",
+  "device": {
+    "manufacturer": "Google",
+    "model": "sdk_gphone64_x86_64",
+    "device": "emu64xa",
+    "androidRelease": "16",
+    "sdkInt": 36,
+    "fingerprint": "google\/sdk_gphone64_x86_64\/emu64xa:16\/BE2A.250530.026.D1\/13818094:user\/release-keys",
+    "gmsVersion": "26.48.32 (260800-1038320082)",
+    "aicorePackagePresent": false,
+    "supportedAbis": "x86_64,arm64-v8a"
+  },
+  "startedAt": 1797410201419,
+  "status": {
+    "code": 0,
+    "name": "UNAVAILABLE",
+    "latencyMs": 145
+  },
+  "download": {
+    "events": [
+      {
+        "atMs": 997,
+        "status": "DownloadFailed",
+        "detail": "DownloadFailed(e=com.google.mlkit.genai.common.GenAiException: [ErrorCode -101] AICore is either not installed or the installed version is too low.)"
+      }
+    ],
+    "durationMs": 1002,
+    "outcome": "failed",
+    "error": {
+      "where": "download",
+      "latencyMs": 0,
+      "exception": "com.google.mlkit.genai.common.GenAiException",
+      "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+      "errorCode": -101,
+      "errorName": "AICORE_INCOMPATIBLE",
+      "aiCoreErrorCode": 0,
+      "aiCoreErrorType": 0,
+      "retryDelaySeconds": 0
+    }
+  },
+  "warmup": {
+    "where": "warmup",
+    "latencyMs": 187,
+    "exception": "com.google.mlkit.genai.common.GenAiException",
+    "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+    "errorCode": -101,
+    "errorName": "AICORE_INCOMPATIBLE",
+    "aiCoreErrorCode": 0,
+    "aiCoreErrorType": 0,
+    "retryDelaySeconds": 0
+  },
+  "corpus": {
+    "runs": [
+      {
+        "itemId": "c01",
+        "design": "choice",
+        "text": "Скинуть отчёт по продажам за третий квартал до пятницы",
+        "latencyMs": 0,
+        "expectedCategory": "Работа",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c01",
+        "design": "boolean",
+        "text": "Скинуть отчёт по продажам за третий квартал до пятницы",
+        "latencyMs": 0,
+        "expectedCategory": "Работа",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c01",
+        "design": "score",
+        "text": "Скинуть отчёт по продажам за третий квартал до пятницы",
+        "latencyMs": 0,
+        "expectedCategory": "Работа",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c02",
+        "design": "choice",
+        "text": "Подготовить презентацию для конференции",
+        "latencyMs": 0,
+        "expectedCategory": "Работа",
+        "expectedPriority": 3,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c02",
+        "design": "boolean",
+        "text": "Подготовить презентацию для конференции",
+        "latencyMs": 0,
+        "expectedCategory": "Работа",
+        "expectedPriority": 3,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c02",
+        "design": "score",
+        "text": "Подготовить презентацию для конференции",
+        "latencyMs": 0,
+        "expectedCategory": "Работа",
+        "expectedPriority": 3,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c03",
+        "design": "choice",
+        "text": "Отправить резюме в компанию",
+        "latencyMs": 0,
+        "expectedCategory": "Работа",
+        "expectedPriority": 3,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c03",
+        "design": "boolean",
+        "text": "Отправить резюме в компанию",
+        "latencyMs": 0,
+        "expectedCategory": "Работа",
+        "expectedPriority": 3,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c03",
+        "design": "score",
+        "text": "Отправить резюме в компанию",
+        "latencyMs": 0,
+        "expectedCategory": "Работа",
+        "expectedPriority": 3,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c04",
+        "design": "choice",
+        "text": "Напомнить Маше про дедлайн по проекту",
+        "latencyMs": 0,
+        "expectedCategory": "Работа",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c04",
+        "design": "boolean",
+        "text": "Напомнить Маше про дедлайн по проекту",
+        "latencyMs": 0,
+        "expectedCategory": "Работа",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c04",
+        "design": "score",
+        "text": "Напомнить Маше про дедлайн по проекту",
+        "latencyMs": 0,
+        "expectedCategory": "Работа",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c05",
+        "design": "choice",
+        "text": "Созвон с командой по архитектуре API в 15:00",
+        "latencyMs": 0,
+        "expectedCategory": "Работа",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c05",
+        "design": "boolean",
+        "text": "Созвон с командой по архитектуре API в 15:00",
+        "latencyMs": 0,
+        "expectedCategory": "Работа",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c05",
+        "design": "score",
+        "text": "Созвон с командой по архитектуре API в 15:00",
+        "latencyMs": 0,
+        "expectedCategory": "Работа",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c06",
+        "design": "choice",
+        "text": "Выучить слова к третьей главе",
+        "latencyMs": 0,
+        "expectedCategory": "Учёба",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c06",
+        "design": "boolean",
+        "text": "Выучить слова к третьей главе",
+        "latencyMs": 0,
+        "expectedCategory": "Учёба",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c06",
+        "design": "score",
+        "text": "Выучить слова к третьей главе",
+        "latencyMs": 0,
+        "expectedCategory": "Учёба",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c07",
+        "design": "choice",
+        "text": "Написать конспект лекции по квантовой физике",
+        "latencyMs": 0,
+        "expectedCategory": "Учёба",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c07",
+        "design": "boolean",
+        "text": "Написать конспект лекции по квантовой физике",
+        "latencyMs": 1,
+        "expectedCategory": "Учёба",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 1,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c07",
+        "design": "score",
+        "text": "Написать конспект лекции по квантовой физике",
+        "latencyMs": 0,
+        "expectedCategory": "Учёба",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c08",
+        "design": "choice",
+        "text": "Сдать курсовую по статистике до конца недели",
+        "latencyMs": 0,
+        "expectedCategory": "Учёба",
+        "expectedPriority": 3,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c08",
+        "design": "boolean",
+        "text": "Сдать курсовую по статистике до конца недели",
+        "latencyMs": 0,
+        "expectedCategory": "Учёба",
+        "expectedPriority": 3,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c08",
+        "design": "score",
+        "text": "Сдать курсовую по статистике до конца недели",
+        "latencyMs": 0,
+        "expectedCategory": "Учёба",
+        "expectedPriority": 3,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c09",
+        "design": "choice",
+        "text": "Купить молоко и хлеб",
+        "latencyMs": 0,
+        "expectedCategory": "Покупки",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c09",
+        "design": "boolean",
+        "text": "Купить молоко и хлеб",
+        "latencyMs": 0,
+        "expectedCategory": "Покупки",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c09",
+        "design": "score",
+        "text": "Купить молоко и хлеб",
+        "latencyMs": 0,
+        "expectedCategory": "Покупки",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c10",
+        "design": "choice",
+        "text": "Купить подарок на день рождения Анны",
+        "latencyMs": 0,
+        "expectedCategory": "Покупки",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c10",
+        "design": "boolean",
+        "text": "Купить подарок на день рождения Анны",
+        "latencyMs": 0,
+        "expectedCategory": "Покупки",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c10",
+        "design": "score",
+        "text": "Купить подарок на день рождения Анны",
+        "latencyMs": 0,
+        "expectedCategory": "Покупки",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c11",
+        "design": "choice",
+        "text": "Выяснить, сколько стоит доставка из Китая",
+        "latencyMs": 0,
+        "expectedCategory": "Покупки",
+        "expectedPriority": 0,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c11",
+        "design": "boolean",
+        "text": "Выяснить, сколько стоит доставка из Китая",
+        "latencyMs": 0,
+        "expectedCategory": "Покупки",
+        "expectedPriority": 0,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c11",
+        "design": "score",
+        "text": "Выяснить, сколько стоит доставка из Китая",
+        "latencyMs": 0,
+        "expectedCategory": "Покупки",
+        "expectedPriority": 0,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c12",
+        "design": "choice",
+        "text": "Заказать кроссовки Nike 42 размера",
+        "latencyMs": 0,
+        "expectedCategory": "Покупки",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c12",
+        "design": "boolean",
+        "text": "Заказать кроссовки Nike 42 размера",
+        "latencyMs": 0,
+        "expectedCategory": "Покупки",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c12",
+        "design": "score",
+        "text": "Заказать кроссовки Nike 42 размера",
+        "latencyMs": 0,
+        "expectedCategory": "Покупки",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c13",
+        "design": "choice",
+        "text": "Оплатить интернет до пятого числа",
+        "latencyMs": 0,
+        "expectedCategory": "Дом и быт",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c13",
+        "design": "boolean",
+        "text": "Оплатить интернет до пятого числа",
+        "latencyMs": 0,
+        "expectedCategory": "Дом и быт",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c13",
+        "design": "score",
+        "text": "Оплатить интернет до пятого числа",
+        "latencyMs": 0,
+        "expectedCategory": "Дом и быт",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c14",
+        "design": "choice",
+        "text": "Починить велосипед в мастерской",
+        "latencyMs": 0,
+        "expectedCategory": "Дом и быт",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c14",
+        "design": "boolean",
+        "text": "Починить велосипед в мастерской",
+        "latencyMs": 0,
+        "expectedCategory": "Дом и быт",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c14",
+        "design": "score",
+        "text": "Починить велосипед в мастерской",
+        "latencyMs": 0,
+        "expectedCategory": "Дом и быт",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c15",
+        "design": "choice",
+        "text": "Полить цветы и проветрить квартиру",
+        "latencyMs": 0,
+        "expectedCategory": "Дом и быт",
+        "expectedPriority": 0,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c15",
+        "design": "boolean",
+        "text": "Полить цветы и проветрить квартиру",
+        "latencyMs": 0,
+        "expectedCategory": "Дом и быт",
+        "expectedPriority": 0,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c15",
+        "design": "score",
+        "text": "Полить цветы и проветрить квартиру",
+        "latencyMs": 0,
+        "expectedCategory": "Дом и быт",
+        "expectedPriority": 0,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c16",
+        "design": "choice",
+        "text": "Сделать ремонт в ванной",
+        "latencyMs": 0,
+        "expectedCategory": "Дом и быт",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c16",
+        "design": "boolean",
+        "text": "Сделать ремонт в ванной",
+        "latencyMs": 0,
+        "expectedCategory": "Дом и быт",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c16",
+        "design": "score",
+        "text": "Сделать ремонт в ванной",
+        "latencyMs": 0,
+        "expectedCategory": "Дом и быт",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c17",
+        "design": "choice",
+        "text": "Записаться к стоматологу на среду",
+        "latencyMs": 0,
+        "expectedCategory": "Здоровье",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c17",
+        "design": "boolean",
+        "text": "Записаться к стоматологу на среду",
+        "latencyMs": 0,
+        "expectedCategory": "Здоровье",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c17",
+        "design": "score",
+        "text": "Записаться к стоматологу на среду",
+        "latencyMs": 0,
+        "expectedCategory": "Здоровье",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c18",
+        "design": "choice",
+        "text": "Сходить к врачу с результатами анализов",
+        "latencyMs": 0,
+        "expectedCategory": "Здоровье",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c18",
+        "design": "boolean",
+        "text": "Сходить к врачу с результатами анализов",
+        "latencyMs": 0,
+        "expectedCategory": "Здоровье",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c18",
+        "design": "score",
+        "text": "Сходить к врачу с результатами анализов",
+        "latencyMs": 0,
+        "expectedCategory": "Здоровье",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c19",
+        "design": "choice",
+        "text": "Записаться в студию йоги",
+        "latencyMs": 0,
+        "expectedCategory": "Здоровье",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c19",
+        "design": "boolean",
+        "text": "Записаться в студию йоги",
+        "latencyMs": 0,
+        "expectedCategory": "Здоровье",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c19",
+        "design": "score",
+        "text": "Записаться в студию йоги",
+        "latencyMs": 0,
+        "expectedCategory": "Здоровье",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c20",
+        "design": "choice",
+        "text": "Позвонить родителям в воскресенье",
+        "latencyMs": 0,
+        "expectedCategory": "Общение",
+        "expectedPriority": 0,
+        "expectedIsTask": false,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c20",
+        "design": "boolean",
+        "text": "Позвонить родителям в воскресенье",
+        "latencyMs": 0,
+        "expectedCategory": "Общение",
+        "expectedPriority": 0,
+        "expectedIsTask": false,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c20",
+        "design": "score",
+        "text": "Позвонить родителям в воскресенье",
+        "latencyMs": 0,
+        "expectedCategory": "Общение",
+        "expectedPriority": 0,
+        "expectedIsTask": false,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c21",
+        "design": "choice",
+        "text": "Отправить открытку родителям",
+        "latencyMs": 0,
+        "expectedCategory": "Общение",
+        "expectedPriority": 0,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c21",
+        "design": "boolean",
+        "text": "Отправить открытку родителям",
+        "latencyMs": 0,
+        "expectedCategory": "Общение",
+        "expectedPriority": 0,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c21",
+        "design": "score",
+        "text": "Отправить открытку родителям",
+        "latencyMs": 0,
+        "expectedCategory": "Общение",
+        "expectedPriority": 0,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c22",
+        "design": "choice",
+        "text": "Позвать Сашу на день рождения в субботу",
+        "latencyMs": 0,
+        "expectedCategory": "Общение",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c22",
+        "design": "boolean",
+        "text": "Позвать Сашу на день рождения в субботу",
+        "latencyMs": 0,
+        "expectedCategory": "Общение",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c22",
+        "design": "score",
+        "text": "Позвать Сашу на день рождения в субботу",
+        "latencyMs": 0,
+        "expectedCategory": "Общение",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c23",
+        "design": "choice",
+        "text": "Забрать посылку на почте",
+        "latencyMs": 0,
+        "expectedCategory": "Другое",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c23",
+        "design": "boolean",
+        "text": "Забрать посылку на почте",
+        "latencyMs": 0,
+        "expectedCategory": "Другое",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c23",
+        "design": "score",
+        "text": "Забрать посылку на почте",
+        "latencyMs": 0,
+        "expectedCategory": "Другое",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c24",
+        "design": "choice",
+        "text": "Установить приложение для бега",
+        "latencyMs": 0,
+        "expectedCategory": "Другое",
+        "expectedPriority": 0,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c24",
+        "design": "boolean",
+        "text": "Установить приложение для бега",
+        "latencyMs": 0,
+        "expectedCategory": "Другое",
+        "expectedPriority": 0,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c24",
+        "design": "score",
+        "text": "Установить приложение для бега",
+        "latencyMs": 0,
+        "expectedCategory": "Другое",
+        "expectedPriority": 0,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c25",
+        "design": "choice",
+        "text": "Просто заметка: в парке в субботу будет ярмарка",
+        "latencyMs": 0,
+        "expectedCategory": "Другое",
+        "expectedPriority": 0,
+        "expectedIsTask": false,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c25",
+        "design": "boolean",
+        "text": "Просто заметка: в парке в субботу будет ярмарка",
+        "latencyMs": 0,
+        "expectedCategory": "Другое",
+        "expectedPriority": 0,
+        "expectedIsTask": false,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c25",
+        "design": "score",
+        "text": "Просто заметка: в парке в субботу будет ярмарка",
+        "latencyMs": 0,
+        "expectedCategory": "Другое",
+        "expectedPriority": 0,
+        "expectedIsTask": false,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c26",
+        "design": "choice",
+        "text": "Сходить в банк за картой",
+        "latencyMs": 0,
+        "expectedCategory": "Другое",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c26",
+        "design": "boolean",
+        "text": "Сходить в банк за картой",
+        "latencyMs": 0,
+        "expectedCategory": "Другое",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c26",
+        "design": "score",
+        "text": "Сходить в банк за картой",
+        "latencyMs": 0,
+        "expectedCategory": "Другое",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c27",
+        "design": "choice",
+        "text": "Оплатить штраф за парковку",
+        "latencyMs": 0,
+        "expectedCategory": "Другое",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c27",
+        "design": "boolean",
+        "text": "Оплатить штраф за парковку",
+        "latencyMs": 0,
+        "expectedCategory": "Другое",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c27",
+        "design": "score",
+        "text": "Оплатить штраф за парковку",
+        "latencyMs": 0,
+        "expectedCategory": "Другое",
+        "expectedPriority": 2,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c28",
+        "design": "choice",
+        "text": "Купить молоко и забрать посылку на почте",
+        "latencyMs": 0,
+        "expectedCategory": "Покупки",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c28",
+        "design": "boolean",
+        "text": "Купить молоко и забрать посылку на почте",
+        "latencyMs": 0,
+        "expectedCategory": "Покупки",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c28",
+        "design": "score",
+        "text": "Купить молоко и забрать посылку на почте",
+        "latencyMs": 0,
+        "expectedCategory": "Покупки",
+        "expectedPriority": 1,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c29",
+        "design": "choice",
+        "text": "купить молоко и хлеб!!! ул. Ленина 5, позвонить после 18:00",
+        "latencyMs": 0,
+        "expectedCategory": "Покупки",
+        "expectedPriority": 0,
+        "expectedIsTask": true,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c29",
+        "design": "boolean",
+        "text": "купить молоко и хлеб!!! ул. Ленина 5, позвонить после 18:00",
+        "latencyMs": 0,
+        "expectedCategory": "Покупки",
+        "expectedPriority": 0,
+        "expectedIsTask": true,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c29",
+        "design": "score",
+        "text": "купить молоко и хлеб!!! ул. Ленина 5, позвонить после 18:00",
+        "latencyMs": 0,
+        "expectedCategory": "Покупки",
+        "expectedPriority": 0,
+        "expectedIsTask": true,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c30",
+        "design": "choice",
+        "text": "Подумать над новым дизайном логотипа",
+        "latencyMs": 0,
+        "expectedCategory": "Работа",
+        "expectedPriority": 1,
+        "expectedIsTask": false,
+        "error": {
+          "where": "choice",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c30",
+        "design": "boolean",
+        "text": "Подумать над новым дизайном логотипа",
+        "latencyMs": 0,
+        "expectedCategory": "Работа",
+        "expectedPriority": 1,
+        "expectedIsTask": false,
+        "error": {
+          "where": "boolean",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      },
+      {
+        "itemId": "c30",
+        "design": "score",
+        "text": "Подумать над новым дизайном логотипа",
+        "latencyMs": 0,
+        "expectedCategory": "Работа",
+        "expectedPriority": 1,
+        "expectedIsTask": false,
+        "error": {
+          "where": "score",
+          "latencyMs": 0,
+          "exception": "com.google.mlkit.genai.common.GenAiException",
+          "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+          "errorCode": -101,
+          "errorName": "AICORE_INCOMPATIBLE",
+          "aiCoreErrorCode": 0,
+          "aiCoreErrorType": 0,
+          "retryDelaySeconds": 0
+        }
+      }
+    ],
+    "coldChoiceLatencyMs": 0,
+    "warmChoiceLatencyAvgMs": 0,
+    "warmChoiceLatencyP50Ms": 0,
+    "warmChoiceLatencyP95Ms": 0,
+    "batteryChargeCounterBefore": 10000,
+    "batteryChargeCounterAfter": 10000,
+    "appHeapKbBefore": 5252,
+    "appHeapKbAfter": 7709,
+    "scoring": {
+      "choice": {
+        "answered": 0,
+        "failed": 30,
+        "accuracy": -1,
+        "meanConfidence": -1,
+        "expectedCalibrationError": -1,
+        "decisiveRate": -1
+      },
+      "boolean": {
+        "answered": 0,
+        "failed": 30,
+        "accuracy": -1,
+        "meanConfidence": -1,
+        "expectedCalibrationError": -1,
+        "decisiveRate": -1
+      },
+      "score": {
+        "answered": 0,
+        "failed": 30,
+        "accuracy": -1,
+        "meanConfidence": -1,
+        "expectedCalibrationError": -1,
+        "decisiveRate": -1
+      }
+    }
+  },
+  "probes": [
+    {
+      "probe": "oversized",
+      "latencyMs": 138,
+      "outcome": "failed",
+      "error": {
+        "where": "oversized",
+        "latencyMs": 138,
+        "exception": "com.google.mlkit.genai.common.GenAiException",
+        "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+        "errorCode": -101,
+        "errorName": "AICORE_INCOMPATIBLE",
+        "aiCoreErrorCode": 0,
+        "aiCoreErrorType": 0,
+        "retryDelaySeconds": 0
+      }
+    },
+    {
+      "probe": "empty",
+      "latencyMs": 0,
+      "outcome": "failed",
+      "error": {
+        "where": "empty",
+        "latencyMs": 0,
+        "exception": "java.lang.IllegalArgumentException",
+        "message": "TextPart text cannot be empty",
+        "errorCode": -999,
+        "errorName": "NOT_A_GENAI_ERROR"
+      }
+    },
+    {
+      "probe": "cancelled",
+      "latencyMs": 35,
+      "outcome": "failed",
+      "error": {
+        "where": "cancelled",
+        "latencyMs": 35,
+        "exception": "com.google.mlkit.genai.common.GenAiException",
+        "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+        "errorCode": -101,
+        "errorName": "AICORE_INCOMPATIBLE",
+        "aiCoreErrorCode": 0,
+        "aiCoreErrorType": 0,
+        "retryDelaySeconds": 0
+      }
+    },
+    {
+      "probe": "concurrent",
+      "latencyMs": 15,
+      "outcome": "completed",
+      "value": "[Failure(com.google.mlkit.genai.common.GenAiException: [ErrorCode -101] AICore is either not installed or the installed version is too low.), Failure(com.google.mlkit.genai.common.GenAiException: [ErrorCode -101] AICore is either not installed or the installed version is too low.)]"
+    }
+  ],
+  "multiQuestion": {
+    "where": "multiQuestion",
+    "latencyMs": 4,
+    "exception": "com.google.mlkit.genai.common.GenAiException",
+    "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+    "errorCode": -101,
+    "errorName": "AICORE_INCOMPATIBLE",
+    "aiCoreErrorCode": 0,
+    "aiCoreErrorType": 0,
+    "retryDelaySeconds": 0
+  },
+  "finishedAt": 1797410204175
+}

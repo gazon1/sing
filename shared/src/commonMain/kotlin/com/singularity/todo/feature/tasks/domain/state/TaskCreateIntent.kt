@@ -63,9 +63,17 @@ sealed interface TaskCreateIntent : MviIntent {
 
     data object SaveClicked : TaskCreateIntent
 
-    /** Clear the current inline / snackbar error emitted via [TaskCreateUiState.error]. */
+    /** Clear the current inline / snackbar error — the one the editor's own rule produced. */
     data object DismissError : TaskCreateIntent
 
     /** Discard the draft: clear the autosaved draft store entries. */
     data object Discard : TaskCreateIntent
+
+    /**
+     * Run the discard cleanup again, after it failed.
+     *
+     * Every key is cleared once more: the clears are idempotent, so a retry
+     * after a partial failure is safe.
+     */
+    data object RetryDiscard : TaskCreateIntent
 }

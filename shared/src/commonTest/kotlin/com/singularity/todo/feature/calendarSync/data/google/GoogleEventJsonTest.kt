@@ -1,8 +1,10 @@
 package com.singularity.todo.feature.calendarSync.data.google
 
+import com.singularity.todo.feature.calendarSync.domain.model.EventBoundary
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEvent
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventId
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventStatus
+import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -23,6 +25,9 @@ import kotlin.time.Instant
  * No transport: a wire format becomes testable against a canned body, and the awkward
  * cases — an all-day event, a cancelled one, a cleared field — are exactly the ones that
  * are hard to reproduce by hand against a live account.
+ *
+ * The dates are asserted as concrete values, not as "there is a date here": the bug this
+ * file exists to catch was a date that was present and one day off.
  */
 @Tag("fast")
 class GoogleEventJsonTest {
@@ -50,19 +55,27 @@ class GoogleEventJsonTest {
         assertEquals("Standup", parsed.title)
         assertEquals("daily", parsed.description)
         assertEquals("Room 2", parsed.location)
-        assertEquals(Instant.parse("2026-10-05T09:00:00Z"), parsed.startsAt)
-        assertEquals(Instant.parse("2026-10-05T09:15:00Z"), parsed.endsAt)
+        assertEquals(
+            EventBoundary.Moment(Instant.parse("2026-10-05T09:00:00Z")),
+            parsed.startsAt,
+        )
+        assertEquals(
+            EventBoundary.Moment(Instant.parse("2026-10-05T09:15:00Z")),
+            parsed.endsAt,
+        )
         assertEquals("\"abc\"", parsed.etag)
         assertEquals(GoogleEventStatus.Confirmed, parsed.status)
-        assertEquals(false, parsed.allDay)
     }
 
     /**
      * An all-day event carries `date`, not `dateTime`. Reading only `dateTime` would drop
      * every all-day event the user has — birthdays, holidays, a day off — with no error.
+     *
+     * The date is read as a *calendar day*, not as a moment: Google's date is not an instant
+     * and turning it into one moved it to the neighbouring day in every zone but UTC.
      */
     @Test
-    fun `an all-day event is read from its date, not its dateTime`() {
+    fun `an all-day event is read as the calendar day it names`() {
         val parsed =
             event(
                 """
@@ -75,9 +88,8 @@ class GoogleEventJsonTest {
             )
 
         assertNotNull(parsed)
-        assertEquals(true, parsed.allDay)
-        assertNotNull(parsed.startsAt, "an all-day event still has a start")
-        assertEquals("2026-10-06", parsed.startsAt.toString().substring(0, 10))
+        assertEquals(EventBoundary.Day(LocalDate.parse("2026-10-06")), parsed.startsAt)
+        assertEquals(EventBoundary.Day(LocalDate.parse("2026-10-07")), parsed.endsAt)
     }
 
     /**
@@ -176,18 +188,30 @@ class GoogleEventJsonTest {
         location: String? = null,
         recurrenceRule: String? = null,
         taskId: String? = "task-1",
-        allDay: Boolean? = false,
     ) = GoogleEvent(
         id = GoogleEventId("evt_1"),
         calendarId = "primary",
         title = title,
         description = description,
-        startsAt = Instant.parse("2026-10-05T09:00:00Z"),
-        endsAt = Instant.parse("2026-10-05T09:15:00Z"),
-        allDay = allDay,
+        startsAt = EventBoundary.Moment(Instant.parse("2026-10-05T09:00:00Z")),
+        endsAt = EventBoundary.Moment(Instant.parse("2026-10-05T09:15:00Z")),
         location = location,
         recurrenceRule = recurrenceRule,
         taskId = taskId,
+    )
+
+    /** An all-day event: a calendar day, and the day after it as its exclusive end. */
+    private fun allDayEvent(
+        start: LocalDate = LocalDate.parse("2026-10-06"),
+        end: LocalDate = LocalDate.parse("2026-10-07"),
+    ) = GoogleEvent(
+        id = GoogleEventId("evt_1"),
+        calendarId = "primary",
+        title = "Dentist",
+        description = "daily",
+        startsAt = EventBoundary.Day(start),
+        endsAt = EventBoundary.Day(end),
+        taskId = "task-1",
     )
 
     @Test
@@ -220,12 +244,35 @@ class GoogleEventJsonTest {
         assertTrue(body["location"] is kotlinx.serialization.json.JsonNull)
     }
 
+    /**
+     * The date that goes out is the date the event has.
+     *
+     * It used to be the UTC rendering of a local midnight, truncated to ten characters, so
+     * in UTC+4 the event landed on the previous day. The value asserted here is the
+     * calendar day itself, and it is the same day whatever the device's zone is.
+     */
     @Test
-    fun `an all-day event is sent as a date, not a dateTime`() {
-        val body = requestBody(baseEvent(allDay = true))
-        val start = body["start"]?.jsonObject
-        assertNotNull(start?.get("date"))
-        assertNull(start["dateTime"], "an all-day event must not carry a time")
+    fun `an all-day event is sent with the exact calendar day it has`() {
+        val body = requestBody(allDayEvent(LocalDate.parse("2026-10-06"), LocalDate.parse("2026-10-07")))
+
+        assertEquals(
+            "2026-10-06",
+            body["start"]
+                ?.jsonObject
+                ?.get("date")
+                ?.jsonPrimitive
+                ?.content,
+        )
+        assertEquals(
+            "2026-10-07",
+            body["end"]
+                ?.jsonObject
+                ?.get("date")
+                ?.jsonPrimitive
+                ?.content,
+        )
+        assertNull(body["start"]?.jsonObject?.get("dateTime"), "an all-day event must not carry a time")
+        assertNull(body["end"]?.jsonObject?.get("dateTime"), "an all-day event must not carry a time")
     }
 
     @Test
@@ -287,6 +334,40 @@ class GoogleEventJsonTest {
         assertEquals(original.endsAt, stored.endsAt)
     }
 
+    /**
+     * The same round trip for an all-day event.
+     *
+     * A date-only event is where the drift showed: it was written as a local midnight
+     * truncated to its UTC rendering, so the day it came back was not the day it went out.
+     */
+    @Test
+    fun `an all-day event survives a read-write-read cycle with the same days`() {
+        val original =
+            parse(
+                """
+                {"id": "evt_11", "status": "confirmed", "summary": "Dentist",
+                 "start": {"date": "2026-10-06"},
+                 "end":   {"date": "2026-10-07"}}
+                """.trimIndent(),
+            ).toGoogleEventOrNull()
+
+        assertNotNull(original)
+
+        val body = requestBody(original)
+        val stored =
+            parse(
+                buildJsonObject {
+                    put("id", JsonPrimitive("evt_11"))
+                    put("status", JsonPrimitive("confirmed"))
+                    body.forEach { (key, value) -> put(key, value) }
+                }.toString(),
+            ).toGoogleEventOrNull()
+
+        assertNotNull(stored)
+        assertEquals(EventBoundary.Day(LocalDate.parse("2026-10-06")), stored.startsAt)
+        assertEquals(EventBoundary.Day(LocalDate.parse("2026-10-07")), stored.endsAt)
+    }
+
     /** The request body legitimately has no id — it is a create, not a response. */
     @Test
     fun `a request body carries no id, because Google assigns it`() {
@@ -301,5 +382,59 @@ class GoogleEventJsonTest {
                 """{"id": "evt_10", "summary": "Fine", "somethingGoogleAddedLater": {"a": 1}}""",
             )
         assertEquals("Fine", parsed?.title)
+    }
+
+    // ─── The start and the end are two fields, not one nested pair ──────────────
+
+    /**
+     * A start with no end still has to be written as a start.
+     *
+     * The two used to be nested inside one another — the start was written only if the
+     * end was there — so an event with a start and no end produced a request with neither,
+     * and the write did nothing at all. The start is what the request is about; the end is
+     * what the app may not know.
+     */
+    @Test
+    fun `a start with no end is still written as a start`() {
+        val body = requestBody(baseEvent().copy(endsAt = null))
+
+        assertTrue("start" in body, "a known start must reach Google")
+        assertEquals(
+            "2026-10-05T09:00:00Z",
+            body["start"]
+                ?.jsonObject
+                ?.get("dateTime")
+                ?.jsonPrimitive
+                ?.content,
+        )
+    }
+
+    /**
+     * An absent end is absent, not null.
+     *
+     * `"end": null` is a command to clear the end of a meeting that is on the user's
+     * calendar. Omitting the field leaves the end alone, which is what a patch that knows
+     * nothing about the end must do.
+     */
+    @Test
+    fun `an absent end is omitted rather than sent as null`() {
+        val body = requestBody(baseEvent().copy(endsAt = null))
+
+        assertTrue("end" !in body, "an absent end must not be sent as a command to clear it")
+    }
+
+    /** The end of an event that has one is written, unchanged. */
+    @Test
+    fun `the end is written when the event has one`() {
+        val body = requestBody(baseEvent())
+
+        assertEquals(
+            "2026-10-05T09:15:00Z",
+            body["end"]
+                ?.jsonObject
+                ?.get("dateTime")
+                ?.jsonPrimitive
+                ?.content,
+        )
     }
 }

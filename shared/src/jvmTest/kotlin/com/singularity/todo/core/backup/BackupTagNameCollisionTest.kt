@@ -95,7 +95,7 @@ class BackupTagNameCollisionTest {
             .sortedBy { it.lowercase() }
 
     private fun archiveOf(vararg tags: TagDto) =
-        BackupPayload(schemaVersion = BackupFormat.SCHEMA_VERSION, tags = tags.toList())
+        BackupPayload(schemaVersion = BackupFormat.json_schema_version, tags = tags.toList())
 
     private suspend fun restore(
         payload: BackupPayload,
@@ -112,13 +112,22 @@ class BackupTagNameCollisionTest {
                 userId = owner,
                 payloadBytes = payloadBytes,
                 counts = BackupDomain.countsOf(payload),
+                payloadEncoding = BackupPayloadEncoding.JSON,
             )
         val manifestBytes =
             StableJson
                 .encodeToString(BackupManifest.serializer(), manifest)
                 .encodeToByteArray()
         val path = File(fixture.directory(), name).absolutePath
-        JvmBackupCodec().export(manifestBytes, payloadBytes, emptyList(), path, fs).getOrThrow()
+        JvmBackupCodec()
+            .export(
+                manifestBytes,
+                payloadBytes,
+                BackupFormat.ENTRY_JSON_PAYLOAD,
+                emptyList(),
+                path,
+                fs,
+            ).getOrThrow()
 
         val restored =
             importer().import(
@@ -152,7 +161,6 @@ class BackupTagNameCollisionTest {
             chatMessageDao = db.chatMessageDao(),
             attachmentStorage = AttachmentStorage(fs, File(fixture.directory(), "attachments").absolutePath),
             codec = JvmBackupCodec(),
-            clock = Clock.System,
             createFileSource = JvmFileSourceFactory(),
             tasksSettings = FakeTasksSettingsRepository(),
             unitOfWork = RoomUnitOfWork(db),

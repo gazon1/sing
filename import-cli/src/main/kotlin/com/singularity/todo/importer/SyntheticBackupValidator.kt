@@ -2,8 +2,11 @@ package com.singularity.todo.importer
 
 import com.singularity.todo.core.backup.ArchiveBudget
 import com.singularity.todo.core.backup.BackupPayload
+import com.singularity.todo.core.serialization.StableJson
+import com.singularity.todo.feature.agenda.domain.model.AgendaDefinition
 
 object SyntheticBackupValidator {
+    @Suppress("CyclomaticComplexMethod")
     fun validate(payload: BackupPayload) {
         val taskIds = payload.tasks.mapTo(HashSet(payload.tasks.size * 2)) { it.id }
         require(taskIds.size == payload.tasks.size) { "duplicate task ids" }
@@ -19,6 +22,32 @@ object SyntheticBackupValidator {
 
         val checklistIds = payload.checklistItems.mapTo(HashSet(payload.checklistItems.size * 2)) { it.id }
         require(checklistIds.size == payload.checklistItems.size) { "duplicate checklist item ids" }
+
+        val agendaViewIds = payload.agendaViews.mapTo(HashSet(payload.agendaViews.size * 2)) { it.id }
+        require(agendaViewIds.size == payload.agendaViews.size) { "duplicate agenda view ids" }
+
+        payload.agendaViews.forEach { view ->
+            StableJson.decodeFromString(AgendaDefinition.serializer(), view.sectionsJson)
+        }
+
+        val taskReminderIds = payload.taskReminders.mapTo(HashSet(payload.taskReminders.size * 2)) { it.id }
+        require(taskReminderIds.size == payload.taskReminders.size) { "duplicate task reminder ids" }
+
+        val projectReminderIds = payload.projectReminders.mapTo(HashSet(payload.projectReminders.size * 2)) { it.id }
+        require(projectReminderIds.size == payload.projectReminders.size) { "duplicate project reminder ids" }
+
+        val tagGroupIds = payload.tagGroups.mapTo(HashSet(payload.tagGroups.size * 2)) { it.id }
+        require(tagGroupIds.size == payload.tagGroups.size) { "duplicate tag group ids" }
+
+        payload.tags.forEach { tag ->
+            tag.groupId?.let { require(it in tagGroupIds) { "tag ${tag.id} references missing group $it" } }
+        }
+
+        val savedSearchIds = payload.savedSearches.mapTo(HashSet(payload.savedSearches.size * 2)) { it.id }
+        require(savedSearchIds.size == payload.savedSearches.size) { "duplicate saved search ids" }
+
+        val timeEntryIds = payload.timeEntries.mapTo(HashSet(payload.timeEntries.size * 2)) { it.id }
+        require(timeEntryIds.size == payload.timeEntries.size) { "duplicate time entry ids" }
 
         payload.projects.forEach { project ->
             val parent = project.parentId ?: return@forEach
@@ -40,15 +69,37 @@ object SyntheticBackupValidator {
             require(ref.tagId in tagIds) { "taskTag references missing tag ${ref.tagId}" }
         }
 
+        val depPairs = HashSet<Pair<String, String>>(payload.taskDependencies.size * 2)
         payload.taskDependencies.forEach { dep ->
             require(dep.taskId in taskIds) { "dependency references missing task ${dep.taskId}" }
             require(
                 dep.dependsOnTaskId in taskIds,
             ) { "dependency references missing dependsOnTaskId ${dep.dependsOnTaskId}" }
             require(dep.taskId != dep.dependsOnTaskId) { "dependency self-loop on ${dep.taskId}" }
+            require(depPairs.add(dep.taskId to dep.dependsOnTaskId)) {
+                "duplicate task dependency pair ${dep.taskId} -> ${dep.dependsOnTaskId}"
+            }
         }
         ensureNoDependencyCycles(payload)
 
+        validateReferences(payload, taskIds, projectIds, agendaViewIds, tagGroupIds)
+    }
+
+    /**
+     * Checks that every reference in the payload points at something that is
+     * in the payload.
+     *
+     * The references are checked against the id sets [validate] has already
+     * built: a reference to a missing task, project, view or tag group is a
+     * dataset the decoder would refuse.
+     */
+    private fun validateReferences(
+        payload: BackupPayload,
+        taskIds: Set<String>,
+        projectIds: Set<String>,
+        agendaViewIds: Set<String>,
+        tagGroupIds: Set<String>,
+    ) {
         payload.notes.forEach { note ->
             note.taskId?.let { require(it in taskIds) { "note ${note.id} references missing task $it" } }
             note.projectId?.let { require(it in projectIds) { "note ${note.id} references missing project $it" } }
@@ -56,6 +107,29 @@ object SyntheticBackupValidator {
 
         payload.checklistItems.forEach { item ->
             require(item.taskId in taskIds) { "checklist item ${item.id} references missing task ${item.taskId}" }
+        }
+
+        payload.taskReminders.forEach { r ->
+            require(r.taskId in taskIds) { "task reminder ${r.id} references missing task ${r.taskId}" }
+            r.viewId?.let { require(it in agendaViewIds) { "task reminder ${r.id} references missing view $it" } }
+        }
+
+        payload.projectReminders.forEach { r ->
+            require(r.projectId in projectIds) { "project reminder ${r.id} references missing project ${r.projectId}" }
+        }
+
+        payload.projectTagGroups.forEach { link ->
+            require(link.projectId in projectIds) { "projectTagGroup references missing project ${link.projectId}" }
+            require(link.tagGroupId in tagGroupIds) { "projectTagGroup references missing tagGroup ${link.tagGroupId}" }
+        }
+        // unique pairs
+        val ptgPairs = HashSet<Pair<String, String>>(payload.projectTagGroups.size * 2)
+        payload.projectTagGroups.forEach { link ->
+            require(ptgPairs.add(link.projectId to link.tagGroupId)) { "duplicate projectTagGroup pair" }
+        }
+
+        payload.timeEntries.forEach { e ->
+            require(e.taskId in taskIds) { "time entry ${e.id} references missing task ${e.taskId}" }
         }
     }
 
@@ -87,60 +161,20 @@ object SyntheticBackupValidator {
     }
 
     private fun ensureNoProjectCycles(payload: BackupPayload) {
-        val parentById = payload.projects.associate { it.id to it.parentId }
-        val visiting = HashSet<String>()
-        val visited = HashSet<String>()
-
-        fun dfs(id: String) {
-            if (!visiting.add(id)) error("project hierarchy cycle detected at $id")
-            if (id in visited) {
-                visiting.remove(id)
-                return
-            }
-            parentById[id]?.let { parent -> if (parent in parentById) dfs(parent) }
-            visiting.remove(id)
-            visited.add(id)
-        }
-        payload.projects.forEach { dfs(it.id) }
+        val graph = SyntheticBackupGraphs.projectHierarchyGraph(payload)
+        val cycleVertex = SyntheticBackupGraphs.findCycleVertex(graph)
+        if (cycleVertex != null) error("project hierarchy cycle detected at $cycleVertex")
     }
 
     private fun ensureNoTaskCycles(payload: BackupPayload) {
-        val parentById = payload.tasks.associate { it.id to it.parentTaskId }
-        val visiting = HashSet<String>()
-        val visited = HashSet<String>()
-
-        fun dfs(id: String) {
-            if (!visiting.add(id)) error("task hierarchy cycle detected at $id")
-            if (id in visited) {
-                visiting.remove(id)
-                return
-            }
-            parentById[id]?.let { parent -> if (parent in parentById) dfs(parent) }
-            visiting.remove(id)
-            visited.add(id)
-        }
-        payload.tasks.forEach { dfs(it.id) }
+        val graph = SyntheticBackupGraphs.taskHierarchyGraph(payload)
+        val cycleVertex = SyntheticBackupGraphs.findCycleVertex(graph)
+        if (cycleVertex != null) error("task hierarchy cycle detected at $cycleVertex")
     }
 
     private fun ensureNoDependencyCycles(payload: BackupPayload) {
-        val taskIds = payload.tasks.mapTo(HashSet(payload.tasks.size * 2)) { it.id }
-        val outgoing = HashMap<String, MutableList<String>>(payload.taskDependencies.size * 2)
-        payload.taskDependencies.forEach { dep ->
-            outgoing.getOrPut(dep.taskId) { mutableListOf() }.add(dep.dependsOnTaskId)
-        }
-        val visiting = HashSet<String>()
-        val visited = HashSet<String>()
-
-        fun dfs(id: String) {
-            if (!visiting.add(id)) error("task dependency cycle detected at $id")
-            if (id in visited) {
-                visiting.remove(id)
-                return
-            }
-            outgoing[id]?.forEach { next -> if (next in taskIds) dfs(next) }
-            visiting.remove(id)
-            visited.add(id)
-        }
-        outgoing.keys.forEach { dfs(it) }
+        val graph = SyntheticBackupGraphs.taskDependencyGraph(payload)
+        val cycleVertex = SyntheticBackupGraphs.findCycleVertex(graph)
+        if (cycleVertex != null) error("task dependency cycle detected at $cycleVertex")
     }
 }

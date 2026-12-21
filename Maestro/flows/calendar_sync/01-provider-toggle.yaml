@@ -60,6 +60,16 @@ tags:
 # After switching to Google, the system calendar controls should be gone.
 # Instead, the Google connect button (or disconnect if already connected)
 # should be visible.
+#
+# The Google section sits below the fold of the settings sheet: the sheet is
+# one scroll view, and the provider selector is at its top. The button is
+# scrolled to before it is waited for — otherwise the wait is a claim about a
+# pixel and fails on a control that is right there in the tree.
+- scrollUntilVisible:
+    element:
+      id: calendar_sync_google_connect_button
+    direction: DOWN
+    timeout: 8000
 - extendedWaitUntil:
     visible:
       id: calendar_sync_google_connect_button
@@ -68,6 +78,14 @@ tags:
     id: calendar_sync_google_connect_button
 
 # Switch back to system calendar.
+# The provider selector is back at the top of the sheet — scrolling up to it
+# first, so the tap lands on the segment and not on whatever the scroll left
+# under the finger.
+- scrollUntilVisible:
+    element:
+      id: calendar_sync_provider_system_calendar
+    direction: UP
+    timeout: 8000
 - tapOn:
     id: calendar_sync_provider_system_calendar
 - extendedWaitUntil:

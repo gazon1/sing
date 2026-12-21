@@ -40,9 +40,9 @@ Owners name the surface that owns the file: *local loop*, *CI*, *tooling*, *rele
 
 | Entrypoint | Was | Disposition | Owner | Where it went |
 |---|---|---|---|---|
-| `.githooks/pre-push` | 1561 lines of Bash | MIGRATE | tooling | `scripts/pre-push-hook.py`; the hook file is now a 43-line Python entrypoint. Unit-tested for argument handling, environment isolation, touched-file selection, gate-suite scope and error propagation. |
+| `.githooks/pre-push` | 1561 lines of Bash | DELETE | tooling | The hook is gone (#3643): CI judges the merge result, and `main` requires it (ADR `2026-12-15-the-push-is-a-transport-operation.md`). |
 | `scripts/check-detekt-registrations.sh` | 164 lines | MIGRATE | tooling | `scripts/check-detekt-registrations.py`. Six registry invariants, now unit-tested. |
-| `scripts/ci/preflight-gate-tools.sh` | 192 lines | MIGRATE | tooling | `scripts/ci/preflight-gate-tools.py`. Tool presence, foreign-install detection and the hk/mise version lockstep, now unit-tested. |
+| `scripts/ci/preflight-gate-tools.sh` | 192 lines | DELETE | tooling | `mise install` and `uv sync --locked` are the setup. Missing commands fail at the command that needs them. |
 | `scripts/check-doc-links.sh` | 60 lines | DIRECT | docs | The lychee invocation is now the doc-links step in `hk.pkl` and the `static` job. |
 | `scripts/ci/check-actionlint.sh` | 22 lines | DIRECT | CI | The actionlint step calls actionlint directly and passes the shellcheck binary explicitly — actionlint disables that pass silently when the binary is absent, so the step refuses to run without it. |
 | `scripts/ci/check-yaml-syntax.sh` | 13 lines | DIRECT | CI | The yamllint step calls yamllint directly over the tracked YAML files. |
@@ -58,19 +58,19 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | Entrypoint | Was | Disposition | Owner | Where it went |
 |---|---|---|---|---|
 | `scripts/session-start-check.sh` | 17 lines of Bash | MIGRATE | tooling | `scripts/session-start-check.py`: it fetches `origin`, counts the divergence and asks `sgate` what the checkout carries. It is a report, not a gate — a checkout that cannot answer reports "?" instead of failing. |
-| `.githooks/singularity-adr` | 62 lines of Bash | MIGRATE | tooling | The wrapper around the ADR CLI is a Python script now: it finds the build of *this* checkout, rebuilds it when the sources are newer than the binary, and runs it. The rebuild stays conditional — an unconditional one triples the cost of a command that takes 250 ms. |
+| `.githooks/singularity-adr` | 62 lines of Bash | DELETE | tooling | The wrapper is gone (#3646): it re-implemented Gradle's up-to-date check with a hand-maintained list of source paths and mtimes. `just adr` builds the distribution with Gradle and runs it, so Gradle is the only owner of freshness. |
 | `.githooks/pre-rebase` | 165 lines of Bash | MIGRATE | tooling | The hook is a Python script now: it reads the repository with git and decides — the unpushed-commits rule warns, the stale-base rule blocks. It still does not fetch; a hook that fetches changes the repository behind the user's back. |
 | `scripts/generate-hk-pkl.sh` | 40 lines of Bash | MIGRATE | tooling | `scripts/generate-hk-pkl.py`: it reads the pinned hk version out of `mise.toml` and rewrites the `amends` line of `hk.pkl` in place. The config is still maintained by hand — the generator only keeps the version in lockstep, and refuses a file that does not hold exactly one `amends` line. |
 | `scripts/ci/install-ktlint.sh` | 55 lines of Bash | DIRECT | tooling | The autofix job asks mise for the pinned formatter (`jdx/mise-action` with `install_args: ktlint`) and calls `scripts/ktlint-lint.py --format`; the download script is gone, and the pin still lives in `mise.toml` only. |
 | `scripts/gw-progress.sh` | 36 lines of Bash | MIGRATE | local loop | `scripts/gw-progress.py`: it shows the running task and an elapsed-time counter while Gradle is quiet, and replays the build log on stdout. The teardown that removes the temporary log file is now in Python, where an interrupt cannot leave it behind. |
 | `wait-for` | 151 lines of Bash | MIGRATE | tooling | `wait-for` is a Python entrypoint now: it waits for the pattern, prints the tail once and reports the verdict. The default timeout is the measured cost of the longest run in this repository, not a round number. |
-| `rm` | 92 lines of Bash | MIGRATE | tooling | `rm` is a Python entrypoint now: it binds the checkout, refuses a package that resolves elsewhere and hands over to the Maestro, emulator or traceability entry point. The routing that was a Python heredoc inside Bash is `scripts/checkout-entry.py`. |
-| `sg` | 55 lines of Bash | MIGRATE | tooling | `sg` is a Python entrypoint now: it binds the checkout and hands over to the gate CLI. The routing that was a Python heredoc inside Bash is `scripts/checkout-entry.py`, which the entrypoint loads by path. |
+| `rm` | 92 lines of Bash | DELETE | tooling | The commands are `just maestro`, `just emulator` and `just trace`, each a direct `uv run --project scripts/src` recipe. |
+| `sg` | 55 lines of Bash | DELETE | tooling | The command is `just sgate`, a direct `uv run --project scripts/src --group docs sgate` recipe. |
 | `scripts/setup-gradle-home.sh` | 203 lines of Bash | MIGRATE | tooling | `scripts/setup-gradle-home.py`: it builds the worktree-private Gradle home, keeps the daemon state private, shares the heavy caches and keeps the configuration-cache keystore per worktree. The layout is a nested tree of links, and the rules for it are policy — a policy a shell cannot unit-test. |
 | `scripts/ci/detekt-auto-fix.sh` | 97 lines of Bash | MIGRATE | CI | `scripts/ci/detekt-auto-fix.py`: it asks the build which modules to judge, corrects them in one Gradle invocation, commits the result onto a branch of the run and pushes it. The verdict still comes from the separate diff step; the script exits 0 unless the push failed. |
-| `scripts/ci/setup-local-tools.sh` | 59 lines of Bash | MIGRATE | tooling | `scripts/ci/setup-local-tools.py`: the external binaries come from mise, but the venv does not — it belongs to the checkout that installed it, and the script refuses to take over one that serves another checkout, or one it cannot prove is its own. That refusal is policy, and policy a shell cannot unit-test, so the disposition moved from the planned DIRECT to MIGRATE. |
+| `scripts/ci/setup-local-tools.sh` | 59 lines of Bash | DELETE | tooling | `just setup` runs `mise install` and `uv sync --project scripts/src --group docs --locked`. |
 | `scripts/lint-autofix.sh` | 182 lines of Bash | MIGRATE | CI | `scripts/lint-autofix.py`: it asks the build which modules to judge, corrects them one module at a time (a task option on the command line reaches only the last matching task) and reports the files that changed. The shell's inline Python heredoc is gone — the module graph is loaded by path, as the other gates load it. |
-| `config/git-layout.sh` | 244 lines of Bash | MIGRATE | tooling | `scripts/git_layout.py`: the layout of the checkout, resolved by reading the files rather than by asking Git — a checkout Git already considers bare answers no questions. Both callers are Python now and import the module by path, so the knowledge lives in one place: the doctor that judges a checkout and the script that prepares one read the same answer. The `--exports` CLI stays — it is the module's shell interface, and the tests hold it. |
+| `config/git-layout.sh` | 244 lines of Bash | DELETE | tooling | Standard `git rev-parse` and `git worktree` commands cover the remaining callers. |
 | `scripts/ram-bench.sh` | 89 lines of Bash | MIGRATE | tooling | `scripts/ram-bench.py`: it measures the running desktop app — RSS, peak, swap, threads, the JVM heap and the native memory — and prints the report. The parsing of the /proc and pmap tables is the part that was untestable in shell, and it is unit-tested now. |
 | `scripts/gradle-daemons.sh` | 62 lines of Bash | MIGRATE | local loop | `scripts/gradle-daemons.py`: it prints one line per Gradle daemon — pid, age, version, worktree — and a total. It reads `/proc` itself instead of shelling out to `pgrep`, which matched the grepping shell as well. |
 | `scripts/gradle-stop-all.sh` | 153 lines of Bash | MIGRATE | local loop | `scripts/gradle-stop-all.py`: it finds the Gradle daemon registries across the worktrees and stops the daemons of the private homes only. The confirmation prompt, the dry run and the refusal to stop a daemon that belongs to a running build are the same, and the output was diffed byte for byte against the shell version. |
@@ -81,8 +81,8 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `scripts/acp-bridge-probe.sh` | 91 lines of Bash | MIGRATE | tooling | `scripts/acp-bridge-probe.py`: it starts a bridge and drives this application's own client against it, and the exit code is the verdict. Three answers stay apart — the build failed, the probe did not finish, the handshake completed — because the build's own failure code is not the probe's verdict. The command line travels into a file, one argument per line: the daemon's environment is not the shell's. |
 | `scripts/setup-local-supabase.sh` | 93 lines of Bash | MIGRATE | tooling | `scripts/setup-local-supabase.py`: it clones the stack, generates the .env with the JWT keys the stack verifies, fetches the database init files, starts compose, applies this repository's migrations and prints the anon key. The .env generation was an inline Python heredoc inside a Bash script — a Python program no test could reach; it is the script now. The `| tail` pipes are gone: a pipe into `tail` kills `docker compose` with SIGPIPE, and the pipeline exit code is `tail's, not the command's. |
 | `scripts/release/install-and-smoke.sh` | 101 lines of Bash | MIGRATE | release | `scripts/release/install-and-smoke.py`: it installs the packaged build in a throwaway container and proves four things — the package manager installs the file, the launcher is where the package database says it is, the launcher runs, and it reports the tag's version. The container installs python3 first: `ubuntu:24.04` and `fedora:45` carry no interpreter. |
-| `scripts/setup-worktree.sh` | 338 lines of Bash | MIGRATE | tooling | `scripts/setup-worktree.py`: it repairs the per-worktree config (bare flag, hooks path), copies the .env from the canonical checkout, creates the per-checkout venv and resolves the private Gradle home. The order of the repairs is the contract -- the extension is switched on last -- and a script cannot hold an order it does not check, so the sequence is now in the code and in the tests. |
-| `scripts/doctor.sh` | 464 lines of Bash | MIGRATE | tooling | `scripts/doctor.py`: the diagnosis report -- bare checkout, lost hooks path, lost keepalive, missing remote, shared Gradle wrapper, gate tooling that serves another checkout -- with a data model and a repair that writes this worktree's own config and never the shared one. The report is data, not text: the shell version could only print it. |
+| `scripts/setup-worktree.sh` | 338 lines of Bash | DELETE | tooling | A worktree uses the same `just setup` as every checkout. A relative `core.hooksPath=.githooks`, checkout-local uv environment and lazy `./gw` need no bespoke initializer. |
+| `scripts/doctor.sh` | 464 lines of Bash | DELETE | tooling | Native `git status`, `git config --show-origin`, `mise install`, `uv sync --locked` and the checkout invariant gate answer the remaining questions. |
 
 ## Entrypoints that remain
 
@@ -91,12 +91,11 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `gw` | 97 | KEEP | local loop | Sets the worktree-private `GRADLE_USER_HOME` and execs Gradle. Environment glue with no policy in it. |
 | `check.sh` | 96 | KEEP | local loop | The human entry point: it picks a profile and hands over to `hk`. Which steps run lives in `hk.pkl`, not here. |
 | `.githooks/pre-commit` | 26 | KEEP | local loop | Delegates to `hk`; the steps live in `hk.pkl`. |
-| `.githooks/post-checkout` | 13 | KEEP | local loop | Delegates to the hk lifecycle hook. |
-| `.githooks/post-merge` | 20 | KEEP | local loop | Delegates to the hk lifecycle hook. |
-| `scripts/hooks/post-checkout-tasks.sh` | 31 | KEEP | local loop | Two guarded calls — the digest rebuild and the Gradle home — with a failure message. |
-| `scripts/hooks/post-merge-tasks.sh` | 12 | KEEP | local loop | One guarded call — the digest rebuild. |
-| `scripts/git-env.sh` | 32 | KEEP | tooling | The sanctioned way to drop the git environment a hook exports. `scripts/check-git-environment.py` enforces its use; the hooks are Python now, so this stays only for shell that still needs it. |
+| `.githooks/post-checkout` | 26 | KEEP | local loop | Runs the worktree's Gradle-home provisioning and forwards git's arguments to it, because only a branch checkout needs it. |
+| `scripts/hooks/post-checkout-tasks.sh` | 36 | KEEP | local loop | One guarded call — the Gradle home — with a failure message. |
+| `scripts/hooks/install-hooks.sh` | 63 | KEEP | local loop | Points Git at the tracked hooks: a relative path, so every worktree resolves its own; written into the worktree's own config and the shared one, and the SSH keepalive is kept independent of it. |
 | `scripts/push.sh` | 47 | KEEP | tooling | Exists because piping git output into `tail` kills it with SIGPIPE and the push leaves with exit code 141. The wrapper is the workaround; the reason is documented in `AGENTS.md`. |
+| `scripts/release/release-versions.sh` | 290 | KEEP | release | The version facts of a release, derived from its tag: the strict SemVer 2.0.0 shape of the version, the Android version code, the MSI-safe base and the Debian/RPM `~` form, plus the two guards the publisher proves — that the new version code is above every earlier release on `main`, and that the tag is the release `main` points at. It is shell because the alternative was ruled out: #3637 removed the Python module that used to do this and forbade a Python replacement, and what is left is parameter expansions over one tag, one `git rev-list --count` and one `git tag --merged` — no registry and no orchestration, which is the shape this inventory calls tiny glue. The guards belong to the same rule as the counter they check (one number, derived from the history), so they belong to the same script; the workflow that calls it already talks to `aapt2`, `dpkg-deb`, `rpm` and `git`, so there is no data format between them. `scripts/tests/test_release_versions.py` runs the script and runs the workflow step that calls it, against a real git repository. |
 | `.agents/skills/diagnosing-bugs/scripts/hitl-loop.template.sh` | 48 | KEEP | skills | A template the agent copies into a scratch directory; it is not a repository gate. |
 | `.specify/scripts/bash/*.sh` (5 files) | 1831 | OUT OF SCOPE | vendored | Upstream spec-kit tooling, not repository-owned. |
 | `build-investigation/**/*.sh` (7 files) | 408 | OUT OF SCOPE | — | Investigation artifacts, not tooling anyone runs. |
@@ -118,16 +117,15 @@ inventory marks `OUT OF SCOPE` because the repository does not own them.
 
 ## What was deliberately not done
 
-- **No mechanical translation.** `check-detekt-registrations.sh` and
-  `preflight-gate-tools.sh` became Python because they were policy. The four
-  thin wrappers became direct invocations instead, because a wrapper around a
-  command is not worth a file. The same rule held in the follow-up: the ktlint
-  installer became a direct invocation of mise, while `setup-local-tools.sh`
-  moved from the planned `DIRECT` to `MIGRATE` -- the per-checkout venv is
-  policy, and policy a shell cannot unit-test.
+- **No mechanical translation.** Thin wrappers became direct invocations
+  because a wrapper around a command is not worth a file. The Python lifecycle
+  wrappers around uv, mise, Git configuration and package imports were removed
+  after those tools became the actual setup surface.
 - **No new orchestration framework.** The gate registry, the verdict writer and the
   ratchet were already Python (`scripts/src/sgate/`); the Bash layers duplicated
   their policy, and the duplication is gone rather than re-implemented.
-- **The selection contract of the pre-push hook did not change.** Which files a push
-  validates is unchanged; only the implementation moved. #3286 is the place where
-  the selection itself is discussed.
+- **The pre-push hook is gone.** A push validates nothing locally any more:
+  CI judges the merge result, and `main` requires it (ADR
+  `2026-12-15-the-push-is-a-transport-operation.md`). Which files a change
+  touches is still decided by the same graph — #3286 is the place where the
+  selection itself is discussed.

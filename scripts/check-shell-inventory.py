@@ -38,7 +38,7 @@ def is_shell(path: pathlib.Path) -> bool:
     """Whether a tracked file is a shell entrypoint.
 
     Two kinds count: a tracked `*.sh` file, and a tracked file without a suffix
-    whose shebang names a shell (`./gw`, `.githooks/pre-push`).
+    whose shebang names a shell (`./gw`, `.githooks/pre-commit`).
     """
     if path.suffix == '.sh':
         return True

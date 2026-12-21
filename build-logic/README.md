@@ -1,3 +1,14 @@
+# build-logic
+
+Two things live here, and they are not the same thing:
+
+| Directory | What it is | Wired? |
+|---|---|---|
+| `build-logic/pkl` | the Pkl codegen plugin (`singularity.pkl`) — an INCLUDED build of its own | yes: `settings.gradle.kts` includes it in `pluginManagement`, and `:shared` applies it |
+| `build-logic/convention` | the reference convention plugins | no — see below |
+
+The rest of this file is about `build-logic/convention`.
+
 # build-logic/convention
 
 Reference implementations for convention plugins. **Not yet wired into the main build** — Gradle 9's included-build classpath isolation makes wiring a `kotlin-dsl` convention build non-trivial.
@@ -37,8 +48,9 @@ Before wiring, verify all four plugins exist and are documented:
 | `jvm-application-convention` | `convention/src/main/kotlin/JvmApplicationConventionPlugin.kt` | JVM/desktop targets, detekt, Kover |
 
 The ids are the ones the migration steps below use. Nothing registers them
-yet: `build-logic/` has no build file, so there is no `gradlePlugin { }` block
-that would publish an id.
+yet: `build-logic/convention/` has no build file, so there is no `gradlePlugin { }`
+block that would publish an id. (`build-logic/pkl` is a build of its own and publishes
+`id("singularity.pkl")` — it is a different thing, and the two do not interact.)
 
 ## Why not yet applied
 
@@ -147,14 +159,14 @@ Replace plugins block:
 ```kotlin
 // BEFORE
 plugins {
-    alias(libs.plugins.androidApplication) apply false
+    id("com.android.application") apply false
     // ... 8 more
 }
 
 // AFTER
 plugins {
     id("common-deps-convention") apply false
-    alias(libs.plugins.androidApplication) apply false
+    id("com.android.application") apply false
     // ... remaining non-convention plugins
 }
 ```
@@ -169,11 +181,11 @@ Remove `allprojects { configurations.all { resolutionStrategy { ... } } }` block
 // BEFORE
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
-    alias(libs.plugins.androidMultiplatformLibrary)
+    id("com.android.kotlin.multiplatform.library")
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.kotlinxSerialization)
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     alias(libs.plugins.detekt)
 }
 
@@ -181,7 +193,7 @@ plugins {
 plugins {
     id("kotlin-multiplatform-library-convention")
     alias(libs.plugins.composeMultiplatform) // the convention applies the compose COMPILER, not this
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     alias(libs.plugins.detekt) // custom rules need the local plugin
 }
 ```
@@ -191,10 +203,10 @@ plugins {
 ```kotlin
 // BEFORE
 plugins {
-    alias(libs.plugins.androidApplication)
+    id("com.android.application")
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.detekt)
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     `maven-publish`
 }
 
@@ -202,7 +214,7 @@ plugins {
 plugins {
     id("android-application-convention")
     alias(libs.plugins.composeCompiler) // the convention does not apply it
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     `maven-publish`
 }
 ```
@@ -216,7 +228,7 @@ plugins {
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.detekt)
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     `maven-publish`
 }
 
@@ -225,7 +237,7 @@ plugins {
     id("jvm-application-convention")
     alias(libs.plugins.composeMultiplatform) // the convention does not apply it
     alias(libs.plugins.composeCompiler)
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     `maven-publish`
 }
 ```
@@ -238,7 +250,7 @@ plugins {
     alias(libs.plugins.kotlinJvm)
     alias(libs.plugins.kotlinxSerialization)
     alias(libs.plugins.detekt)
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     application
 }
 
@@ -246,7 +258,7 @@ plugins {
 plugins {
     id("jvm-application-convention")
     alias(libs.plugins.kotlinxSerialization)
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
 }
 application
 ```

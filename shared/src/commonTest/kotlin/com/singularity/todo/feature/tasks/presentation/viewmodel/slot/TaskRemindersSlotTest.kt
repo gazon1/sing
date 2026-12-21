@@ -8,7 +8,6 @@ import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import io.qameta.allure.Epic
 import io.qameta.allure.Feature
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -19,51 +18,26 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Covers the reminders slot.
+ * Covers the reminders slot's basic set/update/delete paths and its capability gates.
  *
  * The important property is the write order: a reminder is a database row *and* a platform
  * alarm, and the two must be written row-then-alarm so an interruption leaves a harmless
  * unscheduled row rather than an alarm with nothing behind it.
+ *
+ * Failure/compensation, cancellation/error propagation, past-due refusal and serialized
+ * concurrency live in the sibling `TaskRemindersSlot*Test` classes; shared fakes, builders
+ * and constants are in `SlotTestFixtures.kt`.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @Tag("fast")
 @Epic("Tasks")
 @Feature("Presentation")
 class TaskRemindersSlotTest {
-    private fun slot(
-        fakes: SlotFakes,
-        source: TaskSource,
-        scope: CoroutineScope,
-        sourceViewId: SavedAgendaViewId? = null,
-    ) = TaskRemindersSlot(
-        taskId = TaskId("t1"),
-        sourceViewId = sourceViewId,
-        core = fakes.core(),
-        scheduling = fakes.scheduling(),
-        scope = testSlotScope(scope),
-        taskFlow = source.state,
-        onError = {},
-    )
-
-    private fun slotCapturingErrors(
-        fakes: SlotFakes,
-        source: TaskSource,
-        scope: CoroutineScope,
-        onError: (String) -> Unit,
-    ) = TaskRemindersSlot(
-        taskId = TaskId("t1"),
-        core = fakes.core(),
-        scheduling = fakes.scheduling(),
-        scope = testSlotScope(scope),
-        taskFlow = source.state,
-        onError = onError,
-    )
-
     @Test
     fun `no reminders before anything is scheduled`() =
         runTest {
             val fakes = SlotFakes()
-            val slot = slot(fakes, TaskSource(task("t1")), backgroundScope)
+            val slot = reminderSlot(fakes, TaskSource(task("t1")), backgroundScope)
             runCurrent()
 
             assertEquals(emptyList(), slot.state.value.reminders)
@@ -77,7 +51,7 @@ class TaskRemindersSlotTest {
                 TaskSource(
                     task("t1").copy(dueDate = DUE, dueTime = AT_NINE),
                 )
-            val slot = slot(fakes, source, backgroundScope)
+            val slot = reminderSlot(fakes, source, backgroundScope)
             runCurrent()
 
             slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
@@ -105,7 +79,7 @@ class TaskRemindersSlotTest {
         runTest {
             val fakes = SlotFakes()
             val source = TaskSource(task("t1").copy(dueDate = DUE))
-            val slot = slot(fakes, source, backgroundScope, SavedAgendaViewId.fromString("v1"))
+            val slot = reminderSlot(fakes, source, backgroundScope, SavedAgendaViewId.fromString("v1"))
             runCurrent()
 
             slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
@@ -122,7 +96,7 @@ class TaskRemindersSlotTest {
         runTest {
             val fakes = SlotFakes()
             val source = TaskSource(task("t1").copy(dueDate = DUE))
-            val slot = slot(fakes, source, backgroundScope)
+            val slot = reminderSlot(fakes, source, backgroundScope)
             runCurrent()
 
             slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
@@ -139,7 +113,7 @@ class TaskRemindersSlotTest {
         runTest {
             val fakes = SlotFakes()
             val source = TaskSource(task("t1").copy(dueDate = DUE))
-            val slot = slot(fakes, source, backgroundScope)
+            val slot = reminderSlot(fakes, source, backgroundScope)
             runCurrent()
 
             slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.AT_DUE))
@@ -154,7 +128,7 @@ class TaskRemindersSlotTest {
         runTest {
             val fakes = SlotFakes()
             val source = TaskSource(task("t1").copy(dueDate = DUE))
-            val slot = slot(fakes, source, backgroundScope)
+            val slot = reminderSlot(fakes, source, backgroundScope)
             runCurrent()
 
             slot.onIntent(TaskDetailIntent.Domain.DeleteReminder)
@@ -177,7 +151,7 @@ class TaskRemindersSlotTest {
             val fakes = SlotFakes(remindersSupported = false)
             val source = TaskSource(task("t1").copy(dueDate = DUE))
             val errors = mutableListOf<String>()
-            val slot = slotCapturingErrors(fakes, source, backgroundScope) { errors += it }
+            val slot = reminderSlotCapturingErrors(fakes, source, backgroundScope) { errors += it }
             runCurrent()
 
             slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
@@ -205,7 +179,7 @@ class TaskRemindersSlotTest {
         runTest {
             val fakes = SlotFakes(remindersSupported = false)
             val source = TaskSource(task("t1").copy(dueDate = DUE))
-            val slot = slot(fakes, source, backgroundScope)
+            val slot = reminderSlot(fakes, source, backgroundScope)
             runCurrent()
 
             slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
@@ -225,7 +199,7 @@ class TaskRemindersSlotTest {
             val fakes = SlotFakes(remindersSupported = false)
             val source = TaskSource(task("t1").copy(dueDate = DUE))
             val errors = mutableListOf<String>()
-            val slot = slotCapturingErrors(fakes, source, backgroundScope) { errors += it }
+            val slot = reminderSlotCapturingErrors(fakes, source, backgroundScope) { errors += it }
             runCurrent()
 
             slot.onIntent(TaskDetailIntent.Domain.DeleteReminder)
@@ -252,7 +226,7 @@ class TaskRemindersSlotTest {
             val fakes = SlotFakes(notificationsSupported = false)
             val source = TaskSource(task("t1").copy(dueDate = DUE))
             val errors = mutableListOf<String>()
-            val slot = slotCapturingErrors(fakes, source, backgroundScope) { errors += it }
+            val slot = reminderSlotCapturingErrors(fakes, source, backgroundScope) { errors += it }
             runCurrent()
 
             slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
@@ -285,7 +259,7 @@ class TaskRemindersSlotTest {
             val fakes = SlotFakes()
             val source = TaskSource(task("t1"))
             val errors = mutableListOf<String>()
-            val slot = slotCapturingErrors(fakes, source, backgroundScope) { errors += it }
+            val slot = reminderSlotCapturingErrors(fakes, source, backgroundScope) { errors += it }
             runCurrent()
 
             slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
@@ -313,7 +287,7 @@ class TaskRemindersSlotTest {
             val fakes = SlotFakes()
             val source = TaskSource(task("t1"))
             val errors = mutableListOf<String>()
-            val slot = slotCapturingErrors(fakes, source, backgroundScope) { errors += it }
+            val slot = reminderSlotCapturingErrors(fakes, source, backgroundScope) { errors += it }
             runCurrent()
 
             slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
@@ -336,7 +310,7 @@ class TaskRemindersSlotTest {
             val fakes = SlotFakes()
             val source = TaskSource(task("t1"))
             val errors = mutableListOf<String>()
-            val slot = slotCapturingErrors(fakes, source, backgroundScope) { errors += it }
+            val slot = reminderSlotCapturingErrors(fakes, source, backgroundScope) { errors += it }
             runCurrent()
 
             slot.onIntent(TaskDetailIntent.Domain.DeleteReminder)
@@ -357,7 +331,7 @@ class TaskRemindersSlotTest {
             val fakes = SlotFakes(notificationsSupported = false)
             val source = TaskSource(task("t1").copy(dueDate = DUE))
             val errors = mutableListOf<String>()
-            val slot = slotCapturingErrors(fakes, source, backgroundScope) { errors += it }
+            val slot = reminderSlotCapturingErrors(fakes, source, backgroundScope) { errors += it }
             runCurrent()
 
             slot.onIntent(TaskDetailIntent.Domain.DeleteReminder)
@@ -367,6 +341,3 @@ class TaskRemindersSlotTest {
             assertTrue(errors.isEmpty(), "clearing must not surface an error")
         }
 }
-
-private val DUE = kotlinx.datetime.LocalDate(2026, 10, 1)
-private val AT_NINE = kotlinx.datetime.LocalTime(9, 0)

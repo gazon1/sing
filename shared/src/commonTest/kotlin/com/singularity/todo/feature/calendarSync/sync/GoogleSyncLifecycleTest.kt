@@ -8,6 +8,7 @@ import com.singularity.todo.feature.calendarSync.domain.logic.EventShadowRef
 import com.singularity.todo.feature.calendarSync.domain.logic.GooglePushPlanner
 import com.singularity.todo.feature.calendarSync.domain.logic.toShadow
 import com.singularity.todo.feature.calendarSync.domain.model.ChangePage
+import com.singularity.todo.feature.calendarSync.domain.model.EventBoundary
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleCalendarSummary
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEvent
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventId
@@ -16,6 +17,7 @@ import com.singularity.todo.feature.calendarSync.domain.model.ImportWindow
 import com.singularity.todo.feature.calendarSync.domain.port.CalendarEventSource
 import com.singularity.todo.feature.reminders.Reminder
 import com.singularity.todo.feature.reminders.ReminderId
+import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.reminders.ReminderType
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -117,6 +119,7 @@ class GoogleSyncLifecycleTest {
         GoogleTaskApplier(
             taskRepository = taskRepo,
             reminderRepository = reminders,
+            reminderMutationCoordinator = ReminderMutationCoordinator(),
             reminderScheduler = scheduler,
             shadowDao = db.googleEventShadowDao(),
             importDao = db.calendarImportEventDao(),
@@ -157,9 +160,8 @@ class GoogleSyncLifecycleTest {
             calendarId = "primary",
             title = "Dentist",
             description = null,
-            startsAt = noon,
-            endsAt = twoPm,
-            allDay = false,
+            startsAt = EventBoundary.Moment(noon),
+            endsAt = EventBoundary.Moment(twoPm),
             location = null,
             recurrenceRule = null,
             status = status,
@@ -211,7 +213,7 @@ class GoogleSyncLifecycleTest {
 
             engine(source).sync("primary")
 
-            val shadow = db.googleEventShadowDao().get(userId.value, "evt-1")
+            val shadow = db.googleEventShadowDao().get(userId.value, "primary", "evt-1")
             assertNotNull(shadow, "the shadow must survive, or the next pass resurrects the event")
             assertNotNull(shadow?.cancelledAt, "it must be marked cancelled, not merely present")
         }
@@ -228,7 +230,7 @@ class GoogleSyncLifecycleTest {
 
             engine(source).sync("primary")
 
-            assertNotNull(db.googleEventShadowDao().get(userId.value, "evt-1")?.cancelledAt)
+            assertNotNull(db.googleEventShadowDao().get(userId.value, "primary", "evt-1")?.cancelledAt)
         }
 
     @Test
@@ -258,10 +260,16 @@ class GoogleSyncLifecycleTest {
                                 calendarId = "primary",
                                 taskId = "task-1",
                                 etag = "etag-1",
-                                base = EventShadow(title = "Dentist", startsAt = noon, endsAt = twoPm),
+                                base =
+                                    EventShadow(
+                                        title = "Dentist",
+                                        startsAt = EventBoundary.Moment(noon),
+                                        endsAt = EventBoundary.Moment(twoPm),
+                                    ),
                                 cancelledAt = t0.toEpochMilliseconds(),
                             ),
                         ),
+                    calendarId = "primary",
                 )
 
             assertTrue(plan.isEmpty(), "a cancelled event must not be planned for creation again")
@@ -278,7 +286,7 @@ class GoogleSyncLifecycleTest {
             val result = engine(source).sync("primary")
 
             assertEquals(1, result.pushed)
-            assertNull(db.googleEventShadowDao().get(userId.value, "evt-1")?.cancelledAt)
+            assertNull(db.googleEventShadowDao().get(userId.value, "primary", "evt-1")?.cancelledAt)
         }
 
     // ─── Bug 2: the alarm kept the old time ─────────────────────────────
@@ -305,7 +313,10 @@ class GoogleSyncLifecycleTest {
             reminders.seed(reminder(fireAt = noon.toEpochMilliseconds() - 600_000))
             scheduler.schedule(reminder(fireAt = noon.toEpochMilliseconds() - 600_000))
             seedShadow()
-            val moved = event(GoogleEventStatus.Confirmed).copy(startsAt = thursdayNoon, endsAt = thursdayNoon)
+            val moved =
+                event(
+                    GoogleEventStatus.Confirmed,
+                ).copy(startsAt = EventBoundary.Moment(thursdayNoon), endsAt = EventBoundary.Moment(thursdayNoon))
             val source = RecordingSource(listOf(moved))
 
             engine(source).sync("primary")
@@ -324,7 +335,10 @@ class GoogleSyncLifecycleTest {
             reminders.seed(original)
             scheduler.schedule(original)
             seedShadow()
-            val moved = event(GoogleEventStatus.Confirmed).copy(startsAt = thursdayNoon, endsAt = thursdayNoon)
+            val moved =
+                event(
+                    GoogleEventStatus.Confirmed,
+                ).copy(startsAt = EventBoundary.Moment(thursdayNoon), endsAt = EventBoundary.Moment(thursdayNoon))
 
             engine(RecordingSource(listOf(moved))).sync("primary")
 
@@ -360,7 +374,10 @@ class GoogleSyncLifecycleTest {
             scheduler.schedule(original)
             seedShadow()
             val armedBefore = scheduler.scheduled.size
-            val moved = event(GoogleEventStatus.Confirmed).copy(startsAt = thursdayNoon, endsAt = thursdayNoon)
+            val moved =
+                event(
+                    GoogleEventStatus.Confirmed,
+                ).copy(startsAt = EventBoundary.Moment(thursdayNoon), endsAt = EventBoundary.Moment(thursdayNoon))
 
             engine(RecordingSource(listOf(moved))).sync("primary")
 
@@ -377,6 +394,7 @@ class GoogleSyncLifecycleTest {
                 GoogleTaskApplier(
                     taskRepository = taskRepo,
                     reminderRepository = reminders,
+                    reminderMutationCoordinator = ReminderMutationCoordinator(),
                     reminderScheduler = failing,
                     shadowDao = db.googleEventShadowDao(),
                     importDao = db.calendarImportEventDao(),
@@ -389,7 +407,10 @@ class GoogleSyncLifecycleTest {
             val original = reminder(fireAt = noon.toEpochMilliseconds() - 600_000)
             reminders.seed(original)
             seedShadow()
-            val moved = event(GoogleEventStatus.Confirmed).copy(startsAt = thursdayNoon, endsAt = thursdayNoon)
+            val moved =
+                event(
+                    GoogleEventStatus.Confirmed,
+                ).copy(startsAt = EventBoundary.Moment(thursdayNoon), endsAt = EventBoundary.Moment(thursdayNoon))
             val source = RecordingSource(listOf(moved))
 
             val result =
