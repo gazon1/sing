@@ -30,8 +30,10 @@ when upgrading the generated wrapper.
 All root-build `Test` tasks require execution evidence and are excluded from
 Build Cache restoration. Gradle may reuse compilation outputs and local
 up-to-date results. The real shared cache contract is tested using temporary
-homes and the pinned wrapper. The cache and semaphore inventories, measurements
-and focused fixture commands are in
+homes and the pinned wrapper; the same fixture executes a real `Test` task to
+prove `test.population` and `test.tags` invalidate `UP-TO-DATE` and refresh the
+run manifest. The cache and semaphore inventories, measurements and focused
+fixture commands are in
 [One local Gradle slot pool and fresh test evidence](../decisions/2026-12-21-gradle-slots-and-test-evidence.md).
 
 ## A conflict in a build script

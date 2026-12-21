@@ -58,14 +58,19 @@ small independent Gradle project, and audit actual Test tasks for eligibility.
   A manifest in a task's report directory identifies custom Test task names
   that are outside the historical floors and conventional task-name patterns.
   The fallback name pattern is restricted to task names ending with `Test` or
-  `Tests` and excludes `compile*`/`generate*` tasks, so compile cache hits
-  cannot be mistaken for test execution evidence.
+  `Tests` and excludes a whole camelCase `compile` or `generate` segment
+  anywhere in the name (including AGP's `javaPreCompile<Variant>UnitTest`), so
+  compile/codegen cache hits cannot be mistaken for test execution evidence
+  while a compiler suite such as `compilerTest` remains a test task.
   Local `UP-TO-DATE` reports are usable within the selected age window. A CI
   run still requires reports from within its own `--since` window.
 - The generic cache fixture uses the pinned wrapper, temporary shared and
   private homes, strict Configuration Cache and no external dependencies.
   It runs in CI's Gradle-backed detekt lane and the affected/full local
-  gate script tests.
+  gate script tests. A second case in the same isolated fixture drives a real
+  Gradle `Test` task whose JUnit filters stay empty across `-Ptest.population`
+  and `-Ptest.tags` changes, proving `UP-TO-DATE` invalidation, refreshed
+  manifest values and a new `finishedAt`.
 
 ## Entry point inventory (#3829)
 
@@ -186,6 +191,13 @@ builds in the same worktree. Do not interpret those host observations as
 full-test wall times or evidence that either two or four concurrent full runs
 are safe. Repeat the comparison when the host has sufficient capacity.
 
+On 2026-12-22 a fresh preflight for the same comparison again found active
+Gradle clients/test forks in other worktrees and unacceptable pressure:
+25.05 GiB available RAM, load 53.11 on 16 cores (3.32 per core), CPU PSI
+`some avg10` 65.74%, and 8.00 GiB swap used. The preflight refused to start
+either the single or the concurrent invocation. This is an external block,
+not a measurement result; the two-slot limit remains provisional.
+
 An observational sample of a concurrent default-population `:shared:jvmTest`
 invocation in the old four-slot pool captured 12 five-second samples across
 56 seconds of client lifetime. Peak daemon-family RSS was 6315 MiB, with
@@ -211,6 +223,11 @@ wrote an entry, restored it in a separate worktree, executed on changed input,
 regenerated identical bytes with caching disabled, and found shared storage
 with different private keystores and daemon registries.
 
+On 2026-12-22 the expanded isolated fixture passed both cases under Gradle
+9.9.4: the cache/private-home case and the real Test task whose selection
+inputs invalidated `UP-TO-DATE`, refreshed the manifest and changed
+`finishedAt`.
+
 The real-pool launcher tests resolve the pinned `heavy` executable inside the
 checkout before changing into temporary worktrees. CI installs mise shims, which
 need the checkout's tool configuration to select a version. The isolated cache
@@ -225,9 +242,12 @@ for the same reason.
   worktrees share the pool. Separate OS users and private `/tmp` namespaces have their own pools.
 - Existing worker/fork/heap budgets, test selection, coverage floors, CI
   concurrency and cache trust continue under their current owners.
+- The two-slot limit remains provisional because the controlled single and
+  concurrent full-run comparison is blocked by competing host builds; the
+  observational samples above are not a substitute for it.
 - Fresh evidence costs test execution on a different checkout. Compilation
   and other eligible tasks still reuse the shared cache.
-- The focused cache fixture uses `GRADLE_CACHE_CONTRACT=1` and
+- The focused cache/run-manifest fixture uses `GRADLE_CACHE_CONTRACT=1` and
   `python3 -m unittest discover -s scripts/tests -p test_gradle_cache_contract.py -v`
   (run through `heavy --`). The semaphore contract uses
   `GRADLE_HEAVY_CONTRACT=1` and `test_gw.py`.
