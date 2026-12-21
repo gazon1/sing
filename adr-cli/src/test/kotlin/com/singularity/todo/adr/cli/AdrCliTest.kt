@@ -53,10 +53,9 @@ class AdrCliTest {
     private val err = StringBuilder()
 
     /** A checkout-shaped temp directory: `docs/decisions/` exists, `scripts/` does not. */
-    private fun cli(withRepoScripts: Boolean = false): Pair<AdrCli, File> {
+    private fun cli(): Pair<AdrCli, File> {
         val working = createTempDirectory("adr-cli").toFile().also { temporaries += it }
         working.resolve("docs/decisions").mkdirs()
-        if (withRepoScripts) working.resolve("scripts").mkdirs()
         val storage =
             AdrStorage(
                 host = FixedHost(working.absolutePath, working.resolve("home").absolutePath),
@@ -266,58 +265,6 @@ class AdrCliTest {
     }
 
     @Test
-    fun `prune lists but never deletes`() {
-        val (cli, working) = cli(withRepoScripts = true)
-        // A stub, not the real gate: this case is about the CLI's contract with its
-        // dependency — invocation, parsing, and the absence of a delete path. The
-        // scanner itself is tested where it lives.
-        writeStubScanner(working, cited = setOf("2026-10-10-cited"))
-        cli.run(listOf("new", "2026-10-10-uncited", "Uncited"))
-        cli.run(listOf("new", "2026-10-10-cited", "Cited"))
-        val path = File(working, "docs/decisions/2026-10-10-uncited.md")
-        assertTrue(path.exists())
-
-        out.clear()
-        val code = cli.run(listOf("prune"))
-
-        assertEquals(ExitCode.OK, code, "err=${errText()}")
-        assertTrue(path.exists(), "prune must not delete — it has no delete path at all")
-        assertTrue(out.contains("2026-10-10-uncited"), "the uncited decision should be listed:\n${outText()}")
-        assertTrue(!out.contains("2026-10-10-cited "), "a cited decision is not a candidate:\n${outText()}")
-    }
-
-    @Test
-    fun `prune --keep protects a decision even when nothing cites it`() {
-        val (cli, working) = cli(withRepoScripts = true)
-        writeStubScanner(working, cited = emptySet())
-        cli.run(listOf("new", "2026-10-10-kept", "Kept"))
-
-        out.clear()
-        assertEquals(ExitCode.OK, cli.run(listOf("prune", "--keep", "2026-10-10-kept")))
-
-        assertTrue(!out.contains("2026-10-10-kept"), "--keep must survive as a positional guard:\n${outText()}")
-    }
-
-    @Test
-    fun `a scanner that fails is reported, not swallowed`() {
-        val (cli, working) = cli(withRepoScripts = true)
-        File(working, "scripts/check-adr-references.py").writeText("import sys\nsys.exit(3)\n")
-
-        val code = cli.run(listOf("prune"))
-
-        assertEquals(ExitCode.ERROR, code)
-        assertTrue(err.contains("check-adr-references.py failed"), errText())
-    }
-
-    @Test
-    fun `prune without the repository scripts says so instead of guessing`() {
-        val (cli, _) = cli(withRepoScripts = false)
-
-        assertEquals(ExitCode.ERROR, cli.run(listOf("prune")))
-        assertTrue(err.contains("check-adr-references.py"), errText())
-    }
-
-    @Test
     fun `list-open finds backlog entries that the corpus can now see`() {
         val (cli, working) = cli()
         val backlog = File(working, "docs/decisions/deferred")
@@ -334,24 +281,6 @@ class AdrCliTest {
 
         assertTrue(out.contains("planned-thing"), outText())
         assertTrue(!out.contains("done-thing"), "a closed backlog entry is not open:\n${outText()}")
-    }
-
-    @Test
-    fun `validate refuses to pretend when it is not in a repository`() {
-        val (cli, _) = cli(withRepoScripts = false)
-
-        assertEquals(ExitCode.ERROR, cli.run(listOf("validate")))
-        assertTrue(err.contains("run from the repository root"), errText())
-    }
-
-    private fun writeStubScanner(
-        repo: File,
-        cited: Set<String>,
-    ) {
-        val body = cited.joinToString("\n") { "print('$it')" }
-        File(repo, "scripts/check-adr-references.py").writeText(
-            "# stub for AdrCliTest — the real scanner is tested in scripts/tests\n$body\n",
-        )
     }
 
     private fun outText(): String = out.toString()

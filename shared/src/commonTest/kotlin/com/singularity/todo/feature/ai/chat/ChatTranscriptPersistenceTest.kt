@@ -6,6 +6,7 @@ import co.touchlab.kermit.Logger
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.llm.AgentEvent
 import com.singularity.todo.core.llm.AgentTurnOutcome
+import com.singularity.todo.core.llm.contract.AgentSession
 import com.singularity.todo.feature.ai.TextGenPort
 import com.singularity.todo.feature.ai.chat.persistence.ChatConversation
 import com.singularity.todo.feature.ai.chat.persistence.ChatConversationId
@@ -30,9 +31,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
+import com.singularity.todo.core.llm.contract.ChatMessage as ContractChatMessage
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @Tag("fast")
@@ -157,6 +160,7 @@ class ChatTranscriptPersistenceTest {
                     override fun streamChat(
                         message: String,
                         instructions: String,
+                        session: AgentSession?,
                     ): Flow<AgentEvent> =
                         flow {
                             emit(AgentEvent.TextDelta("a"))
@@ -356,8 +360,15 @@ class ChatTranscriptPersistenceTest {
 
             assertEquals(1, agent.requests.size, "The restored turns are context, not a replay of the answer")
             val request: String = agent.requests.single()
-            assertTrue("question 0" in request, "The conversation before the new turn reaches the model: $request")
-            assertTrue("Now answer this:" in request, request)
+            assertEquals("question 2", request, "The question reaches the model as it was asked: $request")
+
+            // The conversation before the new turn is not pasted in front of the question: it is
+            // the runtime's memory, and the app hands it over as the session the turn belongs to.
+            val session: AgentSession? = agent.sessions.single()
+            assertNotNull(session, "The turn was asked without a session to remember it by")
+            val said: List<String> = session.history.map { it.words() }
+            assertTrue("question 0" in said, "The conversation before the new turn reaches the model: $said")
+            assertTrue("answer 1" in said, "The earlier answers reach the model too: $said")
         }
 
     @Test
@@ -404,13 +415,19 @@ class ChatTranscriptPersistenceTest {
             advanceUntilIdle()
 
             assertEquals(1, agent.requests.size, "One ask for the new turn, over the restored history")
-            val request: String = agent.requests.single()
-            assertTrue("question 2" in request, "Only the most recent turns are in context: $request")
-            assertTrue("question 7" in request, "The newest restored turn is kept: $request")
-            assertTrue("question 0" !in request, "The oldest turns fell out of the context: $request")
-            assertTrue("question 1" !in request, "The context stays bounded: $request")
-            assertTrue(fullAnswer.take(200) in request, "The answer is excerpted to the context: $request")
-            assertTrue(fullAnswer !in request, "The answer is excerpted, not replayed whole: $request")
+            assertEquals("question 8", agent.requests.single(), "The question reaches the model as it was asked")
+
+            // The restoration is a summary of the recent turns, and the runtime remembers the
+            // conversation itself from then on.
+            val session: AgentSession? = agent.sessions.single()
+            assertNotNull(session, "The turn was asked without a session to remember it by")
+            val said: List<String> = session.history.map { it.words() }
+            assertTrue("question 2" in said, "Only the most recent turns are in context: $said")
+            assertTrue("question 7" in said, "The newest restored turn is kept: $said")
+            assertTrue("question 0" !in said, "The oldest turns fell out of the context: $said")
+            assertTrue("question 1" !in said, "The context stays bounded: $said")
+            assertTrue(fullAnswer.take(200) in said, "The answer is excerpted to the context: $said")
+            assertTrue(fullAnswer !in said, "The answer is excerpted, not replayed whole: $said")
         }
 
     private fun restoredMessage(
@@ -436,6 +453,7 @@ class ChatTranscriptPersistenceTest {
 
     private class RecordingTextGen(private val scripted: Flow<AgentEvent>) : TextGenPort {
         val requests: MutableList<String> = mutableListOf()
+        val sessions: MutableList<AgentSession?> = mutableListOf()
 
         override suspend fun generate(
             prompt: String,
@@ -446,8 +464,10 @@ class ChatTranscriptPersistenceTest {
         override fun streamChat(
             message: String,
             instructions: String,
+            session: AgentSession?,
         ): Flow<AgentEvent> {
             requests += message
+            sessions += session
             return scripted
         }
 
@@ -467,6 +487,7 @@ class ChatTranscriptPersistenceTest {
         override fun streamChat(
             message: String,
             instructions: String,
+            session: AgentSession?,
         ): Flow<AgentEvent> = scripted
 
         override suspend fun listModels(
@@ -487,6 +508,7 @@ class ChatTranscriptPersistenceTest {
         override fun streamChat(
             message: String,
             instructions: String,
+            session: AgentSession?,
         ): Flow<AgentEvent> =
             flow {
                 emit(AgentEvent.TextDelta("partial"))
@@ -504,3 +526,11 @@ class ChatTranscriptPersistenceTest {
         override fun now(): Instant = fixedNow
     }
 }
+
+/** The words of a message of the conversation, whatever its role is. */
+private fun ContractChatMessage.words(): String =
+    when (this) {
+        is ContractChatMessage.System -> content
+        is ContractChatMessage.User -> content
+        is ContractChatMessage.Assistant -> text
+    }

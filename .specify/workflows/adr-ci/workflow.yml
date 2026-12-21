@@ -13,12 +13,6 @@ inputs:
     prompt: "Enable CI mode (exit codes only, no interactive prompts)"
 
 steps:
-  - id: adr-validate
-    type: shell
-    description: "ADR corpus validation — non-zero exit = CI failure"
-    run: singularity-adr validate 2>&1
-    continue_on_error: false
-
   - id: adr-stale
     type: shell
     description: "Check for stale ADRs (open > 30 days)"

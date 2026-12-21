@@ -114,9 +114,6 @@ before "who receives the file", so R8 lands first and signing second.
 - `OPENSPEC_VERSION` and `MAESTRO_VERSION` become repository variables. The first CI
   run after this lands fails until they are set: an unpinned `npx` is a gate that
   changes under you, so the pin is required rather than defaulted.
-- `check-openspec-stale` and `check-doc-dead-refs --skill-symbols` now run locally
-  as well as in CI, because the registry runs in both places. Two declared
-  asymmetries in Part E flipped from `ci` to `both` as a result.
 - `:mcp-server:test` runs once instead of twice, and `:mcp-server:jar` is now in the
   same invocation as its tests. Without that jar, `McpServerEndToEndTest` skips
   itself and reports success — a silent pass that the count floor is what catches.
@@ -137,6 +134,17 @@ that could not be published says nothing about the commit, and this gate blocks
 merges and releases alike.
 
 See `2026-11-19-the-allure-publication-does-not-block-a-merge-or-a-release.md`.
+
+## Amendment (2026-12-17)
+
+The publication leaf is gone: `publish-allure` is no longer a job the gate
+waits for, so the amendment above — that the publication is waited for and
+judged apart — no longer describes the gate. The gate's leaves are the
+decision jobs, its aggregation is `re-actors/alls-green`, and the policy of
+the leaves (which job the event may skip, which must succeed) is written down
+in the gate itself.
+
+See `2026-12-17-the-ci-gate-is-the-only-verdict.md`.
 
 ## Links
 

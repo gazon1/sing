@@ -13,6 +13,13 @@ lychee = "0.24.2"
 ktlint = "1.8.0"
 ruff = "0.17.7"
 typos = "1.29.0"
+# Node runs the release toolchain: semantic-release decides the version, the
+# tag and the release notes, and commitlint lints pull request titles. The pin
+# is the Node LTS line every release dependency supports: semantic-release
+# accepts ">= 24.10.0" and the first-party plugins ask for ">= 26.13", so the
+# LTS line that satisfies all of them is the one to pin (see package.json
+# "engines").
+node = "26.15.0"
 betterleaks = "1.9.0"
 osv-scanner = "2.0.0"
 hk = "1.23.0"

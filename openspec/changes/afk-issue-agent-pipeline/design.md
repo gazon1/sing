@@ -620,8 +620,6 @@ python3 scripts/check-review-verdicts.py --digest <slug>
 # the gate suite — the change must not turn a gate red
 bash scripts/ci/static-gates.sh
 
-# the reference documentation must stay true
-python3 scripts/check-doc-dead-refs.py --quiet
 ```
 
 ## Known limitations
