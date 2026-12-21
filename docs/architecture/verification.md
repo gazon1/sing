@@ -141,7 +141,7 @@
 - **Ботовый dependency PR не ревьюится.** Такой комментарий никто не пишет — отдельного агента,
   который его напишет, нет, — поэтому для PR от dependency-бота ревью не пишется.
 
-- **Renovate dependency PRs** (`renovate.json`, `.github/workflows/renovate.yml`):
+- **Renovate dependency PRs** (`renovate.json`, Renovate GitHub App):
   обнаруживает обновления Gradle catalog/wrapper, GitHub Actions, npm release
   toolchain (`package.json`/`package-lock.json`) и Python scripts проекта
   (`scripts/src/pyproject.toml`, pep621; uv.lock лежит рядом). Четыре plugin-version

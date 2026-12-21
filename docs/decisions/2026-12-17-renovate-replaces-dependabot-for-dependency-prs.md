@@ -52,12 +52,9 @@ narrow `custom.regex` managers that name exact Maven coordinates.
   dependency manifest) and is intentionally not a pep621 dependency source.
 - Remove `.github/dependabot.yml`, `.github/workflows/dependabot-auto-merge.yml`,
   and Dependabot-only helper scripts/tests.
-- Run Renovate via `.github/workflows/renovate.yml` (GitHub Actions,
-  `renovatebot/github-action`, pinned by full SHA) on a schedule and manual
-  dispatch with a pinned Renovate CLI version (`43.288.0`) and a required
-  `RENOVATE_TOKEN`. Missing `RENOVATE_TOKEN` fails the workflow explicitly. The
-  repo also remains compatible with the Renovate GitHub App if it is enabled
-  instead.
+- Run Renovate via the Renovate GitHub App (repository has `renovate.json`).
+  The self-hosted GitHub Actions workflow is intentionally not used, to avoid
+  duplicate/competing runs and token management in this repo.
 
 # Rationale
 
@@ -66,10 +63,8 @@ locations. The regex managers are narrow (one property key, one file, one
 coordinate) so Renovate edits only the existing property value in
 `gradle.properties` and cannot create a second version source.
 
-The self-hosted workflow is checked in so the deployment mode is explicit in the
-repo; it needs a `RENOVATE_TOKEN` secret with repo access. If the Renovate
-GitHub App is preferred/available, the workflow can be disabled and the app used
-without changing `renovate.json`.
+The deployment mode is Renovate GitHub App. `renovate.json` is the single
+source of config; no repository `RENOVATE_TOKEN` workflow is required for this mode.
 
 # Consequences
 
@@ -83,5 +78,5 @@ without changing `renovate.json`.
 # Links
 
 - Issue: https://github.com/gazon1/sing/issues/3732
-- Config: `renovate.json`, `.github/workflows/renovate.yml`
+- Config: `renovate.json` (Renovate GitHub App)
 - Related: `2026-12-17-one-version-one-place.md`, `2026-12-17-a-version-bump-is-compiled-before-it-merges.md`

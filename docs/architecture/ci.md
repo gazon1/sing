@@ -108,10 +108,11 @@ plugin, Kover aggregation) обновляются через узкие `custom.
 Node.js/Python обновления сгруппированы отдельно от Gradle/Kotlin и друг от
 друга; major-обновления отделены от non-major. Runtime-pin Node.js берётся из
 `mise.toml` (mise manager), а дублирующий `engines.node` из npm отключён. Dependabot удалён, чтобы не
-создавать конкурирующие PR. Workflow `.github/workflows/renovate.yml`
-запускает фиксированную версию Renovate CLI и требует `RENOVATE_TOKEN`.
-Проверка workflow и config закреплена на Renovate `43.288.0` (тот же version,
-что в `.github/workflows/renovate.yml`/CI pre-pull).
+создавать конкурирующие PR. Запуск — через Renovate GitHub App (конфиг
+`renovate.json` в корне); self-hosted workflow в репозитории не используется,
+чтобы не плодить конкурирующие прогоны.
+Проверка config/извлечения закреплена на Renovate CLI `43.288.0`
+(real-CLI тесты + CI pre-pull image).
 
 **Релизная бухгалтерия — не инвариант приложения.** `scripts/check-release-tags.py`
 проверяет не исходники, а запись о релизах: снимок

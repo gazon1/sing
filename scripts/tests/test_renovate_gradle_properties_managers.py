@@ -7,7 +7,7 @@ itself extracts dependencies and reports updates.
 
 Local runs skip when podman/docker or the configured Renovate image is not
 available. CI/GitHub Actions runs fail (not skip) when the runtime is missing,
-because the Renovate image must be pre-pulled by the workflow before
+because the Renovate image must be pre-pulled by CI before
 `python3 -m unittest discover -s scripts/tests`.
 """
 
@@ -25,8 +25,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 RENOVATE_JSON = ROOT / "renovate.json"
 GRADLE_PROPERTIES = ROOT / "gradle.properties"
 CONTAINER_RUNTIME = shutil.which("podman") or shutil.which("docker")
-# Pinned to the same Renovate CLI version as .github/workflows/renovate.yml
-# (renovate-version). Keep both in sync.
+# Pinned Renovate CLI version used for real-behavior config extraction tests.
+# Keep in sync with .github/workflows/ci.yml pre-pull step.
 RENOVATE_IMAGE = os.environ.get("RENOVATE_IMAGE", "docker.io/renovate/renovate:43.288.0")
 RENOVATE_VERSION = os.environ.get("RENOVATE_VERSION", "43.288.0")
 
@@ -414,14 +414,9 @@ notAgpVersion=1.0.0
         self.assertNotIn("poetry", managers)
         self.assertNotIn("pipenv", managers)
 
-        workflow = (ROOT / ".github/workflows/renovate.yml").read_text(encoding="utf-8")
-        self.assertIn("renovate-version: '43.288.0'", workflow)
-        self.assertIn("RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}", workflow)
-        self.assertIn("Fail when Renovate token is not configured", workflow)
-        self.assertIn("RENOVATE_GRADLE_COMMAND: """, workflow)
-        # Third-party actions must be pinned by full commit SHA.
-        self.assertRegex(workflow, r"uses: actions/checkout@[0-9a-f]{40} # v\S+")
-        self.assertRegex(workflow, r"uses: renovatebot/github-action@[0-9a-f]{40} # v\S+")
+        # Renovate runs via GitHub App (no self-hosted workflow/token in repo).
+        self.assertTrue(RENOVATE_JSON.exists(), "renovate.json must exist for Renovate GitHub App")
+        self.assertFalse((ROOT / ".github/workflows/renovate.yml").exists())
 
         rules = config.get("packageRules", [])
         kotlin_rule = next(
