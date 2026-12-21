@@ -389,9 +389,16 @@ TEST_SOURCE_DIRS: dict[str, str] = {
     # source set answers "no test class claims it" — the answer that lets a
     # changed test file go unrun.
     'spike/protobuf/src/commonTest': 'spike:protobuf',
+    # The Protobuf transport's own modules (#3755, #3756, #3757). They are in
+    # the default build, so their tests are the repository's tests: a change
+    # to the contract's Kotlin or to the ingress's suite is a change to a test
+    # class, and a map that cannot place the source set answers "no test class
+    # claims it" — the answer that lets a changed test file go unrun.
+    'sync-proto/src/commonTest': 'sync-proto',
+    'sync-ingress/src/test': 'sync-ingress',
 }
 
-#: The test source sets whose module is NOT in the default build.
+#: The test source sets whose suite the default build does NOT run.
 #:
 #: `:pro` is included only with `-PwithPro=true` — the open-core rule: the
 #: public repository builds and passes every gate without it. A command that
@@ -399,8 +406,19 @@ TEST_SOURCE_DIRS: dict[str, str] = {
 #: does not exist, and the affected-tests job would fail on a task instead of
 #: on a test. The pro lane runs those tests, and the map does not answer for
 #: a build it is not in.
+#:
+#: `:sync-integration` is in the default build, but its suite is not part of
+#: it: the PostgreSQL proof needs a database with this repository's sync
+#: schema applied, it FAILS when the DSN is missing instead of skipping, and
+#: it is run by hand
+#: (`./gw :sync-integration:integrationTest -Psync.postgres.dsn=...`). A map
+#: that named its task would send the affected-tests lane after a database the
+#: lane does not have — and the lane would go red on a suite that is supposed
+#: to be red without one. The map answers for the builds that run the suite,
+#: and this one does not.
 CONDITIONAL_SOURCE_SETS: tuple[str, ...] = (
     'pro/src/test',
+    'sync-integration/src/test',
 )
 
 #: The source roots that hold production code — every root of the
@@ -470,6 +488,11 @@ SOURCE_SET_TASKS: dict[str, str] = {
     # The spike's tests are common tests: the JVM run is the one that draws
     # the test cases and takes the `--tests` filter the map puts on it.
     'spike/protobuf/src/commonTest': ':spike:protobuf:jvmTest',
+    # The Protobuf transport's own modules (#3755, #3756). The contract's
+    # tests are common tests, so the JVM run is the one that draws the test
+    # cases; the ingress is a JVM service, and its suite is its `test` task.
+    'sync-proto/src/commonTest': ':sync-proto:jvmTest',
+    'sync-ingress/src/test': ':sync-ingress:test',
     # `:androidApp:test` is a LIFECYCLE task in the Android Gradle plugin: it
     # depends on `testDebugUnitTest` and `testReleaseUnitTest` and runs
     # neither. Gradle rejects `--tests` on it — "Unknown command-line option
