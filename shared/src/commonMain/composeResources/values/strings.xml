@@ -421,6 +421,7 @@
     <string name="backup_push">Push</string>
     <string name="backup_restore_from_cloud">Restore from cloud</string>
     <string name="backup_restore_from_cloud_text">Restore overwrites the current data with the archive %1$s. The archive is encrypted — enter the password it was pushed with.</string>
+    <string name="backup_restore_update_app">This backup uses a format this version of the app does not support. Update the app to the latest version, then try restoring again.</string>
     <string name="backup_authorize_title">Back up on its own</string>
     <string name="backup_authorize_text">This device will keep a copy of your data in the cloud every day, with nobody here to type a password. Enter your backup password once: it wraps a key that stays on this device, and you will need the same password to restore an archive. Archives that are already in the cloud keep the password they were made with.</string>
     <string name="backup_authorize">Authorize</string>
