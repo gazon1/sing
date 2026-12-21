@@ -77,6 +77,7 @@ pklCodegen {
 | `rootModule` | The root module, relative to `modules`. The evaluation evaluates it and the types are named after it. |
 | `rootClass` | The class the root module generates, as the value channel writes it. |
 | `allowlist` | The file that declares the approved environment variables. |
+| `localProperties` | The checkout's own `local.properties`. The fallback of the environment. **Optional** — a checkout without one is a supported checkout. |
 | `fixtures` | The fixtures the policy check is judged by. **Optional** — it decides whether the check task exists. |
 | `outputDir` | Where the generated Kotlin lands. Under `build/`, always. |
 | `sourceSets` | The Kotlin Multiplatform source sets that compile the generated Kotlin. |
@@ -142,6 +143,42 @@ the plugin keeps that touch small:
   runs, and the evaluated configuration is checked the same way, recursively: a
   value that is *computed* is exactly the value the application reads;
 - a diagnostic never prints the value of an approved variable.
+
+## The checkout's own file
+
+The build reads the values of the configuration from TWO channels: the environment of
+the build, and the file of the checkout. The environment comes first — a build that
+says what it wants says it louder than a file that says what it usually wants — and
+the file is the fallback.
+
+The plugin owns the channel, and the consumer only says WHICH file it is:
+
+```kotlin
+pklCodegen {
+    localProperties.set(rootProject.layout.projectDirectory.file("local.properties"))
+}
+```
+
+The file is OPTIONAL, and only the keys the allowlist names are read: the file holds
+the keys of the whole checkout — the path of the SDK among them — and a value that no
+approved variable names is neither configuration nor an input of the build.
+
+The allowlist carries a FOURTH column for this: the name of the environment variable,
+its classification, what it is, and the key of `local.properties` the
+variable falls back to. A variable without such a key is read from the environment and
+from nowhere else.
+
+The file is read with `java.util.Properties` — the parser of the format
+is the one the platform reads it with everywhere else — and the values are trimmed.
+An EMPTY environment variable does not win: a variable that is set to nothing says
+nothing, and a channel that took it as the answer would drop a value the checkout does
+carry. A variable that is set to something wrong stays the answer, so that the
+validation fails loudly instead of being masked by a fallback.
+
+The values are an INPUT of the tasks that evaluate the configuration, and they are
+read through a provider: a value read while the build script was evaluated is captured
+by the configuration cache, and a build that reused the entry would keep the value of
+the build before it.
 
 ## What the plugin guarantees
 
@@ -270,6 +307,7 @@ logic selects.
 
 - `build-logic/pkl/` — the plugin
 - `docs/decisions/2026-12-21-the-pkl-pipeline-runs-no-python.md` — the decision
+- `docs/decisions/2026-12-21-the-checkouts-own-file-is-a-channel-of-the-build.md` — the channel of the checkout's own file
 - `docs/decisions/2026-12-20-the-pkl-codegen-is-a-gradle-plugin.md` — the extraction
 - `docs/decisions/2026-12-16-the-pkl-app-config-boundary.md` — the boundary of the configuration
 - `shared/build.gradle.kts` — the consumer of the plugin

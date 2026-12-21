@@ -1074,6 +1074,58 @@ jobs:
       - name: The fingerprint of the approved environment holds
         run: python3 scripts/check-app-config-env-fingerprint.py --gradle ./gradlew
 
+      # The checkout's own file, read as a properties file.
+      #
+      # The build reads the local configuration of the checkout as a Java
+      # properties file, and that format is not the one a line-based reader
+      # assumes: the key may be separated by '=', ':' or a space, the value may
+      # be escaped, and a line may continue into the next one. A parser that
+      # understands only 'key=value' reads the common case and silently drops
+      # the rest, which is a configuration that fails only where it is used.
+      #
+      # The check builds against a TEMPORARY file and a TEMPORARY allowlist,
+      # never the file of the developer, and it runs in this lane and in the
+      # suite lane: the two jobs are separate signals for separate pull
+      # requests, and a check that runs in one of them is a check that does not
+      # run in the other.
+      - name: The checkout's own file is read as a properties file
+        run: APP_CONFIG_LOCAL_PROPERTIES_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_app_config_local_properties.py' -t scripts/tests -v
+
+      # The schema of the configuration, proven by a REAL evaluation.
+      #
+      # The policy says what the evaluation may read; the schema says what a
+      # value may be. A constraint that is only read by a regular expression
+      # is a constraint nobody runs, so the check evaluates the production
+      # modules with the production tools: a URL that is not a URL, and a
+      # secret key of the new Supabase format, are refused by the build and
+      # not by the first request of the application.
+      #
+      # The check needs a JVM and the Pkl tools, and this lane has both: the
+      # policy check above resolved the tools of the build. `APP_CONFIG_SCHEMA_PKL=1`
+      # says the lane wants the check: without the tools the check FAILS
+      # instead of skipping, because a check that cannot run must not read as
+      # a check that passed.
+      - name: The schema of the application configuration holds
+        run: APP_CONFIG_SCHEMA_PKL=1 python3 -m unittest discover -s scripts/tests -p 'test_app_config_schema.py' -t scripts/tests -v
+
+      # The gate of the release build: the release names a production project.
+      #
+      # The gate reads the EVALUATED configuration and refuses a release that
+      # names a development project and no production one — the release would
+      # ship a build-time configuration of no project at all. The lane names
+      # no project, so the gate allows this build, and the task running at all
+      # is what the lane proves: the gate of the release build is wired and it
+      # is reachable.
+      - name: The release build names a production project
+        run: ./gradlew :shared:checkProductionAppConfig
+
+      # The same gate, against a FIXTURE: a release that names a
+      # development project and no production one stops, and a release that
+      # names no project at all is a supported state. The task running at
+      # all proves that it is wired; the fixture proves what it does.
+      - name: The release gate refuses a development project
+        run: APP_CONFIG_PRODUCTION_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_production_app_config.py' -t scripts/tests -v
+
       # The runtime graphs, read as reports. The Pkl tools belong to a task and
       # to nothing else, and the reports are the evidence that they stayed
       # there: an evaluator inside a shipped artifact would not fail a test.
@@ -1400,6 +1452,54 @@ jobs:
       #
       - name: The fingerprint of the approved environment holds
         run: python3 scripts/check-app-config-env-fingerprint.py --gradle ./gradlew
+
+      # The checkout's own file, read as a properties file.
+      #
+      # The build reads the local configuration of the checkout as a Java
+      # properties file, and that format is not the one a line-based reader
+      # assumes: the key may be separated by '=', ':' or a space, the value may
+      # be escaped, and a line may continue into the next one. A parser that
+      # understands only 'key=value' reads the common case and silently drops
+      # the rest, which is a configuration that fails only where it is used.
+      #
+      # The check builds against a TEMPORARY file and a TEMPORARY allowlist,
+      # never the file of the developer, and it runs in this lane and in the
+      # suite lane: the two jobs are separate signals for separate pull
+      # requests, and a check that runs in one of them is a check that does not
+      # run in the other.
+      - name: The checkout's own file is read as a properties file
+        run: APP_CONFIG_LOCAL_PROPERTIES_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_app_config_local_properties.py' -t scripts/tests -v
+
+      # The schema of the configuration, proven by a REAL evaluation.
+      #
+      # The policy says what the evaluation may read; the schema says what a
+      # value may be. A constraint that is only read by a regular expression
+      # is a constraint nobody runs, so the check evaluates the production
+      # modules with the production tools: a URL that is not a URL, and a
+      # secret key of the new Supabase format, are refused by the build and
+      # not by the first request of the application.
+      #
+      # The check needs a JVM and the Pkl tools, and this lane has both: the
+      # policy check above resolved the tools of the build. `APP_CONFIG_SCHEMA_PKL=1`
+      # says the lane wants the check: without the tools the check FAILS
+      # instead of skipping, because a check that cannot run must not read as
+      # a check that passed.
+      - name: The schema of the application configuration holds
+        run: APP_CONFIG_SCHEMA_PKL=1 python3 -m unittest discover -s scripts/tests -p 'test_app_config_schema.py' -t scripts/tests -v
+
+      # The gate of the release build — see the other app-config lane for what
+      # it says. It runs in this lane and in that one: the two jobs are
+      # separate signals for separate pull requests, and a check that runs in
+      # one of them is a check that does not run in the other.
+      - name: The release build names a production project
+        run: ./gradlew :shared:checkProductionAppConfig
+
+      # The same gate, against a FIXTURE: a release that names a
+      # development project and no production one stops, and a release that
+      # names no project at all is a supported state. The task running at
+      # all proves that it is wired; the fixture proves what it does.
+      - name: The release gate refuses a development project
+        run: APP_CONFIG_PRODUCTION_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_production_app_config.py' -t scripts/tests -v
 
       - name: No Pkl artifact reaches a runtime
         run: python3 scripts/check-app-config-runtime-deps.py --gradle ./gradlew
@@ -2064,7 +2164,10 @@ jobs:
   android:
     name: Android (${{ matrix.variant }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # The release assembly is one of the tasks of the free leg, and R8 costs
+    # minutes on its own: the timeout is the one of a job that compiles the
+    # Android target AND shrinks it.
+    timeout-minutes: 45
     needs: [changes]
     # A dev PR gets the smallest compilation signal: path-filtered to Android
     # and shared changes, and only the free matrix leg compiles. The
@@ -2107,6 +2210,18 @@ jobs:
           # labelled PR) and android-device-tests.yml — and locally by
           # `check.sh`, which still assembles it.
           #
+          # The RELEASE assembly is here, and it is here alone: nothing else
+          # in CI builds a release APK. The debug APK is packaged by the
+          # workflows that USE it, and the release APK is packaged by
+          # release.yml — which runs on a tag, so a regression that only the
+          # release build sees (the R8 rules of #3851 are the example: the
+          # release build is the one that shrinks the application) would sit
+          # in the tree until the next tag, and the tag would be the first
+          # build that ever saw it. A regression that returns silently is a
+          # regression nobody fixes, and the cost of proving it here is one
+          # release assembly on a lane that already compiles the Android
+          # target.
+          #
           # `compileDebugAndroidTestKotlin` is here for the instrumented source
           # set, which nothing else compiles on a pull request. The device tier
           # runs on a schedule, on main, and on a label — so a broken
@@ -2116,7 +2231,7 @@ jobs:
           # emulator; the tier's *running* is still the device job's business.
           - variant: free
             flags: ""
-            tasks: ":androidApp:compileDebugKotlin :androidApp:compileDebugAndroidTestKotlin"
+            tasks: ":androidApp:compileDebugKotlin :androidApp:compileDebugAndroidTestKotlin :androidApp:assembleRelease"
           # No Tracer token: proves FSL code compiles and the DI rebinding holds,
           # not that the vendor SDK works.
           #

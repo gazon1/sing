@@ -27,6 +27,14 @@ internal object PklJson {
             throw PklPolicyException("${file.path}: the evaluated configuration cannot be read — ${error.message}")
         }
 
+    /** A JSON text, as a tree. */
+    fun parseText(text: String): JsonElement =
+        try {
+            json.parseToJsonElement(text)
+        } catch (error: Exception) {
+            throw PklPolicyException("the JSON cannot be read — ${error.message}")
+        }
+
     /** The evaluated module, as the values the channel carries. */
     fun readObject(file: File): Map<String, Any?> {
         val element = parse(file)

@@ -7,6 +7,8 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import com.singularity.todo.core.backup.AndroidBackupCodec
 import com.singularity.todo.core.backup.BackupCodec
+import com.singularity.todo.core.config.AndroidBuildProfile
+import com.singularity.todo.core.config.BuildProfilePort
 import com.singularity.todo.core.coroutines.createBackgroundScope
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.AppDatabaseFactory
@@ -190,6 +192,12 @@ actual fun platformModule(): Module =
         // ─── Platform Ports (registered early — needed by koinBridge migrations) ────
 
         single<SecureStoragePort> { AndroidSecureStorage(get()) }
+
+        // Which Supabase project this build talks to (#3850). The Android
+        // application reads it from the manifest of its variant: the debug
+        // manifest declares the development profile and the release manifest
+        // declares the production one.
+        single<BuildProfilePort> { AndroidBuildProfile(get<Context>()) }
 
         // The cryptography of the encrypted backup archive: the same JDK providers the
         // desktop uses, so an archive written by one is read by the other — see

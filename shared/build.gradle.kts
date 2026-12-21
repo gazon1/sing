@@ -1,4 +1,5 @@
-import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.file.RegularFile
+import org.gradle.api.tasks.PathSensitive
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.File
 import java.util.Properties
@@ -115,16 +116,256 @@ val appConfigAllowlist =
 // purpose: the generated Kotlin is plain Kotlin, and both targets — Android
 // and JVM Desktop — must compile the same configuration. A platform-specific
 // registration would compile it once per platform and let the two drift.
+// The checkout's own `local.properties`: the per-checkout channel of the
+// build-time values. A developer puts the project their build talks to
+// there, and CI puts it in the environment instead; the environment wins.
+//
+// The file is the one in the root of the checkout, unless a build points the
+// channel at another one with the `appConfig.localProperties` property. A
+// check that has to prove what the channel reads cannot use the developer's
+// own file: it would have to write to it, and a check that writes to a
+// developer's file is a check that breaks their checkout.
+val appConfigLocalPropertiesFile: Provider<RegularFile> =
+    providers
+        .gradleProperty("appConfig.localProperties")
+        .map { rootProject.layout.projectDirectory.file(it) }
+        .orElse(rootProject.layout.projectDirectory.file("local.properties"))
+
 pklCodegen {
     name.set("AppConfig")
     modules.set(appConfigModules)
     rootModule.set("AppConfig.pkl")
     rootClass.set("AppConfig")
     allowlist.set(appConfigAllowlist)
+    localProperties.set(appConfigLocalPropertiesFile)
     fixtures.set(rootProject.layout.projectDirectory.dir("config/test-fixtures/app-config"))
     outputDir.set(appConfigOutput)
     sourceSets.add("commonMain")
 }
+
+//
+// The gate of the release build: the release names a production project
+// (#3850).
+//
+// The task reads the EVALUATED configuration — the same JSON the value channel
+// turns into Kotlin — and not the environment: the evaluated configuration is
+// what the build decided, after the policy and the schema have had their say
+// about it.
+//
+// The gate is Kotlin and not a script: the Pkl pipeline runs no Python, and a
+// gate that is a script is a gate that needs an interpreter the build does not
+// control.
+abstract class ProductionAppConfigCheck : DefaultTask() {
+    /** The evaluated configuration the gate reads. */
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val evaluated: RegularFileProperty
+
+    /** Whether a release that names no production project at all stops the build. */
+    @get:Input
+    abstract val requireProduction: Property<Boolean>
+
+    /** Whether a release may carry the development values on purpose. */
+    @get:Input
+    abstract val allowDevelopmentValues: Property<Boolean>
+
+    /** The names the values to supply have. */
+    @get:Input
+    abstract val productionVariables: ListProperty<String>
+
+    /** The keys the values to supply have in the checkout's own file. */
+    @get:Input
+    abstract val productionLocalKeys: ListProperty<String>
+
+    /** The names the production Google client id has in the environment. */
+    @get:Input
+    abstract val googleProductionVariables: ListProperty<String>
+
+    /** The keys the production Google client id has in the checkout's own file. */
+    @get:Input
+    abstract val googleProductionLocalKeys: ListProperty<String>
+
+    /** The names the development values have in the environment. */
+    @get:Input
+    abstract val developmentVariables: ListProperty<String>
+
+    /** The keys the development values have in the checkout's own file. */
+    @get:Input
+    abstract val developmentLocalKeys: ListProperty<String>
+
+    @TaskAction
+    fun check() {
+        val file = evaluated.get().asFile
+        if (!file.isFile) {
+            throw GradleException("the evaluated configuration ${file.path} does not exist")
+        }
+        val evaluated = groovy.json.JsonSlurper().parse(file) as? Map<*, *>
+        val supabase = evaluated?.get("supabase") as? Map<*, *> ?: emptyMap<String, Any?>()
+        val google = evaluated?.get("google") as? Map<*, *> ?: emptyMap<String, Any?>()
+
+        // A pair is a URL and a key, or nothing at all: the schema declares the
+        // pair as ONE value, and half a pair is not a pair.
+        fun pair(name: String): Boolean {
+            val value = supabase[name] as? Map<*, *> ?: return false
+            val url = value["url"] as? String
+            val key = value["anonKey"] as? String
+            return !url.isNullOrEmpty() && !key.isNullOrEmpty()
+        }
+
+        // A client id is one value: a blank one is no client id, and the
+        // schema refuses a client id that is not one.
+        fun clientId(name: String): Boolean {
+            val value = google[name] as? Map<*, *> ?: return false
+            val id = value["value"] as? String
+            return !id.isNullOrEmpty()
+        }
+
+        val problems = mutableListOf<String>()
+
+        val names = productionVariables.get().joinToString(" and ")
+        val keys = productionLocalKeys.get().joinToString(" and ")
+        val googleNames = googleProductionVariables.get().joinToString(" and ")
+        val googleKeys = googleProductionLocalKeys.get().joinToString(" and ")
+
+        // The release must not CARRY the development values.
+        //
+        // The runtime reads the pair its own profile names, so the release
+        // never uses the development one — but the COMPILED configuration is
+        // one artifact: the Kotlin Multiplatform plugin compiles the Android
+        // target of the library once, and both build types of the application
+        // link that one copy. A release build that names the development
+        // values therefore ships the development anon key and the development
+        // client id inside the APK, beside the production ones. The keys are
+        // publishable, and a reader of the APK sees them.
+        //
+        // The gate is where this is caught: the build refuses to package a
+        // release that carries the development values, and the release that
+        // ships carries the production ones alone. A second compiled copy for
+        // the release build type would need a second generation architecture
+        // (ADR `2026-12-21-the-variant-declares-its-profile.md`).
+        val developmentNamed = pair("development") || clientId("development")
+        if (developmentNamed && !allowDevelopmentValues.get()) {
+            problems +=
+                "the release build names the development values, and a release must not carry them.\n" +
+                "\n" +
+                "The compiled configuration is ONE artifact: the Kotlin Multiplatform plugin compiles\n" +
+                "the Android target of the library once, and both build types of the application link\n" +
+                "that one copy. A release that names the development values therefore ships the\n" +
+                "development anon key and the development client id inside the APK, beside the\n" +
+                "production ones — a reader of the APK sees them, even though the release reads the\n" +
+                "production ones alone.\n" +
+                "\n" +
+                "Build the release without the development values:\n" +
+                "  environment:      ${developmentVariables.get().joinToString(", ")}\n" +
+                "  local.properties: ${developmentLocalKeys.get().joinToString(", ")}\n" +
+                "\n" +
+                "And with the production ones:\n" +
+                "  environment:      ${productionVariables.get().joinToString(", ")}, $googleNames\n" +
+                "  local.properties: ${productionLocalKeys.get().joinToString(", ")}, $googleKeys\n" +
+                "\n" +
+                "A release that carries the development values on purpose — a release build a\n" +
+                "developer assembles to look at — is one property away:\n" +
+                "  -PappConfig.allowDevelopmentValuesInRelease=true"
+        } else {
+            if (pair("production")) {
+                logger.lifecycle("the release build names a production Supabase project")
+            } else if (pair("development")) {
+                problems +=
+                    "the release build names a development Supabase project and no production one, so the\n" +
+                    "release would ship a build-time configuration of no project at all.\n" +
+                    "\n" +
+                    "Name the production project:\n" +
+                    "  environment:      $names\n" +
+                    "  local.properties: $keys\n" +
+                    "\n" +
+                    "Both halves are required: half a pair is no configuration at all, and the release\n" +
+                    "would not have one either."
+            } else if (requireProduction.get()) {
+                problems +=
+                    "the release build names no production Supabase project, and this build requires one.\n" +
+                    "\n" +
+                    "Name the production project:\n" +
+                    "  environment:      $names\n" +
+                    "  local.properties: $keys\n" +
+                    "\n" +
+                    "Both halves are required: half a pair is no configuration at all."
+            } else {
+                logger.lifecycle(
+                    "the release build names no Supabase project at all — the application asks the user " +
+                        "for one, which is a supported state",
+                )
+            }
+
+            // The Google client id of the release is the one of the production
+            // project: an OAuth client id of an installed application is bound to
+            // the SIGNING CERTIFICATE, and the release is signed with another one
+            // than the debug build. A release that carries the development client
+            // id signs in with an id Google does not know for that certificate, and
+            // the failure names no cause.
+            if (!clientId("production") && clientId("development")) {
+                problems +=
+                    "the release build names the development Google client id and no production one, so the\n" +
+                    "release would sign in with a client id that belongs to the development certificate.\n" +
+                    "\n" +
+                    "Name the production client id:\n" +
+                    "  environment:      $googleNames\n" +
+                    "  local.properties: $googleKeys\n" +
+                    "\n" +
+                    "A release without a client id is a supported state — the application asks the user\n" +
+                    "for one — but a release with the WRONG one fails the sign-in with an error that\n" +
+                    "names no cause."
+            } else if (clientId("production")) {
+                logger.lifecycle("the release build names a production Google client id")
+            }
+        }
+
+        if (problems.isNotEmpty()) {
+            throw GradleException(problems.joinToString("\n\n"))
+        }
+    }
+}
+
+//
+// The release build of the Android application stops when it names a
+// development project and no production one: the release would ship a
+// build-time configuration of no project at all. A build that names NO project
+// is a supported state — the application asks the user for one — so the gate
+// allows it, unless the packager asks for the strict rule with the
+// `appConfig.requireProductionSupabase` property.
+//
+// The gate also stops a release that names the development values ALONGSIDE
+// the production ones: the compiled configuration is one artifact, and both
+// build types link it, so such a release would ship the development anon key
+// and the development client id inside the APK. A developer who assembles a
+// release to look at can say so with the
+// `appConfig.allowDevelopmentValuesInRelease` property.
+val checkProductionAppConfig =
+    tasks.register<ProductionAppConfigCheck>("checkProductionAppConfig") {
+        group = "verification"
+        description =
+            "Refuses a release build that names the development values, and one that names a " +
+            "development project and no production one."
+        dependsOn("evaluateAppConfig")
+        evaluated.set(appConfigOutput.map { it.file("AppConfig.json") })
+        requireProduction.set(
+            providers
+                .gradleProperty("appConfig.requireProductionSupabase")
+                .map { it.toBoolean() }
+                .orElse(false),
+        )
+        allowDevelopmentValues.set(
+            providers
+                .gradleProperty("appConfig.allowDevelopmentValuesInRelease")
+                .map { it.toBoolean() }
+                .orElse(false),
+        )
+        productionVariables.set(listOf("SUPABASE_PRODUCTION_URL", "SUPABASE_PRODUCTION_ANON_KEY"))
+        productionLocalKeys.set(listOf("supabase.production.url", "supabase.production.anonKey"))
+        googleProductionVariables.set(listOf("GOOGLE_PRODUCTION_CLIENT_ID"))
+        googleProductionLocalKeys.set(listOf("google.production.clientId"))
+        developmentVariables.set(listOf("SUPABASE_URL", "SUPABASE_ANON_KEY", "GOOGLE_CLIENT_ID"))
+        developmentLocalKeys.set(listOf("supabase.url", "supabase.anonKey", "google.client.id"))
+    }
 
 /** kotlinx-coroutines-debug agent for jvmTest only. */
 val coroutinesDebugAgent =
@@ -151,6 +392,16 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask<*>>().con
         .file(composeStabilityConfiguration)
         .withPropertyName("composeStabilityConfiguration")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
+// The ART profile of the Android library reads the baseline profiles of the
+// module, and the generated configuration is among the directories it reads:
+// the profile is prepared from a build whose configuration EXISTS. Gradle
+// refuses a task that reads an output it does not depend on, and the release
+// build of the application fails without this declaration — the debug build
+// does not reach the task at all.
+tasks.matching { it.name == "prepareAndroidMainArtProfile" }.configureEach {
+    dependsOn("generateAppConfig")
 }
 
 kotlin {
