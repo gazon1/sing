@@ -1,18 +1,18 @@
 """Tests for the ADR CLI distribution path (#3646).
 
 The wrapper is gone. What is left is a distribution Gradle builds and one way to
-reach it: a developer's `just adr`. CI does not build it - the corpus gate is a
-step of the `static` lane that runs the script the CLI delegates to. Those two
-are what this file pins down, because a launcher that decides staleness by
-itself is exactly what was removed:
+reach it: a developer's `just adr`. CI does not install the distribution
+as a corpus gate. These contracts cover the build, invocation and corpus
+reading behavior:
 
   * no launcher remains that judges the binary's freshness with mtimes or a diff;
   * the developer's recipe builds with Gradle and then runs the built binary, so a
     clean checkout with no distribution yet is an ordinary case, not a special one;
-  * CI validates the corpus with the script the CLI delegates to, and does not
-    build the distribution to do it.
+  * CI does not install the distribution or run the removed corpus gates;
+  * a freshly installed binary can read the checkout's corpus.
 """
 
+import json
 import os
 import pathlib
 import shutil
@@ -143,8 +143,8 @@ class CleanCheckoutDistributionTest(unittest.TestCase):
 
     Everything above reads text. The claim that matters is a behaviour: a
     checkout with no distribution in it builds one with Gradle and the binary
-    that comes out validates the corpus. That is what `just adr` does for a
-    developer.
+    that comes out lists the real corpus in its documented JSON format. That is
+    what `just adr list --json` does for a developer.
 
     Skipped unless ``ADR_CLI_DISTRIBUTION_GRADLE=1``; see the module
     docstring of `scripts/tests/test_inspector_release_boundary.py` for why,
@@ -155,7 +155,7 @@ class CleanCheckoutDistributionTest(unittest.TestCase):
         os.environ.get(GRADLE_ENV) == '1',
         f'set {GRADLE_ENV}=1 to run the Gradle-backed distribution control',
     )
-    def test_gradle_builds_the_distribution_and_it_validates_the_corpus(self):
+    def test_gradle_builds_the_distribution_and_it_lists_the_corpus(self):
         installed = ROOT / 'adr-cli' / 'build' / 'install'
         shutil.rmtree(installed, ignore_errors=True)
         self.assertFalse(
@@ -180,8 +180,8 @@ class CleanCheckoutDistributionTest(unittest.TestCase):
         binary = ROOT / DISTRIBUTION
         self.assertTrue(binary.is_file(), 'Gradle did not install the distribution')
 
-        validate = subprocess.run(
-            [str(binary), 'validate'],
+        listed = subprocess.run(
+            [str(binary), 'list', '--json'],
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -190,10 +190,15 @@ class CleanCheckoutDistributionTest(unittest.TestCase):
         )
         self.assertEqual(
             0,
-            validate.returncode,
-            'the distribution built from a clean checkout does not validate the corpus. '
-            f'Output:\n{(validate.stdout + validate.stderr)[-4000:]}',
+            listed.returncode,
+            'the distribution built from a clean checkout cannot list the corpus. '
+            f'Output:\n{(listed.stdout + listed.stderr)[-4000:]}',
         )
+
+        rows = json.loads(listed.stdout)['adrs']
+        slug = '2026-12-15-the-adr-cli-is-built-by-gradle-and-run-by-just'
+        self.assertIn(slug, {row['slug'] for row in rows})
+        self.assertTrue(next(row['title'] for row in rows if row['slug'] == slug))
 
 
 if __name__ == '__main__':

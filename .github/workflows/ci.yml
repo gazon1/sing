@@ -739,6 +739,8 @@ jobs:
       # A production source set that appears without an entry in the inventory
       # is a change the selector silently stops seeing — and the failure mode
       # of a stale inventory is a SMALLER selection, not a red build.
+      # Check the Pro overlay first so the subsequent model consumers read the
+      # free configuration, as before.
       - name: Source roots inventory matches the build
         run: |
           ./gradlew verifySourceRootsInventory verifyTestMemoryBudget verifyTestExternalInputs -PwithPro=true --quiet
