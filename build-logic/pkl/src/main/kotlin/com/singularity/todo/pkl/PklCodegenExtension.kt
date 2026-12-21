@@ -65,6 +65,20 @@ abstract class PklCodegenExtension {
     abstract val allowlist: RegularFileProperty
 
     /**
+     * The checkout's own `local.properties`.
+     *
+     * It is the per-checkout channel of the values: a developer puts the
+     * project their build talks to there, and CI puts it in the environment
+     * instead. The file is OPTIONAL — a checkout without one is a supported
+     * checkout — and the values it carries are read only for the keys the
+     * allowlist names.
+     *
+     * The environment wins over the file: a build that says what it wants
+     * says it louder than a file that says what it usually wants.
+     */
+    abstract val localProperties: RegularFileProperty
+
+    /**
      * The fixtures the policy check is judged by.
      *
      * It is OPTIONAL, and it decides whether the check task exists at all: a
