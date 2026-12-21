@@ -55,6 +55,11 @@ small independent Gradle project, and audit actual Test tasks for eligibility.
   because the manifest records them even when effective filters are the same.
   The count gate rejects restored test reports when given the Gradle log and
   bounds freshness by the recorded execution time when a manifest is present.
+  A manifest in a task's report directory identifies custom Test task names
+  that are outside the historical floors and conventional task-name patterns.
+  The fallback name pattern is restricted to task names ending with `Test` or
+  `Tests` and excludes `compile*`/`generate*` tasks, so compile cache hits
+  cannot be mistaken for test execution evidence.
   Local `UP-TO-DATE` reports are usable within the selected age window. A CI
   run still requires reports from within its own `--since` window.
 - The generic cache fixture uses the pinned wrapper, temporary shared and
@@ -161,7 +166,25 @@ seven Gradle daemons with individual RSS up to 6.2 GiB, CPU PSI `some avg10`
 above 60%, near-full swap and 2.5–10 GiB available RAM. Two slots are a
 conservative initial limit (24 GiB shared-test heap budget). This is a command
 limit. Worker/fork/heap bounds are separate. Controlled single and concurrent
-full-run measurements are pending on this busy host.
+full-run measurements are still pending, so the two-slot limit is provisional.
+
+The planned comparison uses `./gw :shared:jvmTest --rerun
+-Ptest.population=full -Pcoverage.enabled=false --no-parallel --no-daemon
+--console=plain --info` in one and then two independent worktrees. Sample the
+Gradle process families, test forks and host CPU PSI/memory every five seconds,
+and record the run manifests, exit codes and elapsed time. Kotlin compilation
+runs in the Gradle process (`kotlin.compiler.execution.strategy=in-process`).
+The initial measurement waited for 18 GiB available RAM for one invocation
+and 32 GiB for two, with load at most 32 on 16 cores and CPU PSI at most 30%.
+Across 86 host observations during the attempted measurements, available RAM
+ranged from 1.28 to 23.03 GiB, load from 25.36 to 323.05 and CPU PSI from
+6.78% to 66.86%. Swap was full at the end (8 GiB). After a further 69-minute
+wait the host still had active builds in other worktrees and `sgate host-load`
+reported a busy host. No controlled invocation started. The waiting process
+was stopped before running the local verification gates to avoid overlapping
+builds in the same worktree. Do not interpret those host observations as
+full-test wall times or evidence that either two or four concurrent full runs
+are safe. Repeat the comparison when the host has sufficient capacity.
 
 An observational sample of a concurrent default-population `:shared:jvmTest`
 invocation in the old four-slot pool captured 12 five-second samples across
@@ -182,7 +205,8 @@ both unfiltered. The client's exit code was unavailable.
 
 The isolated cache fixture completed in 115 s on Gradle 9.9.4 and passed again
 in 123 s after separating provisioning into its own disposable project. A third
-run passed in 89 s after aligning the fixture deadline with the local pool. It
+run passed in 89 s after aligning the fixture deadline with the local pool. A
+fourth run passed in 67.5 s after correcting mise shim resolution. It
 wrote an entry, restored it in a separate worktree, executed on changed input,
 regenerated identical bytes with caching disabled, and found shared storage
 with different private keystores and daemon registries.

@@ -78,9 +78,8 @@ impact:
     # `--population fast` names the population the repository declares in
     # `config/test-populations.properties`, instead of the map spelling a tag
     # list of its own — the same tool must not answer two different questions
-    # in two places. `--gradle ./gw` reaches this repository's private Gradle
-    # home; `./gradlew` would reach the shared `~/.gradle` that the wrapper
-    # exists to avoid.
+    # in two places. `--gradle ./gw` explicitly selects the local launcher
+    # with the private Gradle home and local slot pool.
     python3 scripts/test-impact-map.py --run --population fast --gradle ./gw
 
 [group('tests')]

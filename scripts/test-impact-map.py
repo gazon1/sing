@@ -456,10 +456,8 @@ POPULATIONS_FILE = 'config/test-populations.properties'
 
 #: The Gradle entry point the emitted commands name.
 #:
-#: Overridable, because the local recipe must reach this repository's private
-#: wrapper (`./gw`) and not the shared `~/.gradle` that the wrapper exists to
-#: avoid — "Parallel git worktrees share `~/.gradle` by default, and sharing it
-#: has two costs that are easy to mistake for something else".
+#: The local recipe explicitly selects `./gw`. The POSIX wrapper also
+#: delegates to gw locally, and CI keeps its own Gradle home and concurrency.
 GRADLE = './gradlew'
 
 #: The branch the change is measured against when no base is named.

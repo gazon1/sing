@@ -21,9 +21,8 @@
 # workflow changes, the recipe that mirrors it changes with it — in the same
 # diff, where a reviewer sees both.
 #
-# `./gw`, not `./gradlew`: the wrapper reaches this worktree's private Gradle
-# home. A bare `./gradlew` raises a daemon in the shared `~/.gradle`, where
-# any worktree's `--stop` can kill it.
+# `./gw` reaches the worktree's private Gradle home and local slot pool.
+# The POSIX `./gradlew` also delegates here on local invocations.
 
 [group('ci')]
 [doc('The fast signal: the test classes this change can break')]
@@ -48,8 +47,8 @@ quick:
     # `config/test-populations.properties`. The fast half is the contract (R5
     # of the change this mirrors), so the fast half is what runs here too.
     #
-    # `--gradle ./gw` reaches this worktree's private Gradle home; the job
-    # uses `./gradlew`, which is right on a runner and wrong here.
+    # `--gradle ./gw` explicitly selects the local launcher. CI invokes
+    # `./gradlew` with the runner's own Gradle home and concurrency policy.
     selection="$(mktemp)"
     trap 'rm -f "$selection"' EXIT
     if ! python3 scripts/test-impact-map.py --command --population fast --gradle ./gw > "$selection"; then

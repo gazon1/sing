@@ -125,6 +125,78 @@ class TestBaselineParsing(unittest.TestCase):
 class TestFreshness(unittest.TestCase):
     """A floor satisfied by yesterday's XML is not evidence about today."""
 
+    def test_restored_custom_test_task_is_identified_by_its_manifest(self):
+        saved = ctr.ROOT
+        with tempfile.TemporaryDirectory() as temporary:
+            ctr.ROOT = pathlib.Path(temporary)
+            try:
+                reports = ctr.ROOT / "tools/example/build/test-results/integrationTest"
+                write_suite(reports, "Integration", tests=5)
+                (reports / "run-manifest.properties").write_text(
+                    f"task=integrationTest\nfinishedAt={int(time.time() * 1000)}\n"
+                )
+                log = ctr.ROOT / "build.log"
+                log.write_text(
+                    "> Task :tools:example:compileIntegrationTest FROM-CACHE\n"
+                    "> Task :tools:example:integrationTest FROM-CACHE\n"
+                )
+                self.assertEqual(
+                    {"tools:example:integrationTest"},
+                    ctr.parse_gradle_log_outcomes(log)["FROM-CACHE"],
+                )
+            finally:
+                ctr.ROOT = saved
+
+    def test_restored_custom_named_test_task_without_manifest_is_reported(self):
+        saved = ctr.ROOT
+        with tempfile.TemporaryDirectory() as temporary:
+            ctr.ROOT = pathlib.Path(temporary)
+            try:
+                log = ctr.ROOT / "build.log"
+                log.write_text(
+                    "> Task :tools:example:compileIntegrationTest FROM-CACHE\n"
+                    "> Task :tools:example:integrationTest FROM-CACHE\n"
+                )
+                self.assertEqual(
+                    {"tools:example:integrationTest"},
+                    ctr.parse_gradle_log_outcomes(log)["FROM-CACHE"],
+                )
+            finally:
+                ctr.ROOT = saved
+
+    def test_restored_unconventional_test_task_name_is_reported_when_manifest_exists(self):
+        saved = ctr.ROOT
+        with tempfile.TemporaryDirectory() as temporary:
+            ctr.ROOT = pathlib.Path(temporary)
+            try:
+                reports = ctr.ROOT / "tools/example/build/test-results/verificationSuite"
+                write_suite(reports, "Verification", tests=2)
+                (reports / "run-manifest.properties").write_text(
+                    f"task=verificationSuite\nfinishedAt={int(time.time() * 1000)}\n"
+                )
+                log = ctr.ROOT / "build.log"
+                log.write_text("> Task :tools:example:verificationSuite FROM-CACHE\n")
+                self.assertEqual(
+                    {"tools:example:verificationSuite"},
+                    ctr.parse_gradle_log_outcomes(log)["FROM-CACHE"],
+                )
+            finally:
+                ctr.ROOT = saved
+
+    def test_restored_compile_task_is_never_treated_as_test_evidence(self):
+        saved = ctr.ROOT
+        with tempfile.TemporaryDirectory() as temporary:
+            ctr.ROOT = pathlib.Path(temporary)
+            try:
+                log = ctr.ROOT / "build.log"
+                log.write_text(
+                    "> Task :tools:example:compileIntegrationTest FROM-CACHE\n"
+                    "> Task :shared:compileTestKotlinJvm FROM-CACHE\n"
+                )
+                self.assertEqual(set(), ctr.parse_gradle_log_outcomes(log)["FROM-CACHE"])
+            finally:
+                ctr.ROOT = saved
+
     def test_restored_reports_cannot_satisfy_fresh_execution_evidence(self):
         saved = (ctr.ROOT, ctr.BASELINE, ctr.SOURCE_SETS, ctr.EXPECTED_CLASS_SOURCES, sys.argv)
         with tempfile.TemporaryDirectory() as temporary:

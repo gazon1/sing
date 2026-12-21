@@ -203,7 +203,14 @@ _TASK_PATH_TO_LABEL: dict[str, str] = {
 #: "> Task :shared:jvmTest UP-TO-DATE"
 #: "> Task :desktopApp:test FROM-CACHE"
 TASK_OUTCOME_RE = re.compile(r"^> Task (?P<path>:[\w:.-]+)\s+(?P<outcome>UP-TO-DATE|FROM-CACHE)\s*$")
-TEST_TASK_NAME_RE = re.compile(r"(?:test|jvmTest|archTest|testAndroidHostTest|test\w+UnitTest)")
+# Standard JVM/KMP/AGP test task names. Custom Test task names are detected
+# by the run manifest written by the root build convention for every Test task.
+# Fallback catches common custom names ending with Test/Tests, but never
+# compile/generate tasks.
+TEST_TASK_NAME_RE = re.compile(
+    r"(?:test|jvmTest|archTest|testAndroidHostTest|test\w+UnitTest"
+    r"|(?!(?:compile|generate)[A-Z])\w+(?:Test|Tests))"
+)
 
 
 def parse_gradle_log_outcomes(log_path: pathlib.Path) -> dict[str, set[str]]:
@@ -217,10 +224,16 @@ def parse_gradle_log_outcomes(log_path: pathlib.Path) -> dict[str, set[str]]:
             label = _TASK_PATH_TO_LABEL.get(path)
             if label:
                 outcomes[outcome].add(label)
-            elif outcome == "FROM-CACHE" and TEST_TASK_NAME_RE.fullmatch(path.rsplit(":", 1)[-1]):
-                # Tooling/consumer tests contribute to the CI evidence bundle
-                # too, even when they have no separate historical count floor.
-                outcomes[outcome].add(path.removeprefix(":"))
+            elif outcome == "FROM-CACHE":
+                # The root Test convention writes a manifest for every task,
+                # including custom task names beyond the historical count floors.
+                *project, task = path.removeprefix(":").split(":")
+                if any(part in ("", ".", "..") for part in [*project, task]):
+                    continue
+                reports = ROOT.joinpath(*project, "build", "test-results", task)
+                if (TEST_TASK_NAME_RE.fullmatch(task)
+                        or (reports / "run-manifest.properties").is_file()):
+                    outcomes[outcome].add(path.removeprefix(":"))
     return outcomes
 
 
