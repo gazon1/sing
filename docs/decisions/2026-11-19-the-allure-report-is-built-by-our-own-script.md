@@ -2,6 +2,7 @@
 title: "The Allure report is built by our own script, not by a third-party action"
 date: 2026-11-19
 status: open
+review-by: 2027-01-19
 tags: ["ci", "allure", "github-pages"]
 ---
 

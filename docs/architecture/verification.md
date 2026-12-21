@@ -149,8 +149,24 @@
   и `CI gate` его не ждёт. Ревью — конвенция команды, а не причина красного
   гейта; проверить комментарий локально можно скриптом
   `scripts/ci/check-agent-review.py`.
-- **Ботовый PR не ревьюится.** Такой комментарий никто не пишет — отдельного агента,
-  который его напишет, нет, — поэтому для PR от `dependabot[bot]` ревью не пишется.
+- **Ботовый dependency PR не ревьюится.** Такой комментарий никто не пишет — отдельного агента,
+  который его напишет, нет, — поэтому для PR от dependency-бота ревью не пишется.
+
+- **Renovate dependency PRs** (`renovate.json`, Renovate GitHub App):
+  обнаруживает обновления Gradle catalog/wrapper, GitHub Actions, npm release
+  toolchain (`package.json`/`package-lock.json`) и Python scripts проекта
+  (`scripts/src/pyproject.toml`, pep621; uv.lock лежит рядом). Четыре plugin-version
+  свойства из `gradle.properties` (`agpVersion`, `kspVersion`,
+  `koinCompilerPluginVersion`, `koverVersion`) покрыты узкими custom regex
+  managers. Проверка (та же версия, что закреплена в workflow/CI): 
+  `podman run --rm -v "$PWD:/usr/src/app:Z" -w /usr/src/app docker.io/renovate/renovate:43.288.0 renovate-config-validator --strict`
+  и real-CLI extraction dry-run (`--platform=local --dry-run=lookup`) с
+  подтверждением `packageFiles with updates` для четырёх Gradle properties и
+  npm/pep621 manifests. Автотесты:
+  `python3 -m unittest discover -s scripts/tests -p 'test_renovate_gradle_properties_managers.py'`
+  (в CI образ pre-pulled; локально skip только без runtime/image, в CI/GitHub Actions отсутствие runtime/image = fail).
+  Контролируемое обновление и `./gw help`/`./check.sh --affected`
+  для затронутого bump.
 - **Комментарий и файл — разные вещи, и связаны указателем, а не вердиктом.**
   Комментарий на PR — это само ревью, его читает человек.
   Файл `.specify/reviews/<slug>.md` — это запись вердикта о чендже (с коммитом и

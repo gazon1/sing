@@ -10,6 +10,7 @@ import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.tasks.domain.TaskDomain
 import com.singularity.todo.feature.tasks.domain.model.CreateTaskInput
 import com.singularity.todo.feature.tasks.domain.model.TaskFilter
@@ -76,6 +77,15 @@ class SeedWriter(
      * wait. See ADR `2026-11-24-the-seed-writes-its-rows-without-a-patch`.
      */
     private val seedTasks: SeedTaskWriter,
+    /**
+     * Removes a task's reminders together with the task.
+     *
+     * A row that leaves the live set is a task the user can no longer see, and its
+     * reminders have to go with it: `softDelete` writes the task row and touches
+     * nothing in the reminder store, so the reminder rows stayed behind — armed,
+     * deliverable, and attached to a task that is out of the list.
+     */
+    private val reminderCleanup: TaskReminderCleanup,
 ) {
     /**
      * Makes the profile hold exactly one live task named [TaskSeed.title].
@@ -130,7 +140,7 @@ class SeedWriter(
                 // The row the seed replaces leaves the live set: two live rows with one
                 // name is a state no flow can assert on. A trashed row is already out
                 // of it and is left alone.
-                keeper?.takeIf { !it.isTrashed }?.let { tasks.softDelete(it.id).getOrThrow() }
+                keeper?.takeIf { !it.isTrashed }?.let { softDeleteWithReminders(it.id) }
                 created
             } else {
                 // A row that a previous run trashed is the row the seed is about: it is
@@ -159,13 +169,27 @@ class SeedWriter(
 
         // The other rows with this name leave the live set: two live rows with one
         // name is a state no flow can assert on.
-        live.filter { it.id != saved.id }.forEach { tasks.softDelete(it.id).getOrThrow() }
+        live.filter { it.id != saved.id }.forEach { softDeleteWithReminders(it.id) }
 
         return TaskSeedResult(
             id = saved.id,
             outcome = if (keeper == null || !keeperUsable) SeedOutcome.Created else SeedOutcome.Updated,
             missingDependency = applyDependency(spec, saved.id),
         )
+    }
+
+    /**
+     * Takes the task out of the live set, and its reminders with it.
+     *
+     * The two are one write: a task that is gone while its reminder row is still there
+     * is a reminder nobody can see and nobody can remove, and an alarm that may still
+     * be armed has something to deliver.
+     */
+    private suspend fun softDeleteWithReminders(taskId: TaskId) {
+        reminderCleanup
+            .withRemindersRemoved(taskId, currentUser.current) {
+                tasks.softDelete(taskId).getOrThrow()
+            }.getOrThrow()
     }
 
     /**

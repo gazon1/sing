@@ -1989,7 +1989,26 @@ open class FakeReminderRepository(private val currentUser: ProfileAwareCurrentUs
 
     // ─── Configurable results (for failure-path tests) ────────────────────
     var upsertOverride: Result<Unit>? = null
+
+    /**
+     * Thrown by [upsert] **before** anything is written.
+     *
+     * The row is left exactly as it was, which is the shape of a write that failed
+     * before it committed.
+     */
+    var upsertException: Throwable? = null
+
+    /**
+     * Thrown by [upsert] **after** the row was written.
+     *
+     * The shape of a write that committed and then failed to report it. A caller that
+     * assumes "the exception means nothing was written" is wrong here, and the repair
+     * after a cancellation has to read the row again rather than trust the exception.
+     */
+    var upsertCommitsThenThrows: Throwable? = null
+
     var deleteOverride: Result<Unit>? = null
+    var deleteException: Throwable? = null
     var deleteWithUserIdOverride: Result<Unit>? = null
     var deleteByTaskOverride: Result<Unit>? = null
     var markFiredOverride: Result<Unit>? = null
@@ -2020,17 +2039,20 @@ open class FakeReminderRepository(private val currentUser: ProfileAwareCurrentUs
         return reminders.value.values.firstOrNull { it.id == id && it.userId == uid }
     }
 
+    override suspend fun get(
+        id: ReminderId,
+        userId: UserId,
+    ): Reminder? = reminders.value.values.firstOrNull { it.id == id && it.userId == userId }
+
     override suspend fun upsert(reminder: Reminder): Result<Unit> {
         upsertOverride?.let { return it }
+        upsertException?.let { throw it }
+        upsertCommitsThenThrows?.let { error ->
+            reminders.value += (reminder.id.value to reminder)
+            throw error
+        }
         return runCatchingCancellable {
             reminders.value += (reminder.id.value to reminder)
-        }
-    }
-
-    override suspend fun delete(id: ReminderId): Result<Unit> {
-        deleteOverride?.let { return it }
-        return runCatchingCancellable {
-            reminders.value = reminders.value.filterKeys { it != id.value }
         }
     }
 
@@ -2038,6 +2060,8 @@ open class FakeReminderRepository(private val currentUser: ProfileAwareCurrentUs
         id: ReminderId,
         userId: UserId,
     ): Result<Unit> {
+        deleteException?.let { throw it }
+        deleteOverride?.let { return it }
         deleteWithUserIdOverride?.let { return it }
         return runCatchingCancellable {
             reminders.value = reminders.value.filterKeys { it != id.value }
@@ -4395,6 +4419,7 @@ private val NoOpBackupCodec =
         override suspend fun export(
             manifestBytes: ByteArray,
             payloadBytes: ByteArray,
+            payloadEntryName: String,
             attachments: List<Pair<String, String>>,
             destPath: String,
             fs: FileSystem,

@@ -75,7 +75,7 @@ class SyntheticBackupPublicationDirectoryTest {
             val archive = SyntheticBackupArchive.prepare(params())
             val target = File(dir, "dataset")
             SyntheticDatasetPublisher().publishDirectory(archive, target.path, sidecarBytes(archive))
-            val payload = File(target, BackupFormat.ENTRY_PAYLOAD)
+            val payload = File(target, BackupFormat.ENTRY_JSON_PAYLOAD)
             val published = payload.readBytes()
 
             val failure = publish(archive, target)

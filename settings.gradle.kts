@@ -109,6 +109,19 @@ pluginManagement {
             }
         }
     }
+    // The Pkl codegen plugin (#3798).
+    //
+    // It is an INCLUDED build: a plugin of the repository itself has to be
+    // resolvable by id, and the only way to have an id without publishing an
+    // artifact anywhere is a composite build. The plugin is NOT a module of
+    // this build — a module cannot be applied by a module of the same build,
+    // because the plugin classes would have to be on the buildscript
+    // classpath of a project that does not depend on them.
+    //
+    // The build lives in `build-logic/pkl` and reads the version catalogue of
+    // the root, so that the plugin compiles against the same Kotlin the
+    // application compiles with.
+    includeBuild("build-logic/pkl")
 }
 
 dependencyResolutionManagement {

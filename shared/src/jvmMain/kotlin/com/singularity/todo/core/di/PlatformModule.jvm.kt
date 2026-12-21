@@ -81,7 +81,10 @@ import com.singularity.todo.feature.pomodoro.JvmPomodoroTaskListProvider
 import com.singularity.todo.feature.pomodoro.JvmPomodoroTimer
 import com.singularity.todo.feature.pomodoro.PomodoroTaskListProvider
 import com.singularity.todo.feature.pomodoro.PomodoroTimer
+import com.singularity.todo.feature.reminders.CrossProcessReminderLock
+import com.singularity.todo.feature.reminders.JvmCrossProcessReminderLock
 import com.singularity.todo.feature.reminders.JvmReminderScheduler
+import com.singularity.todo.feature.reminders.ReminderArming
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -341,21 +344,44 @@ fun jvmPlatformModule(applicationRoot: File): Module =
         }
 
         // ─── Notifications ────────────────────────────────────────────────
-        // `JvmNotifier` probes `notify-send` once, lazily, so `isSupported` reflects the
-        // host rather than a constant. The scheduler's own capability is the conjunction of
+        // `JvmNotifier` probes the host rather than reporting a constant: the
+        // `notify-send` binary is measured once (an installed binary stays installed) and
+        // the session bus is read at every check (the bus belongs to the running session
+        // and comes and goes with it). The scheduler's own capability is the conjunction of
         // this and systemd's, so a headless box correctly reports no reminders.
-        single<Notifier> { JvmNotifier(get()) }
+        single<Notifier> { JvmNotifier() }
 
         // The desktop has no system notification settings to open — the permission is
         // never refused there — so the port reports that it has nothing to open.
         single<NotificationSettingsPort> { JvmNotificationSettingsPort() }
+
+        // ─── Reminders across processes ───────────────────────────────────
+        //
+        // The Desktop delivers a one-shot reminder in a `fire-reminder` process that
+        // systemd runs — a second JVM with its own Koin graph and its own mutex. The
+        // reminder rows are in the shared database, so the two processes write the same
+        // state; the lock that keeps them from interleaving has to be something both can
+        // see, and a file is.
+        //
+        // The path is the app's own directory, so the app and the unit lock the same
+        // file: it does not depend on the profile or on the reminder, and the operating
+        // system releases it if the holder dies.
+        single<CrossProcessReminderLock> {
+            JvmCrossProcessReminderLock(File(applicationDir, "reminder.lock"))
+        }
 
         // ─── Reminder Scheduler ────────────────────────────────────────────
         // Arms one `systemd --user` transient timer per reminder. `ReminderRepository` is
         // needed by `cancelByTask` to enumerate the task's reminders; there is no
         // system-wide job list to enumerate, which is the containment property that
         // outlived the deleted `at` backend.
-        single<ReminderScheduler> { JvmReminderScheduler(get(), get(), get()) }
+        //
+        // Bound as the narrow arming contract first: the launch-time re-arm asks the
+        // alarm store what is armed before it arms anything, and only the Desktop backend
+        // can answer that. One instance, two views of it — the re-arm asks for the narrow
+        // one, everything else for the port.
+        single<ReminderArming> { JvmReminderScheduler(get(), get(), get()) }
+        single<ReminderScheduler> { get<ReminderArming>() }
 
         // ─── Sync Scheduler ─────────────────────────────────────────────────
 

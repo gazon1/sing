@@ -373,8 +373,8 @@ Disposition legend: `KEEP` (enforced rule/manual tool), `KEEP (...)` (repo-speci
 | `check_adr_status.py` | check_adr_status.py — catch ADR drift, not re-check what the writer enforces. | ci:ci.yml; scripts×4 | 11 | no | KEEP |
 | `ci-verdict.py` | ci-verdict.py — the CI verdict of a commit, a branch or a pull request. | scripts×2 | 6 | test_ci_verdict.py | KEEP |
 | `compare-test-selection.py` | compare-test-selection.py — what the change to the selector changed. | scripts×2 | 3 | test_compare_test_selection.py | KEEP |
-| `dependabot_bump.py` | Какой версиионный бамп несёт pull request Dependabot. | ci:dependabot-auto-merge.yml | 1 | no | KEEP |
-| `dependency_decision.py` | Что решено по зависимости. | ci:dependabot-auto-merge.yml; scripts×1 | 1 | no | KEEP |
+| `dependabot_bump.py` | (deleted 2026-12-17) Dependabot PR bump classifier; removed with Dependabot→Renovate migration. | — | 0 | no | DELETE |
+| `dependency_decision.py` | (deleted 2026-12-17) dependency decision table reader for Dependabot auto-merge; removed with Dependabot→Renovate migration. | — | 0 | no | DELETE |
 | `detekt-summary.py` | detekt-summary.py — the detekt findings, in a form that fits in a screen. | scripts×1 | 3 | no | KEEP |
 | `docs_tree.py` | docs_tree.py — draw `docs/` as a bounded tree for the orientation layer. | scripts×2 | 3 | test_docs_tree.py | KEEP |
 | `document_corpus.py` | document_corpus.py — the single place that knows what the document corpora are. | scripts×2 | 3 | test_document_corpus.py | KEEP |
@@ -481,8 +481,8 @@ Disposition legend: `KEEP` (enforced rule/manual tool), `KEEP (...)` (repo-speci
 
 | Entry point | Purpose | Callers (declared surfaces + scripts refs) | Doc/skill mentions | Test | Disposition |
 |---|---|---|---:|---|---|
-| `hooks/install-hooks.sh` | Install this repository's Git hooks into this worktree. | just; scripts×1 | 4 | no | KEEP |
-| `hooks/post-checkout-tasks.sh` | post-checkout tasks: give this worktree its own Gradle user home | hooks; scripts×1 | 3 | no | KEEP |
+| `scripts/hooks/install-hooks.sh` | Install this repository's Git hooks into this worktree. | just; scripts×1 | 4 | test_setup_hooks.py | KEEP |
+| `scripts/hooks/post-checkout-tasks.sh` | post-checkout tasks: give this worktree its own Gradle user home | .githooks/post-checkout; scripts×1 | 3 | test_lifecycle_hooks.py | KEEP |
 
 ### lint (1)
 
@@ -632,7 +632,7 @@ That difference is policy, and each caller still decides it.
 Named by hk, CI, Just or a hook, and by no test file:
 `check-coverage-contract.py`, `check-selectable-text-coverage.py`,
 `ci/check-tag-entity-normalized.py`,
-`dependabot_bump.py`, `dependency_decision.py`,
+`dependabot_bump.py` (deleted), `dependency_decision.py` (deleted),
 `instrumented-run-summary.py`, `print-source-tree.py`,
 `refresh-issues-snapshot.py`, `release/install-and-smoke-msi.ps1`,
 `run-evals.py`.

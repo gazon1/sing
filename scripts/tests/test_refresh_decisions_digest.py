@@ -83,7 +83,7 @@ class BudgetIsDeclaredOnceTest(unittest.TestCase):
         everything that does not scale with the corpus, and what one decision may
         add to it.
         """
-        self.assertEqual(mod.DIGEST_FULL_FIXED_LINES, 75)
+        self.assertEqual(mod.DIGEST_FULL_FIXED_LINES, 74)
         self.assertEqual(mod.DIGEST_FULL_LINES_PER_DECISION, 0.30)
 
     def test_the_budget_grows_with_the_corpus(self):
@@ -1170,7 +1170,7 @@ class TheDecisionRecordAgreesWithTheMeasurementTest(unittest.TestCase):
         measured['the whole corpus'] = (sizes[last] - sizes[0]) / last
         measured['the index section alone, the worst window of 50 in the history'] = (
             worst_window(index_history, 50)[0])
-        measured['the whole file, the worst window of 50 in the history, at N=80'] = (
+        measured['the whole file, the worst window of 50 in the history, at N=79'] = (
             worst_window(history, 50)[0])
 
         stated = self._stated()
@@ -1190,7 +1190,7 @@ class TheDecisionRecordAgreesWithTheMeasurementTest(unittest.TestCase):
         history = {n: sizes[n] for n in range(last + 1)}
         worst, at = worst_window(history, 50)
         stated = self._stated()
-        label = 'the whole file, the worst window of 50 in the history, at N=80'
+        label = 'the whole file, the worst window of 50 in the history, at N=79'
         self.assertIn(label, stated, 'the decision record does not name the worst '
                                      'window of the whole file')
         self.assertIn(f'at N={at}', label,

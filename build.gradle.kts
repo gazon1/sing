@@ -80,6 +80,26 @@ val kotlinVersion: String = versionOf("kotlin")
 val serializationVersion: String = versionOf("kotlin-serialization")
 val collectionsImmutableVersion: String = versionOf("kotlinxCollectionsImmutable")
 
+// The tests of the Pkl codegen plugin (#3798).
+//
+// The plugin is an INCLUDED build (`build-logic/pkl`), so its test task is
+// not addressable from this build: a task of an included build is reached
+// through the build that includes it, and not through a path like `:pkl:test`.
+// This task is the addressable name — the CI, the routing script and the
+// developer all run one name, and the name is the only thing that has to be
+// remembered.
+//
+// The plugin's tests are the plugin's own guarantee: they prove that the
+// tasks are registered, that the generated Kotlin reaches the Kotlin
+// Multiplatform source set and that the policy still receives the flags it
+// has always received. A plugin that is applied but never tested is a
+// plugin that breaks the build of everybody who applies it.
+tasks.register("pklPluginTest") {
+    group = "verification"
+    description = "Runs the tests of the Pkl codegen plugin."
+    dependsOn(gradle.includedBuild("pkl").task(":test"))
+}
+
 allprojects {
     configurations.matching { !it.name.startsWith("ktlint") }.all {
         resolutionStrategy.eachDependency {

@@ -1,7 +1,8 @@
 ---
 title: "Backup format: zip + MANIFEST + payload + SHA-256 checksum"
 date: 2026-09-18
-status: accepted
+status: superseded
+superseded-by: 2026-12-20-the-payload-entry-is-named-after-its-encoding
 tags: [backup, architecture, format, core]
 ---
 

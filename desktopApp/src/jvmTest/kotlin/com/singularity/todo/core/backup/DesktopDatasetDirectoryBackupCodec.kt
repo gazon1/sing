@@ -29,6 +29,7 @@ class DesktopDatasetDirectoryBackupCodec(private val directory: File) : BackupCo
     override suspend fun export(
         manifestBytes: ByteArray,
         payloadBytes: ByteArray,
+        payloadEntryName: String,
         attachments: List<Pair<String, String>>,
         destPath: String,
         fs: FileSystem,
@@ -49,16 +50,16 @@ class DesktopDatasetDirectoryBackupCodec(private val directory: File) : BackupCo
     private fun read(): Result<BackupCodec.CodecReadResult> =
         runCatchingCancellable {
             val manifest = File(directory, BackupFormat.ENTRY_MANIFEST)
-            val payload = File(directory, BackupFormat.ENTRY_PAYLOAD)
+            val payload = File(directory, BackupFormat.ENTRY_JSON_PAYLOAD)
             check(manifest.isFile) {
                 "the dataset directory has no ${BackupFormat.ENTRY_MANIFEST}: ${directory.absolutePath}"
             }
             check(payload.isFile) {
-                "the dataset directory has no ${BackupFormat.ENTRY_PAYLOAD}: ${directory.absolutePath}"
+                "the dataset directory has no ${BackupFormat.ENTRY_JSON_PAYLOAD}: ${directory.absolutePath}"
             }
             BackupCodec.CodecReadResult(
                 manifestBytes = manifest.readBytes(),
-                payloadBytes = payload.readBytes(),
+                payloadEntries = mapOf(BackupFormat.ENTRY_JSON_PAYLOAD to payload.readBytes()),
                 attachments = emptyMap(),
             )
         }

@@ -27,6 +27,7 @@ import com.singularity.todo.test.fakes.FakeTagGroupRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeUnitOfWork
 import com.singularity.todo.test.fakes.RecordingCrashReportingPort
+import com.singularity.todo.test.fakes.testReminderCleanup
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -217,6 +218,7 @@ class ProjectDetailDraftFlushTest {
                         fixture.fakeCurrentUser,
                     ),
                 projectReminders = FakeProjectRemindersRepository(),
+                reminderCleanup = testReminderCleanup(),
                 notificationsSettings = FakeNotificationsSettingsRepository(),
                 recentEmojiStore = RecentEmojiStore(FakePreferencesDataStore(), scope = scope),
                 clock = FakeClock(FLUSH_TEST_NOW),
@@ -344,6 +346,7 @@ class ProjectDetailDraftFlushTest {
                     createTaskUseCase =
                         CreateTaskUseCase(FakeTaskRepository(), FakeClock(FLUSH_TEST_NOW), currentUser),
                     projectReminders = FakeProjectRemindersRepository(),
+                    reminderCleanup = testReminderCleanup(),
                     notificationsSettings = FakeNotificationsSettingsRepository(),
                     recentEmojiStore = RecentEmojiStore(FakePreferencesDataStore(), scope = backgroundScope),
                     clock = FakeClock(FLUSH_TEST_NOW),
@@ -434,6 +437,7 @@ class ProjectDetailDraftFlushTest {
                     createTaskUseCase =
                         CreateTaskUseCase(FakeTaskRepository(), FakeClock(FLUSH_TEST_NOW), currentUser),
                     projectReminders = FakeProjectRemindersRepository(),
+                    reminderCleanup = testReminderCleanup(),
                     notificationsSettings = FakeNotificationsSettingsRepository(),
                     recentEmojiStore = RecentEmojiStore(FakePreferencesDataStore(), scope = backgroundScope),
                     clock = FakeClock(FLUSH_TEST_NOW),

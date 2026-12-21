@@ -11,7 +11,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 object BackupMigrations {
-    const val CURRENT = BackupFormat.SCHEMA_VERSION
+    const val CURRENT = BackupFormat.json_schema_version
 
     /**
      * v1 → v2: the fields the first version did not write.
@@ -358,14 +358,20 @@ internal fun migratePayload(
     payload: BackupPayload,
     payloadBytes: ByteArray,
 ): BackupPayload =
-    if (payload.schemaVersion > BackupFormat.SCHEMA_VERSION) {
-        throw BackupPayloadError.UnsupportedSchemaVersion(payload.schemaVersion)
+    if (payload.schemaVersion > BackupFormat.json_schema_version) {
+        throw BackupPayloadError.UnsupportedSchemaVersion(
+            payload.schemaVersion,
+            BackupFormat.json_schema_version,
+        )
     } else if (payload.schemaVersion < BackupFormat.MIN_SUPPORTED_SCHEMA_VERSION) {
         // A version below the first one is not an older build's payload, it
         // is a payload nobody can read — and it says so the way every other
         // unreadable payload says so.
-        throw BackupPayloadError.SchemaTooOld(payload.schemaVersion)
-    } else if (payload.schemaVersion < BackupFormat.SCHEMA_VERSION) {
+        throw BackupPayloadError.SchemaTooOld(
+            payload.schemaVersion,
+            BackupFormat.MIN_SUPPORTED_SCHEMA_VERSION,
+        )
+    } else if (payload.schemaVersion < BackupFormat.json_schema_version) {
         // The same decode the test that joins the chain to the payload type
         // uses — one home, so the reader the test asserts on cannot become a
         // lenient stand-in for the one a restore uses.
