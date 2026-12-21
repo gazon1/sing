@@ -158,6 +158,7 @@ fun calendarSyncModule(): Module =
                 // added, and a positional call would have silently bound the scheduler to a
                 // repository instead of failing to compile.
                 reminderScheduler = get(),
+                reminderMutationCoordinator = get(),
                 shadowDao = get(),
                 importDao = get(),
                 userId = get<CurrentUser>().current,
