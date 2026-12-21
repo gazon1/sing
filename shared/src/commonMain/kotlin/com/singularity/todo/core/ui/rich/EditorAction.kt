@@ -30,6 +30,9 @@ sealed interface EditorAction {
 
         /** The document: the link formatting of the selection is removed. */
         REMOVE_LINK,
+
+        /** The caller: the action asks it which language a code block is written in. */
+        CODE_BLOCK,
     }
 
     /**
@@ -51,6 +54,17 @@ sealed interface EditorAction {
     data object Strike : EditorAction
 
     data object Code : EditorAction
+
+    /**
+     * Inserts a block of code — a block of its own, not a span over the text.
+     *
+     * The language of the block is the caller's business, the way the address of
+     * a link is: the toolbar offers the action, and the screen that owns the note
+     * asks which language the block is written in.
+     */
+    data object CodeBlock : EditorAction {
+        override val target: Target = Target.CODE_BLOCK
+    }
 
     // ─── Headings ──────────────────────────────────────────────────────────
     data object H1 : EditorAction
@@ -146,6 +160,8 @@ sealed interface EditorAction {
                     listOf(Strike, Code),
                     // Lists
                     listOf(Bullet, Ordered),
+                    // Code blocks
+                    listOf(CodeBlock),
                     // Alignment
                     listOf(AlignLeft, AlignCenter, AlignRight),
                     // Links

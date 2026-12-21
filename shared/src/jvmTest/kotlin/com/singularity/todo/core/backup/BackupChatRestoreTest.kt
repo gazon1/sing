@@ -4,7 +4,6 @@ import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
 import com.singularity.todo.core.files.JvmFileSystem
 import com.singularity.todo.core.ids.UserId
-import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.feature.ai.chat.data.ChatConversationEntity
 import com.singularity.todo.feature.ai.chat.data.ChatMessageEntity
 import com.singularity.todo.feature.ai.chat.persistence.ChatMessageStatus
@@ -495,6 +494,7 @@ class BackupChatRestoreTest {
                         ).encodeToByteArray(),
                     owner = owner,
                     schemaVersion = 8,
+                    counts = EntityCounts(tasks = 1),
                 )
             val change = v8Delta(taskId = "task-2", title = "Another task")
 
@@ -589,15 +589,10 @@ class BackupChatRestoreTest {
         )
 
     /** The change that carries [payload], as the chain carries a change. */
-    private fun delta(
-        payload: BackupPayload,
-        schemaVersion: Int = BackupFormat.json_schema_version,
-    ): ByteArray =
-        StableJson
-            .encodeToString(
-                BackupDelta.serializer(),
-                BackupDelta(schemaVersion = schemaVersion, cursor = 0L, payload = payload),
-            ).encodeToByteArray()
+    private fun delta(payload: BackupPayload): ByteArray =
+        BackupPayloadProtobuf.encodeDelta(
+            BackupDelta(schemaVersion = payload.schemaVersion, cursor = 0L, payload = payload),
+        )
 
     /**
      * The payload of a v8 archive: the account's rows, and no transcript.
