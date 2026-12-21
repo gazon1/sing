@@ -49,6 +49,18 @@ unpack leaves neither a partial binary nor a stamp behind. The task
 one that never finishes, one that fails, one that leaves a part of the binary
 behind, one without a binary, and one that succeeds.
 
+The fetching of the same archive is bounded the same way, because a network
+operation is no more patient than a command: the connection has a deadline of
+its own, the wait for the data has a deadline of its own, the archive lands in
+a temporary file, and only a file whose SHA-256 matches the pinned value is
+published. A failed fetch leaves the archive of the previous run where it was
+and leaves nothing of itself behind, and the stamp of the artifact is still
+written last, by the install. The task `verifySupabaseCliFetching` checks that
+behaviour against servers on the loopback: one that sends the archive, one that
+sends another archive, one that accepts the connection and says nothing, one
+that sends a part of the archive, and one whose accept queue is full, so that
+the connection is never established.
+
 `LinuxProcessGroup` implements the same command contract in the migration suite.
 It uses zt-exec's asynchronous execution and output pumps, observing the leader's
 exit separately so session cleanup precedes waiting for the complete result.
