@@ -126,6 +126,38 @@ class Database(
     /** Runs the block with a connection, and closes it afterwards — always. */
     fun <T> withConnection(block: (Connection) -> T): T = connect().use(block)
 
+    /**
+     * Runs the block in a transaction, and rolls the transaction back.
+     *
+     * The rollback happens whether the block succeeded or failed: a check that
+     * puts objects into the database and takes them back leaves the database
+     * as it was, and a check that failed leaves nothing of itself behind
+     * either. The failure of the block is the one that is reported — the
+     * failure of the rollback is attached to it rather than replacing it.
+     *
+     * The transaction is the reason the checks that ask the server about the
+     * policies can share one database: the objects of a check are the objects
+     * of that check, and the check after it sees the database as it was.
+     */
+    fun <T> inRolledBackTransaction(block: (Connection) -> T): T =
+        withConnection { connection ->
+            connection.autoCommit = false
+            val outcome =
+                try {
+                    Result.success(block(connection))
+                } catch (thrown: Throwable) {
+                    Result.failure(thrown)
+                }
+            val rollback = runCatching { connection.rollback() }.exceptionOrNull()
+            val failure = outcome.exceptionOrNull()
+            if (failure != null) {
+                rollback?.let { failure.addSuppressed(it) }
+                throw failure
+            }
+            rollback?.let { throw it }
+            outcome.getOrThrow()
+        }
+
     /** The first column of the first row, or null when there is no row. */
     fun scalar(sql: String): String? = query(sql) { rows -> if (rows.next()) rows.getString(1) else null }
 
@@ -157,3 +189,56 @@ class Database(
             }
         }
 }
+
+/**
+ * The role the policies of the bucket are attached to.
+ *
+ * The policies of `storage.objects` are the policies of a SIGNED-IN user,
+ * and a check that asks the server about them has to ask as that role: the
+ * role the connection acts as is the role the row level security of the
+ * table is enforced for.
+ */
+internal const val SIGNED_IN_ROLE = "authenticated"
+
+/**
+ * Makes the connection act as a signed-in user with this id.
+ *
+ * Supabase does not keep the caller in a column of the row: it keeps the
+ * caller in the REQUEST, and the server reads it back through `auth.uid()`.
+ * The setting the pinned image reads is `request.jwt.claim.sub`, and the
+ * whole JWT context is set beside it, because a newer image reads that one
+ * instead.
+ *
+ * The role is set for the TRANSACTION only: the suite's own connection must
+ * not be able to act as a user by accident, and a user must not be able to
+ * act as the suite.
+ */
+internal fun Connection.assumeSignedInUser(userId: String) {
+    createStatement().use { statement ->
+        statement.execute("set local role $SIGNED_IN_ROLE")
+    }
+    prepareStatement("select set_config('request.jwt.claim.sub', ?, true)").use { statement ->
+        statement.setString(1, userId)
+        statement.execute()
+    }
+    prepareStatement("select set_config('request.jwt.claims', ?, true)").use { statement ->
+        statement.setString(1, """{"sub":"$userId","role":"$SIGNED_IN_ROLE"}""")
+        statement.execute()
+    }
+}
+
+/** The first column of the first row of a query, or null when there is no row. */
+internal fun Connection.firstValue(sql: String): String? =
+    createStatement().use { statement ->
+        statement.executeQuery(sql).use { rows ->
+            if (rows.next()) rows.getString(1) else null
+        }
+    }
+
+/** How many rows a query returned. */
+internal fun Connection.countOf(sql: String): Long =
+    firstValue(sql)?.toLong() ?: error("the query returned no value: $sql")
+
+/** How many rows a statement changed. */
+internal fun Connection.updateCount(sql: String): Int =
+    createStatement().use { statement -> statement.executeUpdate(sql) }
