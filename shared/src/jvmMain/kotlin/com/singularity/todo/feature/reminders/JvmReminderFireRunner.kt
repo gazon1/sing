@@ -14,13 +14,13 @@ import org.koin.core.Koin
  *
  * ```
  * ProfileBootstrapper.run()        // resolves which profile is active
- * delivery.fire(reminderId, userId) // reads the row through the ACTIVE profile
+ * delivery.fire(reminderId, userId, fireAt) // reads the task title through the ACTIVE profile
  * ```
  *
- * `ReminderRepository.get` is scoped to the active profile. Fire first and it returns
- * `null` for a row that exists — `Outcome.NotFound`, logged with a message pointing at the
- * wrong cause, from a unit that exited 0. The reminder silently does not appear and the
- * only evidence says the reminder does not exist.
+ * The reminder row itself is read through the owner-scoped `get(id, userId)`, so it does
+ * not depend on the active profile — but the *task title* does, and the notification is
+ * the task title. Fire first and the notification carries no task name, from a unit that
+ * exited 0: the reminder appears to arrive from nowhere.
  *
  * Written inline in `main.kt` that ordering is a comment, and `main.kt` is an entry point
  * no test executes. Here it is a function with one caller, and the caller is three lines
@@ -53,7 +53,17 @@ object JvmReminderFireRunner {
                 resolveProfile = { ProfileBootstrapper(koin.get()).run() },
                 // `ReminderDelivery` is the same object Android fires through, so the text,
                 // the tag and the one-shot retirement cannot differ between the platforms.
-                fire = { delivery.fire(reminderId = request.reminderId, userId = request.userId) },
+                // The fire moment the unit was armed for travels in the argv: the row it
+                // belongs to can be moved after the unit was armed, and the row keeps the
+                // same id — so the id alone cannot tell the delivery that this unit is no
+                // longer the unit the row has.
+                fire = {
+                    delivery.fire(
+                        reminderId = request.reminderId,
+                        userId = request.userId,
+                        expectedFireAt = request.fireAt,
+                    )
+                },
             )
 
         logger.i { "Reminder ${request.reminderId.value}: $outcome" }

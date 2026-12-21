@@ -59,6 +59,9 @@ import com.singularity.todo.feature.calendarSync.work.NoopCalendarSyncWorkSchedu
 import com.singularity.todo.feature.pomodoro.PomodoroConfig
 import com.singularity.todo.feature.pomodoro.PomodoroTaskListProvider
 import com.singularity.todo.feature.pomodoro.PomodoroTimer
+import com.singularity.todo.feature.reminders.CrossProcessReminderLock
+import com.singularity.todo.feature.reminders.ProcessLocalReminderLock
+import com.singularity.todo.feature.reminders.ReminderArming
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.test.fakes.FakeAppDatabase
 import com.singularity.todo.test.fakes.FakeAuthRepository
@@ -369,7 +372,17 @@ private fun testOsPortModule(): Module =
         // ─── Schedulers ─────────────────────────────────────────────────────────
         // NoopCalendarSyncRepository / NoopCalendarProvider are JVM-ready production
         // classes, so they are reused rather than re-faked.
-        single<ReminderScheduler> { InertReminderScheduler() }
+        // One instance, two views: the port the rest of the app asks, and the narrow one
+        // the launch-time re-arm asks. The production module binds them the same way, so
+        // a test graph sees the same scheduler the app does.
+        single<ReminderArming> { InertReminderScheduler() }
+        single<ReminderScheduler> { get<ReminderArming>() }
+        // The reminder lock of the Desktop is a lock file; a test that only builds the
+        // graph does not need one, and a file lock would put a real file on the
+        // developer's machine. The inert implementation has the same contract and
+        // serializes nothing across processes — which is what a test that never starts a
+        // second process needs.
+        single<CrossProcessReminderLock> { ProcessLocalReminderLock }
         // Inert, not the real `JvmSyncWorkScheduler`: on Desktop the real one hands work to
         // a `BackgroundWorkScheduler`, which starts a daemon loop that would outlive the test.
         // See [InertSyncWorkScheduler] for why this seam has two spellings rather than one.

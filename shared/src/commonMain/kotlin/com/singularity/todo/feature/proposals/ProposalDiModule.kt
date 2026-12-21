@@ -55,6 +55,7 @@ fun proposalModule(): Module =
                 projects = get<ProjectsRepository>(),
                 deleteProject = get<DeleteProjectUseCase>(),
                 clock = get<Clock>(),
+                reminderCleanup = get(),
                 log = get(),
                 crashReporter = get(),
             )
