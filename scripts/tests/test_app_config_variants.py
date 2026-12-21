@@ -38,6 +38,10 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 SHARED_BUILD = ROOT / "shared" / "build.gradle.kts"
+PLUGIN = (
+    ROOT / "build-logic" / "pkl" / "src" / "main" / "kotlin" / "com" / "singularity"
+    / "todo" / "pkl" / "PklCodegenPlugin.kt"
+)
 ANDROID_BUILD = ROOT / "androidApp" / "build.gradle.kts"
 DEBUG_MANIFEST = ROOT / "androidApp" / "src" / "debug" / "AndroidManifest.xml"
 RELEASE_MANIFEST = ROOT / "androidApp" / "src" / "release" / "AndroidManifest.xml"
@@ -74,29 +78,39 @@ class TheGeneratedConfigurationTest(unittest.TestCase):
 
     def setUp(self):
         self.text = SHARED_BUILD.read_text(encoding="utf-8")
+        self.plugin = PLUGIN.read_text(encoding="utf-8")
 
     def test_the_generated_configuration_is_registered_on_the_common_source_set(self):
-        block = _block(self.text, "commonMain {")
+        block = _block(self.text, "pklCodegen {")
 
-        self.assertIsNotNone(block, "the build declares no common source set")
+        self.assertIsNotNone(block, "the build declares no pklCodegen block")
         self.assertIn(
-            "kotlin.srcDir(appConfigValues)",
+            'sourceSets.add("commonMain")',
             block,
-            "the generated values are not registered on the common source set — a platform "
-            "or a variant that registers its own copy compiles a configuration of its own",
+            "the generated configuration is not registered on the common source set - a "
+            "platform or a variant that registers its own copy compiles a configuration "
+            "of its own",
         )
 
-    def test_no_platform_source_set_registers_the_configuration_of_its_own(self):
-        registrations = re.findall(
-            r"kotlin\.srcDir\(\s*appConfig(?:Types|Values)",
-            self.text,
-        )
+    def test_the_registration_happens_in_one_place(self):
+        """The plugin registers the generated Kotlin, and nobody else does.
+
+        The registration is the plugin's: the DSL of the module declares the
+        source sets, and the plugin puts the generated directories into them.
+        A second registration in the build script is a second contract.
+        """
 
         self.assertEqual(
-            len(registrations),
+            len(re.findall(r"kotlin\.srcDir\(", self.plugin)),
             2,
-            "the generated configuration is registered more than the two registrations of the "
-            "common source set — a second registration is a second contract",
+            "the plugin does not register the generated types and the generated values "
+            "- the generated tree is registered twice, or not at all",
+        )
+        self.assertEqual(
+            re.findall(r"kotlin\.srcDir\([^)]*(?:appConfig|generated|pkl)", self.text),
+            [],
+            "the build script registers a generated directory of its own - the "
+            "registration belongs to the plugin, and a second one is a second contract",
         )
 
 

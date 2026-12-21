@@ -19,7 +19,7 @@
           ships no build-time configuration: the application asks the user for a
           project, which is the state a checkout without a project is in. The
           build that refuses it is the release gate — see
-          `scripts/check-production-app-config.py`.
+          `:shared:checkProductionAppConfig` task.
         -->
         <meta-data
             android:name="com.singularity.todo.buildProfile"

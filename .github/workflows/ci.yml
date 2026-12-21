@@ -1091,6 +1091,13 @@ jobs:
       - name: The release build names a production project
         run: ./gradlew :shared:checkProductionAppConfig
 
+      # The same gate, against a FIXTURE: a release that names a
+      # development project and no production one stops, and a release that
+      # names no project at all is a supported state. The task running at
+      # all proves that it is wired; the fixture proves what it does.
+      - name: The release gate refuses a development project
+        run: APP_CONFIG_PRODUCTION_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_production_app_config.py' -t scripts/tests -v
+
       # The runtime graphs, read as reports. The Pkl tools belong to a task and
       # to nothing else, and the reports are the evidence that they stayed
       # there: an evaluator inside a shipped artifact would not fail a test.
@@ -1458,6 +1465,13 @@ jobs:
       # one of them is a check that does not run in the other.
       - name: The release build names a production project
         run: ./gradlew :shared:checkProductionAppConfig
+
+      # The same gate, against a FIXTURE: a release that names a
+      # development project and no production one stops, and a release that
+      # names no project at all is a supported state. The task running at
+      # all proves that it is wired; the fixture proves what it does.
+      - name: The release gate refuses a development project
+        run: APP_CONFIG_PRODUCTION_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_production_app_config.py' -t scripts/tests -v
 
       - name: No Pkl artifact reaches a runtime
         run: python3 scripts/check-app-config-runtime-deps.py --gradle ./gradlew
@@ -2312,6 +2326,12 @@ jobs:
             exit 1
           fi
           ./gradlew --continue --no-parallel "${COMPILE_TASKS[@]}" -Pcoverage.enabled=false 2>&1 | tee build.log
+
+      # The tests of the Pkl codegen plugin. The plugin is an INCLUDED
+      # build of this repository, so its own test task is reached through the
+      # bridge task the root build declares.
+      - name: The tests of the Pkl codegen plugin
+        run: ./gradlew :pklPluginTest -Pcoverage.enabled=false
 
       # The analyser is the one tool in this repository that is compiled
       # against a Kotlin version, and it says so when it refuses another one.

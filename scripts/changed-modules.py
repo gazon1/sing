@@ -1009,6 +1009,27 @@ GATE_AREAS = (
 #: not two facts that can drift apart.
 PRODUCTION_CONFIG_AREAS = tuple(EXTERNAL_INPUT_AREAS)
 
+#: The paths that change the Pkl codegen plugin (#3798).
+#:
+#: The plugin is an INCLUDED build, and a change in it changes the build of
+#: every module that applies it. The plugin's own tests are the guarantee that
+#: it still does what it says — and a plugin that is applied but never tested
+#: is a plugin that breaks the build of everybody who applies it.
+PLUGIN_AREAS = (
+    'build-logic/',
+    'settings.gradle.kts',
+)
+
+#: The task that runs the tests of the Pkl codegen plugin.
+#:
+#: The plugin's test task is `:test` of the INCLUDED build, and a task of an
+#: included build is not addressable as `:pkl:test` from this one. The root
+#: build holds a bridge task — `:pklPluginTest` — and the bridge is the one
+#: name the plan, the CI and the developer use.
+PLUGIN_TASKS = (
+    ':pklPluginTest',
+)
+
 #: The tasks that produce the application configuration.
 #:
 #: They are named in the plan when the configuration changes, because the plan
@@ -1203,6 +1224,11 @@ def plan(paths: list[str]) -> tuple[list[str], list[str]]:
     known = MODULES
 
     for path in paths:
+        if path.startswith(PLUGIN_AREAS):
+            for task in PLUGIN_TASKS:
+                if task not in tasks:
+                    tasks.append(task)
+            reasons.append(f'{path} — the Pkl codegen plugin changed')
         if path.startswith(BUILD_AREAS):
             everything = True
             reasons.append(f'{path} — the build itself changed')

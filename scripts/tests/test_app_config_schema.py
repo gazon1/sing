@@ -1,10 +1,10 @@
 """The schema of the application configuration, proven by a REAL evaluation.
 
-`test_evaluate_app_config.py` proves the POLICY of the evaluation: what it
-may read, what it refuses, and what it never prints. This file proves the
-SCHEMA — the constraints the Pkl modules declare — and it proves it the only
-way a constraint can be proven: by evaluating the real modules with the real
-Pkl tools.
+The suite of the Pkl codegen plugin (`build-logic/pkl`) proves the POLICY of
+the evaluation: what it may read, what it refuses, and what it never prints.
+This file proves the SCHEMA — the constraints the Pkl modules declare — and
+it proves it the only way a constraint can be proven: by evaluating the real
+modules with the real Pkl tools.
 
 A constraint that is only read by a regular expression is a constraint
 nobody runs. The URL of a Supabase project is the one value of the
@@ -19,15 +19,12 @@ without them: a check that cannot run must not read as a check that passed.
 
 from __future__ import annotations
 
-import contextlib
-import importlib.util
-import io
 import json
 import os
 import pathlib
 import re
 import shutil
-import sys
+import subprocess
 import tempfile
 import unittest
 
@@ -36,12 +33,6 @@ REPO = SCRIPTS.parent
 CONFIG = REPO / "config" / "app-config"
 ALLOWLIST = CONFIG / "approved-environment.tsv"
 
-_spec = importlib.util.spec_from_file_location(
-    "evaluate_app_config_schema", SCRIPTS / "evaluate-app-config.py"
-)
-policy = importlib.util.module_from_spec(_spec)
-sys.modules["evaluate_app_config_schema"] = policy
-_spec.loader.exec_module(policy)
 
 #: The publishable key of the NEW format. It ships, and it stays.
 PUBLISHABLE_KEY = (
@@ -113,11 +104,70 @@ def find_java() -> str | None:
     return shutil.which("java")
 
 
+#: The Gradle wrapper this checkout runs: the private one locally (every
+#: worktree has a Gradle home of its own), the plain one in CI.
+WRAPPER = "./gradlew" if os.environ.get("CI") else "./gw"
+
+#: How long a Gradle run may take. The build of this repository is not
+#: small, and a timeout that is too short fails the test for the wrong
+#: reason.
+GRADLE_TIMEOUT = 900
+
+
+def evaluate_with_the_build(values: dict[str, str]) -> subprocess.CompletedProcess:
+    """Evaluate the configuration with the REAL build, and return what it said.
+
+    The build owns the policy of the evaluation, and the policy is what
+    refuses a secret: the check runs the build, and not a copy of the rules.
+
+    The build reads the checkout's own file, and the check points the channel
+    at a file that is not there: a check never reads the configuration of the
+    checkout of the developer who runs it.
+    """
+
+    workspace = pathlib.Path(tempfile.mkdtemp(prefix="app-config-schema-"))
+    result = subprocess.run(
+        [
+            WRAPPER,
+            ":shared:evaluateAppConfig",
+            "-PappConfig.outputDir=" + str(workspace / "out"),
+            "-PappConfig.localProperties=" + str(workspace / "there-is-no-such-file"),
+            "--console=plain",
+        ],
+        cwd=REPO,
+        env={**os.environ, **values},
+        capture_output=True,
+        text=True,
+        timeout=GRADLE_TIMEOUT,
+        check=False,
+    )
+    return result
+
+
+def approved_names() -> list[str]:
+    """The variables the allowlist approves.
+
+    They are the only ones the evaluation may see: the environment of the
+    evaluator is REPLACED by the approved variables and nothing else, and a
+    variable that the allowlist does not name is not readable by a module.
+    """
+
+    names = []
+    for line in ALLOWLIST.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        names.append(stripped.split(chr(9))[0].strip())
+    return names
+
+
 def evaluate(values: dict[str, str]) -> tuple[int, str, dict | None]:
     """Evaluate the production schema with the given values.
 
-    The production modules and the production allowlist are the ones under
-    test: a fixture of this test would prove a schema nobody ships.
+    The evaluation runs with the SANITIZED environment of the build: the
+    approved variables and nothing else. A variable that no channel carries
+    is passed as an empty value, and an empty value is what lets a module
+    declare an optional one.
     """
 
     jar = find_pkl_jar()
@@ -128,25 +178,36 @@ def evaluate(values: dict[str, str]) -> tuple[int, str, dict | None]:
         raise unittest.SkipTest("no java executable was found")
 
     output = pathlib.Path(tempfile.mkdtemp()) / "AppConfig.json"
-    diagnostics = io.StringIO()
-    with contextlib.redirect_stderr(diagnostics):
-        code = policy.evaluate(
-            mode="eval",
-            pkl_classpath=str(jar),
-            modules_dir=CONFIG,
-            root_module="AppConfig.pkl",
-            root_dir=str(CONFIG),
-            allowlist=ALLOWLIST,
-            output=output,
-            output_dir=None,
-            java=java,
-            working_dir=tempfile.gettempdir(),
-            environment=values,
-        )
+    environment = {name: values.get(name, "") for name in approved_names()}
+    result = subprocess.run(
+        [
+            java,
+            "-cp",
+            str(jar),
+            "org.pkl.cli.Main",
+            "eval",
+            "--format",
+            "json",
+            "--no-project",
+            "--allowed-modules=file:",
+            "--allowed-resources=env:,prop:pkl.outputFormat",
+            "--root-dir",
+            str(CONFIG),
+            "--output-path",
+            str(output),
+            str(CONFIG / "AppConfig.pkl"),
+        ],
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=False,
+    )
+    diagnostics = result.stdout + result.stderr
     evaluated = None
-    if code == 0 and output.is_file():
+    if result.returncode == 0 and output.is_file():
         evaluated = json.loads(output.read_text(encoding="utf-8"))
-    return code, diagnostics.getvalue(), evaluated
+    return result.returncode, diagnostics, evaluated
 
 
 class TheToolsAreThereTest(unittest.TestCase):
@@ -231,16 +292,29 @@ class SupabaseKeyTest(unittest.TestCase):
         )
 
     def test_the_secret_key_of_the_new_format_never_reaches_the_evaluator(self):
-        with self.assertRaises(policy.PolicyError) as failure:
-            evaluate(
-                {
-                    "SUPABASE_URL": "https://example.supabase.co",
-                    "SUPABASE_ANON_KEY": SECRET_KEY,
-                }
-            )
+        """The build refuses the key BEFORE the evaluator starts.
 
-        self.assertIn("SUPABASE_ANON_KEY", str(failure.exception))
-        self.assertNotIn(SECRET_KEY, str(failure.exception))
+        The policy is the plugin's, and the plugin checks the values before
+        it runs anything: a secret that reached the evaluator has already
+        reached the output, the diagnostics and the build cache.
+        """
+
+        result = evaluate_with_the_build(
+            {
+                "SUPABASE_URL": "https://example.supabase.co",
+                "SUPABASE_ANON_KEY": SECRET_KEY,
+            }
+        )
+
+        self.assertNotEqual(
+            result.returncode,
+            0,
+            "the build accepted the secret key of the new format - a secret never "
+            "reaches a generated source file, a build cache entry or a build scan",
+        )
+        diagnostics = result.stdout + result.stderr
+        self.assertIn("SUPABASE_ANON_KEY", diagnostics)
+        self.assertNotIn(SECRET_KEY, diagnostics)
 
 
 class TheTwoPairsTest(unittest.TestCase):
@@ -307,16 +381,17 @@ class TheTwoPairsTest(unittest.TestCase):
         self.assertIn("url", diagnostics)
 
     def test_the_secret_key_of_the_new_format_never_reaches_the_production_pair(self):
-        with self.assertRaises(policy.PolicyError) as failure:
-            evaluate(
-                {
-                    "SUPABASE_PRODUCTION_URL": self.PRODUCTION_URL,
-                    "SUPABASE_PRODUCTION_ANON_KEY": SECRET_KEY,
-                }
-            )
+        result = evaluate_with_the_build(
+            {
+                "SUPABASE_PRODUCTION_URL": self.PRODUCTION_URL,
+                "SUPABASE_PRODUCTION_ANON_KEY": SECRET_KEY,
+            }
+        )
 
-        self.assertIn("SUPABASE_PRODUCTION_ANON_KEY", str(failure.exception))
-        self.assertNotIn(SECRET_KEY, str(failure.exception))
+        self.assertNotEqual(result.returncode, 0, "the build accepted the secret key")
+        diagnostics = result.stdout + result.stderr
+        self.assertIn("SUPABASE_PRODUCTION_ANON_KEY", diagnostics)
+        self.assertNotIn(SECRET_KEY, diagnostics)
 
 
 if __name__ == "__main__":

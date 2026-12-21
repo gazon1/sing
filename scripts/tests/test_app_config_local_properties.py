@@ -4,18 +4,16 @@
 `local.properties` is the file the ecosystem reads with
 `java.util.Properties`: the Android plugin reads it that way, and so does
 every other tool that has to read it. The channel that fills the build-time
-configuration used to parse the file BY HAND — one line at a time, split on
-`=` — and that parser read a SUBSET of the format: `key: value`, `key value`,
-the escaped characters and the continued lines were all dropped, and a
-dropped value is a build that runs with a configuration its author did not
-write.
+configuration reads it that way too — the channel lives in the Pkl codegen
+plugin (`build-logic/pkl`), and the plugin reads the file with
+`java.util.Properties`: a hand-written parser that accepts `=` and nothing
+else rejects the other forms of the format — `key: value`, `key value`, the
+escaped characters and the continued lines — and rejects them silently,
+which is the worst way to reject a file.
 
-The tests come in three kinds, and each kind answers a question the others
+The tests come in two kinds, and each kind answers a question the other
 cannot:
 
-* the SOURCE tests say what the BUILD SCRIPT does — the standard parser,
-  the provider, the order of the channels. They fail when the hand-written
-  parser comes back, because the hand-written parser is what they forbid.
 * the FORMAT tests say what the parser READS. The parser IS
   `java.util.Properties`, so the expectations are the JDK's, and they are run
   against the JDK rather than restated from memory: a format whose reading
@@ -27,10 +25,17 @@ cannot:
   can answer that one, so the test skips unless it is armed:
   `APP_CONFIG_LOCAL_PROPERTIES_GRADLE=1`.
 
+The rules of the channel itself — the environment first, the file second, the
+trimming of the values and the refusal of an empty value — are proved by the
+suite of the plugin that owns the channel
+(`build-logic/pkl/src/test/kotlin/com/singularity/todo/pkl/PklPolicyTest.kt`),
+where they are functions and not the lines of a build script.
+
 The channel test does NOT use the checkout's own `local.properties`: it points
 the channel at a fixture with `-PappConfig.localProperties`, so a check never
 writes to the file of the developer who runs it.
 """
+
 
 import json
 import os
@@ -41,7 +46,6 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
-BUILD_SCRIPT = ROOT / "shared" / "build.gradle.kts"
 
 #: The switch that says Gradle is there and the channel has to hold.
 GRADLE_ENV = "APP_CONFIG_LOCAL_PROPERTIES_GRADLE"
@@ -54,142 +58,6 @@ WRAPPER = "./gradlew" if os.environ.get("CI") else "./gw"
 #: How long a Gradle run may take. The build of this repository is not small,
 #: and a timeout that is too short fails the test for the wrong reason.
 GRADLE_TIMEOUT = 900
-
-
-def _block(text: str, marker: str) -> str:
-    """The declaration that starts with the marker, up to the next top-level one.
-
-    A top-level declaration in a Kotlin script starts at the first column, so
-    the block ends at the next line that does not.
-    """
-    lines = text.splitlines()
-    start = next(index for index, line in enumerate(lines) if line.startswith(marker))
-    for index in range(start + 1, len(lines)):
-        line = lines[index]
-        if line and not line[0].isspace():
-            return "\n".join(lines[start:index])
-    return "\n".join(lines[start:])
-
-
-class LocalPropertiesParserTest(unittest.TestCase):
-    """What the build script does with the checkout's own file."""
-
-    def setUp(self):
-        self.text = BUILD_SCRIPT.read_text(encoding="utf-8")
-
-    def test_the_file_is_read_with_the_standard_properties_parser(self):
-        block = _block(self.text, "fun appConfigEnvValues")
-
-        self.assertIn(
-            "Properties()",
-            block,
-            "the checkout's file is not read with java.util.Properties — the standard "
-            "parser reads every form of the format, and a hand-written parser reads "
-            "a subset of it",
-        )
-        self.assertRegex(
-            block,
-            r"load\(\s*StringReader\(",
-            "the contents of the file are not loaded into java.util.Properties",
-        )
-
-    def test_the_hand_written_line_parser_is_gone(self):
-        block = _block(self.text, "fun appConfigEnvValues")
-
-        self.assertNotIn(
-            "indexOf('=')",
-            block,
-            "the checkout's file is parsed by hand again — a parser that knows `=` and "
-            "nothing else drops every other form of the format, and it drops them "
-            "silently",
-        )
-        self.assertNotIn(
-            "lineSequence()",
-            block,
-            "the checkout's file is read line by line again — the format is not a list "
-            "of lines, it is a list of entries with a continuation",
-        )
-
-    def test_the_file_is_read_through_a_provider(self):
-        block = _block(self.text, "val appConfigLocalProperties:")
-
-        self.assertIn(
-            "fileContents(",
-            block,
-            "the contents of the file are not read through a provider — a value read "
-            "while the build script was evaluated is captured by the configuration cache",
-        )
-        self.assertIn(".asText", block, "the contents of the file are not read as text")
-
-    def test_a_missing_file_is_an_empty_set_of_values(self):
-        block = _block(self.text, "val appConfigLocalProperties:")
-
-        self.assertIn(
-            '.orElse("")',
-            block,
-            "a checkout without the file is not a supported checkout anymore — the file "
-            "is optional, and a missing file is an empty set of values",
-        )
-
-    def test_the_environment_wins_over_the_file(self):
-        block = _block(self.text, "fun appConfigEnvValues")
-
-        self.assertIn(
-            "providers.environmentVariable(name)",
-            block,
-            "the environment is not read anymore — the environment is the channel CI "
-            "and a packager use",
-        )
-        self.assertRegex(
-            block,
-            r"fromEnvironment\s*\?:\s*fromFile",
-            "the environment does not win over the checkout's file anymore — a build "
-            "that says what it wants says it louder than a file that says what it "
-            "usually wants",
-        )
-
-    def test_an_empty_value_is_not_a_value(self):
-        block = _block(self.text, "fun appConfigEnvValues")
-
-        self.assertGreaterEqual(
-            block.count("takeIf { it.isNotEmpty() }"),
-            2,
-            "an empty value is a value again — an empty value is not a "
-            "configuration, and neither an empty environment variable nor an empty "
-            "value in the file may become one",
-        )
-
-    def test_an_empty_environment_variable_falls_back_to_the_file(self):
-        block = _block(self.text, "fun appConfigEnvValues")
-
-        self.assertRegex(
-            block,
-            r"environmentVariable\(name\)\.orNull\?\.takeIf\s*\{\s*it\.isNotEmpty\(\)",
-            "an environment variable that is set to nothing is taken as the answer — a "
-            "variable that says nothing must not hide the value the checkout carries",
-        )
-
-    def test_the_values_of_the_file_are_trimmed(self):
-        block = _block(self.text, "fun appConfigEnvValues")
-
-        self.assertIn(
-            ".trim()",
-            block,
-            "the values of the checkout's file are not trimmed anymore — a file that "
-            "says `supabase.url=https://example.supabase.co ` says the URL with a "
-            "space at the end of it, and a URL with a space at the end of it is not a "
-            "URL",
-        )
-
-    def test_only_the_approved_names_are_read(self):
-        block = _block(self.text, "fun appConfigEnvValues")
-
-        self.assertIn(
-            "appConfigEnvVariables(text)",
-            block,
-            "the channel reads names the allowlist does not approve — a variable nobody "
-            "reviewed is not a variable the configuration may carry",
-        )
 
 
 #: The program that reads a properties file and prints what it read. The

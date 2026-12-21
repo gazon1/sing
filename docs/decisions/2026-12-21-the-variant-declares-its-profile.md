@@ -71,10 +71,11 @@ development pair. A build that declares no profile is resolved by what the build
 — a debuggable build is a development build — so an APK that lost the attribute
 still points where it belongs.
 
-**The release build stops.** `scripts/check-production-app-config.py` reads the
+**The release build stops.** `:shared:checkProductionAppConfig` reads the
 EVALUATED configuration and refuses a release that names a development project and no
-production one; `:shared:checkProductionAppConfig` runs it, and the release build of
-the application depends on that task. A build that names NO project at all is a
+production one. The task is Kotlin and not a script: the Pkl pipeline of this repository
+runs no Python, and a gate that is a script is a gate that needs an interpreter the build
+does not control. The release build of the application depends on that task. A build that names NO project at all is a
 supported state — the application asks the user for one — and the gate allows it,
 unless the packager asks for the strict rule with
 `-PappConfig.requireProductionSupabase=true`.
@@ -143,4 +144,4 @@ stored project beats the build-time pair on every platform and in every variant.
 - `docs/decisions/2026-12-16-the-pkl-app-config-boundary.md` — the boundary this
   decision refines
 - `config/app-config/parts/Supabase.pkl` — the schema of the two pairs
-- `scripts/check-production-app-config.py` — the gate of the release build
+- `:shared:checkProductionAppConfig` — the gate of the release build

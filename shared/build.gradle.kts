@@ -1,20 +1,8 @@
-import org.gradle.api.file.ConfigurableFileCollection
-import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFile
-import org.gradle.api.file.RegularFileProperty
-import org.gradle.api.provider.Property
-import org.gradle.api.tasks.CacheableTask
-import org.gradle.api.tasks.PathSensitivity
-import org.gradle.process.CommandLineArgumentProvider
-import org.gradle.process.ExecOperations
+import org.gradle.api.tasks.PathSensitive
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.File
-import java.io.IOException
-import java.io.StringReader
 import java.util.Properties
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
-import javax.inject.Inject
 import java.time.Duration as JavaDuration
 
 plugins {
@@ -27,6 +15,10 @@ plugins {
     // No @Single/@Factory annotations needed; koin-annotations 4.x is incompatible (see AGENTS.md).
     id("io.insert-koin.compiler.plugin")
     alias(libs.plugins.detekt)
+    // The Pkl codegen plugin (#3798) — the Pkl-to-Kotlin generation and its
+    // registration in `commonMain`. It is an included build of this
+    // repository (`build-logic/pkl`), not a published artifact.
+    id("singularity.pkl")
 }
 
 koinCompiler {
@@ -44,7 +36,7 @@ koinCompiler {
     strictSafetyForceOff = true
 }
 
-// ── The Pkl configuration codegen (#3665) ──────────────────────────────────
+// ── The Pkl configuration codegen (#3665, #3798) ───────────────────────────
 //
 // Pkl ships an official Gradle plugin (`org.pkl-lang`) that evaluates the
 // configuration modules and runs the official Kotlin code generator over them.
@@ -60,15 +52,21 @@ koinCompiler {
 // Kotlin, and plain Kotlin is what `commonMain` compiles — for the Android
 // target and for the JVM Desktop one, out of ONE generated directory.
 //
-// What is left is an adapter of a few lines: a build-time configuration that
-// holds the Pkl tools, a task that runs the official generator over the
-// configuration modules, and the registration of the generated directory as a
-// source directory of `commonMain`. Nothing of Pkl reaches an application
-// artifact — the tools sit on the classpath of the TASK, not of a compilation.
-val pklCodegen by configurations.creating {
-    isCanBeConsumed = false
-    isCanBeResolved = true
-}
+// What is left is a plugin of THIS repository: `singularity.pkl`, built in
+// `build-logic/pkl`. It owns the tasks that run the official generator over
+// the configuration modules, the declaration of their inputs and outputs, the
+// sanitized environment the evaluation may read, and the registration of the
+// generated directory as a source directory of `commonMain`. Nothing of Pkl
+// reaches an application artifact — the tools sit on the classpath of the
+// TASK, not of a compilation.
+//
+// The POLICY of the evaluation — what it may read, and what it must refuse —
+// lives in the plugin, and the plugin is the ONLY thing the pipeline runs:
+// the official Pkl CLI evaluates the modules and generates the Kotlin, and
+// everything else — the allowlist, the secret scan, the value channel and
+// the check of the generated tree — is Kotlin of the plugin. A pipeline that
+// runs a script and a plugin that runs another copy of the same rules is a
+// pipeline with two answers to the question "what may this read".
 
 // The configuration modules of the application, and the three artifacts the
 // pipeline produces. All of them are under `build/` — nothing generated is
@@ -99,815 +97,64 @@ val appConfigOutput =
     layout.buildDirectory.dir(
         providers.gradleProperty("appConfig.outputDir").orNull ?: "generated/pkl/appConfig",
     )
-val appConfigTypes = appConfigOutput.map { it.dir("types") }
-val appConfigJson = appConfigOutput.map { it.file("AppConfig.json") }
-val appConfigValues = appConfigOutput.map { it.dir("values") }
 
-// The root module of the configuration, and the class the generator writes
-// for it. The file name and the class name are the same because the module
-// declares the same name — a module that is renamed makes the channel fail
-// with the names of the classes it found, which is the loud failure a
-// renamed module deserves.
-val appConfigRootModule = "AppConfig.pkl"
-val appConfigRootClass = "AppConfig"
-
-// The approved environment variables, and the script that holds the policy.
-// The list is DECLARED in the repository and not in a build property: a name
-// nobody reviewed is a name nobody read.
+// The approved environment variables. The list is DECLARED in the repository
+// and not in a build property: a name nobody reviewed is a name nobody read.
 val appConfigAllowlist =
     rootProject.layout.projectDirectory.file(
         providers.gradleProperty("appConfig.allowlist").orNull
             ?: "config/app-config/approved-environment.tsv",
     )
-val appConfigPolicy = rootProject.layout.projectDirectory.file("scripts/evaluate-app-config.py")
-val appConfigChannel = rootProject.layout.projectDirectory.file("scripts/app-config-values.py")
 
-/**
- * One approved variable, as the allowlist declares it.
- *
- * @param name the name of the environment variable the evaluator reads.
- * @param localKey the key the checkout's own file uses, or empty when the
- *   variable has none.
- */
-data class AppConfigVariable(val name: String, val localKey: String)
-
-/**
- * The approved environment variables, as the allowlist declares them.
- *
- * The file is tab-separated: the name, the classification, what the value
- * is, and the key the checkout's own `local.properties` uses. The build
- * reads the NAMES and the KEYS; the values come from the environment or
- * from the checkout, and the script that evaluates the configuration reads
- * the SAME file, so the two cannot disagree about what is approved.
- *
- * The file is read through a PROVIDER, and not at configuration time. A
- * name that was read while the build script was evaluated is captured by the
- * configuration cache: a build that reused the entry would approve the names
- * of the allowlist as it was BEFORE the change, and the variable that was
- * approved by the change would stay invisible.
- */
-fun appConfigEnvVariables(text: String): List<AppConfigVariable> =
-    text
-        .lineSequence()
-        .map { it.trim() }
-        .filter { it.isNotEmpty() && !it.startsWith("#") }
-        .map { line ->
-            val fields = line.split('\t')
-            AppConfigVariable(
-                name = fields[0].trim(),
-                localKey = fields.getOrNull(3)?.trim().orEmpty(),
-            )
-        }.toList()
-
-/**
- * The checkout's own values, from `local.properties`.
- *
- * The file is the per-checkout channel: it is not committed, and it is
- * where a developer puts the project their build talks to. It is read
- * through a PROVIDER, for the same reason the allowlist is: a value read
- * while the build script was evaluated is captured by the configuration
- * cache, and a build that reused the entry would keep the value of the
- * build before it.
- *
- * The file is optional — a checkout without one is a supported checkout —
- * and a missing file is an empty set of values, not a failure.
- *
- * The file is the one in the root of the checkout, unless a build points
- * the channel at another one with the `appConfig.localProperties`
- * property. A check that has to prove what the channel reads cannot use the
- * developer's own file: it would have to write to it, and a check that
- * writes to a developer's file is a check that breaks their checkout.
- */
+// The declaration of the configuration.
+//
+// The name is `AppConfig` because the TASKS are named after it —
+// `generateAppConfig`, `evaluateAppConfig`, `generateAppConfigValues` and
+// `checkAppConfigPolicy` — and those names are what the CI, the hooks and
+// the scripts of the repository know. The source set is `commonMain` on
+// purpose: the generated Kotlin is plain Kotlin, and both targets — Android
+// and JVM Desktop — must compile the same configuration. A platform-specific
+// registration would compile it once per platform and let the two drift.
+// The checkout's own `local.properties`: the per-checkout channel of the
+// build-time values. A developer puts the project their build talks to
+// there, and CI puts it in the environment instead; the environment wins.
+//
+// The file is the one in the root of the checkout, unless a build points the
+// channel at another one with the `appConfig.localProperties` property. A
+// check that has to prove what the channel reads cannot use the developer's
+// own file: it would have to write to it, and a check that writes to a
+// developer's file is a check that breaks their checkout.
 val appConfigLocalPropertiesFile: Provider<RegularFile> =
     providers
         .gradleProperty("appConfig.localProperties")
         .map { rootProject.layout.projectDirectory.file(it) }
         .orElse(rootProject.layout.projectDirectory.file("local.properties"))
 
-val appConfigLocalProperties: Provider<String> =
-    providers
-        .fileContents(appConfigLocalPropertiesFile)
-        .asText
-        .orElse("")
-
-/**
- * The values of the approved variables, as the build finds them.
- *
- * Two channels, in one order: the ENVIRONMENT first, and the checkout's own
- * file second. The environment is the channel CI and a packager use; the
- * file is the channel a developer uses. A value in the environment wins,
- * because a build that says what it wants says it louder than a file that
- * says what it usually wants.
- *
- * The provider is read when the task's inputs are snapshotted, and not when
- * the build script is evaluated: a value read at configuration time would be
- * captured by the configuration cache, and a build that reused the entry
- * would keep the value of the build before it.
- *
- * The checkout's own file is read as a Java PROPERTIES file, and not as a
- * list of `key=value` lines. `local.properties` is the file the platform's
- * own build reads, and it is read by `java.util.Properties` everywhere else
- * in the ecosystem; a hand-written parser that accepts `=` and nothing else
- * rejects the other forms of that format — `key: value`, `key value`, the
- * escaped characters and the continued lines — and rejects them silently,
- * which is the worst way to reject a file. The standard parser reads every
- * form the format allows, and a malformed file is a failed build rather than
- * an empty configuration.
- *
- * The values of that file are TRIMMED, as they were before the channel moved
- * here: a file that says `supabase.url=https://example.supabase.co ` says
- * the URL with a space at the end of the line, and a URL with a space at the
- * end of it is not a URL. The parser of the format keeps that space, and the
- * channel is what removes it — the same way the build script that read the
- * file before this one removed it.
- *
- * The environment wins over the file, but an EMPTY environment variable does
- * not: a variable that is set to nothing says nothing, and a channel that
- * takes it as the answer would drop a value the checkout does carry. A
- * variable that is set to something is the answer, even when what it says is
- * wrong: a wrong value fails the validation loudly, and a fallback would
- * hide it.
- */
-fun appConfigEnvValues(text: String): Map<String, String> {
-    val local =
-        Properties()
-            .apply { load(StringReader(appConfigLocalProperties.get())) }
-            .entries
-            .associate { (key, value) -> key.toString() to value.toString().trim() }
-    return appConfigEnvVariables(text)
-        .mapNotNull { (name, localKey) ->
-            val fromEnvironment =
-                providers.environmentVariable(name).orNull?.takeIf { it.isNotEmpty() }
-            val fromFile =
-                localKey
-                    .takeIf { it.isNotEmpty() }
-                    ?.let { local[it] }
-                    ?.takeIf { it.isNotEmpty() }
-            val value = fromEnvironment ?: fromFile ?: return@mapNotNull null
-            name to value
-        }.toMap()
+pklCodegen {
+    name.set("AppConfig")
+    modules.set(appConfigModules)
+    rootModule.set("AppConfig.pkl")
+    rootClass.set("AppConfig")
+    allowlist.set(appConfigAllowlist)
+    localProperties.set(appConfigLocalPropertiesFile)
+    fixtures.set(rootProject.layout.projectDirectory.dir("config/test-fixtures/app-config"))
+    outputDir.set(appConfigOutput)
+    sourceSets.add("commonMain")
 }
 
-// The allowlist, as a provider: the file is read when the tasks' inputs are
-// snapshotted, and the read is tracked as an input of the build.
-val appConfigAllowlistText = providers.fileContents(appConfigAllowlist).asText
-
-// The java executable the Pkl tools run with: the JVM that runs the build.
-// The Pkl tools are Java 17 bytecode, and the build runs on a newer one.
-val appConfigJava: String = File(System.getProperty("java.home"), "bin/java").absolutePath
-
-/**
- * The interpreter that runs the policy, as an ABSOLUTE path.
- *
- * The policy runs with an environment that holds the approved variables and
- * nothing else — no PATH to look a program up in. The interpreter is
- * therefore resolved BEFORE the environment is emptied, the same way the JVM
- * that runs the Pkl tools is. A name that cannot be resolved is left as it
- * is: the failure is then the one the operating system reports, and it names
- * the program that is missing.
- */
-fun absoluteExecutable(name: String): String {
-    val searchPath = System.getenv("PATH") ?: return name
-    return searchPath
-        .split(File.pathSeparator)
-        .asSequence()
-        .filter { it.isNotEmpty() }
-        .map { File(it, name) }
-        .firstOrNull { it.isFile && it.canExecute() }
-        ?.absolutePath
-        ?: name
-}
-
-// The interpreter that runs the policy script.
-val appConfigPython: String = absoluteExecutable("python3")
-
-/**
- * A task that runs a process with an environment it BUILDS.
- *
- * A Gradle `Exec` extends the environment of the daemon: the process it
- * starts inherits every variable the daemon has, and the daemon inherits them
- * from the client that started it. The variables the policy approves would
- * then be ADDED to that environment, and the policy would have to trust that
- * the variables it finds there are the ones the build approved.
- *
- * The process is therefore started with the environment it is given, and the
- * environment is the values of the task and nothing else: no PATH, no HOME,
- * and no variable of the shell that started the build. The interpreter and the
- * JVM are absolute paths, so neither of them needs a PATH to be found.
- *
- * The output of the process is captured, not streamed: the policy prints its
- * diagnostics only when it fails, and the failure message carries them. The
- * values of the approved variables are redacted by the policy itself, so a
- * build log never carries one.
- */
-abstract class IsolatedProcessTask : DefaultTask() {
-    /** The interpreter that runs the process: an absolute path. */
-    @get:Internal
-    abstract val interpreter: Property<String>
-
-    /** The directory the process runs in. */
-    @get:Internal
-    abstract val workingDirectory: DirectoryProperty
-
-    /** The arguments of the process, as the providers that hold them. */
-    @get:Internal
-    abstract val argumentProviders: ListProperty<CommandLineArgumentProvider>
-
-    /**
-     * The process runs with the command of the task and the given values.
-     */
-    protected fun runIsolated(
-        what: String,
-        values: Map<String, String>,
-    ): String {
-        val command = listOf(interpreter.get()) + argumentProviders.get().flatMap { it.asArguments() }
-        return runIsolated(what, command, values)
-    }
-
-    /**
-     * The process runs with the given command and the given values.
-     */
-    protected fun runIsolated(
-        what: String,
-        command: List<String>,
-        values: Map<String, String>,
-    ): String {
-        val builder = ProcessBuilder(command)
-        builder.environment().clear()
-        values.forEach { (name, value) -> builder.environment()[name] = value }
-        builder.directory(workingDirectory.get().asFile)
-        builder.redirectErrorStream(true)
-        val process = builder.start()
-
-        // stdout is read on its own thread: a read that blocks the caller
-        // cannot be interrupted by Gradle's cancellation, and the process
-        // would keep running with a full pipe. The reader caps the retained
-        // output and keeps draining the rest so the child never blocks.
-        val outputLimit = 1024 * 1024
-        val output = StringBuilder()
-        val readerThread =
-            Thread {
-                try {
-                    val buf = CharArray(8192)
-                    val reader = process.inputStream.bufferedReader(Charsets.UTF_8)
-                    var retained = 0
-                    var done = false
-                    while (!done) {
-                        val n = reader.read(buf)
-                        if (n < 0) {
-                            done = true
-                        } else {
-                            if (retained < outputLimit) {
-                                val take = (outputLimit - retained).coerceAtMost(n)
-                                output.append(buf, 0, take)
-                                retained += take
-                            }
-                        }
-                    }
-                } catch (_: Exception) {
-                    // The stream closed underneath the reader: that is the end of
-                    // the output, not a failure of the task.
-                }
-            }
-        readerThread.name = "isolated-process-reader"
-        readerThread.isDaemon = true
-        readerThread.start()
-
-        val knownDescendants =
-            ConcurrentHashMap
-                .newKeySet<ProcessHandle>()
-
-        fun captureDescendants() {
-            if (process.isAlive) {
-                try {
-                    knownDescendants.addAll(process.toHandle().descendants().toList())
-                } catch (_: Exception) {
-                }
-            }
-        }
-        captureDescendants()
-        // Residual limitation: polling cannot guarantee capture of a descendant
-        // whose parent exits between two polls. A strict guarantee would require
-        // OS-level process groups or keeping the parent alive until its children
-        // exit, neither of which is available through the JDK 21 Process API
-        // without changing the command being run. Cleanup stays best-effort for
-        // that race and reports a bounded reader-timeout failure instead of
-        // hanging.
-        val watcherThread =
-            Thread {
-                while (process.isAlive) {
-                    captureDescendants()
-                    try {
-                        Thread.sleep(50)
-                    } catch (_: InterruptedException) {
-                        break
-                    }
-                }
-                captureDescendants()
-            }
-        watcherThread.name = "isolated-process-descendant-watcher"
-        watcherThread.isDaemon = true
-        watcherThread.start()
-
-        // Stop the watcher and take one last snapshot. Called from every exit
-        // path so the watcher never keeps walking the tree after cleanup has
-        // begun; the snapshot is best-effort and may miss a descendant whose
-        // parent exited between two polls (see the residual limitation below).
-        fun stopWatcher() {
-            watcherThread.interrupt()
-            runCatching { watcherThread.join(1000) }
-            captureDescendants()
-        }
-
-        // The process and every process it starts belong to this task.
-        try {
-            // Wait in a way that can be cancelled: Thread.interrupt is not
-            // delivered to Process.waitFor(), so poll and check the flag.
-            while (process.isAlive) {
-                if (Thread.currentThread().isInterrupted) {
-                    terminateProcessTree(process)
-                    readerThread.interrupt()
-                    runCatching { readerThread.join(1000) }
-                    Thread.currentThread().interrupt()
-                    throw InterruptedException()
-                }
-                process.waitFor(100, TimeUnit.MILLISECONDS)
-            }
-            stopWatcher()
-            // The main process exiting is NOT enough: a child that inherited its
-            // stdout/stderr keeps the pipe open and the reader blocked. End the
-            // whole tree first, then wait for the reader with a bound.
-            terminateProcessTree(process, knownDescendants)
-            if (!readerThread.isAlive) {
-            } else {
-                readerThread.interrupt()
-                runCatching { process.inputStream.close() }
-            }
-            val readerFinished =
-                runCatching {
-                    readerThread.join(5000)
-                    true
-                }.getOrDefault(false) && !readerThread.isAlive
-            if (!readerFinished) {
-                readerThread.interrupt()
-                runCatching { process.inputStream.close() }
-                runCatching { readerThread.join(1000) }
-                throw GradleException(
-                    what + " failed: the output reader did not finish after the process tree ended",
-                )
-            }
-            val code = process.exitValue()
-            val text = output.toString()
-            if (code != 0) {
-                throw GradleException(what + " failed (exit code " + code + ")\n" + text.trim())
-            }
-            return text
-        } catch (e: InterruptedException) {
-            stopWatcher()
-            terminateProcessTree(process, knownDescendants)
-            readerThread.interrupt()
-            runCatching { process.inputStream.close() }
-            runCatching { readerThread.join(1000) }
-            Thread.currentThread().interrupt()
-            throw e
-        } catch (e: IOException) {
-            stopWatcher()
-            terminateProcessTree(process, knownDescendants)
-            readerThread.interrupt()
-            runCatching { process.inputStream.close() }
-            runCatching { readerThread.join(1000) }
-            if (Thread.currentThread().isInterrupted) {
-                Thread.currentThread().interrupt()
-            }
-            throw e
-        } finally {
-            stopWatcher()
-            terminateProcessTree(process, knownDescendants)
-            readerThread.interrupt()
-            runCatching { process.inputStream.close() }
-            runCatching { readerThread.join(1000) }
-        }
-    }
-
-    /**
-     * Ends the process that [runIsolated] started and every process it started,
-     * gracefully first and then forcibly, within a bounded wait.
-     *
-     * The python interpreter may have spawned its own JVM (the Pkl evaluator or
-     * the code generator); ProcessHandle.descendants() is what reaches it. The
-     * descendants are asked to leave before their parent, deepest first, so a
-     * parent cannot respawn a child in the gap between the signal and its death.
-     */
-    private fun terminateProcessTree(
-        process: Process,
-        extraDescendants: Collection<ProcessHandle> = emptyList(),
-    ) {
-        val handle = process.toHandle()
-        val descendants =
-            try {
-                (handle.descendants().toList() + extraDescendants).distinct()
-            } catch (e: Exception) {
-                extraDescendants.distinct()
-            }
-        // Deepest first: sort by distance to the root.
-        val ordered =
-            descendants
-                .map { descendant -> descendant to depthOf(descendant, handle) }
-                .sortedByDescending { (_, depth) -> depth }
-                .map { (descendant, _) -> descendant }
-        val all = ordered + handle
-
-        // Ask politely.
-        all.forEach { candidate -> runCatching { candidate.destroy() } }
-
-        // Bounded grace period.
-        runCatching { process.waitFor(5L, TimeUnit.SECONDS) }
-
-        // Whatever survived is not leaving politely.
-        if (process.isAlive) {
-            all.forEach { candidate -> runCatching { candidate.destroyForcibly() } }
-            runCatching { process.waitFor(2L, TimeUnit.SECONDS) }
-        }
-
-        // Make sure the descendants are gone too, within a bounded wait.
-        ordered.forEach { descendant ->
-            runCatching {
-                if (descendant.isAlive) {
-                    descendant.destroyForcibly()
-                }
-                runCatching { descendant.onExit().get(2, TimeUnit.SECONDS) }
-            }
-        }
-    }
-
-    private fun depthOf(
-        handle: ProcessHandle,
-        root: ProcessHandle,
-    ): Int {
-        var depth = 0
-        var current: ProcessHandle? = handle.parent().orElse(null)
-        while (current != null && current != root && depth < 64) {
-            depth++
-            current = current.parent().orElse(null)
-        }
-        return depth
-    }
-}
-
-/**
- * The Pkl tasks of the application configuration, as CACHEABLE tasks.
- *
- * `Exec` is not cacheable by default: Gradle does not know that running the
- * evaluation twice from the same inputs produces the same output. Here it does
- * — the evaluation is a pure function of the Pkl modules, of the tool jar and
- * of the approved environment variables — so the task says so, and a build
- * cache entry can restore the generated Kotlin instead of running the
- * evaluation again.
- *
- * The tasks run the POLICY script, not the Pkl tools directly: the flags, the
- * sanitized environment and the approved variables are one policy, and they
- * live in one place — `scripts/evaluate-app-config.py`. A second copy of the
- * flags in the build script would be a second answer to the question "what
- * may the evaluation read".
- */
-@CacheableTask
-abstract class PklAppConfigTask : Exec() {
-    /** The configuration modules the evaluation reads. */
-    @get:InputDirectory
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val pklModules: DirectoryProperty
-
-    /** The file that declares the approved environment variables. */
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val allowlist: RegularFileProperty
-
-    /** The policy: the script that holds the flags and the sanitized environment. */
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val policy: RegularFileProperty
-
-    /** The Pkl tools: the jar the evaluation runs with. */
-    @get:Classpath
-    abstract val pklTools: ConfigurableFileCollection
-
-    /**
-     * The values of the approved variables: the only environment the
-     * evaluation may read, and the only environment that is an input of it.
-     */
-    @get:Input
-    abstract val appConfigEnv: MapProperty<String, String>
-}
-
-/**
- * The official Pkl Kotlin code generator, as a CACHEABLE task.
- *
- * The generator writes the TYPES of the configuration: a Pkl module becomes
- * a Kotlin data class whose constructor takes the properties.
- */
-@CacheableTask
-abstract class PklKotlinCodegen : PklAppConfigTask() {
-    /** The generated Kotlin: the shape of the configuration. */
-    @get:OutputDirectory
-    abstract val generatedTypes: DirectoryProperty
-}
-
-val generateAppConfig =
-    tasks.register<PklKotlinCodegen>("generateAppConfig") {
-        group = "build"
-        description = "Generates the application configuration Kotlin from the Pkl modules."
-        pklModules.set(appConfigModules)
-        allowlist.set(appConfigAllowlist)
-        policy.set(appConfigPolicy)
-        pklTools.from(pklCodegen)
-        appConfigEnv.set(providers.provider { appConfigEnvValues(appConfigAllowlistText.get()) })
-        generatedTypes.set(appConfigTypes)
-        workingDir = rootProject.projectDir
-        executable = "python3"
-        // The values the argument provider needs, copied out of the build
-        // script: a provider that reaches into the script captures the whole
-        // script, and the configuration cache cannot serialize that.
-        val modulesDir = appConfigModules.asFile.absolutePath
-        val rootModule = appConfigRootModule
-        val java = appConfigJava
-        val workingDirectory = rootProject.projectDir.absolutePath
-        argumentProviders.add(
-            CommandLineArgumentProvider {
-                listOf(
-                    policy.get().asFile.absolutePath,
-                    "--mode",
-                    "codegen",
-                    "--pkl-classpath",
-                    pklTools.singleFile.absolutePath,
-                    "--java",
-                    java,
-                    "--modules-dir",
-                    modulesDir,
-                    "--root-module",
-                    rootModule,
-                    "--root-dir",
-                    modulesDir,
-                    "--allowlist",
-                    allowlist.get().asFile.absolutePath,
-                    "--output-dir",
-                    generatedTypes.get().asFile.absolutePath,
-                    "--working-dir",
-                    workingDirectory,
-                )
-            },
-        )
-        // The values the evaluation may read are the approved ones, and the
-        // CURRENT values of them: the environment of a Gradle daemon can be
-        // older than the environment of the client that started the build.
-        doFirst {
-            appConfigEnv.get().forEach { (name, value) -> environment(name, value) }
-        }
-        doLast {
-            // The Kotlin code generator writes a Java-mapper properties file
-            // next to the Kotlin, and its content carries the time of the run
-            // — two clean builds would differ, and a reproducible output is
-            // the point of a generated source. Nothing here uses the Java
-            // mapper, so the file is removed and the generated Kotlin is the
-            // whole artifact.
-            //
-            // The removal is checked. A cleanup that fails leaves a file
-            // whose content is the time of the run inside the generated
-            // tree, and a task that reports success while its output holds
-            // that file is a task that publishes a result it did not
-            // produce — the next build compares a different tree and
-            // rebuilds for ever. So the removal is verified, and a removal
-            // that did not happen fails the task.
-            //
-            // The failure of the GENERATION is not masked by this one: the
-            // `doLast` runs only when the generation succeeded, and a
-            // generation that failed has already failed the task.
-            val resources = generatedTypes.get().asFile.resolve("resources")
-            if (resources.isDirectory) {
-                val deleted = resources.deleteRecursively()
-                if (!deleted || resources.exists()) {
-                    throw GradleException(
-                        "the generated resources directory ${resources.absolutePath} could not be " +
-                            "removed — the generated tree would carry a file whose content is the " +
-                            "time of the run, and the output would not be reproducible",
-                    )
-                }
-            }
-        }
-    }
-
-/**
- * The evaluation of the configuration module, as JSON.
- *
- * The official generator writes TYPES: a Pkl module becomes a Kotlin data
- * class whose constructor takes the properties, and the values the module
- * declares are materialized nowhere. The evaluation is what produces the
- * values, and JSON is what carries them from the evaluator to the value
- * channel.
- */
-@CacheableTask
-abstract class PklEvaluation : PklAppConfigTask() {
-    /** The evaluated module: the VALUES of the configuration. */
-    @get:OutputFile
-    abstract val evaluatedModule: RegularFileProperty
-}
-
-val evaluateAppConfig =
-    tasks.register<PklEvaluation>("evaluateAppConfig") {
-        group = "build"
-        description = "Evaluates the application configuration Pkl module into JSON."
-        pklModules.set(appConfigModules)
-        allowlist.set(appConfigAllowlist)
-        policy.set(appConfigPolicy)
-        pklTools.from(pklCodegen)
-        appConfigEnv.set(providers.provider { appConfigEnvValues(appConfigAllowlistText.get()) })
-        evaluatedModule.set(appConfigJson)
-        workingDir = rootProject.projectDir
-        executable = "python3"
-        // The values the argument provider needs, copied out of the build
-        // script: a provider that reaches into the script captures the whole
-        // script, and the configuration cache cannot serialize that.
-        val modulesDir = appConfigModules.asFile.absolutePath
-        val rootModule = appConfigRootModule
-        val java = appConfigJava
-        val workingDirectory = rootProject.projectDir.absolutePath
-        argumentProviders.add(
-            CommandLineArgumentProvider {
-                listOf(
-                    policy.get().asFile.absolutePath,
-                    "--mode",
-                    "eval",
-                    "--pkl-classpath",
-                    pklTools.singleFile.absolutePath,
-                    "--java",
-                    java,
-                    "--modules-dir",
-                    modulesDir,
-                    "--root-module",
-                    rootModule,
-                    "--root-dir",
-                    modulesDir,
-                    "--allowlist",
-                    allowlist.get().asFile.absolutePath,
-                    "--output",
-                    evaluatedModule.get().asFile.absolutePath,
-                    "--working-dir",
-                    workingDirectory,
-                )
-            },
-        )
-        // The values the evaluation may read are the approved ones, and the
-        // CURRENT values of them: the environment of a Gradle daemon can be
-        // older than the environment of the client that started the build.
-        doFirst {
-            appConfigEnv.get().forEach { (name, value) -> environment(name, value) }
-        }
-    }
-
-/**
- * The values of the evaluated configuration, as Kotlin.
- *
- * The channel reads the generated types and the evaluated values and writes
- * one Kotlin file: the values as constants, and one instance of the
- * generated type. The adapter is a script, and the script is an input of the
- * task — a change to it changes the output.
- */
-@CacheableTask
-abstract class AppConfigValues : DefaultTask() {
-    /** The generated types: the shape of the configuration. */
-    @get:InputDirectory
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val typesDir: DirectoryProperty
-
-    /** The evaluated module: the values of the configuration. */
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val evaluatedFile: RegularFileProperty
-
-    /** The adapter that turns the two into Kotlin. */
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val adapter: RegularFileProperty
-
-    /** The name of the generated class of the root module. */
-    @get:Input
-    abstract val rootClass: Property<String>
-
-    /** The Kotlin the channel writes. */
-    @get:OutputDirectory
-    abstract val outputDir: DirectoryProperty
-
-    /** The process that runs the adapter. */
-    @get:Inject
-    abstract val execOperations: ExecOperations
-
-    /**
-     * The channel runs.
-     *
-     * The paths are absolute, and the paths are NOT an input: the declared
-     * inputs are the types, the evaluated module and the adapter, all of them
-     * read with relative path sensitivity, so a build cache entry stays
-     * portable between checkouts. What the adapter writes does not name a
-     * path either — the output is the same file wherever the checkout is.
-     */
-    @TaskAction
-    fun generate() {
-        val script = adapter.get().asFile.absolutePath
-        val types = typesDir.get().asFile.absolutePath
-        val evaluated = evaluatedFile.get().asFile.absolutePath
-        val output = outputDir.get().asFile.absolutePath
-        execOperations.exec {
-            commandLine(
-                "python3",
-                script,
-                "--types",
-                types,
-                "--values",
-                evaluated,
-                "--root-class",
-                rootClass.get(),
-                "--output-dir",
-                output,
-            )
-        }
-    }
-}
-
-val generateAppConfigValues =
-    tasks.register<AppConfigValues>("generateAppConfigValues") {
-        group = "build"
-        description = "Turns the evaluated application configuration into Kotlin values."
-        dependsOn(generateAppConfig, evaluateAppConfig)
-        typesDir.set(appConfigTypes)
-        evaluatedFile.set(appConfigJson)
-        adapter.set(appConfigChannel)
-        rootClass.set(appConfigRootClass)
-        outputDir.set(appConfigValues)
-    }
-
-/**
- * The policy of the evaluation, proven by fixtures.
- *
- * The evaluation reads the outside world, and the rules about WHAT it may
- * read live in `scripts/evaluate-app-config.py`. A rule nobody runs is a
- * rule nobody has: this task runs the policy script against fixtures that
- * must succeed and fixtures that must fail, and it fails the build when one
- * of them behaves differently than the policy says.
- *
- * The task is not cacheable: it is a check and not a product, and a check
- * that a build cache can restore is a check that stops running.
- */
-abstract class PklPolicyCheck : Exec() {
-    /** The Pkl tools: the jar the fixtures are evaluated with. */
-    @get:Classpath
-    abstract val pklTools: ConfigurableFileCollection
-
-    /** The fixtures: the modules the policy is judged by. */
-    @get:InputDirectory
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val fixtures: DirectoryProperty
-
-    /** The check itself. */
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val check: RegularFileProperty
-}
-
-val checkAppConfigPolicy =
-    tasks.register<PklPolicyCheck>("checkAppConfigPolicy") {
-        group = "verification"
-        description = "Proves the policy of the application configuration evaluation."
-        pklTools.from(pklCodegen)
-        fixtures.set(rootProject.layout.projectDirectory.dir("config/test-fixtures/app-config"))
-        check.set(rootProject.layout.projectDirectory.file("scripts/check-app-config-policy.py"))
-        workingDir = rootProject.projectDir
-        executable = "python3"
-        val java = appConfigJava
-        val fixturesDir = fixtures.get().asFile.absolutePath
-        val checkScript = check.get().asFile.absolutePath
-        argumentProviders.add(
-            CommandLineArgumentProvider {
-                listOf(
-                    checkScript,
-                    "--pkl-classpath",
-                    pklTools.singleFile.absolutePath,
-                    "--java",
-                    java,
-                    "--fixtures",
-                    fixturesDir,
-                )
-            },
-        )
-    }
-
-/**
- * The gate of the release build: the release names a production project (#3850).
- *
- * The task reads the EVALUATED configuration — the same JSON the value channel
- * turns into Kotlin — and not the environment: the evaluated configuration is
- * what the build decided, after the policy and the schema have had their say
- * about it.
- */
-abstract class ProductionAppConfigCheck : Exec() {
+//
+// The gate of the release build: the release names a production project
+// (#3850).
+//
+// The task reads the EVALUATED configuration — the same JSON the value channel
+// turns into Kotlin — and not the environment: the evaluated configuration is
+// what the build decided, after the policy and the schema have had their say
+// about it.
+//
+// The gate is Kotlin and not a script: the Pkl pipeline runs no Python, and a
+// gate that is a script is a gate that needs an interpreter the build does not
+// control.
+abstract class ProductionAppConfigCheck : DefaultTask() {
     /** The evaluated configuration the gate reads. */
     @get:InputFile
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -917,10 +164,68 @@ abstract class ProductionAppConfigCheck : Exec() {
     @get:Input
     abstract val requireProduction: Property<Boolean>
 
-    /** The gate itself. */
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val gate: RegularFileProperty
+    /** The names the values to supply have. */
+    @get:Input
+    abstract val productionVariables: ListProperty<String>
+
+    /** The keys the values to supply have in the checkout's own file. */
+    @get:Input
+    abstract val productionLocalKeys: ListProperty<String>
+
+    @TaskAction
+    fun check() {
+        val file = evaluated.get().asFile
+        if (!file.isFile) {
+            throw GradleException("the evaluated configuration ${file.path} does not exist")
+        }
+        val evaluated = groovy.json.JsonSlurper().parse(file) as? Map<*, *>
+        val supabase = evaluated?.get("supabase") as? Map<*, *> ?: emptyMap<String, Any?>()
+
+        // A pair is a URL and a key, or nothing at all: the schema declares the
+        // pair as ONE value, and half a pair is not a pair.
+        fun pair(name: String): Boolean {
+            val value = supabase[name] as? Map<*, *> ?: return false
+            val url = value["url"] as? String
+            val key = value["anonKey"] as? String
+            return !url.isNullOrEmpty() && !key.isNullOrEmpty()
+        }
+
+        if (pair("production")) {
+            logger.lifecycle("the release build names a production Supabase project")
+            return
+        }
+
+        val names = productionVariables.get().joinToString(" and ")
+        val keys = productionLocalKeys.get().joinToString(" and ")
+        if (pair("development")) {
+            throw GradleException(
+                "the release build names a development Supabase project and no production one, so the\n" +
+                    "release would ship a build-time configuration of no project at all.\n" +
+                    "\n" +
+                    "Name the production project:\n" +
+                    "  environment:      $names\n" +
+                    "  local.properties: $keys\n" +
+                    "\n" +
+                    "Both halves are required: half a pair is no configuration at all, and the release\n" +
+                    "would not have one either.",
+            )
+        }
+        if (requireProduction.get()) {
+            throw GradleException(
+                "the release build names no production Supabase project, and this build requires one.\n" +
+                    "\n" +
+                    "Name the production project:\n" +
+                    "  environment:      $names\n" +
+                    "  local.properties: $keys\n" +
+                    "\n" +
+                    "Both halves are required: half a pair is no configuration at all.",
+            )
+        }
+        logger.lifecycle(
+            "the release build names no Supabase project at all — the application asks the user " +
+                "for one, which is a supported state",
+        )
+    }
 }
 
 //
@@ -934,29 +239,16 @@ val checkProductionAppConfig =
     tasks.register<ProductionAppConfigCheck>("checkProductionAppConfig") {
         group = "verification"
         description = "Refuses a release build that names no production Supabase project."
-        dependsOn(evaluateAppConfig)
-        evaluated.set(appConfigJson)
-        gate.set(rootProject.layout.projectDirectory.file("scripts/check-production-app-config.py"))
+        dependsOn("evaluateAppConfig")
+        evaluated.set(appConfigOutput.map { it.file("AppConfig.json") })
         requireProduction.set(
             providers
                 .gradleProperty("appConfig.requireProductionSupabase")
                 .map { it.toBoolean() }
                 .orElse(false),
         )
-        executable = appConfigPython
-        val script = gate.get().asFile.absolutePath
-        val evaluatedFile = evaluated.get().asFile.absolutePath
-        val required = requireProduction.get()
-        argumentProviders.add(
-            CommandLineArgumentProvider {
-                buildList {
-                    add(script)
-                    add("--evaluated")
-                    add(evaluatedFile)
-                    if (required) add("--require")
-                }
-            },
-        )
+        productionVariables.set(listOf("SUPABASE_PRODUCTION_URL", "SUPABASE_PRODUCTION_ANON_KEY"))
+        productionLocalKeys.set(listOf("supabase.production.url", "supabase.production.anonKey"))
     }
 
 /** kotlinx-coroutines-debug agent for jvmTest only. */
@@ -977,7 +269,9 @@ composeCompiler {
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask<*>>().configureEach {
     // The generated configuration is a source directory of the common source
     // set, so every compilation that compiles `commonMain` needs it to exist.
-    dependsOn(generateAppConfig, generateAppConfigValues)
+    // The DEPENDENCY on the generation is declared by the Pkl codegen plugin
+    // (#3798), which registers the source directory; what is left here is the
+    // Compose stability contract, which is this module's own.
     inputs
         .file(composeStabilityConfiguration)
         .withPropertyName("composeStabilityConfiguration")
@@ -991,7 +285,7 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask<*>>().con
 // build of the application fails without this declaration — the debug build
 // does not reach the task at all.
 tasks.matching { it.name == "prepareAndroidMainArtProfile" }.configureEach {
-    dependsOn(generateAppConfig)
+    dependsOn("generateAppConfig")
 }
 
 kotlin {
@@ -1084,20 +378,6 @@ kotlin {
     }
 
     sourceSets {
-        // The Pkl-generated configuration (#3665).
-        //
-        // Registered on the COMMON source set on purpose: the generated Kotlin
-        // is plain Kotlin, and both targets — Android and JVM Desktop — must
-        // compile the same configuration. A platform-specific registration
-        // would compile it once per platform and let the two drift.
-        commonMain {
-            kotlin.srcDir(appConfigTypes.map { it.dir("kotlin") })
-            // The VALUES of the configuration, and not only its shape: the
-            // channel writes them into the same common source set, so both
-            // targets read the same evaluated values.
-            kotlin.srcDir(appConfigValues)
-        }
-
         // Production code that only the JVM and Android targets can compile, and that
         // both of them need. There is exactly one inhabitant today: the screen-inspector
         // runtime (`mcp/introspection`), which the desktop tool-server host drives and
@@ -2446,7 +1726,7 @@ dependencies {
     // Kotlin code generator. They are on the classpath of the CODE GENERATION
     // TASK only: no compilation, no runtime and no application artifact ever
     // sees them.
-    add("pklCodegen", libs.pkl.tools)
+    add("pklTools", libs.pkl.tools)
 
     // androidHostTest — the Android/Robolectric-capable source set. It holds the
     // Android-only tests — the ones whose code lives in `androidMain`, which the JVM
