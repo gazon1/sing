@@ -81,7 +81,7 @@ class GoogleClientIdResolverTest {
     @Test
     fun `storing a blank id is refused`() =
         runTest {
-            val resolver = GoogleClientIdResolver()
+            val resolver = GoogleClientIdResolver(buildTime = { null })
             assertFailsWith<IllegalArgumentException> { resolver.store(MapSecureStorage(), "  ") }
         }
 
@@ -89,7 +89,7 @@ class GoogleClientIdResolverTest {
     fun `the stored value lands under the documented key`() =
         runTest {
             val store = MapSecureStorage()
-            GoogleClientIdResolver().store(store, "abc")
+            GoogleClientIdResolver(buildTime = { null }).store(store, "abc")
             assertTrue(store.read(GoogleClientIdResolver.KEY_CLIENT_ID) == "abc")
         }
 }
