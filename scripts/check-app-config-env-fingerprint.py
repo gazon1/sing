@@ -21,9 +21,10 @@ values proves nothing about it — only a build does.
 What the script does
 --------------------
 It runs the REAL tasks of the real build against a TEMPORARY configuration
-and a TEMPORARY allowlist — the production allowlist is empty on purpose,
-and a contract that can only be checked against an empty list is not a
-contract at all — and it says what the builds did:
+and a TEMPORARY allowlist — the production allowlist names the build-time
+configuration of the application, and a contract that can only be checked
+against a temporary list is not a contract at all — and it says what the
+builds did:
 
   1. the first build with a value runs the evaluation;
   2. the second build with the SAME value does not run it again;

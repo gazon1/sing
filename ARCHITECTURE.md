@@ -217,7 +217,7 @@ BackupExporter: DAOs → DTOs → JSON payload → manifest → BackupCodec.expo
 BackupImporter: ZIP file → BackupCodec.import() → validate → migrate (Map chain) → DAOs upsert
 ```
 
-**Dual versioning**: `FORMAT_VERSION` (ZIP container) + `SCHEMA_VERSION` (payload schema).
+**Dual versioning**: `FORMAT_VERSION` (ZIP container) + `json_schema_version` (the shape of a row) + `protobuf_schema_version` (the wire format of the payload).
 
 **Migration chain**: `Map<Int, (JsonObject) → JsonObject>` — каждая версия применяется последовательно через `fold()`.
 

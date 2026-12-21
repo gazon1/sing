@@ -25,14 +25,10 @@ private const val KEY_MATERIAL = "jvm-secure-storage-recovery-test"
  * If the file is corrupted, the whole store is unreadable and the policy is to erase
  * and retry once — the same as [SecureStoreRecovery] for Android's EncryptedSharedPreferences.
  *
- * Tests subclass [JvmSecureStorage] and override [fallbackFile] and [keyMaterial]
- * directly, so the test controls both the location of the store and the key it is
- * encrypted with. The key material has to be pinned: it is derived from the
- * process-global `user.home` by default, the test suite runs classes concurrently in
- * one JVM, and another test that redirects `user.home` while this store is in use
- * would change the key between a write and the read that follows it — the read could
- * not decrypt what the write encrypted, and the store would report corruption where
- * there is none.
+ * Tests subclass [JvmSecureStorage] and give it their own directory, so the store
+ * lives in the test's temporary directory and its key is derived from that directory:
+ * nothing outside this test can change either. The material is pinned on top of that,
+ * so the key does not even follow the directory it was given.
  */
 @Tag("fast")
 class JvmSecureStorageRecoveryTest {
@@ -44,12 +40,12 @@ class JvmSecureStorageRecoveryTest {
 
     /**
      * A [JvmSecureStorage] that uses [tempDir]/secure.bin as its fallback file,
-     * bypassing `~/.config/singularity/` and the `user.home` derivation.
-     * The encryption key comes from pinned material, so the store is the test's own:
-     * nothing outside this test can change the key under it.
+     * bypassing `~/.config/singularity/`. The encryption key comes from pinned
+     * material, so the store is the test's own: nothing outside this test can change
+     * the key under it.
      */
     private fun makeStorage(): JvmSecureStorage =
-        object : JvmSecureStorage() {
+        object : JvmSecureStorage(storageDirectory = this@JvmSecureStorageRecoveryTest.tempDir) {
             override val fallbackFile: Path = this@JvmSecureStorageRecoveryTest.secureBin
 
             override fun secretToolAvailable() = false

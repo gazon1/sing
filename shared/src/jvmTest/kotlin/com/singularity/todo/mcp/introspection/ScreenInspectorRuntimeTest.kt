@@ -629,9 +629,7 @@ class ScreenInspectorRuntimeTest {
             kotlin.io.path
                 .createTempDirectory("screen-inspector-test")
                 .toFile()
-        val prevHome = System.getProperty("user.home")
         val prevName = System.getProperty("user.name")
-        System.setProperty("user.home", tempHome.absolutePath)
         if (System.getProperty("user.name").isNullOrBlank()) System.setProperty("user.name", "test")
         val app =
             koinApplication {
@@ -674,7 +672,6 @@ class ScreenInspectorRuntimeTest {
             }
         } finally {
             runCatching { app.close() }
-            if (prevHome != null) System.setProperty("user.home", prevHome) else System.clearProperty("user.home")
             if (prevName != null) System.setProperty("user.name", prevName)
         }
     }

@@ -208,7 +208,7 @@ internal suspend fun writeChatArchive(
     name: String,
     payload: BackupPayload,
     owner: UserId,
-    schemaVersion: Int = BackupFormat.SCHEMA_VERSION,
+    schemaVersion: Int = BackupFormat.json_schema_version,
 ): String =
     writeArchiveBytes(
         directory = directory,
@@ -237,7 +237,7 @@ internal suspend fun writeArchiveBytes(
     val path = File(directory, name).absolutePath
     val manifest =
         BackupManifest(
-            formatVersion = BackupFormat.FORMAT_VERSION,
+            formatVersion = BackupFormat.LEGACY_FORMAT_VERSION,
             appName = BackupFormat.APP_NAME,
             appVersion = "test",
             createdAtEpochMillis = 0L,
@@ -248,7 +248,7 @@ internal suspend fun writeArchiveBytes(
         )
     val manifestBytes = StableJson.encodeToString(BackupManifest.serializer(), manifest).encodeToByteArray()
     JvmBackupCodec()
-        .export(manifestBytes, payloadBytes, emptyList(), path, JvmFileSystem())
+        .export(manifestBytes, payloadBytes, BackupFormat.ENTRY_JSON_PAYLOAD, emptyList(), path, JvmFileSystem())
         .getOrThrow()
     return path
 }

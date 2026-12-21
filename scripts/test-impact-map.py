@@ -282,7 +282,7 @@ TREE_PATHS: dict[str, tuple[str, ...]] = {
 }
 
 
-def _load_reach() -> dict[str, list[str]]:
+def _load_changed_modules():
     """The reach of a change in a module — read from the module graph.
 
     The graph lives in `scripts/changed-modules.py`, and it is READ here and
@@ -297,10 +297,20 @@ def _load_reach() -> dict[str, list[str]]:
     path = pathlib.Path(__file__).resolve().parent / 'changed-modules.py'
     spec = importlib.util.spec_from_file_location('changed_modules', path)
     if spec is None or spec.loader is None:
-        return {}
+        return None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return dict(module.DOWNSTREAM)
+    return module
+
+
+_CHANGED_MODULES = _load_changed_modules()
+
+
+def _load_reach() -> dict[str, list[str]]:
+    """The reach of a change in a module — read from the module graph."""
+    if _CHANGED_MODULES is None:
+        return {}
+    return dict(_CHANGED_MODULES.DOWNSTREAM)
 
 
 #: What a change in a module can break — the modules that compile against it.
@@ -393,8 +403,14 @@ GATE_AREAS: tuple[str, ...] = (
 #:
 #: The rule is NARROW on purpose: the other files under `config/` are the
 #: tools' own configuration, and they keep the gate-only routing they have.
+#:
+#: The areas are the EXTERNAL INPUTS of `changed-modules.py`: one fact, read
+#: in two places — the routing of the plan and the ownership of a path — and
+#: not two facts that can drift apart.
 PRODUCTION_CONFIG_AREAS: tuple[str, ...] = (
-    'config/app-config/',
+    tuple(getattr(_CHANGED_MODULES, 'PRODUCTION_CONFIG_AREAS', ()))
+    if _CHANGED_MODULES is not None
+    else ('config/app-config/',)
 )
 
 #: The gradle task that runs the test classes of each SOURCE SET.
