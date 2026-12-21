@@ -156,9 +156,9 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 LOCAL_SURFACE = ROOT / "hk.pkl"
 
 #: The file that declares the populations and their properties — the same file
-#: the build reads. `settings.gradle.kts` and `build.gradle.kts` load it with
-#: Java's Properties parser, which reads both separators; this gate reads the
-#: whole file through `workflow_gradle`, the one reader for the contract.
+#: the build reads. `settings.gradle.kts` supplies the resolved population map
+#: to `sing.test-conventions`. This gate reads the whole file through
+#: `workflow_gradle`, the Python reader for the contract.
 POPULATIONS_FILE = wg.POPULATIONS_FILE
 
 #: `TEST_POPULATION=full` — a population a workflow can select. A literal

@@ -466,7 +466,7 @@ private val fixture = DatabaseTestFixture.onDisk()   // закрывается �
 
 Диагностика падения — не только бандл: `scripts/src/traceability/junit_xml.py` читает JUnit
 отчёты, а `scripts/junit-annotations.py` и `scripts/print-test-failures.py` показывают
-одну и ту же сводку по ним. Формат отчёта задаёт `build.gradle.kts` (`mergeReruns`,
+одну и ту же сводку по ним. Формат отчёта задаёт `sing.test-conventions` из `build-logic/` (`mergeReruns`,
 `exceptionFormat = FULL`), поэтому читателю не нужно знать, какой модуль отчёт породил.
 
 ### Артефакты прогона
@@ -566,8 +566,8 @@ warn`): шаг с `always()` выполняется и тогда, когда о
 место. Без этого `python3 scripts/test-evidence.py --profile e2e` рапортовал бы «доказательств
 нет» при прогоне, где они лежат.
 
-Gradle экспортирует фактические задачи, source roots, фильтры и каталоги JUnit
-отчётов командой `./gw writeTestTaskModel`. Модель хранится в
+Плагин `sing.test-verification` экспортирует фактические задачи, source roots,
+фильтры и каталоги JUnit отчётов командой `./gw writeTestTaskModel`. Модель хранится в
 `build/test-task-model/model.tsv` и используется `check-test-profiles.py` и
 `check-slow-tests-ran.py`. В CI и `hk` модель строится перед её чтением.
 
