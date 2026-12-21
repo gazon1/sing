@@ -294,7 +294,7 @@ jobs:
         run: |
           cat > local.properties << 'EOF'
           supabase.url=https://placeholder.supabase.co
-          supabase.anonKey=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBsYWNlaG9sZGVyIiwicm9sZSI6ImFub255bW91cyIsImlhdCI6MTY0MDEwMTAwMDAsImV4cCI6MTk1NTY3NTAwMDB9.placeholder
+          supabase.anonKey=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBsYWNlaG9sZGVyIiwicm9sZSI6ImFub24iLCJpYXQiOjE2NDAxMDEwMDAwLCJleHAiOjE5NTU2NzUwMDAwfQ.placeholder
           EOF
 
       # The whole device lifecycle is inside one command: acquire (booting the AVD
