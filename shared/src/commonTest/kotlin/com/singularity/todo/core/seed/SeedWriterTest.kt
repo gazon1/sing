@@ -1,16 +1,22 @@
 package com.singularity.todo.core.seed
 
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.links.InternalLinkSchemes
 import com.singularity.todo.core.links.InternalLinks
 import com.singularity.todo.feature.notes.domain.NoteContentMapper
 import com.singularity.todo.feature.notes.domain.port.NotesRepository
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
+import com.singularity.todo.feature.reminders.Reminder
+import com.singularity.todo.feature.reminders.ReminderId
+import com.singularity.todo.feature.reminders.ReminderType
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.fakes.FakeNotesRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeProjectsRepository
+import com.singularity.todo.test.fakes.FakeReminderRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
+import com.singularity.todo.test.fakes.testReminderCleanup
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDate
@@ -39,7 +45,8 @@ class SeedWriterTest {
     private val tasks: FakeTaskRepository = FakeTaskRepository(explicitCurrentUser = currentUser)
     private val notes: NotesRepository = FakeNotesRepository(currentUser = currentUser)
     private val projects: ProjectsRepository = FakeProjectsRepository(currentUser = currentUser)
-    private val writer = SeedWriter(tasks, notes, projects, currentUser, seedTasks = tasks)
+    private val writer =
+        SeedWriter(tasks, notes, projects, currentUser, seedTasks = tasks, reminderCleanup = testReminderCleanup())
 
     private val stamp = Instant.fromEpochMilliseconds(1_767_225_600_000)
 
@@ -583,6 +590,50 @@ class SeedWriterTest {
             // The row the seed replaced leaves the live set: two live rows with one name
             // is a state no flow can assert on.
             assertEquals(listOf(TaskId.fromString("fixed01")), liveTasks("Link target").map { it.id })
+        }
+
+    /**
+     * The row the seed replaces takes its reminders with it.
+     *
+     * The replaced row leaves the live set, and `softDelete` writes the task row and
+     * touches nothing in the reminder store: a reminder row left behind is armed,
+     * deliverable, and attached to a task that is out of the list.
+     */
+    @Test
+    fun `a replaced seed row takes its reminders with it`() =
+        runTest {
+            val reminders = FakeReminderRepository()
+            val seeded =
+                SeedWriter(
+                    tasks,
+                    notes,
+                    projects,
+                    currentUser,
+                    seedTasks = tasks,
+                    reminderCleanup = testReminderCleanup(reminderRepo = reminders),
+                )
+            val first = seeded.writeTask(TaskSeed(title = "Link target", stamp = stamp))
+            reminders.seed(
+                Reminder(
+                    id = ReminderId("r1"),
+                    taskId = first.id,
+                    userId = UserId("seed-user"),
+                    type = ReminderType.Gentle,
+                    offsetMinutes = -10,
+                    fireAt = 1_000L,
+                    recurringPattern = null,
+                ),
+            )
+
+            seeded.writeTask(
+                TaskSeed(title = "Link target", stamp = stamp, id = TaskId.fromString("fixed01")),
+            )
+
+            assertEquals(
+                0,
+                reminders.reminders.value.size,
+                "the reminder row of the replaced seed row is gone",
+            )
         }
 
     @Test

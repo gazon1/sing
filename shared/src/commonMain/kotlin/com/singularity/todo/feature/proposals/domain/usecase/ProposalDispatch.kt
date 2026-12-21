@@ -12,6 +12,7 @@ import com.singularity.todo.feature.notes.domain.port.NotesRepository
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.projects.domain.usecase.DeleteProjectUseCase
 import com.singularity.todo.feature.proposals.domain.model.NoteValue
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.tags.TagsRepository
 import com.singularity.todo.feature.tags.domain.model.TagEditActor
 import com.singularity.todo.feature.tasks.domain.model.Task
@@ -75,6 +76,7 @@ private data class ProposedRowId(val value: Any)
  * @param timeTracking For time entry creation.
  * @param notes For note writes.
  * @param deleteProject For project deletion.
+ * @param reminderCleanup Removes a deleted task's reminders together with the task.
  * @param clock For timestamps in subtask creation.
  * @param log For the rows that stayed behind a cancelled write.
  * @param crashReporter For the same rows: there is no user to tell.
@@ -88,6 +90,16 @@ class ProposalDispatch(
     private val projects: ProjectsRepository,
     private val deleteProject: DeleteProjectUseCase,
     private val clock: Clock,
+    /**
+     * Removes a deleted task's reminders together with the task.
+     *
+     * `TaskRepository.softDelete` writes the task row and touches nothing in the
+     * reminder store, so a delete that only wrote the task row left the reminder rows
+     * behind — armed, deliverable, and attached to a task the user can no longer see.
+     * A proposal that deletes a task therefore deletes its reminders too, under the
+     * same lock, so a calendar sync cannot slip a reminder in between the two.
+     */
+    private val reminderCleanup: TaskReminderCleanup,
     private val log: Logger = Logger.withTag("ProposalDispatch"),
     private val crashReporter: CrashReportingPort = NoOpCrashReportingPort(),
 ) {
@@ -221,7 +233,12 @@ class ProposalDispatch(
             }
 
             is ProposalPlan.DeleteTask -> {
-                deleteRow(plan.delTaskId) { tasks.softDelete(plan.delTaskId).getOrThrow() }
+                deleteRow(plan.delTaskId) {
+                    reminderCleanup
+                        .withRemindersRemoved(plan.delTaskId, userId) {
+                            tasks.softDelete(plan.delTaskId).getOrThrow()
+                        }.getOrThrow()
+                }
             }
 
             is ProposalPlan.DeleteProject -> {
