@@ -15,6 +15,7 @@ import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.feature.notes.domain.port.NotesRepository
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.testing.InstrumentedTestBase
@@ -258,6 +259,7 @@ class TaskDetailOverflowActionsTest : InstrumentedTestBase() {
             projects = koin.get<ProjectsRepository>(),
             currentUser = koin.get<ProfileAwareCurrentUser>(),
             seedTasks = koin.get<SeedTaskWriter>(),
+            reminderCleanup = koin.get<TaskReminderCleanup>(),
         )
     }
 

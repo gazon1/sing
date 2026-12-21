@@ -37,6 +37,7 @@ import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.tags.TagsRepository
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskPriority
@@ -536,6 +537,7 @@ class DebugSeedActivity :
         projectsRepo: ProjectsRepository,
         currentUser: ProfileAwareCurrentUser,
         seedTasks: SeedTaskWriter,
+        reminderCleanup: TaskReminderCleanup,
         content: SeedContentWriter,
     ) {
         val writer =
@@ -545,6 +547,7 @@ class DebugSeedActivity :
                 projects = projectsRepo,
                 currentUser = currentUser,
                 seedTasks = seedTasks,
+                reminderCleanup = reminderCleanup,
             )
         when {
             params.containsKey(SeedLinkKeys.TASK) -> {
@@ -781,6 +784,7 @@ class DebugSeedActivity :
         val attachmentsRepo: AttachmentRepository by inject()
         val attachmentStorage: AttachmentStorage by inject()
         val annotationsRepo: AttachmentAnnotationRepository by inject()
+        val reminderCleanup: TaskReminderCleanup by inject()
 
         // Ensure default profile exists so repositories are functional.
         profileRepo.ensureDefaults()
@@ -852,6 +856,7 @@ class DebugSeedActivity :
             projectsRepo = projectsRepo,
             currentUser = currentUser,
             seedTasks = seedTasks,
+            reminderCleanup = reminderCleanup,
             content =
                 SeedContentWriter(
                     tasks = taskRepo,

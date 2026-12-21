@@ -16,6 +16,7 @@ import com.singularity.todo.test.fakes.FakeProjectsRepository
 import com.singularity.todo.test.fakes.FakeTagsRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.MapFileSystem
+import com.singularity.todo.test.fakes.testReminderCleanup
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -60,7 +61,7 @@ class SeedContentWriterTest {
     private val annotations = FakeAttachmentAnnotationRepository(currentUser = currentUser)
 
     private val writer =
-        SeedWriter(tasks, notes, projects, currentUser, seedTasks = tasks)
+        SeedWriter(tasks, notes, projects, currentUser, seedTasks = tasks, reminderCleanup = testReminderCleanup())
     private val content =
         SeedContentWriter(
             tasks = tasks,
