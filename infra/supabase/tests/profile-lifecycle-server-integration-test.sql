@@ -169,6 +169,63 @@ $$;
 
 do $$
 declare
+    v_owner constant uuid := '11111111-1111-1111-1111-111111111111';
+    v_first jsonb;
+    v_second jsonb;
+    v_replayed jsonb;
+    v_row jsonb;
+begin
+    -- The ledger remembers every processed operation, so the suite has to start
+    -- this scenario without the operation ids of a previous run.
+    perform set_config('role', 'postgres', true);
+    delete from profile_lifecycle_operations
+    where owner_id = v_owner and operation_id in ('op-ledger-first', 'op-ledger-second');
+
+    perform pg_temp.assume_account(v_owner);
+    perform set_config('role', 'authenticated', true);
+
+    v_first := profile_lifecycle_upsert(
+        'op-ledger-first',
+        jsonb_build_object(
+            'id', 'profile-ledger', 'name', 'First', 'colorIdx', 0,
+            'isDefault', false, 'createdAt', 8000, 'updatedAt', 8000));
+    perform pg_temp.pl_check('ledger', 'the first operation is applied', (v_first ->> 'stale')::boolean, null);
+
+    v_second := profile_lifecycle_upsert(
+        'op-ledger-second',
+        jsonb_build_object(
+            'id', 'profile-ledger', 'name', 'Second', 'colorIdx', 0,
+            'isDefault', false, 'createdAt', 8000, 'updatedAt', 9000));
+    perform pg_temp.pl_check('ledger', 'the second operation is applied', v_second ->> 'name', 'Second');
+
+    -- The first operation comes back carrying a NEWER updatedAt than the row has.
+    -- Compared by timestamp alone it would overwrite the newer state; the ledger
+    -- knows it was already processed, so the answer is stale against the row.
+    v_replayed := profile_lifecycle_upsert(
+        'op-ledger-first',
+        jsonb_build_object(
+            'id', 'profile-ledger', 'name', 'First', 'colorIdx', 0,
+            'isDefault', false, 'createdAt', 8000, 'updatedAt', 10000));
+    perform pg_temp.pl_check('ledger', 'the replay is stale', (v_replayed ->> 'stale')::boolean, true);
+    perform pg_temp.pl_check('ledger', 'the replay answers with the current row', v_replayed ->> 'name', 'Second');
+
+    perform set_config('role', 'postgres', true);
+    select jsonb_build_object('name', name, 'operation', last_operation_id)
+    into v_row
+    from sync_profiles
+    where owner_id = v_owner and id = 'profile-ledger';
+    perform pg_temp.pl_check('ledger', 'the row was not overwritten', v_row ->> 'name', 'Second');
+    perform pg_temp.pl_check('ledger', 'the row keeps the newer operation', v_row ->> 'operation', 'op-ledger-second');
+    perform pg_temp.pl_check(
+        'ledger', 'both operations are remembered',
+        (select count(*) from profile_lifecycle_operations
+         where owner_id = v_owner and operation_id in ('op-ledger-first', 'op-ledger-second'))::int,
+        2);
+end
+$$;
+
+do $$
+declare
     v_owner_a constant uuid := '11111111-1111-1111-1111-111111111111';
     v_owner_b constant uuid := '22222222-2222-2222-2222-222222222222';
     v_push jsonb;

@@ -7,7 +7,7 @@
 -- Fingerprint of `pg_proc.prosrc` at capture time:
 --   39073f8582d7cbdd7cb9c33db38924a7  profile_lifecycle_delete(p_operation_id text, p_profile_id text)
 --   d6cb5180e1248fbdd90149f1c7d8e8cd  profile_lifecycle_since(p_since_lsn bigint, p_limit integer)
---   277d6db6b8129a126d62ce00d7ef6407  profile_lifecycle_upsert(p_operation_id text, p_profile jsonb)
+--   e6a8e46d905b2b6a32325dfd14a6163b  profile_lifecycle_upsert(p_operation_id text, p_profile jsonb)
 --   3daaf7f908a8b60fe2ea8fb2b31a04e2  sync_account_lock(p_owner uuid)
 --   3a2ea7ac366ae992d0d3739e3bad90a8  sync_batch_apply(p_patches jsonb)
 --   632e3311038b468eb06d44dfb0d23283  sync_profile_lock(p_owner uuid, p_profile text)
@@ -82,6 +82,26 @@ revoke all on sync_profiles from anon, authenticated;
 grant all on sync_profiles to service_role;
 grant usage, select on sequence sync_profile_lifecycle_lsn_seq to service_role;
 
+-- Minimal operation ledger for profile lifecycle upserts.
+--
+-- `sync_profiles.last_operation_id` only remembers the *latest* operation applied to
+-- a profile, so a retry of an older operation (after a newer one landed) cannot be
+-- recognised as stale by that column alone. This table records every processed
+-- operation id together with the result it produced, keyed by (owner, operation),
+-- so a repeat is reported stale against the current row instead of overwriting it.
+-- The unique key also serialises concurrent processing of one operation id.
+create table if not exists profile_lifecycle_operations (
+    owner_id uuid not null references auth.users(id) on delete cascade,
+    operation_id text not null,
+    result jsonb not null,
+    created_at timestamptz not null default now(),
+    primary key (owner_id, operation_id)
+);
+
+alter table profile_lifecycle_operations enable row level security;
+revoke all on profile_lifecycle_operations from anon, authenticated;
+grant all on profile_lifecycle_operations to service_role;
+
 -- Lifecycle mutations and document batch apply take the same transaction-scoped lock.
 -- This helper is intentionally not executable by clients.
 create or replace function public.sync_profile_lock(p_owner uuid, p_profile text)
@@ -137,6 +157,9 @@ declare
     v_updated bigint;
     v_lsn bigint;
     v_deleted bigint;
+    v_exists boolean;
+    v_replayed boolean;
+    v_result jsonb;
 begin
     if v_owner is null then
         raise exception 'not authenticated' using errcode = '42501';
@@ -151,28 +174,25 @@ begin
     perform sync_account_lock(v_owner);
     perform sync_profile_lock(v_owner, v_id);
     select * into v_existing from sync_profiles where owner_id = v_owner and id = v_id;
+    v_exists := found;
 
-    if found and v_existing.deleted_at is not null then
+    if v_exists and v_existing.deleted_at is not null then
         raise exception 'profile_deleted' using errcode = 'P0001';
     end if;
 
-    if found and v_existing.last_operation_id = p_operation_id then
-        return jsonb_build_object(
-            'profileId', v_existing.id,
-            'name', v_existing.name,
-            'emoji', v_existing.emoji,
-            'colorIdx', v_existing.color_idx,
-            'isDefault', v_existing.is_default,
-            'createdAt', v_existing.created_at,
-            'updatedAt', v_existing.updated_at,
-            'deletedAt', v_existing.deleted_at,
-            'lifecycleLsn', v_existing.profile_lifecycle_lsn,
-            'cached', true
-        );
-    end if;
+    -- Operation ledger: a repeat of an operation that was already processed never
+    -- overwrites a newer state. `last_operation_id` remembers only the *latest*
+    -- operation applied to this profile, so a repeat of an older one (after a newer
+    -- one landed) cannot be recognised by that column alone. The ledger remembers
+    -- every processed operation id, so the repeat is reported stale against the
+    -- current row instead of applying it.
+    select exists (
+        select 1
+        from profile_lifecycle_operations
+        where owner_id = v_owner and operation_id = p_operation_id
+    ) into v_replayed;
 
-    v_updated := coalesce((p_profile ->> 'updatedAt')::bigint, 0);
-    if found and v_updated < v_existing.updated_at then
+    if v_exists and v_replayed and v_existing.last_operation_id is distinct from p_operation_id then
         return jsonb_build_object(
             'profileId', v_existing.id,
             'name', v_existing.name,
@@ -188,7 +208,39 @@ begin
         );
     end if;
 
-    if found then
+    if v_exists and v_existing.last_operation_id = p_operation_id then
+        return jsonb_build_object(
+            'profileId', v_existing.id,
+            'name', v_existing.name,
+            'emoji', v_existing.emoji,
+            'colorIdx', v_existing.color_idx,
+            'isDefault', v_existing.is_default,
+            'createdAt', v_existing.created_at,
+            'updatedAt', v_existing.updated_at,
+            'deletedAt', v_existing.deleted_at,
+            'lifecycleLsn', v_existing.profile_lifecycle_lsn,
+            'cached', true
+        );
+    end if;
+
+    v_updated := coalesce((p_profile ->> 'updatedAt')::bigint, 0);
+    if v_exists and v_updated < v_existing.updated_at then
+        return jsonb_build_object(
+            'profileId', v_existing.id,
+            'name', v_existing.name,
+            'emoji', v_existing.emoji,
+            'colorIdx', v_existing.color_idx,
+            'isDefault', v_existing.is_default,
+            'createdAt', v_existing.created_at,
+            'updatedAt', v_existing.updated_at,
+            'deletedAt', v_existing.deleted_at,
+            'lifecycleLsn', v_existing.profile_lifecycle_lsn,
+            'cached', false,
+            'stale', true
+        );
+    end if;
+
+    if v_exists then
         update sync_profiles set
             name = v_name,
             emoji = nullif(p_profile ->> 'emoji', ''),
@@ -213,7 +265,7 @@ begin
     end if;
 
     select deleted_at into v_deleted from sync_profiles where owner_id = v_owner and id = v_id;
-    return jsonb_build_object(
+    v_result := jsonb_build_object(
         'profileId', v_id,
         'name', v_name,
         'emoji', nullif(p_profile ->> 'emoji', ''),
@@ -225,6 +277,14 @@ begin
         'lifecycleLsn', v_lsn,
         'cached', false
     );
+
+    -- The ledger remembers what the operation produced, so a repeat of this operation
+    -- is recognised even after a newer operation has landed on the profile.
+    insert into profile_lifecycle_operations (owner_id, operation_id, result)
+    values (v_owner, p_operation_id, v_result)
+    on conflict (owner_id, operation_id) do nothing;
+
+    return v_result;
 end;
 $fn$;
 
