@@ -86,7 +86,7 @@ class BackupKeepExistingChainTest {
             val base =
                 writeArchive(
                     BackupPayload(
-                        schemaVersion = BackupFormat.SCHEMA_VERSION,
+                        schemaVersion = BackupFormat.json_schema_version,
                         tasks = listOf(member("task-s1", "the account's member", "series-1")),
                     ),
                     "base.zip",
@@ -97,7 +97,7 @@ class BackupKeepExistingChainTest {
                 changes =
                     listOf(
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             tasks = listOf(member("task-s2", "the archive's other member", "series-1")),
                         ),
                     ),
@@ -131,7 +131,7 @@ class BackupKeepExistingChainTest {
             val base =
                 writeArchive(
                     BackupPayload(
-                        schemaVersion = BackupFormat.SCHEMA_VERSION,
+                        schemaVersion = BackupFormat.json_schema_version,
                         tasks = listOf(member("task-s2", "the archive's other member", "series-1")),
                     ),
                     "base.zip",
@@ -142,7 +142,7 @@ class BackupKeepExistingChainTest {
                 changes =
                     listOf(
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             tasks = listOf(member("task-s1", "the account's member", "series-1")),
                         ),
                     ),
@@ -175,7 +175,7 @@ class BackupKeepExistingChainTest {
             restore(
                 writeArchive(
                     BackupPayload(
-                        schemaVersion = BackupFormat.SCHEMA_VERSION,
+                        schemaVersion = BackupFormat.json_schema_version,
                         tasks =
                             listOf(
                                 member("task-s2", "the archive's other member", "series-1"),
@@ -223,7 +223,7 @@ class BackupKeepExistingChainTest {
             restore(
                 writeArchive(
                     BackupPayload(
-                        schemaVersion = BackupFormat.SCHEMA_VERSION,
+                        schemaVersion = BackupFormat.json_schema_version,
                         tasks =
                             listOf(
                                 member("task-s2", "the archive's other member", "series-1"),
@@ -254,7 +254,7 @@ class BackupKeepExistingChainTest {
         val path =
             writeArchive(
                 BackupPayload(
-                    schemaVersion = BackupFormat.SCHEMA_VERSION,
+                    schemaVersion = BackupFormat.json_schema_version,
                     tasks = listOf(member("task-s1", "the account's member", "series-1")),
                 ),
                 "seed.zip",
@@ -262,6 +262,124 @@ class BackupKeepExistingChainTest {
         val restored = importer().import(ImportOptions(sourcePath = path, targetUserId = owner))
         assertTrue(restored.isSuccess, "the seed restore failed: ${restored.exceptionOrNull()}")
     }
+
+    /**
+     * The change behind the base carries the newer version of a task.
+     *
+     * The account does not have the task, so the task is the restore's to
+     * write — and the chain is applied in order: the base writes the task, and
+     * the change behind it writes it again, in the version the change carries.
+     * The task the account does not have ends up in the version the change
+     * says, which is the state the archive was in when it was made.
+     */
+    @Test
+    fun `a change behind the base carries the newer version of a task`() =
+        runTest {
+            val base =
+                writeArchive(
+                    BackupPayload(
+                        schemaVersion = BackupFormat.json_schema_version,
+                        tasks = listOf(member("task-1", "Old", null)),
+                    ),
+                    "base.zip",
+                )
+
+            restore(
+                base,
+                changes =
+                    listOf(
+                        BackupPayload(
+                            schemaVersion = BackupFormat.json_schema_version,
+                            tasks = listOf(member("task-1", "New", null)),
+                        ),
+                    ),
+            )
+
+            assertEquals(
+                "New",
+                task("task-1").title,
+                "the task the account does not have must end up in the version the change carries",
+            )
+        }
+
+    /**
+     * The change behind the base carries the newer version of a note.
+     *
+     * The same rule, for another writer: a note is written with an upsert, so
+     * the second write of the note is the update the change carries.
+     */
+    @Test
+    fun `a change behind the base carries the newer version of a note`() =
+        runTest {
+            val base =
+                writeArchive(
+                    BackupPayload(
+                        schemaVersion = BackupFormat.json_schema_version,
+                        notes = listOf(note("note-1", "Old note")),
+                    ),
+                    "base.zip",
+                )
+
+            restore(
+                base,
+                changes =
+                    listOf(
+                        BackupPayload(
+                            schemaVersion = BackupFormat.json_schema_version,
+                            notes = listOf(note("note-1", "New note")),
+                        ),
+                    ),
+            )
+
+            assertEquals(
+                "New note",
+                db
+                    .noteDao()
+                    .listAllForUser(owner.value)
+                    .single { it.id == "note-1" }
+                    .title,
+                "the note the account does not have must end up in the version the change carries",
+            )
+        }
+
+    /**
+     * The account's own task keeps its own version.
+     *
+     * The rule above is about the rows the account does *not* have. The row it
+     * does have is left alone: the restore was asked to keep it, and the
+     * change's version of it is not the archive's to put there.
+     */
+    @Test
+    fun `the account's own task keeps its own version`() =
+        runTest {
+            seedAccount()
+
+            val base =
+                writeArchive(
+                    BackupPayload(
+                        schemaVersion = BackupFormat.json_schema_version,
+                        tasks = listOf(member("task-s1", "Old", "series-1")),
+                    ),
+                    "base.zip",
+                )
+
+            restore(
+                base,
+                changes =
+                    listOf(
+                        BackupPayload(
+                            schemaVersion = BackupFormat.json_schema_version,
+                            tasks = listOf(member("task-s1", "New", "series-1")),
+                        ),
+                    ),
+            )
+
+            assertEquals(
+                "the account's member",
+                task("task-s1").title,
+                "the task the account holds must keep the account's version",
+            )
+        }
 
     /** A task row of the archive, a member of a series or a task of its own. */
     private fun member(
@@ -273,6 +391,17 @@ class BackupKeepExistingChainTest {
         title = title,
         seriesId = seriesId,
         recurrenceRule = if (seriesId == null) null else "FREQ=WEEKLY",
+        createdAt = now,
+        updatedAt = now,
+    )
+
+    /** A note row of the archive. */
+    private fun note(
+        id: String,
+        title: String,
+    ) = NoteDto(
+        id = id,
+        title = title,
         createdAt = now,
         updatedAt = now,
     )
@@ -298,13 +427,22 @@ class BackupKeepExistingChainTest {
                 userId = owner,
                 payloadBytes = payloadBytes,
                 counts = BackupDomain.countsOf(payload),
+                payloadEncoding = BackupPayloadEncoding.JSON,
             )
         val manifestBytes =
             StableJson
                 .encodeToString(BackupManifest.serializer(), manifest)
                 .encodeToByteArray()
         val path = File(fixture.directory(), name).absolutePath
-        val written = JvmBackupCodec().export(manifestBytes, payloadBytes, emptyList(), path, fs)
+        val written =
+            JvmBackupCodec().export(
+                manifestBytes,
+                payloadBytes,
+                BackupFormat.ENTRY_JSON_PAYLOAD,
+                emptyList(),
+                path,
+                fs,
+            )
         assertTrue(written.isSuccess, "the archive was not written: ${written.exceptionOrNull()}")
         return path
     }
@@ -333,7 +471,7 @@ class BackupKeepExistingChainTest {
     private fun change(payload: BackupPayload): ByteArray {
         val delta =
             BackupDelta(
-                schemaVersion = BackupFormat.SCHEMA_VERSION,
+                schemaVersion = BackupFormat.json_schema_version,
                 cursor = now,
                 payload = payload,
             )

@@ -1,0 +1,27 @@
+{
+  "phase": "background",
+  "device": {
+    "manufacturer": "Google",
+    "model": "sdk_gphone64_x86_64",
+    "device": "emu64xa",
+    "androidRelease": "16",
+    "sdkInt": 36,
+    "fingerprint": "google\/sdk_gphone64_x86_64\/emu64xa:16\/BE2A.250530.026.D1\/13818094:user\/release-keys",
+    "gmsVersion": "26.48.32 (260800-1038320082)",
+    "aicorePackagePresent": false,
+    "supportedAbis": "x86_64,arm64-v8a"
+  },
+  "startedAt": 1797410285395,
+  "backgroundProbe": {
+    "where": "background",
+    "latencyMs": 303,
+    "exception": "com.google.mlkit.genai.common.GenAiException",
+    "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+    "errorCode": -101,
+    "errorName": "AICORE_INCOMPATIBLE",
+    "aiCoreErrorCode": 0,
+    "aiCoreErrorType": 0,
+    "retryDelaySeconds": 0
+  },
+  "finishedAt": 1797410288732
+}

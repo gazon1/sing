@@ -1586,13 +1586,75 @@ class CarrierRefusesUnreachableTest(unittest.TestCase):
                 free.append(scenario_id)
         return free, carried
 
+    def _desktop_unreachable(self) -> list[str]:
+        """Desktop scenarios the specs say are unreachable.
+
+        Read from the specs rather than from a hard-coded id: the set moves as
+        the specs move, and a test pinned to one id stops checking the rule it
+        was written for.
+        """
+        from traceability.links import scan_all
+
+        specs = load_specs(self.SCENARIOS_DIR)
+        scan_all(specs, REPO_ROOT)
+        return sorted(
+            scenario_id
+            for scenario_id, spec in specs.items()
+            if spec.is_claimed
+            and Target.DESKTOP in spec.targets
+            and Target.DESKTOP in spec.unreachable
+        )
+
     def test_the_cli_refuses_an_unreachable_target_by_name(self):
+        # The refusal has two reasons, and this one is about a target the spec
+        # says is unreachable: a probe there would assert nothing, so the
+        # generator refuses before it writes anything.
+        #
+        # The subject is discovered, not named: the scenario this test used to
+        # pin (SYNC-OFFLINE-01) grew a desktop carrier in #3538 and became
+        # reachable, so naming it here would have made this test a tripwire for
+        # the next spec change instead of a check of the rule.
+        unreachable = self._desktop_unreachable()
+        self.assertTrue(
+            unreachable,
+            "no desktop scenario is unreachable any more — the refusal this "
+            "test checks has no subject left",
+        )
+        scenario_id = unreachable[0]
         result = self._run_carrier(
-            "SYNC-OFFLINE-01", "--target", "desktop", "--dry-run"
+            scenario_id, "--target", "desktop", "--dry-run"
         )
         self.assertEqual(result.returncode, 1)
         self.assertIn("недостижимый", result.stdout)
         self.assertNotIn("dry run, не записан", result.stdout)
+
+    def test_the_cli_refuses_to_overwrite_the_desktop_carrier_that_exists_now(self):
+        # The other refusal, and the one the new desktop carriers meet.
+        #
+        # SYNC-OFFLINE-01 and SYNC-PROFILES-01 grew desktop carriers in
+        # #3538, so the desktop tier of these scenarios is reachable *and*
+        # carried. The generator's answer changed with that: it used to say
+        # the tier was unreachable, and now it says the tier already carries a
+        # carrier and refuses to overwrite it. The test that pinned the old
+        # answer was asserting a world that no longer exists — the fix is the
+        # test, not the CLI.
+        for scenario_id, carrier in (
+            ("SYNC-OFFLINE-01", "SyncOffline01ScenarioTest.kt"),
+            ("SYNC-PROFILES-01", "SyncProfiles01ScenarioTest.kt"),
+        ):
+            with self.subTest(scenario=scenario_id):
+                result = self._run_carrier(
+                    scenario_id, "--target", "desktop", "--dry-run"
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(carrier, result.stdout)
+                self.assertIn("уже несёт", result.stdout)
+                self.assertIn("Перезапись запрещена", result.stdout)
+                # The tier is reachable now: the refusal is about the carrier
+                # that is there, not about the tier that is not.
+                self.assertNotIn("недостижимый", result.stdout)
+                # A refused carrier is not a generated one.
+                self.assertNotIn("dry run, не записан", result.stdout)
 
     def test_a_reachable_neighbour_of_an_unreachable_row_still_generates(self):
         # The classification is per target, not per scenario: a scenario that

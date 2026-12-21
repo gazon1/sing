@@ -336,7 +336,7 @@ def check_dependency_list_accuracy(root: Path) -> list[Violation]:
         "room",
         "koin",
         "kermit",
-        "koog",
+        "openai",
         "kotlinx-coroutines",
         "kotlinx-serialization",
         "kotlinx-datetime",

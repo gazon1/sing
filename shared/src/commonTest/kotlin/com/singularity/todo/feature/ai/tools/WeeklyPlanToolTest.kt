@@ -1,7 +1,5 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.prompt.Prompt
-import ai.koog.prompt.message.MessagePart
 import com.singularity.todo.core.platform.TimeZoneProvider
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.tasks.domain.logic.TaskSelection
@@ -73,25 +71,20 @@ class WeeklyPlanToolTest {
         )
 
     private fun tool(
-        executor: FakePlanExecutor,
+        completion: FakeCompletionPort,
         repo: FakeTaskRepository,
         clock: FakeClock = FakeClock(Instant.parse("2026-03-10T09:00:00Z")),
         stalenessDays: Int = 21,
     ) = WeeklyPlanTool(
-        promptExecutor = executor,
-        model = FakePlanExecutor.TEST_MODEL,
+        completionPort = completion,
+        models = FakeModelResolver(),
         taskRepository = repo,
         clock = clock,
         timeZoneProvider = zoneProvider,
         tasksSettingsRepository = FakeTasksSettingsRepository(stalenessDays),
     )
 
-    private fun promptText(prompt: Prompt): String =
-        prompt.messages.joinToString("\n") { message ->
-            message.parts.filterIsInstance<MessagePart.Text>().joinToString("") { it.text }
-        }
-
-    private fun textOf(executor: FakePlanExecutor): String = promptText(executor.lastPrompt!!)
+    private fun textOf(completion: FakeCompletionPort): String = completion.lastText!!
 
     @Test
     fun `the model receives task facts, not titles alone`() =
@@ -116,11 +109,11 @@ class WeeklyPlanToolTest {
                     blockedBy = setOf(TaskId("blocker")),
                 ),
             )
-            val executor = FakePlanExecutor("""{"items":[]}""")
+            val completion = FakeCompletionPort("""{"items":[]}""")
 
-            tool(executor, repo).execute(WeeklyPlanInput(selection = TaskSelection.ACTIVE_NOT_DEFERRED))
+            tool(completion, repo).execute(WeeklyPlanInput(selection = TaskSelection.ACTIVE_NOT_DEFERRED))
 
-            val text = textOf(executor)
+            val text = textOf(completion)
             listOf(
                 "\"id\":\"overdue\"",
                 "\"title\":\"Ship report\"",
@@ -144,12 +137,12 @@ class WeeklyPlanToolTest {
             // Undated and untouched for nine days: stagnant under a zero-day window,
             // fine under the 21-day default a stored 0 means.
             repo.add(task(id = "undated", title = "Undated"))
-            val executor = FakePlanExecutor("""{"items":[]}""")
+            val completion = FakeCompletionPort("""{"items":[]}""")
 
-            tool(executor, repo, stalenessDays = 0)
+            tool(completion, repo, stalenessDays = 0)
                 .execute(WeeklyPlanInput(selection = TaskSelection.ACTIVE_NOT_DEFERRED))
 
-            val text = textOf(executor)
+            val text = textOf(completion)
             assertTrue(text.contains("\"health\":\"fine\""), text)
             assertFalse(text.contains("\"health\":\"stagnant\""), text)
         }
@@ -177,11 +170,11 @@ class WeeklyPlanToolTest {
             repeat(55) { index ->
                 repo.add(task(id = "t-" + index.toString().padStart(2, '0'), title = "Task $index"))
             }
-            val executor = FakePlanExecutor("""{"items":[]}""")
+            val completion = FakeCompletionPort("""{"items":[]}""")
 
-            tool(executor, repo).execute(WeeklyPlanInput(selection = TaskSelection.ACTIVE_NOT_DEFERRED))
+            tool(completion, repo).execute(WeeklyPlanInput(selection = TaskSelection.ACTIVE_NOT_DEFERRED))
 
-            val text = textOf(executor)
+            val text = textOf(completion)
             assertTrue(text.contains("5 more task(s)"), text)
             assertEquals(50, Regex("\"id\":\"t-").findAll(text).count())
         }
@@ -217,11 +210,11 @@ class WeeklyPlanToolTest {
                     completedAt = Instant.parse("2026-03-09T12:00:00Z"),
                 ),
             )
-            val executor = FakePlanExecutor("""{"items":[]}""")
+            val completion = FakeCompletionPort("""{"items":[]}""")
             val tool =
                 WeeklyPlanTool(
-                    promptExecutor = executor,
-                    model = FakePlanExecutor.TEST_MODEL,
+                    completionPort = completion,
+                    models = FakeModelResolver(),
                     taskRepository = repo,
                     clock = clock,
                     timeZoneProvider = localProvider,
@@ -230,7 +223,7 @@ class WeeklyPlanToolTest {
 
             tool.execute(WeeklyPlanInput(mode = PlanMode.EVENING))
 
-            val text = textOf(executor)
+            val text = textOf(completion)
             assertTrue(text.contains("Today: 2026-03-10 (time zone: Europe/Berlin)"), text)
             assertTrue(text.contains("Completed today (JSON)"), text)
             assertTrue(text.contains("\"title\":\"Finished tonight\""), text)
@@ -265,11 +258,11 @@ class WeeklyPlanToolTest {
                     completedAt = Instant.parse("2026-03-10T08:00:00Z"),
                 ),
             )
-            val executor = FakePlanExecutor("""{"items":[]}""")
+            val completion = FakeCompletionPort("""{"items":[]}""")
 
-            tool(executor, repo).execute(WeeklyPlanInput(mode = PlanMode.EVENING))
+            tool(completion, repo).execute(WeeklyPlanInput(mode = PlanMode.EVENING))
 
-            val text = textOf(executor)
+            val text = textOf(completion)
             listOf(
                 "Open task",
                 "Late task",
@@ -296,11 +289,11 @@ class WeeklyPlanToolTest {
                     ),
                 )
             }
-            val executor = FakePlanExecutor("""{"items":[]}""")
+            val completion = FakeCompletionPort("""{"items":[]}""")
 
-            tool(executor, repo).execute(WeeklyPlanInput(mode = PlanMode.EVENING))
+            tool(completion, repo).execute(WeeklyPlanInput(mode = PlanMode.EVENING))
 
-            val text = textOf(executor)
+            val text = textOf(completion)
             assertEquals(50, Regex("\"completedAt\":\"").findAll(text).count())
             assertTrue(text.contains("5 more task(s) completed today"), text)
         }
@@ -315,18 +308,18 @@ class WeeklyPlanToolTest {
                     completedAt = Instant.parse("2026-03-10T08:00:00Z"),
                 ),
             )
-            val executor = FakePlanExecutor("""{"items":[]}""")
+            val completion = FakeCompletionPort("""{"items":[]}""")
 
-            tool(executor, repo).execute(WeeklyPlanInput())
+            tool(completion, repo).execute(WeeklyPlanInput())
 
-            assertFalse(textOf(executor).contains("Completed today (JSON)"))
+            assertFalse(textOf(completion).contains("Completed today (JSON)"))
         }
 
     @Test
     fun `the answer becomes focus items, sections and the first action`() =
         runTest {
-            val executor =
-                FakePlanExecutor(
+            val completion =
+                FakeCompletionPort(
                     """
                     {"items":["Ship report","Publish release"],
                      "sections":[{"title":"Needs attention","items":["Ship report — overdue 2 days"]}],
@@ -337,7 +330,7 @@ class WeeklyPlanToolTest {
             val output =
                 Json.decodeFromString(
                     WeeklyPlanOutput.serializer(),
-                    tool(executor, FakeTaskRepository()).execute(WeeklyPlanInput(tasks = listOf("Ship report"))),
+                    tool(completion, FakeTaskRepository()).execute(WeeklyPlanInput(tasks = listOf("Ship report"))),
                 )
 
             assertEquals(listOf("Ship report", "Publish release"), output.items)
@@ -348,12 +341,12 @@ class WeeklyPlanToolTest {
     @Test
     fun `an old bare list is still read as the focus set`() =
         runTest {
-            val executor = FakePlanExecutor("""["One","Two"]""")
+            val completion = FakeCompletionPort("""["One","Two"]""")
 
             val output =
                 Json.decodeFromString(
                     WeeklyPlanOutput.serializer(),
-                    tool(executor, FakeTaskRepository()).execute(WeeklyPlanInput(tasks = listOf("One", "Two"))),
+                    tool(completion, FakeTaskRepository()).execute(WeeklyPlanInput(tasks = listOf("One", "Two"))),
                 )
 
             assertEquals(listOf("One", "Two"), output.items)
@@ -363,12 +356,12 @@ class WeeklyPlanToolTest {
     @Test
     fun `an unreadable answer is an empty plan, not a crash`() =
         runTest {
-            val executor = FakePlanExecutor("not json at all")
+            val completion = FakeCompletionPort("not json at all")
 
             val output =
                 Json.decodeFromString(
                     WeeklyPlanOutput.serializer(),
-                    tool(executor, FakeTaskRepository()).execute(WeeklyPlanInput()),
+                    tool(completion, FakeTaskRepository()).execute(WeeklyPlanInput()),
                 )
 
             assertTrue(output.items.isEmpty())
@@ -377,20 +370,20 @@ class WeeklyPlanToolTest {
     @Test
     fun `a provider failure is not swallowed`() =
         runTest {
-            val executor = FakePlanExecutor(answer = "", failure = IllegalStateException("no api key"))
+            val completion = FakeCompletionPort(answer = "", failure = IllegalStateException("no api key"))
 
             assertFailsWith<IllegalStateException> {
-                tool(executor, FakeTaskRepository()).execute(WeeklyPlanInput())
+                tool(completion, FakeTaskRepository()).execute(WeeklyPlanInput())
             }
         }
 
     @Test
     fun `cancellation propagates`() =
         runTest {
-            val executor = FakePlanExecutor(answer = "", failure = CancellationException("cancelled"))
+            val completion = FakeCompletionPort(answer = "", failure = CancellationException("cancelled"))
 
             assertFailsWith<CancellationException> {
-                tool(executor, FakeTaskRepository()).execute(WeeklyPlanInput())
+                tool(completion, FakeTaskRepository()).execute(WeeklyPlanInput())
             }
         }
 }

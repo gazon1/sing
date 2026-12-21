@@ -125,9 +125,8 @@ today's code. Supersede it:
    Use "in part" when only one section of the old decision still holds — that is the
    common case, and a blanket `superseded` hides decisions that are still in force.
 
-`scripts/check-doc-dead-refs.py` understands these banners: references inside one are
-reported as *historical* rather than *dead*, so a superseded ADR can still name files it
-described at the time.
+References inside such a banner are read as *historical* rather than *dead*, so a
+superseded ADR can still name files it described at the time.
 
 **A retired artifact also gets a banner.** When a skill, class or script is removed, the
 ADRs that described it are not wrong — they were right. Say so at the top rather than
@@ -136,7 +135,7 @@ letting the next agent trust a path that no longer exists.
 #### Validating the corpus
 
 ```bash
-just docs-audit        # frontmatter, doc sizes, dead refs, digest
+just docs-audit        # licence boundary, provenance, digest
 ```
 
 That covers the mechanical checks. Two things it cannot see, worth a glance whenever you
@@ -220,7 +219,6 @@ guesses:
 ```
 just adr new <slug> <title> [tag ...]
 just adr list
-just adr validate   # runs scripts/check_adr_status.py
 ```
 
 In CI the distribution is built with `./gradlew :adr-cli:installDist` and its
@@ -260,7 +258,8 @@ This skill replaced 7 narrow skills created in a single session:
 - `singularity-todo-secret-migration`
 - `singularity-todo-koog-test-workarounds`
 - `singularity-todo-koog-both-platforms`
-- the updated `singularity-todo-koog-agent`
+- the updated `singularity-todo-koog-agent` (now `singularity-todo-ai-agent`, after the agent
+  framework was removed — ADR `2026-12-16-koog-removal-migration`)
 - the updated `singularity-todo-koin-dsl`
 
 Each of those was a one-shot skill for one refactor. The information is preserved — as dated entries in `docs/decisions/`. The digest is the new entry point.
@@ -287,9 +286,7 @@ machine-readable output; exit code `2` means the command line was wrong,
 | `singularity-adr read <slug>` | one decision, with its body |
 | `singularity-adr search <query>` | find decisions by title, tags or body |
 | `singularity-adr update <slug> <status> [by]` | change status, never the body (#509) |
-| `singularity-adr stale [--days N] [--status S]` | what the gate will reject next (#521) |
-| `singularity-adr prune [--keep slug]` | uncited decisions, never deleted (#525) |
-| `singularity-adr validate` | run the repository's ADR status gate |
+| `singularity-adr stale [--days N] [--status S]` | decisions past the review threshold (#521) |
 | `singularity-adr version [--check]` | which build this is, and does it match the checkout |
 
 Global flags:
@@ -314,11 +311,10 @@ below are the same strings the server sends, so they cannot drift.
 #### Before you push
 
 ```bash
-just adr validate   # what check_adr_status.py will enforce
-just adr stale      # decisions the gate will reject next push
+just adr stale      # decisions past the review threshold
 ```
 
-Both wrap the repository's own Python gates rather than reimplementing them, so a
+`prune` wraps the repository's own Python gate rather than reimplementing it, so a
 preview and the gate cannot disagree.
 
 <!-- END GENERATED: adr-tools -->

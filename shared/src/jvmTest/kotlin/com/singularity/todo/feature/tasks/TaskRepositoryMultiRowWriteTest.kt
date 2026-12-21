@@ -646,6 +646,11 @@ class TaskRepositoryMultiRowWriteTest {
             started.complete(Unit)
             return delegate.write(block)
         }
+
+        override suspend fun <R> writeWithAfterCommit(block: suspend ((suspend () -> Unit) -> Unit) -> R): R {
+            started.complete(Unit)
+            return delegate.writeWithAfterCommit(block)
+        }
     }
 
     /**

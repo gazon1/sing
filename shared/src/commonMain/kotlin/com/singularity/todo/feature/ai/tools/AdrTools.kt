@@ -1,8 +1,8 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.serialization.TypeToken
+import com.singularity.todo.core.ai.JsonTool
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
 // ─── Tools ─────────────────────────────────────────────────────────────────────
@@ -11,11 +11,7 @@ import kotlinx.serialization.json.Json
 data class ListAdrsInput(val limit: Int = 50)
 
 class ListAdrsTool(private val storage: AdrStorage) :
-    SimpleTool<ListAdrsInput>(
-        TypeToken.of(ListAdrsInput::class.java),
-        NAME,
-        DESCRIPTION,
-    ) {
+    JsonTool<ListAdrsInput>(ListAdrsInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: ListAdrsInput): String {
         val adrs = storage.listAdrs().take(args.limit)
         return Json.encodeToString(
@@ -34,11 +30,7 @@ class ListAdrsTool(private val storage: AdrStorage) :
 data class ReadAdrInput(val slug: String)
 
 class ReadAdrTool(private val storage: AdrStorage) :
-    SimpleTool<ReadAdrInput>(
-        TypeToken.of(ReadAdrInput::class.java),
-        NAME,
-        DESCRIPTION,
-    ) {
+    JsonTool<ReadAdrInput>(ReadAdrInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: ReadAdrInput): String {
         val adr =
             storage.readAdr(args.slug)
@@ -62,11 +54,7 @@ class ReadAdrTool(private val storage: AdrStorage) :
 data class WriteAdrInput(val slug: String, val title: String, val tags: List<String> = emptyList(), val body: String)
 
 class WriteAdrTool(private val storage: AdrStorage) :
-    SimpleTool<WriteAdrInput>(
-        TypeToken.of(WriteAdrInput::class.java),
-        NAME,
-        DESCRIPTION,
-    ) {
+    JsonTool<WriteAdrInput>(WriteAdrInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: WriteAdrInput): String {
         val path = storage.writeAdr(args.slug, args.title, args.tags, args.body)
         return Json.encodeToString(
@@ -108,11 +96,7 @@ data class UpdateAdrInput(val slug: String, val status: String, val supersededBy
 
 /** The `update_adr` MCP tool — the write-side half of [AdrStorage.updateAdr] (#511). */
 class UpdateAdrTool(private val storage: AdrStorage) :
-    SimpleTool<UpdateAdrInput>(
-        TypeToken.of(UpdateAdrInput::class.java),
-        NAME,
-        DESCRIPTION,
-    ) {
+    JsonTool<UpdateAdrInput>(UpdateAdrInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: UpdateAdrInput): String {
         val path = storage.updateAdr(args.slug, args.status, args.supersededBy)
         return Json.encodeToString(
@@ -141,12 +125,7 @@ class UpdateAdrTool(private val storage: AdrStorage) :
     }
 }
 
-class ListOpenDeferredTool(private val storage: AdrStorage) :
-    SimpleTool<Unit>(
-        TypeToken.of(Unit::class.java),
-        NAME,
-        DESCRIPTION,
-    ) {
+class ListOpenDeferredTool(private val storage: AdrStorage) : JsonTool<Unit>(Unit.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: Unit): String {
         val entries = storage.listOpenDeferred()
         return Json.encodeToString(
@@ -181,11 +160,7 @@ data class SearchDecisionsInput(
  * visible without opening the document.
  */
 class SearchDecisionsTool(private val storage: AdrStorage) :
-    SimpleTool<SearchDecisionsInput>(
-        TypeToken.of(SearchDecisionsInput::class.java),
-        NAME,
-        DESCRIPTION,
-    ) {
+    JsonTool<SearchDecisionsInput>(SearchDecisionsInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: SearchDecisionsInput): String {
         val envelope = storage.search.searchDecisions(args.query, args.limit, SearchKind.from(args.kind))
         return Json.encodeToString(SearchEnvelope.serializer(), envelope)

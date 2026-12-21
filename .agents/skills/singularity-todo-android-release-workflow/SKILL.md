@@ -139,7 +139,6 @@ Example:
 
 ```proguard
 # Added by R8 iterative fix
--dontwarn ai.koog.utils.io.Coroutines_jvmKt
 -dontwarn com.google.auto.value.AutoValue$Builder
 -dontwarn com.google.auto.value.AutoValue$CopyAnnotations
 -dontwarn com.google.auto.value.AutoValue
@@ -158,7 +157,6 @@ Repeat until no new missing-class warnings appear.
 
 | Library | Rule |
 |---------|------|
-| Koog (ai.koog.*) | `-dontwarn ai.koog.**` |
 | OpenTelemetry | `-dontwarn io.opentelemetry.**` |
 | AutoValue | `-dontwarn com.google.auto.value.**` |
 | Ktor debug detectors | `-dontwarn org.slf4j.**` |
@@ -179,8 +177,6 @@ Repeat until no new missing-class warnings appear.
 -keepclassmembers class * { @kotlinx.serialization.Serializable <fields>; }
 -keepclasseswithmembers class * { kotlinx.serialization.KSerializer serializer(...); }
 
-# Koog
--keep class ai.koog.** { *; }
 ```
 
 ## Release Checklist

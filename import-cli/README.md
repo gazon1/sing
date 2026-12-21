@@ -240,7 +240,7 @@ Constraints:
 ./gw :import-cli:installDist
 ```
 
-Measured on 2026-12-14 (commit `fee29e68`, clean install): **200 MB, 312 jars**. The size is the cost of `:import-cli` depending on `:shared`: the distribution carries the Compose Desktop runtime, the Koog/OpenAI stack, Room/SQLite, and `material-icons-extended` even though the CLI only uses the backup/model/domain surface. Largest jars:
+Measured on 2026-12-14 (commit `fee29e68`, clean install): **200 MB, 312 jars**. The size is the cost of `:import-cli` depending on `:shared`: the distribution carries the Compose Desktop runtime, the OpenAI client stack, Room/SQLite, and `material-icons-extended` even though the CLI only uses the backup/model/domain surface. Largest jars:
 
 | Jar | Size |
 |---|---:|

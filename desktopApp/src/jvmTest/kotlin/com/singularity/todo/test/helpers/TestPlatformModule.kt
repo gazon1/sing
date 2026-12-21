@@ -31,7 +31,9 @@ import com.singularity.todo.core.observability.JvmCrashReportingPort
 import com.singularity.todo.core.observability.ToolCallEvent
 import com.singularity.todo.core.observability.ToolCallLog
 import com.singularity.todo.core.observability.ToolCallRecorder
+import com.singularity.todo.core.platform.DeviceMetadata
 import com.singularity.todo.core.platform.HostEnvironmentPort
+import com.singularity.todo.core.platform.JvmDeviceMetadata
 import com.singularity.todo.core.platform.JvmHostEnvironment
 import com.singularity.todo.core.platform.haptics.Haptic
 import com.singularity.todo.core.platform.haptics.createHaptic
@@ -57,6 +59,9 @@ import com.singularity.todo.feature.calendarSync.work.NoopCalendarSyncWorkSchedu
 import com.singularity.todo.feature.pomodoro.PomodoroConfig
 import com.singularity.todo.feature.pomodoro.PomodoroTaskListProvider
 import com.singularity.todo.feature.pomodoro.PomodoroTimer
+import com.singularity.todo.feature.reminders.CrossProcessReminderLock
+import com.singularity.todo.feature.reminders.ProcessLocalReminderLock
+import com.singularity.todo.feature.reminders.ReminderArming
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.test.fakes.FakeAppDatabase
 import com.singularity.todo.test.fakes.FakeAuthRepository
@@ -153,6 +158,10 @@ private fun testDataLayerModule(): Module =
         single { get<AppDatabase>().remoteConfigCacheDao() }
         single { get<AppDatabase>().attachmentDao() }
         single { get<AppDatabase>().attachmentCleanupDao() }
+        // The journal of the work a profile wipe owes outside the database: the
+        // production platform module binds it, so the test module has to bind it
+        // too — `TestPlatformModuleParityTest` is the one that says so.
+        single { get<AppDatabase>().profileCleanupObligationDao() }
         single { get<AppDatabase>().reminderDao() }
         single { get<AppDatabase>().projectReminderDao() }
         single { get<AppDatabase>().checklistDao() }
@@ -321,6 +330,8 @@ private fun testOsPortModule(): Module =
         // properties and touches nothing else, so a fake would only be a way to be wrong.
         single<HostEnvironmentPort> { JvmHostEnvironment() }
 
+        single<DeviceMetadata> { JvmDeviceMetadata() }
+
         // Inert for the rest, because their production forms are exactly what a test must
         // not start: `JvmBackgroundWorkScheduler` and both `DelayLoop*PeriodicTrigger`s
         // resolve a `CoroutineScope` and run a delay loop that outlives its own class and
@@ -361,7 +372,17 @@ private fun testOsPortModule(): Module =
         // ─── Schedulers ─────────────────────────────────────────────────────────
         // NoopCalendarSyncRepository / NoopCalendarProvider are JVM-ready production
         // classes, so they are reused rather than re-faked.
-        single<ReminderScheduler> { InertReminderScheduler() }
+        // One instance, two views: the port the rest of the app asks, and the narrow one
+        // the launch-time re-arm asks. The production module binds them the same way, so
+        // a test graph sees the same scheduler the app does.
+        single<ReminderArming> { InertReminderScheduler() }
+        single<ReminderScheduler> { get<ReminderArming>() }
+        // The reminder lock of the Desktop is a lock file; a test that only builds the
+        // graph does not need one, and a file lock would put a real file on the
+        // developer's machine. The inert implementation has the same contract and
+        // serializes nothing across processes — which is what a test that never starts a
+        // second process needs.
+        single<CrossProcessReminderLock> { ProcessLocalReminderLock }
         // Inert, not the real `JvmSyncWorkScheduler`: on Desktop the real one hands work to
         // a `BackgroundWorkScheduler`, which starts a daemon loop that would outlive the test.
         // See [InertSyncWorkScheduler] for why this seam has two spellings rather than one.

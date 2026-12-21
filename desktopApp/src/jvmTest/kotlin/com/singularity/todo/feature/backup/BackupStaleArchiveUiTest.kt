@@ -79,7 +79,7 @@ class BackupStaleArchiveUiTest {
                             onBack = {},
                             onCreateBackup = {},
                             onSelectRestoreFile = {},
-                            onRestore = {},
+                            onRestore = { _, _ -> },
                             onDelete = {},
                             onPush = { _, _ -> },
                             onSaveToFile = {},
@@ -88,7 +88,7 @@ class BackupStaleArchiveUiTest {
                             onShareSettingsJson = {},
                             onImportSettings = {},
                             onLoadRemoteBackups = {},
-                            onRestoreFromCloud = { _, _ -> },
+                            onRestoreFromCloud = { _, _, _ -> },
                             onAuthorizeScheduledBackup = {},
                         )
                     }
@@ -168,7 +168,7 @@ class BackupStaleArchiveUiTest {
                             onBack = {},
                             onCreateBackup = {},
                             onSelectRestoreFile = {},
-                            onRestore = {},
+                            onRestore = { _, _ -> },
                             onDelete = {},
                             onPush = { _, _ -> },
                             onSaveToFile = {},
@@ -177,7 +177,7 @@ class BackupStaleArchiveUiTest {
                             onShareSettingsJson = {},
                             onImportSettings = {},
                             onLoadRemoteBackups = {},
-                            onRestoreFromCloud = { _, _ -> },
+                            onRestoreFromCloud = { _, _, _ -> },
                             onAuthorizeScheduledBackup = {},
                         )
                     }

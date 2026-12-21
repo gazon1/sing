@@ -59,10 +59,9 @@ Console вместе с приватным ключом и ничего не г�
 | minSdk / targetSdk | `26` / `36` |
 | Остальные ассеты релиза | `singularity-0.2.2-linux-x64.deb`, `singularity-0.2.2-linux-x64.rpm`, `MANIFEST.txt`, `SHA256SUMS.txt` |
 
-MSI в релизе нет: у репозитория нет сертификата подписи Windows
-(`WINDOWS_CERT_BASE64` / `WINDOWS_CERT_PASSWORD`), джоб `desktop-windows` на теге
-пропускается, а `publish` собирает релиз из того, что есть (см. ADR
-`2026-11-19-a-release-without-a-windows-certificate-still-ships.md`). На загрузку в
+MSI в релизе нет: у репозитория нет сертификата подписи Windows, поэтому релиз
+не содержит Windows-установщика вовсе (см. ADR
+`2026-12-19-the-release-ships-no-windows-installer.md`). На загрузку в
 RuStore это не влияет — в магазин идёт APK.
 
 APK **не пересобирать и не переподписывать**: берётся ровно тот файл, который собрал

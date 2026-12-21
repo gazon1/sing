@@ -2,7 +2,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
-    alias(libs.plugins.androidMultiplatformLibrary)
+    id("com.android.kotlin.multiplatform.library")
     alias(libs.plugins.kotlinxSerialization)
     alias(libs.plugins.detekt)
 }
@@ -12,13 +12,13 @@ plugins {
  *
  * This module is the whole reason `:adr-cli` used to ship 127 MB. It contained
  * `AdrStorage` and `AdrCorpusConfig`, and it sat downstream of `:shared`, which brings
- * Compose Material3, `material-icons-extended`, Room, SQLite, Koin and the Koog agent
+ * Compose Material3, `material-icons-extended`, Room, SQLite, Koin and the model client
  * stack. So `singularity-adr list` — reading markdown files — carried an application
  * runtime into its distribution, and started in 0.30 s where the Python gate it wraps
  * takes 0.08 s.
  *
- * The MCP tool adapters stayed in `:shared` (`AdrTools.kt`) because `SimpleTool` and
- * `TypeToken` are Koog types, and Koog is what pulls in the LLM client stack. That
+ * The MCP tool adapters stayed in `:shared` (`AdrTools.kt`) because the agent tool types
+ * live there, and they are what pull in the LLM client stack. That
  * split is the one place where "where does this belong" and "what does this cost"
  * point in opposite directions, and cost won.
  *

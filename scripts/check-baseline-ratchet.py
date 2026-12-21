@@ -25,10 +25,11 @@ Contract:
     base branch — the commit where this branch forked from `main`. A PR that
     grows the baseline fails, naming the delta.
   * The base branch is `origin/main`, then `main`; `--base` and
-    `SGATE_BASE_REF` override that. When neither exists (a shallow checkout,
-    a single-branch repository) the comparison falls back to `HEAD` and the
-    gate says so — the fallback is the file against itself, and that has to be
-    visible rather than silent.
+    `SGATE_BASE_REF` override that. A named base (through either route) is an
+    assertion that it exists: a missing ref or missing merge-base fails
+    closed. Only when no base is named and no default candidate exists (a
+    single-branch local repository) does the comparison fall back to `HEAD`,
+    and the gate says so visibly.
   * `git` is required. Without it the check fails loudly rather than skipping —
     a check that silently passes when it cannot run is the defect class this
     whole change is about.
@@ -140,6 +141,10 @@ _ACTIVE_FALSE_RE = re.compile(r"^\s+active:\s*false\s*$")
 
 class GitUnavailable(RuntimeError):
     """Raised when git is not available or the git command fails."""
+
+
+class UnmeasurableComparison(RuntimeError):
+    """Raised when a named base cannot be resolved to a merge-base."""
 
 
 def disabled_rules(config_text: str) -> dict[str, int]:
@@ -288,6 +293,11 @@ _BASE_CANDIDATES = (
     "refs/heads/main",
 )
 
+#: The revision a push event carries when the branch did not exist before the
+#: push: the all-zero SHA. It names no commit, so it is the absence of a
+#: baseline and not a comparison that found nothing wrong.
+_ZERO_REVISION = "0" * 40
+
 
 def _git(*args: str) -> subprocess.CompletedProcess[str]:
     try:
@@ -338,29 +348,53 @@ def resolve_comparison_ref(explicit: str | None) -> tuple[str, str]:
     debt the branch leaves behind. The difference is the branch's own growth,
     which is exactly what a ratchet is supposed to measure.
 
-    ## When there is no base branch
+    ## When a named base is missing
 
-    A shallow checkout has no `origin/main`, and a repository with one branch
-    has no merge-base to find. In that case the gate falls back to `HEAD` and
-    **says so**: a check that silently degrades to "compare the file with
-    itself" is the defect this change removes, so the fallback is announced
-    rather than taken quietly.
+    `--base` and `SGATE_BASE_REF` are claims that the comparison has a base.
+    A missing ref or a pair with no merge-base is an unmeasurable comparison,
+    not a pass and not a silent fallback to `HEAD`.
+
+    ## When no base is requested
+
+    A local repository with one branch and no named base has nothing to
+    compare against. That fallback to `HEAD` is announced, so "the file
+    against itself" is visible rather than silent.
     """
     if explicit:
         if not ref_exists(explicit):
-            return "HEAD", f"HEAD (the requested base '{explicit}' does not exist)"
+            raise UnmeasurableComparison(
+                f"the requested base '{explicit}' does not exist in this checkout"
+            )
         found = merge_base(explicit)
         if not found:
-            return "HEAD", f"HEAD (no merge-base with '{explicit}')"
+            raise UnmeasurableComparison(
+                f"the requested base '{explicit}' has no merge-base with HEAD"
+            )
         return found, f"merge-base({explicit}, HEAD) = {found[:12]}"
 
     from_env = os.environ.get("SGATE_BASE_REF", "").strip()
+    if from_env and _is_zero_revision(from_env):
+        # The first push of a branch has no previous revision: the event
+        # carries the zero SHA. The ratchet falls back to the base branches
+        # below and says so out loud - the absence of a baseline is not a
+        # measurement.
+        print(
+            "SGATE_BASE_REF is the zero revision — this push has no previous "
+            "revision, so the baseline is compared against the default base "
+            "branch instead",
+            file=sys.stderr,
+        )
+        from_env = ""
     if from_env:
         if not ref_exists(from_env):
-            return "HEAD", f"HEAD (SGATE_BASE_REF='{from_env}' does not exist)"
+            raise UnmeasurableComparison(
+                f"SGATE_BASE_REF='{from_env}' does not exist in this checkout"
+            )
         found = merge_base(from_env)
         if not found:
-            return "HEAD", f"HEAD (no merge-base with SGATE_BASE_REF='{from_env}')"
+            raise UnmeasurableComparison(
+                f"SGATE_BASE_REF='{from_env}' has no merge-base with HEAD"
+            )
         return found, f"merge-base({from_env}, HEAD) = {found[:12]}"
 
     for candidate in _BASE_CANDIDATES:
@@ -372,6 +406,11 @@ def resolve_comparison_ref(explicit: str | None) -> tuple[str, str]:
         return found, f"merge-base({candidate}, HEAD) = {found[:12]}"
 
     return "HEAD", "HEAD (no base branch found — the branch's own growth is invisible)"
+
+
+def _is_zero_revision(ref: str) -> bool:
+    """Whether the ref is the all-zero revision — the absence of a commit."""
+    return ref == _ZERO_REVISION
 
 
 def rule_of_entry(entry: str) -> str:
@@ -469,7 +508,8 @@ def suppressed_for_disabled(text: str, disabled: dict[str, int]) -> list[str]:
         "the branch the baseline is compared against. The comparison is made "
         "against the merge-base of this branch and that one, so the delta the "
         "gate measures is the branch's own work. Default: origin/main, then "
-        "main; SGATE_BASE_REF overrides it."
+        "main; SGATE_BASE_REF overrides it. A named base that cannot be "
+        "resolved fails closed."
     ),
 )
 @click.option(
@@ -545,7 +585,7 @@ def cli(
 
     try:
         comparison_ref, comparison_label = resolve_comparison_ref(base)
-    except GitUnavailable as exc:
+    except (GitUnavailable, UnmeasurableComparison) as exc:
         click.echo(f"ERROR: {exc}", err=True)
         raise ctx.exit(VALIDATION_FAILURE) from None
 

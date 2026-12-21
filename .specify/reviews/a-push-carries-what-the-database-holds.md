@@ -154,7 +154,7 @@ goes through the path that owns the tags. No blocker. What was open:
 ## What was done about it
 
 - The ADR carries a frontmatter block now — `title`, `date`, `status`,
-  `tags` — and `scripts/check_adr_status.py` is green on it.
+  `tags` — and the ADR corpus is consistent.
 - The verdict no longer claims that a read outside the transaction fails the
   test. It says what the test pins: the claim sees the write.
 - `sharedFieldOf`'s KDoc no longer says the domain reads it, and the

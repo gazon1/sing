@@ -1,14 +1,16 @@
 """Tests for the ADR CLI distribution path (#3646).
 
-The wrapper is gone. What is left is a distribution Gradle builds and two ways to
-reach it: a developer's `just adr`, and CI's installed distribution on `PATH`.
-Those two are what this file pins down, because a launcher that decides staleness by
+The wrapper is gone. What is left is a distribution Gradle builds and one way to
+reach it: a developer's `just adr`. CI does not build it - the corpus gate is a
+step of the `static` lane that runs the script the CLI delegates to. Those two
+are what this file pins down, because a launcher that decides staleness by
 itself is exactly what was removed:
 
   * no launcher remains that judges the binary's freshness with mtimes or a diff;
   * the developer's recipe builds with Gradle and then runs the built binary, so a
     clean checkout with no distribution yet is an ordinary case, not a special one;
-  * CI installs the distribution from the checkout and validates the corpus with it.
+  * CI validates the corpus with the script the CLI delegates to, and does not
+    build the distribution to do it.
 """
 
 import os
@@ -103,20 +105,33 @@ class DeveloperInvocationTest(unittest.TestCase):
 
 
 class CiDistributionTest(unittest.TestCase):
-    """CI validates the corpus with the distribution built from the checkout."""
+    """CI does not depend on the local ADR distribution.
 
-    def test_ci_installs_the_distribution(self):
-        workflow = CI_WORKFLOW.read_text(encoding='utf-8')
-        self.assertIn(':adr-cli:installDist', workflow)
-        self.assertIn('adr-cli/build/install/singularity-adr/bin', workflow)
+    The `adr-gate` job installed the Kotlin distribution to run
+    `singularity-adr validate`, and that install was the step that failed. The
+    corpus gates that lived in `scripts/` are gone, so CI has no ADR-corpus step
+    left: the distribution stays a developer's tool.
+    """
 
-    def test_ci_puts_the_distribution_on_path(self):
+    def test_ci_runs_no_deleted_corpus_script(self):
         workflow = CI_WORKFLOW.read_text(encoding='utf-8')
-        self.assertRegex(workflow, r'>> "\$GITHUB_PATH"')
+        for script in (
+            'check_adr_status.py',
+            'check-adr-references.py',
+            'check-doc-dead-refs.py',
+        ):
+            with self.subTest(script=script):
+                self.assertNotIn(script, workflow)
 
-    def test_ci_validates_with_the_installed_binary(self):
+    def test_ci_does_not_install_the_distribution(self):
+        """The distribution is a developer's tool; CI does not build it."""
         workflow = CI_WORKFLOW.read_text(encoding='utf-8')
-        self.assertRegex(workflow, r'(?m)^\s*run: singularity-adr validate\s*$')
+        self.assertNotIn(':adr-cli:installDist', workflow)
+        self.assertNotIn(DISTRIBUTION, workflow)
+
+    def test_ci_does_not_run_the_installed_binary(self):
+        workflow = CI_WORKFLOW.read_text(encoding='utf-8')
+        self.assertNotRegex(workflow, r'(?m)^\s*run: singularity-adr validate\s*$')
 
     def test_ci_does_not_use_a_wrapper(self):
         workflow = CI_WORKFLOW.read_text(encoding='utf-8')
@@ -128,8 +143,8 @@ class CleanCheckoutDistributionTest(unittest.TestCase):
 
     Everything above reads text. The claim that matters is a behaviour: a
     checkout with no distribution in it builds one with Gradle and the binary
-    that comes out validates the corpus. That is what CI does on every pull
-    request, and it is what `just adr` does for a developer.
+    that comes out validates the corpus. That is what `just adr` does for a
+    developer.
 
     Skipped unless ``ADR_CLI_DISTRIBUTION_GRADLE=1``; see the module
     docstring of `scripts/tests/test_inspector_release_boundary.py` for why,

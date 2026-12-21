@@ -34,11 +34,19 @@ interface ContentResetter {
     /**
      * Empties the active profile's content.
      *
+     * @param afterCommit the registrar of the transaction that is open around this
+     *   call, or null when no transaction is open. The reset has work that may only
+     *   happen after the commit — the deletion of the files the rows pointed at —
+     *   and a file is not a row: a rollback brings the row back and cannot bring the
+     *   file back. When the caller owns the transaction, it owns the registrar, and
+     *   the reset registers its work with it. When nobody owns one, the reset opens a
+     *   transaction of its own and registers the work with that one.
+     *
      * @return the tables the reset reached.
      * @throws Exception when a table could not be emptied. The reset does not
      *   continue past the first failure — a half-done reset is not a clean state.
      */
-    suspend fun resetContent(): ContentResetResult
+    suspend fun resetContent(afterCommit: ((suspend () -> Unit) -> Unit)? = null): ContentResetResult
 }
 
 /**

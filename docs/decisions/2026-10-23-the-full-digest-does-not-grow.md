@@ -135,7 +135,7 @@ The cost of a decision in the index is now a record rather than a row. A record 
 ~135 characters (measured on the prefix of 814 decisions); a row cost a line. The index
 section grew from 72 lines at 400 decisions to 151 at 814 — **0.191 lines per
 decision**. The pre-fold file cost **2.75** lines per decision; the folded file costs
-0.289 over the whole measured prefix and 0.200 over the last 50 decisions.
+0.2887 over the whole measured prefix and 0.220 over the last 50 decisions.
 
 ### The budget is a line above the whole history, not above one point
 
@@ -208,19 +208,61 @@ whole-corpus rate is unchanged at 0.290; the index section's worst window of 50
 is unchanged at 0.220, and the whole file's worst window is unchanged at 0.980,
 because it sits at N=80, before the moved decisions. The gate found this again,
 and the record is amended again rather than the gate weakened.
+It moved a sixth time on 2026-12-16, by the mechanism of the third, the fourth and
+the fifth move: nothing was added to the prefix, but two decisions *inside* it
+changed status. The two Koog decisions — `2026-09-05-koog-both-platforms` and
+`2026-09-05-koog-test-workarounds` — were superseded by
+`2026-12-16-koog-removal-migration`, so they left the index of the decisions in
+force and every window that contains them moved. The last-50 rate is therefore
+**0.200** and not 0.220; the last-100 rate is unchanged at 0.200, the last-200
+rate is unchanged at 0.225, and the whole-corpus rate is **0.2875** and not
+0.290; the index section's worst window of 50 is unchanged at 0.220, and the
+whole file's worst window of 50 is **0.940** and not 0.980, because it sits at
+N=80, before the moved decisions. The covering of the history moved with them:
+74.0 rather than 80.0, at N=130, so the intercept is 75 rather than 81 — the
+smallest integer strictly above the covering, as it always was. The gate found
+this again, and the record is amended again rather than the gate weakened.
+
+It moved a seventh time on 2026-12-20, by a mechanism of its own: three
+decisions were *retired* from the corpus rather than moved. The Python tooling
+decisions — `2026-10-05-positive-control-registry-is-derived`,
+`2026-12-12-python-infra-uses-standard-parsers-and-uv` and
+`2026-12-12-the-python-tooling-is-one-uv-project` — left the corpus, so every
+window that contained them moved. The last-50 rate is therefore **0.220** and
+not 0.200; the last-100 rate is unchanged at 0.200; the last-200 rate is
+**0.225** and not 0.230; the whole-corpus rate is **0.2887** and not 0.2875;
+the index section's worst window of 50 is unchanged at 0.220, and the whole
+file's worst window of 50 is unchanged at 0.940, because it sits at N=80,
+before the retired decisions. The gate found this again, and the record is
+amended again rather than the gate weakened.
+
+It moved an eighth time on 2026-12-21, by the mechanism of the third, the fourth,
+the fifth and the sixth move: nothing was added to the prefix, but a decision
+*inside* it changed status. `2026-09-18-backup-format` was marked superseded by
+`2026-12-20-the-payload-entry-is-named-after-its-encoding`, so it left the index
+of the decisions in force and every window that contains it moved. The last-200
+rate is therefore **0.225** and not 0.230; the last-50 rate is unchanged at
+0.220, the last-100 rate is unchanged at 0.200, and the whole-corpus rate is
+unchanged at 0.2887; the index section's worst window of 50 is unchanged at
+0.220, and the whole file's worst window of 50 is **0.920** and not 0.940,
+because it sits at N=79, before the moved decision. The covering of the history
+moved with it: 73.4 rather than 74.0, at N=132, so the intercept is 74 rather
+than 75 — the smallest integer strictly above the covering, as it always was.
+The gate found this again, and the record is amended again rather than the gate
+weakened.
 
 | what | measured |
 |---|---|
 | the last 50 decisions | 0.220 lines each |
 | the last 100 decisions | 0.200 lines each |
 | the last 200 decisions | 0.225 lines each |
-| the whole corpus | 0.290 lines each |
+| the whole corpus | 0.2887 lines each |
 | the index section alone, the worst window of 50 in the history | 0.220 lines each |
-| the whole file, the worst window of 50 in the history, at N=80 | 0.980 lines each |
+| the whole file, the worst window of 50 in the history, at N=79 | 0.920 lines each |
 
 The last two rows are two different windows, and the difference is the point. The
 worst window of 50 in the **index section** is 0.220 lines each — under the ceiling.
-The worst window of 50 in the **whole file** is 0.980 lines each: the file grew
+The worst window of 50 in the **whole file** is 0.920 lines each: the file grew
 faster than the ceiling in that part of its history, while the capped sections were
 still filling up, and the intercept is what covers that ramp. That is why the ceiling
 alone would not have been a budget.
@@ -230,26 +272,26 @@ and the two constants are read together:
 | Constant | Value | What it states |
 |---|---|---|
 | `DIGEST_FULL_LINES_PER_DECISION` | 0.30 | The ceiling on what one decision may cost the whole file — above every measured rate above. |
-| `DIGEST_FULL_FIXED_LINES` | 81 | What the file may spend on everything that does not scale with the corpus: the covering of the whole prefix series, `max over every prefix N of (file(N) − 0.30·N) = 80.0` at N=130, and the constant is the smallest integer strictly above it — so the file keeps a line of margin and never sits on the budget. |
+| `DIGEST_FULL_FIXED_LINES` | 74 | What the file may spend on everything that does not scale with the corpus: the covering of the whole prefix series, `max over every prefix N of (file(N) − 0.30·N) = 73.4` at N=132, and the constant is the smallest integer strictly above it — so the file keeps a line of margin and never sits on the budget. |
 
 The effective budget is therefore:
 
-    budget(N) = 81 + ceil(0.30 * N)
+    budget(N) = 74 + ceil(0.30 * N)
 
 The intercept is not the size of the empty file (30 lines). The file grew faster than
-the ceiling while the capped sections were still filling up — up to 0.98 lines per
-decision over a window of 50 decisions, at N≈80, where the readable head of the
+the ceiling while the capped sections were still filling up — up to 0.92 lines per
+decision over a window of 50 decisions, at N≈79, where the readable head of the
 absolute rules was filling — and the intercept is what covers that ramp. The tightest
-point of the whole series is N=130, where the file comes within one line of the line;
-the margin is 20 lines at N=100, 29 at N=400, 49 at N=700, 61 at N=814 and 65 at
+point of the whole series is N=129, where the file comes within one line of the line;
+the margin is 18 lines at N=100, 22 at N=400, 43 at N=700, 54 at N=814 and 58 at
 N=847.
 
 The series is measured at every prefix of it, not at every tenth. A sample taken every
 ten decisions missed the tightest point — N=129 is not a multiple of ten — and reported
 a covering of 80.0 instead of 80.3, which is a constant of 80 rather than 81: a whole
-line too low, and a test that would have passed it. (The covering is 80.0 today, at
-N=130, because the file changed: the decisions that were replaced left the index and
-moved to the Status section, and the file is one line shorter for it.)
+line too low, and a test that would have passed it. (The covering is 73.4 today, at
+N=132, because the file changed: the decisions that were replaced left the index and
+moved to the Status section, and the file is shorter for it.)
 
 The budget is monotone in N and grows with it: there is no floor under it and no
 ceiling over it that the corpus alone can reach. The corpus's own growth is slower than

@@ -132,6 +132,9 @@
          description, not the icon. -->
     <string name="calendar_previous_month">Previous month</string>
     <string name="calendar_next_month">Next month</string>
+    <!-- The label that stands in for the events a narrow calendar cell had to
+         hide. It opens the day, so it says how many it is standing in for. -->
+    <string name="calendar_more_tasks">+%1$d more</string>
     <!-- The planning surface of the task detail: the due date, its time, the
          deadline and the reminder are four independent facts, and each of them
          says its own name and its own value. -->
@@ -424,7 +427,15 @@
     <string name="backup_save_to_file">Save to file</string>
     <string name="backup_delete">Delete</string>
     <string name="backup_restore_dialog_title">Restore backup</string>
-    <string name="backup_restore_dialog_text">Restore will overwrite current data. Are you sure?</string>
+    <string name="backup_restore_mode_replace">Replace my data with the archive</string>
+    <string name="backup_restore_mode_replace_text">The archive wins: every row it carries is written over yours, and the rows it says are gone are removed.</string>
+    <string name="backup_restore_mode_keep">Keep what I have, add only what is missing</string>
+    <string name="backup_restore_mode_keep_text">Your rows stay as they are, attachment files included. Only the rows you are missing are added, and nothing is removed. The unit is the row: a task you already have keeps your version and can still gain the tags and checklist items the archive carries.</string>
+    <string name="backup_restore_report_title">Last restore</string>
+    <string name="backup_restore_report_carried">The archive carried %1$d rows</string>
+    <string name="backup_restore_report_kept">%1$d rows were already yours and were left alone</string>
+    <string name="backup_restore_report_attachments">%1$d attachments restored</string>
+    <string name="backup_restore_report_missing_attachments">%1$d attachments were missing from the archive</string>
     <string name="backup_delete_dialog_title">Delete backup</string>
     <string name="backup_delete_dialog_text">This backup will be permanently deleted. This action cannot be undone.</string>
     <string name="backup_password">Password</string>
@@ -469,6 +480,7 @@
     <string name="auth_server_config_help">Paste the project URL and the anon key from your Supabase project settings. The anon key is publishable, not a secret.</string>
     <string name="auth_project_url">Project URL</string>
     <string name="auth_anon_key_publishable">Anon key (publishable)</string>
+    <string name="auth_sync_ingress_url">Sync ingress URL (optional)</string>
     <string name="auth_save">Save</string>
     <string name="auth_continue_without_account">Continue without an account</string>
     <string name="action_delete">Delete</string>
@@ -810,5 +822,33 @@
         <item quantity="one">%1$d item is not shown right now</item>
         <item quantity="other">%1$d items are not shown right now</item>
     </plurals>
+
+    <!-- Devices registered by this account, and whether they can receive every
+         synchronised type. The warning is the product wording asked for by
+         #3662; the legacy notice is deliberately separate because an old client
+         without a device id is not a named device. -->
+    <string name="devices_section_title">Devices</string>
+    <string name="devices_loading">Loading devices…</string>
+    <string name="devices_empty">No registered devices yet</string>
+    <string name="devices_load_error">Could not load devices</string>
+    <string name="devices_stale_notice">Showing last known device status; refresh failed</string>
+    <string name="devices_retry">Retry</string>
+    <string name="devices_update_warning">Some devices use an older version of the app. New data types such as profiles will not sync on them. Update the app on those devices to sync all data.</string>
+    <string name="devices_legacy_notice">Activity from a device with an older version of the app was detected. Its name and individual status are unavailable.</string>
+    <string name="devices_status_up_to_date">Up to date</string>
+    <string name="devices_status_update_required">Update required</string>
+    <string name="devices_status_inactive">Inactive</string>
+    <string name="devices_last_seen">Last seen: %1$s</string>
+    <string name="devices_missing_capabilities">Not syncing: %1$s</string>
+    <string name="devices_platform_android">Android</string>
+    <string name="devices_platform_desktop">Desktop</string>
+    <string name="devices_platform_unknown">Unknown platform</string>
+    <string name="devices_unknown_name">Unknown device</string>
+    <string name="devices_unknown_version">unknown</string>
+    <string name="devices_delete">Remove</string>
+    <string name="devices_delete_title">Remove device?</string>
+    <string name="devices_delete_scope_hint">Removing a device deletes only its entry in this device list. Tasks, notes, profiles, attachments and sync history are not deleted; this is not a sign-out from the account and does not revoke the authorization session of the device. A device that keeps syncing while still signed in can appear again on its next heartbeat.</string>
+    <string name="devices_delete_body">Remove %1$s from the device list of this account? Only the registry entry is deleted; tasks, notes, profiles, attachments and sync history stay intact. This is not a sign-out from the account and does not revoke the authorization session of the device.</string>
+    <string name="devices_delete_confirm">Remove</string>
 </resources>
 

@@ -7,6 +7,7 @@ import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.sync.work.FakeHlcFactory
 import com.singularity.todo.feature.notes.domain.port.NotesRepository
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.tags.TagsRepository
 import com.singularity.todo.feature.tags.domain.port.TagGroupRepository
@@ -15,6 +16,7 @@ import com.singularity.todo.feature.timetracking.domain.port.TimeTrackingReposit
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeNotesRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
+import com.singularity.todo.test.fakes.FakeProfileRepository
 import com.singularity.todo.test.fakes.FakeProjectsRepository
 import com.singularity.todo.test.fakes.FakeTagGroupRepository
 import com.singularity.todo.test.fakes.FakeTagsRepository
@@ -56,6 +58,25 @@ open class FakeSyncOutboxDao : SyncOutboxDao {
     ): List<SyncOutboxEntity> =
         snapshot()
             .filter { it.ownerId == ownerId && it.profileId == profileId }
+            .filter { it.claimToken == null }
+            .filter {
+                val nextAttemptAt = it.nextAttemptAt
+                nextAttemptAt == null || nextAttemptAt <= now
+            }
+
+    /**
+     * The account-scoped rows: the ones whose profile id is empty.
+     *
+     * The account scope holds the rows that belong to the account rather than to
+     * one of its profiles — the profile documents. They are offered beside the
+     * active profile's rows, and every patch says which scope its row lives in.
+     */
+    override suspend fun getPendingAccountScope(
+        now: Long,
+        ownerId: String,
+    ): List<SyncOutboxEntity> =
+        snapshot()
+            .filter { it.ownerId == ownerId && it.profileId.isEmpty() }
             .filter { it.claimToken == null }
             .filter {
                 val nextAttemptAt = it.nextAttemptAt
@@ -146,6 +167,11 @@ open class FakeSyncOutboxDao : SyncOutboxDao {
     }
 
     override suspend fun countForOwner(ownerId: String): Int = rows.count { it.ownerId == ownerId }
+
+    override suspend fun countForScope(
+        ownerId: String,
+        profileId: String,
+    ): Int = rows.count { it.ownerId == ownerId && it.profileId == profileId }
 
     override suspend fun clearAll() {
         rows.clear()
@@ -644,6 +670,7 @@ internal fun fakeSyncDocumentWriter(
     tags: TagsRepository = FakeTagsRepository(),
     tagGroups: TagGroupRepository = FakeTagGroupRepository(),
     timeTracking: TimeTrackingRepository = FakeTimeTrackingRepository(FakeClock()),
+    profiles: ProfileRepository = FakeProfileRepository(),
     currentUser: ProfileAwareCurrentUser = FakeProfileAwareCurrentUser(),
 ): SyncDocumentWriter =
     SyncDocumentWriter(
@@ -653,5 +680,6 @@ internal fun fakeSyncDocumentWriter(
         tagRepo = tags,
         tagGroupRepo = tagGroups,
         timeTrackingRepo = timeTracking,
+        profileRepo = profiles,
         currentUser = currentUser,
     )

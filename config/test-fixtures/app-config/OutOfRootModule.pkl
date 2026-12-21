@@ -1,0 +1,13 @@
+// The negative control of the filesystem policy: an import of a Pkl module
+// that lives OUTSIDE the configuration root is refused.
+//
+// The module the import names is created by the scenario next to the
+// configuration root, so the refusal is about the ROOT and not about a
+// module that is not there.
+
+module com.singularity.todo.core.config.OutOfRootModule
+
+import "../outside/Outside.pkl"
+
+/// The section the module outside the root would provide.
+outside: Outside = new Outside {}

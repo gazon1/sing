@@ -70,11 +70,11 @@ triage list) and therefore has no status to resolve.
 
 1. **DIGEST.md is derived, not a record**: it is auto-generated and gitignored, and it is a cache of the dated entries below it — never the source of truth. Never edit it by hand; run `scripts/refresh-decisions-digest.py` (which takes no arguments).
 2. **No orphaned `superseded-by`**: If an ADR has `superseded-by`, the target ADR must exist
-3. **No `open` ADRs older than 30 days**: If `open`, either resolve it to `accepted` or move it to `deferred` with a revisit trigger. Enforced by the `ADR stale check` step of the `adr-gate` job in `ci.yml`.
+3. **No `open` ADRs older than 30 days**: If `open`, either resolve it to `accepted` or move it to `deferred` with a revisit trigger. Reported by `singularity-adr stale`.
 4. **All ADRs must have `status:`** from the vocabulary above: run `python3 scripts/normalize-adr-frontmatter.py` (report only) or add `--apply` to write. An unknown flag is a usage error, not a shrug.
 5. **A new ADR is born `open`** and stays `open` until someone records a resolution. `open` is the only defensible birth state: a decision nobody has argued about yet has not been made. Set a terminal status at write time only when the evidence already exists. Declared as `frontmatter.newAdrStatus` in `config/docs/adr-corpus.json`; the writer reads it rather than hardcoding it (#518).
 6. **The frontmatter contract is declared, not owned by a writer.** Keys, key order and the birth status live in `config/docs/adr-corpus.json`. `AdrStorage.writeAdr` and `updateAdr` refuse a key outside the allowlist rather than writing a file `normalize-adr-frontmatter.py` will later reject as structurally broken. Adding a frontmatter key means editing that one JSON file (#518).
-7. **Deleting or moving an ADR requires the reference gate**: run `python3 scripts/check-adr-references.py` first. A dated-ADR slug cited in prose carries no path, so `check-doc-dead-refs.py` cannot see it.
+7. **Deleting or moving an ADR**: the automated reference gates were removed, so grep the corpus for the slug yourself. A dated-ADR slug cited in prose carries no path, and no gate resolves it any more.
 
 ---
 
@@ -144,7 +144,7 @@ governs the full process. This section resolves conflicts between OpenSpec and o
 | ADR vs spec | Both are written: ADR for the architectural decision, spec for the behavioural surface. Never duplicate ADR reasoning into a spec. |
 | `skip_specs` vs `doc-maintenance.md` | `skip_specs` in `openspec/config.yaml` takes precedence for OpenSpec changes. Bug-fix PRs, dependency bumps, doc-only changes, and use cases that follow an existing pattern are exempt from OpenSpec even if they touch behaviour. |
 | OpenSpec `verify` gate vs `just docs-audit` | Both must pass. `openspec validate --all --json --strict` is the verify gate; `just docs-audit` runs the doc hygiene checks. Neither waives the other. |
-| Skill reference vs spec | Specs must not describe Kotlin/Koin/Compose/ViewModel/DAO names. Skills may describe them. The `check-doc-dead-refs.py` detector 8 (`skill-dangling-symbol`) guards skills, not specs. |
+| Skill reference vs spec | Specs must not describe Kotlin/Koin/Compose/ViewModel/DAO names. Skills may describe them. |
 | `design.md` requirement | Required only for cross-cutting changes, new architecture, new data models, or security-sensitive surfaces. Not required for straightforward feature specs. |
 
 ### When a spec is required vs a skip
@@ -198,9 +198,7 @@ and it drifts silently, which is worse than being absent.
 
 **Refer to documents by filename in backticks**, e.g. `sync.md`, and by a repo-relative
 path when the name is ambiguous, e.g. `docs/architecture/sync.md`. This is not style:
-`scripts/check-doc-dead-refs.py` resolves backticked paths, so writing them is what lets
-a renamed file be caught. Markdown links and `../` paths are not resolved by that gate,
-which is why they are not used here.
+a backticked path is unambiguous for the reader and greppable for the next agent.
 
 **A skill is a procedure; a document is a state.** A skill answers "what do I do" and
 should survive refactors. A document answers "how does this work now" and is expected to
@@ -236,6 +234,7 @@ reading that ADR first.
 | `sync`, `notifications`, `mcp-server`, `kmp-platform-specific` | described code state, not a procedure — now documents | `2026-10-15-reference-skills-become-documents` |
 | `singularity-todo-tech-debt-refactor` | the epic it planned is finished — a plan that has been executed is a record, not a procedure | `2026-11-06-the-tech-debt-skill-is-retired` |
 | `singularity-todo-icon-registry` | the Material-icon registry it taught is deleted; project icons are emoji-only | `2026-11-14-project-icons-are-emoji-or-nothing` |
+| `singularity-todo-koog-agent` | the agent framework it taught is gone; replaced by `singularity-todo-ai-agent` | `2026-12-16-koog-removal-migration` |
 
 ---
 

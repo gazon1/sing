@@ -1,6 +1,7 @@
 package com.singularity.todo
 
 import android.app.Application
+import com.singularity.todo.application.profile.ProfileCleanupRecovery
 import com.singularity.todo.core.coroutines.createBackgroundScope
 import com.singularity.todo.core.di.coreLoggingModule
 import com.singularity.todo.core.di.domainModule
@@ -140,6 +141,11 @@ open class SingularityApp : Application() {
         getKoin()
             .get<GoogleSyncPeriodicTrigger>()
             .start(GOOGLE_SYNC_INTERVAL_MINUTES.minutes)
+        // Finish the work a profile delete owed. A process that died between the
+        // commit of the delete and the cleanup that waited for it left the
+        // obligation behind, and the drafts of a deleted profile are still in the
+        // store until somebody pays it.
+        getKoin().get<ProfileCleanupRecovery>().start()
         // Seed the default 'Personal' profile on first launch (idempotent). The
         // profile switcher and the saved-view copy-to-profile picker list
         // ProfileRepository rows; without a seeded row both start empty on a

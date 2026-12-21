@@ -57,7 +57,7 @@ checking anything.
 
 | Файл | Правило | Техника | Позитивный контроль | ADR | Классификация |
 |---|---|---|---|---|---|
-| `ArchitectureTest.kt` | 20 правил: границы слоёв фичи, тема, koog-импорты, JVM-API в commonMain, DI-импорты, `Blocking()` в репозиториях, ownership-скоуп DAO-мутаций, user-скоуп чтений, nav3 backStack, `SyncEngine`/`OutboxService`/`SyncBootstrapper` | Konsist `scopeFromExternalDirectory(commonMain)` + regex по `file.text` | — | 2026-09-26-konsist-architecture-tests, 2026-09-27-di-module-aggregator-narrative, 2026-09-27-write-layer-soundness, 2026-10-03-nav3-backstack-top-vs-start-dispatch, 2026-10-05-materialkolor-seed-palette-and-resolved-dark-flag | **fix** (F1, F2) |
+| `ArchitectureTest.kt` | 20 правил: границы слоёв фичи, тема, запрет импортов agent-фреймворка (`ai.koog`), JVM-API в commonMain, DI-импорты, `Blocking()` в репозиториях, ownership-скоуп DAO-мутаций, user-скоуп чтений, nav3 backStack, `SyncEngine`/`OutboxService`/`SyncBootstrapper` | Konsist `scopeFromExternalDirectory(commonMain)` + regex по `file.text` | — | 2026-09-26-konsist-architecture-tests, 2026-09-27-di-module-aggregator-narrative, 2026-09-27-write-layer-soundness, 2026-10-03-nav3-backstack-top-vs-start-dispatch, 2026-10-05-materialkolor-seed-palette-and-resolved-dark-flag, 2026-12-16-koog-removal-migration | **fix** (F1, F2) |
 | `AtBackendConfinedTest.kt` | `at(1)`-демон удалён и остаётся удалённым; AT-аннотированный код не исполняется в запертом контексте | Regex-скан по исходникам + позитивный контроль на трёх формах | ✅ (3) | 2026-10-06-notification-port-deleted-because-it-cancelled-other-peoples-jobs, 2026-10-07-desktop-reminders-systemd-user-timers | keep |
 | `CachedIdentityReadArchitectureTest.kt` | Чтение кэшированной identity (`scopedUserId`, `currentUserId`) внутри реактивного блока запрещено | AST-подобный обход тела `flow { }`/`combine { }` + скан продакшена | ✅ (11 синтетических случаев) | 2026-10-04-derived-identity-flows | keep |
 | `CapabilityFlagTest.kt` | Флаг возможности может быть константой, только если на месте сказано, почему это так | Regex по KDoc-описанию флага + проверка наличия пояснения | — | — | **investigate** (F9) |
@@ -434,10 +434,9 @@ ADR-ссылка обязательна — это прямо написано �
 существует, но именно в таком виде слаг не резолвится.
 
 **Предложение.** Ввести правило: allowlist, который допускает исключение из
-правила изоляции, обязан ссылаться на ADR, и проверять это автоматически (например,
-расширив `scripts/check-adr-references.py` на Kotlin-источники — сейчас его
-`SCAN_GLOBS` покрывают только `docs/**`, `.agents/skills/**`, `openspec/**`,
-`config/**`, а `shared/src/**/*.kt` не сканируются вовсе).
+правила изоляции, обязан ссылаться на ADR, и проверять это автоматически
+(отдельным гейтом по `shared/src/**/*.kt` — автоматической проверки ADR-ссылок
+в Kotlin-источниках сейчас нет).
 
 ### The findings, as issues
 
@@ -483,8 +482,8 @@ without reading this document:
 | Теги `@Tag` присутствуют | `TestTagCoverageTest.kt` | `scripts/check-test-runs.py` | **Не дубль.** Python считает, сколько тестов выполнилось; Kotlin требует, чтобы каждый класс был помечен и каждое значение выбиралось CI |
 | Конвенции скриптов | `SharedHarnessConventionsTest.kt` | — | **Не дубль.** Python-проверка `check-script-conventions.py` удалена в #3350; Kotlin — по `shared/src/{jvmTest,commonTest}` |
 | Скилл-дрейф | `SkillTables.kt` + `TextFieldShapeConventionTest.kt` | `scripts/tests/test_render_adr_tools_section.py` | **Не дубль.** Python проверяет экспортируемую поверхность тула против ADR; Kotlin читает две конкретные таблицы SKILL.md |
-| ADR-ссылки | 22 файла без ссылки (F11) | `scripts/check-adr-references.py` | **Дыра в покрытии.** Python сканирует `docs/**`, `.agents/skills/**`, `openspec/**`, `config/**` — Kotlin-исходники не сканируются |
-| Мёртвые ссылки в исходниках | `CrossUserWriteRegistryTest.kt:50` (F7) | `scripts/check-doc-dead-refs.py` | **Дыра в покрытии.** `PATH_RE` требует backticks (`scripts/check-doc-dead-refs.py:176-178`), а путь в Kotlin лежит в строке сообщения об ошибке, без backticks |
+| ADR-ссылки | 22 файла без ссылки (F11) | — | **Дыра в покрытии.** Автоматической проверки ADR-ссылок в Kotlin-исходниках нет |
+| Мёртвые ссылки в исходниках | `CrossUserWriteRegistryTest.kt:50` (F7) | — | **Дыра в покрытии.** Путь в Kotlin лежит в строке сообщения об ошибке, без backticks, и ни один гейт её не проверяет |
 
 ### Konsist ↔ ручные правила
 
@@ -517,7 +516,7 @@ ADR `docs/decisions/2026-09-26-konsist-architecture-tests.md` закрепил K
 | F8 | Завести `docs/decisions/deferred/` и внести 8 записей, либо переформулировать требование | S — 8 файлов или правка текста правила | **Низкий.** Правило «список без записи» не обеспечено |
 | F9 | Добавить позитивный контроль и ADR-ссылку в `CapabilityFlagTest` | S — один синтетический пример + ссылка | **Низкий** |
 | F10 | Удалить узкое правило из `ArchitectureTest`, расширить `CommonMainJvmApiTest` на `kotlin.io.path.*`, вычистить `FILE_API_ALLOWLIST` | S — правка правила + расширение регекса | **Низкий.** Оба правила сегодня проверяют пустое множество нарушителей |
-| F11 | Расширить `check-adr-references.py` на `shared/src/**/*.kt`; потребовать ADR-ссылку у правил с allowlist'ами | M — расширение `SCAN_GLOBS` + проверка в самих гейтах | **Средний.** Без этого allowlist'ы правил изоляции растут без записи в решениях |
+| F11 | Ввести гейт, проверяющий ADR-ссылки в `shared/src/**/*.kt`; потребовать ADR-ссылку у правил с allowlist'ами | M — новый гейт + проверка в самих гейтах | **Средний.** Без этого allowlist'ы правил изоляции растут без записи в решениях |
 
 Суммарно: три находки требуют изменения корпуса продукта (F2, F3, F6 — после
 расширения корпусов могут открыться реальные нарушения), остальные —

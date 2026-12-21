@@ -27,7 +27,7 @@ jobs:
       # binary a developer has before it can answer which easement release to
       # install. Installing the pinned tools here also verifies mise.toml is
       # usable by this job, rather than handing the action an empty version.
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@v4
         with:
           install: true
           cache: true
@@ -54,7 +54,7 @@ jobs:
           set -euo pipefail
           version="$(python3 scripts/toolchain-version.py 'github:mokevnin/easement')" || exit 1
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: mokevnin/easement@v0.11.3
+      - uses: mokevnin/easement@v0.11.4
         with:
           version: ${{ steps.easement-version.outputs.version }}
           diff: origin/main

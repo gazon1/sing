@@ -107,6 +107,7 @@ if _SCRIPTS_SRC not in sys.path:
     sys.path.insert(0, _SCRIPTS_SRC)
 
 import source_roots  # noqa: E402 — the path entry above is the reason for the late import
+import workflow_gradle as wg  # noqa: E402 — one reader for the population contract
 
 #: The directory the arch suite lives in. A test there is a statement about the
 #: TREE, not about one class: `CommonMainJvmApiTest` walks every file of
@@ -381,6 +382,21 @@ GATE_AREAS: tuple[str, ...] = (
     'openspec/',
 )
 
+#: The configuration directories that are production INPUTS of a module.
+#:
+#: `config/app-config/` holds the Pkl modules of the application
+#: configuration: the build evaluates them, generates the Kotlin of them, and
+#: `commonMain` compiles the result. A change there can break the tests of
+#: `:shared` and of the modules that compile against it, so the map selects
+#: them — a map that selected nothing for a Pkl edit would report a change
+#: that breaks nothing.
+#:
+#: The rule is NARROW on purpose: the other files under `config/` are the
+#: tools' own configuration, and they keep the gate-only routing they have.
+PRODUCTION_CONFIG_AREAS: tuple[str, ...] = (
+    'config/app-config/',
+)
+
 #: The gradle task that runs the test classes of each SOURCE SET.
 #:
 #: The task belongs to the source set and not to the module: `shared` carries
@@ -445,6 +461,14 @@ POPULATIONS_FILE = 'config/test-populations.properties'
 #: avoid — "Parallel git worktrees share `~/.gradle` by default, and sharing it
 #: has two costs that are easy to mistake for something else".
 GRADLE = './gradlew'
+
+#: The branch the change is measured against when no base is named.
+DEFAULT_BASE = 'origin/main'
+
+#: The revision a push event carries when the branch did not exist before the
+#: push: the all-zero SHA. It names no commit, so it is the absence of a
+#: baseline and not a measurement that found nothing wrong.
+ZERO_REVISION = '0' * 40
 
 #: What the map prints on stdout when the change selects no test class.
 #:
@@ -531,25 +555,15 @@ class UnknownPopulation(Exception):
 def populations() -> dict[str, list[str]]:
     """The declared populations: a name -> the tags it selects.
 
-    The file is read the way `config/test-populations.properties` documents
-    itself: `=` separates a population from its tags, `:` separates a
-    population from one of its properties. A line with no `=` is a property
-    and is not a population of its own.
+    The contract and its validation live in `workflow_gradle`, the same reader
+    the build-facing gates use. A malformed or duplicate key is an error, not
+    an empty or partial mapping.
     """
-    declared: dict[str, list[str]] = {}
-    path = ROOT / POPULATIONS_FILE
-    if not path.is_file():
-        return declared
-    for line in path.read_text(encoding='utf-8').splitlines():
-        line = line.split('#', 1)[0].strip()
-        if not line or '=' not in line:
-            continue
-        name, _, tags = line.partition('=')
-        name = name.strip()
-        if not name:
-            continue
-        declared[name] = [tag.strip() for tag in tags.split(',') if tag.strip()]
-    return declared
+    try:
+        declared = wg.load_populations(ROOT / POPULATIONS_FILE)
+    except RuntimeError as error:
+        raise UnknownPopulation(str(error)) from error
+    return {name: list(tags) for name, tags in declared.items()}
 
 
 def default_population() -> str:
@@ -690,6 +704,11 @@ def _scope_from_tail(tail: str) -> str:
                 return f'{marker}.{parts[index + 1]}'
             return marker
     return ''
+
+
+def _is_zero_revision(ref: str) -> bool:
+    """Whether the ref is the all-zero revision — the absence of a commit."""
+    return ref == ZERO_REVISION
 
 
 def changed_paths(base: str) -> list[str]:
@@ -918,6 +937,22 @@ def map_tests(paths: list[str], tests: list[TestClass]) -> tuple[list[str], list
     tree_wide = [test for test in tests if _is_tree_wide(test)]
 
     for path in paths:
+        if path.startswith(PRODUCTION_CONFIG_AREAS):
+            # The application configuration is a production input of `:shared`,
+            # so the tests that can break are the tests of `:shared` and of
+            # the modules that compile against it, plus every tree-wide gate.
+            reach = _reach_of('shared') or {test.module for test in tests}
+            reason = (
+                f'{path} — the application configuration is a production input of :shared, '
+                'so the tests of :shared and of the modules it reaches can break'
+            )
+            for test in tests:
+                if test.module in reach:
+                    selected.setdefault(test.qualified_name, reason)
+            for test in tree_wide:
+                selected.setdefault(test.qualified_name, reason)
+            continue
+
         if path.startswith(GATE_AREAS):
             reasons.append(f'{path} — a change to the gates, not to the app')
             continue
@@ -1102,7 +1137,7 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
     caller reads has to be the same answer whatever the tree holds.
     """
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('--base', default='origin/main',
+    parser.add_argument('--base', default=DEFAULT_BASE,
                         help='What the change is measured against.')
     parser.add_argument('--explain', action='store_true',
                         help='Print why each test class is in the map.')
@@ -1119,6 +1154,20 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
                               'local recipe passes the private wrapper (./gw), '
                               'not the shared ~/.gradle.'))
     args = parser.parse_args(argv)
+
+    # The first push of a branch has no previous revision: the push event
+    # carries the zero SHA, which names no commit. It is the absence of a
+    # baseline, not a measurement that found nothing - so the map falls back
+    # to the default base branch and says so out loud.
+    base = args.base
+    if _is_zero_revision(base):
+        print(
+            'test-impact-map: the base is the zero revision — this push has no '
+            'previous revision, so the change is measured against the default '
+            'base branch instead',
+            file=sys.stderr,
+        )
+        base = DEFAULT_BASE
 
     # The inventory of the production roots is the map's INPUT, and a broken
     # input is not an empty answer: a malformed line, a duplicate or a root
@@ -1143,7 +1192,7 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
         return 2
 
     try:
-        changed = changed_paths(args.base) if paths is None else paths
+        changed = changed_paths(base) if paths is None else paths
     except UnresolvableBaseRef as error:
         print(f'test-impact-map: {error}', file=sys.stderr)
         return 2
@@ -1153,8 +1202,8 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
     # would answer a different question — and the answer it would give
     # ("this change claims no test class") is the one that reads like a
     # verdict about a change that was already published.
-    if not changed and paths is None and base_contains_head(args.base):
-        report_base_contains_head(args.base)
+    if not changed and paths is None and base_contains_head(base):
+        report_base_contains_head(base)
         return 0
 
     selected: list[str] = []

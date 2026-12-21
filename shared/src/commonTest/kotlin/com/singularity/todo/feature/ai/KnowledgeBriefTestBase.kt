@@ -28,6 +28,7 @@ import com.singularity.todo.test.fakes.FakeTagsRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeTimeTrackingRepository
 import com.singularity.todo.test.fakes.TestUsers
+import com.singularity.todo.test.fakes.testReminderCleanup
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Tag
@@ -87,6 +88,7 @@ abstract class KnowledgeBriefTestBase {
                     projects,
                     deleteProject,
                     clock,
+                    testReminderCleanup(),
                 ),
         )
 

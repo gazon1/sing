@@ -3,13 +3,13 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.util.Properties
 
 plugins {
-    alias(libs.plugins.androidApplication)
+    id("com.android.application")
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.detekt)
     // NOTE: `alias(libs.plugins.tracer)` used to be here. The vendor plugin and SDK
     // are in :pro (FSL-1.1-ALv2) — see pro/build.gradle.kts. Applying it here would
     // put proprietary code in an Apache-2.0 module. ADR 2026-10-05-provenance-audit §3.
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     `maven-publish`
 }
 
@@ -292,6 +292,11 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            // ADK's Google API/auth JARs each contain a classpath index. The APK contains
+            // dexed classes, so the Java JAR indexes are unnecessary and collide on merge.
+            excludes += "/META-INF/INDEX.LIST"
+            // Preserve both dependency reports from the Apache HTTP client libraries.
+            merges += "/META-INF/DEPENDENCIES"
         }
     }
     buildTypes {
@@ -326,8 +331,10 @@ android {
             // asks for it in so many words.
             buildConfigField("boolean", "TEST_AUTH_BYPASS", (testAuthBypass ?: false).toString())
             // Signing is driven by GitHub Actions secrets (ANDROID_KEYSTORE_BASE64 etc.)
-            // set as env vars by release.yml.  The workflow fails-closed if any secret
-            // is absent, so a missing key never silently produces an unsigned APK.
+            // set as env vars by release.yml.  The production job fails-closed if any
+            // secret is absent, so a missing key never silently produces an unsigned
+            // APK.  The manual dry-run job holds no key at all and builds an unsigned
+            // APK on purpose: it is the artefact of a build that had no credential.
             val keystorePath = System.getenv("SIGNING_KEYSTORE_PATH")
             val keystorePassword = System.getenv("SIGNING_KEYSTORE_PASSWORD")
             val keyAlias = System.getenv("SIGNING_KEY_ALIAS")

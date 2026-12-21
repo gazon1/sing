@@ -1,44 +1,48 @@
 package com.singularity.todo.core.llm
 
-import ai.koog.prompt.llm.LLModel
-import ai.koog.prompt.llm.OpenAILLMProvider
+import com.singularity.todo.core.llm.contract.ModelId
 
 /**
- * Known OpenAI chat models — built with the public [LLModel] constructor
- * to avoid triggering `OpenAIModels$Chat.<clinit>` from Koog, which NPEs
- * in the JVM-test classpath.
+ * The chat models the app knows by name.
  *
- * Equivalent to `OpenAIModels.Chat.*` for the cases we use. Add new
- * models here when Koog releases them; the agent's [resolveModel] just
- * maps a user-facing id to one of these constants.
+ * These are OpenAI model identifiers that the app knows. The selected endpoint may also
+ * advertise other model identifiers.
  */
 object KnownModels {
-    val GPT4o: LLModel = LLModel(OpenAILLMProvider, "gpt-4o")
-    val GPT4oMini: LLModel = LLModel(OpenAILLMProvider, "gpt-4o-mini")
-    val GPT4_1: LLModel = LLModel(OpenAILLMProvider, "gpt-4.1")
-    val GPT4_1Nano: LLModel = LLModel(OpenAILLMProvider, "gpt-4.1-nano")
-    val GPT4_1Mini: LLModel = LLModel(OpenAILLMProvider, "gpt-4.1-mini")
-    val O1: LLModel = LLModel(OpenAILLMProvider, "o1")
-    val O3: LLModel = LLModel(OpenAILLMProvider, "o3")
-    val O3Mini: LLModel = LLModel(OpenAILLMProvider, "o3-mini")
-    val O4Mini: LLModel = LLModel(OpenAILLMProvider, "o4-mini")
-    val GPT5: LLModel = LLModel(OpenAILLMProvider, "gpt-5")
-    val GPT5Mini: LLModel = LLModel(OpenAILLMProvider, "gpt-5-mini")
+    const val GPT_4O: String = "gpt-4o"
+    const val GPT_4O_MINI: String = "gpt-4o-mini"
+    const val GPT_4_1: String = "gpt-4.1"
+    const val GPT_4_1_NANO: String = "gpt-4.1-nano"
+    const val GPT_4_1_MINI: String = "gpt-4.1-mini"
+    const val O1: String = "o1"
+    const val O3: String = "o3"
+    const val O3_MINI: String = "o3-mini"
+    const val O4_MINI: String = "o4-mini"
+    const val GPT5: String = "gpt-5"
+    const val GPT5_MINI: String = "gpt-5-mini"
+
+    /** The provider every model above belongs to. */
+    const val PROVIDER: String = "openai"
+
+    /** The built-in OpenAI model identifiers. */
+    val ALL: List<String> =
+        listOf(
+            GPT_4O,
+            GPT_4O_MINI,
+            GPT_4_1,
+            GPT_4_1_NANO,
+            GPT_4_1_MINI,
+            O1,
+            O3,
+            O3_MINI,
+            O4_MINI,
+            GPT5,
+            GPT5_MINI,
+        )
 }
 
-/** Maps a user-supplied model identifier to a Koog [LLModel] constant. */
-fun resolveModel(modelId: String): LLModel =
-    when (modelId) {
-        "gpt-4o" -> KnownModels.GPT4o
-        "gpt-4o-mini" -> KnownModels.GPT4oMini
-        "gpt-4.1" -> KnownModels.GPT4_1
-        "gpt-4.1-nano" -> KnownModels.GPT4_1Nano
-        "gpt-4.1-mini" -> KnownModels.GPT4_1Mini
-        "o1" -> KnownModels.O1
-        "o3" -> KnownModels.O3
-        "o3-mini" -> KnownModels.O3Mini
-        "o4-mini" -> KnownModels.O4Mini
-        "gpt-5" -> KnownModels.GPT5
-        "gpt-5-mini" -> KnownModels.GPT5Mini
-        else -> KnownModels.GPT4oMini
-    }
+/** Resolve the selected model id in the selected provider's catalogue. */
+fun resolveModel(
+    modelId: String,
+    provider: LlmProvider = LlmProvider.OPENAI,
+): ModelId = ModelId(provider = provider.id, model = modelId.ifBlank { OpenAiConfig.DEFAULT_MODEL })

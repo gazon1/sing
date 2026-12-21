@@ -54,11 +54,21 @@ class PostgrestSyncRpc(private val clients: SupabaseClientProvider) : SyncRpc {
             // expected: the SDK, Ktor and the platform socket layer each have
             // their own. The catch does not recover — it reads the vendor's
             // exception and hands the facts to the project's decision.
-            throw SyncRpcFailure.refused(
-                failure = SupabaseTransportFailure.classify(e),
-                facts = SupabaseTransportFailure.facts(e),
-                function = function,
-                cause = e,
+            // The status is read HERE, where the vendor's types are, and it
+            // travels out beside the failure: the failure the caller sees does
+            // not carry it, and the counters need to know what the server
+            // answered. The status is therefore taken before the HTTP answer
+            // becomes a public exception, not dug out of it afterwards.
+            val facts = SupabaseTransportFailure.facts(e)
+            throw SyncHttpFailure(
+                status = facts.statusCode,
+                error =
+                    SyncRpcFailure.refused(
+                        failure = SupabaseTransportFailure.classify(e),
+                        facts = facts,
+                        function = function,
+                        cause = e,
+                    ),
             )
         }
     }

@@ -48,7 +48,7 @@ class SyntheticBackupDirectoryFormTest {
             )
             assertContentEquals(
                 dataset.payloadBytes,
-                File(directory, BackupFormat.ENTRY_PAYLOAD).readBytes(),
+                File(directory, BackupFormat.ENTRY_JSON_PAYLOAD).readBytes(),
                 "the payload on disk must be the payload that was generated",
             )
             assertContentEquals(
@@ -75,7 +75,7 @@ class SyntheticBackupDirectoryFormTest {
             )
 
             SyntheticBackupArchive.writeDirectory(params, directory.absolutePath)
-            val payload = File(directory, BackupFormat.ENTRY_PAYLOAD)
+            val payload = File(directory, BackupFormat.ENTRY_JSON_PAYLOAD)
             assertTrue(
                 payload.length() > ArchiveBudget.MAX_TOTAL_BYTES,
                 "the dataset must be over the budget, or it proves nothing: ${payload.length()} bytes",

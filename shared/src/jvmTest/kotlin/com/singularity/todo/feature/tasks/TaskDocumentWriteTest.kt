@@ -29,6 +29,7 @@ import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeNotesRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
+import com.singularity.todo.test.fakes.FakeProfileRepository
 import com.singularity.todo.test.fakes.FakeProjectsRepository
 import com.singularity.todo.test.fakes.FakeTagGroupRepository
 import com.singularity.todo.test.fakes.FakeTagsRepository
@@ -640,6 +641,7 @@ class TaskDocumentWriteTest {
                     tagRepo = FakeTagsRepository(),
                     tagGroupRepo = FakeTagGroupRepository(),
                     timeTrackingRepo = FakeTimeTrackingRepository(FakeClock()),
+                    profileRepo = FakeProfileRepository(),
                     currentUser = currentUser(),
                 )
             val arriving = task("t1", seriesId = series, title = "Pay the rent in full")

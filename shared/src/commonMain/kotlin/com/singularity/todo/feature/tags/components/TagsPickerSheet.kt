@@ -1,6 +1,5 @@
 package com.singularity.todo.feature.tags.components
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -33,6 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.error.toAppError
@@ -427,12 +429,27 @@ private fun TagItem(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable { onToggle() }
-                .testTag(TagsPickerTestTags.row(tag.name))
+                // toggleable, not clickable: the row is the one switch of this tag,
+                // and a switch has to say whether it is on. `clickable` gave the row
+                // a checkbox role but no state, so a screen reader could not tell a
+                // chosen tag from an unchosen one.
+                .toggleable(
+                    value = isSelected,
+                    role = Role.Checkbox,
+                    onValueChange = { onToggle() },
+                ).testTag(TagsPickerTestTags.row(tag.name))
                 .padding(vertical = 8.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(checked = isSelected, onCheckedChange = { onToggle() })
+        // The box only draws the answer the row already gives. It has no click of
+        // its own — two checkboxes for one tag would leave the person guessing
+        // which of them to press — and its semantics are cleared so that it does
+        // not show up as a second control in the accessibility tree.
+        Checkbox(
+            checked = isSelected,
+            onCheckedChange = null,
+            modifier = Modifier.clearAndSetSemantics { },
+        )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = tag.name,

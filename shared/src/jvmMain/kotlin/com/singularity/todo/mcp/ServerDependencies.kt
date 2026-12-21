@@ -1,6 +1,6 @@
 package com.singularity.todo.mcp
 
-import ai.koog.agents.core.tools.Tool
+import com.singularity.todo.core.ai.AppTool
 import com.singularity.todo.core.config.RemoteConfigPort
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.observability.ToolCallRecorder
@@ -31,7 +31,7 @@ import org.koin.core.context.GlobalContext
  */
 class ServerDependencies(
     /** The tools this server may expose. */
-    val tools: List<Tool<*, *>>,
+    val tools: List<AppTool>,
     /** The database, opened eagerly so a broken schema surfaces at startup. */
     val database: AppDatabase,
     /** The remote configuration the kill switch reads. */

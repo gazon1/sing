@@ -9,14 +9,6 @@ config:
   checkExhaustiveness: false
   excludes: []
 
-processors:
-  active: true
-  exclude:
-    - 'KtFileCountProcessor'
-    - 'ClassCountProcessor'
-    - 'FunctionCountProcessor'
-    - 'PropertyCountProcessor'
-
 console-reports:
   active: true
   exclude:
@@ -44,8 +36,21 @@ naming:
 performance:
   active: true
 
+# detekt 2.0.0-alpha.8 moved the "the standard library already has this" rules
+# into a ruleset of their own and switched two of them on by default. The
+# verdict of this repository is kept: the two stay off (they were off in
+# alpha.6), and the whole ruleset follows the default on the rest.
+standard-library:
+  active: true
+  CharArrayToStringCall:
+    active: false         # was off in alpha.6; alpha.8 switched it on by default
+  UseEmptyCounterpart:
+    active: false         # was off in alpha.6; alpha.8 switched it on by default
+
 potential-bugs:
   active: true
 
 style:
   active: true
+  StringShouldBeRawString:
+    active: false         # was off in alpha.6; alpha.8 switched it on by default — a formatting rewrite, not a toolchain upgrade

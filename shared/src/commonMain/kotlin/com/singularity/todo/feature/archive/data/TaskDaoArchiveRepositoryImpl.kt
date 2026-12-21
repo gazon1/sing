@@ -3,6 +3,7 @@ package com.singularity.todo.feature.archive.data
 import com.singularity.todo.core.database.TaskDao
 import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.error.runCatchingCancellable
+import com.singularity.todo.core.repository.assertScopeAlive
 import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.feature.archive.domain.port.ArchiveRepository
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
@@ -38,6 +39,13 @@ class TaskDaoArchiveRepositoryImpl(
         runCatchingCancellable {
             unitOfWork.write {
                 val uid = currentUser.scopedUserId.value
+                // The scope has to be alive: the archive changes the rows of the
+                // current profile and pushes them to the server, and a profile that
+                // is gone has no rows worth archiving and no server-side scope to
+                // push them into. The check and the write are one transaction, so a
+                // delete that commits in between cannot leave archived rows behind
+                // in a profile that is gone.
+                currentUser.assertScopeAlive(uid)
                 val before = taskDao.getTrashForUser(uid.value).map { it.id }.toSet()
                 val archived = taskDao.archiveCompletedForUser(clock.now().toEpochMilliseconds(), uid.value)
                 if (archived > 0) {

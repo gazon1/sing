@@ -3,8 +3,10 @@
 package com.singularity.todo.feature.reminders.data
 
 import com.singularity.todo.core.database.ReminderDao
+import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.database.toEpochMillis
 import com.singularity.todo.core.error.runCatchingCancellable
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.assertCanWrite
 import com.singularity.todo.core.repository.observeForCurrentUser
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
@@ -21,11 +23,24 @@ import kotlin.time.Clock
 /**
  * Room-backed implementation of [ReminderRepository].
  * Delegates all persistence to [ReminderDao]; this class only maps entities → domain.
+ *
+ * ## The scope of every write
+ *
+ * [upsert] creates a row, so it checks the scope first: the guard and the row
+ * are one transaction, so a delete that commits in between cannot leave a
+ * reminder in a profile that is gone.
+ *
+ * The three deletes do not check it, and that is deliberate: a delete **removes**
+ * a row, so it cannot strand one. A row in a profile that is gone was already
+ * unreachable, and removing it leaves nothing behind. Refusing the delete would
+ * leave the row where it is — and the wipe of a deleted profile deletes rows on
+ * purpose, so a guard on the delete path would break the delete itself.
  */
 class ReminderRepositoryImpl(
     private val dao: ReminderDao,
     private val clock: Clock,
     private val currentUser: ProfileAwareCurrentUser,
+    private val unitOfWork: UnitOfWork,
 ) : ReminderRepository {
     // ─── Generic CRUD (ambient user) ─────────────────────────────────────────
 
@@ -47,18 +62,22 @@ class ReminderRepositoryImpl(
         return dao.getById(id.value, uid.value)?.toReminder()
     }
 
+    override suspend fun get(
+        id: ReminderId,
+        userId: UserId,
+    ): Reminder? = dao.getById(id.value, userId.value)?.toReminder()
+
     override suspend fun upsert(reminder: Reminder): Result<Unit> =
         runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value
-            currentUser.assertCanWrite(entityId = reminder.id.value, entityUserId = reminder.userId)
-            val toInsert = reminder.copy(userId = uid)
-            dao.upsert(toInsert.toEntity(clock.now().toEpochMillis()))
-        }
-
-    override suspend fun delete(id: ReminderId): Result<Unit> =
-        runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value
-            dao.delete(id.value, uid.value)
+            // The guard and the row are one transaction: the guard reads the
+            // profile row, and a delete that commits between the read and the
+            // write would leave the reminder in a profile that is gone.
+            unitOfWork.write {
+                val uid = currentUser.scopedUserId.value
+                currentUser.assertCanWrite(entityId = reminder.id.value, entityUserId = reminder.userId)
+                val toInsert = reminder.copy(userId = uid)
+                dao.upsert(toInsert.toEntity(clock.now().toEpochMillis()))
+            }
         }
 
     override suspend fun delete(

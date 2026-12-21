@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.serialization.TypeToken
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.core.ai.ToolOutputJson
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.proposals.domain.model.ProposalItemKind
@@ -56,7 +55,7 @@ class CreateTagTool(
     private val proposals: ProposalRepository,
     private val currentUser: ProfileAwareCurrentUser,
     private val clock: Clock,
-) : SimpleTool<CreateTagInput>(TypeToken.of(CreateTagInput::class.java), NAME, DESCRIPTION) {
+) : JsonTool<CreateTagInput>(CreateTagInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: CreateTagInput): String {
         val name = args.name.trim()
         if (name.isEmpty()) {

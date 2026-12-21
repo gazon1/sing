@@ -13,6 +13,10 @@ import kotlinx.datetime.LocalTime
  * - overdue ([com.singularity.todo.feature.tasks.domain.logic.TaskComputed.isOverdue]) → [status] = OVERDUE
  * - [isRecurring] is derived from [ReminderRepository.watchByTask]
  * - [isLink] = kind == TaskKind.Note
+ *
+ * A task is placed by its due date and, when it has one, its due time. It carries no
+ * duration: the deadline is a deadline and the estimate is an effort, not an event's end
+ * (ADR `2026-12-13-the-deadline-is-a-deadline-and-an-event-end-is-not-a-task-field`).
  */
 data class CalendarTaskUi(
     val id: TaskId,
@@ -21,8 +25,6 @@ data class CalendarTaskUi(
     val isAllDay: Boolean = true,
     /** Start time from Task.dueTime. */
     val startTime: LocalTime? = null,
-    /** The deadline's time, from Task.endTime. Null when the deadline carries no time. */
-    val endTime: LocalTime? = null,
     val status: CalendarTaskStatus = CalendarTaskStatus.PENDING,
     val isRecurring: Boolean = false,
     /** Notes (TaskKind.Note) are rendered as underlined links in the calendar. */

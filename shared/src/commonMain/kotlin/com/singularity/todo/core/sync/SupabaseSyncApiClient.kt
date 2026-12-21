@@ -4,6 +4,7 @@ import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.error.TransportException
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.error.transportError
+import com.singularity.todo.core.sync.binary.SyncTransportMetrics
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -41,7 +42,18 @@ import kotlinx.serialization.json.jsonObject
  * means and which function to call; the other file decides what a field is called
  * and what an absent one defaults to.
  */
-class SupabaseSyncApiClient(private val rpc: SyncRpc) : SyncApiClient {
+class SupabaseSyncApiClient(
+    private val rpc: SyncRpc,
+    /**
+     * The counters the rollout is measured by.
+     *
+     * The JSON wire counts itself the same way the binary wire does, so that
+     * "how much of the traffic is binary" is a question two counters answer
+     * and not a question about two different measurement systems.
+     */
+    private val metrics: SyncTransportMetrics = SyncTransportMetrics(),
+) : SyncApiClient,
+    SyncDeviceApi {
     // No-op: production has no use for a post-batchPush callback.
     override var onBeforeResponseLoop: (
         pending: MutableList<SyncOutboxEntity>,
@@ -51,15 +63,25 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) : SyncApiClient {
     override suspend fun batchPush(request: BatchPushRequest): BatchPushResponse {
         val body =
             callRpc("sync_batch_apply") { function ->
-                rpc.call(function, buildJsonObject { put("p_patches", request.buildPatches()) })
+                rpc.call(function, request.toRpcPayload())
             }
-        return BatchPushResponse(
-            results =
-                body
-                    .readObject("the batch push response")
-                    .requiredArray("results", "the batch push response")
-                    .map { it.jsonObject.toPatchResult() },
-        )
+        // A refused batch is a failure, not an empty answer: nothing in it was
+        // applied, and the queued work is still queued.
+        val outcome =
+            readAnswer(PUSH) {
+                readBatchPushOutcome(body.readObject("the batch push response"))
+            }
+        return when (outcome) {
+            is BatchPushOutcome.Applied -> {
+                metrics.record(JSON_WIRE, PUSH, OK)
+                BatchPushResponse(results = outcome.results)
+            }
+
+            is BatchPushOutcome.Rejected -> {
+                metrics.record(JSON_WIRE, PUSH, REJECTED)
+                throw outcome.rejection.toAppError()
+            }
+        }
     }
 
     override suspend fun getEventsSince(
@@ -68,23 +90,117 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) : SyncApiClient {
     ): List<SyncEvent> {
         val body =
             callRpc("sync_events_since") { function ->
+                rpc.call(function, legacyEventsSincePayload(sinceLsn, limit))
+            }
+        val events =
+            readAnswer(PULL) {
+                val array =
+                    body.readJson("the event feed") as? JsonArray
+                        ?: throw malformed("the event feed was not a list; the cursor cannot advance past it")
+                array.map { it.jsonObject.toSyncEvent() }
+            }
+        metrics.record(JSON_WIRE, PULL, OK)
+        return events
+    }
+
+    override suspend fun getEventsSincePage(
+        sinceLsn: Long,
+        limit: Int,
+        capabilities: Set<DocType>,
+    ): SyncEventsPage {
+        val body =
+            callRpc("sync_events_since") { function ->
+                rpc.call(function, eventsSincePayload(sinceLsn, limit, capabilities))
+            }
+        // The success counter is written HERE, after the page was read and
+        // understood - and not where the bytes arrived. A page this build
+        // cannot read is a `malformed` outcome, not a pull that worked, and a
+        // counter that said otherwise would count the same pull twice.
+        val page = readAnswer(PULL) { readEventsPage(body, sinceLsn, limit) }
+        metrics.record(JSON_WIRE, PULL, OK)
+        return page
+    }
+
+    override suspend fun getProfileSnapshot(): ProfileSnapshot {
+        val body =
+            callRpc("sync_profile_snapshot") { function ->
+                rpc.call(function, profileSnapshotPayload())
+            }
+        val snapshot =
+            readAnswer(SNAPSHOT) {
+                readProfileSnapshot(body.readObject("the profile snapshot"))
+            }
+        metrics.record(JSON_WIRE, SNAPSHOT, OK)
+        return snapshot
+    }
+
+    override suspend fun registerDevice(registration: DeviceRegistration) {
+        val body =
+            callRpc("sync_register_device") { function ->
                 rpc.call(
                     function,
                     buildJsonObject {
-                        put("p_since_lsn", JsonPrimitive(sinceLsn))
-                        put("p_limit", JsonPrimitive(limit))
+                        put("p_device_id", JsonPrimitive(registration.deviceId))
+                        put("p_device_name", JsonPrimitive(registration.deviceName))
+                        put("p_platform", JsonPrimitive(registration.platform.wireName))
+                        put("p_app_version", JsonPrimitive(registration.appVersion))
+                        put("p_protocol_version", JsonPrimitive(registration.protocolVersion))
+                        put(
+                            "p_capabilities",
+                            buildJsonArray {
+                                registration.capabilities.sorted().forEach { key -> add(JsonPrimitive(key)) }
+                            },
+                        )
                     },
                 )
             }
-        val array =
-            body.readJson("the event feed") as? JsonArray
-                ?: throw malformed("the event feed was not a list; the cursor cannot advance past it")
-        return array.map { it.jsonObject.toSyncEvent() }
+        body.readObject("the device registration response")
+    }
+
+    override suspend fun listDevices(): DeviceRegistrySnapshot {
+        val body =
+            callRpc("sync_list_devices") { function ->
+                rpc.call(function, JsonObject(emptyMap()))
+            }.readObject("the device registry")
+        val devices =
+            body.requiredArray("devices", "the device registry").map { element ->
+                val obj = element as? JsonObject ?: throw malformed("the device registry contains a non-object device")
+                obj.toRegisteredDevice()
+            }
+        val legacy =
+            when (val raw = body["legacyObservation"]) {
+                null, is kotlinx.serialization.json.JsonNull -> {
+                    null
+                }
+
+                is JsonObject -> {
+                    raw.toLegacyObservation()
+                }
+
+                is JsonArray, is JsonPrimitive -> {
+                    throw malformed("the device registry has a 'legacyObservation' that is not an object")
+                }
+            }
+        return DeviceRegistrySnapshot(devices = devices, legacyObservation = legacy)
+    }
+
+    override suspend fun deleteDevice(deviceId: String): Boolean {
+        val body =
+            callRpc("sync_delete_device") { function ->
+                rpc.call(function, buildJsonObject { put("p_device_id", JsonPrimitive(deviceId)) })
+            }.readObject("the device deletion response")
+        return body.optionalBoolean("deleted")
+            ?: throw malformed("the device deletion response has no boolean 'deleted'")
     }
 
     override suspend fun testConnection(): Result<Unit> =
         runCatchingCancellable {
             callRpc("sync_health") { function -> rpc.call(function, JsonObject(emptyMap())) }
+            // The health check succeeded: the server answered, and the answer
+            // was a health. The counter is recorded here, and not where the
+            // bytes arrived - an answer that cannot be read is not a health
+            // check that worked.
+            metrics.record(JSON_WIRE, HEALTH, OK)
         }
 
     /**
@@ -113,8 +229,14 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) : SyncApiClient {
      * dashboard groups by the code, and one group for all four is how "the anon
      * key went instead of the user's token" and "the row-level policy refused the
      * write" ended up in the same place.
+     *
+     * The HTTP status is kept for the COUNTERS, not for the caller: a 401, a
+     * 429 and a 503 are three different things to the rollout, and the public
+     * failure is the same [TransportException] it has always been. The status
+     * is read at the seam, where the server's answer is, and carried out
+     * beside the failure - see [SyncHttpFailure].
      */
-    @Suppress("TooGenericExceptionCaught")
+    @Suppress("TooGenericExceptionCaught", "SwallowedException")
     private suspend fun callRpc(
         function: String,
         call: suspend (String) -> String,
@@ -125,7 +247,29 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) : SyncApiClient {
             throw e
         } catch (e: AppError) {
             throw e
+        } catch (e: SyncHttpFailure) {
+            // The status is the second half of the outcome: `failed` says the
+            // call did not work, and the status says what the server answered
+            // - and a 401, a 429 and a 503 are three different things. The
+            // failure the caller sees is the one the seam built, unchanged.
+            metrics.record(
+                JSON_WIRE,
+                operationOf(function),
+                SyncTransportMetrics.outcomeOf(FAILED, e.status),
+            )
+            // The wrapper is unwrapped here on purpose: what the caller sees
+            // is the failure the seam built, and the status was read for the
+            // counters. The wrapper itself is instrumentation, and it is not
+            // part of the cause chain the caller reads.
+            throw transportError(
+                area = "sync",
+                failure = e.error.failure,
+                message = e.error.message ?: "$function failed",
+                cause = e.error,
+                rejectedCode = REJECTED_CODE,
+            )
         } catch (e: TransportException) {
+            metrics.record(JSON_WIRE, operationOf(function), FAILED)
             throw transportError(
                 area = "sync",
                 failure = e.failure,
@@ -134,6 +278,7 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) : SyncApiClient {
                 rejectedCode = REJECTED_CODE,
             )
         } catch (e: Exception) {
+            metrics.record(JSON_WIRE, operationOf(function), FAILED)
             throw AppError.Network(
                 "$function failed: ${e.message ?: e::class.simpleName}",
                 code = REJECTED_CODE,
@@ -142,62 +287,81 @@ class SupabaseSyncApiClient(private val rpc: SyncRpc) : SyncApiClient {
         }
 
     /**
-     * Builds the patch array the batch function consumes.
+     * The counter's name for a server function.
      *
-     * Hand-built rather than serialised from [DeltaPatch], because two things on
-     * the wire are not the shape the domain model has them in.
-     *
-     * The profile is stamped per request, not per patch: it names which of the
-     * account's profiles this cycle belongs to. It is *not* an authorisation
-     * input — the server derives the owner from the session, and no value here can
-     * widen that — which is why it does not trip `SyncTransportIdentityTest`, a
-     * rule about owner identity only.
-     *
-     * A missing clock is refused rather than sent. Omitting the key is not
-     * neutral: the server reads an absent `hlc` as an older client sending a full
-     * snapshot, expands the also-absent `doc` into zero operations, and rejects
-     * the patch as `field_not_writable`. That is a correct refusal of a patch that
-     * means nothing, and the server is right to make it — but the local cause was
-     * a builder that forgot a clock, and refusing here says so.
+     * The counters speak about operations - push, pull, snapshot - and not
+     * about server functions: the function names are the server's vocabulary
+     * and may change, while the operations are the ones a person reads a
+     * dashboard by.
      */
-    private fun BatchPushRequest.buildPatches(): JsonArray =
-        buildJsonArray {
-            patches.forEach { patch ->
-                val clock =
-                    patch.hlc
-                        ?: throw AppError.Validation(
-                            "Patch ${patch.patchId} carries no logical clock and cannot be merged.",
-                            code = "sync.patch_without_clock",
-                        )
-                add(
-                    buildJsonObject {
-                        put("patchId", JsonPrimitive(patch.patchId))
-                        put("entityId", JsonPrimitive(patch.entityId))
-                        put("entityType", JsonPrimitive(patch.entityType.key))
-                        put("profileId", JsonPrimitive(profileId))
-                        put("protocolVersion", JsonPrimitive(patch.protocolVersion))
-                        put("isDelete", JsonPrimitive(patch.isDelete))
-                        put("ops", patch.buildOps())
-                        put("hlc", clock.toWire())
-                    },
-                )
-            }
+    private fun operationOf(function: String): String =
+        when (function) {
+            "sync_batch_apply" -> PUSH
+            "sync_events_since" -> PULL
+            "sync_profile_snapshot" -> SNAPSHOT
+            else -> HEALTH
         }
 
-    private fun DeltaPatch.buildOps(): JsonArray =
-        buildJsonArray {
-            ops.forEach { op ->
-                add(
-                    buildJsonObject {
-                        put("field", JsonPrimitive(op.field))
-                        put("op", JsonPrimitive(op.op.wireName))
-                        if (op.op.carriesValue) put("value", op.value ?: JsonPrimitive(null))
-                    },
+    /**
+     * The answer, read - and counted as it went.
+     *
+     * An answer this build cannot read is a `malformed` outcome: the request
+     * reached the server and the server answered, but what it said is not
+     * what this endpoint answers with. That is a different failure from a
+     * call that never arrived, and the counters have to keep the two apart -
+     * the same way the binary transport keeps them apart.
+     *
+     * The success counter is NOT written here: it is written by the caller,
+     * after the answer was read and understood. A 2xx is not a successful sync,
+     * and a counter that says otherwise is a counter the rollout cannot trust.
+     */
+    private suspend inline fun <T> readAnswer(
+        operation: String,
+        read: () -> T,
+    ): T =
+        try {
+            read()
+        } catch (e: CancellationException) {
+            // A cancelled coroutine is not a malformed answer: the request
+            // was abandoned, and the counter must not say the server sent
+            // something unreadable.
+            throw e
+        } catch (e: AppError) {
+            if (e.code == SyncTransportMetrics.MALFORMED_RESPONSE_CODE) {
+                // The answer arrived and could not be read. An answer that
+                // arrived on this wire carried `200`, and naming the status
+                // is what makes this the same outcome as the binary wire's
+                // unreadable answer.
+                metrics.record(
+                    JSON_WIRE,
+                    operation,
+                    SyncTransportMetrics.outcomeOf(MALFORMED, SyncHttpStatus.ANSWERED),
                 )
             }
+            throw e
         }
 
     private companion object {
+        /**
+         * The names this transport counts itself under.
+         *
+         * They are the shared vocabulary, not a copy of it: the outcome
+         * names live in [SyncTransportMetrics], so that the JSON wire and the
+         * binary wire cannot drift into two definitions of "success" - and
+         * then two tables where the rollout reads one.
+         */
+        const val JSON_WIRE = SyncTransportMetrics.JSON_WIRE
+
+        const val PUSH = SyncTransportMetrics.PUSH
+        const val PULL = SyncTransportMetrics.PULL
+        const val SNAPSHOT = SyncTransportMetrics.SNAPSHOT
+        const val HEALTH = SyncTransportMetrics.HEALTH
+
+        const val OK = SyncTransportMetrics.OK
+        const val REJECTED = SyncTransportMetrics.REJECTED
+        const val FAILED = SyncTransportMetrics.FAILED
+        const val MALFORMED = SyncTransportMetrics.MALFORMED
+
         /**
          * The code for the class that means "something else went wrong".
          *

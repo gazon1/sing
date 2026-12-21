@@ -73,7 +73,7 @@ def file_text(index, target_lines, compose, module="a", serializable=False):
         lines += [
             "@Composable",
             f"fun label{index}(seed: Int): String {{",
-            f"    val state = remember {{ mutableStateOf(seed) }}",
+            "    val state = remember { mutableStateOf(seed) }",
             "    if (state.value > 0) {",
             "        state.value = state.value - 1",
             "    }",

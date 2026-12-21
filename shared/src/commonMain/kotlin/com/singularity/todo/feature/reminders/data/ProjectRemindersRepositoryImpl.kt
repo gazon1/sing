@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.reminders.data
 
 import com.singularity.todo.core.database.ProjectReminderDao
+import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.database.toEpochMillis
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.ids.UserId
@@ -25,6 +26,7 @@ class ProjectRemindersRepositoryImpl(
     private val dao: ProjectReminderDao,
     private val clock: Clock,
     private val currentUser: ProfileAwareCurrentUser,
+    private val unitOfWork: UnitOfWork,
 ) : ProjectRemindersRepository {
     override fun observeAll(): Flow<List<ProjectReminder>> =
         currentUser.observeForCurrentUser { uid ->
@@ -48,9 +50,14 @@ class ProjectRemindersRepositoryImpl(
 
     override suspend fun upsert(reminder: ProjectReminder): Result<Unit> =
         runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value
-            currentUser.assertCanWrite(entityId = reminder.id.value, entityUserId = reminder.userId)
-            dao.upsert(reminder.copy(userId = uid).toEntity(clock.now().toEpochMillis()))
+            // The guard and the row are one transaction: the guard reads the
+            // profile row, and a delete that commits between the read and the
+            // write would leave the reminder in a profile that is gone.
+            unitOfWork.write {
+                val uid = currentUser.scopedUserId.value
+                currentUser.assertCanWrite(entityId = reminder.id.value, entityUserId = reminder.userId)
+                dao.upsert(reminder.copy(userId = uid).toEntity(clock.now().toEpochMillis()))
+            }
         }
 
     override suspend fun delete(id: ProjectReminderId): Result<Unit> =

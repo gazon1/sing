@@ -215,6 +215,7 @@ class TaskDetailCoordinator(
             taskId = taskId,
             core = deps.core,
             children = deps.children,
+            scheduling = deps.scheduling,
             context = deps.context,
             scope = vmScope,
             taskFlow = taskFlow,
@@ -231,8 +232,8 @@ class TaskDetailCoordinator(
             sourceViewId = sourceViewId,
             core = deps.core,
             scheduling = deps.scheduling,
+            context = deps.context,
             scope = vmScope,
-            taskFlow = taskFlow,
             onError = ::reportError,
         )
 

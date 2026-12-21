@@ -1,0 +1,11 @@
+// A package module is a network read. The configuration is a pure function of
+// the committed modules, so the package scheme is refused — and the refusal
+// happens before any network is touched.
+module ForbiddenPackage
+
+import "package://example.com/fixture-package@1.0.0#/fixture.pkl"
+
+// The import is USED: an import that nothing reads is never resolved, and a
+// policy that only refuses the RESOLUTION of a package would pass this
+// fixture without ever refusing the package.
+value: String = fixture.someValue

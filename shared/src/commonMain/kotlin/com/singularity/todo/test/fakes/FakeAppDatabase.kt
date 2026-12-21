@@ -58,6 +58,8 @@ import com.singularity.todo.core.sync.SyncShadowDao
 import com.singularity.todo.core.sync.SyncShadowEntity
 import com.singularity.todo.core.sync.SyncStateDao
 import com.singularity.todo.core.sync.SyncStateEntity
+import com.singularity.todo.core.wipe.ProfileCleanupObligationDao
+import com.singularity.todo.core.wipe.ProfileCleanupObligationEntity
 import com.singularity.todo.feature.ai.chat.data.ChatConversationDao
 import com.singularity.todo.feature.ai.chat.data.ChatConversationEntity
 import com.singularity.todo.feature.ai.chat.data.ChatMessageDao
@@ -119,6 +121,7 @@ class FakeAppDatabase : AppDatabase() {
     private val _attachments = MutableStateFlow<Map<String, AttachmentEntity>>(emptyMap())
 
     private val _attachmentCleanup = FakeAttachmentCleanupDao()
+    private val _profileCleanupObligations = FakeProfileCleanupObligationDao()
     private val _annotations =
         MutableStateFlow<Map<String, AttachmentAnnotationEntity>>(emptyMap())
     private val _reminders =
@@ -200,6 +203,8 @@ class FakeAppDatabase : AppDatabase() {
     override fun attachmentDao(): AttachmentDao = FakeAttachmentDao(_attachments)
 
     override fun attachmentCleanupDao(): AttachmentCleanupDao = _attachmentCleanup
+
+    override fun profileCleanupObligationDao(): ProfileCleanupObligationDao = _profileCleanupObligations
 
     override fun annotationDao(): AttachmentAnnotationDao = FakeAttachmentAnnotationDao(_annotations)
 
@@ -2154,6 +2159,25 @@ private class FakeSyncOutboxDao(private val store: MutableStateFlow<Map<String, 
                 nextAttemptAt == null || nextAttemptAt <= now
             }.sortedBy { it.createdAt }
 
+    /**
+     * The account-scoped rows: the ones whose profile id is empty.
+     *
+     * The account scope holds the rows that belong to the account rather than to
+     * one of its profiles — the profile documents. They are offered beside the
+     * active profile's rows, and every patch says which scope its row lives in.
+     */
+    override suspend fun getPendingAccountScope(
+        now: Long,
+        ownerId: String,
+    ): List<SyncOutboxEntity> =
+        store.value.values
+            .filter { it.ownerId == ownerId && it.profileId.isEmpty() }
+            .filter { it.claimToken == null }
+            .filter {
+                val nextAttemptAt = it.nextAttemptAt
+                nextAttemptAt == null || nextAttemptAt <= now
+            }.sortedBy { it.createdAt }
+
     override suspend fun countPendingFor(ownerId: String): Int = store.value.values.count { it.ownerId == ownerId }
 
     override suspend fun insert(entity: SyncOutboxEntity) {
@@ -2252,6 +2276,11 @@ private class FakeSyncOutboxDao(private val store: MutableStateFlow<Map<String, 
     }
 
     override suspend fun countForOwner(ownerId: String): Int = store.value.values.count { it.ownerId == ownerId }
+
+    override suspend fun countForScope(
+        ownerId: String,
+        profileId: String,
+    ): Int = store.value.values.count { it.ownerId == ownerId && it.profileId == profileId }
 
     override suspend fun clearAll() {
         store.value = emptyMap()
@@ -2672,6 +2701,39 @@ private class FakeAttachmentCleanupDao : AttachmentCleanupDao {
 
     override suspend fun delete(localPath: String): Int {
         val index = rows.indexOfFirst { it.localPath == localPath }
+        return if (index >= 0) {
+            rows.removeAt(index)
+            1
+        } else {
+            0
+        }
+    }
+}
+
+// ─── ProfileCleanupObligationDao ───────────────────────────────────────────────
+
+/**
+ * In-memory stand-in for [ProfileCleanupObligationDao].
+ *
+ * Mirrors the real predicates: the rows are listed oldest first, an insert replaces
+ * the row with the same identity, and a delete removes exactly one row and says how
+ * many it removed.
+ */
+private class FakeProfileCleanupObligationDao : ProfileCleanupObligationDao {
+    private val rows = mutableListOf<ProfileCleanupObligationEntity>()
+
+    override suspend fun listAll(): List<ProfileCleanupObligationEntity> = rows.sortedBy { it.createdAt }
+
+    override suspend fun insert(entity: ProfileCleanupObligationEntity) {
+        rows.removeAll { it.id == entity.id }
+        rows.add(entity)
+    }
+
+    override suspend fun delete(
+        id: String,
+        scopedUserId: String,
+    ): Int {
+        val index = rows.indexOfFirst { it.id == id && it.scopedUserId == scopedUserId }
         return if (index >= 0) {
             rows.removeAt(index)
             1
@@ -4742,6 +4804,9 @@ private class FakeChatConversationDao(
     ): ChatConversationEntity? = store.value[id]?.takeIf { it.userId == userId }
 
     override suspend fun ownerOfConversation(id: String): String? = store.value[id]?.userId
+
+    override fun observeConversationOwners(): Flow<List<ChatOwnerRow>> =
+        store.map { rows -> rows.values.sortedBy { it.id }.map { ChatOwnerRow(id = it.id, userId = it.userId) } }
 
     override suspend fun ownersOfConversations(ids: List<String>): List<ChatOwnerRow> =
         ids.distinct().mapNotNull { id -> store.value[id]?.let { ChatOwnerRow(id = it.id, userId = it.userId) } }
