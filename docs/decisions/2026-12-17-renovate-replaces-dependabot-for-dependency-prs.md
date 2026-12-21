@@ -53,10 +53,11 @@ narrow `custom.regex` managers that name exact Maven coordinates.
 - Remove `.github/dependabot.yml`, `.github/workflows/dependabot-auto-merge.yml`,
   and Dependabot-only helper scripts/tests.
 - Run Renovate via `.github/workflows/renovate.yml` (GitHub Actions,
-  `renovatebot/github-action`) on a schedule and manual dispatch with a pinned
-  Renovate CLI version and a required `RENOVATE_TOKEN`. Missing `RENOVATE_TOKEN`
-  fails the workflow explicitly. The repo also remains compatible with the
-  Renovate GitHub App if it is enabled instead.
+  `renovatebot/github-action`, pinned by full SHA) on a schedule and manual
+  dispatch with a pinned Renovate CLI version (`43.288.0`) and a required
+  `RENOVATE_TOKEN`. Missing `RENOVATE_TOKEN` fails the workflow explicitly. The
+  repo also remains compatible with the Renovate GitHub App if it is enabled
+  instead.
 
 # Rationale
 

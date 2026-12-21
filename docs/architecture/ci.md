@@ -96,7 +96,7 @@ path-фильтром: селектор затронутых тестов не �
 разрешает skip там, где не менялась (ADR
 `docs/decisions/2026-12-17-a-version-bump-is-compiled-before-it-merges.md`).
 
-**Renovate — источник dependency PR.** `.github/renovate.json` обновляет
+**Renovate — источник dependency PR.** `renovate.json` обновляет
 Gradle catalog/wrapper, GitHub Actions, npm-зависимости release-тулчейна
 (`package.json`/`package-lock.json`) и Python-зависимости `scripts/src`
 (`scripts/src/pyproject.toml`; `scripts/pyproject.toml` содержит только
@@ -110,6 +110,8 @@ Node.js/Python обновления сгруппированы отдельно 
 `mise.toml` (mise manager), а дублирующий `engines.node` из npm отключён. Dependabot удалён, чтобы не
 создавать конкурирующие PR. Workflow `.github/workflows/renovate.yml`
 запускает фиксированную версию Renovate CLI и требует `RENOVATE_TOKEN`.
+Проверка workflow и config закреплена на Renovate `43.288.0` (тот же version,
+что в `.github/workflows/renovate.yml`/CI pre-pull).
 
 **Релизная бухгалтерия — не инвариант приложения.** `scripts/check-release-tags.py`
 проверяет не исходники, а запись о релизах: снимок
