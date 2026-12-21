@@ -29,7 +29,7 @@ internal class SyncReliabilityFixture : AutoCloseable {
 
     fun engine(
         test: TestScope,
-        api: FakeSyncApiClient,
+        api: SyncApiClient,
         clock: MutableClock,
         active: SyncScope = SyncReliabilitySeed.defaultScope,
         deadLetterDao: SyncDeadLetterDao = db.syncDeadLetterDao(),
