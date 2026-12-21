@@ -353,7 +353,7 @@ ReminderMutationCoordinator
 | Постановка | строка → alarm (при ошибке — откат строки) |
 | Изменение момента (пользователь) | записать строку → заменить alarm (при ошибке — вернуть прежнюю строку и прежний alarm) |
 | Перенос при синхронизации | подтверждённая отмена старого → поставить новый → записать строку последней |
-| Удаление задачи | снять alarm → удалить строки → удалить задачу |
+| Удаление задачи | в одной DB-транзакции удалить строки и записать задачу; после commit снять alarm |
 
 Исходы отмены:
 
@@ -415,16 +415,29 @@ alarm плюс новый» означает два срабатывания и 
 
 Почему `TaskRepository.softDelete` сам напоминания не трогает: это доменный
 писатель задач, а решение «уходят ли напоминания» принимает владелец операции,
-который знает про напоминания. Почему cleanup идёт **до** архивирования: пока
-задача жива, её напоминания ещё нужны; архивировать её раньше — значит оставить
-уведомление без задачи. Почему ошибка удаления строк **блокирует** удаление
-задачи: лучше оставить задачу с напоминаниями, чем удалить задачу и оставить
-напоминание без цели. Почему `Unconfirmed` отмены alarm не блокирует удаление
-строки: строки удаляются, «оставшийся» alarm без строки безопасен. Почему stale
-alarm безопасен без строки: доставка при срабатывании не находит строки и
-молчит. Почему undo возвращает задачи, но не напоминания: уведомление без
-задачи — то, чего cleanup и добивался; возвращать строки означало бы воскресить
-напоминания, которых пользователь уже не ждёт.
+который знает про напоминания.
+
+Атомарность — на уровне базы данных, а не блокировки. `ReminderMutationCoordinator`
+(мьютекс процесса и cross-process lock) — это критическая секция: она
+сериализует владельцев и удерживает cross-process lock до отмены alarm, чтобы
+доставка не прошла между commit и отменой. Транзакцией эта блокировка не
+является; атомарность строк и задачи даёт `UnitOfWork`. Под блокировкой cleanup
+сначала читает нужные строки напоминаний (их id понадобятся после удаления:
+`scheduler.cancelByTask` перечисляет строки, а после commit их уже нет), затем
+в одной write-транзакции удаляет строки и выполняет запись задачи —
+`softDelete`, `archiveSeries` или `bulkDelete`. Внешний alarm в транзакцию не
+входит: его отмена зарегистрирована как after-commit работа и выполняется
+только после успешного commit, всё ещё под той же блокировкой.
+
+Если транзакция откатилась — и удаление строк, и запись задачи остаются вместе,
+а alarm ещё не отменялся: systemd и AlarmManager — внешний side effect, и отмена
+до commit оставила бы активную задачу без напоминания при сбое записи. После
+commit `Unconfirmed` или ошибка отмены только логируются: строка уже удалена,
+поэтому оставшийся alarm при срабатывании не находит owner-scoped строку и
+молчит; блокировать удаление из-за недоступного scheduler означало бы сделать
+задачу неудаляемой, что хуже. Почему undo возвращает задачи, но не напоминания:
+уведомление без задачи — то, чего cleanup и добивался; возвращать строки
+означало бы воскресить напоминания, которых пользователь уже не ждёт.
 
 ### Доставка и защита от устаревших alarm
 
@@ -572,12 +585,17 @@ alarm безопасен без строки: доставка при сраба
 
 **Удаление задач**
 
-- **FR-020**: Удаление строк напоминаний и удаление задачи — одна
-  критическая секция (`TaskReminderCleanup`), а не две операции.
+- **FR-020**: Удаление строк напоминаний и запись удаления/архивирования задачи
+  выполняются в одной DB-транзакции (`UnitOfWork`, `TaskReminderCleanup`);
+  критическая секция координатора сериализует владельцев и удерживает
+  cross-process lock до отмены alarm, но транзакцией не является.
 - **FR-021**: `TaskRepository.softDelete` сам по себе напоминания не трогает:
   решение об удалении строк принимает владелец операции.
-- **FR-022**: Неудачное удаление строк напоминаний не даёт удалить задачу.
-- **FR-023**: `Unconfirmed` отмены alarm не препятствует удалению строки.
+- **FR-022**: Сбой удаления строк или записи задачи откатывает транзакцию:
+  задача и её строки остаются вместе; alarm не отменялся до commit.
+- **FR-023**: После успешного commit отмена alarm — внешний side effect;
+  `Unconfirmed` или ошибка отмены только логируются и не откатывают удаление:
+  оставшийся alarm без строки безопасен.
 - **FR-024**: Undo возвращает задачи, но не их прежние напоминания.
 
 **Доставка**
@@ -923,7 +941,7 @@ service — это «доставка идёт», её не останавлив
 | FR-007 – FR-011 | `JvmCrossProcessReminderLockTest.kt`, `ReminderDeliveryCrossProcessTest.kt`, `TaskRemindersSlotConcurrencyTest.kt`, `ReminderCrossProcessLockOrderTest.kt`, `ReminderCoordinatorReentrancyTest.kt` |
 | FR-012, FR-013 | `TaskRemindersSlotCompensationTest.kt`, `ReminderMoverTest.kt` |
 | FR-016 – FR-019 | `GoogleTaskApplierReminderMoveTest.kt`, `ReminderMoverTest.kt` |
-| FR-020 – FR-024 | `TaskLifecycleSlotReminderCleanupTest.kt`, `TaskLifecycleSlotSeriesReminderCleanupTest.kt`, `AgendaTaskDeletionTest.kt`, `TaskReminderCleanupTest.kt` |
+| FR-020 – FR-024 | `TaskLifecycleSlotReminderCleanupTest.kt`, `TaskLifecycleSlotSeriesReminderCleanupTest.kt`, `AgendaTaskDeletionTest.kt`, `TaskReminderCleanupTest.kt`, `TaskReminderCleanupAtomicityTest.kt` (real-DB rollback/commit/restart) |
 | FR-025 – FR-029 | `ReminderDeliveryTest.kt`, `ReminderDeliveryCrossProcessTest.kt`, `AlarmHandlerTest.kt`, `AlarmExpectedFireAtContractTest.kt`, `AlarmHandlerCatchUpCoordinationTest.kt` |
 | FR-030 – FR-033 | `JvmReminderSchedulerEnsureArmedTest.kt`, `JvmReminderRearmTest.kt` |
 | FR-034 – FR-036 | `SubprocessInterruptionTest.kt`, `ReminderMoverTest.kt`, `FireReminderResourcesTest.kt` |
