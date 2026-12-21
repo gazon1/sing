@@ -245,13 +245,63 @@ class SlowTestsRanTest(unittest.TestCase):
         # fails the day a slow class appears in a root the gate does not map.
         repo = pathlib.Path(__file__).resolve().parent.parent.parent
 
-        unmapped = mod.unmapped_slow_classes(repo, {source for source, _ in mod.SOURCES})
+        mapped = {source for source, _ in mod.SOURCES}
+        mapped |= {source for source, _ in mod.MERGE_SOURCES}
+
+        unmapped = mod.unmapped_slow_classes(repo, mapped)
 
         self.assertEqual(
             [],
             unmapped,
             'a slow class in a root the gate does not map is a class nobody checks',
         )
+
+    # ── the lanes ─────────────────────────────────────────────────────────────
+
+    def test_the_ordinary_lane_does_not_owe_the_migration_suite(self) -> None:
+        # The migration suite runs in the merge lane: it needs Docker, it pulls
+        # a 2.9 GB image and it starts five containers, so it runs on the
+        # pull request that merges `dev` into `main` and nowhere else. The
+        # ordinary lanes do not run it, so asking them for its report would be
+        # asking for evidence nobody produced — a gate that fails on a tree
+        # that is fine.
+        source = self.root / 'integration-tests' / 'src' / 'test' / 'kotlin'
+        source.mkdir(parents=True)
+        (source / 'SlowTest.kt').write_text(SLOW_SOURCE, encoding='utf-8')
+
+        problems, checked = mod.find_problems(self.root, 'ordinary')
+
+        self.assertEqual([], problems)
+        self.assertEqual([], checked)
+
+    def test_the_merge_lane_owes_the_migration_suite(self) -> None:
+        # The same tree, read by the merge lane: the lane that RUNS the suite
+        # is the lane that owes its report. A missing report there is a
+        # finding, exactly as it is in the ordinary lane.
+        source = self.root / 'integration-tests' / 'src' / 'test' / 'kotlin'
+        source.mkdir(parents=True)
+        (source / 'SlowTest.kt').write_text(SLOW_SOURCE, encoding='utf-8')
+
+        problems, checked = mod.find_problems(self.root, 'merge')
+
+        self.assertEqual(1, len(problems))
+        self.assertIn('no report', problems[0])
+        self.assertEqual([], checked)
+
+    def test_the_merge_lane_is_happy_with_a_report_of_its_own(self) -> None:
+        source = self.root / 'integration-tests' / 'src' / 'test' / 'kotlin'
+        source.mkdir(parents=True)
+        (source / 'SlowTest.kt').write_text(SLOW_SOURCE, encoding='utf-8')
+        results = self.root / 'integration-tests' / 'build' / 'test-results' / 'test'
+        results.mkdir(parents=True)
+        (results / 'TEST-SlowTest.xml').write_text(
+            SUITE.format(name='SlowTest', skipped=0), encoding='utf-8'
+        )
+
+        problems, checked = mod.find_problems(self.root, 'merge')
+
+        self.assertEqual([], problems)
+        self.assertEqual(['SlowTest'], checked)
 
 
 if __name__ == '__main__':

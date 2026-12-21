@@ -239,7 +239,7 @@ one of:
   outright; the remaining candidate is INVESTIGATE until a human confirms.
 - **INVESTIGATE** — nothing in the tree calls it; either wire it or remove it.
 
-### gate (54)
+### gate (53)
 
 | Entry point | Purpose | I/O | Callers | Test | Disposition |
 |---|---|---|---|---|---|
@@ -281,7 +281,6 @@ one of:
 | `scripts/check-source-roots-fixtures.py` | check-source-roots-fixtures.py — what the build says about the fixtures. | --model, --quiet | other ×1; docs ×2; imported by 1 | yes | KEEP |
 | `scripts/check-source-roots.py` | check-source-roots.py — the source roots inventory against the build. | --model, --quiet | scripts ×3; other ×2; docs ×4; imported by 3 | yes | KEEP |
 | `scripts/check-spec-requirement-traceability.py` | check-spec-requirement-traceability.py — every requirement in a spec is traced, and every check a spec promises exists. | --check, --json, --root | ci.yml; hk.pkl; docs ×1 | yes | KEEP |
-| `scripts/check-supabase-schema-integrity.py` | check-supabase-schema-integrity.py — the versioned sync schema is self-consistent. | --dir | ci.yml; hk.pkl; docs ×4; imported by 1 | yes | KEEP |
 | `scripts/check-suppression-intent.py` | check-suppression-intent.py — a file-level suppression must say what it is hiding. | --list | ci.yml; hk.pkl; docs ×6; imported by 1 | yes | KEEP |
 | `scripts/check-sync-allowlist-regenerated.py` | Gate: fails if the sync field lists and the server's field table disagree. | --self-test | ci.yml; hk.pkl; other ×1; docs ×13 | yes | KEEP |
 | `scripts/check-test-profiles.py` | check-test-profiles.py — the profiles are declared, and the declaration is true. | --verbose, --check, --json | ci.yml; hk.pkl; other ×1; docs ×3; imported by 1 | yes | KEEP |

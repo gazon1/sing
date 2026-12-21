@@ -82,6 +82,11 @@
       "reason": "The typed analysis of :adr-core. No findings, and the file says so."
     },
     {
+      "path": "config/detekt/baseline-integration-tests-typed.xml",
+      "entries": 0,
+      "reason": "The typed analysis of :integration-tests. No findings, and the file says so."
+    },
+    {
       "path": "config/detekt/baseline-core-base-typed.xml",
       "entries": 0,
       "reason": "The typed analysis of :core-base. No findings, and the file says so."
