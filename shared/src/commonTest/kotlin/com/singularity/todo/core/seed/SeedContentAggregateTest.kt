@@ -18,6 +18,7 @@ import com.singularity.todo.test.fakes.FakeProjectsRepository
 import com.singularity.todo.test.fakes.FakeTagsRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.MapFileSystem
+import com.singularity.todo.test.fakes.testReminderCleanup
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
@@ -60,7 +61,8 @@ class SeedContentAggregateTest {
     private val storage = AttachmentStorage(files, "/attachments")
     private val annotations = FakeAttachmentAnnotationRepository(currentUser = currentUser)
 
-    private val writer = SeedWriter(tasks, notes, projects, currentUser, seedTasks = tasks)
+    private val writer =
+        SeedWriter(tasks, notes, projects, currentUser, seedTasks = tasks, reminderCleanup = testReminderCleanup())
     private val content =
         SeedContentWriter(
             tasks = tasks,

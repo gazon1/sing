@@ -91,6 +91,8 @@ import com.singularity.todo.feature.auth.OwnerScopedReassigner
 import com.singularity.todo.feature.backup.BackupViewModel
 import com.singularity.todo.feature.reminders.AlarmHandler
 import com.singularity.todo.feature.reminders.ReminderDelivery
+import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.reminders.data.ProjectRemindersRepositoryImpl
 import com.singularity.todo.feature.reminders.data.ReminderRepositoryImpl
 import com.singularity.todo.feature.reminders.domain.port.ProjectRemindersRepository
@@ -338,14 +340,38 @@ fun coreModule(): org.koin.core.module.Module =
         }
 
         single<ReminderRepository> { ReminderRepositoryImpl(get(), get(), get(), get()) }
+        // One lock for every change to a reminder, whoever makes it: the task detail
+        // slot, the calendar sync, the task lifecycle and the delivery all take it.
+        // A singleton on purpose — two instances would be two locks, which is the failure
+        // this binding exists to remove.
+        //
+        // The cross-process lock comes from the platform: on the Desktop the delivery
+        // runs in its own `fire-reminder` process, and a mutex does not reach it.
+        single { ReminderMutationCoordinator(get()) }
+        // The one implementation of "a task leaves the active lists and takes its
+        // reminders with it". Every owner of a delete goes through it — the task
+        // detail screen, the project screen, the proposal dispatch, the seed writer —
+        // so the rule about what may fail is stated once.
+        single { TaskReminderCleanup(get(), get(), get()) }
         // Both platforms fire reminders through this one object. It lives in common code
         // precisely so the Android BroadcastReceiver and the Desktop `fire-reminder` launcher
         // cannot drift on the four steps that decide what the user actually sees.
-        single { ReminderDelivery(get(), get(), get()) }
+        single { ReminderDelivery(get(), get(), get(), get()) }
         // Common code even though only Android raises alarms: the decisions live here so they
         // can be tested without a `BroadcastReceiver`, and the receiver is left with the
         // `Intent` parsing and `goAsync()` that are genuinely Android's.
-        single { AlarmHandler(get(), get(), get(), get(), get()) }
+        // The coordinator is the same instance every other reminder owner takes, so the
+        // catch-up's arm is serialized with the user's own re-time of a reminder.
+        single {
+            AlarmHandler(
+                reminderRepo = get(),
+                reminderScheduler = get(),
+                delivery = get(),
+                notifier = get(),
+                clock = get(),
+                reminderMutationCoordinator = get(),
+            )
+        }
         single<ProjectRemindersRepository> { ProjectRemindersRepositoryImpl(get(), get(), get(), get()) }
 
         // ─── Ports ───────────────────────────────────────────────────────────

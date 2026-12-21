@@ -2,7 +2,8 @@
 //
 // This module is the ONLY editable source of the values below. The build
 // evaluates it at build time — the official Pkl Kotlin code generator writes
-// the types, and `scripts/app-config-values.py` writes the values — and
+// the types, and the value channel of the Pkl codegen plugin writes the
+// values — and
 // `commonMain` reads the generated Kotlin. No Pkl runtime reaches an
 // application artifact, and nothing here is read at runtime.
 //

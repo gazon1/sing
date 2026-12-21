@@ -111,7 +111,8 @@ Prose — no gate checks this section.
 (32 app-owned AI tools), `onSecondaryClick()`.
 
 The model transport is not a factory function: it is `CompletionPort`, an app-owned
-port in `core/llm/contract`, with `OpenAiCompletionPort` as the implementation on both
+port in `core/llm/contract`, with `AdkCompletionPort` (ADK's
+OpenAI-compatible integration, behind `core/adk`) as the implementation on both
 platforms.
 
 `createHttpClient()` takes an `HttpRetryPolicy`: `None` for every client but
@@ -190,7 +191,7 @@ expect fun aiToolsModule(): Module
 
 ### `shared/src/jvmMain/.../core/di/AiToolsModule.jvm.kt`
 
-The real transport + the AI tools + GenUI + `AiAgentService` + all the LLM use cases:
+The real transport + the AI tools + GenUI + `AdkTextGen` + all the LLM use cases:
 
 ```kotlin
 actual fun aiToolsModule() = module {
@@ -198,8 +199,9 @@ actual fun aiToolsModule() = module {
     factory { SmartRewriteTool(get(), get()) }
     // ... the rest of the tools ...
     single<List<AppTool>> { listOf(/* every tool */) }
-    single<TextGenPort> { AiAgentService(get(), get(), get(), get(), get(), get()) }
-    single<CompletionPort> { OpenAiCompletionPort(config = { /* settings + secure storage */ }) }
+    single<AdkProvider> { AdkProvider(get(), get()) }
+    single<TextGenPort> { AdkTextGen(get(), get(), get(), get(), get(), get()) }
+    single<CompletionPort> { AdkCompletionPort(provider = get()) }
     single<ModelResolver> { SettingsModelResolver(settings = get(), remoteConfig = get()) }
     // GenUI, AI ViewModels, etc.
 }
@@ -280,17 +282,17 @@ When a UI screen calls `koinInject<X>()`, always prefer the abstraction. Concret
 
 ```kotlin
 // ChatScreen.kt
-val service: AiAgentService = koinInject()  // crashes where the service isn't registered
+val service: AdkTextGen = koinInject()  // crashes where the service isn't registered
 ```
 
 **Right** (works on both platforms):
 
 ```kotlin
 // ChatScreen.kt
-val service: TextGenPort = koinInject()  // FakeTextGen in tests, AiAgentService in the app
+val service: TextGenPort = koinInject()  // FakeTextGen in tests, AdkTextGen in the app
 ```
 
-Add `streamChat()` to `TextGenPort` if you need it — don't add an `AiAgentService`-specific method to the port.
+Add `streamChat()` to `TextGenPort` if you need it — don't add an `AdkTextGen`-specific method to the port.
 
 ```kotlin
 interface TextGenPort {
@@ -311,37 +313,27 @@ interface CompletionPort {
     suspend fun complete(
         messages: List<ChatMessage>,
         model: ModelId,
-        tools: List<ToolDefinition>,
     ): ChatMessage.Assistant
-
-    fun stream(
-        messages: List<ChatMessage>,
-        model: ModelId,
-        tools: List<ToolDefinition>,
-    ): Flow<ModelStreamFrame>
 }
 ```
 
 ```kotlin
 // shared/src/jvmMain/.../core/di/AiToolsModule.jvm.kt
-single<CompletionPort> {
-    OpenAiCompletionPort(
-        config = {
-            OpenAiConfig.resolve(
-                secureStorage = get<ProfileAwareSecureStorage>(),
-                settings = get<SettingsRepository>(),
-            )
-        },
+single<AdkProvider> {
+    AdkProvider(
+        secureStorage = get<ProfileAwareSecureStorage>(),
+        settings = get<SettingsRepository>(),
     )
 }
+single<CompletionPort> { AdkCompletionPort(provider = get()) }
 ```
 
-The configuration is a lambda rather than a value because it changes while the app
-runs: the API key belongs to the active profile, and the URL and the model to the
-settings. A transport that resolved them once at construction would answer with the
-profile the user was on when the app started.
+The configuration is resolved per call rather than once at construction because it
+changes while the app runs: the API key belongs to the active profile, and the URL
+and the model to the settings. A transport that resolved them once at construction
+would answer with the profile the user was on when the app started.
 
-**See:** ADR `2026-12-16-koog-removal-migration`.
+**See:** ADR `2026-12-18-the-agent-runtime-is-google-adk.md`.
 
 ## Pattern 5: `platformModule()` actuals
 

@@ -105,17 +105,23 @@ class DeveloperInvocationTest(unittest.TestCase):
 
 
 class CiDistributionTest(unittest.TestCase):
-    """CI validates the corpus with the script the CLI delegates to.
+    """CI does not depend on the local ADR distribution.
 
     The `adr-gate` job installed the Kotlin distribution to run
     `singularity-adr validate`, and that install was the step that failed. The
-    rules live in `scripts/check_adr_status.py`, so CI runs that script in the
-    `static` lane: same rules, no build.
+    corpus gates that lived in `scripts/` are gone, so CI has no ADR-corpus step
+    left: the distribution stays a developer's tool.
     """
 
-    def test_ci_validates_the_corpus_with_the_python_script(self):
+    def test_ci_runs_no_deleted_corpus_script(self):
         workflow = CI_WORKFLOW.read_text(encoding='utf-8')
-        self.assertRegex(workflow, r'(?m)^\s*run: python3 scripts/check_adr_status\.py\s*$')
+        for script in (
+            'check_adr_status.py',
+            'check-adr-references.py',
+            'check-doc-dead-refs.py',
+        ):
+            with self.subTest(script=script):
+                self.assertNotIn(script, workflow)
 
     def test_ci_does_not_install_the_distribution(self):
         """The distribution is a developer's tool; CI does not build it."""

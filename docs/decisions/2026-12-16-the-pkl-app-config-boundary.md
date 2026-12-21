@@ -9,16 +9,23 @@ updated: 2026-12-17
 
 # The Pkl app-config boundary: what Pkl owns, what it does not, and the order of the migration
 
+> **Row 21 updated on 2026-12-17 (#3637).** The Android version code is not a
+> file any more: it is derived from the main commit count by
+> `scripts/release/release-versions.sh`, and `config/release/version-code.txt`
+> and `scripts/release_version.py` are gone. See
+> `docs/decisions/2026-12-16-the-android-version-code-comes-from-the-commit-count.md`.
+
 ## Context
 
 The repository has more than one configuration authority, and each of them is there
 for a reason. `gradle/libs.versions.toml` pins the toolchain. `hk.pkl` declares the
 local verification loop and is itself a Pkl file, evaluated by the Pkl CLI that
-`mise.toml` pins. Compose stability, Detekt, Maestro, the test profiles, the release
-version code and the checkout invariants are tool-native files with tool-native
-readers. And the application has its own runtime configuration: the default model of
-the language-model client, the Supabase URL and anon key, the Google Calendar OAuth
-client id. Beside all of them sits a fourth kind, the *remote* configuration
+`mise.toml` pins. Compose stability, Detekt, Maestro, the test profiles and the
+checkout invariants are tool-native files with tool-native readers; the release
+version code is not a file at all — it is derived from the main history by a script
+that reads it. And the application has its own runtime configuration: the default
+model of the language-model client, the Supabase URL and anon key, the Google Calendar
+OAuth client id. Beside all of them sits a fourth kind, the *remote* configuration
 (`core/config/RemoteConfig*`): feature flags, kill switches, the minimum supported
 version and the maintenance banner, fetched from the backend and cached in Room. It
 is configuration too, and it is the one kind that Pkl cannot be the source of truth
@@ -109,7 +116,7 @@ the category, not by the directory, because the category is the decision.
 | 18 | `config/compose/stability_config.conf` | tool-native (a Compose-compiler contract) | — | — | no | public | `composeCompiler` in `:shared` | the Compose stability gates |
 | 19 | `config/test-profiles.properties`, `config/test-populations.properties` | tool-native | — | — | no | public | `scripts/check-gradle-test-population.py`, `scripts/src/workflow_gradle.py` | `scripts/tests/test_check_test_profiles.py` |
 | 20 | `Maestro/flows/*.yaml`, `config/maestro/bridge-policy.yaml` | tool-native | — | — | no | public | Maestro, `scripts/src/emulator/maestro` | `MaestroFlowTagsTest` |
-| 21 | `config/release/version-code.txt` | release metadata | `2008` | the release workflow | no | public | `scripts/release_version.py`, `androidApp` (`VERSION_CODE`) | `scripts/tests/test_release_version.py` |
+| 21 | the Android version code — derived by `scripts/release/release-versions.sh` from the main commit count | release metadata | `10000000` + the commit count | the main commit the release is cut from | no | public | `release.yml` (`-PVERSION_CODE`), `androidApp`, `desktopApp` | `scripts/tests/test_release_versions.py` |
 | 22 | `config/checkout-invariants.json`, `config/dependency-decisions.tsv`, `config/legal/provenance-registry.tsv`, `config/resource-bundles/untranslated-keys.txt` | tool-native | — | — | no | public | the gates that own them | the gates' own tests |
 | 23 | `core/database/AppDatabase.kt` — `SCHEMA_VERSION`, `OLDEST_SUPPORTED_SCHEMA_VERSION` | protocol / persistence contract | `59` / `5` | — | no | public | Room, the migrations | `MigrationRoundTripSupport` |
 | 24 | `core/backup/BackupFormat.kt` — `FORMAT_VERSION`, `SCHEMA_VERSION` | protocol / persistence contract | — | — | no | public | backup export/import | backup tests |
@@ -239,7 +246,11 @@ So the official **plugin** does not fit, but the official **code generator** doe
 plain Kotlin, and plain Kotlin is exactly what `commonMain` compiles — for the
 Android target and for the JVM Desktop one, out of one generated directory.
 
-The adapter is a task and a registration:
+The adapter is a task and a registration — and since #3798 the adapter is a
+PLUGIN of this repository (`singularity.pkl`, `build-logic/pkl`), applied by
+`:shared`. The behaviour below is the behaviour it has; where it lives is
+another decision (ADR
+`docs/decisions/2026-12-20-the-pkl-codegen-is-a-gradle-plugin.md`):
 
 1. a build-time configuration that holds `org.pkl-lang:pkl-tools`, pinned in
    `gradle/libs.versions.toml` — a build-time dependency of the TASK, never of a
@@ -307,7 +318,7 @@ which forces an eager CLI call inside the configuration phase; the plugin's spec
 exposes `allowedModules`, `allowedResources` and `environmentVariables` as plain
 inputs and enforces none of this decision's environment contract (the allowlist
 file, the classification refusal, the redaction of diagnostics), which stays in
-`scripts/evaluate-app-config.py`; and the taxonomy above leaves the toolchain to its
+the Pkl codegen plugin (`build-logic/pkl`); and the taxonomy above leaves the toolchain to its
 tool-native owners (`gradle/libs.versions.toml`, `mise.toml`, `hk.pkl`) — a
 build-configuration channel is a different owner question and is not part of this
 decision.
@@ -330,7 +341,7 @@ The chosen channel is three tasks and one small adapter:
 1. `generateAppConfig` runs the official Kotlin generator and writes the TYPES.
 2. `evaluateAppConfig` runs the official evaluator and writes the evaluated module as
    JSON — the VALUES.
-3. `generateAppConfigValues` runs `scripts/app-config-values.py`, which reads the JSON
+3. `generateAppConfigValues` runs the value channel of the Pkl codegen plugin, which reads the JSON
    and the generated types and writes ONE Kotlin file: a constant per scalar property,
    and one instance of the generated root type.
 
@@ -364,7 +375,7 @@ value, so a copy that is ADDED fails a test rather than shipping.
 ### The environment contract
 
 The evaluation is the one place where the build touches the outside world, and the
-rules about WHAT it may touch live in ONE program: `scripts/evaluate-app-config.py`.
+rules about WHAT it may touch live in ONE program: the Pkl codegen plugin.
 Both Gradle tasks run it, the policy fixtures run it, and a rule that lives in one
 place and is executed by one program cannot drift from the program that applies it.
 
@@ -432,8 +443,8 @@ with another value runs it again, and the evaluated module carries the new value
 not the old one; a variable that is NOT approved changes nothing; and no build says
 the value of an approved variable in its diagnostics.
 
-The policy is not a claim, it is a check: `scripts/check-app-config-policy.py` runs
-the policy script against fixtures that must succeed (a valid module, an approved
+The policy is not a claim, it is a check: the `checkAppConfigPolicy` task of the Pkl
+codegen plugin runs the policy against fixtures that must succeed (a valid module, an approved
 variable, the one allowed property, an import that stays inside the configuration
 root) and fixtures that must fail (an unapproved variable, a system property, a
 package module, a file outside the root, a Pkl module outside the root, a Pkl module
@@ -810,9 +821,8 @@ reused; a checkout copied to a different path generates the same files; and
 - `config/app-config/AppConfig.pkl` — the ROOT module of the production schema
 - `config/app-config/parts/Llm.pkl` — the language-model section of the production schema
 - `config/test-fixtures/app-config/` — the fixtures of the policy check: the nested import, the out-of-root module, the symlink escape, the empty endpoint, the two-generation sequence
-- `scripts/check-app-config-policy.py` — the policy check and its scenarios
 - `scripts/check-app-config-env-fingerprint.py` — the gate that proves the fingerprint of the approved environment
-- `shared/build.gradle.kts` — the adapter: the `pklCodegen` configuration, the `generateAppConfig` task, the `commonMain` registration
+- `build-logic/pkl/` — the adapter as a plugin (`singularity.pkl`): the `pklCodegen` DSL, the `generateAppConfig` task, the `commonMain` registration, the policy and its scenarios — and `shared/build.gradle.kts`, which applies it
 - `gradle/libs.versions.toml` — the pinned Pkl version and the `pkl-tools` alias
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/llm/OpenAiConfig.kt`, `core/settings/SettingsDefaults.kt`, `core/llm/LlmProvider.kt` — the duplicated LLM defaults
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/auth/SupabaseConfig.kt`, `shared/src/androidMain/.../SupabaseConfig.android.kt`, `shared/src/jvmMain/.../SupabaseConfig.jvm.kt` — the Supabase precedence

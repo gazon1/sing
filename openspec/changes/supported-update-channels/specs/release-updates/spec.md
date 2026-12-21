@@ -1,5 +1,20 @@
 # release-updates
 
+> **The CI-verdict part of REQ-RU-001 is superseded by #3648 (2026-12-17).**
+> "Passes CI" now means one thing: the `CI gate` job of the `CI` workflow
+> succeeded for that exact commit. The release workflow is a reusable workflow
+> called by the CI pipeline after that gate, and the publisher verifies the
+> same gate independently through the Checks API. The decision is
+> `docs/decisions/2026-12-17-the-ci-gate-is-the-only-verdict.md`.
+>
+> **The version code part of REQ-RU-002 is superseded by #3637 (2026-12-16).**
+> The version code is no longer consumed from an explicit counter file; it is
+> derived from the commit count by
+> `scripts/release/release-versions.sh`. The scenarios below describe the
+> requirement as it was written for this change. The decision that replaced
+> them is
+> `docs/decisions/2026-12-16-the-android-version-code-comes-from-the-commit-count.md`.
+
 ## ADDED Requirements
 
 ### Requirement: REQ-RU-001 A stable Android release is visible to the default updater path

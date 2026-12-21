@@ -21,7 +21,7 @@ Six invariants, all cheap to check and expensive to discover in CI:
    (See ADR 2026-10-04-ci-test-tag-filter-and-vacuous-gates — note the name:
    an earlier draft of this comment pointed at
    2026-10-04-vacuous-verification-gates, an ADR that was never written, which is
-   the dead reference check-doc-dead-refs.py exists to catch.)
+   the kind of dangling reference the documentation gates used to catch.)
 5. Every rule-set block in detekt.yml belongs to a provider (the reverse
    direction: a typo'd or renamed id would otherwise satisfy invariant 4
    vacuously and leave a block configuring nothing).

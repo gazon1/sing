@@ -135,7 +135,7 @@ The cost of a decision in the index is now a record rather than a row. A record 
 ~135 characters (measured on the prefix of 814 decisions); a row cost a line. The index
 section grew from 72 lines at 400 decisions to 151 at 814 — **0.191 lines per
 decision**. The pre-fold file cost **2.75** lines per decision; the folded file costs
-0.2875 over the whole measured prefix and 0.200 over the last 50 decisions.
+0.2887 over the whole measured prefix and 0.220 over the last 50 decisions.
 
 ### The budget is a line above the whole history, not above one point
 
@@ -223,12 +223,25 @@ N=80, before the moved decisions. The covering of the history moved with them:
 smallest integer strictly above the covering, as it always was. The gate found
 this again, and the record is amended again rather than the gate weakened.
 
+It moved a seventh time on 2026-12-20, by a mechanism of its own: three
+decisions were *retired* from the corpus rather than moved. The Python tooling
+decisions — `2026-10-05-positive-control-registry-is-derived`,
+`2026-12-12-python-infra-uses-standard-parsers-and-uv` and
+`2026-12-12-the-python-tooling-is-one-uv-project` — left the corpus, so every
+window that contained them moved. The last-50 rate is therefore **0.220** and
+not 0.200; the last-100 rate is unchanged at 0.200; the last-200 rate is
+**0.230** and not 0.225; the whole-corpus rate is **0.2887** and not 0.2875;
+the index section's worst window of 50 is unchanged at 0.220, and the whole
+file's worst window of 50 is unchanged at 0.940, because it sits at N=80,
+before the retired decisions. The gate found this again, and the record is
+amended again rather than the gate weakened.
+
 | what | measured |
 |---|---|
-| the last 50 decisions | 0.200 lines each |
+| the last 50 decisions | 0.220 lines each |
 | the last 100 decisions | 0.200 lines each |
-| the last 200 decisions | 0.225 lines each |
-| the whole corpus | 0.2875 lines each |
+| the last 200 decisions | 0.230 lines each |
+| the whole corpus | 0.2887 lines each |
 | the index section alone, the worst window of 50 in the history | 0.220 lines each |
 | the whole file, the worst window of 50 in the history, at N=80 | 0.940 lines each |
 

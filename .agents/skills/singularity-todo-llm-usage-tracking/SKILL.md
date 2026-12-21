@@ -45,7 +45,7 @@ Steps 1 and 3 are **not implemented**; steps 2 and 4 are.
 
 ## When to Use This Skill
 
-- Adding `UsageRecorder` to a new AI tool or `AiAgentService`.
+- Adding `UsageRecorder` to a new AI tool or `AdkTextGen`.
 - Creating the `LlmUsageEntity` table and DAO.
 - Building the AI Usage debug screen.
 - Debugging why a specific tool call costs too much.
@@ -57,7 +57,7 @@ Skip for: read-only tools that never call the LLM, or one-off experiments.
 ## Architecture
 
 ```
-AiAgentService / JsonTool.execute()
+AdkTextGen / JsonTool.execute()
         │
         ▼
 UsageExtractor.extract(metaInfo) ──► UsageRecorder.record(ToolUsageEvent)
@@ -153,44 +153,39 @@ interface LlmUsageDao {
 
 **Migration v7→v8:** Additive — adds `llm_usage` table only. No schema changes to existing tables. Use `fallbackToDestructiveMigration` for dev, explicit `addMigrations()` for prod.
 
-## Integrating into AiAgentService
+## Integrating into the agent
+
+The chat turn is recorded by a **decorator**, not by the runtime: `UsageRecordingTextGen` wraps
+the agent (`AdkTextGen`) and records one row per call — `chat_generate` for a whole answer,
+`chat_stream` for a streamed turn.
 
 ```kotlin
-// In AiAgentService.generate() — after the tool loop completes:
-private val clock = Clock.System
-
-override suspend fun generate(prompt: String, systemPrompt: String?, model: String?): Result<String> {
-    val start = clock.now()
-    return runCatching {
-        val apiKey = requireApiKey()
-            ?: return@runCatching "(AI unavailable: API key not configured.)"
-
-        val effectiveSystemPrompt = systemPrompt ?: settings.aiSystemPrompt.first().ifBlank { Prompts.chatSystem }
-        val effectiveModel = model ?: settings.aiModel.first().ifBlank { OpenAiConfig.DEFAULT_MODEL }
-        val resolvedModel = resolveModel(effectiveModel)
-
-        val agent = createAgent(effectiveSystemPrompt, effectiveModel)
-        try {
-            val response = agent.run(prompt)
-            // Extract usage from response.metaInfo
-            val metaInfo = (response as? Message.Assistant)?.metaInfo
-            val durationMs = (clock.now() - start).inWholeMilliseconds
-
-            usageRecorder.record(UsageExtractor.extract(
-                metaInfo = metaInfo,
-                toolName = "chat.generate",
-                modelId = effectiveModel,
-                durationMs = durationMs,
-                error = null,
-                profileId = currentUser.profileId,
-            ))
-            response.toString()
-        } finally {
-            agent.close()
-        }
+// shared/src/commonMain/.../feature/ai/chat/UsageRecordingTextGen.kt
+class UsageRecordingTextGen(
+    private val delegate: TextGenPort,
+    private val usageRecorder: RoomUsageRecorder,
+    private val currentUser: ProfileAwareCurrentUser,
+    private val clock: Clock,
+) : TextGenPort {
+    override suspend fun generate(prompt: String, systemPrompt: String?, model: String?): Result<String> {
+        val (result, duration) = measureTimedValue { delegate.generate(prompt, systemPrompt, model) }
+        usageRecorder.record(
+            ToolUsageEvent(
+                toolName = "chat_generate",
+                modelId = model ?: "unknown",
+                inputTokens = approximateTokens(prompt),
+                outputTokens = approximateTokens(result.getOrNull().orEmpty()),
+                /* … */
+            ),
+        )
+        return result
     }
 }
 ```
+
+One row per call, and only one: the streamed turn records in `onCompletion`, which runs on
+every ending of the flow — normal, failed and cancelled alike — so the failure path does not
+write a second row for the same call.
 
 ## AI Usage Screen
 
