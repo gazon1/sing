@@ -287,9 +287,6 @@
     <string name="editor_bullet_list">Маркированный список</string>
     <string name="editor_numbered_list">Нумерованный список</string>
     <string name="editor_inline_code">Код</string>
-    <string name="editor_code_block">Блок кода</string>
-    <string name="editor_code_block_title">Язык блока кода</string>
-    <string name="editor_code_block_plain">Без языка</string>
     <string name="editor_align_left">По левому краю</string>
     <string name="editor_align_center">По центру</string>
     <string name="editor_align_right">По правому краю</string>
@@ -298,16 +295,6 @@
     <string name="editor_remove_link">Убрать ссылку</string>
     <string name="editor_redo">Повторить</string>
     <string name="editor_more_options">Другие параметры форматирования</string>
-
-    <!-- The find bar of the note editor: a way of reading the note, not of
-         writing it. The bar holds the query and the count; the note is not
-         changed by anything that happens in it. -->
-    <string name="note_find_placeholder">Найти в заметке</string>
-    <string name="note_find_button">Найти в заметке</string>
-    <string name="note_find_matches">%1$d из %2$d</string>
-    <string name="note_find_previous">Предыдущее совпадение</string>
-    <string name="note_find_next">Следующее совпадение</string>
-    <string name="note_find_close">Закрыть поиск</string>
 
     <!-- Ссылки редактора: диалог внешнего адреса и выбор внутренней цели. -->
     <string name="link_dialog_title">Вставить ссылку</string>

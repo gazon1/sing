@@ -8,12 +8,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -23,13 +21,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
@@ -52,8 +46,6 @@ import com.singularity.todo.core.ui.detail.SavedIndicator
 import com.singularity.todo.core.ui.detail.SavedPillState
 import com.singularity.todo.core.ui.detail.rememberSavedPillState
 import com.singularity.todo.core.ui.preview.PreviewThemed
-import com.singularity.todo.core.ui.rich.CodeBlockLanguageDialog
-import com.singularity.todo.core.ui.rich.EditorHighlight
 import com.singularity.todo.core.ui.rich.EditorSession
 import com.singularity.todo.core.ui.rich.EditorToolbar
 import com.singularity.todo.core.ui.rich.InternalLinkPickerSheet
@@ -68,8 +60,6 @@ import com.singularity.todo.feature.notes.EditorState
 import com.singularity.todo.feature.notes.NoteId
 import com.singularity.todo.feature.notes.NotesUiEvent
 import com.singularity.todo.feature.notes.presentation.components.NoteAiActionSheet
-import com.singularity.todo.feature.notes.presentation.components.NoteFindBar
-import com.singularity.todo.feature.notes.presentation.components.findMatches
 import com.singularity.todo.feature.notes.presentation.nav.LocalNotesNavigator
 import com.singularity.todo.feature.notes.presentation.nav.NotesPreviewWrapper
 import com.singularity.todo.feature.notes.presentation.viewmodel.NoteEditor
@@ -87,11 +77,8 @@ import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
-import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
-import singularity_todo.shared.generated.resources.Res
-import singularity_todo.shared.generated.resources.note_find_button
 
 // ─── Screen entry ──────────────────────────────────────────────────────────────
 
@@ -311,44 +298,6 @@ fun NoteEditorScreenContent(
     // siblings, so they share a single holder rather than a flag each.
     val overlay = rememberOverlayState<NoteEditorSheet>(codec = NoteEditorSheetCodec)
 
-    // ─── Find in the note ───────────────────────────────────────────────
-    //
-    // The bar holds the query and the count; the editor holds the matches, drawn
-    // over the text. Nothing that happens in the bar changes the note: a search
-    // is a way of reading the note, and the note that is read is the note that
-    // was written.
-    val findQuery: TextFieldState = rememberTextFieldState()
-    var findOpen by remember { mutableStateOf(false) }
-    var currentMatch by remember { mutableIntStateOf(0) }
-
-    // The text of the note as the editor draws it. It is read through a derived
-    // state, so the bar is recomposed when the note changes under it — a match
-    // that was found in the old text is not a match in the new one.
-    val bodyText by remember(session) { derivedStateOf { session.text } }
-    val query = findQuery.text.toString()
-    val matches = remember(query, bodyText) { findMatches(bodyText, query) }
-    val safeMatch = if (matches.isEmpty()) -1 else currentMatch.coerceIn(0, matches.lastIndex)
-
-    // The matches are drawn over the text. The current match is drawn in the
-    // theme's accent and the others in a quieter shade of it, so the one the
-    // person is on is the one that stands out.
-    val currentMatchColor = MaterialTheme.colorScheme.tertiary
-    val otherMatchColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-    LaunchedEffect(matches, safeMatch, findOpen, currentMatchColor, otherMatchColor) {
-        if (!findOpen || matches.isEmpty()) {
-            session.clearHighlights()
-        } else {
-            session.setHighlights(
-                matches.mapIndexed { index, range ->
-                    EditorHighlight(
-                        range = range,
-                        color = if (index == safeMatch) currentMatchColor else otherMatchColor,
-                    )
-                },
-            )
-        }
-    }
-
     if (noteNotFound) {
         return EmptyState(title = "Note not found")
     }
@@ -383,18 +332,6 @@ fun NoteEditorScreenContent(
                         visible = savedVisible,
                         modifier = Modifier.testTag(TestTags.NOTE_EDITOR_SAVED_INDICATOR),
                     )
-                    IconButton(
-                        onClick = {
-                            findOpen = !findOpen
-                            if (!findOpen) {
-                                // The matches leave the text with the bar.
-                                session.clearHighlights()
-                            }
-                        },
-                        modifier = Modifier.testTag(TestTags.NOTE_EDITOR_FIND),
-                    ) {
-                        Icon(Icons.Filled.Search, contentDescription = stringResource(Res.string.note_find_button))
-                    }
                     IconButton(
                         onClick = {
                             // Flush the editor before the save reads the draft.
@@ -432,7 +369,6 @@ fun NoteEditorScreenContent(
                     session = session,
                     onLinkClick = { overlay.show(NoteEditorSheet.External) },
                     onInternalLinkClick = { overlay.show(NoteEditorSheet.InternalPicker()) },
-                    onCodeBlockClick = { overlay.show(NoteEditorSheet.CodeBlock) },
                     // The AI affordance is the note's, not the toolbar's: the bar
                     // offers a trailing action and the screen says what it is.
                     trailingAction = {
@@ -478,32 +414,6 @@ fun NoteEditorScreenContent(
                 session = session,
                 titleState = titleState,
                 readOnly = readOnly,
-                findBar =
-                    if (findOpen) {
-                        {
-                            NoteFindBar(
-                                queryState = findQuery,
-                                matchCount = matches.size,
-                                currentMatch = safeMatch,
-                                onPrevious = {
-                                    if (matches.isNotEmpty()) {
-                                        currentMatch = (safeMatch - 1 + matches.size) % matches.size
-                                    }
-                                },
-                                onNext = {
-                                    if (matches.isNotEmpty()) {
-                                        currentMatch = (safeMatch + 1) % matches.size
-                                    }
-                                },
-                                onClose = {
-                                    findOpen = false
-                                    session.clearHighlights()
-                                },
-                            )
-                        }
-                    } else {
-                        null
-                    },
             )
         }
     }
@@ -575,23 +485,6 @@ fun NoteEditorScreenContent(
             },
         )
     }
-
-    if (overlay.sheet == NoteEditorSheet.CodeBlock) {
-        CodeBlockLanguageDialog(
-            onSelected = { language ->
-                // The language is part of the block, so it is written with it:
-                // the block is coloured by it here and wherever the note is read
-                // later.
-                if (!readOnly) {
-                    session.insertCodeBlock(language = language)
-                }
-                overlay.dismissSheet()
-            },
-            onDismiss = {
-                overlay.dismissSheet()
-            },
-        )
-    }
 }
 
 /**
@@ -609,7 +502,6 @@ private fun EditorTitleAndBody(
     session: EditorSession,
     titleState: TextFieldState,
     readOnly: Boolean = false,
-    findBar: (@Composable () -> Unit)? = null,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         OutlinedTextField(
@@ -623,8 +515,6 @@ private fun EditorTitleAndBody(
             lineLimits = TextFieldLineLimits.SingleLine,
             readOnly = readOnly,
         )
-
-        findBar?.invoke()
 
         RichTextEditor(
             session = session,

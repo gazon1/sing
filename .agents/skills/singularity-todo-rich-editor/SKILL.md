@@ -1,6 +1,6 @@
 ---
 name: singularity-todo-rich-editor
-description: The shared rich-text (WYSIWYG) editor for Kotlin Multiplatform, built on com.mohamedrejeb.richeditor:richeditor-compose 1.3.0 and exposed through core/richtext (the conversions) and core/ui/rich (the Compose adapter). Use when adding or modifying the Notes editor, the Note preview, the Task description field, EditorSession, EditorAction, EditorToolbar, the editor configuration policy, code blocks, presentation-only highlights, the internal-link picker, the external-link dialog, wikilink extraction from HTML, or markdown-to-HTML conversion.
+description: The shared rich-text (WYSIWYG) editor for Kotlin Multiplatform, built on com.mohamedrejeb.richeditor:richeditor-compose 1.2.1 and exposed through core/richtext (the conversions) and core/ui/rich (the Compose adapter). Use when adding or modifying the Notes editor, the Note preview, the Task description field, EditorSession, EditorAction, EditorToolbar, the internal-link picker, the external-link dialog, wikilink extraction from HTML, or markdown-to-HTML conversion.
 ---
 
 # Skill: The Rich-Text Editor (Notes and Task Description)
@@ -36,9 +36,6 @@ shared/src/commonMain/kotlin/com/singularity/todo/core/ui/rich/     ← the adap
         ├── EditorAction.kt       the formatting vocabulary
         ├── EditorToolbar.kt      the bar, and the apply/isActive tables
         ├── RichTextSurfaces.kt   RichTextEditor / RichTextEditorField / RichTextContent
-        ├── RichTextEditorPolicy.kt  the app's configuration of the editor (1.3)
-        ├── CodeBlockLanguages.kt the languages a code block may be written in
-        ├── CodeBlockLanguageDialog.kt  the dialog that asks for one
         ├── LinkUrlDialog.kt      the external-link dialog
         ├── InternalLinkPickerSheet.kt  the generic note+task picker
         └── LinkResult.kt         LinkResult, LinkKind, LinkKind.urlFor
@@ -106,10 +103,7 @@ val session = rememberRichTextSession(key = noteId, initialHtml = bodyHtml) { ht
 | `session.flush()` | dispatch the document now |
 | `session.apply(action)` | apply a formatting action and dispatch |
 | `session.insertLink(url, text)` | put a link in the document |
-| `session.insertCodeBlock(language, code)` | put a block of code in the document |
-| `session.setHighlights(ranges)` / `session.clearHighlights()` | draw over the text, without changing it |
-| `session.text` | the document's text, as the editor draws it |
-| `session.select(range)` / `session.selection` | move the caret, and read where it is |
+| `session.select(range)` | move the caret or select a range |
 | `session.undo()` / `session.redo()` | the history |
 
 ### The surfaces
@@ -132,19 +126,15 @@ EditorToolbar(
 ```
 
 `EditorAction` is the vocabulary (`Bold`, `Italic`, `Underline`, `Strike`, `Code`,
-`CodeBlock`, `H1`–`H3`, `Bullet`, `Ordered`, `AlignLeft`/`Center`/`Right`,
+`H1`–`H3`, `Bullet`, `Ordered`, `AlignLeft`/`Center`/`Right`,
 `ExternalLink`, `InternalLink`, `RemoveLink`). Each action carries a `Target` —
-`DOCUMENT`, `EXTERNAL_LINK`, `INTERNAL_LINK`, `REMOVE_LINK`, `CODE_BLOCK` — and the
-toolbar switches on that: the link actions are the caller's business, everything
-else lands on the document. A new action says what it needs.
-
-`Code` is **inline** code — a span over the text under the caret. `CodeBlock` is a
-block of its own. They are different things and neither is converted into the
-other.
+`DOCUMENT`, `EXTERNAL_LINK`, `INTERNAL_LINK`, `REMOVE_LINK` — and the toolbar
+switches on that: the link actions are the caller's business, everything else lands
+on the document. A new action says what it needs.
 
 The overflow menu is not one flat list: `EditorAction.overflowGroups` declares the
-families — headings, inline formatting, lists, code blocks, alignment, links — and
-the menu draws a divider between them. `EditorAction.overflow` is that list flattened, for
+families — headings, inline formatting, lists, alignment, links — and the menu
+draws a divider between them. `EditorAction.overflow` is that list flattened, for
 callers that want the rows without the dividers. A family whose actions are all
 hidden is dropped whole: a divider with nothing between it and the next one reads
 as an accident. Every action's name is a resource (`Res.string.editor_*`), never a
@@ -181,86 +171,6 @@ without importing a UI package to get them. `core/ui/rich` holds no conversion
 of its own: the document it owns is HTML — the editor's own format — and a
 conversion a screen ever needs is asked of `core/richtext`, not written beside
 the toolbar.
-
-## The 1.3 Surface
-
-The library grew in 1.3.0. Three things came with it, and all three are behind
-the adapter: the configuration, code blocks, and presentation-only highlights.
-
-### The configuration is the adapter's policy
-
-`RichTextEditorPolicy.apply(state)` configures every state the adapter creates,
-and the decisions are written down in the policy itself:
-
-| Option | Value | Why |
-|---|---|---|
-| `preserveSelectionOnFocusLoss` | on | The formatting bar is a row of buttons; a selection that collapses when a button takes the focus makes every format action a guess. |
-| `autoLinkEnabled` | on | The library links `http://`, `https://` and `www.` only, so the app's own `note://` and `task://` links stay app-owned. |
-| `listTypingShortcutsEnabled` | off | A typed `- ` would change the text under the caret without the user asking for a format. |
-| `headingTypingShortcutsEnabled` | off | Same: a typed `# ` would turn a line into a heading behind the user's back. |
-| `inlineTypingShortcutsEnabled` | off | Same, and worse: `2 * 3 = 6` would come back as `2 3 = 6`. |
-| `features` | the library's own (`RichTextFeature.All`) | The set decides what may *enter* the editor — a load, an import, a paste. A narrower set would silently strip formatting that is already in a stored note. |
-
-**A feature never names `RichTextConfig`.** The policy is applied before the
-document is loaded, so a policy can never be heard as an edit. The appearance of
-a code block is painted in the app's theme by `ApplyRichTextTheme`, in both the
-light and the dark theme. ADR
-`docs/decisions/2026-12-21-the-editor-configuration-is-the-adapters-policy.md`.
-
-### Code blocks
-
-A code block is a block of its own — several lines, kept as they are — and it
-travels through the document as HTML:
-
-```html
-<pre><code class="language-kotlin">val x = 1</code></pre>
-```
-
-That is the shape the library's own encoder writes and its parser reads, so a
-block written by the adapter is a block like any other content: it is stored, it
-is synced, and it is projected to Markdown as a fence.
-
-```kotlin
-session.insertCodeBlock(language = "kotlin", code = "val x = 1")
-```
-
-The language is the caller's business, the way the address of a link is: the
-toolbar offers the action (`onCodeBlockClick`) and the screen that owns the note
-asks which language the block is written in. A surface that has no way to ask
-passes `null`, and the action is not offered.
-
-- `CodeBlockLanguages` is the app's list of languages; the library knows the
-  same sixteen, and the app offers them and plain, in the app's order.
-- `CodeBlockLanguageDialog` is the dialog that asks.
-- The code is escaped: the markup characters in a block of code are code.
-- The library's own copy button on a code block is **not** exposed — the issue
-  asked for a small UX, not an IDE.
-
-ADR `docs/decisions/2026-12-21-a-code-block-travels-as-html-pre-code.md`.
-
-### Highlights
-
-`RichTextState.highlights` is a list of ranges the library draws over the text
-at render time. The document does not know about them: the HTML, the Markdown
-projection, the undo history and the owner are all untouched.
-
-```kotlin
-session.setHighlights(listOf(EditorHighlight(TextRange(0, 5), Color.Yellow)))
-session.clearHighlights()
-```
-
-`EditorHighlight(range, color)` is the adapter's own type; no vendor type leaves
-`core/ui/rich`. The ranges are offsets in `session.text` — the text as the editor
-draws it.
-
-The Notes find bar is the client of this: the query and the matches belong to the
-Notes presentation (`NoteFindBar`), the adapter only draws the ranges it is
-asked for. **The caret does not move** — a search that stole the caret from a
-person who was typing would put the next character in the wrong place.
-`replaceContent` clears the highlights, because the ranges were ranges in the
-text that was there before.
-
-ADR `docs/decisions/2026-12-21-the-find-bar-draws-the-matches-and-leaves-the-caret-alone.md`.
 
 ## The Session's Four Rules
 
@@ -410,17 +320,6 @@ reaches for the library fails the build; the fix is to go through the adapter.
 
 ## Limitations of the Library
 
-### What 1.3.0 changed
-
-1.3.0 replaced the editor's input implementation with a state-based
-`BasicTextField`: the selection, the IME and the undo behaviour are the
-library's own now, not the 1.2.1 text field's. The session's contract — the
-baseline, the observation, the dispatch, the flush — was pinned against 1.3.0
-(issue #3835), and the configuration it introduced is the policy above.
-
-The library's own `RichTextConfig` is not re-exported: the policy is the
-adapter's, and a feature never names the vendor type.
-
 ### What the Desktop harness does not cover
 
 The Desktop Compose harness types into the editor's own text field. It is not the
@@ -461,15 +360,11 @@ coverage.
 | `core/ui/rich/EditorAction.kt` | the formatting vocabulary and each action's `Target` |
 | `core/ui/rich/EditorToolbar.kt` | the bar; the pure `apply()` / `isActive()` tables |
 | `core/ui/rich/RichTextSurfaces.kt` | `RichTextEditor`, `RichTextEditorField`, `RichTextContent` |
-| `core/ui/rich/RichTextEditorPolicy.kt` | the app's configuration of the editor, and the theme it paints a code block with |
-| `core/ui/rich/CodeBlockLanguages.kt` | the languages a code block may be written in |
-| `core/ui/rich/CodeBlockLanguageDialog.kt` | the dialog that asks for the language |
 | `core/ui/rich/LinkUrlDialog.kt` | the external-link dialog |
 | `core/ui/rich/InternalLinkPickerSheet.kt` | the generic note+task picker |
 | `core/ui/rich/LinkResult.kt` | `LinkResult`, `LinkKind`, `LinkKind.urlFor` |
 | `feature/notes/EditorSession.kt` | the Notes wrapper: the rewrite reconciliation |
-| `feature/notes/presentation/screen/NoteEditorScreen.kt` | the Notes editor screen, its find bar and its code-block action |
-| `feature/notes/presentation/components/NoteFindBar.kt` | the find bar of the note editor, and the match search |
+| `feature/notes/presentation/screen/NoteEditorScreen.kt` | the Notes editor screen |
 | `feature/notes/presentation/screen/NotePreviewScreen.kt` | the read-only note view |
 | `feature/notes/domain/model/NoteBody.kt` | the canonical HTML body and its projections |
 | `feature/notes/domain/NoteContentMapper.kt` | the Notes-facing façade over the codec |

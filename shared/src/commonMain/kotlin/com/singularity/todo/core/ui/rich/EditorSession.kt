@@ -280,18 +280,7 @@ class EditorSession private constructor(
         fun over(
             initialHtml: String,
             onHtmlChange: (String) -> Unit,
-        ): EditorSession =
-            EditorSession(
-                RichTextState().also { state ->
-                    // The policy is the app's, and it is applied before the
-                    // document is loaded: a policy that rewrote the document
-                    // would be a change of the document, and the session would
-                    // hear about it as an edit.
-                    RichTextEditorPolicy.apply(state)
-                    state.setHtml(initialHtml)
-                },
-                onHtmlChange,
-            )
+        ): EditorSession = EditorSession(RichTextState().also { it.setHtml(initialHtml) }, onHtmlChange)
     }
 }
 

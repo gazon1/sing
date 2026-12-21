@@ -302,9 +302,6 @@
     <string name="editor_bullet_list">Bullet list</string>
     <string name="editor_numbered_list">Numbered list</string>
     <string name="editor_inline_code">Inline code</string>
-    <string name="editor_code_block">Code block</string>
-    <string name="editor_code_block_title">Code block language</string>
-    <string name="editor_code_block_plain">Plain</string>
     <string name="editor_align_left">Align left</string>
     <string name="editor_align_center">Align center</string>
     <string name="editor_align_right">Align right</string>
@@ -313,16 +310,6 @@
     <string name="editor_remove_link">Remove link</string>
     <string name="editor_redo">Redo</string>
     <string name="editor_more_options">More formatting options</string>
-
-    <!-- The find bar of the note editor: a way of reading the note, not of
-         writing it. The bar holds the query and the count; the note is not
-         changed by anything that happens in it. -->
-    <string name="note_find_placeholder">Find in note</string>
-    <string name="note_find_button">Find in note</string>
-    <string name="note_find_matches">%1$d of %2$d</string>
-    <string name="note_find_previous">Previous match</string>
-    <string name="note_find_next">Next match</string>
-    <string name="note_find_close">Close find</string>
 
     <!-- The links of the editor: the external address dialog and the internal
          target picker. -->
