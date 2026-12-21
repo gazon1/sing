@@ -464,7 +464,7 @@ Disposition legend: `KEEP` (enforced rule/manual tool), `KEEP (...)` (repo-speci
 | `ci/provision-avd.py` | provision-avd.py — make an Android emulator, its system image and its AVD exist | ci:_setup-avd.yml,android-device-tests.yml,e2e.yml,store-screenshots.yml; scripts×3 | 3 | test_provision_avd.py | KEEP |
 | `ci/validate-maestro-selectors.py` | (no docstring) | hk.pkl; ci:ci.yml,e2e.yml; scripts×5 | 9 | test_validate_maestro_selectors.py | KEEP |
 
-### release (8)
+### release (9)
 
 | Entry point | Purpose | Callers (declared surfaces + scripts refs) | Doc/skill mentions | Test | Disposition |
 |---|---|---|---:|---|---|
@@ -631,7 +631,7 @@ That difference is policy, and each caller still decides it.
 
 Named by hk, CI, Just or a hook, and by no test file:
 `check-coverage-contract.py`, `check-selectable-text-coverage.py`,
-`check_adr_status.py`, `ci/check-tag-entity-normalized.py`,
+`ci/check-tag-entity-normalized.py`,
 `dependabot_bump.py`, `dependency_decision.py`,
 `instrumented-run-summary.py`, `print-source-tree.py`,
 `refresh-issues-snapshot.py`, `release/install-and-smoke-msi.ps1`,
@@ -757,7 +757,6 @@ The work this audit implemented was checked at this commit, not by reading:
 | `just scripts::docs-backtest HEAD~2..HEAD` | prints the CSV (`fd46b2e2,10,koin`) |
 | `easement check` | `easement passed: 0 violation(s), 0 stale, 0 legalized; 3441 files` |
 | `rumdl check docs/engineering/script-tooling-audit.md` | no issues |
-| `python3 scripts/check-doc-dead-refs.py` | exit 0 |
 
 Changing `junit_xml.TestCaseResult` is a change to a shared contract, so the
 full suite was re-run rather than only the touched modules.

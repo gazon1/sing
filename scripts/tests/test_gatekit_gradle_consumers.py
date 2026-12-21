@@ -47,7 +47,6 @@ from sgate.gatekit.gradle import (  # noqa: E402
 )
 
 CONSUMERS = {
-    "check-doc-dead-refs.py": ["module_build_relpaths"],
     "check-pro-licence-boundary.py": ["module_build_relpaths"],
 }
 
@@ -96,16 +95,10 @@ class OneOwnerTest(unittest.TestCase):
                 for symbol in forbidden:
                     self.assertNotIn(symbol, assigned)
 
-    def test_the_dead_refs_gate_reads_the_module_list_from_the_build(self):
-        """Its list is computed, not written out."""
-        text = _source("check-doc-dead-refs.py")
-        self.assertIn("GLOB_BUILD = module_build_relpaths(ROOT)", text)
-
-
 class ConsumerBehaviourTest(unittest.TestCase):
     """Each consumer still answers its question, through the shared reader."""
 
-    def test_the_dead_refs_gate_sees_every_module_of_the_build(self):
+    def test_the_shared_reader_sees_every_module_of_the_build(self):
         with tempfile.TemporaryDirectory() as d:
             root = pathlib.Path(d)
             (root / "settings.gradle.kts").write_text(

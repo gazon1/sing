@@ -21,6 +21,20 @@ checked that the manifest names the files that were actually attached, or that t
 checksums cover them. The manifest step once wrote shell source into the file and left
 `files=` empty (it had never run); nothing would have said so.
 
+**R3 — the snapshot describes EVERY tag of the history.** The snapshot is the
+inventory of the releases this repository has produced, and a tag that is not in it
+is a version nobody has looked at. The gate compares the snapshot with the `v*` tags
+of the checkout it runs in: a tag the history has and the snapshot does not is a
+finding. Without this rule a new tag could appear, nobody would notice, and the
+history would grow a version that no inventory accounts for — which is exactly how
+an unconfirmed tag becomes the base of the next version without anybody deciding
+that it should.
+
+**R4 — every tag has a state.** The snapshot records, per tag, whether the release
+is published, still a draft, or does not exist at all (`tag_states`). The state is
+checked against what the snapshot says about the release itself, so the inventory
+cannot claim a state the rest of the file contradicts.
+
 Why a snapshot rather than live GitHub queries: the gate has to run locally, on
 a developer machine with no token, and in CI. Same arrangement as
 `check-backlog-issue-refs.py`, for the same reason.
@@ -67,13 +81,35 @@ IO_ERROR = 2
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import release_version as rv  # noqa: E402
-
 #: Files the release process writes itself; they are described by the release rather
 #: than being artifacts, and `SHA256SUMS.txt` cannot hash itself.
 BOOKKEEPING = {"SHA256SUMS.txt", "MANIFEST.txt"}
 
 _CHECKSUM_LINE = re.compile(r"^([0-9a-f]{64})\s+\*?\./?(.+)$")
+
+#: The shape of a tag this pipeline builds: `v1.2.3` or `v1.2.3-rc.1`.
+#:
+#: This is a SHAPE check, not a version parser: nothing here calculates a
+#: version. The version of a release is its tag, decided by semantic-release,
+#: and this gate only asks whether the tag looks like one this pipeline could
+#: have built — a release named `nightly` or `latest` was not built by it, and
+#: every comparison below would fail for the wrong reason.
+_RELEASE_TAG = re.compile(r"^v?\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.]*)?$")
+
+#: The state a tag can be in, as the snapshot records it in `tag_states`.
+STATE_PUBLISHED = "published"
+STATE_DRAFT = "draft"
+STATE_NO_RELEASE = "no-release"
+
+
+def _version_of(tag: str) -> str:
+    """The version a tag names: the tag without its leading `v`."""
+    return tag[1:] if tag.startswith("v") else tag
+
+
+def _is_prerelease(version: str) -> bool:
+    """Whether a version carries a prerelease suffix."""
+    return "-" in version
 
 
 def _findings_for_release(release: dict) -> list[str]:
@@ -89,19 +125,18 @@ def _findings_for_release(release: dict) -> list[str]:
     # The tag must be a version the pipeline could have produced at all. A release for
     # `nightly` or `latest` was not built by this pipeline, and would fail every
     # version comparison below for the wrong reason.
-    try:
-        version = rv.parse(tag)
-    except rv.ReleaseVersionError as exc:
-        findings.append(f"{tag}: not a release version this pipeline builds ({exc})")
+    if not _RELEASE_TAG.match(tag):
+        findings.append(f"{tag}: not a release version this pipeline builds")
         return findings
+    version = _version_of(tag)
 
     # A prerelease tag must be marked prerelease, and a plain one must not be. The flag
     # is what makes `gh upgrade` and the releases page behave, and it is set from a
     # different line of the same workflow than the version.
-    if bool(release.get("prerelease")) != version.prerelease:
+    if bool(release.get("prerelease")) != _is_prerelease(version):
         findings.append(
             f"{tag}: prerelease flag is {release.get('prerelease')!r} but the tag says "
-            f"prerelease={version.prerelease}"
+            f"prerelease={_is_prerelease(version)}"
         )
 
     artifacts = [a for a in assets if a not in BOOKKEEPING]
@@ -137,9 +172,9 @@ def _findings_for_release(release: dict) -> list[str]:
         fields = dict(
             line.split("=", 1) for line in manifest.splitlines() if "=" in line and not line.startswith("#")
         )
-        if fields.get("version") != version.version:
+        if fields.get("version") != version:
             findings.append(
-                f"{tag}: MANIFEST.txt says version={fields.get('version')!r}, tag says {version.version!r}"
+                f"{tag}: MANIFEST.txt says version={fields.get('version')!r}, tag says {version!r}"
             )
         named = fields.get("files", "").split()
         if sorted(named) != sorted(artifacts):
@@ -162,12 +197,9 @@ def describe_dist(dist: Path, tag: str, prerelease: bool | None) -> dict:
         return path.read_text(encoding="utf-8") if path.is_file() else ""
 
     if prerelease is None:
-        try:
-            prerelease = rv.parse(tag).prerelease
-        except rv.ReleaseVersionError:
-            # A tag this pipeline could not build is reported by the rules
-            # themselves; the flag is only needed to reach them.
-            prerelease = False
+        # A tag this pipeline could not build is reported by the rules
+        # themselves; the flag is only needed to reach them.
+        prerelease = _is_prerelease(_version_of(tag)) if _RELEASE_TAG.match(tag) else False
 
     return {
         "tag": tag,
@@ -178,8 +210,42 @@ def describe_dist(dist: Path, tag: str, prerelease: bool | None) -> dict:
     }
 
 
-def check(snapshot: dict) -> list[str]:
-    """Every finding in the snapshot; empty means the releases are consistent."""
+def _history_tags() -> set[str] | None:
+    """The `v*` tags of this checkout; `None` when the history cannot be read.
+
+    A checkout without the tags (a shallow clone, a tarball) cannot answer the
+    question, and a question nobody can answer is not a failure: the comparison
+    is simply not made. A checkout that HAS the tags is compared, and a tag the
+    snapshot does not describe is a finding.
+    """
+    try:
+        result = subprocess.run(
+            ["git", "tag", "-l", "v*"],
+            capture_output=True,
+            text=True,
+            cwd=Path.cwd(),
+            check=True,
+        )
+    except (subprocess.CalledProcessError, OSError):
+        return None
+    return {line.strip() for line in result.stdout.splitlines() if line.strip()}
+
+
+def _state_of(tag: str, by_tag: dict, exceptions: dict) -> str:
+    """The state a tag is in, according to the rest of the snapshot."""
+    release = by_tag.get(tag)
+    if release is not None:
+        return STATE_DRAFT if release.get("draft") else STATE_PUBLISHED
+    return STATE_NO_RELEASE
+
+
+def check(snapshot: dict, history_tags: set[str] | None = None) -> list[str]:
+    """Every finding in the snapshot; empty means the releases are consistent.
+
+    `history_tags` are the `v*` tags of the checkout the gate runs in. When they
+    are given, the snapshot has to account for every one of them (R3); when they
+    are not — a checkout without the tags — that comparison is simply not made.
+    """
     findings: list[str] = []
 
     releases = snapshot.get("releases", [])
@@ -199,13 +265,39 @@ def check(snapshot: dict) -> list[str]:
         if tag in by_tag:
             findings.append(f"{tag}: listed in tags_without_release but a release exists for it")
 
+    # R3 — the inventory covers the history. A tag the history has and the
+    # snapshot does not describe is a version nobody has looked at.
+    if history_tags is not None:
+        described = set(snapshot.get("tags", []))
+        for tag in sorted(history_tags - described):
+            findings.append(
+                f"{tag}: the tag is in the history, but the snapshot does not describe it"
+            )
+
+    # R4 — every tag has a state, and the state agrees with the rest of the file.
+    states = snapshot.get("tag_states")
+    if states is not None:
+        exceptions = snapshot.get("tags_without_release", {})
+        for tag in sorted(set(states) - set(snapshot.get("tags", []))):
+            findings.append(f"{tag}: tag_states describes a tag that is not in tags")
+        for tag in snapshot.get("tags", []):
+            state = states.get(tag)
+            if state is None:
+                findings.append(f"{tag}: no state in tag_states")
+                continue
+            expected = _state_of(tag, by_tag, exceptions)
+            if state != expected:
+                findings.append(
+                    f"{tag}: tag_states says {state!r}, the snapshot says {expected!r}"
+                )
+
     for release in releases:
         findings.extend(_findings_for_release(release))
 
     return findings
 
 
-def refresh(path: Path) -> None:
+def refresh(path: Path, tags: list[str] | None = None) -> list[str]:
     """Refetch the snapshot from GitHub. Needs `gh` and a token.
 
     Assets are read one release at a time: `gh release list --json` does not accept
@@ -213,6 +305,14 @@ def refresh(path: Path) -> None:
     the only route is `gh release view <tag> --json assets`. Drafts are included —
     they are releases, and a draft that has been sitting for a week is exactly what
     this gate should be able to see.
+
+    The state of every tag is recorded, not only the tags that have a release: a
+    tag whose release does not exist is part of the inventory too, and the reason
+    for that is hand-written history.
+
+    Returns the tags that have neither a release nor a recorded reason. The
+    snapshot is NOT written when that list is not empty: a refresh must not excuse
+    a tag nobody can explain.
     """
     listed = json.loads(
         subprocess.run(
@@ -224,8 +324,16 @@ def refresh(path: Path) -> None:
     )
 
     releases = []
+    skipped = []
     for entry in listed:
         tag = entry["tagName"]
+        if not _RELEASE_TAG.match(tag):
+            # A release that is not a version release of this pipeline — the RPM
+            # payload channel, for one — is not part of the inventory of the
+            # versions, and it would fail every version comparison below for the
+            # wrong reason.
+            skipped.append(tag)
+            continue
         view = json.loads(
             subprocess.run(
                 ["gh", "release", "view", tag, "--json", "assets,isDraft,isPrerelease"],
@@ -249,9 +357,10 @@ def refresh(path: Path) -> None:
             release[field] = result.stdout if result.returncode == 0 else ""
         releases.append(release)
 
-    tags = subprocess.run(
-        ["git", "tag", "-l", "v*"], capture_output=True, text=True, cwd=ROOT, check=True
-    ).stdout.split()
+    if tags is None:
+        tags = subprocess.run(
+            ["git", "tag", "-l", "v*"], capture_output=True, text=True, cwd=ROOT, check=True
+        ).stdout.split()
 
     # The reasons in `tags_without_release` are hand-written history: GitHub has no
     # record of why v0.1.0 never produced a release, only that it did not. Dropping
@@ -266,10 +375,26 @@ def refresh(path: Path) -> None:
         if tag not in released
     }
 
+    # A tag with neither a release nor a reason is a version nobody can explain.
+    # The refresh refuses rather than excuse it.
+    unaccounted = sorted(tag for tag in tags if tag not in released and tag not in exceptions)
+    if unaccounted:
+        return unaccounted
+
+    states = {}
+    by_tag = {r["tag"]: r for r in releases}
+    for tag in tags:
+        states[tag] = _state_of(tag, by_tag, exceptions)
+
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(
-            {"tags": sorted(tags), "releases": releases, "tags_without_release": exceptions},
+            {
+                "tag_states": states,
+                "tags": sorted(tags),
+                "releases": releases,
+                "tags_without_release": exceptions,
+            },
             indent=2,
             sort_keys=True,
         )
@@ -277,6 +402,9 @@ def refresh(path: Path) -> None:
         encoding="utf-8",
     )
     print(f"refreshed {path}: {len(releases)} release(s), {len(tags)} tag(s)")
+    if skipped:
+        print(f"not a version release, not in the inventory: {', '.join(skipped)}")
+    return []
 
 
 # --------------------------------------------------------------------------
@@ -298,7 +426,20 @@ def refresh(path: Path) -> None:
 def cli(ctx: click.Context, snapshot: Path, do_refresh: bool, dist: Path | None,
         tag: str | None, prerelease: bool | None) -> None:
     if do_refresh:
-        refresh(snapshot)
+        unaccounted = refresh(snapshot)
+        if unaccounted:
+            click.echo(
+                "::error::these tags have neither a release nor a recorded reason:",
+                err=True,
+            )
+            for entry in unaccounted:
+                click.echo(f"  {entry}", err=True)
+            click.echo(
+                "Record why each of them has no release in `tags_without_release`, "
+                "then refresh again. The snapshot was not written.",
+                err=True,
+            )
+            raise ctx.exit(VALIDATION_FAILURE)
         raise ctx.exit(CLEAN)
 
     if dist is not None:
@@ -329,10 +470,14 @@ def cli(ctx: click.Context, snapshot: Path, do_refresh: bool, dist: Path | None,
         raise ctx.exit(IO_ERROR)
 
     snapshot_data = json.loads(snapshot.read_text(encoding="utf-8"))
-    findings = check(snapshot_data)
+    findings = check(snapshot_data, history_tags=_history_tags())
     if not findings:
         count = len(snapshot_data.get("releases", []))
-        click.echo(f"check-release-tags.py: OK — {count} release(s), tags and assets consistent")
+        described = len(snapshot_data.get("tags", []))
+        click.echo(
+            f"check-release-tags.py: OK — {count} release(s), {described} tag(s) described, "
+            "tags and assets consistent"
+        )
         raise ctx.exit(CLEAN)
 
     for finding in findings:

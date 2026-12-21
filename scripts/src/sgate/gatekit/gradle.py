@@ -3,11 +3,11 @@
 Five gates asked the build the same three questions, and each answered them its
 own way:
 
-  * *which modules exist?* — `check-doc-dead-refs.py` and
-    `check-pro-licence-boundary.py` each kept a hand-written list of build
-    files. A module added to `settings.gradle.kts` was invisible to both until
-    somebody remembered to type its name in two places, and the lists had
-    already drifted apart from each other.
+  * *which modules exist?* — the documentation and the Pro-licence gates each
+    kept a hand-written list of build files. A module added to
+    `settings.gradle.kts` was invisible to them until somebody remembered to
+    type its name in two places, and the lists had already drifted apart from
+    each other.
 
   * *where is a module's build file?* — the gate wiring check walked
     `*/build.gradle.kts` three times over, and `check-test-task-inputs.py`

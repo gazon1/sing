@@ -73,12 +73,8 @@ STRING  INT  BOOL  NODE_REF  NODE_REFS  TONE  DIRECTION  PATH  JSON
 this skill enumerated three array types and a container enum that do not exist in
 this repository, and its worked example called one of them — an agent following
 it would emit property types the validator rejects, and would not know that
-`NODE_REF` or `PATH` exist at all. That text survived because
-`check-doc-dead-refs.py` could not see enum constants, so the invented names
-were reported as dangling *and* the real members were reported as dangling too,
-which made the report indistinguishable from noise. The gate now indexes enum
-entries. If you add a member to `A2uiType`, update this list in the same commit;
-the gate will name the member if you do not.
+`NODE_REF` or `PATH` exist at all. If you add a member to `A2uiType`, update this
+list in the same commit.
 
 Anything a model can mis-spell should be a property with an
 enumerated `values` list, not free text — the validator then answers with the legal values, which is

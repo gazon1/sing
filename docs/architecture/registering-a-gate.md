@@ -95,6 +95,7 @@ which status context has to be green before a pull request can merge.
 | Context | Workflow | Job | What it means |
 |---|---|---|---|
 | `CI gate` | CI (`.github/workflows/ci.yml`) | `ci-gate` | The event-specific aggregate: a dev PR requires the affected-test signal and accepts path-filtered static/Android compile skips; dev -> main and scheduled/manual runs require the full static, test, detekt, Android and concurrency leaves; a push requires the minimal fast exact-SHA gate. |
+| `Semantic release` | CI (`.github/workflows/ci.yml`) | `release` | Not a required context: the production release job that calls the reusable `semantic-release.yml` after `CI gate` succeeded, on a push to `main` only. |
 | `easement` | easement (`.github/workflows/easement.yml`) | `check` | The architecture boundaries hold on the merge result. |
 
 The rule lives on the branch, not in a file:
@@ -116,6 +117,8 @@ gh api repos/gazon1/sing/branches/main/protection \
 | detekt | the semantics of the modules the change reaches | CI → `detekt` → "Gradle (detekt)" | `CI gate` |
 | the toolchain itself | the project compiles, and the analyser runs, with the pinned versions | CI → `Toolchain build` → "Compile every module" / "detekt" | `CI gate` — required when the pull request changes the build, skipped otherwise |
 | the gate suite's own tests | the tooling's tests | CI → `Static gates` → "the tooling's own tests" | `CI gate` |
+| the release policy | the configured release policy, and the workflows that apply it, are not the ones semantic-release applies | CI → `Static gates` → "the release policy is the one semantic-release applies" | `CI gate` |
+| the pull request title | the squash-merge subject is not a Conventional Commit | CI → `Conventional Commit title` | `CI gate` |
 | the application tests | the JVM, Android and E2E lanes | CI → `JVM tests`, `Android (free|pro)`, `e2e.yml` | `CI gate` for the JVM and Android lanes; the E2E workflow is classified separately |
 | easement | the architecture boundaries | easement → `check` | `easement` |
 | markdown formatting (rumdl) | the formatting of the Markdown | no CI owner — the commit hook runs it as an advisory step | advisory |
@@ -131,6 +134,21 @@ Two things are worth naming about the table:
   repository's Markdown policy has called it opt-in since it was introduced
   (ADR `docs/decisions/2026-12-15-the-commit-runs-only-cheap-staged-checks.md`),
   and the CI verdict of a commit is a report, run by hand.
+- **The title check is a job of the pipeline, not a workflow of its own.** The
+  title of a pull request is the commit subject of its squash merge, so it is
+  part of the merge verdict. A separate workflow is a separate check run, and
+  the branch protection of `dev` and `main` requires `CI gate` and `easement`
+  — a third check run that nothing requires blocks nothing, however green it
+  is. The `pr-title` job of `ci.yml` therefore lints the title with commitlint,
+  and `ci-gate` waits for it: a title that is not a Conventional Commit fails
+  the gate, and the merge is blocked. The job holds no secret and asks for no
+  write permission, so it also runs for pull requests from forks.
+
+  The pipeline listens to `edited` as well as to `opened`, `synchronize` and
+  `reopened`, because a title can be fixed — or broken — without a push, and
+  the check run of a commit is what the branch protection reads. No change to
+  the branch protection is needed for any of this: the required contexts stay
+  `CI gate` and `easement`.
 
 ## The rule was proved, not assumed
 
