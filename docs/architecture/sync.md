@@ -333,6 +333,16 @@ two merges drift.
   address sits beside the project URL and the anon key in the project's own
   configuration. An address means Protobuf; no address means JSON, exactly as
   before. Nothing else in the app knows which wire was used.
+- **The address may carry the token only over HTTPS.** The binary wire sends
+  the caller's own bearer token to the ingress, so an address that speaks
+  plain HTTP to somebody else's host would hand the user's session to whoever
+  is on the wire. HTTPS is therefore required, and plain HTTP is allowed only
+  on a loopback address - the one case where the request cannot leave the
+  machine. The rule is enforced where the address is stored AND immediately
+  before the request goes out, so an address stored by an older build cannot
+  start carrying tokens now. An address that fails it is refused; it does not
+  fall back to the JSON wire, because a silent downgrade would hide a broken
+  configuration behind a wire that happens to work.
 - **The address is the rollback.** There is no second switch next to it:
   clearing the ingress address puts the project back on JSON immediately. See
   ADR `2026-12-18-the-app-syncs-over-the-binary-wire.md`.

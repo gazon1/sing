@@ -1,6 +1,7 @@
 package com.singularity.todo.core.auth
 
 import com.singularity.todo.core.ids.IdGenerator
+import com.singularity.todo.core.sync.SyncIngressAddress
 
 /**
  * Where the app should talk to, and as whom.
@@ -31,6 +32,12 @@ data class SupabaseConfig(
      *
      * Null therefore means "this project has no ingress", not "the ingress is
      * broken": the app answers it by keeping to the wire it has.
+     *
+     * The address has to speak HTTPS, unless it names the machine itself: the
+     * binary wire sends the caller's bearer token to it, and a token that
+     * travels in the open is a session handed to whoever is on the wire. The
+     * rule lives in [SyncIngressAddress], and it is enforced both where the
+     * address is stored and immediately before a request goes out.
      */
     val ingressUrl: String? = null,
 ) {
@@ -126,9 +133,20 @@ class SupabaseConfigResolver(
         require(config.url.isNotBlank() && config.anonKey.isNotBlank()) {
             "refusing to store a half-configured supabase config"
         }
+        // The ingress address is checked BEFORE anything is written: an
+        // address that would carry the user's bearer token in the open is not
+        // a configuration that may be stored, and a half-stored one - the
+        // project written, the address refused - is a configuration the app
+        // would read as if it were complete.
+        val ingress = config.ingressUrl?.trim()?.takeIf { it.isNotEmpty() }
+        if (ingress != null) {
+            val refusal = SyncIngressAddress.refusal(ingress)
+            require(refusal == null) {
+                "refusing to store a sync ingress address that is not usable: $refusal."
+            }
+        }
         store.write(KEY_URL, config.url)
         store.write(KEY_ANON_KEY, config.anonKey)
-        val ingress = config.ingressUrl?.trim()?.takeIf { it.isNotEmpty() }
         if (ingress != null) {
             store.write(KEY_INGRESS_URL, ingress)
         } else {

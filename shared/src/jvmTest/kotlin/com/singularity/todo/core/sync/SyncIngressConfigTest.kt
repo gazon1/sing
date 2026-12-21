@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 /**
@@ -93,6 +94,67 @@ class SyncIngressConfigTest {
             resolver.clear(store)
 
             assertNull(resolver.resolve(store))
+            assertNull(store.read(SupabaseConfigResolver.KEY_INGRESS_URL))
+        }
+
+    @Test
+    fun `an address over plain HTTP to somebody else's host is not stored`() =
+        runTest {
+            val store = MapSecureStorage()
+            val resolver = resolver()
+
+            // The binary wire sends the caller's bearer token to this
+            // address. An address that would send it in the open is not a
+            // configuration the app may keep.
+            assertFailsWith<IllegalArgumentException> {
+                resolver.store(
+                    store,
+                    SupabaseConfig(
+                        url = "https://p.supabase.co",
+                        anonKey = "anon",
+                        ingressUrl = "http://ingress.example.com",
+                    ),
+                )
+            }
+
+            assertNull(store.read(SupabaseConfigResolver.KEY_INGRESS_URL))
+        }
+
+    @Test
+    fun `plain HTTP is allowed on a loopback address`() =
+        runTest {
+            val store = MapSecureStorage()
+            val resolver = resolver()
+
+            resolver.store(
+                store,
+                SupabaseConfig(
+                    url = "https://p.supabase.co",
+                    anonKey = "anon",
+                    ingressUrl = "http://127.0.0.1:8080",
+                ),
+            )
+
+            assertEquals("http://127.0.0.1:8080", resolver.resolve(store)?.ingressUrl)
+        }
+
+    @Test
+    fun `an address that is not an address is not stored`() =
+        runTest {
+            val store = MapSecureStorage()
+            val resolver = resolver()
+
+            assertFailsWith<IllegalArgumentException> {
+                resolver.store(
+                    store,
+                    SupabaseConfig(
+                        url = "https://p.supabase.co",
+                        anonKey = "anon",
+                        ingressUrl = "ingress.example.com",
+                    ),
+                )
+            }
+
             assertNull(store.read(SupabaseConfigResolver.KEY_INGRESS_URL))
         }
 

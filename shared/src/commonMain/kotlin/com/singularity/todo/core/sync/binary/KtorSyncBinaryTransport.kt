@@ -1,5 +1,6 @@
 package com.singularity.todo.core.sync.binary
 
+import com.singularity.todo.core.sync.SyncIngressAddress
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.header
@@ -63,6 +64,15 @@ class KtorSyncBinaryTransport(
                 ?: error(
                     "The sync ingress is not configured: this project has no binary wire to send bytes to.",
                 )
+        // The address is checked HERE, immediately before the request, and not
+        // only where it was configured: the address in the store may be older
+        // than this build, and a request that carries the user's bearer token
+        // in the open is not a request this transport may make. An address
+        // that fails the check stops the exchange here - before the token is
+        // read, and before a byte leaves the device.
+        SyncIngressAddress.refusal(base)?.let { refusal ->
+            error("The sync ingress address is not usable: $refusal.")
+        }
         val token = accessToken()
         val response =
             httpClient.post(base.trimEnd('/') + "/" + path) {

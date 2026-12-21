@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 
 /**
@@ -101,6 +102,52 @@ class KtorSyncBinaryTransportTest {
                 transport.post(SyncBinaryPaths.PUSH, ByteArray(0))
             }
             assertEquals(0, requests.size, "there is nowhere to send the bytes, so none were sent")
+
+            client.close()
+        }
+
+    @Test
+    fun `an address that would carry the token in the open sends nothing`() =
+        runTest {
+            val requests = mutableListOf<HttpRequestData>()
+            val client = HttpClient(recordingEngine(requests))
+            var tokenWasAskedFor = false
+            val transport =
+                KtorSyncBinaryTransport(
+                    baseUrl = { "http://ingress.example.com" },
+                    httpClient = client,
+                    accessToken = {
+                        tokenWasAskedFor = true
+                        "the-session-token"
+                    },
+                )
+
+            assertFailsWith<IllegalStateException> {
+                transport.post(SyncBinaryPaths.PUSH, ByteArray(0))
+            }
+
+            assertEquals(0, requests.size, "the token must not be sent in the open")
+            assertFalse(tokenWasAskedFor, "the token must not even be read for an address that cannot hold it")
+
+            client.close()
+        }
+
+    @Test
+    fun `a loopback address over plain HTTP is allowed`() =
+        runTest {
+            val requests = mutableListOf<HttpRequestData>()
+            val client = HttpClient(recordingEngine(requests))
+            val transport =
+                KtorSyncBinaryTransport(
+                    baseUrl = { "http://localhost:8080" },
+                    httpClient = client,
+                    accessToken = { "the-session-token" },
+                )
+
+            transport.post(SyncBinaryPaths.PUSH, ByteArray(0))
+
+            assertEquals("http://localhost:8080/sync/v1/push", requests.single().url.toString())
+            assertEquals("Bearer the-session-token", requests.single().headers[HttpHeaders.Authorization])
 
             client.close()
         }
