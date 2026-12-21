@@ -59,7 +59,7 @@ internal object BackupPayloadLocator {
         // The layout of v2 has one payload entry too, and it is the entry of
         // the Protobuf payload. A JSON payload in this layout is a promise the
         // layout does not keep, and it is refused rather than read.
-        if (manifest.payloadEncoding != BackupPayloadEncoding.PROTOBUF.wireName) {
+        if (manifest.payloadEncoding != BackupPayloadEncoding.PROTOBUF) {
             throw BackupPayloadError.UnsupportedContainerEncoding(
                 manifest.formatVersion,
                 manifest.payloadEncoding,
