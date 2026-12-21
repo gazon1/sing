@@ -924,6 +924,16 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask<*>>().con
         .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
+// The ART profile of the Android library reads the baseline profiles of the
+// module, and the generated configuration is among the directories it reads:
+// the profile is prepared from a build whose configuration EXISTS. Gradle
+// refuses a task that reads an output it does not depend on, and the release
+// build of the application fails without this declaration — the debug build
+// does not reach the task at all.
+tasks.matching { it.name == "prepareAndroidMainArtProfile" }.configureEach {
+    dependsOn(generateAppConfig)
+}
+
 kotlin {
 
     // The one JDK every target is compiled with and every consumer runs on —
