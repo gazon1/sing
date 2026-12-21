@@ -7,6 +7,8 @@ import com.singularity.todo.core.auth.AuthRepository
 import com.singularity.todo.core.auth.oauth.OAuthBrowser
 import com.singularity.todo.core.auth.oauth.OAuthRedirectSocket
 import com.singularity.todo.core.backup.BackupCodec
+import com.singularity.todo.core.config.BuildProfilePort
+import com.singularity.todo.core.config.JvmBuildProfile
 import com.singularity.todo.core.config.RemoteConfigPort
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.UnitOfWork
@@ -328,6 +330,11 @@ private fun testOsPortModule(): Module =
         single<HostEnvironmentPort> { JvmHostEnvironment() }
 
         single<DeviceMetadata> { JvmDeviceMetadata() }
+
+        // Which Supabase project this build talks to (#3850). The real one: the desktop
+        // application is a developer's tool, so it talks to the development project, and
+        // the answer is a constant — a fake could only be a way to be wrong.
+        single<BuildProfilePort> { JvmBuildProfile() }
 
         // Inert for the rest, because their production forms are exactly what a test must
         // not start: `JvmBackgroundWorkScheduler` and both `DelayLoop*PeriodicTrigger`s
