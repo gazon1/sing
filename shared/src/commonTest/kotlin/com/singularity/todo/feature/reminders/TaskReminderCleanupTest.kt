@@ -21,19 +21,25 @@ import kotlin.test.assertTrue
 /**
  * The cleanup that goes with a task out of the active lists.
  *
- * A task leaving the lists is three writes that have to happen together: stop the
- * alarms, delete the reminder rows, write the task row. `softDelete` writes the task row
- * and touches nothing in the reminder store, so a delete that only wrote the task row
- * left the reminders behind — armed, deliverable, and attached to a task the user can no
- * longer see.
+ * A task leaving the lists is two database writes that have to commit together — delete the
+ * reminder rows and write the task row — plus an external alarm cancellation that is not part
+ * of the transaction. The rule is:
  *
- * These tests are about the rule, not about the plumbing: an unconfirmed cancellation is
- * not a reason to keep the rows, and a failed row deletion is a reason not to write the
- * task row.
+ * - the row deletes and the task write are one transaction: a failed write rolls the rows back
+ *   and no alarm is cancelled before the commit;
+ * - after the commit, the alarms are cancelled best-effort: an unconfirmed or failed
+ *   cancellation is only logged, because the row is already gone and a stale alarm has nothing
+ *   to deliver.
+ *
+ * These tests are about the policy and the ordering, on fakes. The real rollback against a
+ * database is `TaskReminderCleanupAtomicityTest` in `jvmTest`; an in-memory fake has no
+ * transaction to roll back.
  */
 @Tag("fast")
 class TaskReminderCleanupTest {
-    private val userId = UserId("user-1")
+    // Matches the default ambient user of FakeReminderRepository (TestUsers.DEFAULT), so the
+    // lock-held read before the transaction sees the seeded rows.
+    private val userId = UserId("test-user")
     private val taskId = TaskId("task-1")
 
     private fun reminder(
@@ -49,7 +55,7 @@ class TaskReminderCleanupTest {
         recurringPattern = null,
     )
 
-    /** The reminders are gone and the task row is written afterwards. */
+    /** The reminders are deleted in the transaction, before the task write runs. */
     @Test
     fun `the reminders go before the task row is written`() =
         runTest {
@@ -68,7 +74,7 @@ class TaskReminderCleanupTest {
             assertEquals(0, repository.reminders.value.size, "the reminder rows are gone")
         }
 
-    /** A failed row deletion keeps the task: the rows are what make a stale alarm harmless. */
+    /** A failed row deletion keeps the task: the write does not run and no alarm is cancelled. */
     @Test
     fun `a failed row deletion keeps the task`() =
         runTest {
@@ -77,7 +83,8 @@ class TaskReminderCleanupTest {
                     seed(reminder("r1"))
                     deleteByTaskOverride = Result.failure(IllegalStateException("the store is down"))
                 }
-            val cleanup = testReminderCleanup(reminderRepo = repository)
+            val scheduler = FakeReminderScheduler()
+            val cleanup = testReminderCleanup(scheduler, repository)
             var wrote = false
 
             val result =
@@ -87,16 +94,15 @@ class TaskReminderCleanupTest {
 
             assertTrue(result.isFailure, "the cleanup failed: $result")
             assertFalse(wrote, "the task row is not written when the reminders are still there")
+            assertEquals(emptyList<ReminderId>(), scheduler.cancelled, "no alarm is cancelled before the commit")
         }
 
     /**
-     * An unconfirmed cancellation is not a reason to keep the rows.
+     * An unconfirmed cancellation after the commit is not a reason to keep the rows.
      *
-     * The platform could not confirm that the alarm is stopped, but the row goes anyway:
-     * an alarm that fires afterwards finds no row and shows nothing. Blocking the delete
-     * there would make the task undeletable for as long as the platform's scheduler is
-     * unreachable — the worse outcome, because the cleanup becomes impossible rather
-     * than noisy.
+     * The platform could not confirm that the alarm is stopped, but the transaction committed
+     * and the row is gone: an alarm that fires afterwards finds no row and shows nothing. The
+     * deletion stays successful and the cancellation is logged.
      */
     @Test
     fun `an unconfirmed cancellation still removes the rows`() =
@@ -117,9 +123,10 @@ class TaskReminderCleanupTest {
             assertTrue(result.isSuccess, "the cleanup succeeded: $result")
             assertTrue(wrote, "the task row is written")
             assertEquals(0, repository.reminders.value.size, "the reminder rows are gone")
+            assertEquals(listOf(ReminderId("r1")), scheduler.cancelled, "the alarm is cancelled after the commit")
         }
 
-    /** A batch cleans every task of the series, and the write happens once, at the end. */
+    /** A batch cleans every task of the series, and the write happens once, in one transaction. */
     @Test
     fun `a batch cleans every task of the series`() =
         runTest {
@@ -143,12 +150,22 @@ class TaskReminderCleanupTest {
             assertEquals(0, repository.reminders.value.size, "the reminder rows are gone")
         }
 
-    /** A failed write is the failure of the whole operation. */
+    /**
+     * A failed task write is reported and cancels no alarms.
+     *
+     * The row delete and the write are one transaction, and alarm cancellation is registered
+     * as after-commit work that never runs when the transaction rolls back. The in-memory fake
+     * has no real rollback, so it cannot show the rows being restored; the real rollback is
+     * asserted in `TaskReminderCleanupAtomicityTest`. What the fake shows is the ordering: no
+     * alarm is cancelled before a commit that failed.
+     */
     @Test
-    fun `a failed write is reported`() =
+    fun `a failed write is reported and cancels no alarms`() =
         runTest {
             val repository = FakeReminderRepository().apply { seed(reminder("r1")) }
-            val cleanup = testReminderCleanup(reminderRepo = repository)
+            val scheduler = FakeReminderScheduler()
+            scheduler.schedule(reminder("r1"))
+            val cleanup = testReminderCleanup(scheduler, repository)
 
             val result =
                 cleanup.withRemindersRemoved(taskId, userId) {
@@ -156,7 +173,11 @@ class TaskReminderCleanupTest {
                 }
 
             assertTrue(result.isFailure, "the write failed: $result")
-            assertEquals(0, repository.reminders.value.size, "the rows are still cleaned up")
+            assertEquals(
+                emptyList<ReminderId>(),
+                scheduler.cancelled,
+                "no alarm is cancelled before the transaction commits",
+            )
         }
 
     /**
@@ -164,9 +185,9 @@ class TaskReminderCleanupTest {
      * are cleaned.
      *
      * A caller that cannot know the list beforehand — the members of a series are whatever
-     * the repository lists now — reads it under the same lock that holds the cleanup and
-     * the write together. A list read before the lock is a list that may already be stale
-     * when the lock is finally taken.
+     * the repository lists now — reads it under the same lock that holds the cleanup and the
+     * write together. A list read before the lock is a list that may already be stale when the
+     * lock is finally taken.
      */
     @Test
     fun `the tasks are resolved inside the lock and cleaned`() =
@@ -212,17 +233,11 @@ class TaskReminderCleanupTest {
         }
 
     /**
-     * A cancellation that failed for one task does not leave the tasks after it armed.
+     * A failed alarm cancellation after the commit does not stop the remaining alarms.
      *
-     * The batch contract says every task is attempted. A series whose second member could
-     * not have its alarm stopped is not a reason for the third member to keep its armed
-     * alarm and its row: the cleanup that can be done is done, and the failure is reported
-     * at the end.
-     *
-     * A cancellation that **failed outright** says even less than one that could not be
-     * confirmed, so it is treated the same way: the rows go, and the task goes with them.
-     * What would be left otherwise is a task in the active lists whose reminders were gone
-     * for good — a reminder the user asked to remove, removed without their task.
+     * The first alarm's cancel throws an ordinary failure; the post-commit runner logs it and
+     * still cancels the second alarm. The deletion stays committed: an alarm that may be left
+     * armed has no row to deliver.
      */
     @Test
     fun `a failed cancellation does not stop the rest of the batch`() =
@@ -235,12 +250,12 @@ class TaskReminderCleanupTest {
                 }
             val failing =
                 object : FakeReminderScheduler() {
-                    override suspend fun cancelByTask(
-                        taskId: TaskId,
+                    override suspend fun cancel(
+                        id: ReminderId,
                         userId: UserId,
                     ): ReminderCancelOutcome {
-                        if (taskId == first) error("the manager stopped answering")
-                        return super.cancelByTask(taskId, userId)
+                        if (id == ReminderId("r1")) error("the manager stopped answering")
+                        return super.cancel(id, userId)
                     }
                 }
             failing.schedule(reminder("r1", first))
@@ -256,8 +271,7 @@ class TaskReminderCleanupTest {
             assertTrue(result.isSuccess, "the cleanup succeeded: $result")
             assertTrue(
                 wrote,
-                "the task row is written: a cancellation that failed does not keep the task " +
-                    "in the active lists without its reminders",
+                "the task row is written: a cancellation that failed after commit does not roll it back",
             )
             assertNull(
                 failing.armedFor(ReminderId("r2"), userId),
@@ -267,14 +281,12 @@ class TaskReminderCleanupTest {
         }
 
     /**
-     * A cancellation that failed is not a reminder lost while the task stays.
+     * A cancellation that failed after commit is not a reminder lost while the task stays.
      *
-     * The defect this pins: the cleanup deleted the rows, kept the failure, and therefore
-     * did not write the task — a task left in the active lists whose reminders were gone for
-     * good. The user asked to remove the task, and the reminder was removed; the task was
-     * not, and there was no way to make the removal happen again.
-     *
-     * The alarm that may still be armed is harmless: it finds no row and shows nothing.
+     * The defect this pins: the cleanup used to delete the rows, keep the cancellation failure,
+     * and therefore not write the task — a task left in the active lists whose reminders were
+     * gone. Now the alarm is cancelled only after the commit; a failure is logged, the deletion
+     * stays, and a leftover alarm finds no row and shows nothing.
      */
     @Test
     fun `a cancellation that failed does not leave the task behind without its reminders`() =
@@ -282,8 +294,8 @@ class TaskReminderCleanupTest {
             val repository = FakeReminderRepository().apply { seed(reminder("r1")) }
             val failing =
                 object : FakeReminderScheduler() {
-                    override suspend fun cancelByTask(
-                        taskId: TaskId,
+                    override suspend fun cancel(
+                        id: ReminderId,
                         userId: UserId,
                     ): ReminderCancelOutcome = error("the manager stopped answering")
                 }
@@ -322,14 +334,16 @@ class TaskReminderCleanupTest {
         }
 
     /**
-     * A failed row deletion for one task does not leave the tasks after it undeleted.
+     * A row deletion failure aborts the whole batch before the write and before cancellation.
      *
-     * The row is what makes a leftover alarm harmless, so the row of a task whose
-     * cancellation failed is deleted anyway; and a task whose row could not be deleted
-     * does not stop the rows of the tasks after it from being deleted.
+     * The batch is one transaction: it does not archive part of a series while leaving its
+     * reminders in an arbitrary state. The first failure is reported, the write does not run,
+     * and no alarm is cancelled. The failing fake delete leaves its own row and the later tasks
+     * are not processed; a real database rolls back the deletes already issued, which
+     * `TaskReminderCleanupAtomicityTest` asserts.
      */
     @Test
-    fun `a failed row deletion does not stop the rest of the batch`() =
+    fun `a failed row deletion aborts the batch before the write and the cancellation`() =
         runTest {
             val first = TaskId("task-1")
             val second = TaskId("task-2")
@@ -357,22 +371,18 @@ class TaskReminderCleanupTest {
             assertEquals(ReminderCleanupStage.Rows, (failure as ReminderCleanupFailedException).stage)
             assertEquals("the store is down", failure.cause?.message)
             assertEquals(
-                listOf("r1"),
+                listOf("r1", "r2"),
                 repository.reminders.value.values
-                    .map { it.id.value },
-                "only the rows that could not be deleted are still there",
+                    .map { it.id.value }
+                    .sorted(),
+                "the batch is atomic: no rows are left half-deleted when one delete fails",
             )
+            assertEquals(emptyList<ReminderId>(), scheduler.cancelled, "no alarm is cancelled before the commit")
         }
 
-    /**
-     * A row deletion that threw does not stop the rest of the batch either.
-     *
-     * The repository can fail in two ways: it can answer that the deletion failed, or
-     * it can throw while the deletion is running. Both leave the rows of that task
-     * behind, and neither may leave the tasks after it armed and undeleted.
-     */
+    /** A row deletion that threw aborts the batch too, not just one that answered with failure. */
     @Test
-    fun `a row deletion that threw does not stop the rest of the batch`() =
+    fun `a row deletion that threw aborts the batch before the write and the cancellation`() =
         runTest {
             val first = TaskId("task-1")
             val second = TaskId("task-2")
@@ -384,7 +394,8 @@ class TaskReminderCleanupTest {
                     }
                 }
             repository.seed(reminder("r1", first), reminder("r2", second))
-            val cleanup = testReminderCleanup(reminderRepo = repository)
+            val scheduler = FakeReminderScheduler()
+            val cleanup = testReminderCleanup(scheduler, repository)
             var wrote = false
 
             val result =
@@ -399,36 +410,34 @@ class TaskReminderCleanupTest {
             assertEquals(ReminderCleanupStage.Rows, (failure as ReminderCleanupFailedException).stage)
             assertEquals("the store is down", failure.cause?.message)
             assertEquals(
-                listOf("r1"),
+                listOf("r1", "r2"),
                 repository.reminders.value.values
-                    .map { it.id.value },
-                "only the rows that could not be deleted are still there",
+                    .map { it.id.value }
+                    .sorted(),
+                "a throwing delete leaves the rows together",
             )
+            assertEquals(emptyList<ReminderId>(), scheduler.cancelled, "no alarm is cancelled before the commit")
         }
 
     /**
-     * A batch that failed in several places reports the first failure and keeps the others.
+     * The first row failure is the one reported, and it fails fast: later tasks are not
+     * processed after the transaction is known to have failed.
      *
-     * The first failure is the one that happened first, and its cause is the one that
-     * explains the outcome. The failures after it are not dropped: they hang on it as
-     * suppressed exceptions, so the batch says everything that went wrong.
-     *
-     * The failures here are failures of the **rows**, because those are the only ones that
-     * stop the cleanup: a cancellation that could not be confirmed is an unconfirmed
-     * cancellation, and it is diagnosed in the log rather than reported as a failure.
+     * The old loop attempted every member and hung later failures on the first as suppressed
+     * exceptions. That partial-delete behaviour is incompatible with one transaction, which
+     * rolls the whole batch back, so fail-fast replaces it.
      */
     @Test
-    fun `the first failure is kept and the later ones are attached to it`() =
+    fun `the first row failure aborts the batch and is the one reported`() =
         runTest {
             val first = TaskId("task-1")
             val second = TaskId("task-2")
+            val processed = mutableListOf<TaskId>()
             val repository =
                 object : FakeReminderRepository() {
                     override suspend fun deleteByTask(taskId: TaskId): Result<Unit> {
+                        processed += taskId
                         if (taskId == first) return Result.failure(IllegalStateException("the rows are stuck"))
-                        if (taskId == second) {
-                            return Result.failure(IllegalStateException("the second rows are stuck"))
-                        }
                         return super.deleteByTask(taskId)
                     }
                 }
@@ -440,27 +449,22 @@ class TaskReminderCleanupTest {
             assertTrue(result.isFailure, "the cleanup failed: $result")
             val failure = result.exceptionOrNull()
             assertNotNull(failure, "the failure is reported")
-            assertEquals(
-                "the rows are stuck",
-                failure.cause?.message,
-                "the first failure is the reported one",
-            )
-            val suppressed = failure.suppressed.map { it.message }
-            assertTrue(
-                suppressed.any { it?.contains("the second rows are stuck") == true },
-                "the later failure is attached to the first failure: $suppressed",
-            )
+            assertEquals(ReminderCleanupStage.Rows, (failure as ReminderCleanupFailedException).stage)
+            assertEquals("the rows are stuck", failure.cause?.message, "the first failure is the reported one")
+            assertEquals(listOf(first), processed, "the batch fails fast: later tasks are not processed")
         }
 
     /**
-     * A cancellation is not a cleanup failure: it propagates and ends the batch there.
+     * A cancellation from alarm cancellation propagates, but it arrives after the commit.
      *
-     * The coroutine that asked for the cleanup is gone, so nobody is waiting for the
-     * answer, and the tasks after the cancelled one are not cleaned: the batch was
-     * abandoned, not failed.
+     * The alarm is an external side effect cancelled after the database transaction commits, so
+     * a [CancellationException] from the scheduler no longer aborts the task write: the rows and
+     * the write have already committed. The after-commit runner still attempts the remaining
+     * alarms, remembers the cancellation, and rethrows it once they are done, so cancellation is
+     * not swallowed.
      */
     @Test
-    fun `a cancellation propagates and ends the batch`() =
+    fun `a cancellation during post-commit alarm cancellation propagates after the commit`() =
         runTest {
             val first = TaskId("task-1")
             val second = TaskId("task-2")
@@ -470,14 +474,16 @@ class TaskReminderCleanupTest {
                 }
             val scheduler =
                 object : FakeReminderScheduler() {
-                    override suspend fun cancelByTask(
-                        taskId: TaskId,
+                    override suspend fun cancel(
+                        id: ReminderId,
                         userId: UserId,
                     ): ReminderCancelOutcome {
-                        if (taskId == first) throw CancellationException("the caller is gone")
-                        return super.cancelByTask(taskId, userId)
+                        if (id == ReminderId("r1")) throw CancellationException("the caller is gone")
+                        return super.cancel(id, userId)
                     }
                 }
+            scheduler.schedule(reminder("r1", first))
+            scheduler.schedule(reminder("r2", second))
             val cleanup = testReminderCleanup(scheduler, repository)
             var wrote = false
 
@@ -487,21 +493,24 @@ class TaskReminderCleanupTest {
                 }
             }
 
-            assertFalse(wrote, "the task row is not written")
-            assertEquals(2, repository.reminders.value.size, "the rows are still there: the batch was abandoned")
+            assertTrue(wrote, "the task write committed before post-commit alarm cancellation")
+            assertEquals(0, repository.reminders.value.size, "the rows are deleted and committed")
+            assertNull(
+                scheduler.armedFor(ReminderId("r2"), userId),
+                "the remaining alarm is still cancelled after the remembered cancellation",
+            )
         }
 
     /**
-     * A cancellation that arrives inside the repository's answer is still a cancellation.
+     * A cancellation returned by the repository's answer is still a cancellation, before commit.
      *
-     * The repository answers with a `Result` of its own, so a cancellation can reach the
-     * cleanup without ever being thrown at it. The outer catch cannot see that: an
-     * ordinary cleanup failure would let the batch carry on with a coroutine that nobody
-     * is waiting for any more. The cancellation therefore ends the batch where it
-     * happens, exactly like the thrown one.
+     * The repository hands back `Result.failure(CancellationException)` for the row delete. The
+     * cleanup rethrows it inside the transaction, so the transaction rolls back, the write does
+     * not run, and no alarm is cancelled: the task, its rows and its alarms stay together. The
+     * cancellation ends the batch and propagates.
      */
     @Test
-    fun `a cancellation returned by the repository propagates and ends the batch`() =
+    fun `a cancellation returned by the repository rolls back and cancels no alarms`() =
         runTest {
             val first = TaskId("task-1")
             val second = TaskId("task-2")
@@ -510,15 +519,15 @@ class TaskReminderCleanupTest {
                     seed(reminder("r1", first), reminder("r2", second))
                     deleteByTaskOverride = Result.failure(CancellationException("the caller is gone"))
                 }
-            val cancelledTasks = mutableListOf<TaskId>()
+            val cancelledAlarms = mutableListOf<ReminderId>()
             val scheduler =
                 object : FakeReminderScheduler() {
-                    override suspend fun cancelByTask(
-                        taskId: TaskId,
+                    override suspend fun cancel(
+                        id: ReminderId,
                         userId: UserId,
                     ): ReminderCancelOutcome {
-                        cancelledTasks += taskId
-                        return super.cancelByTask(taskId, userId)
+                        cancelledAlarms += id
+                        return super.cancel(id, userId)
                     }
                 }
             val cleanup = testReminderCleanup(scheduler, repository)
@@ -531,11 +540,11 @@ class TaskReminderCleanupTest {
             }
 
             assertFalse(wrote, "the task row is not written")
-            assertEquals(2, repository.reminders.value.size, "the rows are still there: the batch was abandoned")
+            assertEquals(2, repository.reminders.value.size, "the rows are still there: the transaction rolled back")
             assertEquals(
-                listOf(first),
-                cancelledTasks,
-                "the task after the cancelled one is not processed: $cancelledTasks",
+                emptyList<ReminderId>(),
+                cancelledAlarms,
+                "no alarm is cancelled before the transaction commits",
             )
         }
 }

@@ -640,6 +640,7 @@ private class JourneyScreens(private val scope: TestScope) {
                 TaskReminderCleanup(
                     scheduler = fakes.scheduler,
                     reminderRepo = fakes.reminderRepo,
+                    unitOfWork = FakeUnitOfWork(),
                     coordinator = fakes.reminderMutationCoordinator,
                 ),
             currentUser = fakes.currentUser,
