@@ -113,7 +113,7 @@ class BackupContainerLayoutTest : BackupProtobufArchiveFixture() {
             val manifest = manifestOf(path)
             assertEquals(BackupFormat.FORMAT_VERSION, manifest.formatVersion)
             assertEquals(BackupFormat.LEGACY_FORMAT_VERSION + 1, manifest.formatVersion)
-            assertEquals(BackupPayloadEncoding.PROTOBUF.wireName, manifest.payloadEncoding)
+            assertEquals(BackupPayloadEncoding.PROTOBUF, manifest.payloadEncoding)
             assertEquals(BackupFormat.protobuf_schema_version, manifest.payloadSchemaVersion)
         }
 
@@ -301,7 +301,7 @@ class BackupContainerLayoutTest : BackupProtobufArchiveFixture() {
 
             val manifest = manifestOf(again)
             assertEquals(BackupFormat.FORMAT_VERSION, manifest.formatVersion)
-            assertEquals(BackupPayloadEncoding.PROTOBUF.wireName, manifest.payloadEncoding)
+            assertEquals(BackupPayloadEncoding.PROTOBUF, manifest.payloadEncoding)
             val entries = entriesOf(again)
             assertTrue(
                 BackupFormat.ENTRY_PROTOBUF_PAYLOAD in entries,
@@ -370,7 +370,7 @@ class BackupContainerLayoutTest : BackupProtobufArchiveFixture() {
             assertTrue(restored.isFailure, "the archive must be refused: the layout of v2 has no JSON payload")
             val failure = assertIs<BackupPayloadError.UnsupportedContainerEncoding>(restored.exceptionOrNull())
             assertEquals(BackupFormat.FORMAT_VERSION, failure.formatVersion)
-            assertEquals(BackupPayloadEncoding.JSON.wireName, failure.encoding)
+            assertEquals(BackupPayloadEncoding.JSON, failure.encoding)
             assertAccountIsUntouched()
         }
 

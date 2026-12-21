@@ -1043,8 +1043,25 @@ private fun readManifest(manifestBytes: ByteArray): BackupManifest =
     } catch (failure: IllegalArgumentException) {
         // `SerializationException` is an `IllegalArgumentException`, so this
         // one catch holds the failure of the JSON library as well.
-        throw BackupPayloadError.MalformedManifest("the manifest cannot be read", failure)
+        throw failure.asManifestFailure()
     }
+
+/**
+ * The failure of reading the manifest, said in the backup's own words.
+ *
+ * An encoding nobody knows is its own refusal: the archive named an encoding
+ * this build does not have, and the name of it is what the person is told.
+ * The refusal happens where the manifest is read — before the entries of the
+ * archive are looked at and before a byte of the payload is read. Every other
+ * failure of reading the manifest is a manifest that cannot be read.
+ */
+private fun IllegalArgumentException.asManifestFailure(): BackupPayloadError {
+    val unknownEncoding =
+        generateSequence<Throwable>(this) { it.cause }
+            .filterIsInstance<BackupPayloadError.UnknownPayloadEncoding>()
+            .firstOrNull()
+    return unknownEncoding ?: BackupPayloadError.MalformedManifest("the manifest cannot be read", this)
+}
 
 /** Saved searches are standalone, with no cross-entity references. */
 private suspend fun SavedSearchDao.applySavedSearches(

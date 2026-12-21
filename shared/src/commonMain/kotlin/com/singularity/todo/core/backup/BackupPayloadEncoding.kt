@@ -1,5 +1,7 @@
 package com.singularity.todo.core.backup
 
+import kotlinx.serialization.Serializable
+
 /**
  * The encoding the payload bytes are written in.
  *
@@ -21,6 +23,7 @@ package com.singularity.todo.core.backup
  * the reader of the archives people already have, and it is removed only when
  * the policy of the format says so (see the ADR of 2026-12-18).
  */
+@Serializable(with = BackupPayloadEncodingSerializer::class)
 enum class BackupPayloadEncoding(val wireName: String) {
     /**
      * The payload as JSON — the format every archive written before the
@@ -30,4 +33,22 @@ enum class BackupPayloadEncoding(val wireName: String) {
 
     /** The payload as Protobuf — the mirror of the rows in backup.proto. What a new export is written in. */
     PROTOBUF("protobuf"),
+    ;
+
+    companion object {
+        /**
+         * The encoding a manifest that says this word is in.
+         *
+         * The word of a legacy manifest is empty: it says nothing about the
+         * encoding, and a legacy payload is JSON. A word that is neither of
+         * the two is nobody's encoding, and `null` says so — the archive that
+         * carries it is refused rather than read as one of the known ones.
+         */
+        fun fromWireName(wireName: String): BackupPayloadEncoding? =
+            when (wireName) {
+                "", JSON.wireName -> JSON
+                PROTOBUF.wireName -> PROTOBUF
+                else -> null
+            }
+    }
 }
