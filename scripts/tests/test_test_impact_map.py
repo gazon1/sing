@@ -1847,7 +1847,16 @@ class RepositoryTestSourceSetsTest(unittest.TestCase):
     """
 
     #: The directories that are not the repository's modules.
-    NOT_A_MODULE = ('build-investigation', 'scripts')
+    #:
+    #: `build-logic` holds an INCLUDED build — the Pkl codegen plugin (#3798)
+    #: is a Gradle build of its own, and the root build reaches its tests
+    #: through the bridge task `:pklPluginTest`. That task is not a test task
+    #: of this build: it takes no `--tests` filter, and the filter is how this
+    #: map narrows a run. The map cannot place the plugin's classes, and it
+    #: does not have to: a change under `build-logic/` is a change to the BUILD
+    #: (`BUILD_AREAS`), and the plugin's tests run in their own CI lane on
+    #: every change that touches the build.
+    NOT_A_MODULE = ('build-investigation', 'build-logic', 'scripts')
 
     #: The instrumented source sets — they run on a device, in their own lane.
     INSTRUMENTED = 'androidTest'
