@@ -356,3 +356,13 @@ const val DEVICE_NOT_AUTHORIZED = "backup.device_not_authorized"
 
 /** The destination already holds bytes, and is not this export's to write into. */
 const val DESTINATION_NOT_EMPTY = "backup.destination_not_empty"
+
+/** The structured format incompatibilities for which updating the app is actionable. */
+internal fun requiresBackupAppUpdate(code: String): Boolean =
+    code in
+        setOf(
+            UNSUPPORTED_FORMAT_VERSION,
+            UNSUPPORTED_SCHEMA_VERSION,
+            UNSUPPORTED_PAYLOAD_SCHEMA_VERSION,
+            UNKNOWN_PAYLOAD_ENCODING,
+        )

@@ -1,6 +1,8 @@
 syntax = "proto3";
 
-package com.singularity.todo.core.backup;
+package backup.v1;
+
+option java_package = "com.singularity.todo.core.backup";
 
 // The Protobuf backup payload — the mirror of BackupPayload.
 //
@@ -79,6 +81,12 @@ message BackupPayloadProto {
 
   // The rows that are gone, by kind. A removal is a key, not a row.
   repeated RemovalProto removals = 22;
+
+  // Version 2 envelope: full or delta. Row lists are upserts; removals are deletes.
+  // Version 1 archives omit the kind and are full snapshots.
+  optional string payload_kind = 23;
+  // Only a delta has a cursor in the backup history.
+  optional int64 delta_cursor = 24;
 }
 
 // The rows that are not there any more, of one kind.
@@ -332,4 +340,3 @@ message ChatMessageProto {
   optional int64 created_at = 7;
   optional int64 updated_at = 8;
 }
-

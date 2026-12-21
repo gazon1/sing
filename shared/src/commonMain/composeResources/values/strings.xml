@@ -302,6 +302,9 @@
     <string name="editor_bullet_list">Bullet list</string>
     <string name="editor_numbered_list">Numbered list</string>
     <string name="editor_inline_code">Inline code</string>
+    <string name="editor_code_block">Code block</string>
+    <string name="editor_code_block_title">Code block language</string>
+    <string name="editor_code_block_plain">Plain</string>
     <string name="editor_align_left">Align left</string>
     <string name="editor_align_center">Align center</string>
     <string name="editor_align_right">Align right</string>
@@ -310,6 +313,16 @@
     <string name="editor_remove_link">Remove link</string>
     <string name="editor_redo">Redo</string>
     <string name="editor_more_options">More formatting options</string>
+
+    <!-- The find bar of the note editor: a way of reading the note, not of
+         writing it. The bar holds the query and the count; the note is not
+         changed by anything that happens in it. -->
+    <string name="note_find_placeholder">Find in note</string>
+    <string name="note_find_button">Find in note</string>
+    <string name="note_find_matches">%1$d of %2$d</string>
+    <string name="note_find_previous">Previous match</string>
+    <string name="note_find_next">Next match</string>
+    <string name="note_find_close">Close find</string>
 
     <!-- The links of the editor: the external address dialog and the internal
          target picker. -->
@@ -421,6 +434,7 @@
     <string name="backup_push">Push</string>
     <string name="backup_restore_from_cloud">Restore from cloud</string>
     <string name="backup_restore_from_cloud_text">Restore overwrites the current data with the archive %1$s. The archive is encrypted — enter the password it was pushed with.</string>
+    <string name="backup_restore_update_app">This backup uses a format this version of the app does not support. Update the app to the latest version, then try restoring again.</string>
     <string name="backup_authorize_title">Back up on its own</string>
     <string name="backup_authorize_text">This device will keep a copy of your data in the cloud every day, with nobody here to type a password. Enter your backup password once: it wraps a key that stays on this device, and you will need the same password to restore an archive. Archives that are already in the cloud keep the password they were made with.</string>
     <string name="backup_authorize">Authorize</string>
