@@ -565,9 +565,14 @@ entity for a `profile` patch and the patch's scope for every other type, and the
   `conflict: true`, `error: 'profile_deleted'`, counted in `failed`. The refusal is
   per patch, so one dead namespace does not hold up the patches for the namespaces
   that are alive.
-- A patch whose every operation writes `deletedAt` is still let through: the rows of
-  a deleted profile are cleaned up by their own deletions, and refusing those would
-  leave content under a namespace nobody can reach.
+- A patch whose every operation is a **real deletion** is still let through: the
+  rows of a deleted profile are cleaned up by their own deletions, and refusing
+  those would leave content under a namespace nobody can reach. A real deletion
+  names the field `deletedAt` **and carries a value**: an operation with no value
+  writes an empty tombstone over the one the server holds, and a document whose
+  `deletedAt` is null says 'not deleted' while the row's own `deleted_at` says
+  otherwise. A patch with no operations at all is not a cleanup either — it
+  deletes nothing.
 - On the client `profile_deleted` is a **terminal error** — it is in
   `SyncProtocol.TERMINAL_ERRORS`, so `PatchResult.isRetriable` is false for it.
   `PushPhase` reads the code before the retriable branch and moves the patch to the
@@ -575,6 +580,24 @@ entity for a `profile` patch and the patch's scope for every other type, and the
   dead-letter row is written, and the outbox row is deleted. The work is visible to a
   human and is not retried until the retry budget runs out. A recovery surface for it
   is follow-up work (#3550).
+- The shelved patch keeps the profile it was queued under. A patch that says nothing
+  about its scope — a patch queued before the scope was a field of the patch — gets
+  the scope of the outbox row it is shelved from, so the shelf never holds a patch
+  that has lost the profile it belongs to. A patch that names its own scope keeps
+  it.
+
+**The account's writes are serialized.** `sync_batch_apply` takes the owner advisory
+lock that `sync_profile_snapshot` takes, and holds it until its transaction ends.
+The refusal needs it: the tombstone read is an answer about the account's state,
+and an answer taken while another write of that account is still running is not an
+answer about the account. With the lock, a deletion of a profile and a write into
+its namespace are ordered against each other, and the snapshot's `boundaryLsn` stays
+a commit watermark. The lock is taken after the authentication and the format
+checks, which are about the request, and before the tombstone read, the idempotency
+read and the first write, which are about the account. It was given to the function
+by ADR `2026-12-18-the-owner-lock-serializes-sync-writes-and-the-profile-snapshot`
+and dropped again when the compatibility migration re-created the function; the
+tombstone migration restores it.
 
 The guarantee is server-side on purpose: a rule that depended on every device having
 already learned about the deletion would not be a guarantee at all.
@@ -640,6 +663,15 @@ protocol, so it is checked against a real PostgreSQL:
   commits, and the write that waits for the snapshot instead. The concurrency
   is real — independent connections and transactions through `dblink` — so the
   test fails without the lock.
+- `infra/supabase/tests/2026-12-21-profile-tombstone-refusal-regression.sql` —
+  the refusal itself, the cleanup rule, the owner lock and the ACL. It applies
+  the whole chain of the sync migrations — the compatibility migration included,
+  because the lock is proved against the chain as it stands — and it asserts the
+  state of the tables, not only the counters of the answer. Its concurrency
+  scenarios are real: independent connections and transactions through `dblink`,
+  and the waiting is read out of `pg_locks` and `pg_stat_activity` rather than
+  inferred from a delay. Without the lock the second write of an account answers
+  at once, and the file fails there.
 
 The cursor-hold test runs in one transaction and rolls it back; the boundary
 test applies the migrations committed (other connections must see the schema)

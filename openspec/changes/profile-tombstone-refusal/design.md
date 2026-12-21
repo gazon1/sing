@@ -31,9 +31,30 @@ account-scope row that holds it.
 The refusal is **per patch**: one patch for a dead namespace does not hold up the
 patches for the namespaces that are alive.
 
-A patch whose every operation writes `deletedAt` is a cleanup and is still let
-through: the rows of a deleted profile are cleaned up by their own deletions, and
-refusing those would leave content under a namespace nobody can reach.
+A patch whose every operation is a real deletion — the field `deletedAt` carrying a
+value — is a cleanup and is still let through: the rows of a deleted profile are
+cleaned up by their own deletions, and refusing those would leave content under a
+namespace nobody can reach. An operation that carries no value deletes nothing — it
+writes an empty tombstone over the one the server holds, and a document whose
+`deletedAt` is null says 'not deleted' while the row's own `deleted_at` says
+otherwise — and a patch with no operations at all is not a cleanup either.
+
+## The account's writes are serialized
+
+`sync_batch_apply` takes the owner advisory lock that `sync_profile_snapshot` takes,
+and holds it until its transaction ends. The lock is not new: ADR
+`2026-12-18-the-owner-lock-serializes-sync-writes-and-the-profile-snapshot` gave it
+to both, and the compatibility migration of the same day re-created
+`sync_batch_apply` without it.
+
+The refusal needs it back. The tombstone read is an answer about the account's
+state, and an answer taken while another write of that account is still running is
+not an answer about the account: a deletion of a profile and a write into its
+namespace must be ordered against each other. With the lock, the snapshot's
+`boundaryLsn` stays a commit watermark as well. The lock is taken after the
+authentication and the format checks, which are about the request, and before the
+tombstone read, the idempotency read and the first write, which are about the
+account.
 
 ## Client state
 
@@ -45,6 +66,13 @@ is written under the row's owner, and the outbox row is deleted.
 
 No local table is added. The dead-letter shelf already exists, and it is where work
 that cannot be delivered belongs.
+
+The shelf keeps the profile the patch belongs to. The dead-letter row carries the
+owner, and its payload is the patch itself; a patch that says nothing about its
+scope — a patch queued before the scope was a field of the patch — would therefore
+be shelved without saying which profile it belongs to. Such a patch takes the scope
+of the outbox row it is shelved from, and a patch that names its own scope keeps it.
+No schema change is needed for that: the scope is a field of the payload.
 
 ## Rollback risk
 

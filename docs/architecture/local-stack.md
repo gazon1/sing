@@ -212,6 +212,9 @@ docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
   -f infra/supabase/tests/2026-12-18-sync-cursor-hold-replay-regression.sql
 docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
   -f infra/supabase/tests/2026-12-18-sync-unknown-field-preserved.sql
+docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  -v dblink_connstr='host=/var/run/postgresql dbname=postgres user=supabase_admin password=postgres' \
+  -f infra/supabase/tests/2026-12-21-profile-tombstone-refusal-regression.sql
 ```
 
 Первый файл проверяет RPC синхронизации (включая capabilities и реестр устройств) на
@@ -228,6 +231,16 @@ docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
 клиента (он называет только известное ему поле) оставляет его на месте. Там же
 показано, что `unset` этого поля сервер принимает и значение удаляет — поэтому правило
 живёт на клиенте, а не на сервере.
+
+Шестой файл проверяет отказ сервера воскресить удалённый профиль: отказ по патчу
+(не по батчу), правило «чистка» (операция удаления должна нести значение, а пустой
+набор операций чисткой не является), owner-lock (запись и snapshot сериализованы) и
+права на `sync_protocol_policy()`. Он применяет **всю** цепочку миграций — включая
+миграцию совместимости протокола, которая когда-то сняла owner-lock с
+`sync_batch_apply`, — и поэтому проверяет восстановление блокировки на той цепочке,
+которая есть сейчас. Конкурентные сценарии настоящие: независимые соединения и
+транзакции через `dblink`, а ожидание читается из `pg_locks` и `pg_stat_activity`, а
+не выводится из задержки. Ему нужен `dblink_connstr` — как и файлу границы snapshot.
 
 Третий файл (граница snapshot) — исключение из правила выше: он применяет миграции
 **закоммиченными** (другие соединения должны видеть схему) и проверяет гонку

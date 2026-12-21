@@ -72,6 +72,29 @@ their own deletions. Refusing those would leave the server holding content under
 namespace nobody can reach, and would make the profile's own deletion — which is such
 a patch — unapplicable to a profile that was already deleted elsewhere.
 
+Only deletes means *only real deletions*: every operation names the field
+`deletedAt` **and carries a value**. An operation with no value deletes nothing — the
+server writes the operation's value into the row's document, and a document whose
+`deletedAt` is null says 'not deleted' while the row's own `deleted_at` still says
+otherwise. A patch that carried such an operation was therefore letting a device
+write 'alive' over a tombstone, and it is refused like any other write into a dead
+namespace. A patch with no operations at all is not a cleanup either: it deletes
+nothing, and answering it as if the profile were alive would be a lie.
+
+**The account's writes are serialized.** `sync_batch_apply` takes the owner advisory
+lock that `sync_profile_snapshot` takes, and holds it until its transaction ends. The
+lock is not new — ADR
+`2026-12-18-the-owner-lock-serializes-sync-writes-and-the-profile-snapshot` gave it
+to both, and the compatibility migration of the same day re-created
+`sync_batch_apply` without it. The refusal needs it back: the tombstone read is an
+answer about the account's state, and an answer taken while another write of that
+account is still running is not an answer about the account. With the lock, a
+deletion of a profile and a write into its namespace are ordered against each other,
+and the snapshot's `boundaryLsn` stays a commit watermark. The lock is taken after the
+authentication and the format checks, which are about the request, and before the
+tombstone read, the idempotency read and the first write, which are about the
+account.
+
 **The client shelves the patch instead of retrying it.** `profile_deleted` is a
 terminal error: it is in `SyncProtocol.TERMINAL_ERRORS`, so `PatchResult.isRetriable`
 is false for it. `PushPhase` reads the code before the retriable branch and moves the
@@ -79,6 +102,21 @@ patch to the dead-letter store — the in-flight shadow released under the **row
 scope, a dead-letter row written, the outbox row deleted — so the work is visible to
 a human and is not retried until the retry budget is spent. The row is not applied and
 not deleted from the server's point of view: it never lands.
+
+**The shelved patch keeps the profile it was queued under.** The dead-letter row
+carries the owner, and the payload it carries is the patch itself. A patch that says
+nothing about its scope — a patch that was queued before the scope was a field of the
+patch — would therefore be shelved without saying which profile it belongs to, and
+putting it back where it came from would be guesswork. So the payload is normalized on
+the way to the shelf: a patch whose scope is missing gets the scope of the outbox row
+it is shelved from, and a patch that names its own scope keeps it. The row's own
+profile is the source, not the profile that happens to be active when the refusal
+arrives.
+
+**The move is ordered, and it is repeatable.** The dead-letter row is written before
+the outbox row is deleted, so a crash in between leaves the patch on the queue to be
+shelved again, and the shelf's insert replaces the row of the same patch id — so the
+repeated move does not produce two rows.
 
 **The check does not widen the RPC surface.** The refusal is part of the existing
 `sync_batch_apply` body, not a new RPC, and `sync_protocol_policy()` is revoked from
@@ -117,13 +155,21 @@ statement, and one dead namespace would then hold up the whole batch.
   wrote stays where it is.
 - Cleanup deletions under a dead profile are still accepted, so a server that holds
   rows of a deleted profile can be emptied by the deletions that were queued before
-  the deletion arrived.
+  the deletion arrived. A deletion that carries no value is not one of them: it is
+  refused, because accepting it would write 'not deleted' over the tombstone.
 - The client-side half of the guarantee — a recovery surface for the shelved work —
   is still follow-up work (#3550). What this change guarantees is that the work is
   not destroyed and not retried forever.
 - The dead-letter shelf keeps the patch under the account and profile that queued it,
   not under the profile that is active now, so a profile switch cannot file it under
-  the wrong account.
+  the wrong account. A patch that was queued before the scope was a field of the
+  patch gets the scope of its outbox row on the way to the shelf, so the shelf never
+  holds a patch that has lost the profile it belongs to.
+- The owner lock is restored rather than introduced: the function that took it was
+  re-created without it when the protocol-compatibility gate was added. A server that
+  runs the migrations in order holds the lock again from the tombstone migration
+  onwards, and the regression test applies the whole chain so that the restoration is
+  proved against the chain as it stands and not against the chain as it was.
 
 ## Links
 
@@ -133,6 +179,9 @@ statement, and one dead namespace would then hold up the whole batch.
 - `infra/supabase/migrations/2026-12-21-profile-tombstone-refusal.sql` — the apply path and the tombstone check
 - `infra/supabase/migrations/2026-12-21-sync-protocol-policy-acl.sql` — the policy table's grants
 - `docs/sync-server-integration-test.sql` — scenario SQ-27, the refusal against a live database
+- `infra/supabase/tests/2026-12-21-profile-tombstone-refusal-regression.sql` — the refusal, the cleanup rule, the lock and the ACL, against a live database
+- `infra/supabase/tests/2026-12-18-sync-profile-snapshot-boundary-regression.sql` — the owner lock, proved with connections of its own
+- ADR `2026-12-18-the-owner-lock-serializes-sync-writes-and-the-profile-snapshot` — the lock this refusal needs back
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/SyncProtocol.kt` — `profile_deleted` and the terminal-error set
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/PushPhase.kt` — the dead-letter branch
 - `docs/architecture/sync.md`
