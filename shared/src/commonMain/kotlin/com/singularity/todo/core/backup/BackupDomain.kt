@@ -36,7 +36,7 @@ object BackupDomain {
             schemaVersion = BackupFormat.json_schema_version,
             entityCounts = counts,
             payloadChecksum = sha256Hex(payloadBytes),
-            payloadEncoding = payloadEncoding.wireName,
+            payloadEncoding = payloadEncoding,
             // A JSON payload's shape is the manifest's own schemaVersion, so it
             // declares no separate one; a Protobuf payload declares the shape
             // of the wire format it is written in.
