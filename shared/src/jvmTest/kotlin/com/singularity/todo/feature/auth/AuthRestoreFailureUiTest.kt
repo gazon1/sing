@@ -116,7 +116,7 @@ class AuthRestoreFailureUiTest {
             authRepository = repository,
             clients =
                 SupabaseClientProvider(
-                    resolver = SupabaseConfigResolver(idGenerator = FixedIds),
+                    resolver = SupabaseConfigResolver(idGenerator = FixedIds, buildTime = { null }),
                     store = EmptyStorage(),
                     sessionStore =
                         SecureSessionManager(

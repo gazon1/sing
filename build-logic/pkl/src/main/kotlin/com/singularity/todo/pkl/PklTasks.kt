@@ -65,6 +65,18 @@ internal abstract class PklEvaluationBase : DefaultTask() {
     abstract val approvedEnvironment: MapProperty<String, String>
 
     /**
+     * The values of the checkout's own `local.properties`: the fallback of
+     * the environment, and an input of the evaluation like the environment
+     * itself.
+     *
+     * Only the keys the allowlist names are here: the file holds the keys of
+     * the whole checkout, and a value that no approved variable names is not
+     * configuration.
+     */
+    @get:Input
+    abstract val localValues: MapProperty<String, String>
+
+    /**
      * The identity of the JVM the Pkl tools run with: its vendor and its
      * version, and not the path it happens to live at.
      *
@@ -91,6 +103,7 @@ internal abstract class PklEvaluationBase : DefaultTask() {
                 rootModule = rootModule.get(),
                 allowlist = allowlist.get().asFile,
                 approvedEnvironment = approvedEnvironment.get(),
+                localValues = localValues.get(),
                 cli = PklCli(execOperations, javaExecutable.get(), pklTools.asPath),
             )
         } catch (error: PklPolicyException) {
