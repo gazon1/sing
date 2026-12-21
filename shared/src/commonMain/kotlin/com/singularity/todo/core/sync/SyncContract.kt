@@ -46,7 +46,14 @@ import kotlinx.serialization.serializer
  * ## Version history
  *
  * - protocol v1: initial release (2026-10-05)
- * - event schema v1: initial release (2026-10-05)
+ *
+ * There is one version, not two. The events the server emits carry the protocol
+ * version of the event, and that is the version this constant names. A second
+ * constant for "the event schema version" was the same number under another name,
+ * and it was never used: two constants for one number is a second answer to a
+ * question that has one, and the one that was not used was the one a reader
+ * checked. The server states the same policy in
+ * `sync_protocol_policy()` — the versions it accepts and the one it emits.
  */
 object SyncContract {
     // ── Versions ───────────────────────────────────────────────────────────────
@@ -63,9 +70,6 @@ object SyncContract {
      * by [capabilities], which names the document types a client understands.
      */
     const val CURRENT_PROTOCOL_VERSION = 1
-
-    /** Event schema version. Events with a higher schema version are dropped. */
-    const val EVENT_SCHEMA_VERSION = 1
 
     // ── Capabilities ───────────────────────────────────────────────────────────
 

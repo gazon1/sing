@@ -156,7 +156,7 @@ class BackupRemovalPathTest {
     fun `restoring a removed profile from its original archive creates a new incarnation`() =
         runTest {
             val original = removalProfileRows(1_000L, owner).single().copy(isDefault = false)
-            val payload = BackupPayload(schemaVersion = BackupFormat.SCHEMA_VERSION, profiles = listOf(original))
+            val payload = BackupPayload(schemaVersion = BackupFormat.json_schema_version, profiles = listOf(original))
             val archive = writeArchive(payload, "profile.zip")
             restore(archive)
             val first = assertNotNull(db.profileDao().profileIncarnation(original.id))
@@ -170,7 +170,7 @@ class BackupRemovalPathTest {
             restore(
                 writeArchive(
                     BackupPayload(
-                        schemaVersion = BackupFormat.SCHEMA_VERSION,
+                        schemaVersion = BackupFormat.json_schema_version,
                         removals =
                             mapOf(BackupEntityKind.PROFILES to removed),
                     ),

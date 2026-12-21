@@ -61,20 +61,32 @@ class SyncContractIsTheSourceOfTruthTest {
 
     @Test
     fun `CURRENT_PROTOCOL_VERSION matches what SupabaseSyncApiClient sends`() {
-        // SupabaseSyncApiClient.batchPush builds a BatchPushRequest with
-        // protocolVersion = SyncProtocol.CURRENT_PROTOCOL_VERSION.
-        // We verify that the version string embedded in the serialised request
-        // equals SyncContract.CURRENT_PROTOCOL_VERSION.
+        // The version travels on the PATCH: that is where the server reads it
+        // (`sync_batch_apply` checks every patch's own version), so it is the
+        // one place the client's version has to be the contract's version.
         val request =
             BatchPushRequest(
                 deviceId = "test-device",
                 profileId = "test-profile",
-                patches = emptyList(),
+                patches =
+                    listOf(
+                        DeltaPatch(
+                            patchId = "patch-1",
+                            entityId = "task-1",
+                            entityType = DocType.Task,
+                            baseVersion = 0L,
+                        ),
+                    ),
             )
         val json = StableJson.encodeToString(BatchPushRequest.serializer(), request)
         assertTrue(
             json.contains(""""protocolVersion":${SyncContract.CURRENT_PROTOCOL_VERSION}"""),
             "protocolVersion in serialised BatchPushRequest must match SyncContract.CURRENT_PROTOCOL_VERSION",
+        )
+        assertEquals(
+            SyncContract.CURRENT_PROTOCOL_VERSION,
+            request.patches.single().protocolVersion,
+            "the patch the client builds must speak the version the contract names",
         )
     }
 

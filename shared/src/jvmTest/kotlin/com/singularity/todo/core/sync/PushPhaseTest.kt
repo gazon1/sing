@@ -852,4 +852,61 @@ class PushPhaseTest {
 
     /** A stand-in for a fatal JVM error. Never an actual OOM - see the test above. */
     private class FatalTransportError(message: String) : Error(message)
+
+    @Test
+    fun `a batch refused for its protocol version leaves the queued work queued`() =
+        runTest {
+            // The server refused the whole batch because this build speaks a
+            // protocol it does not accept. The queued edit is still the user's, and
+            // the fix is a new build rather than another attempt: deleting the row
+            // would lose the edit, and dead-lettering it would bury it. The row
+            // stays where the next cycle -- of a build that speaks the accepted
+            // protocol -- finds it.
+            val api = FakeSyncApiClient()
+            val state = SyncEngineState(log, NoOpCrashReportingPort())
+            val scopeProvider = FakeSyncScopeProvider(SyncScope("owner-push", "profile-1"))
+            val outbox = FakeSyncOutboxDao()
+            val shadow = FakeSyncShadowDao()
+            val phaseScope = testScope(this)
+
+            val p =
+                PushPhase(
+                    api = api,
+                    authRepository =
+                        FakeSyncAuthRepository(
+                            Session.SignedIn(UserId("owner-push"), "t@x.com", "access", "refresh"),
+                        ),
+                    outboxDao = outbox,
+                    deadLetterDao = FakeSyncDeadLetterDao(),
+                    shadowDao = shadow,
+                    idGenerator = SequentialIdGenerator(),
+                    scopeProvider = scopeProvider,
+                    patchBuilder = productionPatchBuilder(shadow),
+                    monoNow = { System.currentTimeMillis() },
+                    phases = state.phases,
+                    writerProvider = { fakeSyncDocumentWriter() },
+                    retryPolicy = SyncWorkBudget.patchRetryPolicy,
+                    scope = phaseScope,
+                )
+
+            outbox.insert(outboxRow("p1", entityId = "e1"))
+            api.failWith =
+                AppError.Rejected(
+                    "This build speaks sync protocol v2, and the server accepts v1..v1. Update the app to sync again.",
+                    code = SyncProtocol.PROTOCOL_UNSUPPORTED,
+                )
+
+            p.push()
+            advanceUntilIdle()
+            phaseScope.close()
+
+            val status = assertIs<SyncEngineStatus.Failure>(state.status.value)
+            assertEquals(SyncProtocol.PROTOCOL_UNSUPPORTED, status.error.code)
+
+            assertEquals(
+                listOf("p1"),
+                outbox.getPending(Long.MAX_VALUE, "owner-push", "profile-1").map { it.patchId },
+                "the refused edit must still be queued",
+            )
+        }
 }

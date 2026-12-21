@@ -3,6 +3,7 @@ package com.singularity.todo
 import com.singularity.todo.core.di.coreLoggingModule
 import com.singularity.todo.core.di.domainModule
 import com.singularity.todo.core.di.jvmPlatformModule
+import com.singularity.todo.core.di.resolveApplicationRoot
 import com.singularity.todo.feature.ai.acp.di.acpModule
 import com.singularity.todo.feature.gate.gateModule
 import org.koin.core.module.Module
@@ -40,7 +41,7 @@ const val RELEASES_URL = "https://github.com/gazon1/sing/releases"
  * @param inspectorHostEnabled whether the ACP bridge may host the screen inspector.
  */
 fun desktopAppModules(
-    applicationRoot: File = File(System.getProperty("user.home")),
+    applicationRoot: File = resolveApplicationRoot(),
     releasesUrl: String = RELEASES_URL,
     inspectorHostEnabled: Boolean = DesktopInspectorHostBuildConfig.INSPECTOR_HOST_ENABLED,
 ): List<Module> =
