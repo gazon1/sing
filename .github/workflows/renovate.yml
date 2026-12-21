@@ -25,6 +25,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Fail when Renovate token is not configured
+        if: ${{ env.RENOVATE_TOKEN == '' }}
+        env:
+          RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
+        run: |
+          echo "RENOVATE_TOKEN secret is required for Renovate to create/update dependency PRs." >&2
+          exit 1
+
       - name: Run Renovate
         uses: renovatebot/github-action@v46.1.7
         env:
@@ -41,3 +49,4 @@ jobs:
         with:
           configurationFile: renovate.json
           token: ${{ secrets.RENOVATE_TOKEN }}
+          renovate-version: '43.288.0'

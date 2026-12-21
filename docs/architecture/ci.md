@@ -97,12 +97,19 @@ path-фильтром: селектор затронутых тестов не �
 `docs/decisions/2026-12-17-a-version-bump-is-compiled-before-it-merges.md`).
 
 **Renovate — источник dependency PR.** `.github/renovate.json` обновляет
-Gradle catalog/wrapper, GitHub Actions и четыре plugin-version свойства в
-`gradle.properties` (AGP, KSP, Koin compiler plugin, Kover aggregation)
-через узкие `custom.regex` managers с явными Maven координатами. Это нужно
-потому, что встроенный Gradle manager Renovate не извлекает эти свойства из
-`settings.gradle.kts` `pluginManagement` defaults. Dependabot удалён, чтобы
-не создавать конкурирующие PR.
+Gradle catalog/wrapper, GitHub Actions, npm-зависимости release-тулчейна
+(`package.json`/`package-lock.json`) и Python-зависимости `scripts/src`
+(`scripts/src/pyproject.toml`; `scripts/pyproject.toml` содержит только
+конфигурацию ruff и не является pep621-манифестом зависимостей). Четыре
+plugin-version свойства в `gradle.properties` (AGP, KSP, Koin compiler
+plugin, Kover aggregation) обновляются через узкие `custom.regex` managers с
+явными Maven координатами, потому что встроенный Gradle manager Renovate не
+извлекает эти свойства из `settings.gradle.kts` `pluginManagement` defaults.
+Node.js/Python обновления сгруппированы отдельно от Gradle/Kotlin и друг от
+друга; major-обновления отделены от non-major. Runtime-pin Node.js берётся из
+`mise.toml` (mise manager), а дублирующий `engines.node` из npm отключён. Dependabot удалён, чтобы не
+создавать конкурирующие PR. Workflow `.github/workflows/renovate.yml`
+запускает фиксированную версию Renovate CLI и требует `RENOVATE_TOKEN`.
 
 **Релизная бухгалтерия — не инвариант приложения.** `scripts/check-release-tags.py`
 проверяет не исходники, а запись о релизах: снимок

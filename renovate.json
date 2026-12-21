@@ -3,9 +3,6 @@
   "extends": [
     "config:recommended"
   ],
-  "baseBranches": [
-    "dev"
-  ],
   "timezone": "UTC",
   "schedule": [
     "before 6am on monday"
@@ -20,7 +17,9 @@
     "gradle-wrapper",
     "github-actions",
     "custom.regex",
-    "npm"
+    "npm",
+    "pep621",
+    "mise"
   ],
   "packageRules": [
     {
@@ -56,6 +55,81 @@
         "gradle.properties"
       ],
       "groupName": null
+    },
+    {
+      "description": "Node.js dependency updates (release toolchain) are grouped separately from Gradle/Kotlin updates.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchDepTypes": [
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "engines",
+        "packageManager"
+      ],
+      "groupName": "node dependencies",
+      "separateMajorMinor": true
+    },
+    {
+      "description": "Python dependency updates (scripts/src uv project) are grouped separately from Gradle/Kotlin and Node.js updates.",
+      "matchManagers": [
+        "pep621"
+      ],
+      "matchFileNames": [
+        "scripts/src/pyproject.toml"
+      ],
+      "groupName": "python scripts dependencies",
+      "separateMajorMinor": true
+    },
+    {
+      "description": "Node.js major updates are isolated from non-major updates.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "groupName": "node dependencies (major)"
+    },
+    {
+      "description": "Python major updates are isolated from non-major updates.",
+      "matchManagers": [
+        "pep621"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "groupName": "python scripts dependencies (major)"
+    },
+    {
+      "description": "Only Node.js/Python runtime tools are managed from mise.toml; other tool pins are handled by repo tooling policy.",
+      "matchManagers": [
+        "mise"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Node.js runtime version in mise.toml is tracked.",
+      "matchManagers": [
+        "mise"
+      ],
+      "matchDepNames": [
+        "node"
+      ],
+      "enabled": true,
+      "groupName": "node runtime"
+    },
+    {
+      "description": "Node runtime is pinned in mise.toml (mise manager); disable duplicate npm engines node update.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchDepNames": [
+        "node"
+      ],
+      "enabled": false
     }
   ],
   "customManagers": [
@@ -112,5 +186,8 @@
         "(^|/)gradle\\.properties$"
       ]
     }
+  ],
+  "baseBranches": [
+    "dev"
   ]
 }

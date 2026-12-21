@@ -28,7 +28,9 @@ narrow `custom.regex` managers that name exact Maven coordinates.
 # Decision
 
 - Add `renovate.json` at repo root.
-- Enable managers: `gradle`, `gradle-wrapper`, `github-actions`, `custom.regex`.
+- Enable managers: `gradle`, `gradle-wrapper`, `github-actions`, `custom.regex`,
+  `npm`, `pep621`, `mise` (mise limited to Node.js runtime pin; other mise tools
+  remain repo-policy managed).
 - Target `dev`, weekly schedule (UTC, before 06:00 Monday), `prConcurrentLimit: 10`.
 - Keep Kotlin/Compose/Detekt/Gradle-wrapper updates grouped as `build toolchain`.
 - Keep the existing Kotlin ignore (`<2.5.1`) until detekt ships a build compiled
@@ -39,11 +41,22 @@ narrow `custom.regex` managers that name exact Maven coordinates.
   - `koinCompilerPluginVersion` → `io.insert-koin:koin-compiler-gradle-plugin` (Maven Central)
   - `koverVersion` → `org.jetbrains.kotlinx.kover.aggregation:org.jetbrains.kotlinx.kover.aggregation.gradle.plugin` (Maven Central)
 - Do not group these four `gradle.properties` bumps; update each property separately.
+- Keep Node.js release-toolchain updates (`package.json`/`package-lock.json`,
+  npm manager) grouped separately from Gradle/Kotlin and Python updates; isolate
+  major from non-major updates. The Node.js runtime pin is managed from
+  `mise.toml` (`mise` manager, node-only rule); duplicate npm `engines.node`
+  updates are disabled.
+- Keep Python scripts-project updates (`scripts/src/pyproject.toml`, pep621
+  manager) grouped separately from Gradle/Kotlin and Node.js updates; isolate
+  major from non-major updates. `scripts/pyproject.toml` is ruff config only (no
+  dependency manifest) and is intentionally not a pep621 dependency source.
 - Remove `.github/dependabot.yml`, `.github/workflows/dependabot-auto-merge.yml`,
   and Dependabot-only helper scripts/tests.
 - Run Renovate via `.github/workflows/renovate.yml` (GitHub Actions,
-  `renovatebot/github-action`) on a schedule and manual dispatch. The repo also
-  remains compatible with the Renovate GitHub App if it is enabled instead.
+  `renovatebot/github-action`) on a schedule and manual dispatch with a pinned
+  Renovate CLI version and a required `RENOVATE_TOKEN`. Missing `RENOVATE_TOKEN`
+  fails the workflow explicitly. The repo also remains compatible with the
+  Renovate GitHub App if it is enabled instead.
 
 # Rationale
 
