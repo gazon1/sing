@@ -5,6 +5,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
+import java.io.StringReader
+import java.util.Base64
+import java.util.Properties
 
 /**
  * The configuration cannot be evaluated under the policy.
@@ -15,8 +18,15 @@ import java.io.File
  */
 internal class PklPolicyException(message: String) : RuntimeException(message)
 
-/** One approved environment variable: its name and its classification. */
-internal data class ApprovedVariable(val name: String, val classification: String)
+/**
+ * One approved environment variable: its name, its classification and the
+ * key the checkout's own `local.properties` uses for it.
+ *
+ * The local key is EMPTY when the variable has none: a variable that only
+ * the environment provides is read from the environment and from nowhere
+ * else.
+ */
+internal data class ApprovedVariable(val name: String, val classification: String, val localKey: String = "")
 
 /**
  * The policy of the evaluation, as RULES.
@@ -80,10 +90,96 @@ internal object PklPolicy {
             "a GitHub token" to Regex("""\bgh[pousr]_[A-Za-z0-9]{20,}\b"""),
             "an AWS access key id" to Regex("""\bAKIA[0-9A-Z]{16}\b"""),
             "a Google API key" to Regex("""\bAIza[0-9A-Za-z_\-]{20,}"""),
+            "a Google OAuth client secret" to Regex("""\bGOCSPX-[A-Za-z0-9_\-]{10,}\b"""),
+            "a Supabase secret key" to Regex("""\bsb_secret_[A-Za-z0-9_\-]{16,}\b"""),
             "a JSON web token" to Regex("""\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"""),
             "a Slack token" to Regex("""\bxox[baprs]-[A-Za-z0-9-]{10,}"""),
             "a long hexadecimal secret" to Regex("""\b[0-9a-fA-F]{40,}\b"""),
         )
+
+    /**
+     * The role a PUBLISHABLE Supabase key claims in its payload.
+     *
+     * The anon key and the service-role key are both JSON web tokens, so the
+     * shape alone cannot tell them apart — and the shape is all the scan has
+     * when it looks at a value. The payload says which one it is: the anon
+     * key claims the `anon` role, and the service-role key claims
+     * `service_role`.
+     *
+     * So a token is allowed exactly when it claims the publishable role, and
+     * a token that claims any other role — or none — is refused. A key that
+     * is publishable stays; a key that is not never reaches the output.
+     */
+    private const val PUBLISHABLE_JWT_ROLE = "anon"
+
+    /**
+     * The shape of a value that is a secret, or null when it is not one.
+     *
+     * The shape is the evidence, and the shape scan has ONE exception: a
+     * JSON web token that claims the publishable role is the publishable key
+     * of a Supabase project. It ships in every copy of the application and it
+     * is meant to be read — and the payload says so, which is more than the
+     * shape does.
+     *
+     * The NEW format of the Supabase keys says the same thing in the shape of
+     * the key: `sb_publishable_...` ships and `sb_secret_...` never does.
+     * The secret one is refused wherever the others are refused — the value
+     * of an approved variable, a declaration of a module, and the evaluated
+     * configuration alike.
+     */
+    fun secretShape(value: String): String? {
+        if (isPublishableToken(value)) {
+            return null
+        }
+        return SECRET_VALUE_PATTERNS.firstOrNull { (_, pattern) -> pattern.containsMatchIn(value) }?.first
+    }
+
+    /**
+     * The role a JSON web token claims, or null when it claims none.
+     *
+     * The payload of a token is base64url without padding. A value that is
+     * not a token, or a token whose payload cannot be read, claims no role:
+     * the caller then treats it as a secret, which is the safe direction.
+     */
+    fun jwtRole(value: String): String? {
+        val parts = value.split('.')
+        if (parts.size != 3) {
+            return null
+        }
+        val payload = parts[1]
+        val decoded =
+            try {
+                Base64.getUrlDecoder().decode(padBase64(payload))
+            } catch (error: IllegalArgumentException) {
+                return null
+            }
+        val claims =
+            try {
+                PklJson.parseText(String(decoded, Charsets.UTF_8))
+            } catch (error: Exception) {
+                null
+            } ?: return null
+        if (claims !is JsonObject) {
+            return null
+        }
+        val role = claims["role"]
+        return (role as? JsonPrimitive)?.content
+    }
+
+    /**
+     * Whether a JSON web token is a PUBLISHABLE key.
+     *
+     * A token that claims the `anon` role is the publishable key of a
+     * Supabase project: it ships in every copy of the application and it is
+     * meant to be read. A token that claims any other role — the service-role
+     * key claims `service_role` — is a secret, and a token that claims no role
+     * at all is treated as one too: a key nobody can classify is a key nobody
+     * may ship.
+     */
+    fun isPublishableToken(value: String): Boolean = jwtRole(value) == PUBLISHABLE_JWT_ROLE
+
+    /** The padding a base64url payload needs to be decoded. */
+    private fun padBase64(payload: String): String = payload + "=".repeat((4 - payload.length % 4) % 4)
 
     /**
      * A declaration of a Pkl module: the name, the type, and the string value
@@ -128,6 +224,10 @@ internal object PklPolicy {
             }
             val name = fields[0]
             val classification = fields[1]
+            // The fourth field is OPTIONAL: the key the checkout's own
+            // `local.properties` uses for this variable. A variable without
+            // one is read from the environment and from nowhere else.
+            val localKey = fields.getOrNull(3)?.trim().orEmpty()
             if (name.isEmpty()) {
                 throw PklPolicyException("$source:$number: the approved variable has no name")
             }
@@ -146,7 +246,7 @@ internal object PklPolicy {
                         "and the approved classifications are: ${CLASSIFICATIONS.sorted().joinToString()}",
                 )
             }
-            approved += ApprovedVariable(name = name, classification = classification)
+            approved += ApprovedVariable(name = name, classification = classification, localKey = localKey)
         }
         return approved
     }
@@ -161,10 +261,79 @@ internal object PklPolicy {
     fun collectValues(
         approved: List<ApprovedVariable>,
         environment: Map<String, String>,
+        local: Map<String, String> = emptyMap(),
     ): Map<String, String> =
-        approved
-            .filter { environment.containsKey(it.name) }
-            .associate { it.name to environment.getValue(it.name) }
+        approved.associate { variable ->
+            // The ENVIRONMENT first, and the checkout's own file second: a
+            // build that says what it wants says it louder than a file that
+            // says what it usually wants.
+            //
+            // An EMPTY environment variable does not win: a variable that is
+            // set to nothing says nothing, and a channel that took it as the
+            // answer would drop a value the checkout does carry. A variable
+            // that is set to something is the answer, even when what it says
+            // is wrong — a wrong value fails the validation loudly, and a
+            // fallback would hide it.
+            val fromEnvironment = environment[variable.name]?.takeIf { it.isNotEmpty() }
+            val fromFile =
+                variable.localKey
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { local[it] }
+                    ?.takeIf { it.isNotEmpty() }
+            // A variable that neither channel carries is passed as an EMPTY
+            // value: Pkl's `read("env:NAME")` is a FAILING read when the
+            // variable is not there, and a module cannot catch a failure — so
+            // the empty value is what lets a module declare an OPTIONAL value,
+            // and the module is what says what an empty value means.
+            variable.name to (fromEnvironment ?: fromFile ?: "")
+        }
+
+    /**
+     * The values of the checkout's own `local.properties`.
+     *
+     * The file is the per-checkout channel: it is not committed, and it is
+     * where a developer puts the project their build talks to. It is read as
+     * a Java PROPERTIES file, and not as a list of `key=value` lines:
+     * `local.properties` is the file the platform's own build reads, and it
+     * is read by `java.util.Properties` everywhere else in the ecosystem; a
+     * hand-written parser that accepts `=` and nothing else rejects the other
+     * forms of that format — `key: value`, `key value`, the escaped
+     * characters and the continued lines — and rejects them silently, which
+     * is the worst way to reject a file.
+     *
+     * The values are TRIMMED, as they were before the channel moved here: a
+     * file that says `supabase.url=https://example.supabase.co ` says the URL
+     * with a space at the end of the line, and a URL with a space at the end
+     * of it is not a URL. The parser of the format keeps that space, and the
+     * channel is what removes it.
+     */
+    fun readLocalProperties(text: String): Map<String, String> {
+        if (text.isEmpty()) {
+            return emptyMap()
+        }
+        val properties =
+            try {
+                Properties().apply { load(StringReader(text)) }
+            } catch (error: IllegalArgumentException) {
+                throw PklPolicyException("the checkout's own local.properties cannot be read — ${error.message}")
+            }
+        return properties.entries.associate { (key, value) ->
+            key.toString() to value.toString().trim()
+        }
+    }
+
+    /**
+     * The keys of the checkout's own file that the approved variables name.
+     *
+     * Only these keys are read: the file holds the keys of the whole
+     * checkout — the path of the SDK among them — and a value that no
+     * approved variable names is not configuration, and it is not an input of
+     * the build either.
+     */
+    fun approvedLocalKeys(text: String): Set<String> =
+        readAllowlist(text, "the allowlist")
+            .mapNotNull { variable -> variable.localKey.takeIf { it.isNotEmpty() } }
+            .toSet()
 
     /**
      * The names the allowlist declares, as far as the file is well-formed.
@@ -235,9 +404,9 @@ internal object PklPolicy {
             if (value == null) {
                 return@forEachIndexed
             }
-            val shape = SECRET_VALUE_PATTERNS.firstOrNull { (_, pattern) -> pattern.containsMatchIn(value) }
+            val shape = secretShape(value)
             if (shape != null) {
-                findings += "$file:$number: the property '$name' holds ${shape.first}"
+                findings += "$file:$number: the property '$name' holds $shape"
             }
         }
         return findings
@@ -253,9 +422,9 @@ internal object PklPolicy {
      */
     fun findSecretValues(values: Map<String, String>): List<String> =
         values.mapNotNull { (name, value) ->
-            val shape = SECRET_VALUE_PATTERNS.firstOrNull { (_, pattern) -> pattern.containsMatchIn(value) }
+            val shape = secretShape(value)
             shape?.let {
-                "the environment variable '$name' holds ${it.first} — a secret never reaches a " +
+                "the environment variable '$name' holds $it — a secret never reaches a " +
                     "generated source file, a build cache entry or a build scan"
             }
         }
@@ -280,11 +449,10 @@ internal object PklPolicy {
                         return
                     }
                     val value = node.content
-                    val shape =
-                        SECRET_VALUE_PATTERNS.firstOrNull { (_, pattern) -> pattern.containsMatchIn(value) }
+                    val shape = secretShape(value)
                     if (shape != null) {
                         findings +=
-                            "a value in the evaluated configuration holds ${shape.first} — a secret " +
+                            "a value in the evaluated configuration holds $shape — a secret " +
                             "never reaches a generated source file, a build cache entry or a build scan"
                     }
                 }

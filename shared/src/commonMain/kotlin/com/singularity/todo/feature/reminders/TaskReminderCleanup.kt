@@ -1,72 +1,92 @@
 package com.singularity.todo.feature.reminders
 
 import co.touchlab.kermit.Logger
+import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 
 /**
  * Removes a task's reminders together with the task itself.
  *
  * ## Why this is a collaborator and not a call at every site
  *
- * A task leaving the active lists is three writes that have to happen together: stop the
- * alarms, delete the reminder rows, write the task row. `TaskRepository.softDelete`
- * touches the **task** row and nothing else, so a delete that only wrote the task row
- * left the reminders behind — armed, deliverable, and attached to a task the user can no
- * longer see.
+ * A task leaving the active lists is two database writes that have to commit together:
+ * delete the reminder rows and write the task row (soft-delete, archive, bulk delete).
+ * `TaskRepository.softDelete` touches the **task** row and nothing else, so a delete that
+ * only wrote the task row left the reminders behind — armed, deliverable, and attached to a
+ * task the user can no longer see.
  *
  * The rule that decides what may fail is the same everywhere, and it is not obvious:
  *
- * - An **unconfirmed** cancellation is not a reason to keep the rows. The platform did not
- *   confirm that the unit is stopped, but the row is gone either way, so the alarm that
- *   may still be armed has nothing to deliver. Blocking the delete there would make the
- *   task undeletable for as long as the platform's scheduler is unreachable — which is
- *   the worse outcome, because it makes the cleanup impossible rather than noisy.
- * - A cancellation that **failed outright** is the same case, and says even less: the
- *   platform's call did not come back with an answer at all. It is treated as an
- *   unconfirmed cancellation — the cause is logged — for the same reason. Blocking there
- *   would leave the task in the active lists **without** its reminders: a reminder the
- *   user asked to remove, gone anyway, and a task that cannot be deleted while the
- *   platform is unreachable.
- * - A **failed row deletion** is the opposite: the rows are what make the leftover alarm
- *   harmless, so the write does not happen and the task stays where the user can try
- *   again.
+ * - The reminder-row delete and the task write run in **one database transaction** through
+ *   [UnitOfWork]. Either both commit or both roll back. If the task write fails, the reminder
+ *   rows are restored and the task stays where the user can try again, together with its
+ *   reminders; no alarm was cancelled before the commit.
+ * - The OS alarm is an **external side effect**, not a database write. It cannot be enrolled in
+ *   the transaction, so it is cancelled only **after the transaction commits**. An
+ *   unconfirmed or failed cancellation is logged: the row is already gone, so an alarm that
+ *   still fires finds no owner-scoped row and shows nothing. Blocking the delete on an
+ *   unreachable scheduler would leave the task undeletable while the platform is down, which
+ *   is the worse outcome.
  *
  * Two implementations of one destructive step are two contracts, and they drift. So the
- * rule lives here, and every owner of a delete — the task detail screen, the project
- * screen, the proposal dispatch, the seed writer — goes through it.
+ * rule lives here, and every owner of a delete — the task detail screen, the project screen,
+ * the proposal dispatch, the seed writer, the agenda bulk path — goes through it.
  *
- * ## The critical section
+ * ## The order, and why the alarm moves after the commit
  *
- * The cleanup and the write that follows it are one critical section under the shared
- * [ReminderMutationCoordinator]. A calendar sync that is moving this task's reminders
- * right now cannot slip a reminder in between the two, and cannot interleave with the
- * delete at all. The lock is taken once, for the whole of it.
+ * The old order stopped the alarms, deleted the rows, then wrote the task, all under one lock
+ * but with no database transaction. A failure of the task write after the rows were deleted
+ * left an active task with no reminders and no alarm. The order is now:
  *
- * A caller therefore must **not** take the lock itself: the coordinator is not
- * reentrant, and a `mutate` inside a `mutate` waits for itself forever.
+ * 1. Under the shared [ReminderMutationCoordinator] lock, read the reminders that will be
+ *    removed. Their ids are needed after the commit: the scheduler's `cancelByTask` enumerates
+ *    the rows, and once the transaction commits those rows are gone.
+ * 2. In one [UnitOfWork] transaction, delete the reminder rows and run the task [write].
+ * 3. After the transaction commits, cancel the corresponding alarms, still under the same
+ *    coordinator lock. A cancellation that cannot be confirmed is logged, not raised.
+ * 4. If the transaction rolls back, the task and its reminder rows stay together, and the
+ *    post-commit cancellation never runs — the alarms were not destroyed before the commit.
  *
- * ## What a failure says
+ * ## The critical section is a lock, not a transaction
  *
- * A failed cleanup says which half failed — [ReminderCleanupStage.Rows] — because the
- * caller that reports the failure has to say what went wrong: the rows could not be
- * deleted, while the task stayed where the user can try again. The cause is the original
- * failure.
+ * The coordinator serializes the coroutines of one process and, via the cross-process lock,
+ * the separate `fire-reminder` process on Desktop. It is what keeps a calendar sync from
+ * slipping a reminder in between the cleanup and the write, and what keeps a delivery from
+ * firing in the window between the commit and the alarm cancellation. It is **not** a database
+ * transaction: the atomicity of the rows comes from [UnitOfWork], and the external alarm
+ * cancellation is deliberately outside that transaction. The two guarantees are different
+ * things and are documented separately.
+ *
+ * A caller therefore must **not** take the lock itself: the coordinator is not reentrant, and a
+ * `mutate` inside a `mutate` waits for itself forever.
+ *
+ * ## Cancellation around the commit
+ *
+ * A [CancellationException] is never swallowed. Before the commit — while the rows are being
+ * deleted or the task [write] is running — cancellation aborts the transaction, the rows and
+ * the task stay together, and no alarm is cancelled. After the commit, the deletion is durable
+ * and the alarm cancellation is best-effort: the remaining alarms are still attempted, the
+ * cancellation is remembered by the after-commit runner and rethrown once they are done, and
+ * any alarm left armed is harmless because its row is gone.
  */
 class TaskReminderCleanup(
     private val scheduler: ReminderScheduler,
     private val reminderRepo: ReminderRepository,
+    private val unitOfWork: UnitOfWork,
     private val coordinator: ReminderMutationCoordinator,
     private val logger: Logger = Logger.withTag("TaskReminderCleanup"),
 ) {
     /**
-     * Removes the reminders of one task and then runs [write], under one lock.
+     * Removes the reminders of one task and then runs [write], atomically in the database.
      *
-     * [write] reports its own failure by throwing: the cleanup and the write are one
-     * operation, and the caller gets one answer — the task was removed, or it was not.
+     * [write] reports its own failure by throwing: the row deletes and the write are one
+     * transaction, and the caller gets one answer — the task and its reminders were removed,
+     * or they were not.
      */
     suspend fun <T> withRemindersRemoved(
         taskId: TaskId,
@@ -75,18 +95,19 @@ class TaskReminderCleanup(
     ): Result<T> = withRemindersRemoved(listOf(taskId), userId, write)
 
     /**
-     * Removes the reminders of every task in [taskIds] and then runs [write], under one lock.
+     * Removes the reminders of every task in [taskIds] and then runs [write], under one lock
+     * and one database transaction.
      *
-     * The batch is the right unit of work for a series: its reminders are cleaned in one
-     * step with the archive that follows, and one lock covers the whole of it — a lock
-     * taken per task would leave a window in which a reminder for a still-active member
-     * could be created between the cleanup and the write.
+     * The batch is the right unit of work for a series: its reminders are deleted and the
+     * archive/write that follows commits as one database operation, so a failure rolls the
+     * whole batch back rather than archiving part of a series and leaving its reminders in an
+     * arbitrary state. One lock covers the whole of it — a lock taken per task would leave a
+     * window in which a reminder for a still-active member could be created between the
+     * cleanup and the write.
      *
-     * Every member is attempted even when one of them fails: the cleanup that can be done
-     * is done, and the first failure is what is reported. The write does not run in that
-     * case — but only a failure of the **rows** keeps it from running: a cancellation that
-     * could not be confirmed leaves an alarm that may still be armed, and an alarm without
-     * a row has nothing to deliver, so the task may go with its reminders.
+     * Alarm cancellation is not part of the transaction: it runs after the commit, one alarm
+     * at a time, and a cancellation that could not be confirmed is logged rather than failing
+     * an operation whose rows are already gone.
      */
     suspend fun <T> withRemindersRemoved(
         taskIds: List<TaskId>,
@@ -95,24 +116,22 @@ class TaskReminderCleanup(
     ): Result<T> =
         runCatchingCancellable {
             coordinator.mutate {
-                cleanupRows(taskIds, userId)
-                write()
+                removeAtomically(taskIds, userId, write)
             }
         }
 
     /**
-     * Removes the reminders of every task [resolveTaskIds] returns and then runs
-     * [write], under one lock.
+     * Removes the reminders of every task [resolveTaskIds] returns and then runs [write],
+     * under one lock and one database transaction.
      *
-     * The list of tasks is read **inside** the lock, because the caller usually cannot
-     * know it beforehand: the members of a series are whatever the repository lists now,
-     * and a list read before the lock is a list that may already be stale when the lock is
-     * finally taken. Resolving the list inside the lock is what closes the window in which
-     * a reminder for a still-active member could be written between the cleanup and the
-     * write that follows it.
+     * The list of tasks is read **inside** the lock, because the caller usually cannot know it
+     * beforehand: the members of a series are whatever the repository lists now, and a list
+     * read before the lock is a list that may already be stale when the lock is finally taken.
+     * Resolving the list inside the lock is what closes the window in which a reminder for a
+     * still-active member could be written between the cleanup and the write that follows it.
      *
-     * [write] reports its own failure by throwing, exactly as in the other overloads:
-     * the cleanup and the write are one operation and the caller gets one answer.
+     * [write] reports its own failure by throwing, exactly as in the other overloads: the
+     * cleanup and the write are one transaction and the caller gets one answer.
      */
     suspend fun <T> withRemindersRemoved(
         userId: UserId,
@@ -121,157 +140,149 @@ class TaskReminderCleanup(
     ): Result<T> =
         runCatchingCancellable {
             coordinator.mutate {
-                cleanupRows(resolveTaskIds(), userId)
-                write()
+                val taskIds = resolveTaskIds()
+                removeAtomically(taskIds, userId, write)
             }
         }
 
     /**
-     * Stops the alarms and deletes the rows of every task in [taskIds].
-     *
-     * Both halves, and the order matters: the alarm is stopped first, so no alarm can
-     * fire while the rows are still there. The rows are deleted anyway, because a row is
-     * what makes a stale alarm harmless — a unit that fires afterwards finds no row and
-     * shows nothing.
-     *
-     * Every task is attempted even when one of them fails: the cleanup that can be done
-     * is done, and the failure that is reported keeps the write from running — the task
-     * stays where the user can try again. A failure of one task therefore never leaves
-     * the tasks after it armed and undeleted: a series whose second member could not be
-     * cleaned is not a reason for the third member to keep its armed alarm and its row.
-     *
-     * Only a failure of the **rows** is such a failure. A cancellation that could not be
-     * confirmed — or that failed outright — is recorded in the log and nothing more: the
-     * rows are deleted anyway, and the task goes with them. A task that stays behind must
-     * keep its reminders, because a task whose reminders are gone is a reminder the user
-     * asked to remove, removed without their task.
-     *
-     * The first failure is the one that is reported; the failures after it are attached
-     * to it as suppressed exceptions, so a batch that failed in three places says so
-     * instead of saying only the first thing that went wrong.
-     *
-     * A cancellation is not a cleanup failure: it ends the batch where it happens and
-     * propagates, because the coroutine that asked for the cleanup is gone and nobody
-     * is waiting for the answer any more.
+     * The shared body of every overload: read the alarms to cancel, delete the rows and run
+     * the task [write] in one transaction, and cancel the alarms only after the commit.
      */
-    private suspend fun cleanupRows(
+    private suspend fun <T> removeAtomically(
         taskIds: List<TaskId>,
         userId: UserId,
-    ) {
-        var failure: ReminderCleanupFailedException? = null
+        write: suspend () -> T,
+    ): T {
+        val alarms = readAlarms(taskIds, userId)
+
+        // The registrar runs its actions only after the outermost transaction commits, and
+        // never after a rollback. The alarm cancellation is therefore post-commit by
+        // construction: a failed write or row delete throws out of the block, the transaction
+        // rolls back, and the registered cancellation never runs.
+        return unitOfWork.writeWithAfterCommit { afterCommit ->
+            deleteRows(taskIds)
+            val result = write()
+            alarms.forEach { alarm ->
+                afterCommit { cancelAlarm(alarm.id, alarm.userId) }
+            }
+            result
+        }
+    }
+
+    /**
+     * Reads the reminders of [taskIds] while the lock serializes every reminder owner.
+     *
+     * The ids are captured before the transaction because the post-commit cancellation has to
+     * name alarms whose rows are already deleted: the scheduler's `cancelByTask` enumerates the
+     * rows and would find nothing after the commit.
+     *
+     * A read failure is an enumeration problem, not a row-deletion problem: it is logged and
+     * the affected tasks simply have no alarms explicitly cancelled. The rows are still
+     * deleted and the task write still commits, and any alarm left behind is harmless because
+     * its row is gone. A [CancellationException] is rethrown by [runCatchingCancellable] and
+     * propagates rather than being logged.
+     */
+    private suspend fun readAlarms(
+        taskIds: List<TaskId>,
+        userId: UserId,
+    ): List<Reminder> {
+        val alarms = mutableListOf<Reminder>()
         taskIds.forEach { taskId ->
-            cancelAlarms(taskId, userId)
-            val deleted = deleteRows(taskId)
-            if (deleted.isFailure) {
-                failure =
-                    record(
-                        failure,
-                        ReminderCleanupFailedException(
-                            ReminderCleanupStage.Rows,
-                            causeOf(deleted),
-                        ),
-                    )
+            val read = runCatchingCancellable { reminderRepo.watchByTask(taskId).first() }
+            val failure = read.exceptionOrNull()
+            if (failure != null) {
+                logger.w(failure) {
+                    "Could not read the reminders of task $taskId before its removal; its " +
+                        "alarms will not be explicitly cancelled, but a stale alarm finds no row."
+                }
+                return@forEach
+            }
+            read
+                .getOrNull()
+                ?.filter { it.userId == userId }
+                ?.let { alarms.addAll(it) }
+        }
+        return alarms
+    }
+
+    /**
+     * Deletes the reminder rows of every task in [taskIds] inside the current transaction.
+     *
+     * The first failure aborts the loop and throws [ReminderCleanupFailedException], which
+     * rolls the whole transaction back: the row deletes already issued and the task write that
+     * follows commit together or not at all, so a batch never archives part of a series while
+     * leaving its reminders in an arbitrary state.
+     *
+     * The failure of one row is read by [rowDeletionFailure]; this function turns it into the
+     * single exception that aborts the loop.
+     */
+    private suspend fun deleteRows(taskIds: List<TaskId>) {
+        taskIds.forEach { taskId ->
+            val failure = rowDeletionFailure(taskId)
+            if (failure != null) {
+                throw ReminderCleanupFailedException(ReminderCleanupStage.Rows, failure)
             }
         }
-        failure?.let { throw it }
     }
 
     /**
-     * Keeps the first failure and hangs the ones after it on it.
+     * The failure of one row deletion, or `null` when the rows were deleted.
      *
-     * The first failure is the one a caller reads: it is the one that happened first,
-     * and the one whose cause explains the outcome. The failures after it are not
-     * dropped — they are suppressed exceptions on it, so the batch that failed in three
-     * places says three things.
+     * The repository answers with a `Result` of its own: the outer one says the call itself
+     * failed, the inner one says the deletion failed. A cancellation that arrives **inside**
+     * the repository's answer is still a cancellation — a repository that hands back
+     * `Result.failure(CancellationException)` has said the coroutine is gone, so it is
+     * rethrown rather than reported as a cleanup failure.
      */
-    private fun record(
-        primary: ReminderCleanupFailedException?,
-        failure: ReminderCleanupFailedException,
-    ): ReminderCleanupFailedException {
-        if (primary == null) return failure
-        primary.addSuppressed(failure)
-        return primary
+    private suspend fun rowDeletionFailure(taskId: TaskId): Throwable? {
+        val call = runCatchingCancellable { reminderRepo.deleteByTask(taskId) }
+        val outerFailure = call.exceptionOrNull()
+        if (outerFailure != null) return outerFailure
+        val answer =
+            call.getOrNull()
+                ?: return IllegalStateException("the reminder rows could not be deleted")
+        val innerFailure = answer.exceptionOrNull()
+        if (innerFailure is CancellationException) throw innerFailure
+        if (answer.isFailure) {
+            return innerFailure ?: IllegalStateException("the reminder rows could not be deleted")
+        }
+        return null
     }
 
-    /** The cause of a failed call, with a fallback for a failure that carries none. */
-    private fun causeOf(failure: Result<*>): Throwable =
-        failure.exceptionOrNull() ?: IllegalStateException("the reminder cleanup failed")
-
     /**
-     * Stops the alarms of one task. A cancellation that cannot be confirmed is not a
-     * cleanup failure.
+     * Cancels one alarm after the transaction that removed its row has committed.
      *
-     * Two ways the answer can be missing, and they mean the same thing here:
+     * This is external side-effect work, not a database write: it cannot roll back, and it does
+     * not fail the committed deletion. An ordinary failure — the platform refused the stop, or
+     * the manager did not answer — is an unconfirmed cancellation and is logged. The alarm may
+     * still be armed, but its row is gone, so a later fire finds no owner-scoped row and shows
+     * nothing.
      *
-     * - the platform answered that it could not confirm the alarm is stopped
-     *   ([ReminderCancelOutcome.Unconfirmed]);
-     * - the platform's call failed outright, and there is no answer at all.
-     *
-     * Both leave an alarm that **may** still be armed. The rows are deleted anyway, and the
-     * task goes with them: an alarm that fires afterwards finds no row and shows nothing.
-     * The cause is logged, because it is the one case where the platform and the database
-     * may disagree — and the disagreement is what a diagnosis needs.
-     *
-     * Blocking the delete on either of them would be the worse outcome twice over: the task
-     * would stay in the active lists **without** its reminders, and the cleanup would be
-     * impossible for as long as the platform's scheduler is unreachable.
-     *
-     * A cancellation that arrives as a [CancellationException] is neither of those: the
-     * coroutine that asked for the cleanup is gone, so the batch ends where it happens and
-     * the answer propagates.
+     * A [CancellationException] is rethrown by [runCatchingCancellable] and leaves this action;
+     * the after-commit runner remembers it, still runs the remaining alarm cancellations, and
+     * rethrows it once they are done, so cancellation is never swallowed.
      */
-    private suspend fun cancelAlarms(
-        taskId: TaskId,
+    private suspend fun cancelAlarm(
+        reminderId: ReminderId,
         userId: UserId,
     ) {
-        val cancelled = runCatchingCancellable { scheduler.cancelByTask(taskId, userId) }
+        val cancelled = runCatchingCancellable { scheduler.cancel(reminderId, userId) }
         val thrown = cancelled.exceptionOrNull()
         if (thrown != null) {
             logger.w(thrown) {
-                "Task $taskId is being removed while its reminder alarm could not be " +
+                "Reminder $reminderId was removed after commit while its alarm could not be " +
                     "stopped: ${thrown.message}"
             }
             return
         }
         val outcome = cancelled.getOrNull()
         if (outcome is ReminderCancelOutcome.Unconfirmed) {
-            // The alarm may still be armed, but the row goes anyway: a stale unit that
-            // fires afterwards finds no row and shows nothing. The fact is worth a log
-            // line, because it is the one case where the platform and the database
-            // disagree.
             logger.w {
-                "Task $taskId is being removed while its reminder alarm could not " +
-                    "be confirmed stopped: ${outcome.reason}"
+                "Reminder $reminderId was removed after commit while its alarm could not be " +
+                    "confirmed stopped: ${outcome.reason}"
             }
         }
-    }
-
-    /**
-     * Deletes the reminder rows of one task; a repository failure is a failure of the rows half.
-     *
-     * The repository answers with a `Result` of its own: the outer one says the call
-     * itself failed, the inner one says the deletion failed. Both are the same answer for
-     * the caller — the rows are still there.
-     *
-     * A cancellation that arrives **inside** the repository's answer is still a
-     * cancellation. The outer catch only sees what the call throws; a repository that
-     * hands back `Result.failure(CancellationException)` has said that the coroutine is
-     * gone, and treating that as an ordinary cleanup failure would let the batch carry
-     * on with a coroutine that nobody is waiting for any more. So the inner failure is
-     * unwrapped and a cancellation in it is rethrown.
-     */
-    private suspend fun deleteRows(taskId: TaskId): Result<Unit> {
-        val call = runCatchingCancellable { reminderRepo.deleteByTask(taskId) }
-        val thrown = call.exceptionOrNull()
-        if (thrown != null) return Result.failure(thrown)
-        val answer =
-            call.getOrNull()
-                ?: return Result.failure(
-                    IllegalStateException("the reminder rows could not be deleted"),
-                )
-        val inner = answer.exceptionOrNull()
-        if (inner is CancellationException) throw inner
-        return answer
     }
 }
 
@@ -279,29 +290,29 @@ class TaskReminderCleanup(
  * Which half of a reminder cleanup failed.
  *
  * The two halves fail for different reasons and mean different things to a caller: the
- * platform would not stop the alarms, or the rows could not be deleted. A caller that
- * reports the failure to a user — or groups it under a machine-readable label — needs to
- * say which one it was.
+ * platform would not stop the alarms, or the rows could not be deleted. A caller that reports
+ * the failure to a user — or groups it under a machine-readable label — needs to say which one
+ * it was.
  */
 enum class ReminderCleanupStage {
     /**
      * The platform did not stop the alarms: the call failed or the platform refused.
      *
-     * Kept for the callers that map a stage onto a message, but no longer produced: a
-     * cancellation that could not be confirmed — or that failed outright — is an
-     * unconfirmed cancellation, and it does not stop the cleanup. The alarm it may leave
-     * behind has no row to deliver, so the task goes with its reminders.
+     * Kept for the callers that map a stage onto a message, but no longer produced: alarm
+     * cancellation runs after the commit and a cancellation that could not be confirmed — or
+     * that failed outright — is logged, not thrown. The alarm it may leave behind has no row
+     * to deliver, so the deletion stays committed.
      */
     Cancel,
 
-    /** The reminder rows could not be deleted. */
+    /** The reminder rows could not be deleted; the transaction rolls back and the task stays. */
     Rows,
 }
 
 /**
  * A cleanup that failed, and the half that failed.
  *
- * The cause is the original failure — the platform's own exception, or the repository's
- * — so a caller that reports it reports what actually went wrong and not this wrapper.
+ * The cause is the original failure — the repository's own exception — so a caller that
+ * reports it reports what actually went wrong and not this wrapper.
  */
 class ReminderCleanupFailedException(val stage: ReminderCleanupStage, cause: Throwable) : RuntimeException(cause)

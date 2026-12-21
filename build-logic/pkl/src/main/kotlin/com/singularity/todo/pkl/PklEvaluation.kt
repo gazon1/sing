@@ -15,6 +15,7 @@ internal class PklEvaluation(
     val rootModule: String,
     allowlist: File,
     approvedEnvironment: Map<String, String>,
+    localValues: Map<String, String> = emptyMap(),
     private val cli: PklCli,
 ) {
     /**
@@ -63,8 +64,15 @@ internal class PklEvaluation(
     /** The approved variables, as the repository declares them. */
     val approved: List<ApprovedVariable> = PklPolicy.readAllowlist(allowlist.readText(), allowlist.path)
 
-    /** The values of the approved variables that are set. */
-    val values: Map<String, String> = PklPolicy.collectValues(approved, approvedEnvironment)
+    /**
+     * The values of the approved variables, as the build finds them.
+     *
+     * The environment first, the checkout's own file second, and the absence
+     * of a value last — and the absence is an EMPTY value, so that a module
+     * may declare an optional one.
+     */
+    val values: Map<String, String> =
+        PklPolicy.collectValues(approved, approvedEnvironment, localValues)
 
     init {
         if (modules.isEmpty()) {

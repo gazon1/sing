@@ -27,6 +27,27 @@ class BackupFailureTest {
     private val fallback = BackupFailure("backup.something_else", "Something else went wrong")
 
     @Test
+    fun formatIncompatibilitiesAskForAnAppUpdate() {
+        val errors =
+            listOf(
+                BackupPayloadError.UnknownPayloadEncoding("future"),
+                BackupPayloadError.UnsupportedPayloadSchemaVersion(3, 2),
+                BackupPayloadError.UnsupportedSchemaVersion(10, 9),
+                BackupPayloadError.UnsupportedFormatVersion(3, 2),
+            )
+        errors.forEach { assertTrue(requiresBackupAppUpdate(backupFailure(it, fallback).code)) }
+        val unrelated =
+            listOf(
+                ArchiveEnvelopeError.WrongPassword(),
+                BackupPayloadError.ChecksumMismatch("expected", "actual"),
+                BackupPayloadError.MalformedPayload("invalid data"),
+                BackupPayloadError.SchemaTooOld(0, 1),
+                BackupPayloadError.UnknownProtobufField(999),
+            )
+        unrelated.forEach { assertFalse(requiresBackupAppUpdate(backupFailure(it, fallback).code)) }
+    }
+
+    @Test
     fun `a wrong password says so`() {
         val failure = backupFailure(ArchiveEnvelopeError.WrongPassword(), fallback)
 

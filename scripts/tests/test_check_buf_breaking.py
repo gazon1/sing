@@ -261,6 +261,70 @@ class PushRangeTest(unittest.TestCase):
             buf_gate.check_breaking(repo, self.buf, tip_minus_one, 'merge-base(HEAD^, HEAD)')
 
 
+class SupportedReleaseTest(unittest.TestCase):
+    def test_a_break_hidden_by_the_latest_schema_is_rejected(self):
+        buf = _buf_binary()
+        if not buf:
+            self.skipTest('Buf is not installed')
+        with tempfile.TemporaryDirectory() as work:
+            repo = _repository(pathlib.Path(work))
+            env = sandbox_env(repo)
+            (repo / 'buf.yaml').write_text((ROOT / 'buf.yaml').read_text())
+            schema = repo / 'proto/fixture/v1/fixture.proto'
+            schema.parent.mkdir(parents=True)
+            header = 'syntax = "proto3"; package fixture.v1; message Fixture { '
+            _git('tag', 'v0.9.0', cwd=repo, env=env)
+            schema.write_text(header + 'string id = 1; }')
+            _git('add', '-A', cwd=repo, env=env)
+            _git('commit', '-m', 'first supported contract', cwd=repo, env=env)
+            floor = _git_output('rev-parse', 'HEAD', cwd=repo, env=env)
+            schema.write_text(header + 'string id = 1; string old = 2; }')
+            _git('commit', '-am', 'add field used in a supported release', cwd=repo, env=env)
+            _git('tag', 'v1.0.0', cwd=repo, env=env)
+            schema.write_text(header + 'string id = 1; }')
+            _git('commit', '-am', 'historical removal before the gate', cwd=repo, env=env)
+            latest = _git_output('rev-parse', 'HEAD', cwd=repo, env=env)
+            _git('tag', 'v1.1.0', cwd=repo, env=env)
+            # The branch is compatible with the latest release, but the older
+            # client still uses field 2. Only the release window catches this.
+            schema.write_text(header + 'string id = 1; int32 replacement = 2; }')
+            buf_gate.check_breaking(repo, buf, latest, 'latest release')
+            buf_gate.check_breaking(repo, buf, floor, 'release floor')
+            with self.assertRaisesRegex(buf_gate.GateFailure, 'supported release v1.0.0'):
+                buf_gate.check_supported_releases(repo, buf, floor)
+
+
+class LegacyBackupBaselineTest(unittest.TestCase):
+    def test_the_workspace_move_does_not_hide_a_backup_field_break(self):
+        buf = _buf_binary()
+        if not buf:
+            self.skipTest('Buf is not installed')
+        with tempfile.TemporaryDirectory() as work:
+            repo = _repository(pathlib.Path(work))
+            env = sandbox_env(repo)
+            old = repo / 'shared/src/commonMain/proto/backup.proto'
+            old.parent.mkdir(parents=True)
+            old.write_text(
+                'syntax = "proto3"; package com.singularity.todo.core.backup; '
+                'message Row { optional string id = 1; }'
+            )
+            _git('add', '-A', cwd=repo, env=env)
+            _git('commit', '-m', 'old Backup schema', cwd=repo, env=env)
+            revision = _git_output('rev-parse', 'HEAD', cwd=repo, env=env)
+            (repo / 'buf.yaml').write_text((ROOT / 'buf.yaml').read_text())
+            schema = repo / 'proto/backup/v1/backup.proto'
+            schema.parent.mkdir(parents=True)
+            old.unlink()
+            schema.write_text('syntax = "proto3"; package backup.v1; message Row { optional string id = 1; }')
+            buf_gate.check_legacy_backup(repo, buf, revision)
+            schema.write_text('syntax = "proto3"; package backup.v1; message Row { optional int32 id = 1; }')
+            with self.assertRaisesRegex(buf_gate.GateFailure, 'legacy Backup v1'):
+                buf_gate.check_legacy_backup(repo, buf, revision)
+            schema.write_text('syntax = "proto3"; package backup.v1; message Row { reserved 1; reserved "id"; }')
+            with self.assertRaisesRegex(buf_gate.GateFailure, 'legacy Backup v1'):
+                buf_gate.check_legacy_backup(repo, buf, revision)
+
+
 class BreakingComparisonTest(unittest.TestCase):
     """The comparison against the base branch."""
 

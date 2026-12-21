@@ -1,0 +1,92 @@
+package com.singularity.todo.integration
+
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import java.time.Duration
+import kotlin.io.path.writeText
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+/**
+ * The ceiling on what the CLI printed.
+ *
+ * A CLI that prints without end would fill the heap of the test JVM, and a
+ * test JVM that runs out of heap reports a failure that says nothing about
+ * the CLI. So the output is kept up to a limit — and the fact that it was cut
+ * is part of the result: a silent truncation reads as a CLI that printed less
+ * than it did, and the diagnosis of a failed migration is the printed text.
+ *
+ * The limit is the limit. A failure is not a reason to keep more: the same
+ * ceiling holds on the path that reports a failure, so a failing run cannot
+ * be the run that exhausts the heap.
+ */
+@Tag("slow")
+class SupabaseCliOutputLimitTest {
+    @TempDir
+    lateinit var tempDir: Path
+
+    @Test
+    fun `the output that does not fit is marked as cut`() {
+        val script = loudCli("loud-cli.sh")
+        val cli = SupabaseCli(script, timeout = Duration.ofSeconds(30))
+
+        val result = cli.migrationUpAllowingFailure("postgresql://nobody@localhost:1/none", tempDir)
+
+        assertTrue(
+            result.output.contains("output truncated"),
+            "the output was cut and did not say so:",
+        )
+        assertTrue(
+            result.output.length <= LIMIT + MARKER_ROOM,
+            "the output is longer than the limit allows: ${result.output.length} characters",
+        )
+    }
+
+    @Test
+    fun `a failure does not raise the limit`() {
+        val script = loudCli("loud-hanging-cli.sh", hangs = true)
+        val cli = SupabaseCli(script, timeout = Duration.ofSeconds(5))
+
+        val failure =
+            assertFailsWith<IllegalStateException> {
+                cli.migrationUpAllowingFailure("postgresql://nobody@localhost:1/none", tempDir)
+            }
+
+        val message = failure.message.orEmpty()
+        assertTrue(
+            message.contains("output truncated"),
+            "the failure printed the cut output as if it were the whole output",
+        )
+        assertTrue(
+            message.length <= LIMIT + MARKER_ROOM,
+            "the failure is longer than the limit allows: ${message.length} characters",
+        )
+    }
+
+    /** A CLI that prints three megabytes, and optionally never finishes. */
+    private fun loudCli(
+        name: String,
+        hangs: Boolean = false,
+    ): Path {
+        val script = tempDir.resolve(name)
+        script.writeText(
+            """
+            #!/bin/sh
+            head -c 3000000 /dev/zero | tr '\0' 'x'
+            ${if (hangs) "sleep 300" else "exit 0"}
+            """.trimIndent() + "\n",
+        )
+        script.toFile().setExecutable(true)
+        return script
+    }
+
+    private companion object {
+        /** Two megabytes — the ceiling the CLI output is kept under. */
+        const val LIMIT = 1 shl 21
+
+        /** Room for the marker and for the text around it. */
+        const val MARKER_ROOM = 1024
+    }
+}

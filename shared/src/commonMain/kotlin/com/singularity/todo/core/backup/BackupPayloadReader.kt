@@ -37,6 +37,9 @@ internal object BackupPayloadReader {
         manifest: BackupManifest,
         payloadBytes: ByteArray,
     ): BackupPayload {
+        if (manifest.payloadKind != "full") {
+            throw BackupPayloadError.MalformedManifest("the archive does not contain a full snapshot")
+        }
         val payload =
             when (manifest.payloadEncoding) {
                 BackupPayloadEncoding.JSON -> decodeJsonPayload(manifest, payloadBytes)
@@ -45,6 +48,30 @@ internal object BackupPayloadReader {
         requireSameRowShape(manifest, payload)
         return payload
     }
+
+    /** The authenticated base manifest determines the encoding of every frame in its chain. */
+    fun decodeDelta(
+        manifest: BackupManifest,
+        bytes: ByteArray,
+    ): BackupPayload {
+        if (manifest.payloadEncoding == BackupPayloadEncoding.PROTOBUF &&
+            manifest.payloadSchemaVersion > BackupFormat.LEGACY_PROTOBUF_SCHEMA_VERSION
+        ) {
+            return BackupPayloadProtobuf.decodeDelta(bytes, manifest.payloadSchemaVersion).payload
+        }
+        val delta = decodeJsonDelta(bytes)
+        if (delta.schemaVersion != delta.payload.schemaVersion) {
+            throw BackupPayloadError.SchemaVersionMismatch(delta.schemaVersion, delta.payload.schemaVersion)
+        }
+        return migratePayload(delta.payload, json.encodeToString(delta.payload).encodeToByteArray())
+    }
+
+    private fun decodeJsonDelta(bytes: ByteArray): BackupDelta =
+        try {
+            json.decodeFromString<BackupDelta>(bytes.decodeToString())
+        } catch (failure: IllegalArgumentException) {
+            throw BackupPayloadError.MalformedPayload("the delta is not a JSON payload", failure)
+        }
 
     /**
      * The manifest and the payload have to say the same thing about the rows.
@@ -149,12 +176,14 @@ internal object BackupPayloadReader {
         manifest: BackupManifest,
         payloadBytes: ByteArray,
     ): BackupPayload {
-        if (manifest.payloadSchemaVersion != BackupFormat.protobuf_schema_version) {
+        if (manifest.payloadSchemaVersion !in
+            BackupFormat.LEGACY_PROTOBUF_SCHEMA_VERSION..BackupFormat.protobuf_schema_version
+        ) {
             throw BackupPayloadError.UnsupportedPayloadSchemaVersion(
                 manifest.payloadSchemaVersion,
                 BackupFormat.protobuf_schema_version,
             )
         }
-        return BackupPayloadProtobuf.decode(payloadBytes)
+        return BackupPayloadProtobuf.decode(payloadBytes, manifest.payloadSchemaVersion)
     }
 }
