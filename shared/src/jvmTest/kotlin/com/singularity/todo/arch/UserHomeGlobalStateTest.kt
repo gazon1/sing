@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Tag
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * `user.home` is a fact about the process, and it is read in ONE place.
@@ -174,6 +176,30 @@ class UserHomeGlobalStateTest {
         )
     }
 
+    @Test
+    fun `a file under a plain test source set is a test source`() {
+        // The build-logic and the tool modules keep their tests in `src/test`.
+        // A file under it is a test that lives outside the app modules, and
+        // reading it as production holds the production rule against it.
+        assertTrue(
+            isTestSourcePath("build-logic/pkl/src/test/kotlin/com/singularity/todo/pkl/PklCodegenPluginTest.kt"),
+        )
+    }
+
+    @Test
+    fun `a file under a named test source set is a test source`() {
+        assertTrue(
+            isTestSourcePath("shared/src/jvmTest/kotlin/com/singularity/todo/arch/UserHomeGlobalStateTest.kt"),
+        )
+    }
+
+    @Test
+    fun `a production source set is not a test source`() {
+        assertFalse(
+            isTestSourcePath("shared/src/jvmMain/kotlin/com/singularity/todo/core/di/ApplicationRoot.kt"),
+        )
+    }
+
     /** The repository root, published by the build. */
     private fun repoRoot(): File =
         File(
@@ -198,10 +224,24 @@ class UserHomeGlobalStateTest {
     private fun testSources(): List<File> = kotlinSources().filter { it.isTestSource() }
 
     /** A file under a `src/<name>Test` source set is a test source. */
-    private fun File.isTestSource(): Boolean {
+    private fun File.isTestSource(): Boolean = isTestSourcePath(path)
+
+    /**
+     * Whether the path names a source set that holds tests.
+     *
+     * The plain `test` source set counts, and not only the `<name>Test` ones:
+     * the build-logic and the tool modules keep their tests in `src/test`, and
+     * a file under it is a test that happens to live outside the app modules.
+     * Reading such a file as production held the PRODUCTION rule against a
+     * test that has every right to read the machine's home - and the CI
+     * failure that came of it was exactly that: a build-logic test that
+     * looked for a second JDK under `~/.gradle/jdks` was reported as a
+     * production file reading the global home.
+     */
+    private fun isTestSourcePath(path: String): Boolean {
         val normalised = path.replace('\\', '/')
         val sourceSet = normalised.substringAfterLast("/src/", "").substringBefore('/')
-        return sourceSet.endsWith("Test")
+        return sourceSet.endsWith("Test") || sourceSet.equals("test", ignoreCase = true)
     }
 
     /** The file's path relative to the repository root, with forward slashes. */
