@@ -98,6 +98,10 @@ class TheGeneratedConfigurationTest(unittest.TestCase):
         The registration is the plugin's: the DSL of the module declares the
         source sets, and the plugin puts the generated directories into them.
         A second registration in the build script is a second contract.
+
+        The check names the tree of the APPLICATION CONFIGURATION and not every
+        generated tree: the Wire plugin registers a generated directory of its
+        own in the same build script, and that one is a different contract.
         """
 
         self.assertEqual(
@@ -107,9 +111,10 @@ class TheGeneratedConfigurationTest(unittest.TestCase):
             "- the generated tree is registered twice, or not at all",
         )
         self.assertEqual(
-            re.findall(r"kotlin\.srcDir\([^)]*(?:appConfig|generated|pkl)", self.text),
+            re.findall(r"kotlin\.srcDir\([^)]*(?:appConfig|app-config|pkl|generated[\"')])", self.text),
             [],
-            "the build script registers a generated directory of its own - the "
+            "the build script registers the generated configuration of the application "
+            "of its own - the "
             "registration belongs to the plugin, and a second one is a second contract",
         )
 
