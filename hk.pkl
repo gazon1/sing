@@ -247,6 +247,15 @@ hooks {
         check = "python3 scripts/check-buf-breaking.py"
       }
 
+      // The JSON sync client leaves the tree only after the Protobuf wire
+      // has proven itself: the traffic share, the failure rate and the end
+      // of the support window for the old clients are read from
+      // `config/sync-rollout-state.json`. A missing number fails the gate.
+      ["gate: the JSON sync client may go"] {
+        exclusive = true
+        check = "python3 scripts/check-sync-json-removal.py"
+      }
+
       ["gate: shell entries have a disposition"] {
         exclusive = true
         check = "python3 scripts/check-shell-inventory.py"

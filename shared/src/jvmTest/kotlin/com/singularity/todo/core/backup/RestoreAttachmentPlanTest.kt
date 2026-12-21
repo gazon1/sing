@@ -186,7 +186,7 @@ class RestoreAttachmentPlanTest {
     /** The payload of the archive, with the attachments it carries. */
     private fun payload(vararg attachmentIds: String) =
         BackupPayload(
-            schemaVersion = BackupFormat.SCHEMA_VERSION,
+            schemaVersion = BackupFormat.json_schema_version,
             attachments = attachmentIds.map { attachmentRow(it) },
         )
 

@@ -11,6 +11,7 @@ plugins {
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.kotlinxSerialization)
+    alias(libs.plugins.wire)
     // Koin Compiler Plugin — validates classic DSL (single { ... }) at compile time.
     // No @Single/@Factory annotations needed; koin-annotations 4.x is incompatible (see AGENTS.md).
     id("io.insert-koin.compiler.plugin")
@@ -493,6 +494,18 @@ kotlin {
     }
 
     sourceSets {
+        // The Wire-generated Protobuf sources (#3779) — the codec of the backup
+        // payload. The codegen writes them into `build/generated/source/wire`,
+        // and the generated Kotlin is plain Kotlin, so it belongs to `commonMain`:
+        // both targets — Android and JVM Desktop — compile the same payload types.
+        //
+        // The Pkl-generated configuration is NOT registered here: the Pkl codegen
+        // plugin (#3798) owns that registration, and two owners of one source
+        // directory is how the two drift.
+        commonMain {
+            kotlin.srcDir(layout.buildDirectory.dir("generated/source/wire"))
+        }
+
         // Production code that only the JVM and Android targets can compile, and that
         // both of them need. There is exactly one inhabitant today: the screen-inspector
         // runtime (`mcp/introspection`), which the desktop tool-server host drives and
@@ -554,6 +567,16 @@ kotlin {
             // The pure domain models: :shared and :core-database compile against them.
             api(project(":core-domain"))
 
+            // The Protobuf contract of the sync protocol (#3755): the Kotlin the
+            // generator writes from `proto/sync/v1/sync.proto`, and the mapping
+            // between the contract's value type and JSON.
+            //
+            // `api` because the sync core's mapping functions speak the
+            // contract's types, and a consumer of `:shared` compiles against
+            // them. Nothing of the application's features may import them -
+            // `SyncProtobufTypesStayOutOfFeaturesTest` holds that line.
+            api(project(":sync-proto"))
+
             // Room/KSP and the persistence layer. The feature data implementations and
             // the DI graph use the AppDatabase/DAOs; KSP runs only in :core-database.
             implementation(project(":core-database"))
@@ -592,6 +615,9 @@ kotlin {
 
             // Serialization
             implementation(libs.kotlinx.serialization.json)
+
+            // Wire (Protobuf) runtime for backup payload
+            implementation(libs.wire.runtime)
 
             // Koin
             implementation(libs.koin.core)
@@ -842,6 +868,14 @@ kotlin {
             implementation(libs.junit.platform.launcher)
         }
     }
+}
+
+// ── Wire (Protobuf) codegen ──────────────────────────────────────────────────
+wire {
+    sourcePath {
+        srcDir("src/commonMain/proto")
+    }
+    kotlin {}
 }
 
 // ── The memory budget ───────────────────────────────────────────────────────
@@ -2017,6 +2051,12 @@ afterEvaluate {
             // says "the phone reads an archive under a budget" has to live here, and
             // this list is what makes the task run it.
             "com/singularity/todo/core/backup/AndroidBackupCodecBudgetTest.class",
+            // The phone's half of the rule that a name appears only once in an
+            // archive. The decoder lives in androidMain and the JVM lane cannot
+            // reach it, so the phone's own copy of the rule needs its own
+            // witness — the desktop's copy is proved by
+            // `BackupCodecContractTest`.
+            "com/singularity/todo/core/backup/AndroidBackupCodecDuplicateEntryTest.class",
             // The phone's move. `AndroidFileSystem` lives in androidMain and the
             // contract test that pins the `FileSystem` port lives in jvmTest, so
             // the phone's own implementation had no test at all — and the move is

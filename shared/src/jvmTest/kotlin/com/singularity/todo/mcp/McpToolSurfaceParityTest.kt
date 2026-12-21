@@ -147,9 +147,7 @@ class McpToolSurfaceParityTest {
      */
     private fun withWiredTools(block: (List<AppTool>) -> Unit) {
         val home = createTempDirectory("mcp-surface-parity").toFile()
-        val previousHome = System.getProperty("user.home")
         val previousName = System.getProperty("user.name")
-        System.setProperty("user.home", home.absolutePath)
         if (System.getProperty("user.name").isNullOrBlank()) System.setProperty("user.name", "test")
         val app =
             koinApplication {
@@ -162,13 +160,6 @@ class McpToolSurfaceParityTest {
             block(app.koin.get())
         } finally {
             runCatching { app.close() }
-            if (previousHome !=
-                null
-            ) {
-                System.setProperty("user.home", previousHome)
-            } else {
-                System.clearProperty("user.home")
-            }
             if (previousName !=
                 null
             ) {

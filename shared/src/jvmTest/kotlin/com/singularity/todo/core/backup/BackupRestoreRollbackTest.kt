@@ -631,7 +631,7 @@ class BackupRestoreRollbackTest {
         attachments: List<AttachmentDto> = emptyList(),
         chatMessages: List<ChatMessageDto> = emptyList(),
     ) = BackupPayload(
-        schemaVersion = BackupFormat.SCHEMA_VERSION,
+        schemaVersion = BackupFormat.json_schema_version,
         tasks = tasks,
         notes = notes,
         tags = tags,
@@ -660,13 +660,22 @@ class BackupRestoreRollbackTest {
                 userId = owner,
                 payloadBytes = payloadBytes,
                 counts = BackupDomain.countsOf(payload),
+                payloadEncoding = BackupPayloadEncoding.JSON,
             )
         val manifestBytes =
             StableJson
                 .encodeToString(BackupManifest.serializer(), manifest)
                 .encodeToByteArray()
         val path = File(fixture.directory(), name).absolutePath
-        val written = JvmBackupCodec().export(manifestBytes, payloadBytes, attachments, path, fs)
+        val written =
+            JvmBackupCodec().export(
+                manifestBytes,
+                payloadBytes,
+                BackupFormat.ENTRY_JSON_PAYLOAD,
+                attachments,
+                path,
+                fs,
+            )
         assertTrue(written.isSuccess, "the archive was not written: ${written.exceptionOrNull()}")
         return path
     }
@@ -677,7 +686,7 @@ class BackupRestoreRollbackTest {
             .encodeToString(
                 BackupDelta.serializer(),
                 BackupDelta(
-                    schemaVersion = BackupFormat.SCHEMA_VERSION,
+                    schemaVersion = BackupFormat.json_schema_version,
                     cursor = now,
                     payload = payload,
                 ),

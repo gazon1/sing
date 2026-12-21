@@ -1,6 +1,7 @@
 package com.singularity.todo.importer
 
 import com.singularity.todo.core.backup.BackupFormat
+import com.singularity.todo.core.backup.BackupPayloadEncoding
 import com.singularity.todo.core.backup.JvmBackupCodec
 import com.singularity.todo.core.files.FileSystem
 import com.singularity.todo.core.files.JvmFileSystem
@@ -117,8 +118,14 @@ internal class SyntheticDatasetPublisher(
         return publishing(cleanup = { PublicationPaths.deleteStaged(fs, stagedArchive, stagedSidecar) }) {
             fs.ensureDir(PublicationPaths.parentDirOf(archivePath))
             JvmBackupCodec()
-                .export(archive.manifestBytes, archive.payloadBytes, emptyList(), stagedArchive, fs)
-                .getOrThrow()
+                .export(
+                    archive.manifestBytes,
+                    archive.payloadBytes,
+                    BackupFormat.payloadEntryFor(BackupPayloadEncoding.JSON),
+                    emptyList(),
+                    stagedArchive,
+                    fs,
+                ).getOrThrow()
             verifyStagedArchive(stagedArchive)
             if (sidecar != null && stagedSidecar != null) {
                 fs.writeBytes(stagedSidecar, sidecar)
@@ -150,7 +157,7 @@ internal class SyntheticDatasetPublisher(
         return publishing(cleanup = { PublicationPaths.deleteStaged(fs, staged) }) {
             fs.ensureDir(staged)
             fs.writeBytes(PublicationPaths.fileIn(staged, BackupFormat.ENTRY_MANIFEST), archive.manifestBytes)
-            fs.writeBytes(PublicationPaths.fileIn(staged, BackupFormat.ENTRY_PAYLOAD), archive.payloadBytes)
+            fs.writeBytes(PublicationPaths.fileIn(staged, BackupFormat.ENTRY_JSON_PAYLOAD), archive.payloadBytes)
             if (sidecar != null) {
                 fs.writeBytes(PublicationPaths.fileIn(staged, SIDECAR_NAME), sidecar)
             }
@@ -444,13 +451,16 @@ internal class SyntheticDatasetPublisher(
     /** Reads the staged archive back through the codec and validates it. */
     private suspend fun verifyStagedArchive(staged: String) {
         val read = JvmBackupCodec().import(staged, fs).getOrThrow()
-        SyntheticBackupArchive.verifyDatasetBytes(read.manifestBytes, read.payloadBytes)
+        SyntheticBackupArchive.verifyDatasetBytes(
+            read.manifestBytes,
+            read.payloadEntries.getValue(BackupFormat.ENTRY_JSON_PAYLOAD),
+        )
     }
 
     /** Reads the staged dataset files back and validates them. */
     private suspend fun verifyStagedDirectory(staged: String) {
         val manifestBytes = fs.readBytes(PublicationPaths.fileIn(staged, BackupFormat.ENTRY_MANIFEST))
-        val payloadBytes = fs.readBytes(PublicationPaths.fileIn(staged, BackupFormat.ENTRY_PAYLOAD))
+        val payloadBytes = fs.readBytes(PublicationPaths.fileIn(staged, BackupFormat.ENTRY_JSON_PAYLOAD))
         SyntheticBackupArchive.verifyDatasetBytes(manifestBytes, payloadBytes)
         val stagedSidecar = PublicationPaths.fileIn(staged, SIDECAR_NAME)
         if (fs.exists(stagedSidecar)) {
