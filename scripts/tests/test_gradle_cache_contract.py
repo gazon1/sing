@@ -1,4 +1,4 @@
-"""Real pinned Gradle cache round-trip through two worktree-private homes (#3633)."""
+"""Real pinned Gradle cache and run-manifest contracts in isolated homes (#3633, #3830)."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -17,6 +18,9 @@ GRADLE_ENV = 'GRADLE_CACHE_CONTRACT'
 
 # Built-in Gradle APIs only: no plugin portal, Maven dependencies or Android SDK.
 BUILD = '''
+import org.gradle.api.tasks.TaskAction
+import org.gradle.api.tasks.testing.Test
+
 @CacheableTask
 abstract class CopyFixture extends DefaultTask {
     @InputFile @PathSensitive(PathSensitivity.RELATIVE)
@@ -35,6 +39,55 @@ tasks.register('copyFixture', CopyFixture) {
     sourceFile.set(layout.projectDirectory.file('input.txt'))
     destinationFile.set(layout.buildDirectory.file('output.txt'))
 }
+
+// A Test task without a test framework keeps the fixture dependency-free; the
+// override still exercises Gradle's real Test-task up-to-date and output contract.
+abstract class ManifestFixtureTest extends Test {
+    @OutputFile
+    abstract RegularFileProperty getExecutionMarker()
+
+    @TaskAction
+    void executeTests() {
+        def marker = executionMarker.get().asFile
+        marker.parentFile.mkdirs()
+        marker.text = "executed ${System.currentTimeMillis()}\\n"
+    }
+}
+
+tasks.register('manifestFixture', ManifestFixtureTest) {
+    testClassesDirs = files('fixture-classes')
+    classpath = files()
+    scanForTestClasses = false
+    failOnNoDiscoveredTests = false
+    binaryResultsDirectory = layout.buildDirectory.dir("test-results/$name/binary")
+    reports.junitXml.outputLocation = layout.buildDirectory.dir("test-results/$name")
+    reports.html.outputLocation = layout.buildDirectory.dir("reports/tests/$name")
+    executionMarker.set(layout.buildDirectory.file('executed.txt'))
+}
+
+tasks.withType(Test).configureEach {
+    def runDir = layout.buildDirectory.dir("test-results/$name")
+    def selectedPopulation = project.findProperty('test.population')?.toString() ?: ""
+    def selectedTags = project.findProperty('test.tags')?.toString() ?: ""
+    inputs.property('runManifest.population', selectedPopulation)
+    inputs.property('runManifest.tags', selectedTags)
+    outputs.doNotCacheIf('Test reports and run manifests are fresh-execution evidence') { true }
+    doLast {
+        def filters = filter.includePatterns
+        def partial = !filters.isEmpty()
+        def directory = runDir.get().asFile
+        directory.mkdirs()
+        new File(directory, 'run-manifest.properties').text = """# Written by the fixture.
+task=${name}
+partial=${partial}
+filters=${filters.join(',')}
+population=${selectedPopulation}
+tags=${selectedTags}
+executedClasses=0
+finishedAt=${System.currentTimeMillis()}
+"""
+    }
+}
 '''
 
 
@@ -42,28 +95,50 @@ tasks.register('copyFixture', CopyFixture) {
 class GradleCacheContractTest(unittest.TestCase):
     """Populate, restore, invalidate and bypass the same local cache."""
 
+    def isolated_environment(self, sandbox: pathlib.Path) -> tuple[dict[str, str], pathlib.Path]:
+        home = sandbox / 'home'
+        shared = home / '.gradle'
+        shared.mkdir(parents=True)
+        env = dict(os.environ)
+        # Both the wrapper and daemon must use temporary user homes. Do not
+        # inherit developer/CI JVM options, init scripts or cache settings.
+        for name in ('GRADLE_USER_HOME', 'GRADLE_OPTS', 'JAVA_OPTS', 'JDK_JAVA_OPTIONS',
+                     '_JAVA_OPTIONS', 'GW_SKIP_HEAVY', 'GW_GRADLEW_ENTRY', 'GW_AUTO_GRADLE_HOME',
+                     'GRADLE_ENCRYPTION_KEY', 'GRADLE_RO_DEP_CACHE'):
+            env.pop(name, None)
+        env.update(HOME=str(home), JAVA_TOOL_OPTIONS=f'-Duser.home={home}')
+        # Resolve the local semaphore in the real checkout. A mise shim
+        # cannot select its pinned executable from the temporary project.
+        mise = shutil.which('mise')
+        if not env.get('CI') and mise:
+            resolved = subprocess.run([mise, 'which', 'heavy'], cwd=ROOT,
+                                      capture_output=True, text=True, timeout=15)
+            if resolved.returncode == 0 and resolved.stdout.strip():
+                env['PATH'] = str(pathlib.Path(resolved.stdout.strip()).parent) + os.pathsep + env['PATH']
+        return env, shared
+
+    def read_manifest(self, project: pathlib.Path) -> dict[str, str]:
+        path = project / 'build/test-results/manifestFixture/run-manifest.properties'
+        fields = {}
+        for line in path.read_text(encoding='utf-8').splitlines():
+            if line and not line.startswith('#') and '=' in line:
+                key, _, value = line.partition('=')
+                fields[key] = value
+        return fields
+
+    def read_marker_ms(self, project: pathlib.Path) -> int:
+        text = (project / 'build/executed.txt').read_text(encoding='utf-8').split()
+        self.assertEqual('executed', text[0])
+        return int(text[1])
+
+    def assert_task_ran(self, output: str) -> None:
+        self.assertRegex(output, r'(?m)^> Task :manifestFixture\s*$')
+        self.assertNotIn('FROM-CACHE', output)
+
     def test_cross_worktree_cache_and_private_keystores(self):
         with tempfile.TemporaryDirectory(prefix='gradle-cache-contract-') as tmp:
             sandbox = pathlib.Path(tmp)
-            home = sandbox / 'home'
-            shared = home / '.gradle'
-            shared.mkdir(parents=True)
-            env = dict(os.environ)
-            # Both the wrapper and daemon must use temporary user homes. Do not
-            # inherit developer/CI JVM options, init scripts or cache settings.
-            for name in ('GRADLE_USER_HOME', 'GRADLE_OPTS', 'JAVA_OPTS', 'JDK_JAVA_OPTIONS',
-                         '_JAVA_OPTIONS', 'GW_SKIP_HEAVY', 'GW_GRADLEW_ENTRY', 'GW_AUTO_GRADLE_HOME',
-                         'GRADLE_ENCRYPTION_KEY', 'GRADLE_RO_DEP_CACHE'):
-                env.pop(name, None)
-            env.update(HOME=str(home), JAVA_TOOL_OPTIONS=f'-Duser.home={home}')
-            # Resolve the local semaphore in the real checkout. A mise shim
-            # cannot select its pinned executable from the temporary project.
-            mise = shutil.which('mise')
-            if not env.get('CI') and mise:
-                resolved = subprocess.run([mise, 'which', 'heavy'], cwd=ROOT,
-                                          capture_output=True, text=True, timeout=15)
-                if resolved.returncode == 0 and resolved.stdout.strip():
-                    env['PATH'] = str(pathlib.Path(resolved.stdout.strip()).parent) + os.pathsep + env['PATH']
+            env, shared = self.isolated_environment(sandbox)
             projects = [self.create_project(sandbox / name) for name in ('first', 'second')]
             first, second = projects
             bootstrap = self.create_project(sandbox / 'bootstrap')
@@ -117,6 +192,93 @@ class GradleCacheContractTest(unittest.TestCase):
             self.assertFalse(keystores[0].is_relative_to(shared))
             self.assertFalse(keystores[1].is_relative_to(shared))
 
+    def test_manifest_selection_inputs_rerun_without_filter_changes(self):
+        """Real Gradle Test task: selection properties invalidate UP-TO-DATE."""
+        with tempfile.TemporaryDirectory(prefix='gradle-manifest-contract-') as tmp:
+            sandbox = pathlib.Path(tmp)
+            env, shared = self.isolated_environment(sandbox)
+            project = self.create_project(sandbox / 'manifest')
+            bootstrap = self.create_project(sandbox / 'bootstrap')
+            version_output = self.gradle(bootstrap, shared, env, '--version', offline=False)
+            version = re.search(r'^Gradle (\S+)$', version_output, re.MULTILINE)
+            self.assertIsNotNone(version, version_output)
+            self.gradle(bootstrap, shared, env, 'help')
+            home = self.setup_home(project, env)
+
+            before = int(time.time() * 1000)
+            first_output = self.gradle(
+                project, home, env, 'manifestFixture',
+                '-Ptest.population=fast', '-Ptest.tags=fast',
+            )
+            after = int(time.time() * 1000)
+            self.assert_task_ran(first_output)
+            first = self.read_manifest(project)
+            first_finished = int(first['finishedAt'])
+            first_marker = self.read_marker_ms(project)
+            self.assertEqual('fast', first['population'])
+            self.assertEqual('fast', first['tags'])
+            self.assertEqual('false', first['partial'])
+            self.assertEqual('', first.get('filters', ''))
+            self.assertGreaterEqual(first_finished, before)
+            self.assertLessEqual(first_finished, after)
+            self.assertGreaterEqual(first_marker, before)
+            self.assertLessEqual(first_marker, after)
+            self.assertGreaterEqual(first_finished, first_marker)
+
+            up_to_date = self.gradle(
+                project, home, env, 'manifestFixture',
+                '-Ptest.population=fast', '-Ptest.tags=fast',
+            )
+            self.assertIn('> Task :manifestFixture UP-TO-DATE', up_to_date)
+            self.assertEqual(first_finished, int(self.read_manifest(project)['finishedAt']))
+            self.assertEqual(first_marker, self.read_marker_ms(project))
+
+            # The fixture's JUnit filters stay empty in every run, so only the
+            # run-manifest selection inputs can invalidate the task.
+            before = int(time.time() * 1000)
+            population_output = self.gradle(
+                project, home, env, 'manifestFixture',
+                '-Ptest.population=full', '-Ptest.tags=fast',
+            )
+            after = int(time.time() * 1000)
+            self.assert_task_ran(population_output)
+            population = self.read_manifest(project)
+            population_finished = int(population['finishedAt'])
+            population_marker = self.read_marker_ms(project)
+            self.assertEqual('full', population['population'])
+            self.assertEqual('fast', population['tags'])
+            self.assertEqual('false', population['partial'])
+            self.assertEqual('', population.get('filters', ''))
+            self.assertGreater(population_finished, first_finished)
+            self.assertGreater(population_marker, first_marker)
+            self.assertGreaterEqual(population_finished, before)
+            self.assertLessEqual(population_finished, after)
+            self.assertGreaterEqual(population_marker, before)
+            self.assertLessEqual(population_marker, after)
+            self.assertGreaterEqual(population_finished, population_marker)
+
+            before = int(time.time() * 1000)
+            tags_output = self.gradle(
+                project, home, env, 'manifestFixture',
+                '-Ptest.population=full', '-Ptest.tags=slow',
+            )
+            after = int(time.time() * 1000)
+            self.assert_task_ran(tags_output)
+            tags = self.read_manifest(project)
+            tags_finished = int(tags['finishedAt'])
+            tags_marker = self.read_marker_ms(project)
+            self.assertEqual('full', tags['population'])
+            self.assertEqual('slow', tags['tags'])
+            self.assertEqual('false', tags['partial'])
+            self.assertEqual('', tags.get('filters', ''))
+            self.assertGreater(tags_finished, population_finished)
+            self.assertGreater(tags_marker, population_marker)
+            self.assertGreaterEqual(tags_finished, before)
+            self.assertLessEqual(tags_finished, after)
+            self.assertGreaterEqual(tags_marker, before)
+            self.assertLessEqual(tags_marker, after)
+            self.assertGreaterEqual(tags_finished, tags_marker)
+
     def create_project(self, project: pathlib.Path) -> pathlib.Path:
         project.mkdir()
         for name in ('gw', 'gradlew', 'gradle/wrapper/gradle-wrapper.jar',
@@ -126,6 +288,8 @@ class GradleCacheContractTest(unittest.TestCase):
             shutil.copy2(ROOT / name, destination)
         (project / 'settings.gradle').write_text("rootProject.name = 'cache-contract'\n")
         (project / 'build.gradle').write_text(BUILD)
+        (project / 'fixture-classes').mkdir()
+        (project / 'fixture-classes' / 'PlaceholderTest.class').write_text('placeholder\n')
         properties = (ROOT / 'gradle.properties').read_text().splitlines()
         cache_policy = ['org.gradle.caching=true', 'org.gradle.configuration-cache=true',
                         'org.gradle.configuration-cache.problems=fail']

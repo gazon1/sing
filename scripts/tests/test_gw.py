@@ -3,6 +3,7 @@
 import json
 import os
 import pathlib
+import select
 import shutil
 import signal
 import subprocess
@@ -90,6 +91,25 @@ class GradleLauncherTest(unittest.TestCase):
         return subprocess.run([str(project / 'gw'), str(output)], cwd=project,
                               env=env, capture_output=True, text=True, timeout=timeout)
 
+    def fake_identity_env(self, identity: str) -> tuple[dict[str, str], pathlib.Path]:
+        bin_dir = self.root / f'bin-{identity.replace("/", "-")}'
+        bin_dir.mkdir()
+        fake_id = bin_dir / 'id'
+        fake_id.write_text(f'#!/bin/sh\nprintf "%s\\n" "{identity}"\n')
+        fake_id.chmod(0o755)
+        env = dict(self.env, PATH=str(bin_dir) + os.pathsep + self.env['PATH'])
+        return env, pathlib.Path('/tmp') / f'singularity-heavy-{identity}'
+
+    def cleanup_pool(self, identity: str) -> None:
+        path = pathlib.Path('/tmp') / f'singularity-heavy-{identity}'
+        if path.is_symlink() or path.is_file():
+            path.unlink(missing_ok=True)
+        elif path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+        parent = path.parent
+        if parent.name.startswith('singularity-heavy-gw-test-') and parent.is_dir():
+            shutil.rmtree(parent, ignore_errors=True)
+
     def test_missing_heavy_fails_closed_but_ci_and_explicit_opt_out_work(self):
         project = self.project('worktree')
         empty_path = self.root / 'bin'
@@ -109,6 +129,44 @@ class GradleLauncherTest(unittest.TestCase):
             if 'GW_SKIP_HEAVY' in setting:
                 self.assertIn('running without the local semaphore', result.stderr)
             output.unlink()
+
+    @unittest.skipUnless(os.environ.get(HEAVY_CONTRACT) == '1', f'set {HEAVY_CONTRACT}=1 for real heavy')
+    def test_existing_pool_directory_is_accepted_and_repaired(self):
+        project = self.project('pool-directory')
+        identity = f'gw-test-{os.getpid()}-existing'
+        env, pool_dir = self.fake_identity_env(identity)
+        self.addCleanup(self.cleanup_pool, identity)
+        pool_dir.mkdir(mode=0o700)
+        output = self.root / 'result'
+        for mode in (0o700, 0o755):
+            pool_dir.chmod(mode)
+            result = self.run_client(project, output, env, timeout=ADMITTED_CLIENT_TIMEOUT)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(0o700, pool_dir.stat().st_mode & 0o777)
+            self.assertTrue(output.exists())
+            output.unlink()
+
+    @unittest.skipUnless(os.environ.get(HEAVY_CONTRACT) == '1', f'set {HEAVY_CONTRACT}=1 for real heavy')
+    def test_unusable_pool_directory_fails_before_the_client_starts(self):
+        project = self.project('pool-unusable')
+        for name in ('file', 'symlink', 'missing-parent'):
+            identity = f'gw-test-{os.getpid()}-{name}'
+            if name == 'missing-parent':
+                identity += '/child'
+            env, pool_dir = self.fake_identity_env(identity)
+            self.addCleanup(self.cleanup_pool, identity)
+            if name == 'file':
+                pool_dir.write_text('not a directory')
+            elif name == 'symlink':
+                target = self.root / 'pool-target'
+                target.mkdir()
+                pool_dir.symlink_to(target)
+            output = self.root / f'{name}-must-not-run'
+            result = self.run_client(project, output, env, timeout=10)
+            self.assertNotEqual(0, result.returncode, name)
+            self.assertIn('cannot use private semaphore directory', result.stderr, name)
+            self.assertFalse(output.exists(), name)
+            self.assertFalse(output.with_suffix('.ready').exists(), name)
 
     def test_bare_posix_wrapper_delegates_to_gw_locally(self):
         project = self.project('worktree')
@@ -233,8 +291,28 @@ class GradleLauncherTest(unittest.TestCase):
                                             timeout=ADMITTED_CLIENT_TIMEOUT).returncode)
 
     @unittest.skipUnless(os.environ.get(HEAVY_CONTRACT) == '1', f'set {HEAVY_CONTRACT}=1 for real heavy')
-    def test_signal_to_heavy_cancels_gradle_client(self):
-        project = self.project('signal')
+    def test_failed_nested_invocation_releases_the_parent_slot(self):
+        outer = self.project('nested-fail-outer')
+        inner = self.project('nested-fail-inner')
+        (inner / 'gradlew').write_text('#!/bin/sh\nexit 7\n')
+        (inner / 'gradlew').chmod(0o755)
+        result_path = self.root / 'result'
+        env = dict(self.env, HEAVY_HELD='singularity-gradle', HEAVY_SLOT='99', HOME=str(self.root))
+        env['PATH'] = str(pathlib.Path(sys.executable).parent) + os.pathsep + env['PATH']
+        env.pop('GRADLE_USER_HOME')
+        failed = subprocess.run(
+            [str(outer / 'gw'), str(result_path), 'nested', str(inner / 'gw')],
+            cwd=outer, env=env, capture_output=True, text=True,
+            timeout=ADMITTED_CLIENT_TIMEOUT,
+        )
+        self.assertNotEqual(0, failed.returncode, failed.stderr)
+        self.assertEqual(1, failed.stderr.count('gw: pool singularity-gradle'))
+        self.assertFalse(result_path.exists())
+        fresh = self.run_client(outer, result_path, self.env, timeout=ADMITTED_CLIENT_TIMEOUT)
+        self.assertEqual(0, fresh.returncode, fresh.stderr)
+
+    def assert_signal_cancels_gradle_client(self, signal_number: signal.Signals, expected_code: int):
+        project = self.project(f'signal-{signal_number.name.lower()}')
         result = self.root / 'result'
         process = subprocess.Popen([str(project / 'gw'), str(result), '60'], env=self.env,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -244,9 +322,9 @@ class GradleLauncherTest(unittest.TestCase):
                    and time.monotonic() < deadline):
                 time.sleep(0.05)
             self.assertTrue(result.with_suffix('.ready').exists(), 'Gradle client never started')
-            process.send_signal(signal.SIGTERM)
+            process.send_signal(signal_number)
             stdout, stderr = process.communicate(timeout=10)
-            self.assertEqual(143, process.returncode, stdout + stderr)
+            self.assertEqual(expected_code, process.returncode, stdout + stderr)
             self.assertFalse(result.exists())
             status = subprocess.run([str(project / 'gw'), '--heavy-status'], env=self.env,
                                     capture_output=True, text=True, timeout=15)
@@ -256,6 +334,85 @@ class GradleLauncherTest(unittest.TestCase):
             if process.poll() is None:
                 process.terminate()
                 process.wait(timeout=10)
+
+    @unittest.skipUnless(os.environ.get(HEAVY_CONTRACT) == '1', f'set {HEAVY_CONTRACT}=1 for real heavy')
+    def test_signal_to_heavy_cancels_gradle_client(self):
+        self.assert_signal_cancels_gradle_client(signal.SIGTERM, 143)
+
+    @unittest.skipUnless(os.environ.get(HEAVY_CONTRACT) == '1', f'set {HEAVY_CONTRACT}=1 for real heavy')
+    def test_sigint_to_heavy_cancels_gradle_client(self):
+        self.assert_signal_cancels_gradle_client(signal.SIGINT, 130)
+
+    @unittest.skipUnless(os.environ.get(HEAVY_CONTRACT) == '1', f'set {HEAVY_CONTRACT}=1 for real heavy')
+    def test_signal_to_waiting_gw_does_not_start_a_client_or_hold_a_slot(self):
+        project = self.project('waiting')
+        identity = f'gw-test-{os.getpid()}-waiting'
+        env, pool_dir = self.fake_identity_env(identity)
+        self.addCleanup(self.cleanup_pool, identity)
+        holders = []
+        waiter = None
+        try:
+            for index in range(2):
+                output = self.root / f'holder-{index}'
+                holders.append((
+                    subprocess.Popen(
+                        [str(project / 'gw'), str(output), '60'], cwd=project, env=env,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                    ),
+                    output,
+                ))
+            deadline = time.monotonic() + ADMITTED_CLIENT_TIMEOUT
+            for process, output in holders:
+                while not output.with_suffix('.ready').exists() and time.monotonic() < deadline:
+                    self.assertIsNone(process.poll(), 'holder exited before acquiring a slot')
+                    time.sleep(0.05)
+                self.assertTrue(output.with_suffix('.ready').exists(), 'holder never acquired a slot')
+
+            waiter_output = self.root / 'waiter'
+            waiter = subprocess.Popen(
+                [str(project / 'gw'), str(waiter_output)], cwd=project, env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=False, bufsize=0,
+            )
+            stderr_data = b''
+            deadline = time.monotonic() + 10
+            while b'waiting for one' not in stderr_data and time.monotonic() < deadline:
+                if waiter_output.with_suffix('.ready').exists():
+                    self.fail('waiter started a client without a slot')
+                ready, _, _ = select.select([waiter.stderr], [], [], 0.05)
+                if ready:
+                    chunk = os.read(waiter.stderr.fileno(), 4096)
+                    if not chunk:
+                        break
+                    stderr_data += chunk
+            self.assertIn(b'waiting for one', stderr_data, stderr_data)
+            waiter.send_signal(signal.SIGTERM)
+            stdout, stderr = waiter.communicate(timeout=10)
+            self.assertIn(waiter.returncode, (-signal.SIGTERM, 128 + signal.SIGTERM), (stdout, stderr, stderr_data))
+            self.assertFalse(waiter_output.exists())
+            self.assertFalse(waiter_output.with_suffix('.ready').exists())
+            status = subprocess.run(
+                ['heavy', '--dir', str(pool_dir), '--pool', 'singularity-gradle',
+                 '--slots', '2', '--status'],
+                env=env, capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(0, status.returncode, status.stderr)
+            self.assertEqual(2, status.stdout.count('held by pid'))
+            self.assertNotIn(f'pid {waiter.pid} ', status.stdout)
+        finally:
+            if waiter is not None and waiter.poll() is None:
+                waiter.terminate()
+                waiter.communicate(timeout=10)
+            for process, _ in holders:
+                if process.poll() is None:
+                    process.terminate()
+                    process.communicate(timeout=10)
+        status = subprocess.run(
+            ['heavy', '--dir', str(pool_dir), '--pool', 'singularity-gradle',
+             '--slots', '2', '--status'],
+            env=env, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(0, status.returncode, status.stderr)
+        self.assertNotIn('held by pid', status.stdout)
 
     @unittest.skipUnless(os.environ.get(HEAVY_CONTRACT) == '1', f'set {HEAVY_CONTRACT}=1 for real heavy')
     def test_pinned_heavy_timeout_fails_without_starting_client(self):

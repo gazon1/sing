@@ -804,7 +804,9 @@ jobs:
       - name: The configuration cache carries the model
         run: python3 scripts/verify-source-roots-configuration-cache.py ./gradlew
 
-      - name: Shared local Gradle Build Cache and private keystores
+      # The fixture also drives a real Test task across population/tag changes
+      # to prove the run-manifest inputs invalidate UP-TO-DATE.
+      - name: Shared local Gradle cache and run-manifest contracts
         run: GRADLE_CACHE_CONTRACT=1 python3 -m unittest discover -s scripts/tests -p 'test_gradle_cache_contract.py' -v
 
       # The collector against the FIXTURES - the source set shapes this build

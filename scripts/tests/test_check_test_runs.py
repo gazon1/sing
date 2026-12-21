@@ -197,6 +197,23 @@ class TestFreshness(unittest.TestCase):
             finally:
                 ctr.ROOT = saved
 
+    def test_generated_cache_hit_is_not_test_evidence_but_compiler_suite_is(self):
+        saved = ctr.ROOT
+        with tempfile.TemporaryDirectory() as temporary:
+            ctr.ROOT = pathlib.Path(temporary)
+            try:
+                log = ctr.ROOT / "build.log"
+                log.write_text(
+                    "> Task :tools:example:generateIntegrationTest FROM-CACHE\n"
+                    "> Task :tools:example:compilerTest FROM-CACHE\n"
+                )
+                self.assertEqual(
+                    {"tools:example:compilerTest"},
+                    ctr.parse_gradle_log_outcomes(log)["FROM-CACHE"],
+                )
+            finally:
+                ctr.ROOT = saved
+
     def test_agp_pre_compile_unit_test_variant_is_not_restored_evidence(self):
         """Regression from CI run 50807673341 (PR #3843).
 
@@ -278,6 +295,11 @@ class TestFreshness(unittest.TestCase):
             self.assertIsNone(ctr.count(directory, since=now - 3600))
             self.assertEqual(ctr.count(directory, since=now - 10800), (1, 10, 0))
             manifest.write_text("finishedAt=invalid\n")
+            self.assertIsNone(ctr.count(directory, since=now - 3600))
+            old = now - 7200
+            for xml in directory.glob("*.xml"):
+                os.utime(xml, (old, old))
+            manifest.write_text(f"finishedAt={int(now * 1000)}\n")
             self.assertIsNone(ctr.count(directory, since=now - 3600))
 
     def test_count_ignores_results_older_than_since(self):
