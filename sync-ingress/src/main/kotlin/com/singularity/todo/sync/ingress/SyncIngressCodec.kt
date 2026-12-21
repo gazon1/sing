@@ -1,5 +1,6 @@
 package com.singularity.todo.sync.ingress
 
+import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.sync.BatchPushOutcome
 import com.singularity.todo.core.sync.SyncContract
 import com.singularity.todo.core.sync.binary.toBatchPushRequest
@@ -173,6 +174,13 @@ class SyncIngressCodec(private val rpc: AuthenticatedSyncRpc) {
      * is the CALLER's mistake: the answer is 400, and the arguments are never
      * built - so a patch that carries such a value cannot be half applied.
      * The database is not asked anything about it.
+     *
+     * The same goes for a patch the protocol's own model refuses: a patch
+     * that names a document type this build does not know, an operation that
+     * says no operation at all, a patch with no logical clock to merge by.
+     * Those are facts about the REQUEST, not about the thing behind the door,
+     * so they are refused as 400 too - and the backend is never asked about
+     * them, because a batch that carries one of them is not applied at all.
      */
     private fun ProtoPushRequest.toRpcPayloadOrRefuse(): JsonObject =
         try {
@@ -181,6 +189,12 @@ class SyncIngressCodec(private val rpc: AuthenticatedSyncRpc) {
             throw SyncIngressFailure(
                 status = 400,
                 message = "The request carries a document value that cannot be read: " + (e.message ?: ""),
+                cause = e,
+            )
+        } catch (e: AppError.Validation) {
+            throw SyncIngressFailure(
+                status = 400,
+                message = "The request carries a patch that cannot be read: " + (e.message ?: ""),
                 cause = e,
             )
         }

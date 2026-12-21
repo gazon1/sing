@@ -241,6 +241,67 @@ class SyncIngressRoutesTest {
         }
 
     @Test
+    fun `a patch that names a document type this build does not know is refused, and the database is not asked`() =
+        testApplication {
+            val backend = RecordingBackend()
+            application { syncIngressRoutes(SyncIngressCodec(backend)) }
+
+            // The type names a table on the server. A type this build does
+            // not know is the CALLER's mistake - the request is refused
+            // before anything is asked about it, and the refusal is 400, not
+            // the 502 that would say "the backend failed".
+            val response =
+                client.post(SyncBinaryPaths.PUSH) {
+                    header(HttpHeaders.Authorization, AUTHORIZATION)
+                    setBody(pushRequest(patch(entityType = "a-type-this-build-does-not-know")))
+                }
+
+            assertEquals(HttpStatusCode.BadRequest, response.status)
+            assertEquals(0, backend.calls.size, "the request reached the database before it was refused")
+            assertNotAnAppliedAnswer(response.bodyAsBytes())
+        }
+
+    @Test
+    fun `a patch that names a field but no operation is refused, and the database is not asked`() =
+        testApplication {
+            val backend = RecordingBackend()
+            application { syncIngressRoutes(SyncIngressCodec(backend)) }
+
+            // The contract's oneof says which kind of operation this is, and
+            // an operation that says none of them is not an operation: the
+            // request is the caller's mistake, and it is refused as one.
+            val response =
+                client.post(SyncBinaryPaths.PUSH) {
+                    header(HttpHeaders.Authorization, AUTHORIZATION)
+                    setBody(pushRequest(patch(ops = listOf(FieldOperation(field_name = "title")))))
+                }
+
+            assertEquals(HttpStatusCode.BadRequest, response.status)
+            assertEquals(0, backend.calls.size, "the request reached the database before it was refused")
+            assertNotAnAppliedAnswer(response.bodyAsBytes())
+        }
+
+    @Test
+    fun `a patch without a logical clock is refused, and the database is not asked`() =
+        testApplication {
+            val backend = RecordingBackend()
+            application { syncIngressRoutes(SyncIngressCodec(backend)) }
+
+            // A patch without a clock cannot be merged, and the builder says
+            // so - the caller is told, and the database is not asked to apply
+            // a patch that was never going to be applied.
+            val response =
+                client.post(SyncBinaryPaths.PUSH) {
+                    header(HttpHeaders.Authorization, AUTHORIZATION)
+                    setBody(pushRequest(patch(hlc = null)))
+                }
+
+            assertEquals(HttpStatusCode.BadRequest, response.status)
+            assertEquals(0, backend.calls.size, "the request reached the database before it was refused")
+            assertNotAnAppliedAnswer(response.bodyAsBytes())
+        }
+
+    @Test
     fun `a body over the limit is refused with 413, and the database is not asked`() =
         testApplication {
             val backend = RecordingBackend()
@@ -382,6 +443,56 @@ class SyncIngressRoutesTest {
                     ),
             ),
         )
+
+    /**
+     * A push request of one patch, as the contract's bytes.
+     *
+     * A real message, so that what is refused is the request and not the
+     * body: a body that could not be decoded would be refused for a
+     * different reason and would prove nothing.
+     */
+    private fun pushRequest(patch: Patch): ByteArray =
+        PushRequest.ADAPTER.encode(
+            PushRequest(
+                device_id = "device-1",
+                profile_id = "profile-1",
+                patches = listOf(patch),
+            ),
+        )
+
+    /** A patch with a clock and one operation, and whatever else the case needs. */
+    private fun patch(
+        entityType: String = "task",
+        hlc: Hlc? = Hlc(physical = 1_700_000_000_000L, counter = 0, node = "device-1"),
+        ops: List<FieldOperation> =
+            listOf(
+                FieldOperation(
+                    field_name = "title",
+                    set_operation = SetOperation(field_value = Value(string_value = "a title")),
+                ),
+            ),
+    ): Patch =
+        Patch(
+            patch_id = "patch-1",
+            entity_id = "task-1",
+            entity_type = entityType,
+            hlc = hlc,
+            ops = ops,
+        )
+
+    /**
+     * That the answer is not a push that was applied.
+     *
+     * A refusal is a plain-text answer, not a Protobuf one: the caller must
+     * not be able to read the refusal as a successful push.
+     */
+    private fun assertNotAnAppliedAnswer(bytes: ByteArray) {
+        val answer = runCatching { PushResponse.ADAPTER.decode(bytes) }.getOrNull()
+        assertTrue(
+            answer == null || answer.results.isEmpty(),
+            "the answer must not read as an applied patch",
+        )
+    }
 
     /**
      * A backend that fails the way the thing behind it fails.

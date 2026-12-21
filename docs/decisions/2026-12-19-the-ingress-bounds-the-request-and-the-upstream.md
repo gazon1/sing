@@ -47,6 +47,9 @@ patch on the binary wire claimed to speak the current protocol.
   the idempotency the database keeps.
 - A patch that says nothing about its version keeps saying nothing, all the
   way to the arguments the database reads.
+- A request the protocol's own model refuses is refused as 400, and the
+  database is not asked about it: the mistake is in the request, not in the
+  thing behind the door.
 
 ## Decision
 
@@ -127,6 +130,23 @@ the oldest and the current version are not the same number.
 The default stays the version this build speaks, so a patch built by the app
 still says it, and the JSON transport's arguments do not change by a byte.
 
+### A request the model refuses is a bad request, not a failed backend
+
+The ingress turns the incoming Protobuf into the protocol's own model, and
+the model refuses some of what arrives: a patch that names a document type
+this build does not know, an operation that says no operation at all, a patch
+with no logical clock to merge by. Every one of those is a fact about the
+REQUEST - and the answer to a request the model refuses is 400, because the
+caller has to change the request. The database is not asked about it: a batch
+that carries such a patch is not applied at all, and asking would spend the
+database's time on a batch that was never going to be applied.
+
+The refusal is named narrowly. The codec turns the validation errors it
+expects - the ones the model itself raises - into 400, and leaves everything
+else alone: a failure the backend did not name stays 502, and a cancelled
+request stays a cancellation. A blanket "any exception is a bad request" would
+hide a real backend failure behind the caller's mistake.
+
 ## Rationale
 
 **The limit is on the ingress, because the ingress is the public door.** The
@@ -157,6 +177,12 @@ repeated request safe.
 server already distinguishes the three states; the client was flattening two
 of them. The fix is on the client side and it costs one nullable field.
 
+**A refusal of the request is not a failure of the backend.** The status is
+what the caller acts on: 400 says the request has to change, 502 says the
+service behind the door is unwell. Reporting a request the model refuses as
+502 sends the caller to look in the wrong place - and, worse, hides the fact
+that the database was never asked at all.
+
 ## Consequences
 
 - The ingress refuses a body over 4 MiB with 413, and the database is not
@@ -170,6 +196,8 @@ of them. The fix is on the client side and it costs one nullable field.
   transport is not affected: its limit is PostgREST's.
 - The `MAX_REQUEST_BODY_BYTES` number is the ingress's own; it is not a
   protocol constant, and the contract does not carry it.
+- A push whose patches the protocol model refuses is answered with 400, and
+  the database is not asked about it.
 
 ## Links
 
