@@ -144,13 +144,17 @@ abstract class SyncDaoGuardContractTest {
             outboxDao.insert(outboxRow("patch-a", OWNER_A, PROFILE_ONE))
             deadLetterDao.insert(shelfRow("patch-a", OWNER_A).copy(profileId = PROFILE_ONE))
             deadLetterDao.insert(shelfRow("shelf-b", OWNER_A).copy(profileId = PROFILE_TWO))
+            deadLetterDao.insert(rejectedShelfRow("refused", OWNER_A))
             outboxDao.insert(outboxRow("other", OWNER_B, PROFILE_ONE))
             deadLetterDao.insert(inboundShelfRow(OWNER_A, "incoming"))
 
             assertEquals(
                 setOf(
-                    PendingSyncDocumentRow(PROFILE_ONE, TASK, "entity-patch-a", true),
-                    PendingSyncDocumentRow(PROFILE_TWO, TASK, "entity-shelf-b", true),
+                    // A queued row is waiting, and a shelf row whose retry budget ran
+                    // out is waiting too — only the refusal is a refusal.
+                    PendingSyncDocumentRow(PROFILE_ONE, TASK, "entity-patch-a", false),
+                    PendingSyncDocumentRow(PROFILE_TWO, TASK, "entity-shelf-b", false),
+                    PendingSyncDocumentRow(DEFAULT_PROFILE_ID, TASK, "entity-refused", true),
                 ),
                 documents.first().toSet(),
             )
@@ -858,6 +862,29 @@ abstract class SyncDaoGuardContractTest {
     ) = SyncDeadLetterEntity(
         patchId = patchId,
         ownerId = ownerId,
+        entityId = "entity-$patchId",
+        entityType = TASK,
+        payload = """{"title":"patch"}""",
+        createdAt = 1L,
+        failedAt = 2L,
+        attempts = 10,
+    )
+
+    /**
+     * A terminally refused row, as the shelf holds it.
+     *
+     * The key is built with the entity's own function, so the key the query looks
+     * for and the key the shelf is written under cannot drift apart without this
+     * test failing.
+     */
+    private fun rejectedShelfRow(
+        patchId: String,
+        ownerId: String,
+        profileId: String = DEFAULT_PROFILE_ID,
+    ) = SyncDeadLetterEntity(
+        patchId = SyncDeadLetterEntity.rejectedKey(patchId),
+        ownerId = ownerId,
+        profileId = profileId,
         entityId = "entity-$patchId",
         entityType = TASK,
         payload = """{"title":"patch"}""",

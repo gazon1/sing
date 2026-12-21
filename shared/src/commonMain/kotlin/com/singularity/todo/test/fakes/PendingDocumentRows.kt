@@ -12,7 +12,9 @@ internal fun pendingDocumentRows(
 ): List<PendingSyncDocumentRow> {
     val rows =
         queued.filter { it.ownerId == ownerId }.map {
-            PendingSyncDocumentRow(it.profileId, it.entityType, it.entityId, it.lastError != null)
+            // A queued row is waiting, not refused. `last_error` is the record of the
+            // last attempt; the row stays on the queue and is sent again.
+            PendingSyncDocumentRow(it.profileId, it.entityType, it.entityId, false)
         } +
             shelved
                 .filter {
@@ -21,7 +23,14 @@ internal fun pendingDocumentRows(
                             SyncDeadLetterEntity.INBOUND_PREFIX,
                         )
                 }.map {
-                    PendingSyncDocumentRow(it.profileId, it.entityType, it.entityId, true)
+                    // Only a terminally refused row is a refusal. The rest is
+                    // returnable work whose retry budget ran out.
+                    PendingSyncDocumentRow(
+                        it.profileId,
+                        it.entityType,
+                        it.entityId,
+                        it.patchId.startsWith(SyncDeadLetterEntity.REJECTED_PREFIX),
+                    )
                 }
     return rows.groupBy { Triple(it.profileId, it.entityType, it.entityId) }.values.map { changes ->
         changes.first().copy(rejected = changes.any { it.rejected })

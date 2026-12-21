@@ -68,12 +68,30 @@ data class PendingSyncSummary(val count: Int, val hasRejected: Boolean)
 @Dao
 @Suppress("TooManyFunctions")
 interface SyncOutboxDao {
-    /** Read pending documents for the owner in one observable query across queue and shelf. */
+    /**
+     * Read pending documents for the owner in one observable query across queue and shelf.
+     *
+     * The `rejected` flag is the one thing this query has to get right, because it is
+     * the difference between "your change is waiting" and "your change was refused".
+     * Only a **terminal** refusal is one:
+     *
+     * - a queued row is never refused. `last_error` is the record of the last attempt
+     *   ([markFailed] writes it together with the next attempt time), and the row stays
+     *   on the queue to be sent again. The server said it was busy, not no;
+     * - a shelf row whose key carries no `reject:` prefix is a patch whose retry
+     *   budget ran out. It is **returnable** — the next reachable cycle puts it back
+     *   on the queue — so it is waiting, not refused;
+     * - a shelf row filed under [SyncDeadLetterEntity.REJECTED_PREFIX] is the one
+     *   refusal the server made for good. The prefix in this query and the constant
+     *   in the entity must agree, and the DAO contract test pins that agreement by
+     *   building the key with the constant and asking the real database what it is.
+     */
     @Query(
         "SELECT profile_id, entity_type, entity_id, MAX(rejected) AS rejected FROM (" +
-            "SELECT profile_id, entity_type, entity_id, last_error IS NOT NULL AS rejected " +
+            "SELECT profile_id, entity_type, entity_id, 0 AS rejected " +
             "FROM sync_outbox WHERE owner_id = :ownerId " +
-            "UNION ALL SELECT profile_id, entity_type, entity_id, 1 AS rejected FROM sync_dead_letter " +
+            "UNION ALL SELECT profile_id, entity_type, entity_id, " +
+            "patch_id LIKE 'reject:%' AS rejected FROM sync_dead_letter " +
             "WHERE owner_id = :ownerId AND patch_id NOT LIKE 'pull:%') " +
             "GROUP BY profile_id, entity_type, entity_id",
     )
