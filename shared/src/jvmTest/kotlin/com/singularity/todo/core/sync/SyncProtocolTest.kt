@@ -101,6 +101,11 @@ class SyncProtocolTest {
                 "too_large",
                 "field_not_writable",
                 "row_unavailable",
+                // The profile this patch belongs to is gone on the server, and the
+                // tombstone is final: the id is never given back, so the patch can
+                // never be delivered. Retrying it asks the same question and gets
+                // the same answer.
+                "profile_deleted",
             )
         val transientOrUnknown =
             listOf(
@@ -148,6 +153,7 @@ class SyncProtocolTest {
                 "too_large",
                 "field_not_writable",
                 "row_unavailable",
+                "profile_deleted",
             )
 
         assertEquals(

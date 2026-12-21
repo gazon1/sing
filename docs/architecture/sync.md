@@ -549,6 +549,38 @@ mechanism worth building. A type added from now on brings its own recovery.
 
 See ADR `2026-12-18-the-pull-cursor-holds-at-an-event-this-build-cannot-read`.
 
+## The server refuses to resurrect a deleted profile
+
+A profile's deletion travels as a document in the **account scope** (ADR
+`2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope`), so the
+tombstone is the profile's own row in `sync_profiles` with `deleted_at` set, and a
+device working in another profile still learns about it.
+
+Recording the tombstone is not the same as honouring it. `sync_batch_apply` reads the
+tombstone **before it applies anything**: the profile a patch is about is the patch's
+entity for a `profile` patch and the patch's scope for every other type, and the row
+`(owner_id, id = that profile, profile_id = '')` is read from `sync_profiles`.
+
+- A patch that targets a deleted profile is **refused**: `ok: false`,
+  `conflict: true`, `error: 'profile_deleted'`, counted in `failed`. The refusal is
+  per patch, so one dead namespace does not hold up the patches for the namespaces
+  that are alive.
+- A patch whose every operation writes `deletedAt` is still let through: the rows of
+  a deleted profile are cleaned up by their own deletions, and refusing those would
+  leave content under a namespace nobody can reach.
+- On the client `profile_deleted` is a **terminal error** — it is in
+  `SyncProtocol.TERMINAL_ERRORS`, so `PatchResult.isRetriable` is false for it.
+  `PushPhase` reads the code before the retriable branch and moves the patch to the
+  dead-letter store: the in-flight shadow is released under the **row's** scope, a
+  dead-letter row is written, and the outbox row is deleted. The work is visible to a
+  human and is not retried until the retry budget runs out. A recovery surface for it
+  is follow-up work (#3550).
+
+The guarantee is server-side on purpose: a rule that depended on every device having
+already learned about the deletion would not be a guarantee at all.
+
+See ADR `2026-12-21-the-server-refuses-to-resurrect-a-deleted-profile`.
+
 ## Sync columns as @Embedded (R6)
 
 Use the `@Embedded SyncColumns` pattern to avoid duplicating 6 fields across 4 entities:

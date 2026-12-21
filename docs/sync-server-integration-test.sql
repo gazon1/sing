@@ -623,6 +623,97 @@ begin
     perform pg_temp.sq_check(v_scenario, 'heartbeat registers again', jsonb_array_length(v_r -> 'devices'), 1);
     perform pg_temp.sq_check(v_scenario, 'app version refreshed', v_r #>> '{devices,0,appVersion}', '3.0');
     perform pg_temp.sq_check(v_scenario, 're-registered device active', (v_r #>> '{devices,0,active}')::boolean, true);
+
+    -- SQ-27: a deleted profile is not resurrected. The server holds the tombstone,
+    -- so a device that was offline when the profile was deleted -- and a stale
+    -- backup restored from one -- cannot write into it again. The refusal names the
+    -- profile, so the client can tell it apart from a transient failure.
+    v_scenario := 'SQ-27 tombstoned profile';
+
+    -- The profile exists and is announced.
+    v_r := sync_batch_apply(jsonb_build_array(
+        jsonb_build_object(
+            'patchId', 'sq-27-create', 'entityType', 'profile', 'entityId', 'sq-dead',
+            'profileId', '',
+            'ops', jsonb_build_array(jsonb_build_object('field', 'name', 'op', 'set', 'value', 'Doomed')),
+            'hlc', jsonb_build_object('p', 3001, 'c', 0, 'n', 'a')
+        )
+    ));
+    perform pg_temp.sq_check(v_scenario, 'profile created', (v_r ->> 'created')::int, 1);
+
+    -- It is deleted: the tombstone is the profile's own `deletedAt` field.
+    v_r := sync_batch_apply(jsonb_build_array(
+        jsonb_build_object(
+            'patchId', 'sq-27-delete', 'entityType', 'profile', 'entityId', 'sq-dead',
+            'profileId', '',
+            'ops', jsonb_build_array(
+                jsonb_build_object('field', 'deletedAt', 'op', 'set', 'value', '2026-01-02T00:00:00Z')
+            ),
+            'hlc', jsonb_build_object('p', 3002, 'c', 0, 'n', 'a')
+        )
+    ));
+    perform pg_temp.sq_check(v_scenario, 'tombstone applied', (v_r ->> 'applied')::int, 1);
+
+    -- A stale device writes into the deleted profile's namespace.
+    v_r := sync_batch_apply(jsonb_build_array(
+        jsonb_build_object(
+            'patchId', 'sq-27-stale', 'entityType', 'note', 'entityId', 'sq-27-stale-note',
+            'profileId', 'sq-dead',
+            'ops', jsonb_build_array(jsonb_build_object('field', 'title', 'op', 'set', 'value', 'Stale')),
+            'hlc', jsonb_build_object('p', 3003, 'c', 0, 'n', 'b')
+        )
+    ));
+    perform pg_temp.sq_check(v_scenario, 'stale write refused', (v_r ->> 'failed')::int, 1);
+    perform pg_temp.sq_check(
+        v_scenario, 'refusal names the profile',
+        v_r #>> '{results,0,error}', 'profile_deleted'
+    );
+    perform pg_temp.sq_check(
+        v_scenario, 'refusal is a conflict',
+        (v_r #> '{results,0,conflict}')::boolean, true
+    );
+
+    -- The same stale device renames the deleted profile itself.
+    v_r := sync_batch_apply(jsonb_build_array(
+        jsonb_build_object(
+            'patchId', 'sq-27-rename', 'entityType', 'profile', 'entityId', 'sq-dead',
+            'profileId', '',
+            'ops', jsonb_build_array(jsonb_build_object('field', 'name', 'op', 'set', 'value', 'Back')),
+            'hlc', jsonb_build_object('p', 3004, 'c', 0, 'n', 'b')
+        )
+    ));
+    perform pg_temp.sq_check(v_scenario, 'stale rename refused', (v_r ->> 'failed')::int, 1);
+    perform pg_temp.sq_check(
+        v_scenario, 'rename refusal names the profile',
+        v_r #>> '{results,0,error}', 'profile_deleted'
+    );
+
+    -- The rows of a deleted profile are still cleaned up by their own deletions:
+    -- refusing those would leave the server holding content under a namespace
+    -- nobody can reach.
+    v_r := sync_batch_apply(jsonb_build_array(
+        jsonb_build_object(
+            'patchId', 'sq-27-clean', 'entityType', 'note', 'entityId', 'sq-27-clean-note',
+            'profileId', 'sq-dead',
+            'ops', jsonb_build_array(
+                jsonb_build_object('field', 'deletedAt', 'op', 'set', 'value', '2026-01-02T00:00:00Z')
+            ),
+            'hlc', jsonb_build_object('p', 3005, 'c', 0, 'n', 'b')
+        )
+    ));
+    perform pg_temp.sq_check(v_scenario, 'cleanup allowed', (v_r ->> 'failed')::int, 0);
+
+    -- A write under a profile that is alive is untouched by the check.
+    v_r := sync_batch_apply(jsonb_build_array(
+        jsonb_build_object(
+            'patchId', 'sq-27-live', 'entityType', 'note', 'entityId', 'sq-27-live-note',
+            'profileId', 'sq-alive',
+            'ops', jsonb_build_array(jsonb_build_object('field', 'title', 'op', 'set', 'value', 'Live')),
+            'hlc', jsonb_build_object('p', 3006, 'c', 0, 'n', 'a')
+        )
+    ));
+    perform pg_temp.sq_check(v_scenario, 'live profile unaffected', (v_r ->> 'failed')::int, 0);
+    perform pg_temp.sq_check(v_scenario, 'live profile applied', (v_r ->> 'created')::int, 1);
 end
 $$;
 

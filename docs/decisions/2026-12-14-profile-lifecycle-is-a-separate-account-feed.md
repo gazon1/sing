@@ -1,10 +1,25 @@
 ---
 title: "Profile lifecycle is a separate account feed, and the server tombstone is authoritative"
 date: 2026-12-14
-status: accepted
+status: superseded
+superseded-by: 2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope
 tags: [architecture, sync, profile, security, database, protocol]
 issue: "#3543, #3544, #3545, #3546"
 ---
+
+> **Superseded (2026-12-16):** the separate lifecycle feed was not built. The profile
+> travels as a **document in the account scope** instead — one feed, one cursor, one
+> apply path — so the whole design below (the dedicated RPCs, the account cursor, the
+> lifecycle sequence, the Room journal) is replaced by ADR
+> [2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope.md](2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope.md).
+>
+> One guarantee of this decision survives the change and is delivered separately: the
+> server **refuses to resurrect a deleted profile** — a patch that targets a
+> tombstoned profile is answered with `profile_deleted` instead of being applied. That
+> is ADR
+> [2026-12-21-the-server-refuses-to-resurrect-a-deleted-profile.md](2026-12-21-the-server-refuses-to-resurrect-a-deleted-profile.md).
+>
+> The rest of the document is kept as the record of what was decided here and why.
 
 # Profile lifecycle is a separate account feed, and the server tombstone is authoritative
 
