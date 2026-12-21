@@ -2529,3 +2529,135 @@ val verifySourceRootsInventory =
         // the check is shown.
         commandLine("python3", judge.path, "--model", modelFile.get().asFile.path)
     }
+
+// ---------------------------------------------------------------------------
+// ktlintChanged / ktlintStaged (Gradle-native)
+// ---------------------------------------------------------------------------
+val changedLintPathsProvider =
+    providers
+        .exec {
+            workingDir(lintRoot)
+            commandLine(
+                "sh",
+                "-c",
+                "git merge-base HEAD origin/dev 2>/dev/null || git merge-base HEAD origin/main 2>/dev/null || git merge-base HEAD main 2>/dev/null",
+            )
+        }.standardOutput.asText
+        .flatMap { base ->
+            providers
+                .exec {
+                    workingDir(lintRoot)
+                    commandLine(
+                        "sh",
+                        "-c",
+                        "git diff --name-only -z ${base.trim()} HEAD; git diff --name-only -z --cached; git diff --name-only -z; git ls-files -z --others --exclude-standard",
+                    )
+                }.standardOutput.asText
+                .map { out ->
+                    out
+                        .split(
+                            '\u0000',
+                        ).filter { it.isNotEmpty() }
+                        .filter { it.endsWith(".kt") || it.endsWith(".kts") }
+                        .distinct()
+                }
+        }
+
+tasks.register("ktlintChanged") {
+    group = "verification"
+    description = "KtLint over changed files (merge-base + staged + unstaged + untracked)."
+    dependsOn(tasks.matching { it.name == "ktlintChanged" && it !== this })
+}
+
+tasks.register("ktlintStaged") {
+    group = "verification"
+    description = "KtLint over Git index blobs (staged content)."
+    dependsOn(tasks.matching { it.name == "ktlintStaged" && it !== this })
+    doFirst {
+        val root = project.rootProject.projectDir
+        val dir = root.resolve("build/ktlint-staged")
+        if (dir.exists()) dir.deleteRecursively()
+        dir.mkdirs()
+        // materialize staged kotlin files from git index
+        val proc =
+            ProcessBuilder(
+                "git",
+                "diff",
+                "--cached",
+                "--name-only",
+                "-z",
+                "--diff-filter=ACMR",
+            ).directory(root).start()
+        val out = proc.inputStream.readBytes().toString(Charsets.UTF_8)
+        proc.waitFor()
+        val paths = out.split('\u0000').filter { it.isNotEmpty() }.filter { it.endsWith(".kt") || it.endsWith(".kts") }
+        for (p in paths) {
+            val show = ProcessBuilder("git", "show", ":$p").directory(root).start()
+            val content = show.inputStream.readBytes()
+            show.waitFor()
+            val target = dir.resolve(p)
+            target.parentFile.mkdirs()
+            target.writeBytes(content)
+        }
+        // copy editorconfigs from repo
+        root.walkTopDown().filter { it.isFile && it.name == ".editorconfig" }.forEach { ec ->
+            val rel = ec.relativeTo(root)
+            val target = dir.resolve(rel)
+            target.parentFile.mkdirs()
+            ec.copyTo(target, overwrite = true)
+        }
+    }
+    doLast {
+        project.rootProject.projectDir
+            .resolve("build/ktlint-staged")
+            .deleteRecursively()
+    }
+}
+
+gradle.projectsEvaluated {
+    subprojects {
+        val moduleDir = projectDir
+        val checkoutRoot = project.rootProject.projectDir
+        val projectDirs = lintProjectDirs
+        val stagedDir = project.rootProject.projectDir.resolve("build/ktlint-staged")
+        val stagedOwnedFiles =
+            providers.provider {
+                if (!stagedDir.exists()) {
+                    emptyList<File>()
+                } else {
+                    stagedDir
+                        .walkTopDown()
+                        .filter {
+                            it.isFile && (
+                                it.name.endsWith(
+                                    ".kt",
+                                ) || it.name.endsWith(".kts")
+                            )
+                        }.filter { file ->
+                            projectDirs.firstOrNull { file.toPath().startsWith(it.toPath()) } == moduleDir
+                        }.toList()
+                }
+            }
+        tasks.register("ktlintStaged", org.jlleitschuh.gradle.ktlint.tasks.KtLintCheckTask::class.java) {
+            setSource(stagedOwnedFiles)
+        }
+    }
+}
+
+gradle.projectsEvaluated {
+    subprojects {
+        val moduleDir = projectDir
+        val checkoutRoot = project.rootProject.projectDir
+        val projectDirs = lintProjectDirs
+        val changedDir = project.rootProject.projectDir // use working tree files directly
+        val changedOwnedFiles =
+            changedLintPathsProvider.map { paths ->
+                paths.map { checkoutRoot.resolve(it) }.filter { file ->
+                    file.isFile && (projectDirs.firstOrNull { file.toPath().startsWith(it.toPath()) } == moduleDir)
+                }
+            }
+        tasks.register("ktlintChanged", org.jlleitschuh.gradle.ktlint.tasks.KtLintCheckTask::class.java) {
+            setSource(changedOwnedFiles)
+        }
+    }
+}
