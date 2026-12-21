@@ -1,6 +1,7 @@
 package com.singularity.todo.core.auth
 
 import com.singularity.todo.core.ids.IdGenerator
+import com.singularity.todo.core.sync.SyncIngressAddress
 
 /**
  * Where the app should talk to, and as whom.
@@ -18,7 +19,28 @@ import com.singularity.todo.core.ids.IdGenerator
  * something to protect here should read this paragraph and move on to the token
  * store, which is where the real secret is.
  */
-data class SupabaseConfig(val url: String, val anonKey: String) {
+data class SupabaseConfig(
+    val url: String,
+    val anonKey: String,
+    /**
+     * The address of the project's binary sync ingress, when it has one.
+     *
+     * The ingress is a separate service that stands between the app and
+     * PostgREST: PostgREST speaks JSON, and the app's binary wire speaks
+     * Protobuf. A project without an ingress has no binary wire at all, and
+     * that is an ordinary state - the same shape as "no project configured".
+     *
+     * Null therefore means "this project has no ingress", not "the ingress is
+     * broken": the app answers it by keeping to the wire it has.
+     *
+     * The address has to speak HTTPS, unless it names the machine itself: the
+     * binary wire sends the caller's bearer token to it, and a token that
+     * travels in the open is a session handed to whoever is on the wire. The
+     * rule lives in [SyncIngressAddress], and it is enforced both where the
+     * address is stored and immediately before a request goes out.
+     */
+    val ingressUrl: String? = null,
+) {
     init {
         require(url.isNotBlank()) { "supabase url must not be blank" }
         require(anonKey.isNotBlank()) { "supabase anon key must not be blank" }
@@ -64,6 +86,15 @@ class SupabaseConfigResolver(
         /** Keys in the secure store. Public on purpose — they are not secrets either. */
         const val KEY_URL = "supabase.url"
         const val KEY_ANON_KEY = "supabase.anon_key"
+
+        /**
+         * The key the ingress address is stored under.
+         *
+         * Not a secret either - an address is a place, not a credential - but it
+         * lives beside the project URL because it is the same thing: where this
+         * project's sync traffic goes.
+         */
+        const val KEY_INGRESS_URL = "sync.ingress_url"
     }
 
     /**
@@ -76,7 +107,11 @@ class SupabaseConfigResolver(
         val stored =
             store.read(KEY_URL)?.let { url ->
                 store.read(KEY_ANON_KEY)?.takeIf { it.isNotBlank() }?.let { anonKey ->
-                    SupabaseConfig(url = url, anonKey = anonKey)
+                    SupabaseConfig(
+                        url = url,
+                        anonKey = anonKey,
+                        ingressUrl = store.read(KEY_INGRESS_URL)?.trim()?.takeIf { it.isNotEmpty() },
+                    )
                 }
             }
         if (stored != null) return stored
@@ -98,8 +133,28 @@ class SupabaseConfigResolver(
         require(config.url.isNotBlank() && config.anonKey.isNotBlank()) {
             "refusing to store a half-configured supabase config"
         }
+        // The ingress address is checked BEFORE anything is written: an
+        // address that would carry the user's bearer token in the open is not
+        // a configuration that may be stored, and a half-stored one - the
+        // project written, the address refused - is a configuration the app
+        // would read as if it were complete.
+        val ingress = config.ingressUrl?.trim()?.takeIf { it.isNotEmpty() }
+        if (ingress != null) {
+            val refusal = SyncIngressAddress.refusal(ingress)
+            require(refusal == null) {
+                "refusing to store a sync ingress address that is not usable: $refusal."
+            }
+        }
         store.write(KEY_URL, config.url)
         store.write(KEY_ANON_KEY, config.anonKey)
+        if (ingress != null) {
+            store.write(KEY_INGRESS_URL, ingress)
+        } else {
+            // An empty ingress address is not an ingress that cannot be
+            // reached - it is no ingress, and leaving the old one behind would
+            // keep sending traffic to a service the user has just removed.
+            store.delete(KEY_INGRESS_URL)
+        }
     }
 
     /**
@@ -112,6 +167,7 @@ class SupabaseConfigResolver(
     suspend fun clear(store: SecureStorage) {
         store.delete(KEY_URL)
         store.delete(KEY_ANON_KEY)
+        store.delete(KEY_INGRESS_URL)
     }
 }
 
