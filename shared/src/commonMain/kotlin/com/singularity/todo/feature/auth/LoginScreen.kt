@@ -41,6 +41,7 @@ import singularity_todo.shared.generated.resources.auth_save
 import singularity_todo.shared.generated.resources.auth_server_config_help
 import singularity_todo.shared.generated.resources.auth_sign_in
 import singularity_todo.shared.generated.resources.auth_sign_up
+import singularity_todo.shared.generated.resources.auth_sync_ingress_url
 import singularity_todo.shared.generated.resources.auth_toggle_have_account
 import singularity_todo.shared.generated.resources.auth_toggle_no_account
 
@@ -74,7 +75,9 @@ fun LoginScreen(viewModel: AuthViewModel = koinViewModel()) {
     // would be invisible to exactly the people who have nothing to configure.
     if (state is AuthUiState.SignedOutWithNoServer) {
         ServerConfigForm(
-            onSave = { url, key -> viewModel.onIntent(AuthIntent.SaveServerConfig(url, key)) },
+            onSave = { url, key, ingress ->
+                viewModel.onIntent(AuthIntent.SaveServerConfig(url, key, ingress))
+            },
             onContinueOffline = { viewModel.onIntent(AuthIntent.ContinueOffline) },
         )
         return
@@ -203,11 +206,12 @@ fun LoginScreenEffects(
  */
 @Composable
 private fun ServerConfigForm(
-    onSave: (String, String) -> Unit,
+    onSave: (String, String, String?) -> Unit,
     onContinueOffline: () -> Unit,
 ) {
     val urlState = rememberTextFieldState()
     val anonKeyState = rememberTextFieldState()
+    val ingressState = rememberTextFieldState()
 
     Column(
         modifier =
@@ -249,10 +253,27 @@ private fun ServerConfigForm(
             lineLimits = TextFieldLineLimits.SingleLine,
         )
 
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // The binary ingress is optional, and the field says so: a project
+        // without one syncs over the JSON wire, and the app must not look
+        // broken to a user whose project simply does not have one.
+        OutlinedTextField(
+            state = ingressState,
+            label = { Text(stringResource(Res.string.auth_sync_ingress_url)) },
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag(TestTags.AUTH_SERVER_INGRESS_URL_INPUT),
+            lineLimits = TextFieldLineLimits.SingleLine,
+        )
+
         Spacer(modifier = Modifier.height(24.dp))
 
         Button(
-            onClick = { onSave(urlState.text.toString(), anonKeyState.text.toString()) },
+            onClick = {
+                onSave(urlState.text.toString(), anonKeyState.text.toString(), ingressState.text.toString())
+            },
             modifier =
                 Modifier
                     .fillMaxWidth()

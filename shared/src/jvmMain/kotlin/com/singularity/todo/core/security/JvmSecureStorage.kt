@@ -5,10 +5,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.DataInputStream
 import java.io.DataOutputStream
-import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
@@ -20,29 +18,32 @@ import javax.crypto.spec.SecretKeySpec
  * Strategy:
  *  1. On Linux: try `secret-tool` (libsecret/GNOME Keyring) first.
  *  2. On all JVM platforms: fall back to an AES-GCM encrypted file
- *     at `<root>/.config/singularity/secure.bin`.
+ *     at `<storageDirectory>/.config/singularity/secure.bin`.
  *
- * The AES-GCM fallback derives a key from `user.home` via PBKDF2 — no external deps.
+ * The AES-GCM fallback derives a key from the storage directory via PBKDF2 — no external deps.
  */
 @Suppress("TooManyFunctions")
 open class JvmSecureStorage(
     /**
      * The directory the fallback store is rooted at:
-     * `<applicationRoot>/.config/singularity/secure.bin`.
+     * `<storageDirectory>/.config/singularity/secure.bin`.
      *
-     * The platform module passes the root it was given, so a graph built on a temporary
-     * root reads and writes *that* root's key material, never the developer's. Without
-     * this the fallback file was the one JVM port with no root: every other binding in
-     * the module could be pointed at a temporary directory while this one still resolved
-     * against the process-global `user.home`, and a test that resolved it wrote into the
-     * real encrypted store. The default is the user's home, which is what
-     * `platformModule()` passes in production.
+     * The path is an argument, not something the store looks up: `user.home` is a
+     * process-global system property, so a store that resolved it inside its own
+     * constructor could only ever be pointed at ONE directory for the whole JVM. Two
+     * tests that each wanted their own store would race for that one property, and
+     * the loser read a file the winner had just encrypted under a different key — a
+     * corruption that was not there.
+     *
+     * The composition root decides the directory and hands it over: production passes
+     * the user's home, a test passes a temporary directory. The store therefore knows
+     * where it writes, and two stores in one JVM never share a directory.
      */
-    private val applicationRoot: File = File(System.getProperty("user.home")),
+    private val storageDirectory: Path,
 ) : SecureStoragePort {
     /** Open so test subclasses can direct the fallback file to a test-specific path. */
     protected open val fallbackFile: Path by lazy {
-        val dir = Paths.get(applicationRoot.absolutePath, ".config", "singularity")
+        val dir = storageDirectory.resolve(".config").resolve("singularity")
         Files.createDirectories(dir)
         dir.toFile().setReadable(false, false)
         dir.toFile().setWritable(false, false)
@@ -217,15 +218,16 @@ open class JvmSecureStorage(
     /**
      * The material the fallback key is derived from.
      *
-     * The default is the process-global `user.home` — the same material in
-     * production. It is a seam for one reason: `user.home` is global, and the
-     * test suite runs classes concurrently in one JVM, so a test that redirects
-     * it changes the key under a store that is in use. A write and the read
-     * that follows it would then derive two different keys, the read could not
-     * decrypt what the write encrypted, and the store would report corruption
-     * where there is none. A test that owns its store owns its key material.
+     * The default is the storage directory this store was given — the same material in
+     * production, where the directory IS the user's home, and a private one per store
+     * everywhere else. It is a seam for one reason: the key must follow the store, and
+     * a key derived from a process-global property follows whichever test changed that
+     * property last. A write and the read that follows it would then derive two
+     * different keys, the read could not decrypt what the write encrypted, and the
+     * store would report corruption where there is none. A test that owns its store
+     * owns its key material.
      */
-    protected open fun keyMaterial(): String = System.getProperty("user.home")!!
+    protected open fun keyMaterial(): String = storageDirectory.toAbsolutePath().toString()
 
     private fun regenerateKey(): SecretKeySpec {
         val bytes = ByteArray(32)

@@ -73,9 +73,9 @@ sealed class BackupPayloadError(message: String, cause: Throwable? = null) : Bac
      * does not keep. The archive is refused rather than read, and the refusal
      * happens before a byte of the payload is read.
      */
-    class UnsupportedContainerEncoding(val formatVersion: Int, val encoding: String) :
+    class UnsupportedContainerEncoding(val formatVersion: Int, val encoding: BackupPayloadEncoding) :
         BackupPayloadError(
-            "a container of version $formatVersion does not carry a '$encoding' payload",
+            "a container of version $formatVersion does not carry a '${encoding.wireName}' payload",
         )
 
     /** The payload's schema version is newer than this build's. */

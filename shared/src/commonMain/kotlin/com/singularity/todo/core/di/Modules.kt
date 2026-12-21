@@ -66,6 +66,11 @@ fun domainModule(fixedProfileId: ProfileId? = null): List<Module> =
         add(profileModule(fixedProfileId))
         add(coreModule())
         add(syncModule())
+        // The two wires the application can sync over, and the choice between
+        // them. Added to this list, NOT included: the choice is made per
+        // request, and an included module would put the binary wire in a
+        // child scope the sync engine could not see.
+        add(syncWiresModule())
         // The application-level workflows — the ones that coordinate several
         // features at once. The profile content reset is the first of them: it
         // reaches the tasks, the notes, the projects, the tags, the agenda views

@@ -113,6 +113,9 @@ SOURCE_ROOTS = [
     "mvi/src",
     "mvi-consumer/src",
     "pro/src",
+    "sync-proto/src",
+    "sync-ingress/src",
+    "sync-integration/src",
     "tools/unwritten-properties/src",
 ]
 
