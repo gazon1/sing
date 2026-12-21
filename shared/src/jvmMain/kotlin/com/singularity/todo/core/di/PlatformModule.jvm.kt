@@ -100,7 +100,7 @@ import java.io.File
  * Database layout mirrors `PlatformModule.android.kt`: one [AppDatabase] singleton, all
  * DAOs wired through Koin.
  */
-actual fun platformModule(): Module = jvmPlatformModule(applicationRoot = File(System.getProperty("user.home")))
+actual fun platformModule(): Module = jvmPlatformModule(applicationRoot = resolveApplicationRoot())
 
 /**
  * The JVM platform bindings, with every file rooted at [applicationRoot].
@@ -245,7 +245,10 @@ fun jvmPlatformModule(applicationRoot: File): Module =
 
         // ─── Platform Ports ────────────────────────────────────────────────
 
-        single<SecureStoragePort> { JvmSecureStorage() }
+        // The secure store's directory is the root this module was given, not a
+        // property read inside the store: `user.home` is process-global, so a store
+        // that resolved it itself could only ever point at one directory per JVM.
+        single<SecureStoragePort> { JvmSecureStorage(storageDirectory = applicationRoot.toPath()) }
 
         // The cryptography of the encrypted backup archive. The JDK's providers, so the
         // desktop adds no dependency for it — see `ArchiveCrypto`.

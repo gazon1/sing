@@ -493,6 +493,7 @@
     <string name="auth_server_config_help">Paste the project URL and the anon key from your Supabase project settings. The anon key is publishable, not a secret.</string>
     <string name="auth_project_url">Project URL</string>
     <string name="auth_anon_key_publishable">Anon key (publishable)</string>
+    <string name="auth_sync_ingress_url">Sync ingress URL (optional)</string>
     <string name="auth_save">Save</string>
     <string name="auth_continue_without_account">Continue without an account</string>
     <string name="action_delete">Delete</string>

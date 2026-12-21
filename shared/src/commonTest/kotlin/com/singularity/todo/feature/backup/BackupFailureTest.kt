@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.backup
 
 import com.singularity.todo.core.backup.ArchiveEnvelopeError
+import com.singularity.todo.core.backup.BackupPayloadEncoding
 import com.singularity.todo.core.backup.BackupPayloadError
 import com.singularity.todo.core.backup.BackupStorageError
 import com.singularity.todo.core.backup.EntityCounts
@@ -233,7 +234,8 @@ class BackupFailureTest {
                 BackupPayloadError.MissingPayloadEntry("payload.pb") to MISSING_PAYLOAD_ENTRY,
                 BackupPayloadError.AmbiguousPayloadEntries(listOf("payload.json", "payload.pb")) to
                     AMBIGUOUS_PAYLOAD_ENTRIES,
-                BackupPayloadError.UnsupportedContainerEncoding(2, "json") to UNSUPPORTED_CONTAINER_ENCODING,
+                BackupPayloadError.UnsupportedContainerEncoding(2, BackupPayloadEncoding.JSON) to
+                    UNSUPPORTED_CONTAINER_ENCODING,
             )
 
         val failures =

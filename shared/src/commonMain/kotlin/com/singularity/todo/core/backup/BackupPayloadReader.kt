@@ -39,9 +39,8 @@ internal object BackupPayloadReader {
     ): BackupPayload {
         val payload =
             when (manifest.payloadEncoding) {
-                "", BackupPayloadEncoding.JSON.wireName -> decodeJsonPayload(manifest, payloadBytes)
-                BackupPayloadEncoding.PROTOBUF.wireName -> decodeProtobufPayload(manifest, payloadBytes)
-                else -> throw BackupPayloadError.UnknownPayloadEncoding(manifest.payloadEncoding)
+                BackupPayloadEncoding.JSON -> decodeJsonPayload(manifest, payloadBytes)
+                BackupPayloadEncoding.PROTOBUF -> decodeProtobufPayload(manifest, payloadBytes)
             }
         requireSameRowShape(manifest, payload)
         return payload

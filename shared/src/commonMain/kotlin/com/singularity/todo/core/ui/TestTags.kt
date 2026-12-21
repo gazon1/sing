@@ -86,6 +86,7 @@ object TestTags {
     const val AUTH_BACK_BUTTON = "auth_back_button"
     const val AUTH_SERVER_URL_INPUT = "auth_server_url_input"
     const val AUTH_SERVER_KEY_INPUT = "auth_server_key_input"
+    const val AUTH_SERVER_INGRESS_URL_INPUT = "auth_server_ingress_url_input"
     const val AUTH_SAVE_SERVER_BUTTON = "auth_save_server_button"
 
     // ─── Attach Account (local session → signed-in) ─────────────────────────

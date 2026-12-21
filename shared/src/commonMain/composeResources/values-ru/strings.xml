@@ -481,6 +481,7 @@
     <string name="auth_server_config_help">Вставьте URL проекта и анонимный ключ из настроек проекта Supabase. Анонимный ключ публичный, не секрет.</string>
     <string name="auth_project_url">URL проекта</string>
     <string name="auth_anon_key_publishable">Анонимный ключ (публичный)</string>
+    <string name="auth_sync_ingress_url">URL бинарного входа синхронизации (необязательно)</string>
     <string name="auth_save">Сохранить</string>
     <string name="auth_continue_without_account">Продолжить без аккаунта</string>
     <string name="action_delete">Удалить</string>

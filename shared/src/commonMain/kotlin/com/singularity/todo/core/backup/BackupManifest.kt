@@ -17,8 +17,13 @@ data class BackupManifest(
      *
      * This is how the reader is routed — never by what the bytes look like.
      * Empty is a legacy manifest, and a legacy payload is JSON.
+     *
+     * The word is a word on the wire, and an enum in the code: the reader
+     * cannot be routed by a string nobody checked, and every place that asks
+     * which encoding an archive is in asks it of a type that has two answers.
+     * An encoding nobody knows is refused where the manifest is read.
      */
-    val payloadEncoding: String = BackupPayloadEncoding.JSON.wireName,
+    val payloadEncoding: BackupPayloadEncoding = BackupPayloadEncoding.JSON,
     /**
      * The version of the payload's own schema — the shape of the wire format.
      *
