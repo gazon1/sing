@@ -1,6 +1,7 @@
 package com.singularity.todo.core.backup
 
 import com.singularity.todo.core.serialization.StableJson
+import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -15,6 +16,7 @@ import kotlin.test.assertTrue
  * and the reader refuses a word nobody knows rather than reading the bytes
  * as one of the two it does know.
  */
+@Tag("fast")
 class BackupManifestEncodingTest {
     @Test
     fun `the manifest carries the word the archives carry`() {
