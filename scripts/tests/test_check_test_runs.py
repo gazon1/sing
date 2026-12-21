@@ -197,6 +197,35 @@ class TestFreshness(unittest.TestCase):
             finally:
                 ctr.ROOT = saved
 
+    def test_agp_pre_compile_unit_test_variant_is_not_restored_evidence(self):
+        """Regression from CI run 50807673341 (PR #3843).
+
+        AGP names the unit-test pre-compile task
+        `javaPreCompile<Variant>UnitTest`. It is a compile task and is
+        legitimately restored FROM-CACHE, but its name ends in the
+        `...UnitTest` component suffix. The old start-anchored `compile*`
+        lookahead missed the mid-name `PreCompile` verb, so the gate reported a
+        benign compilation cache hit as restored test evidence and failed both
+        count-check invocations (jvm/desktop and android-host) in the JVM tests
+        job. A real restored test task in the same log must still be reported,
+        so the fix does not simply silence every FROM-CACHE line.
+        """
+        saved = ctr.ROOT
+        with tempfile.TemporaryDirectory() as temporary:
+            ctr.ROOT = pathlib.Path(temporary)
+            try:
+                log = ctr.ROOT / "build.log"
+                log.write_text(
+                    "> Task :androidApp:javaPreCompileDebugUnitTest FROM-CACHE\n"
+                    "> Task :tools:example:integrationTest FROM-CACHE\n"
+                )
+                self.assertEqual(
+                    {"tools:example:integrationTest"},
+                    ctr.parse_gradle_log_outcomes(log)["FROM-CACHE"],
+                )
+            finally:
+                ctr.ROOT = saved
+
     def test_restored_reports_cannot_satisfy_fresh_execution_evidence(self):
         saved = (ctr.ROOT, ctr.BASELINE, ctr.SOURCE_SETS, ctr.EXPECTED_CLASS_SOURCES, sys.argv)
         with tempfile.TemporaryDirectory() as temporary:

@@ -203,14 +203,49 @@ _TASK_PATH_TO_LABEL: dict[str, str] = {
 #: "> Task :shared:jvmTest UP-TO-DATE"
 #: "> Task :desktopApp:test FROM-CACHE"
 TASK_OUTCOME_RE = re.compile(r"^> Task (?P<path>:[\w:.-]+)\s+(?P<outcome>UP-TO-DATE|FROM-CACHE)\s*$")
-# Standard JVM/KMP/AGP test task names. Custom Test task names are detected
-# by the run manifest written by the root build convention for every Test task.
-# Fallback catches common custom names ending with Test/Tests, but never
-# compile/generate tasks.
+# Positive shape of a test execution task name. The explicit alternatives are
+# the JVM/KMP/AGP tasks this gate has floors for; the last alternative is the
+# fallback for custom Test tasks (`integrationTest`, `uiTests`, ...). Whether a
+# name that ends in Test/Tests actually RUNS tests is a separate question — see
+# is_test_execution_task_name(): the suffix alone also matches AGP pre-compile
+# tasks whose unit-test component is named `...UnitTest`.
 TEST_TASK_NAME_RE = re.compile(
     r"(?:test|jvmTest|archTest|testAndroidHostTest|test\w+UnitTest"
-    r"|(?!(?:compile|generate)[A-Z])\w+(?:Test|Tests))"
+    r"|\w+(?:Test|Tests))"
 )
+
+# Build-action verbs that mark a task as compilation/code generation rather
+# than test execution, as whole lowercased camelCase segments. The fallback has
+# always excluded compile*/generate* tasks; matching whole segments rather than
+# a start-anchored prefix also catches AGP's `javaPreCompile<Variant>` naming,
+# where the verb sits behind the `javaPre` prefix and the task still ends in the
+# variant's `UnitTest`. Whole-segment (not substring) matching keeps a suite FOR
+# a compiler, e.g. `compilerTest`, classified as a test task.
+NON_TEST_TASK_VERBS = frozenset({"compile", "generate"})
+
+_CAMEL_SEGMENT_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
+
+
+def is_test_execution_task_name(task: str) -> bool:
+    """Whether an unknown FROM-CACHE task path names a test executor.
+
+    The log carries only the task path and its outcome, never the Gradle task
+    type, so the type is inferred from the name. A name ending in Test/Tests is
+    the positive signal; a compile/codegen verb as a complete camelCase segment
+    is the negative one.
+
+    The negative check is position-independent on purpose. A start-anchored
+    `compile*`/`generate*` lookahead missed `javaPreCompileDebugUnitTest`: AGP
+    names the unit-test pre-compile task `javaPreCompile` + the `DebugUnitTest`
+    component, so the compile verb is mid-name while the whole name still ends
+    in `Test`. That task is cacheable and legitimately restored FROM-CACHE;
+    flagging it as restored test evidence failed the whole JVM job on a benign
+    compilation cache hit (CI run 50807673341).
+    """
+    if not TEST_TASK_NAME_RE.fullmatch(task):
+        return False
+    segments = (segment.lower() for segment in _CAMEL_SEGMENT_RE.findall(task))
+    return not any(segment in NON_TEST_TASK_VERBS for segment in segments)
 
 
 def parse_gradle_log_outcomes(log_path: pathlib.Path) -> dict[str, set[str]]:
@@ -231,7 +266,12 @@ def parse_gradle_log_outcomes(log_path: pathlib.Path) -> dict[str, set[str]]:
                 if any(part in ("", ".", "..") for part in [*project, task]):
                     continue
                 reports = ROOT.joinpath(*project, "build", "test-results", task)
-                if (TEST_TASK_NAME_RE.fullmatch(task)
+                # The manifest is authoritative: the root Test convention writes
+                # one only for Test tasks. The name heuristic is the fallback for
+                # a cached Test task outside that convention (no manifest), and it
+                # must not flag a restored compile/codegen task such as AGP's
+                # `javaPreCompileDebugUnitTest`.
+                if (is_test_execution_task_name(task)
                         or (reports / "run-manifest.properties").is_file()):
                     outcomes[outcome].add(path.removeprefix(":"))
     return outcomes
