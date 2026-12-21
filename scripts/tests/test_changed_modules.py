@@ -161,6 +161,23 @@ class PlanTest(unittest.TestCase):
         self.assertIn(':detekt-rules:test', tasks)
         self.assertIn(changed.GATE_LANE, tasks)
 
+    def test_a_change_in_the_pkl_codegen_plugin_runs_its_tests(self):
+        """The plugin is applied by `:shared` — its own tests are the guarantee.
+
+        The plugin is an INCLUDED build, so its test task is not addressable
+        as `:pkl:test`; the root build holds a bridge task, and the bridge is
+        the name the plan names.
+        """
+        tasks, reasons = changed.plan([
+            'build-logic/pkl/src/main/kotlin/com/singularity/todo/pkl/PklCodegenPlugin.kt',
+        ])
+
+        self.assertIn(':pklPluginTest', tasks)
+        self.assertTrue(
+            any('Pkl codegen plugin' in reason for reason in reasons),
+            'the plan has to say why the plugin tests run',
+        )
+
     def test_a_path_no_module_owns_runs_nothing(self):
         tasks, reasons = changed.plan(['README.md'])
 
