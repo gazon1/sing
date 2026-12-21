@@ -123,6 +123,12 @@ jobs:
               - 'config/**'
               - '.github/**'
               - '.githooks/**'
+              # The migration corpus is an input of the gates that read it:
+              # the allowlist gate reads the table the migrations create out
+              # of it, and the seed beside it says what the table holds. A
+              # change to a migration file has to reach the lane that reads
+              # them.
+              - 'infra/supabase/migrations/**'
             android:
               - 'androidApp/**'
               - 'shared/src/android*/**'
@@ -553,12 +559,15 @@ jobs:
         run: python3 scripts/check-suppression-intent.py
       - name: coverage holes did not grow
         run: python3 scripts/check-traceability-ratchet.py
-      - name: supabase schema is self-consistent
-        run: python3 scripts/check-supabase-schema-integrity.py
       - name: sync allowlist seed matches contract
         run: python3 scripts/check-sync-allowlist-regenerated.py
       - name: workflow steps keep their exit status
         run: python3 scripts/check-workflow-exit-status.py
+      # The evidence of a run names the commit of the tree that was tested.
+      # A workflow that names another commit produces an index about a tree
+      # nobody ran anything against.
+      - name: the evidence names the commit of the event
+        run: python3 scripts/check-evidence-commit.py
       # Release bookkeeping, not a source invariant. The check reads the
       # committed release snapshot and asks whether the releases recorded in it
       # describe themselves -- their assets, their manifest, their checksums.
@@ -967,6 +976,10 @@ jobs:
   quick:
     name: Affected tests
     runs-on: ubuntu-24.04
+    # The lane is the affected tests and the checks that go with them. It does
+    # NOT run the migration suite: that suite is the merge lane's verdict (it
+    # needs Docker, it pulls a 2.9 GB image and it starts five containers), and
+    # a lane that carries it pays for it on every pull request.
     timeout-minutes: 25
     needs: [changes]
     # The fast signal runs on dev PRs only. A dev -> main PR runs the full

@@ -178,6 +178,9 @@ class AgendaViewModelTest {
             TaskReminderCleanup(
                 scheduler = reminderScheduler,
                 reminderRepo = reminderRepo,
+                unitOfWork =
+                    com.singularity.todo.test.fakes
+                        .FakeUnitOfWork(),
                 coordinator = reminderMutationCoordinator,
             ),
         currentUser = fakeCurrentUser,
@@ -707,7 +710,8 @@ class AgendaViewModelTest {
     fun `deleting cancels the task's reminders`() =
         withVm { vm ->
             fakeRepo.seed(task("t1", "Doomed"))
-            val cancelled = mutableListOf<TaskId>()
+            fakeReminderRepo.seed(reminder("r1", "t1"))
+            val cancelled = mutableListOf<ReminderId>()
             val scoped =
                 createVmIn { scope ->
                     AgendaViewModel(
@@ -724,21 +728,24 @@ class AgendaViewModelTest {
             scoped.onIntent(AgendaIntent.TaskDeleteClicked(TaskId("t1")))
             runCurrent()
 
-            assertEquals(listOf(TaskId("t1")), cancelled, "a deleted task must not keep notifying")
+            assertEquals(listOf(ReminderId("r1")), cancelled, "a deleted task must not keep notifying")
             assertNotNull(archivedAt("t1"))
         }
 
     /**
-     * `cancelByTask` returns `Unit` and hands back no `Reminder` spec, so a failed
-     * delete cannot restore what it cancelled without a repository API change. The
-     * accepted trade: a reminder never outlives its task; a lost reminder is
-     * recoverable, a zombie reminder is not. Pinned so the choice stays visible.
+     * #3873: the reminder-row delete and the task write are one database transaction,
+     * and alarm cancellation runs only after the commit. A failed task write therefore
+     * does NOT cancel the alarm: the transaction rolls back (against Room the rows are
+     * restored — see `TaskReminderCleanupAtomicityTest`), and the post-commit cancellation
+     * is never reached. The in-memory fake has no real rollback, so the fake-level
+     * observable is that no alarm was cancelled and the failure is reported.
      */
     @Test
-    fun `a failed delete after a successful cancel leaves the task without its reminder`() =
+    fun `a failed task write does not cancel the alarm and reports the failure`() =
         withVm { vm ->
             fakeRepo.seed(task("t1", "Doomed"))
-            val cancelled = mutableListOf<TaskId>()
+            fakeReminderRepo.seed(reminder("r1", "t1"))
+            val cancelled = mutableListOf<ReminderId>()
             val scoped =
                 createVmIn { scope ->
                     AgendaViewModel(
@@ -759,7 +766,11 @@ class AgendaViewModelTest {
                 scoped.onIntent(AgendaIntent.TaskDeleteClicked(TaskId("t1")))
                 runCurrent()
 
-                assertEquals(listOf(TaskId("t1")), cancelled)
+                assertEquals(
+                    emptyList<ReminderId>(),
+                    cancelled,
+                    "no alarm is cancelled before the transaction commits",
+                )
                 assertNull(archivedAt("t1"), "the task survives a rejected delete")
                 assertNull(scoped.pendingDelete.value)
                 assertTrue(events.any { it is AgendaUiEvent.ShowError })
@@ -768,7 +779,7 @@ class AgendaViewModelTest {
             }
         }
 
-    private fun recordingScheduler(sink: MutableList<TaskId>) =
+    private fun recordingScheduler(sink: MutableList<ReminderId>) =
         object : ReminderScheduler {
             override val isSupported: Boolean = true
 
@@ -777,15 +788,15 @@ class AgendaViewModelTest {
             override suspend fun cancel(
                 id: ReminderId,
                 userId: UserId,
-            ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
+            ): ReminderCancelOutcome {
+                sink += id
+                return ReminderCancelOutcome.Cancelled
+            }
 
             override suspend fun cancelByTask(
                 taskId: TaskId,
                 userId: UserId,
-            ): ReminderCancelOutcome {
-                sink += taskId
-                return ReminderCancelOutcome.Cancelled
-            }
+            ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
         }
 
     /** A reminder of [taskId], so the cleanup has a row to remove. */

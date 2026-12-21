@@ -35,12 +35,14 @@ spec.loader.exec_module(mod)
 PROFILES = """\
 fast=shared:jvmTest,desktopApp:test
 full=shared:jvmTest,desktopApp:test
+migrations=integration-tests:test
 device=androidApp:connectedDebugAndroidTest
 e2e=maestro:flows
-all=shared:jvmTest,desktopApp:test,androidApp:connectedDebugAndroidTest,maestro:flows
+all=shared:jvmTest,desktopApp:test,integration-tests:test,androidApp:connectedDebugAndroidTest,maestro:flows
 
 fast.tier: jvm
 full.tier: jvm
+migrations.tier: jvm
 device.tier: android
 e2e.tier: maestro
 all.tier: all
@@ -50,12 +52,14 @@ full.population: full
 
 fast.reported: shared:jvmTest,desktopApp:test
 full.reported: shared:jvmTest,desktopApp:test
+migrations.reported: integration-tests:test
 device.reported: androidApp:connectedDebugAndroidTest
 e2e.reported: maestro:flows
-all.reported: shared:jvmTest,desktopApp:test,androidApp:connectedDebugAndroidTest,maestro:flows
+all.reported: shared:jvmTest,desktopApp:test,integration-tests:test,androidApp:connectedDebugAndroidTest,maestro:flows
 
 fast.reports: **/build/test-results/**/*.xml
 full.reports: **/build/test-results/**/*.xml
+migrations.reports: **/build/test-results/**/*.xml
 device.reports: androidApp/build/outputs/androidTest-results/**/*.xml
 e2e.reports: build/maestro-results/**/*.xml
 all.reports: **/build/test-results/**/*.xml,androidApp/build/outputs/androidTest-results/**/*.xml,build/maestro-results/**/*.xml
@@ -70,6 +74,7 @@ SETTINGS = """\
 include(":shared")
 include(":desktopApp")
 include(":androidApp")
+include(":integration-tests")
 """
 
 WORKFLOW = """\
@@ -89,6 +94,25 @@ HK = """\
 }
 """
 
+#: The merge lane: the suite that applies the migrations to a real PostgreSQL
+#: runs here and nowhere else. The gate reads every workflow of the tree, so
+#: the fake repository has to carry this one too — a task that no workflow
+#: runs is a task the gate has to report.
+MERGE_WORKFLOW = """\
+name: supabase migrations
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+jobs:
+  migrations:
+    if: github.event.pull_request.merged == true && github.event.pull_request.head.ref == 'dev'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: migrations
+        run: ./gradlew :integration-tests:test -Pcoverage.enabled=false
+"""
+
 #: The instrumented tier is driven by a script, not by a Gradle invocation in
 #: the workflow — so the script has to mention the task for the gate to see
 #: that somebody runs it.
@@ -104,6 +128,7 @@ DEFAULT_SOURCE_SETS = {
     "shared": ("jvmTest",),
     "desktopApp": ("test",),
     "androidApp": ("androidTest",),
+    "integration-tests": ("test",),
 }
 
 
@@ -116,6 +141,7 @@ class FakeRepo:
         populations: str = POPULATIONS,
         settings: str = SETTINGS,
         workflow: str = WORKFLOW,
+        merge_workflow: str = MERGE_WORKFLOW,
         hk: str = HK,
         runner: str | None = RUNNER_SCRIPT,
         source_sets: dict[str, tuple[str, ...]] | None = None,
@@ -129,6 +155,9 @@ class FakeRepo:
         (self.root / "config" / "test-populations.properties").write_text(populations, encoding="utf-8")
         (self.root / "settings.gradle.kts").write_text(settings, encoding="utf-8")
         (self.root / ".github" / "workflows" / "ci.yml").write_text(workflow, encoding="utf-8")
+        (self.root / ".github" / "workflows" / "supabase-migrations.yml").write_text(
+            merge_workflow, encoding="utf-8"
+        )
         (self.root / "hk.pkl").write_text(hk, encoding="utf-8")
         if runner is not None:
             (self.root / "scripts" / "run-android-ui-tests.py").write_text(runner, encoding="utf-8")
@@ -230,7 +259,8 @@ class ProfilesGateTest(unittest.TestCase):
 
     def test_all_must_be_the_union_of_the_others(self) -> None:
         profiles = PROFILES.replace(
-            "all=shared:jvmTest,desktopApp:test,androidApp:connectedDebugAndroidTest,maestro:flows",
+            "all=shared:jvmTest,desktopApp:test,integration-tests:test,"
+            "androidApp:connectedDebugAndroidTest,maestro:flows",
             "all=shared:jvmTest,desktopApp:test,androidApp:connectedDebugAndroidTest",
         )
         violations = FakeRepo(profiles=profiles).violations()
@@ -274,7 +304,8 @@ class ProfilesGateTest(unittest.TestCase):
 
     def test_a_task_nobody_runs_is_a_finding(self) -> None:
         profiles = PROFILES.replace(
-            "all=shared:jvmTest,desktopApp:test,androidApp:connectedDebugAndroidTest,maestro:flows",
+            "all=shared:jvmTest,desktopApp:test,integration-tests:test,"
+            "androidApp:connectedDebugAndroidTest,maestro:flows",
             "all=shared:jvmTest,desktopApp:test,androidApp:connectedDebugAndroidTest,maestro:flows,"
             "shared:archTest",
         )

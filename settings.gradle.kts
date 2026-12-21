@@ -560,6 +560,11 @@ kover {
         ":adr-cli",
         ":tools:unwritten-properties",
         ":import-cli",
+        // The integration suite: it holds no production code, only tests that
+        // apply the migrations to a real PostgreSQL. Its classes would enter
+        // the coverage denominator as uncovered application code, and the
+        // floors are about the application.
+        ":integration-tests",
         // The test fixtures of `:shared` (#2686). A double is not application code,
         // and the report would score it 0% while the reader assumes the app is
         // measured. The fixtures are exercised by the tests of the modules that use
@@ -656,6 +661,10 @@ include(":mcp-server")
 include(":adr-cli")
 include(":import-cli")
 include(":detekt-rules")
+// The migrations, applied to a real PostgreSQL. A module of its own: it needs
+// Docker, it needs the Supabase CLI, and it holds no application code — so it
+// is neither in the application's coverage nor in its lint population.
+include(":integration-tests")
 // A KSP processor, its own module: a detekt rule is handed one file at a
 // time and this question spans files. Not yet applied to :shared.
 include(":tools:unwritten-properties")

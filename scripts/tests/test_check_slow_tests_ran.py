@@ -268,5 +268,53 @@ class SlowTestsRanTest(unittest.TestCase):
         self.assertEqual(([], ["com.singularity.todo.SlowTest"]), mod.find_problems(self.root, self.mapping))
 
 
+    # ── the lanes ─────────────────────────────────────────────────────────────
+
+    def test_the_ordinary_lane_does_not_owe_the_migration_suite(self) -> None:
+        source = self.root / 'integration-tests' / 'src' / 'test' / 'kotlin'
+        source.mkdir(parents=True)
+        (source / 'SlowTest.kt').write_text(SLOW_SOURCE, encoding='utf-8')
+
+        problems, checked = mod.find_problems(self.root, 'ordinary')
+
+        self.assertEqual([], problems)
+        self.assertEqual([], checked)
+
+    def test_the_merge_lane_owes_the_migration_suite(self) -> None:
+        source = self.root / 'integration-tests' / 'src' / 'test' / 'kotlin'
+        source.mkdir(parents=True)
+        (source / 'SlowTest.kt').write_text(SLOW_SOURCE, encoding='utf-8')
+
+        problems, checked = mod.find_problems(self.root, 'merge')
+
+        self.assertEqual(1, len(problems))
+        self.assertIn('no report', problems[0])
+        self.assertEqual([], checked)
+
+    def test_the_merge_lane_is_happy_with_a_report_of_its_own(self) -> None:
+        source = self.root / 'integration-tests' / 'src' / 'test' / 'kotlin'
+        source.mkdir(parents=True)
+        (source / 'SlowTest.kt').write_text(SLOW_SOURCE, encoding='utf-8')
+        results = self.root / 'integration-tests' / 'build' / 'test-results' / 'test'
+        results.mkdir(parents=True)
+        (results / 'TEST-com.singularity.todo.SlowTest.xml').write_text(
+            SUITE.format(name='com.singularity.todo.SlowTest', skipped=0), encoding='utf-8'
+        )
+
+        problems, checked = mod.find_problems(self.root, 'merge')
+
+        self.assertEqual([], problems)
+        self.assertEqual(['com.singularity.todo.SlowTest'], checked)
+
+    def test_every_test_root_with_a_slow_class_is_mapped(self) -> None:
+        repo = pathlib.Path(__file__).resolve().parent.parent.parent
+
+        mapped = {source for source, _ in mod.SOURCES}
+        mapped |= {source for source, _ in mod.MERGE_SOURCES}
+
+        unmapped = mod.unmapped_slow_classes(repo, mapped)
+
+        self.assertEqual([], unmapped)
+
 if __name__ == '__main__':
     unittest.main()

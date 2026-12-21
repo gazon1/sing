@@ -266,6 +266,55 @@ class JvmReminderSchedulerEnsureArmedTest {
         }
 
     /**
+     * A stale timer is replaced even when the delivery service is unavailable.
+     *
+     * #3707: the timer is armed for an obsolete moment and the `.service` of the same unit is
+     * loaded but not running — the Desktop delivery service is currently down. The old timer no
+     * longer represents the row, so it is replaced rather than preserved merely because
+     * delivery is unavailable. This is a scheduling result ([ReminderArming.Outcome.Armed]),
+     * not a claim that a notification was or can be delivered; notification capability is a
+     * separate concern (#3632). The replacement is armed for the *current* row moment, not the
+     * stale one. A replacement that cannot be confirmed still throws and is not reported as
+     * armed (`a failed creation is not an armed alarm`).
+     */
+    @Test
+    fun `a stale timer is replaced when the delivery service is unavailable`() =
+        runTest {
+            val r = reminder()
+            val staleFireAt = r.fireAt - 60_000L
+            val host =
+                ScriptedHost(
+                    timerIsActiveExit = 0,
+                    // The delivery service of the same unit is loaded but not running: the
+                    // Desktop delivery path is currently unavailable.
+                    serviceIsActiveExit = ScriptedHost.IS_ACTIVE_INACTIVE,
+                    shownExecStart = execStartFor(r, armedFireAt = staleFireAt),
+                )
+
+            val outcome = scheduler(host).ensureArmed(r)
+
+            assertEquals(ReminderArming.Outcome.Armed, outcome)
+            assertTrue(host.stopped, "the stale timer must be stopped: ${host.calls}")
+            assertTrue(host.armed, "the replacement timer must be created: ${host.calls}")
+            val run = host.calls.first { it.getOrNull(0) == "systemd-run" }
+            val argv = run.joinToString(" ")
+            assertTrue(
+                argv.contains("--on-calendar=@${r.fireAt / 1000}"),
+                "the replacement must use the current fire moment, not the stale $staleFireAt: $argv",
+            )
+            assertTrue(
+                argv.contains(
+                    "${JvmReminderFireCommand.COMMAND} ${r.id.value} ${r.userId.value} ${r.fireAt}",
+                ),
+                "the unit argv must name the current moment ${r.fireAt}, not $staleFireAt: $argv",
+            )
+            assertFalse(
+                argv.contains(staleFireAt.toString()),
+                "the replacement argv must not carry the stale moment $staleFireAt: $argv",
+            )
+        }
+
+    /**
      * A unit that belongs to another reminder is not trusted, even at the right moment.
      *
      * The check is about the reminder and the moment together: a unit whose command line
