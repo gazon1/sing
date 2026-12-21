@@ -622,34 +622,77 @@ class PklCodegenPluginTest {
      * The toolchain is an input of the tasks, and a test that cannot change
      * it proves nothing about that. A machine with only one JDK has no second
      * toolchain to change to, and the test says so instead of pretending.
+     *
+     * Only the JDKs of `/usr/lib/jvm` are looked at: that is where the build
+     * looks for them too. The JDKs the machine downloaded for Gradle live in
+     * the Gradle home of the machine, and the build of the test runs with a
+     * Gradle home of its own — a JDK the build cannot see is no toolchain to
+     * change to.
      */
     private fun otherJdk(): Pair<Int, File>? {
         val current = System.getProperty("java.specification.version").toInt()
-        val roots =
-            listOf(
-                File(System.getProperty("user.home"), ".gradle/jdks"),
-                File("/usr/lib/jvm"),
-            )
-        roots.forEach { root ->
-            root.listFiles()?.forEach { candidate ->
-                val release = File(candidate, "release")
-                if (!release.isFile) {
-                    return@forEach
+        val candidates: Sequence<File> = File("/usr/lib/jvm").listFiles()?.asSequence() ?: emptySequence()
+        return candidates
+            .mapNotNull { candidate ->
+                // A toolchain is a JDK and not a runtime: a directory with a
+                // runtime in it is not a toolchain the build can answer to.
+                if (!File(candidate, "bin/java").isFile || !File(candidate, "bin/javac").isFile) {
+                    return@mapNotNull null
                 }
-                val version =
-                    release
-                        .readLines()
-                        .firstOrNull { it.startsWith("JAVA_VERSION=") }
-                        ?.substringAfter('"')
-                        ?.substringBefore('"')
-                        ?.substringBefore('.')
-                        ?.toIntOrNull()
-                        ?: return@forEach
-                if (version != current) {
-                    return version to candidate
-                }
-            }
+                val major = javaMajorOf(File(candidate, "release")) ?: return@mapNotNull null
+                major to candidate
+            }.filter { (major, _) -> major in USABLE_TOOLCHAIN_JAVA && major != current }
+            .minByOrNull { (major, _) -> major }
+    }
+
+    /**
+     * The major version a JDK answers to, read from its `release` file.
+     *
+     * The version of the legacy scheme is written `1.8.0_514`, and reading
+     * only the first component of it yields `1` — a version no JDK has and
+     * no toolchain can be asked for. The legacy scheme names the major
+     * version in its second component.
+     */
+    private fun javaMajorOf(release: File): Int? {
+        if (!release.isFile) {
+            return null
         }
-        return null
+        val version =
+            release
+                .readLines()
+                .firstOrNull { it.startsWith("JAVA_VERSION=") }
+                ?.substringAfter('"')
+                ?.substringBefore('"')
+                ?: return null
+        return javaMajorOf(version)
+    }
+
+    /** The major version of a JDK version string, or null when it names none. */
+    private fun javaMajorOf(version: String): Int? {
+        val parts = version.split('.')
+        val first = parts.firstOrNull()?.toIntOrNull() ?: return null
+        return if (first == 1) parts.getOrNull(1)?.toIntOrNull() else first
+    }
+
+    @Test
+    fun `the major version of a JDK is read from its version string`() {
+        assertEquals(8, javaMajorOf("1.8.0_514"), "the legacy scheme names the major version second")
+        assertEquals(11, javaMajorOf("11.0.33+1"), "the modern scheme names the major version first")
+        assertEquals(17, javaMajorOf("17.0.21+2"), "the modern scheme names the major version first")
+        assertEquals(21, javaMajorOf("21"), "a bare version names the major version")
+        assertTrue(javaMajorOf("openjdk") == null, "a version that names no number has no major version")
+        assertTrue(javaMajorOf("1.8") == 8, "the legacy scheme may name the major version alone")
+    }
+
+    private companion object {
+        /**
+         * The Java versions the build can be asked for as a toolchain.
+         *
+         * The build runs on a modern JDK and cannot compile with a toolchain
+         * older than the oldest one it supports, so a JDK of that age is not
+         * a second toolchain to change to — it is a version no build will
+         * answer to.
+         */
+        private val USABLE_TOOLCHAIN_JAVA = 17..25
     }
 }

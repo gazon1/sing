@@ -530,6 +530,19 @@ kover {
     // and its own suite still runs (`scripts/changed-modules.py` maps the
     // module to `:import-cli:test`).
     skipProjects(
+        // The sync protocol's Protobuf modules, #3755 #3756 #3757. The
+        // contract, the ingress service and the PostgreSQL proof are the
+        // TRANSPORT, not the application: the report of the app must not score
+        // a measurement of the wire the app happens to speak.
+        //
+        // They are FIRST in this list on purpose. The gate that reads this
+        // list reads the text of the call, and it stops at the first closing
+        // bracket - and the comments below contain one. An entry written
+        // after such a comment is an entry the gate cannot see, and an entry
+        // the gate cannot see is an exclusion that does not happen.
+        ":sync-proto",
+        ":sync-ingress",
+        ":sync-integration",
         ":detekt-rules",
         ":adr-cli",
         ":tools:unwritten-properties",
@@ -637,6 +650,31 @@ include(":tools:unwritten-properties")
 // targets the product ships. The decision it backs is written down in
 // `docs/architecture/protobuf-spike.md`.
 include(":spike:protobuf")
+// The Protobuf contract of the sync protocol (#3755): the Kotlin the
+// generator writes from `proto/sync/v1/sync.proto`, and the mapping between
+// the contract's value type and JSON. A leaf of the build graph — it depends
+// on the Wire runtime and on JSON, and on nothing of the application's.
+//
+// NOT `:sync-contract`: that name is the one ADR
+// `2026-12-18-the-sync-core-is-two-modules` reserves for the reusable
+// protocol contract of the sync engine, and two modules answering to one name
+// is a name that answers to neither.
+include(":sync-proto")
+
+// The binary sync ingress (#3756, #3757): the server that decodes the
+// Protobuf contract and calls the SAME Postgres functions the JSON
+// transport calls. A JVM module and not a part of `:shared`, because it is
+// a service and not a library of the application - but it depends on
+// `:shared`, because the arguments it sends have to be built by the same
+// builder the JSON transport uses.
+include(":sync-ingress")
+
+// The PostgreSQL proof for the Protobuf transport (#3757): the one place
+// where the two transports are measured against a real database with this
+// repository's sync schema applied. Its suite is a task of its own and is
+// NOT wired into `check` - it needs a database, and a suite that silently
+// skips where it has no database is a suite nobody reads.
+include(":sync-integration")
 
 // The source-available `pro` catalogue (FSL-1.1-ALv2, see LICENSE.pro).
 //
