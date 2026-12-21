@@ -2,6 +2,7 @@
 title: "The Allure publication is advisory: it does not block a merge or a release"
 date: 2026-11-19
 status: open
+review-by: 2027-01-19
 tags: ["ci", "allure", "github-pages", "gates"]
 ---
 

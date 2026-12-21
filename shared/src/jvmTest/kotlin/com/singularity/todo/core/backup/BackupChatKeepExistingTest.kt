@@ -77,7 +77,7 @@ class BackupChatKeepExistingTest {
                         listOf(
                             delta(
                                 BackupPayload(
-                                    schemaVersion = BackupFormat.SCHEMA_VERSION,
+                                    schemaVersion = BackupFormat.json_schema_version,
                                     chatMessages =
                                         listOf(
                                             ChatMessageDto(
@@ -130,7 +130,7 @@ class BackupChatKeepExistingTest {
                         listOf(
                             delta(
                                 BackupPayload(
-                                    schemaVersion = BackupFormat.SCHEMA_VERSION,
+                                    schemaVersion = BackupFormat.json_schema_version,
                                     chatConversations =
                                         listOf(
                                             ChatConversationDto(
@@ -245,6 +245,6 @@ class BackupChatKeepExistingTest {
         StableJson
             .encodeToString(
                 BackupDelta.serializer(),
-                BackupDelta(schemaVersion = BackupFormat.SCHEMA_VERSION, cursor = 0L, payload = payload),
+                BackupDelta(schemaVersion = BackupFormat.json_schema_version, cursor = 0L, payload = payload),
             ).encodeToByteArray()
 }

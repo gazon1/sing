@@ -110,7 +110,7 @@ class BackupJobTest {
                     appVersion = "1",
                     createdAtEpochMillis = 0L,
                     userIdHash = "hash",
-                    schemaVersion = BackupFormat.SCHEMA_VERSION,
+                    schemaVersion = BackupFormat.json_schema_version,
                     entityCounts = EntityCounts(),
                     payloadChecksum = "checksum",
                 ),

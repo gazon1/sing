@@ -96,7 +96,7 @@ object Mapper {
         val taskReminders = mapTaskReminders(tasks)
         val payload =
             BackupPayload(
-                schemaVersion = BackupFormat.SCHEMA_VERSION,
+                schemaVersion = BackupFormat.json_schema_version,
                 tasks =
                     mapTasks(
                         tasks,
