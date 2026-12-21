@@ -152,6 +152,36 @@ class KtorSyncBinaryTransportTest {
             client.close()
         }
 
+    @Test
+    fun `an address that carries a query sends nothing`() =
+        runTest {
+            val requests = mutableListOf<HttpRequestData>()
+            val client = HttpClient(recordingEngine(requests))
+            var tokenWasAskedFor = false
+            val transport =
+                KtorSyncBinaryTransport(
+                    // The transport appends the path to the address, so an
+                    // address that already carries a query would send the
+                    // request to `/sync/v1/push?token=x` - not to the
+                    // endpoint at all.
+                    baseUrl = { "https://ingress.example.com?token=x" },
+                    httpClient = client,
+                    accessToken = {
+                        tokenWasAskedFor = true
+                        "the-session-token"
+                    },
+                )
+
+            assertFailsWith<IllegalStateException> {
+                transport.post(SyncBinaryPaths.PUSH, ByteArray(0))
+            }
+
+            assertEquals(0, requests.size, "nothing may be sent to an address that is not an endpoint")
+            assertFalse(tokenWasAskedFor, "the token must not be read for an address that cannot hold it")
+
+            client.close()
+        }
+
     /** The engine that records what it was asked and answers with nothing. */
     private fun recordingEngine(requests: MutableList<HttpRequestData>): MockEngine =
         MockEngine { request ->

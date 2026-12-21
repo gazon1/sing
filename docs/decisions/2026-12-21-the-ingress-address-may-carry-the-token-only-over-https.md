@@ -48,6 +48,12 @@ about a list of hosts.**
 - **Everything else is refused**: an address without a scheme, one with a
   scheme nobody speaks, one with a space or a control character in it, and one
   that hides its host behind a name (`http://localhost@example.com`).
+- **The address is a BASE address.** The transport appends the path of an
+  operation to it, so the address names where the ingress LIVES. An address
+  that already carries a query or a fragment is refused: the path would be
+  swallowed by the query (`/sync/v1/push?token=x`), and every request would
+  go to a URL that is not an endpoint. A path prefix is not a query and is
+  allowed - the prefix is part of where the ingress lives.
 
 The rule is asked twice, and both questions matter:
 
@@ -98,6 +104,14 @@ is a different wire. Choosing it silently would mean that a misconfigured
 project keeps syncing - over a transport nobody chose, with arguments nobody
 inspected - and the configuration error surfaces as nothing at all.
 
+**A base address, not a request URL.** The transport builds the URL of an
+operation by appending the path to the address. An address with a query or a
+fragment in it would therefore send every request to a URL where the path is
+part of the query - a request that reaches nothing, and an address the app
+would keep believing in. Refusing such an address at the same boundary that
+refuses an unsafe scheme keeps one rule in one place: the address either
+names a place the transport may send a token to, or it is refused.
+
 ## Consequences
 
 - A project may point at an ingress over plain HTTP only when that ingress
@@ -105,6 +119,8 @@ inspected - and the configuration error surfaces as nothing at all.
 - A stored address that fails the rule makes the binary wire refuse the
   request with an error, and the error names the reason. It is not a silent
   downgrade and not a crash.
+- An address with a query or a fragment in it is refused as well, and so is
+  never stored and never sent to.
 - The JSON transport is untouched: its address comes from the Supabase
   project URL, and its behaviour on this path did not change by a byte.
 

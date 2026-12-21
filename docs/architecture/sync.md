@@ -343,6 +343,10 @@ two merges drift.
   start carrying tokens now. An address that fails it is refused; it does not
   fall back to the JSON wire, because a silent downgrade would hide a broken
   configuration behind a wire that happens to work.
+  The address is a BASE address - the path of an operation is appended to it -
+  so an address that carries a query or a fragment is refused too: the path
+  would be swallowed by the query, and every request would go to a URL that
+  is not an endpoint. A path prefix is allowed.
 - **The address is the rollback.** There is no second switch next to it:
   clearing the ingress address puts the project back on JSON immediately. See
   ADR `2026-12-18-the-app-syncs-over-the-binary-wire.md`.

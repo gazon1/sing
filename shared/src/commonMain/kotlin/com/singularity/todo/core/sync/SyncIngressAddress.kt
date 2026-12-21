@@ -32,6 +32,15 @@ import io.ktor.http.Url
  * It answers one question - may this address carry a bearer token - and it
  * answers it from the scheme and the host, not from a name that might resolve
  * somewhere else later.
+ *
+ * ## The address is a base address
+ *
+ * The transport appends the path of an operation to this address, so the
+ * address names where the ingress LIVES, not one particular request. An
+ * address that already carries a query or a fragment cannot be a base: the
+ * path would be swallowed by the query, and every request would go to a URL
+ * that is not an endpoint. So a query and a fragment are refused here, and
+ * a path prefix is not - the prefix is part of where the ingress lives.
  */
 object SyncIngressAddress {
     /** The characters a scheme may carry besides letters and digits. */
@@ -72,6 +81,14 @@ object SyncIngressAddress {
     private fun refusalOf(url: String): String? {
         val normalized = withLowercaseScheme(url)
         if (normalized == null) return "the address has no scheme"
+        // The address is a BASE address: the transport appends the path to it.
+        // An address that already carries a query or a fragment would swallow
+        // that path - the request would go to `/sync/v1/push?token=x` instead
+        // of to the endpoint - and the app would keep sending to an address
+        // that cannot be reached at all.
+        if ('?' in normalized || '#' in normalized) {
+            return "the address carries a query or a fragment and is not a base address"
+        }
         val scheme = normalized.substringBefore("://")
         val authority =
             normalized

@@ -74,4 +74,19 @@ class SyncIngressAddressTest {
         assertFalse(SyncIngressAddress.isTransportSafe("http://localhost@example.com"))
         assertFalse(SyncIngressAddress.isTransportSafe("https://user:pass@ingress.example.com"))
     }
+
+    @Test
+    fun `an address that carries a query or a fragment is refused`() {
+        // The address is a BASE address: the transport appends the path to it.
+        // An address that already carries a query or a fragment would swallow
+        // the path - the request would go to `/sync/v1/push?token=x`, which
+        // is not the endpoint at all - and the app would keep sending to an
+        // address that cannot be reached.
+        assertFalse(SyncIngressAddress.isTransportSafe("https://ingress.example.com?token=x"))
+        assertFalse(SyncIngressAddress.isTransportSafe("https://ingress.example.com#section"))
+        assertFalse(SyncIngressAddress.isTransportSafe("https://ingress.example.com/sync?token=x"))
+        assertFalse(SyncIngressAddress.isTransportSafe("https://ingress.example.com/sync#section"))
+        assertNotNull(SyncIngressAddress.refusal("https://ingress.example.com?token=x"))
+        assertNotNull(SyncIngressAddress.refusal("https://ingress.example.com#section"))
+    }
 }

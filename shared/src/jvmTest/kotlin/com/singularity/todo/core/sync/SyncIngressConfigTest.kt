@@ -158,6 +158,35 @@ class SyncIngressConfigTest {
             assertNull(store.read(SupabaseConfigResolver.KEY_INGRESS_URL))
         }
 
+    @Test
+    fun `an address that carries a query or a fragment is not stored`() =
+        runTest {
+            val store = MapSecureStorage()
+            val resolver = resolver()
+
+            // The address is a BASE address: the path is appended to it. An
+            // address that already carries a query or a fragment cannot be
+            // the base of an endpoint, so it is not a configuration the app
+            // may keep - it would send every request to the wrong place.
+            listOf(
+                "https://ingress.example.com?token=x",
+                "https://ingress.example.com#section",
+            ).forEach { address ->
+                assertFailsWith<IllegalArgumentException> {
+                    resolver.store(
+                        store,
+                        SupabaseConfig(
+                            url = "https://p.supabase.co",
+                            anonKey = "anon",
+                            ingressUrl = address,
+                        ),
+                    )
+                }
+            }
+
+            assertNull(store.read(SupabaseConfigResolver.KEY_INGRESS_URL))
+        }
+
     private fun resolver(): SupabaseConfigResolver =
         SupabaseConfigResolver(
             idGenerator =
