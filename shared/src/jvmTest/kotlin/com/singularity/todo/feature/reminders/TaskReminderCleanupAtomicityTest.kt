@@ -147,7 +147,7 @@ class TaskReminderCleanupAtomicityTest {
                     w.taskRepo.softDelete(taskId).getOrThrow()
                     realWriteRan = true
                     // A failure after the write but before commit aborts the whole transaction.
-                    throw IllegalStateException("injected failure before commit")
+                    error("injected failure before commit")
                 }
 
             assertTrue(result.isFailure, "the write failed: $result")
@@ -331,7 +331,7 @@ class TaskReminderCleanupAtomicityTest {
                 seed(db1, reminder())
                 w1.cleanup.withRemindersRemoved(taskId, userId) {
                     w1.taskRepo.softDelete(taskId).getOrThrow()
-                    throw IllegalStateException("write failed before commit")
+                    error("write failed before commit")
                 }
                 db1.close()
 

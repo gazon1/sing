@@ -224,18 +224,10 @@ class TaskReminderCleanup(
         taskIds.forEach { taskId ->
             val call = runCatchingCancellable { reminderRepo.deleteByTask(taskId) }
             val outerFailure = call.exceptionOrNull()
-            if (outerFailure != null) {
-                throw ReminderCleanupFailedException(ReminderCleanupStage.Rows, outerFailure)
-            }
-            val answer =
-                call.getOrNull()
-                    ?: throw ReminderCleanupFailedException(
-                        ReminderCleanupStage.Rows,
-                        IllegalStateException("the reminder rows could not be deleted"),
-                    )
-            val innerFailure = answer.exceptionOrNull()
+            val answer = call.getOrNull()
+            val innerFailure = outerFailure ?: answer?.exceptionOrNull()
             if (innerFailure is CancellationException) throw innerFailure
-            if (answer.isFailure) {
+            if (outerFailure != null || answer == null || answer.isFailure) {
                 throw ReminderCleanupFailedException(
                     ReminderCleanupStage.Rows,
                     innerFailure ?: IllegalStateException("the reminder rows could not be deleted"),
