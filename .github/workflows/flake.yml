@@ -108,10 +108,7 @@ jobs:
           --verdict-file flake-verdict.json
         code=$?
         set -e
-        verdict=broken
-        if [[ -f flake-verdict.json ]]; then
-          verdict=$(python3 -c "import json,sys;print(json.load(open('flake-verdict.json'))['state'])")
-        fi
+        verdict=$(python3 scripts/ci/flake_rate_verdict.py field --file flake-verdict.json --field state --default broken)
         echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
         echo "exit_code=$code" >> "$GITHUB_OUTPUT"
         if [[ "$verdict" == "clean" ]]; then
@@ -126,24 +123,11 @@ jobs:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
       run: |
-        # The ids, not just a link. The previous body was the run URL alone,
-        # so the reader had to open the run and dig through the summary to
-        # learn which test to look at — which is the work the issue exists
-        # to save.
-        ids=$(python3 -c "import json;print('\n'.join(json.load(open('flake-verdict.json'))['unacknowledged']))")
-        {
-          echo "The nightly flake-rate measurement found **unacknowledged** flaky tests."
-          echo
-          echo "Unacknowledged (not in \`config/docs/flaky-baseline.txt\`):"
-          echo
-          echo '```'
-          echo "$ids"
-          echo '```'
-          echo
-          echo "Either the nondeterminism is understood — acknowledge it in \`config/docs/flaky-baseline.txt\` with the reason — or it is a real failure, and the fix belongs in the code, not the file."
-          echo
-          echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-        } > flake-issue-body.md
+        python3 scripts/ci/flake_rate_verdict.py issue-body \
+          --file flake-verdict.json \
+          --kind found \
+          --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+          --output flake-issue-body.md
         gh issue create \
           --title "Nightly flake-rate measurement found an unacknowledged flake ($(date -u +%F))" \
           --body-file flake-issue-body.md
@@ -153,16 +137,11 @@ jobs:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
       run: |
-        reason=$(python3 -c "import json;print(json.load(open('flake-verdict.json'))['reason'])" 2>/dev/null || echo "the measuring script did not produce a verdict")
-        {
-          echo "The nightly flake-rate measurement **did not complete**."
-          echo
-          echo "Reason: $reason"
-          echo
-          echo "No flake rate was measured, so this run says nothing about the suite's flakiness. The measurement has to run before its verdict means anything."
-          echo
-          echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-        } > flake-issue-body.md
+        python3 scripts/ci/flake_rate_verdict.py issue-body \
+          --file flake-verdict.json \
+          --kind broken \
+          --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+          --output flake-issue-body.md
         gh issue create \
           --title "Nightly flake-rate measurement did not run ($(date -u +%F))" \
           --body-file flake-issue-body.md

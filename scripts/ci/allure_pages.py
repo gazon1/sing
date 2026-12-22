@@ -981,14 +981,17 @@ def cmd_decide(args: argparse.Namespace) -> int:
     population_dir = Path(args.site_dir) / incoming.population
     manifest = load_manifest(manifest_path(population_dir), incoming.population)
     action, reason = decide(manifest, incoming)
-    _print_json(
-        {
-            "action": action,
-            "reason": reason,
-            "identity": incoming.identity,
-            "population": incoming.population,
-        }
-    )
+    payload = {
+        "action": action,
+        "reason": reason,
+        "identity": incoming.identity,
+        "population": incoming.population,
+    }
+    _print_json(payload)
+    github_output = getattr(args, "github_output", None)
+    if github_output:
+        with open(github_output, "a", encoding="utf-8") as handle:
+            handle.write(f"action={action}\n")
     return 0
 
 
@@ -1057,6 +1060,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_decide = sub.add_parser("decide", help="decide whether incoming publication may become latest for its population")
     p_decide.add_argument("--site-dir", required=True)
     p_decide.add_argument("--results-dir")
+    p_decide.add_argument("--github-output", help="Append the action=<value> output to this file.")
     add_publication_args(p_decide)
     p_decide.set_defaults(func=cmd_decide)
 

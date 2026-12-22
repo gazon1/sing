@@ -127,92 +127,12 @@ jobs:
         PR_HEAD: ${{ github.event.pull_request.head.ref }}
         PUSH_BRANCH: ${{ github.ref_name }}
         MANUAL_POPULATION: ${{ inputs.population }}
-      run: |
-        set -euo pipefail
-
-        case "$EVENT_NAME" in
-          schedule)
-            echo "TEST_POPULATION=full" >> "$GITHUB_OUTPUT"
-            ;;
-          workflow_dispatch)
-            if [ -z "${MANUAL_POPULATION:-}" ]; then
-              echo "::error::workflow_dispatch requires an explicit test population" >&2
-              exit 1
-            fi
-            case "$MANUAL_POPULATION" in
-              *[!A-Za-z0-9_-]*|[!A-Za-z0-9]*)
-                echo "::error::invalid test population name — expected [A-Za-z0-9][A-Za-z0-9_-]*" >&2
-                exit 1
-                ;;
-            esac
-            echo "TEST_POPULATION=$MANUAL_POPULATION" >> "$GITHUB_OUTPUT"
-            ;;
-          push)
-            case "${PUSH_BRANCH:-}" in
-              dev|main) echo "TEST_POPULATION=fast" >> "$GITHUB_OUTPUT" ;;
-              *)
-                echo "::error::unexpected push branch '${PUSH_BRANCH:-}' — expected dev or main" >&2
-                exit 1
-                ;;
-            esac
-            ;;
-          pull_request)
-            if [ -z "${PR_BASE:-}" ] || [ -z "${PR_HEAD:-}" ] || [ "${PR_BASE:-}" = "${PR_HEAD:-}" ]; then
-              echo "::error::unexpected pull_request branch pair '${PR_BASE:-} -> ${PR_HEAD:-}'" >&2
-              exit 1
-            fi
-            case "${PR_BASE:-}" in
-              main)
-                # dev -> main is the normal release path and always runs the
-                # full population. Any other PR into main is conservative too.
-                echo "TEST_POPULATION=full" >> "$GITHUB_OUTPUT"
-                ;;
-              dev)
-                # Ordinary development PRs are the fast integration signal.
-                # Full validation belongs to dev -> main, the schedule and
-                # manual dispatch, not to an opt-in label on this path.
-                echo "TEST_POPULATION=fast" >> "$GITHUB_OUTPUT"
-                ;;
-              *)
-                echo "::error::unexpected pull_request base '${PR_BASE:-}' — expected dev or main" >&2
-                exit 1
-                ;;
-            esac
-            ;;
-          *)
-            echo "::error::unsupported event '${EVENT_NAME:-}'" >&2
-            exit 1
-            ;;
-        esac
+      run: python3 scripts/ci/select_test_population.py
     - name: Test population is one of the known ones
       id: population-validation
       env:
         TEST_POPULATION: ${{ steps.population.outputs.TEST_POPULATION }}
-      run: |
-        python3 - "$TEST_POPULATION" <<'PY'
-        import sys
-
-        sys.path.insert(0, "scripts/src")
-        import workflow_gradle as wg
-
-        selected = sys.argv[1]
-        if not selected:
-            print("::error::TEST_POPULATION is empty", file=sys.stderr)
-            raise SystemExit(1)
-        try:
-            populations = wg.load_populations()
-        except RuntimeError as error:
-            for line in str(error).splitlines():
-                print(f"::error::{line}", file=sys.stderr)
-            raise SystemExit(1)
-        if selected not in populations:
-            known = ", ".join(sorted(populations))
-            print(
-                f"::error::unknown TEST_POPULATION={selected!r} — known ones: {known}",
-                file=sys.stderr,
-            )
-            raise SystemExit(1)
-        PY
+      run: python3 scripts/ci/validate_test_population.py
   static:
     name: Static gates
     if: |
@@ -1235,7 +1155,7 @@ jobs:
         SHA: ${{ github.sha }}
       run: |
         set -euo pipefail
-        decision=$(python3 scripts/ci/allure_pages.py decide \
+        python3 scripts/ci/allure_pages.py decide \
           --site-dir gh-pages \
           --run-id "$RUN_ID" \
           --run-number "$RUN_NUMBER" \
@@ -1243,10 +1163,8 @@ jobs:
           --event "$EVENT_NAME" \
           --sha "$SHA" \
           --population "$TEST_POPULATION" \
-          --report-path "$RUN_NUMBER")
-        echo "$decision"
-        action=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["action"])' "$decision")
-        echo "action=$action" >> "$GITHUB_OUTPUT"
+          --report-path "$RUN_NUMBER" \
+          --github-output "$GITHUB_OUTPUT"
     - name: Mark build start
       id: build-start
       if: steps.decide.outputs.action == 'publish'

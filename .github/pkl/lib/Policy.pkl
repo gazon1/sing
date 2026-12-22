@@ -28,6 +28,51 @@ import "Workflow.pkl" as WorkflowModel
 // Checkout
 // ---------------------------------------------------------------------------
 
+/// A safe checkout: the credential is never persisted.
+///
+/// This is the internal builder for the safe (no-credential) checkout family.
+/// Credential-bearing exceptions are separate named functions below and do not
+/// go through this helper, so the security boundary stays visible at call sites.
+local function safeCheckout(
+  stepId: String?,
+  stepName: String?,
+  runIf: String?,
+  fetchDepth: Int?,
+  gitRef: String?,
+  targetPath: String?,
+  sparseCheckout: String?,
+  sparseCheckoutConeMode: Boolean?
+): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    name = stepName
+    id = stepId
+    `if` = runIf
+    uses = "actions/checkout"
+    with = new {
+      ["persist-credentials"] = false
+      ...(
+        if (fetchDepth == null) new Mapping<String, Any> {}
+        else new Mapping<String, Any> { ["fetch-depth"] = fetchDepth }
+      )
+      ...(
+        if (gitRef == null) new Mapping<String, Any> {}
+        else new Mapping<String, Any> { ["ref"] = gitRef }
+      )
+      ...(
+        if (targetPath == null) new Mapping<String, Any> {}
+        else new Mapping<String, Any> { ["path"] = targetPath }
+      )
+      ...(
+        if (sparseCheckout == null) new Mapping<String, Any> {}
+        else new Mapping<String, Any> { ["sparse-checkout"] = sparseCheckout }
+      )
+      ...(
+        if (sparseCheckoutConeMode == null) new Mapping<String, Any> {}
+        else new Mapping<String, Any> { ["sparse-checkout-cone-mode"] = sparseCheckoutConeMode }
+      )
+    }
+  }
+
 /// A checkout of the repository that leaves no credential behind.
 ///
 /// The credential `actions/checkout` writes into the local git config is the
@@ -35,12 +80,7 @@ import "Workflow.pkl" as WorkflowModel
 /// it. A workflow that does not fetch from or push to the repository does
 /// not need it, so it does not get it.
 function checkout(): PantryWorkflow.Step =
-  new PantryWorkflow.Step {
-    uses = "actions/checkout"
-    with {
-      ["persist-credentials"] = false
-    }
-  }
+  safeCheckout(null, null, null, null, null, null, null, null)
 
 /// A checkout that leaves no credential behind and that the job addresses by
 /// name.
@@ -48,35 +88,17 @@ function checkout(): PantryWorkflow.Step =
 /// The name is what a later step refers to, so it is part of the step and not
 /// of the policy.
 function checkoutWithId(stepId: String(!isEmpty)): PantryWorkflow.Step =
-  new PantryWorkflow.Step {
-    uses = "actions/checkout"
-    id = stepId
-    with {
-      ["persist-credentials"] = false
-    }
-  }
+  safeCheckout(stepId, null, null, null, null, null, null, null)
 
 /// A checkout that leaves no credential behind and that carries a display
 /// name.
 function checkoutWithName(stepName: String(!isEmpty)): PantryWorkflow.Step =
-  new PantryWorkflow.Step {
-    name = stepName
-    uses = "actions/checkout"
-    with {
-      ["persist-credentials"] = false
-    }
-  }
+  safeCheckout(null, stepName, null, null, null, null, null, null)
 
 /// A checkout that leaves no credential behind and that runs only under a
 /// condition.
 function checkoutWithCondition(condition: String(!isEmpty)): PantryWorkflow.Step =
-  new PantryWorkflow.Step {
-    uses = "actions/checkout"
-    `if` = condition
-    with {
-      ["persist-credentials"] = false
-    }
-  }
+  safeCheckout(null, null, condition, null, null, null, null, null)
 
 /// A checkout of the repository that leaves no credential behind and carries
 /// the whole history.
@@ -85,38 +107,19 @@ function checkoutWithCondition(condition: String(!isEmpty)): PantryWorkflow.Step
 /// (`git merge-base`, `git rev-list`), and it is what the ancestry guards of
 /// the release workflows read.
 function checkoutWithFullHistory(): PantryWorkflow.Step =
-  new PantryWorkflow.Step {
-    uses = "actions/checkout"
-    with {
-      ["persist-credentials"] = false
-      ["fetch-depth"] = 0
-    }
-  }
+  safeCheckout(null, null, null, 0, null, null, null, null)
 
 /// A checkout of the whole history that leaves no credential behind and that
 /// the job addresses by name.
 function checkoutWithFullHistoryAndId(stepId: String(!isEmpty)): PantryWorkflow.Step =
-  new PantryWorkflow.Step {
-    uses = "actions/checkout"
-    id = stepId
-    with {
-      ["persist-credentials"] = false
-      ["fetch-depth"] = 0
-    }
-  }
+  safeCheckout(stepId, null, null, 0, null, null, null, null)
 
 /// A checkout of the last commit only, that leaves no credential behind.
 ///
 /// The shallow history is what a job that reads the current tree of another
 /// branch needs; it does not read the history of that branch.
 function checkoutWithShallowHistory(): PantryWorkflow.Step =
-  new PantryWorkflow.Step {
-    uses = "actions/checkout"
-    with {
-      ["persist-credentials"] = false
-      ["fetch-depth"] = 1
-    }
-  }
+  safeCheckout(null, null, null, 1, null, null, null, null)
 
 /// A checkout of a few paths only.
 ///
@@ -124,29 +127,14 @@ function checkoutWithShallowHistory(): PantryWorkflow.Step =
 /// fetched, and the sparse checkout is not in cone mode because the paths
 /// are files.
 function checkoutWithSparseCheckout(paths: String): PantryWorkflow.Step =
-  new PantryWorkflow.Step {
-    uses = "actions/checkout"
-    with {
-      ["persist-credentials"] = false
-      ["sparse-checkout"] = paths
-      ["sparse-checkout-cone-mode"] = false
-    }
-  }
+  safeCheckout(null, null, null, null, null, null, paths, false)
 
 /// A checkout of another ref, into another directory of the workspace.
 ///
 /// The Pages publication reads the `gh-pages` branch next to the checkout
 /// of the source branch, so the two live side by side.
 function checkoutOfRef(ref: String(!isEmpty), path: String(!isEmpty)): PantryWorkflow.Step =
-  new PantryWorkflow.Step {
-    uses = "actions/checkout"
-    with {
-      ["persist-credentials"] = false
-      ["ref"] = ref
-      ["path"] = path
-      ["fetch-depth"] = 1
-    }
-  }
+  safeCheckout(null, null, null, 1, ref, path, null, null)
 
 /// A checkout of another ref that keeps the credential.
 ///
