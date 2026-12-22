@@ -139,8 +139,13 @@ class CoverageVerification(private val root: Project) {
                         .flatMap { (classesDirs, suite) ->
                             val regular =
                                 suite.filter { task ->
-                                    task.enabled &&
-                                        task.filter.includePatterns.isEmpty()
+                                    if (!task.enabled) return@filter false
+                                    val unfiltered =
+                                        task.includes.isEmpty() &&
+                                            task.excludes.isEmpty() &&
+                                            task.filter.includePatterns.isEmpty() &&
+                                            task.filter.excludePatterns.isEmpty()
+                                    unfiltered || task.name.endsWith("HostTest")
                                 }
                             if (regular.isNotEmpty()) {
                                 regular.map { it.path }

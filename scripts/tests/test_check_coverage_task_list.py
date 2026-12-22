@@ -143,3 +143,50 @@ gradle.projectsEvaluated {
             result = self.gradle('--init-script', str(init))
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn(':missing', result.stdout + result.stderr)
+
+    def _filter_init(self, directory, name, statement):
+        init = pathlib.Path(directory) / name
+        init.write_text(f'''
+gradle.projectsEvaluated {{
+    if (gradle.rootProject.name != 'singularity-todo') return
+    def task = gradle.rootProject.project(':adr-core').tasks.named('jvmTest').get()
+    {statement}
+}}
+''', encoding='utf-8')
+        return init
+
+    def test_filter_exclude_patterns_does_not_replace_full_suite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            init = self._filter_init(directory, 'exclude-patterns.gradle',
+                                    "task.filter.excludePatterns = ['com.example.FooTest']")
+            result = self.gradle('--init-script', str(init))
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('koverReport does not run tests', result.stdout + result.stderr)
+            self.assertIn(':adr-core', result.stdout + result.stderr)
+
+    def test_includes_does_not_replace_full_suite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            init = self._filter_init(directory, 'includes.gradle',
+                                    "task.includes = ['com.example.FooTest']")
+            result = self.gradle('--init-script', str(init))
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('koverReport does not run tests', result.stdout + result.stderr)
+            self.assertIn(':adr-core', result.stdout + result.stderr)
+
+    def test_excludes_does_not_replace_full_suite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            init = self._filter_init(directory, 'excludes.gradle',
+                                    "task.excludes = ['com.example.FooTest']")
+            result = self.gradle('--init-script', str(init))
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('koverReport does not run tests', result.stdout + result.stderr)
+            self.assertIn(':adr-core', result.stdout + result.stderr)
+
+    def test_filter_include_patterns_does_not_replace_full_suite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            init = self._filter_init(directory, 'include-patterns.gradle',
+                                    "task.filter.includePatterns = ['com.example.FooTest']")
+            result = self.gradle('--init-script', str(init))
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('koverReport does not run tests', result.stdout + result.stderr)
+            self.assertIn(':adr-core', result.stdout + result.stderr)

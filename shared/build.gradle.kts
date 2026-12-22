@@ -1209,9 +1209,9 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
 
     // The architecture gates run in `archTest` — they read the whole tree, and the
     // Konsist scope they build is per-JVM. See the `archTest` task above.
-    if (!archTask) {
-        filter { excludeTestsMatching("$archPackage.*") }
-    }
+    // `jvmTest` stays an unfiltered suite so it counts as the full measurement
+    // for this compilation (see VerifyCoverageTaskList); arch tests also run
+    // separately in `archTest` with their extra inputs.
     // Forks in parallel, each JVM reused across classes. `forkEvery = 1` used to isolate
     // KoinPlatform state between classes; it costs a JVM start per class, and at
     // 190 classes that was 7m58s of which the tests themselves were a fraction.

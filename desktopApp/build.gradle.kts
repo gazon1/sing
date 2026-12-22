@@ -474,10 +474,10 @@ tasks.withType<Test>().configureEach {
     // that step since the class landed — the coverage was never lost, the
     // count was wrong.
     //
-    // Excluding the class from THIS task realises the documented intent: the
-    // suite does not contain it, and the in-process launcher still runs it —
-    // the filter is Gradle's, and the launcher does not read it.
-    filter { excludeTestsMatching("com.singularity.todo.test.RetryCases") }
+    // RetryCases is a fixture, not a suite member (see its KDoc). It is
+    // excluded from the Gradle suite via a JUnit tag rather than Gradle's
+    // TestFilter, so the task stays an unfiltered suite for coverage
+    // measurement; the in-process launcher still runs it directly.
 
     // The test JVM is headless BY CONSTRUCTION, not by accident of the host.
     //
@@ -498,6 +498,8 @@ tasks.withType<Test>().configureEach {
     systemProperty("java.awt.headless", "true")
 
     useJUnitPlatform {
+        // RetryCases is a fixture, excluded from the suite by tag (see above).
+        excludeTags("retry-fixture")
         // Desktop UI tests mount the whole production App(). The graph is built
         // per test from testPlatformModule() — FakeAppDatabase plus inert ports —
         // so no test reads or writes ~/.singularity-todo.
