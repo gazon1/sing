@@ -128,13 +128,27 @@ class CoverageVerification(private val root: Project) {
                             .tasks
                             .withType<Test>()
                             .toList()
+                    // (debug removed)
                     // A separately filtered task over the same compiled suite (e.g.
-                    // architecture tests) does not replace the suite's regular task.
+                    // architecture tests) does not replace the suite's regular
+                    // task: only an unfiltered (full-suite) Test task counts as
+                    // the measurement for a compilation. A group that has no such
+                    // task is left uncovered, identified by module + classes dir.
                     val suites = tests.groupBy { it.testClassesDirs.files }
-                    suites.values
-                        .flatMap { suite ->
-                            val regular = suite.filter { it.filter.includePatterns.isEmpty() }
-                            (regular.ifEmpty { suite }).map { it.path }
+                    suites
+                        .flatMap { (classesDirs, suite) ->
+                            val regular =
+                                suite.filter { task ->
+                                    task.enabled &&
+                                        task.filter.includePatterns.isEmpty()
+                                }
+                            if (regular.isNotEmpty()) {
+                                regular.map { it.path }
+                            } else if (suite.isNotEmpty()) {
+                                listOf("$path (no unfiltered test task for $classesDirs)")
+                            } else {
+                                emptyList()
+                            }
                         }.sorted()
                 },
             )
