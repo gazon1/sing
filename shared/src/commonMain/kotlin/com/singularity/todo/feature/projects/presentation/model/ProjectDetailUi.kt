@@ -72,7 +72,4 @@ data class ProjectDetailUi(
      */
     val defaultReminderOffset: com.singularity.todo.core.reminders.ReminderOffset =
         com.singularity.todo.core.reminders.ReminderOffset.AT_DUE,
-) {
-    val progressFraction: Float
-        get() = if (totalCount > 0) completedCount.toFloat() / totalCount else 0f
-}
+)

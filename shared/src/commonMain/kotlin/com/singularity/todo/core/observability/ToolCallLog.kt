@@ -60,7 +60,6 @@ data class ToolCallEvent(
     companion object {
         const val SCHEMA_VERSION = 1
         const val EVENT_TOOL_CALL = "tool_call"
-        const val EVENT_SESSION_START = "session_start"
     }
 }
 

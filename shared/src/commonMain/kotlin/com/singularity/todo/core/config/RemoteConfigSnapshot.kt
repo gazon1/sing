@@ -80,12 +80,6 @@ data class RemoteConfigSnapshot(
                 mcpToolFlags = emptyMap(),
             )
     }
-
-    /**
-     * Returns the effective version gate: if [minSupportedVersion] is null,
-     * no gate is active.
-     */
-    fun minVersion(): AppVersion? = minSupportedVersion
 }
 
 /**

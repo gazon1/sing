@@ -31,22 +31,6 @@ interface OAuthBrowser {
 }
 
 /**
- * Waits for the provider to redirect back to this app.
- *
- * The listener owns the socket; everything about *what* the redirect means —
- * parsing it, checking the state, mapping the error — lives in common code
- * that both platforms share and that a test can drive without a socket.
- */
-interface OAuthRedirectListener {
-    /**
-     * Waits for one redirect and returns the raw request target.
-     *
-     * @param timeoutMs how long to wait before giving up.
-     */
-    suspend fun awaitRedirect(timeoutMs: Long): Result<String>
-}
-
-/**
  * The loopback address Google's console has to know about.
  *
  * Google matches a loopback redirect URI on the host and ignores the port, so

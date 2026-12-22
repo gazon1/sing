@@ -33,10 +33,6 @@ data class Attachment(
 
     val isFile: Boolean get() = type == AttachmentType.File
 
-    val hasLocal: Boolean get() = localPath != null
-
-    val hasRemote: Boolean get() = remoteUrl != null
-
     val displayTitle: String get() =
         title.ifBlank {
             when {

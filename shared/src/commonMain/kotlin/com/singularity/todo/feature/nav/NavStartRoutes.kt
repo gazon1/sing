@@ -58,6 +58,3 @@ internal fun AppDestination.CalendarStartRoute.toCalendarRoute(): CalendarRoute 
     when (this) {
         is AppDestination.CalendarStartRoute.Month -> CalendarRoute.Month(anchor)
     }
-
-/** Identity conversion — [AgendaStartRoute] is used as-is inside [AppDestination.AgendaGraph]. */
-internal fun AgendaStartRoute.toAgendaStartRoute(): AgendaStartRoute = this

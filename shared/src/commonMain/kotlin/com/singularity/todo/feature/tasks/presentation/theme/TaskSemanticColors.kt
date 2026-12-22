@@ -55,9 +55,6 @@ private val PriorityColors =
         urgent = Color(0xFFFF6B6B),
     )
 
-/** Muted but legible on both a light and a dark surface, so it is not a theme role. */
-val PriorityNoneColor: Color = PriorityColors.none
-
 /**
  * Destructive actions. Paired with [TaskSemanticColors.Success] for the confirm/cancel pair.
  *

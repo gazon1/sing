@@ -97,16 +97,6 @@ class A2uiParser(
     }
 
     /**
-     * Classifies a stream of complete lines.
-     *
-     * For callers that already have lines — the release-note payload is whole lines, not tokens.
-     */
-    fun parseStream(lines: Flow<String>): Flow<A2uiParseOutcome> =
-        flow {
-            lines.collect { line -> emit(parseLine(line)) }
-        }
-
-    /**
      * Reassembles a stream of model output fragments into lines, then classifies each one.
      *
      * Prose is not an error and is not emitted as a failure: a reply that opens with a sentence and

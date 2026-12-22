@@ -52,15 +52,6 @@ open class JvmSecureStorage(
         dir.resolve("secure.bin")
     }
 
-    /**
-     * Where the encrypted fallback store lives, without reading or writing a secret.
-     *
-     * Exposed so the isolation test can prove the path is under the root the graph was
-     * given. It cannot prove that by writing a value: on a host with a working keyring
-     * the write goes to the developer's real libsecret and no file appears at all.
-     */
-    internal val fallbackPath: Path get() = fallbackFile
-
     // ─── SecureStoragePort ────────────────────────────────────────────────────
 
     override suspend fun read(key: String): String? =

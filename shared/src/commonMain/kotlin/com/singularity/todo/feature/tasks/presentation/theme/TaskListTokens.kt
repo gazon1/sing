@@ -20,10 +20,6 @@ import com.singularity.todo.core.ui.TouchTarget
  */
 object TaskListShapes {
     val CardRadius = RoundedCornerShape(16.dp)
-    val ChipRadius = RoundedCornerShape(12.dp)
-    val FabRadius = RoundedCornerShape(16.dp)
-    val IconContainerRadius = RoundedCornerShape(14.dp)
-    val CheckboxSize = 22.dp
 }
 
 /** Отступы в UI — одна шкала, чтобы визуальный ритм не "плавал" между компонентами. */
@@ -31,10 +27,8 @@ object TaskListSpacing {
     val None = 0.dp
     val Xxs = 2.dp
     val Xs = 4.dp
-    val Sm = 8.dp
     val Md = 12.dp
     val Lg = 16.dp
-    val Xl = 20.dp
     val Xxl = 24.dp
 }
 
@@ -71,8 +65,6 @@ object TaskListSizes {
     val SwipeDeleteIcon = 36.dp
 
     val DividerThickness = 1.dp
-    val CardElevation = 1.dp
-    val CardElevationHover = 4.dp
 
     /**
      * Устаревший псевдоним общего минимума площади касания.

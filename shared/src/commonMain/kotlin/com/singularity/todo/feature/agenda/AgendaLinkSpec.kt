@@ -27,20 +27,4 @@ object AgendaLinkSpec {
      * @param viewId идентификатор представления.
      */
     fun uri(viewId: SavedAgendaViewId): String = "$MARKER${viewId.raw}"
-
-    /**
-     * Обратный разбор ссылки из произвольного текста.
-     *
-     * @param text текст, в котором может быть ссылка.
-     * @return идентификатор представления или `null`, если ссылки в тексте нет.
-     */
-    fun viewIdFromUri(text: String): SavedAgendaViewId? {
-        val start = text.indexOf(MARKER)
-        if (start < 0) return null
-        val id =
-            text
-                .substring(start + MARKER.length)
-                .takeWhile { it.isLetterOrDigit() || it == '-' }
-        return id.takeIf { it.isNotBlank() }?.let { SavedAgendaViewId.fromString(it) }
-    }
 }

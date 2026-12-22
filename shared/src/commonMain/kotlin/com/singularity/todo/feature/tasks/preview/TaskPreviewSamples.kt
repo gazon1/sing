@@ -2,17 +2,11 @@
 
 package com.singularity.todo.feature.tasks.preview
 
-import com.singularity.todo.feature.checklist.ChecklistItem
-import com.singularity.todo.feature.projects.domain.model.Project
-import com.singularity.todo.feature.reminders.Reminder
-import com.singularity.todo.feature.tags.Tag
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskKind
 import com.singularity.todo.feature.tasks.domain.model.TaskPriority
-import com.singularity.todo.feature.tasks.presentation.state.TaskDetailUi
 import com.singularity.todo.preview.PreviewFixtures
-import kotlinx.collections.immutable.toImmutableList
 import kotlinx.datetime.LocalDate
 
 /**
@@ -44,29 +38,5 @@ internal object TaskPreviewSamples {
             createdAt = PreviewFixtures.now,
             updatedAt = PreviewFixtures.now,
             userId = PreviewFixtures.userId,
-        )
-
-    /**
-     * The detail of a task: the task and the rows around it.
-     *
-     * The rows belong to other features — a project, tags, checklist items,
-     * reminders — but the screen that draws them is the task detail, so the
-     * sample lives with the screen that uses it.
-     */
-    fun taskDetailUi(
-        task: Task = task(),
-        project: Project? = null,
-        tags: List<Tag> = emptyList(),
-        checklist: List<ChecklistItem> = emptyList(),
-        reminders: List<Reminder> = emptyList(),
-        subtasks: List<Task> = emptyList(),
-    ): TaskDetailUi =
-        TaskDetailUi(
-            task = task,
-            project = project,
-            tags = tags.toImmutableList(),
-            checklist = checklist.toImmutableList(),
-            reminders = reminders.toImmutableList(),
-            subtasks = subtasks.toImmutableList(),
         )
 }
