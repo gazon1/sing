@@ -63,12 +63,28 @@ interface SyncLifetimeQueries {
 
     suspend fun acceptsInbound(scope: SyncScope): Boolean {
         val lifetime = coroutineContext[InboundLifetime] ?: return true
+        return admits(lifetime, scope)
+    }
+
+    /**
+     * The lifetime's own answer about a scope, without the coroutine context.
+     *
+     * The checks are the same as the ones the guard has always made, in the same
+     * order: a delete under way refuses every scope but its own, an owner whose
+     * incarnation moved on refuses every scope of its own, and a profile that was
+     * deleted while the pull was running refuses the scope that named it.
+     */
+    private suspend fun admits(
+        lifetime: InboundLifetime,
+        scope: SyncScope,
+    ): Boolean {
         if (lifetime.deleteScope != null && lifetime.deleteScope != scope) return false
         if (scope.ownerId != lifetime.ownerId || ownerIncarnation(scope.ownerId)?.token != lifetime.ownerToken) {
             return false
         }
         if (scope.isAccountScoped || scope.profileId == DEFAULT_PROFILE_ID) return true
-        val captured = lifetime.profiles[scope.profileId] ?: return false
-        return profileIncarnation(scope.profileId)?.token == captured
+        val captured = lifetime.profiles[scope.profileId]
+        val current = profileIncarnation(scope.profileId)?.token
+        return captured != null && current == captured
     }
 }

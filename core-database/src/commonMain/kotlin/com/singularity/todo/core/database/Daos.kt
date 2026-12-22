@@ -2498,6 +2498,7 @@ data class ModelUsageRow(val modelId: String, val totalTokens: Long, val totalCo
 // ─── Profile DAO ───────────────────────────────────────────────────────────────
 
 @Dao
+@Suppress("TooManyFunctions")
 interface ProfileDao : SyncLifetimeQueries {
     @Query("SELECT * FROM profiles ORDER BY created_at ASC")
     fun all(): Flow<List<ProfileEntity>>

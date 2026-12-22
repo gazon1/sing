@@ -266,8 +266,9 @@ interface SyncStateDao : SyncLifetimeQueries {
         lsn: Long,
         adopted: SyncStateEntity?,
     ): Boolean {
-        if (!acceptsInbound(SyncScope(ownerId, profileId))) return false
-        if (profileId.isNotEmpty() && profileId != DEFAULT_PROFILE_ID && !profileRowExists(profileId)) return false
+        val lifetimeAllows = acceptsInbound(SyncScope(ownerId, profileId))
+        val profileAllows = profileId.isEmpty() || profileId == DEFAULT_PROFILE_ID || profileRowExists(profileId)
+        if (!lifetimeAllows || !profileAllows) return false
         if (get(ownerId, profileId) == null) {
             val row = adopted ?: return false
             insertIfAbsent(adoptedForLifetime(row))
@@ -300,11 +301,9 @@ interface SyncStateDao : SyncLifetimeQueries {
         at: Long,
         adopted: SyncStateEntity?,
     ): Boolean {
-        if (!acceptsInbound(SyncScope(ownerId, profileId)) ||
-            (profileId.isNotEmpty() && profileId != DEFAULT_PROFILE_ID && !profileRowExists(profileId))
-        ) {
-            return false
-        }
+        val lifetimeAllows = acceptsInbound(SyncScope(ownerId, profileId))
+        val profileAllows = profileId.isEmpty() || profileId == DEFAULT_PROFILE_ID || profileRowExists(profileId)
+        if (!lifetimeAllows || !profileAllows) return false
         // Verify the queue in the same transaction as the timestamp. A new edit
         // that committed during the pull cannot be reported as delivered.
         if (hasPendingChanges(ownerId)) return true

@@ -436,22 +436,14 @@ interface SyncDeadLetterDao : SyncLifetimeQueries {
         // the event is delivered again on every cycle. The default profile is exempt
         // for the same reason as elsewhere: it cannot be deleted, and its row may not
         // exist yet on a fresh install.
-        if (!acceptsInbound(SyncScope(row.ownerId, row.profileId))) return false
-        if (row.profileId.isNotEmpty() &&
-            row.profileId != DEFAULT_PROFILE_ID &&
-            !profileRowExists(row.profileId)
-        ) {
-            return false
-        }
+        if (!scopeIsAlive(row.ownerId, row.profileId)) return false
         val inserted = insertInbound(row)
-        if (inserted < 0) {
-            // The row is already there: this is another delivery of the same event.
-            // The row keeps its first sighting's timestamps, and the delivery count
-            // goes up by one. A bump that reaches no row means the row is not this
-            // account's - the event is not on this shelf, and the caller must hear
-            // about that rather than hear that the event was shelved.
-            if (bumpInboundDelivery(row.patchId, row.ownerId) == 0) return false
-        }
+        // The row is already there when the insert was ignored: this is another
+        // delivery of the same event. The row keeps its first sighting's timestamps,
+        // and the delivery count goes up by one. A bump that reaches no row means the
+        // row is not this account's - the event is not on this shelf, and the caller
+        // must hear about that rather than hear that the event was shelved.
+        if (inserted < 0 && bumpInboundDelivery(row.patchId, row.ownerId) == 0) return false
         // The write succeeded, but the shelf is shared with everything else that
         // touches it. The row has to be there when this transaction ends, or the
         // event is not on record and the caller must report the diagnostic failure.
@@ -459,6 +451,19 @@ interface SyncDeadLetterDao : SyncLifetimeQueries {
         trimInboundForOwnerRows(row.ownerId, keep, row.patchId)
         return true
     }
+
+    /**
+     * Whether the profile a shelved row names is still there.
+     *
+     * The account scope names no profile at all, and the default profile cannot be
+     * deleted, so neither of them has a row to ask about.
+     */
+    private suspend fun scopeIsAlive(
+        ownerId: String,
+        profileId: String,
+    ): Boolean =
+        acceptsInbound(SyncScope(ownerId, profileId)) &&
+            (profileId.isEmpty() || profileId == DEFAULT_PROFILE_ID || profileRowExists(profileId))
 
     /**
      * Removes a dead-lettered patch so it can be put back on the outbox.
