@@ -1,18 +1,21 @@
 """Tests for the ADR CLI distribution path (#3646).
 
 The wrapper is gone. What is left is a distribution Gradle builds and one way to
-reach it: a developer's `just adr`. CI does not build it - the corpus gate is a
-step of the `static` lane that runs the script the CLI delegates to. Those two
-are what this file pins down, because a launcher that decides staleness by
-itself is exactly what was removed:
+reach it: a developer's `just adr`. CI does not build it, and it has no
+ADR-corpus step left: the corpus rules live in `config/docs/adr-corpus.json`,
+and the command line reads them itself. Those two are what this file pins
+down, because a launcher that decides staleness by itself is exactly what was
+removed:
 
   * no launcher remains that judges the binary's freshness with mtimes or a diff;
   * the developer's recipe builds with Gradle and then runs the built binary, so a
     clean checkout with no distribution yet is an ordinary case, not a special one;
-  * CI validates the corpus with the script the CLI delegates to, and does not
-    build the distribution to do it.
+  * the corpus gate that the `validate` command wrapped is gone by decision, and
+    CI has no ADR-corpus step left - so the distribution stays a developer's tool
+    and the corpus is read by the command line itself.
 """
 
+import json
 import os
 import pathlib
 import shutil
@@ -143,8 +146,14 @@ class CleanCheckoutDistributionTest(unittest.TestCase):
 
     Everything above reads text. The claim that matters is a behaviour: a
     checkout with no distribution in it builds one with Gradle and the binary
-    that comes out validates the corpus. That is what `just adr` does for a
+    that comes out reads the corpus. That is what `just adr` does for a
     developer.
+
+    The command is `list`, not the `validate` this control used to run: the
+    corpus gate and the `validate` command that wrapped it are gone by decision
+    (the corpus rules live in `config/docs/adr-corpus.json`, and the command
+    line reads them itself), so a control that asked the binary to validate the
+    corpus would be asking for a command that no longer exists.
 
     Skipped unless ``ADR_CLI_DISTRIBUTION_GRADLE=1``; see the module
     docstring of `scripts/tests/test_inspector_release_boundary.py` for why,
@@ -155,7 +164,7 @@ class CleanCheckoutDistributionTest(unittest.TestCase):
         os.environ.get(GRADLE_ENV) == '1',
         f'set {GRADLE_ENV}=1 to run the Gradle-backed distribution control',
     )
-    def test_gradle_builds_the_distribution_and_it_validates_the_corpus(self):
+    def test_gradle_builds_the_distribution_and_it_reads_the_corpus(self):
         installed = ROOT / 'adr-cli' / 'build' / 'install'
         shutil.rmtree(installed, ignore_errors=True)
         self.assertFalse(
@@ -180,8 +189,8 @@ class CleanCheckoutDistributionTest(unittest.TestCase):
         binary = ROOT / DISTRIBUTION
         self.assertTrue(binary.is_file(), 'Gradle did not install the distribution')
 
-        validate = subprocess.run(
-            [str(binary), 'validate'],
+        listing = subprocess.run(
+            [str(binary), 'list', '--json'],
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -190,9 +199,14 @@ class CleanCheckoutDistributionTest(unittest.TestCase):
         )
         self.assertEqual(
             0,
-            validate.returncode,
-            'the distribution built from a clean checkout does not validate the corpus. '
-            f'Output:\n{(validate.stdout + validate.stderr)[-4000:]}',
+            listing.returncode,
+            'the distribution built from a clean checkout does not read the corpus. '
+            f'Output:\n{(listing.stdout + listing.stderr)[-4000:]}',
+        )
+        entries = json.loads(listing.stdout)
+        self.assertTrue(
+            entries,
+            'the distribution built from a clean checkout reads no decisions',
         )
 
 
