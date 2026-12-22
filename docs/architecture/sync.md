@@ -581,10 +581,15 @@ entity for a `profile` patch and the patch's scope for every other type, and the
 - On the client `profile_deleted` is a **terminal error** — it is in
   `SyncProtocol.TERMINAL_ERRORS`, so `PatchResult.isRetriable` is false for it.
   `PushPhase` reads the code before the retriable branch and moves the patch to the
-  dead-letter store: the in-flight shadow is released under the **row's** scope, a
-  dead-letter row is written, and the outbox row is deleted. The work is visible to a
-  human and is not retried until the retry budget runs out. A recovery surface for it
-  is follow-up work (#3550).
+  dead-letter store. The move is **ordered**: the dead-letter row is written first,
+  then the in-flight shadow is released under the **row's** scope, and only then is
+  the outbox row deleted. The three stores are not one transaction, so the order is
+  what makes the move safe — nothing is given up before the patch is in a durable
+  place. A shelf write that fails leaves the queue row and the in-flight marker
+  untouched, and the next cycle shelves the patch again (the shelf's insert is keyed
+  by the patch id, so the repeat lands on the same row rather than a second one). The
+  work is visible to a human and is not retried until the retry budget runs out. A
+  recovery surface for it is follow-up work (#3550).
 - The shelved patch keeps the profile it was queued under. A patch that says nothing
   about its scope — a patch queued before the scope was a field of the patch — gets
   the scope of the outbox row it is shelved from, so the shelf never holds a patch
@@ -613,10 +618,14 @@ is the client's statement about it, and the two can disagree — the document is
 merged per field, so a client that wrote an empty `deletedAt`, or one that is not a
 date at all, leaves the document saying something the column does not say. The
 snapshot answers from the column: when `deleted_at` is set, the snapshot says so, in
-the server's own rendering of the instant, whatever the document says. A live
-profile is unchanged — the snapshot adds nothing to it. Without this, a document
-that hid the tombstone made the snapshot hand the client a deleted profile as a live
-one, and the client writes such a profile back.
+the server's own rendering of the instant, whatever the document says. That
+rendering is a **UTC ISO-8601 instant** (`YYYY-MM-DDTHH:MM:SS.mmmZ`), and it is
+the contract: the snapshot does not echo the string the document happened to carry.
+The client reads `deletedAt` as an instant and asks only whether it is there, so
+the rendering is a representation and not a value — and the client must not come to
+depend on the shape of it. A live profile is unchanged — the snapshot adds nothing to
+it. Without this, a document that hid the tombstone made the snapshot hand the
+client a deleted profile as a live one, and the client writes such a profile back.
 
 See ADR `2026-12-21-the-server-refuses-to-resurrect-a-deleted-profile`.
 

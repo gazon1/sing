@@ -105,8 +105,12 @@ empty, or was not a date at all, hid the tombstone from the snapshot. The client
 reads a document without a tombstone as a live profile and writes it back, and the
 namespace of a deleted profile came back that way. So the column answers, always:
 when `deleted_at` is set, the snapshot says so, in the server's own rendering of the
-instant, whatever the document says. A live profile is unchanged — the snapshot adds
-nothing to it.
+instant, whatever the document says. That rendering is a **UTC ISO-8601 instant**
+(`YYYY-MM-DDTHH:MM:SS.mmmZ`), and it is the contract: the snapshot does not echo the
+string the document happened to carry. The client reads `deletedAt` as an instant and
+asks only whether it is there, so the shape of the string is a representation and not
+a value — and a client must not come to depend on it. A live profile is unchanged —
+the snapshot adds nothing to it.
 
 **The account's writes are serialized.** `sync_batch_apply` takes the owner advisory
 lock that `sync_profile_snapshot` takes, and holds it until its transaction ends. The
@@ -125,10 +129,10 @@ account.
 **The client shelves the patch instead of retrying it.** `profile_deleted` is a
 terminal error: it is in `SyncProtocol.TERMINAL_ERRORS`, so `PatchResult.isRetriable`
 is false for it. `PushPhase` reads the code before the retriable branch and moves the
-patch to the dead-letter store — the in-flight shadow released under the **row's**
-scope, a dead-letter row written, the outbox row deleted — so the work is visible to
-a human and is not retried until the retry budget is spent. The row is not applied and
-not deleted from the server's point of view: it never lands.
+patch to the dead-letter store — a dead-letter row written, the in-flight shadow
+released under the **row's** scope, the outbox row deleted — so the work is visible
+to a human and is not retried until the retry budget is spent. The row is not applied
+and not deleted from the server's point of view: it never lands.
 
 **The shelved patch keeps the profile it was queued under.** The dead-letter row
 carries the owner, and the payload it carries is the patch itself. A patch that says
@@ -140,10 +144,20 @@ it is shelved from, and a patch that names its own scope keeps it. The row's own
 profile is the source, not the profile that happens to be active when the refusal
 arrives.
 
-**The move is ordered, and it is repeatable.** The dead-letter row is written before
-the outbox row is deleted, so a crash in between leaves the patch on the queue to be
-shelved again, and the shelf's insert replaces the row of the same patch id — so the
-repeated move does not produce two rows.
+**The move is ordered, and it is repeatable: the shelf, then the marker, then the
+queue.** The dead-letter row is written first, the in-flight shadow is released
+second, and the outbox row is deleted last. The three stores are not one
+transaction, and no transaction is introduced for them: the order is what makes the
+move safe. Nothing is given up before the patch is in a durable place — the shelf is
+that place, so it is written first; the marker says that nothing is in flight, and
+that is only true once the patch is on the shelf rather than in the queue, so it is
+released second; and the queue is the last copy of the user's work until the shelf
+holds it, so it is emptied last. The other order — release the marker, then write
+the shelf — leaves the local sync state half changed when the write fails: the queue
+still holds the patch, the shelf does not, and the marker says that nothing is in
+flight. A failure between any two of the three leaves the patch on both sides, and
+the next cycle shelves it again — the shelf's insert replaces the row of the same
+patch id, so the repeated move lands on the same row rather than a second one.
 
 **The check does not widen the RPC surface.** The refusal is part of the existing
 `sync_batch_apply` body, not a new RPC, and `sync_protocol_policy()` is revoked from

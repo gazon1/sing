@@ -69,6 +69,12 @@ the server's own rendering of the instant, whatever the document says. A live pr
 is unchanged — the snapshot adds nothing to it. The owner filtering, the ordering,
 the boundary and the owner lock are the ones the body already had.
 
+That rendering is a UTC ISO-8601 instant (`YYYY-MM-DDTHH:MM:SS.mmmZ`), and it is
+the contract: the snapshot does not echo the string the document happened to carry.
+The client reads `deletedAt` as an instant and asks only whether it is there, so the
+shape of the string is a representation and not a value — and a client must not come
+to depend on it.
+
 ## The account's writes are serialized
 
 `sync_batch_apply` takes the owner advisory lock that `sync_profile_snapshot` takes,
@@ -91,8 +97,23 @@ account.
 `profile_deleted` joins `SyncProtocol.TERMINAL_ERRORS`, so `PatchResult.isRetriable`
 is false for it and the retry loop cannot spend the budget on a question whose answer
 is fixed. `PushPhase` reads the code before the retriable branch and shelves the
-patch: the in-flight shadow is released under the **row's** scope, a dead-letter row
-is written under the row's owner, and the outbox row is deleted.
+patch: a dead-letter row is written under the row's owner, the in-flight shadow is
+released under the **row's** scope, and the outbox row is deleted.
+
+The order is the guarantee. The move touches three stores — the shelf, the shadow
+and the queue — and they are not one transaction; no transaction is introduced for
+them. What makes the move safe is that nothing is given up before the patch is in a
+durable place. The shelf is that place, so it is written first. The marker is
+released second, because a released marker says that nothing is in flight, and that
+is only true once the patch is on the shelf rather than in the queue — releasing it
+first leaves the local sync state half changed when the write fails: the queue still
+holds the patch, the shelf does not, and the marker says nothing is in flight. The
+queue is emptied last, because until the shelf holds the patch it is the only copy of
+the user's work.
+
+A failure between any two of the three leaves the patch on both sides, and the next
+cycle shelves it again: the shelf's insert is keyed by the patch id, so the repeated
+move lands on the same row rather than on a second one.
 
 No local table is added. The dead-letter shelf already exists, and it is where work
 that cannot be delivered belongs.

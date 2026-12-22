@@ -31,6 +31,12 @@
 - [x] Keep the profile the patch belongs to on the shelf: a patch that says nothing
       about its scope gets the scope of the outbox row it is shelved from, and a
       patch that names its own scope keeps it.
+- [x] Order the move to the shelf: the dead-letter row is written first, the
+      in-flight marker is released second, and the outbox row is deleted last. The
+      three stores are not one transaction, so nothing is given up before the patch
+      is in a durable place — a failed shelf write leaves the queue row and the
+      marker untouched, and the repeat is safe because the shelf's insert is keyed
+      by the patch id.
 
 ## Verification
 
@@ -52,3 +58,7 @@
       queued under, a patch that names its own profile keeps it, the outbox row is
       deleted only after the dead-letter row is written, and shelving the same patch
       twice does not duplicate it.
+- [x] Add the client regression tests for the order of the move: a shelf write that
+      fails leaves the queue row and the in-flight marker alone and the next run
+      shelves the patch, a marker release that fails keeps the patch on the queue,
+      and a queue delete that fails does not lose the shelved patch.

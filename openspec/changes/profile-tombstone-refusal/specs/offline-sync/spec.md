@@ -35,6 +35,10 @@ record of the deletion — the typed `deleted_at` of the profile's row — whate
 document's own `deletedAt` says. A document that carries no `deletedAt`, an empty
 one, or one that is not a date SHALL NOT be able to present a deleted profile as a
 live one.
+The snapshot's `deletedAt` SHALL be the server's own rendering of that instant — a
+UTC ISO-8601 instant — and not the string the document happened to carry: the
+rendering is a representation of the instant and not a value of its own, and a
+client SHALL NOT come to depend on the shape of it.
 
 The client SHALL treat the code as permanent: it SHALL NOT retry the patch, and it
 SHALL shelve it on the dead-letter shelf under the account and profile that queued
@@ -42,6 +46,16 @@ it, so the work is visible rather than destroyed. The shelf SHALL keep the profi
 the patch belongs to: a patch that says nothing about its scope SHALL take the scope
 of the outbox row it is shelved from, and a patch that names its own scope SHALL keep
 it.
+
+The move to the shelf SHALL be ordered: the dead-letter row SHALL be written first,
+the in-flight marker SHALL be released second, and the outbox row SHALL be deleted
+last. The three stores are not one transaction, and no transaction is introduced for
+them: the order is what keeps the move safe, because nothing is given up before the
+patch is in a durable place. A failure to write the shelf SHALL leave the outbox row
+and the in-flight marker untouched; a failure to release the marker SHALL leave the
+outbox row in place; and a failure to delete the outbox row SHALL leave the shelved
+patch on the shelf. The move SHALL be repeatable: the shelf's insert is keyed by the
+patch id, so a repeated move lands on the same row rather than on a second one.
 
 #### Scenario: A stale write into a deleted profile is refused
 
@@ -116,3 +130,11 @@ it.
 - The refused patch's row lives in the account scope while the push is for a profile
 - The shadow of that row is released in the account scope
 - No marker is left behind that nothing clears
+
+#### Scenario: The move to the shelf is ordered
+
+- The device receives `profile_deleted` for a queued patch
+- The patch is put on the dead-letter shelf, the in-flight marker is released, and
+  only then does the queue row go
+- A failure at any one of the three steps leaves the patch on the shelf or in the
+  queue, and never in neither of them
