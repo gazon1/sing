@@ -82,6 +82,7 @@ filters: Mapping<String, Listing<String>> = new {
     // build script, so a change to the spike's own sources would
     // select nothing and reach `dev` untested.
     "spike/protobuf/**"
+    "proto/**"
   }
   ["release"] = new Listing {
     "config/docs/releases-snapshot.json"
@@ -121,6 +122,8 @@ filters: Mapping<String, Listing<String>> = new {
   ["proto"] = new Listing {
     "proto/**"
     "buf.yaml"
+    "scripts/check-buf-breaking.py"
+    "scripts/tests/test_check_buf_breaking.py"
     // The fixtures are the proof that the rules work: they are
     // schemas that exist to be broken, and the gate runs them on
     // every invocation. Changing or deleting one changes what the

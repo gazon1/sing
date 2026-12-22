@@ -20,10 +20,12 @@ import okio.IOException
  *
  * ## What is not here
  *
- * The migration. The rows of a Protobuf payload are the rows of this build's
- * shape — the Protobuf schema moves with the row shape, and a payload of
- * another shape is refused by its version, not rewritten here. The JSON
- * payload's history is the JSON payload's business.
+ * The migration. The rows of a Protobuf payload are read as the rows of this
+ * build's shape, and a payload of an older shape is handed on as it is — the
+ * chain that takes it to this build's shape lives with the reader, which
+ * walks the content of the payload and not the bytes it arrived in. What is
+ * here is the reading of the rows, and a row shape this build does not know
+ * is refused here, before the rows become rows.
  *
  * ## The presence of a field
  *
@@ -35,7 +37,8 @@ import okio.IOException
  */
 internal object BackupPayloadProtobuf {
     /** The payload, as bytes. */
-    fun encode(payload: BackupPayload): ByteArray = BackupPayloadProto.ADAPTER.encode(payload.toProto())
+    fun encode(payload: BackupPayload): ByteArray =
+        BackupPayloadProto.ADAPTER.encode(payload.toProto().copy(payload_kind = "full"))
 
     /**
      * The payload, from bytes.
@@ -47,11 +50,38 @@ internal object BackupPayloadProtobuf {
      * here, before the payload is turned into rows and long before a row is
      * written.
      */
-    fun decode(bytes: ByteArray): BackupPayload {
+    fun decode(
+        bytes: ByteArray,
+        expectedVersion: Int = BackupFormat.protobuf_schema_version,
+    ): BackupPayload {
         val proto = decodeProto(bytes)
-        checkWireVersion(proto)
+        checkWireVersion(proto, expectedVersion)
         checkRowShape(proto)
+        val expectedKind = if (expectedVersion == BackupFormat.LEGACY_PROTOBUF_SCHEMA_VERSION) null else "full"
+        if (proto.payload_kind != expectedKind || proto.delta_cursor != null) {
+            throw BackupPayloadError.MalformedPayload("the payload is not a full snapshot")
+        }
         return proto.toPayload()
+    }
+
+    fun encodeDelta(delta: BackupDelta): ByteArray {
+        require(delta.schemaVersion == delta.payload.schemaVersion)
+        return BackupPayloadProto.ADAPTER.encode(
+            delta.payload.toProto().copy(payload_kind = "delta", delta_cursor = delta.cursor),
+        )
+    }
+
+    fun decodeDelta(
+        bytes: ByteArray,
+        expectedVersion: Int = BackupFormat.protobuf_schema_version,
+    ): BackupDelta {
+        val proto = decodeProto(bytes)
+        checkWireVersion(proto, expectedVersion)
+        checkRowShape(proto)
+        if (proto.payload_kind != "delta" || proto.delta_cursor == null) {
+            throw BackupPayloadError.MalformedPayload("the payload is not a delta")
+        }
+        return BackupDelta(proto.schema_version.orFail("schemaVersion"), proto.delta_cursor, proto.toPayload())
     }
 
     /**
@@ -76,36 +106,56 @@ internal object BackupPayloadProtobuf {
      * and a version this build does not read is refused — not read as if it
      * were the current one.
      */
-    private fun checkWireVersion(proto: BackupPayloadProto) {
-        val version =
-            proto.payload_schema_version
-                ?: throw BackupPayloadError.MalformedPayload(
-                    "the payload does not say which version of the wire format it is written in",
-                )
-        if (version != BackupFormat.protobuf_schema_version) {
+    private fun checkWireVersion(
+        proto: BackupPayloadProto,
+        expectedVersion: Int,
+    ) {
+        val version = proto.payload_schema_version.orFail("payloadSchemaVersion")
+        if (version !in BackupFormat.LEGACY_PROTOBUF_SCHEMA_VERSION..BackupFormat.protobuf_schema_version) {
             throw BackupPayloadError.UnsupportedPayloadSchemaVersion(
                 version,
                 BackupFormat.protobuf_schema_version,
             )
+        }
+        if (version != expectedVersion) {
+            throw BackupPayloadError.MalformedPayload("the payload schema version differs from its manifest")
         }
     }
 
     /**
      * The shape of the rows the payload carries.
      *
-     * The shape of the rows travels with the payload, and the rows are read
-     * as the shape this build reads. A payload that claims another shape is
-     * an archive that does not hold together: the version of the wire format
-     * is what says which reader it needs.
+     * The shape of the rows travels with the payload, and it says how old the
+     * rows are. A payload of an older shape is a payload of an older build,
+     * and it is read as the rows this build reads — the fields the old build
+     * did not have come back as their defaults — and the reader migrates it,
+     * the same way it migrates an older JSON payload. Refusing it here would
+     * refuse the archive instead of reading it, and the archive is readable.
+     *
+     * A shape this build does not know is a different thing: a payload of a
+     * shape from the future says rows this build cannot name, and it is
+     * refused — as is a shape below the floor of the reader, which is not an
+     * older build's payload but a payload nobody can read.
      */
     private fun checkRowShape(proto: BackupPayloadProto) {
         val shape =
             proto.schema_version
                 ?: throw BackupPayloadError.MalformedPayload("the payload does not say the shape of its rows")
-        if (shape != BackupFormat.json_schema_version) {
-            throw BackupPayloadError.MalformedPayload(
-                "the payload carries rows of shape $shape, and this build reads shape " +
-                    BackupFormat.json_schema_version,
+        checkShapeIsReadable(shape)
+    }
+
+    /** The shape of the rows is one this build can read. */
+    private fun checkShapeIsReadable(shape: Int) {
+        if (shape > BackupFormat.json_schema_version) {
+            throw BackupPayloadError.UnsupportedSchemaVersion(
+                shape,
+                BackupFormat.json_schema_version,
+            )
+        }
+        if (shape < BackupFormat.MIN_SUPPORTED_SCHEMA_VERSION) {
+            throw BackupPayloadError.SchemaTooOld(
+                shape,
+                BackupFormat.MIN_SUPPORTED_SCHEMA_VERSION,
             )
         }
     }
@@ -136,11 +186,12 @@ private fun BackupPayload.toProto(): BackupPayloadProto =
         profiles = profiles.map { it.toProto() },
         chat_conversations = chatConversations.map { it.toProto() },
         chat_messages = chatMessages.map { it.toProto() },
+        // Removals are sets of keys, grouped by kind. Their iteration order is not part of the format.
         removals =
-            removals.map { (kind, ids) ->
+            removals.entries.sortedBy { it.key.name }.map { (kind, ids) ->
                 RemovalProto(
                     kind = kind.name,
-                    ids = ids,
+                    ids = ids.distinct().sorted(),
                 )
             },
     )
@@ -218,7 +269,7 @@ private fun TaskDto.toProto(): TaskProto =
         series_id = seriesId,
         workflow_state = workflowState,
         outgoing_links = outgoingLinks,
-        ai_suppressed_tag_ids = aiSuppressedTagIds,
+        ai_suppressed_tag_ids = aiSuppressedTagIds.distinct().sorted(),
         created_at = createdAt,
         updated_at = updatedAt,
     )
@@ -759,7 +810,7 @@ private val MESSAGE_DEFAULTS =
  * than none of it.
  */
 private fun <T : Any> T?.orFail(field: String): T =
-    this ?: throw BackupPayloadError.MalformedPayload("the payload carries a row without its '$field'")
+    this ?: throw BackupPayloadError.MalformedPayload("the payload is missing required field '$field'")
 
 /**
  * A time of the day, in the format the payload carries it in.

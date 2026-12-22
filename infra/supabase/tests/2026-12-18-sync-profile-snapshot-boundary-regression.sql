@@ -46,6 +46,15 @@
 \i infra/supabase/migrations/2026-12-18-sync-profile-snapshot.sql
 \i infra/supabase/migrations/2026-12-18-sync-profile-snapshot2-boundary.sql
 \i infra/supabase/migrations/2026-12-18-sync-profile-snapshot3-owner-lock.sql
+-- The rest of the chain, so that this file leaves the database the way the
+-- server's migrations leave it. The file above re-creates `sync_batch_apply`,
+-- and the migrations that follow it re-create the function again: the
+-- compatibility migration drops the owner lock, and the tombstone migration
+-- restores it and adds the refusal. A file that stopped at the owner lock
+-- would leave a database whose push path is older than the repository's.
+\i infra/supabase/migrations/2026-12-18-sync-protocol-compatibility.sql
+\i infra/supabase/migrations/2026-12-21-profile-tombstone-refusal.sql
+\i infra/supabase/migrations/2026-12-21-sync-protocol-policy-acl.sql
 
 create or replace function pg_temp.assert_eq(
     p_label    text,

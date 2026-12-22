@@ -10,13 +10,13 @@ Documents the backup/restore architecture for the Singularity Todo KMP Compose a
 ## Core Architecture
 
 ```
-BackupExporter: DAOs → DTOs → JSON payload → manifest → BackupCodec.export()
+BackupExporter: DAOs → DTOs → Protobuf payload → manifest → BackupCodec.export()
 BackupImporter:  BackupCodec.import() → validate → migrate → DAOs upsert
 ```
 
 **Key files** (all under `shared/src/commonMain/kotlin/com/singularity/todo/`):
 
-- `core/backup/BackupFormat.kt` — constants (FORMAT_VERSION=2, LEGACY_FORMAT_VERSION=1, json_schema_version=9, protobuf_schema_version=1, MIN_SUPPORTED_SCHEMA_VERSION=1, entry names)
+- `core/backup/BackupFormat.kt` — constants (FORMAT_VERSION=2, LEGACY_FORMAT_VERSION=1, json_schema_version=9, protobuf_schema_version=2, MIN_SUPPORTED_SCHEMA_VERSION=1, entry names)
 - `core/backup/BackupManifest.kt` — `@Serializable`; compatibility is checked by `BackupDomain.validateManifest()`, not by the manifest itself
 - `core/backup/BackupPayload.kt` — `@Serializable` wrapper with schemaVersion, all DTO lists, and `removals` (the rows an archive says are gone)
 - `core/backup/BackupTaskDtos.kt` — the task rows and the rows that hang off a task; the other domains have a file each (`core/backup/BackupNoteDtos.kt`, `core/backup/BackupProjectDtos.kt`, `core/backup/BackupTagDtos.kt`, `core/backup/BackupAttachmentDtos.kt`, `core/backup/BackupSavedViewDtos.kt`, `core/backup/BackupProfileDtos.kt`, `core/backup/BackupChatDtos.kt`). **Sync metadata stripped on toDto()**
@@ -356,11 +356,19 @@ other way round: it may be aimed at a destination the person chose.
 before they return, so a failure does not leave the secret lying in memory for
 the next attempt.
 
+## Chain payload encoding
+
+Use `BackupPayloadReader` for routing full and delta payloads by their base
+manifest. JSON and Protobuf v1 bases have JSON deltas. A Protobuf v2 base has
+Protobuf deltas, sharing the typed row messages in `proto/backup/v1/backup.proto`.
+A new export across a wire-version boundary starts a fresh chain. Preserve the
+strict reader and validate all changes before the restore transaction.
+
 ## Dual Versioning
 
 - `FORMAT_VERSION` — zip container layout (currently 2); version 1 is read, not written: it is the
   layout whose payload entry is `payload.json` and which holds both JSON and Protobuf
-- `json_schema_version` — the shape of a row as JSON carries it (currently 9); `protobuf_schema_version` — the shape of the Protobuf wire format (currently 1). `MIN_SUPPORTED_SCHEMA_VERSION` is 1, and a payload below it is rejected with `BackupPayloadError.SchemaTooOld`
+- `json_schema_version` — the shape of a row as JSON carries it (currently 9); `protobuf_schema_version` — the shape of the Protobuf wire format (currently 2). `MIN_SUPPORTED_SCHEMA_VERSION` is 1, and a payload below it is rejected with `BackupPayloadError.SchemaTooOld`
 - The **remote** container has versions of its own (`ArchiveFormat`): 1 is a full snapshot, 2 is a chain, 3 is a chain sealed under a device key
 - `validateManifest()` checks: formatVersion ≤ current, schemaVersion ≤ current, schemaVersion ≥ MIN_SUPPORTED_SCHEMA_VERSION, payload checksum
 - **The manifest and the payload must agree about the shape of the rows.** The manifest's `schemaVersion` and the payload's declared row shape (`schema_version` in Protobuf, `schemaVersion` in JSON) are the same number in the same numbering system; a mismatch is refused as `BackupPayloadError.SchemaVersionMismatch` before the migration and before the first write (ADR `2026-12-19-the-manifest-and-the-payload-must-agree-on-the-shape`)
