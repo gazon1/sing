@@ -8,8 +8,6 @@ import java.io.DataOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.SecureRandom
-import javax.crypto.Cipher
-import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
@@ -172,47 +170,74 @@ open class JvmSecureStorage(
     /** Overridable so tests can isolate their keyring entries. */
     protected open val fallbackKeyName: String = "__singularity_fallback_aes_key__"
 
-    private fun deriveKey(): SecretKeySpec {
-        if (!secretToolAvailable()) {
-            // Last resort: no keyring. Weak derivation retained for hosts/tests
-            // without a keyring; data loss acceptable on rotation.
-            return legacyDerivedKey()
+    /**
+     * The master key the file's entries are derived from.
+     *
+     * The file says how its key was obtained: a store with a keyring keeps the
+     * random key the keyring holds, and a store without one derives its key from
+     * the material with the salt and the round count the file carries.
+     *
+     * @return null when the file names a derivation this build does not have.
+     */
+    private fun masterKey(header: Header): SecretKeySpec? =
+        when (header.kdfId) {
+            KDF_KEYRING -> keyringMasterKey()
+            KDF_PBKDF2 -> SecureStoreCrypto.deriveKey(keyMaterial(), header.salt, header.iterations)
+            else -> null
         }
-        synchronized(keyLock) {
-            // The key is base64, so it is never blank: a blank value is not a
-            // key, it is an absent one.
-            val stored = secretToolRead(fallbackKeyName)?.takeIf { it.isNotBlank() }
-            if (stored != null) {
-                return try {
-                    // The MIME decoder skips the whitespace a keyring may have
-                    // wrapped the value in. The plain decoder would refuse it and
-                    // the key would be regenerated, which orphans every entry in
-                    // the fallback file.
-                    SecretKeySpec(
-                        java.util.Base64
-                            .getMimeDecoder()
-                            .decode(stored),
-                        "AES",
-                    )
-                } catch (_: IllegalArgumentException) {
-                    null
-                } ?: regenerateKey()
-            }
-            return regenerateKey()
-        }
-    }
 
-    private fun legacyDerivedKey(): SecretKeySpec {
-        val factory = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        val spec =
-            javax.crypto.spec.PBEKeySpec(
-                keyMaterial().toCharArray(),
-                "singularity-v1".toByteArray(),
-                100_000,
-                256,
-            )
-        val key = factory.generateSecret(spec)
-        return javax.crypto.spec.SecretKeySpec(key.encoded, "AES")
+    /**
+     * The master keys a file written before the version may have been written with.
+     *
+     * Two: the random key the keyring holds, and the derivation the old code
+     * used — the fixed salt and the round count that was in the code. A file from
+     * that time does not say which of the two it was written with, so both are
+     * tried and the one that fits is the one that was used.
+     */
+    private fun legacyMasterKeys(): List<SecretKeySpec> =
+        listOfNotNull(
+            keyringMasterKeyOrNull(),
+            SecureStoreCrypto.deriveKey(
+                keyMaterial(),
+                SecureStoreCrypto.LEGACY_SALT.toByteArray(),
+                SecureStoreCrypto.LEGACY_ITERATIONS,
+            ),
+        )
+
+    /**
+     * The key the keyring holds, or a fresh one when it holds none.
+     *
+     * A store with a keyring has no password to derive from, so the keyring
+     * holds the key itself. A keyring that has lost it leaves the file
+     * unreadable whatever this returns — and a store that has never been used
+     * has no key to read with, so a fresh one is generated and kept.
+     */
+    private fun keyringMasterKey(): SecretKeySpec =
+        synchronized(keyLock) {
+            keyringMasterKeyOrNullLocked() ?: regenerateKey()
+        }
+
+    /** The key the keyring holds, or null when it holds none. */
+    private fun keyringMasterKeyOrNull(): SecretKeySpec? = synchronized(keyLock) { keyringMasterKeyOrNullLocked() }
+
+    private fun keyringMasterKeyOrNullLocked(): SecretKeySpec? {
+        val stored = secretToolRead(fallbackKeyName)?.takeIf { it.isNotBlank() } ?: return null
+        return try {
+            // The MIME decoder skips the whitespace a keyring may have wrapped
+            // the value in. The plain decoder would refuse it and the key would
+            // be regenerated, which orphans every entry in the fallback file.
+            val decoded =
+                java.util.Base64
+                    .getMimeDecoder()
+                    .decode(stored)
+            if (decoded.size != SecureStoreCrypto.KEY_BITS / 8) {
+                null
+            } else {
+                SecretKeySpec(decoded, "AES")
+            }
+        } catch (_: IllegalArgumentException) {
+            null
+        }
     }
 
     /**
@@ -269,36 +294,28 @@ open class JvmSecureStorage(
             erase = { Files.deleteIfExists(fallbackFile) },
         )
 
+    /**
+     * Reads [key] from the fallback file.
+     *
+     * The file says how it was written, so it is read the way it was written: a
+     * file written before the version did is read with the key that was used
+     * then, and a file written now is read with the key its own header names.
+     */
     private fun fallbackRead(key: String): String? {
         if (!Files.exists(fallbackFile)) return null
         return DataInputStream(Files.newInputStream(fallbackFile)).use { dis ->
-            val first = dis.readInt()
-            val count =
-                if (first == MAGIC) {
-                    val version = dis.readInt()
-                    require(version == FORMAT_VERSION) { "unsupported format version: $version" }
-                    dis.readInt()
-                } else {
-                    first
-                }
-            require(count in 0..MAX_ENTRIES) { "entry count out of range: $count" }
-            repeat(count) {
-                val k = dis.readUTF()
-                val ivLen = dis.readInt()
-                require(ivLen in 0..MAX_IV_BYTES) { "iv length out of range: $ivLen" }
-                val iv = ByteArray(ivLen)
-                dis.readFully(iv)
-                val ctLen = dis.readInt()
-                require(ctLen in 0..MAX_CT_BYTES) { "ciphertext length out of range: $ctLen" }
-                val ct = ByteArray(ctLen)
-                dis.readFully(ct)
-                if (k == key) {
-                    val cipher = Cipher.getInstance(AES_TRANSFORM)
-                    cipher.init(Cipher.DECRYPT_MODE, deriveKey(), GCMParameterSpec(TAG_BITS, iv))
-                    return String(cipher.doFinal(ct), Charsets.UTF_8)
+            val header = readHeader(dis)
+            var match: Entry? = null
+            readEntries(dis, header.count) { entry ->
+                if (match == null && entry.name == key) {
+                    match = entry
                 }
             }
-            null
+            val entry = match ?: return null
+            val plain =
+                decryptEntry(header, entry)
+                    ?: error("the fallback entry could not be decrypted: $key")
+            String(plain, Charsets.UTF_8)
         }
     }
 
@@ -321,113 +338,277 @@ open class JvmSecureStorage(
         erase = { Files.deleteIfExists(fallbackFile) },
     )
 
+    /**
+     * Writes [key]=[value] to the fallback file.
+     *
+     * The file is written in the version that is current: the header says which
+     * derivation the entries under it were written with, the salt is the one the
+     * file already had — or a new one when the file had none — and every entry
+     * is encrypted under its own key.
+     *
+     * A file written before the version did is migrated: its entries are read
+     * with the key they were written with and written again under their own
+     * keys, so a store that has been in use keeps its secrets while the file
+     * moves to a format that says how it was written.
+     */
     private fun fallbackWrite(
         key: String,
         value: String,
     ) {
-        val entries = mutableMapOf<String, Pair<ByteArray, ByteArray>>() // iv to ct
-        if (Files.exists(fallbackFile)) {
-            DataInputStream(Files.newInputStream(fallbackFile)).use { dis ->
-                val first = dis.readInt()
-                val count =
-                    if (first == MAGIC) {
-                        val version = dis.readInt()
-                        require(version == FORMAT_VERSION) { "unsupported format version: $version" }
-                        dis.readInt()
-                    } else {
-                        first
-                    }
-                require(count in 0..MAX_ENTRIES) { "entry count out of range: $count" }
-                repeat(count) {
-                    val k = dis.readUTF()
-                    val ivLen = dis.readInt()
-                    require(ivLen in 0..MAX_IV_BYTES) { "iv length out of range: $ivLen" }
-                    val iv = ByteArray(ivLen)
-                    dis.readFully(iv)
-                    val ctLen = dis.readInt()
-                    require(ctLen in 0..MAX_CT_BYTES) { "ciphertext length out of range: $ctLen" }
-                    val ct = ByteArray(ctLen)
-                    dis.readFully(ct)
-                    if (k != key) entries[k] = iv to ct
+        val existing = readExisting()
+        val header = existing?.header?.takeIf { it.version >= VERSION } ?: newHeader()
+        val master =
+            masterKey(header)
+                ?: error("the fallback key could not be derived")
+        val entries = mutableListOf<Entry>()
+        if (existing != null) {
+            if (existing.header.version >= VERSION) {
+                // The entries that are not being written are already under their
+                // own keys: they are carried over as they are.
+                entries += existing.entries.filter { it.name != key }
+            } else {
+                for (entry in existing.entries) {
+                    if (entry.name == key) continue
+                    val plain =
+                        decryptEntry(existing.header, entry)
+                            ?: error("the fallback entry could not be decrypted: ${entry.name}")
+                    entries += encryptEntry(master, entry.name, plain)
                 }
             }
         }
-        val iv = ByteArray(12)
-        rng.nextBytes(iv)
-        val cipher = Cipher.getInstance(AES_TRANSFORM)
-        cipher.init(Cipher.ENCRYPT_MODE, deriveKey(), GCMParameterSpec(TAG_BITS, iv))
-        val ct = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-        // The read side bounds a ciphertext length; a value that exceeds it would write
-        // successfully and then make every key unreadable, so refuse it here instead.
-        require(ct.size <= MAX_CT_BYTES) { "value too large for the fallback store: ${ct.size} bytes" }
-        entries[key] = iv to ct
-
-        DataOutputStream(Files.newOutputStream(fallbackFile)).use { dos ->
-            dos.writeInt(MAGIC)
-            dos.writeInt(FORMAT_VERSION)
-            dos.writeInt(entries.size)
-            for ((k, pair) in entries) {
-                val (iv2, ct2) = pair
-                dos.writeUTF(k)
-                dos.writeInt(iv2.size)
-                dos.write(iv2)
-                dos.writeInt(ct2.size)
-                dos.write(ct2)
-            }
-        }
-        fallbackFile.toFile().setReadable(false, false)
-        fallbackFile.toFile().setWritable(false, false)
-        fallbackFile.toFile().setReadable(true, true)
-        fallbackFile.toFile().setWritable(true, true)
+        entries += encryptEntry(master, key, value.toByteArray(Charsets.UTF_8))
+        require(entries.size <= MAX_ENTRIES) { "the fallback store holds too many entries: ${entries.size}" }
+        writeFile(header, entries)
     }
 
+    /** One entry, encrypted under the key that belongs to it alone. */
+    private fun encryptEntry(
+        master: SecretKeySpec,
+        name: String,
+        plaintext: ByteArray,
+    ): Entry {
+        val iv = ByteArray(SecureStoreCrypto.NONCE_BYTES)
+        rng.nextBytes(iv)
+        val ciphertext =
+            SecureStoreCrypto.encrypt(
+                SecureStoreCrypto.entryKey(master, name),
+                plaintext,
+                iv,
+            )
+        // The read side bounds a ciphertext length; a value that exceeds it would
+        // write successfully and then make every key unreadable, so refuse it
+        // here instead.
+        require(ciphertext.size <= MAX_CT_BYTES) { "value too large for the fallback store: ${ciphertext.size} bytes" }
+        return Entry(name, iv, ciphertext)
+    }
+
+    /**
+     * Removes [key] from the fallback file.
+     *
+     * A file that cannot be parsed is left exactly as it is: rewriting a file
+     * from a partial parse would launder a truncated file into a valid shorter
+     * one, silently dropping every entry after the break point.
+     */
     private fun fallbackDelete(key: String) {
         if (!Files.exists(fallbackFile)) return
-        val entries = mutableMapOf<String, Pair<ByteArray, ByteArray>>()
-        val parsed =
-            runCatching {
-                DataInputStream(Files.newInputStream(fallbackFile)).use { dis ->
-                    val first = dis.readInt()
-                    val count =
-                        if (first == MAGIC) {
-                            val version = dis.readInt()
-                            require(version == FORMAT_VERSION) { "unsupported format version: $version" }
-                            dis.readInt()
-                        } else {
-                            first
-                        }
-                    require(count in 0..MAX_ENTRIES) { "entry count out of range: $count" }
-                    repeat(count) {
-                        val k = dis.readUTF()
-                        val ivLen = dis.readInt()
-                        require(ivLen in 0..MAX_IV_BYTES) { "iv length out of range: $ivLen" }
-                        val iv = ByteArray(ivLen)
-                        dis.readFully(iv)
-                        val ctLen = dis.readInt()
-                        require(ctLen in 0..MAX_CT_BYTES) { "ciphertext length out of range: $ctLen" }
-                        val ct = ByteArray(ctLen)
-                        dis.readFully(ct)
-                        if (k != key) entries[k] = iv to ct
-                    }
-                }
-            }.isSuccess
-        // A file that cannot be parsed is left exactly as it is. Rewriting it from a partial
-        // parse would launder a truncated file into a valid shorter one, silently dropping
-        // every entry after the break point.
-        if (!parsed) return
+        val existing = runCatching { readExisting() }.getOrNull() ?: return
+        val kept = existing.entries.filter { it.name != key }
+        if (kept.size == existing.entries.size) return
+        if (existing.header.version >= VERSION) {
+            writeFile(existing.header, kept)
+        } else {
+            // A file written before the version keeps its shape: the entries it
+            // still holds are already encrypted under the key they were written
+            // with, and rewriting them under the new keys would mean reading them
+            // first with a key the file does not name.
+            writeLegacyFile(kept)
+        }
+    }
+
+    /**
+     * What the file says about itself.
+     *
+     * @param version the format the file was written with.
+     * @param kdfId how the master key was obtained: from the keyring, or derived
+     *   from the material with the salt and the round count below.
+     * @param iterations how many times the derivation was repeated.
+     * @param salt the salt the derivation used.
+     * @param count how many entries the file holds.
+     */
+    private class Header(val version: Int, val kdfId: Int, val iterations: Int, val salt: ByteArray, val count: Int)
+
+    /** One entry of the file: the name, the nonce and the ciphertext. */
+    private class Entry(val name: String, val iv: ByteArray, val ciphertext: ByteArray)
+
+    /** The file as it is: the header it carries and the entries it holds. */
+    private class Existing(val header: Header, val entries: List<Entry>)
+
+    /**
+     * Reads the header of the file.
+     *
+     * Three shapes are accepted: the header this version writes, the header the
+     * version before it wrote, and a file with no header at all — the oldest
+     * shape, whose first int is the entry count.
+     */
+    private fun readHeader(dis: DataInputStream): Header {
+        val first = dis.readInt()
+        if (first != MAGIC) {
+            return Header(
+                LEGACY_VERSION,
+                KDF_LEGACY,
+                SecureStoreCrypto.LEGACY_ITERATIONS,
+                SecureStoreCrypto.LEGACY_SALT.toByteArray(),
+                first,
+            )
+        }
+        val version = dis.readInt()
+        require(version == LEGACY_VERSION || version == VERSION) { "unsupported format version: $version" }
+        if (version == LEGACY_VERSION) {
+            return Header(
+                LEGACY_VERSION,
+                KDF_LEGACY,
+                SecureStoreCrypto.LEGACY_ITERATIONS,
+                SecureStoreCrypto.LEGACY_SALT.toByteArray(),
+                dis.readInt(),
+            )
+        }
+        val kdfId = dis.readInt()
+        require(kdfId == KDF_KEYRING || kdfId == KDF_PBKDF2) { "unsupported key derivation: $kdfId" }
+        val iterations = dis.readInt()
+        require(iterations in 1..MAX_ITERATIONS) { "iteration count out of range: $iterations" }
+        val saltLength = dis.readInt()
+        require(saltLength in 0..MAX_SALT_BYTES) { "salt length out of range: $saltLength" }
+        val salt = ByteArray(saltLength)
+        dis.readFully(salt)
+        return Header(VERSION, kdfId, iterations, salt, dis.readInt())
+    }
+
+    /**
+     * Reads the entries of the file.
+     *
+     * Every length the file states is bounded before anything is allocated: a
+     * corrupted or hostile file must not be able to drive an allocation, and a
+     * length out of range is corruption, which the callers turn into an
+     * erase-and-retry.
+     */
+    private fun readEntries(
+        dis: DataInputStream,
+        count: Int,
+        body: (Entry) -> Unit,
+    ) {
+        require(count in 0..MAX_ENTRIES) { "entry count out of range: $count" }
+        repeat(count) {
+            val name = dis.readUTF()
+            val ivLength = dis.readInt()
+            require(ivLength in 0..MAX_IV_BYTES) { "iv length out of range: $ivLength" }
+            val iv = ByteArray(ivLength)
+            dis.readFully(iv)
+            val ciphertextLength = dis.readInt()
+            require(ciphertextLength in 0..MAX_CT_BYTES) { "ciphertext length out of range: $ciphertextLength" }
+            val ciphertext = ByteArray(ciphertextLength)
+            dis.readFully(ciphertext)
+            body(Entry(name, iv, ciphertext))
+        }
+    }
+
+    /**
+     * Decrypts one entry with the key the file was written with.
+     *
+     * A file written before the version did not say which key it was written
+     * with, so every key that could have been used is tried and the one that
+     * fits is the one that was used. A file written now names its derivation, and
+     * the entry's own key is derived from it.
+     *
+     * @return null when no key of the file fits the entry.
+     */
+    private fun decryptEntry(
+        header: Header,
+        entry: Entry,
+    ): ByteArray? {
+        val separated = header.version >= VERSION
+        val masters = if (separated) listOfNotNull(masterKey(header)) else legacyMasterKeys()
+        for (master in masters) {
+            val key = if (separated) SecureStoreCrypto.entryKey(master, entry.name) else master
+            val plain = SecureStoreCrypto.decrypt(key, entry.iv, entry.ciphertext)
+            if (plain != null) return plain
+        }
+        return null
+    }
+
+    /** The file as it is, or null when there is none. */
+    private fun readExisting(): Existing? {
+        if (!Files.exists(fallbackFile)) return null
+        return DataInputStream(Files.newInputStream(fallbackFile)).use { dis ->
+            val header = readHeader(dis)
+            val entries = mutableListOf<Entry>()
+            readEntries(dis, header.count) { entry -> entries += entry }
+            Existing(header, entries)
+        }
+    }
+
+    /**
+     * The header of a file written from now on.
+     *
+     * The derivation follows the machine: a store with a keyring keeps the
+     * random key the keyring holds, and a store without one derives its key
+     * from the material with a salt that is random for this file — so two
+     * stores do not derive the same key, and a table of derived keys does not
+     * answer for every install in the world.
+     */
+    private fun newHeader(): Header {
+        val kdfId = if (secretToolAvailable()) KDF_KEYRING else KDF_PBKDF2
+        val salt =
+            if (kdfId == KDF_PBKDF2) {
+                ByteArray(SecureStoreCrypto.SALT_BYTES).also { rng.nextBytes(it) }
+            } else {
+                ByteArray(0)
+            }
+        return Header(VERSION, kdfId, SecureStoreCrypto.ITERATIONS, salt, 0)
+    }
+
+    /** Writes the file in the current version. */
+    private fun writeFile(
+        header: Header,
+        entries: List<Entry>,
+    ) {
         DataOutputStream(Files.newOutputStream(fallbackFile)).use { dos ->
             dos.writeInt(MAGIC)
-            dos.writeInt(FORMAT_VERSION)
+            dos.writeInt(VERSION)
+            dos.writeInt(header.kdfId)
+            dos.writeInt(header.iterations)
+            dos.writeInt(header.salt.size)
+            dos.write(header.salt)
             dos.writeInt(entries.size)
-            for ((k, pair) in entries) {
-                val (iv2, ct2) = pair
-                dos.writeUTF(k)
-                dos.writeInt(iv2.size)
-                dos.write(iv2)
-                dos.writeInt(ct2.size)
-                dos.write(ct2)
+            for (entry in entries) {
+                dos.writeUTF(entry.name)
+                dos.writeInt(entry.iv.size)
+                dos.write(entry.iv)
+                dos.writeInt(entry.ciphertext.size)
+                dos.write(entry.ciphertext)
             }
         }
+        restrictPermissions()
+    }
+
+    /** Writes the file in the version the files written before it used. */
+    private fun writeLegacyFile(entries: List<Entry>) {
+        DataOutputStream(Files.newOutputStream(fallbackFile)).use { dos ->
+            dos.writeInt(MAGIC)
+            dos.writeInt(LEGACY_VERSION)
+            dos.writeInt(entries.size)
+            for (entry in entries) {
+                dos.writeUTF(entry.name)
+                dos.writeInt(entry.iv.size)
+                dos.write(entry.iv)
+                dos.writeInt(entry.ciphertext.size)
+                dos.write(entry.ciphertext)
+            }
+        }
+        restrictPermissions()
+    }
+
+    /** The file is readable by its owner and by nobody else. */
+    private fun restrictPermissions() {
         fallbackFile.toFile().setReadable(false, false)
         fallbackFile.toFile().setWritable(false, false)
         fallbackFile.toFile().setReadable(true, true)
@@ -437,14 +618,21 @@ open class JvmSecureStorage(
     private companion object {
         private const val SERVICE_NAME = "singularity"
         private const val MAGIC = 0x53494E47 // "SING"
-        private const val FORMAT_VERSION = 1
+
+        // The version the file is written in. The version before it is read, not
+        // written: a file written by an older build keeps its secrets.
+        private const val VERSION = 2
+        private const val LEGACY_VERSION = 1
+
+        // How the master key was obtained, as the file says it was.
+        private const val KDF_LEGACY = 0
+        private const val KDF_KEYRING = 1
+        private const val KDF_PBKDF2 = 2
         private val IS_LINUX =
             System
                 .getProperty("os.name", "")
                 .lowercase()
                 .contains("linux")
-        private const val AES_TRANSFORM = "AES/GCM/NoPadding"
-        private const val TAG_BITS = 128
 
         // Bounds for the fallback file's untrusted lengths. A corrupted or hostile file must
         // not be able to drive an allocation; exceeding these is treated as corruption, which
@@ -452,5 +640,7 @@ open class JvmSecureStorage(
         private const val MAX_ENTRIES = 1024
         private const val MAX_IV_BYTES = 16
         private const val MAX_CT_BYTES = 64 * 1024
+        private const val MAX_SALT_BYTES = 64
+        private const val MAX_ITERATIONS = 1_000_000
     }
 }
