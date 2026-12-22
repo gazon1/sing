@@ -16,16 +16,17 @@ import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec
 import com.singularity.todo.feature.tasks.domain.model.RecurrenceTermination
 import kotlinx.datetime.DateTimeUnit
-import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.number
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import kotlin.time.Instant
 
 object Mapper {
     val json = Json { ignoreUnknownKeys = true }
@@ -502,7 +503,7 @@ private fun yearSpec(
     base: RecurrenceSpec.RecurrenceBase,
     termination: RecurrenceTermination?,
 ): RecurrenceSpec? {
-    val month = (firstDay?.intField("monthNumber") ?: due?.monthNumber) ?: return null
+    val month = (firstDay?.intField("monthNumber") ?: due?.month?.number) ?: return null
     val day = (firstDay?.intField("dayNumber") ?: due?.day) ?: return null
     return RecurrenceSpec.Yearly(base, month.coerceIn(1, 12), day.coerceIn(1, 31), termination)
 }
