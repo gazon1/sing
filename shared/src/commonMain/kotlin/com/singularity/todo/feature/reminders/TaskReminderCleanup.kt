@@ -221,27 +221,47 @@ class TaskReminderCleanup(
      * rather than treated as an ordinary cleanup failure.
      */
     private suspend fun deleteRows(taskIds: List<TaskId>) {
-        taskIds.forEach { taskId ->
-            val call = runCatchingCancellable { reminderRepo.deleteByTask(taskId) }
-            val outerFailure = call.exceptionOrNull()
-            if (outerFailure != null) {
-                throw ReminderCleanupFailedException(ReminderCleanupStage.Rows, outerFailure)
-            }
-            val answer =
-                call.getOrNull()
-                    ?: throw ReminderCleanupFailedException(
-                        ReminderCleanupStage.Rows,
-                        IllegalStateException("the reminder rows could not be deleted"),
-                    )
-            val innerFailure = answer.exceptionOrNull()
-            if (innerFailure is CancellationException) throw innerFailure
-            if (answer.isFailure) {
-                throw ReminderCleanupFailedException(
-                    ReminderCleanupStage.Rows,
-                    innerFailure ?: IllegalStateException("the reminder rows could not be deleted"),
-                )
-            }
+        taskIds.forEach { taskId -> deleteRowsOf(taskId) }
+    }
+
+    /**
+     * Deletes the reminder rows of one task, inside the current transaction.
+     *
+     * The call itself and the deletion it asked for are two failures, and they
+     * are told apart by [deleteByTask]: the outer one is the call, the inner
+     * one is the deletion. A cancellation that arrives inside the answer is
+     * still a cancellation, so it is rethrown rather than reported as a
+     * cleanup failure.
+     */
+    private suspend fun deleteRowsOf(taskId: TaskId) {
+        val answer = deleteByTask(taskId)
+        val innerFailure = answer.exceptionOrNull()
+        if (innerFailure is CancellationException) throw innerFailure
+        if (answer.isFailure) {
+            throw ReminderCleanupFailedException(
+                ReminderCleanupStage.Rows,
+                innerFailure ?: IllegalStateException("the reminder rows could not be deleted"),
+            )
         }
+    }
+
+    /**
+     * Asks the repository to delete the rows of one task.
+     *
+     * @return the repository's own answer: it says the deletion failed, and
+     *   the failure it carries is the one the caller reports.
+     */
+    private suspend fun deleteByTask(taskId: TaskId): Result<Unit> {
+        val call = runCatchingCancellable { reminderRepo.deleteByTask(taskId) }
+        val outerFailure = call.exceptionOrNull()
+        if (outerFailure != null) {
+            throw ReminderCleanupFailedException(ReminderCleanupStage.Rows, outerFailure)
+        }
+        return call.getOrNull()
+            ?: throw ReminderCleanupFailedException(
+                ReminderCleanupStage.Rows,
+                IllegalStateException("the reminder rows could not be deleted"),
+            )
     }
 
     /**
