@@ -504,6 +504,13 @@ internal class PushPhase(
      * the plan's scope names only the first. A profile document's shadow lives in the
      * account scope, and releasing it under the profile would leave a marker nothing
      * ever clears.
+     *
+     * ## The order of the move
+     *
+     * The shelf, then the marker, then the queue. The three stores are not one
+     * transaction, so the order is what makes the move safe: nothing is given
+     * up before the patch has been put somewhere durable. See the comment on
+     * the shelf's write below.
      */
     private suspend fun deadLetter(
         entity: SyncOutboxEntity,
@@ -529,13 +536,26 @@ internal class PushPhase(
         // patch's.
         val scoped = if (patch.profileId == null) patch.copy(profileId = entity.profileId) else patch
 
-        shadowDao.release(
-            ownerId = entity.ownerId,
-            profileId = entity.profileId,
-            entityType = scoped.entityType.key,
-            entityId = scoped.entityId,
-            patchId = scoped.patchId,
-        )
+        // The shelf first, the marker second, the queue third.
+        //
+        // The order is the whole guarantee. The move touches three stores, and
+        // they are not one transaction: what makes it safe is that nothing is
+        // given up before the patch has been put somewhere durable.
+        //
+        // The shelf is that durable place, so the write goes first. The marker
+        // is released after it, because a released marker says the confirmed
+        // state is what the server holds and nothing is queued -- and that is
+        // only true once the patch is on the shelf rather than in the queue. A
+        // marker released before the write leaves the local sync state half
+        // changed when the write fails: the queue still holds the patch, the
+        // shelf does not, and the marker says there is nothing in flight.
+        //
+        // The queue is given up last, for the same reason: until the shelf holds
+        // the patch, the queue is the only copy of the user's work, and it must
+        // not be emptied. A failure between the two leaves the patch on both
+        // sides, and the next cycle shelves it again -- the shelf's insert is
+        // keyed by the patch id, so the repeat lands on the same row rather than
+        // a second one.
         deadLetterDao.insert(
             SyncDeadLetterEntity(
                 patchId = entity.patchId,
@@ -560,6 +580,13 @@ internal class PushPhase(
                 attempts = shelvedAfter,
                 lastError = reason,
             ),
+        )
+        shadowDao.release(
+            ownerId = entity.ownerId,
+            profileId = entity.profileId,
+            entityType = scoped.entityType.key,
+            entityId = scoped.entityId,
+            patchId = scoped.patchId,
         )
         outboxDao.delete(entity.patchId)
         log.e {
