@@ -2,6 +2,5 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>AbstractClassCanBeInterface:RecurrenceSpec.kt:RecurrenceSpec$RecurrenceSpec</ID>
   </CurrentIssues>
 </SmellBaseline>

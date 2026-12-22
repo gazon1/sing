@@ -30,9 +30,9 @@ import kotlinx.serialization.Serializable
  * @see RecurrenceCalculator for next-occurrence computation.
  */
 @Serializable
-sealed class RecurrenceSpec {
-    /** The base used to compute the next occurrence. Subclasses must override. */
-    abstract val base: RecurrenceBase
+sealed interface RecurrenceSpec {
+    /** The base used to compute the next occurrence. Implementations must override. */
+    val base: RecurrenceBase
 
     /**
      * When this series stops, or `null` for an unbounded series — which is every
@@ -45,7 +45,7 @@ sealed class RecurrenceSpec {
      * only by end date would compare equal — in a value that Room stores and the
      * sync diff compares.
      */
-    abstract val termination: RecurrenceTermination?
+    val termination: RecurrenceTermination?
 
     /**
      * The base used to compute the next occurrence.
@@ -75,7 +75,7 @@ sealed class RecurrenceSpec {
         val amount: Int,
         val unit: DateTimeUnit.DateBased,
         override val termination: RecurrenceTermination? = null,
-    ) : RecurrenceSpec()
+    ) : RecurrenceSpec
 
     /**
      * Weekly recurrence on specific weekdays.
@@ -89,7 +89,7 @@ sealed class RecurrenceSpec {
         override val base: RecurrenceBase,
         val weekdays: Set<Int>,
         override val termination: RecurrenceTermination? = null,
-    ) : RecurrenceSpec() {
+    ) : RecurrenceSpec {
         init {
             require(weekdays.isNotEmpty()) { "weekdays must not be empty" }
             require(weekdays.all { it in 1..7 }) { "weekday must be in 1..7 (ISO-8601)" }
@@ -108,7 +108,7 @@ sealed class RecurrenceSpec {
         override val base: RecurrenceBase,
         val dayOfMonth: Int,
         override val termination: RecurrenceTermination? = null,
-    ) : RecurrenceSpec() {
+    ) : RecurrenceSpec {
         init {
             require(dayOfMonth in 1..31) { "dayOfMonth must be in 1..31" }
         }
@@ -127,7 +127,7 @@ sealed class RecurrenceSpec {
         val month: Int,
         val day: Int,
         override val termination: RecurrenceTermination? = null,
-    ) : RecurrenceSpec() {
+    ) : RecurrenceSpec {
         init {
             require(month in 1..12) { "month must be in 1..12" }
             require(day in 1..31) { "day must be in 1..31" }
