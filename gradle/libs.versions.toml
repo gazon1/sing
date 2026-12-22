@@ -61,7 +61,7 @@ markdown-renderer = "0.46.0"
 # 2.1.0 is the line the Desktop spike measured and the line the maintained
 # provider integrations publish against (the OpenAI-compatible one is
 # `google-adk-kotlin-integrations-openai`, and it ships JVM and Android variants).
-google-adk = "2.1.0"
+google-adk = "2.2.0"
 
 # Theme / MaterialKolor
 # 5.0.1 is built against Compose Multiplatform 1.12.0 + material3 1.12.0-alpha03,
