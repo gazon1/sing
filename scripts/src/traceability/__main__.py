@@ -15,6 +15,7 @@ Exit codes are meaningful, because CI acts on them:
 * ``2`` a declared target produced zero testcases — the "quietly green" case
 * ``3`` Kiwi was unreachable (Kiwi stand was retired; this code is now unreachable)
 """
+
 from __future__ import annotations
 
 import subprocess
@@ -115,9 +116,14 @@ def cli() -> None:
 
 
 @cli.command("validate")
-@click.option("--specs", "specs_dir", type=click.Path(exists=True, path_type=Path),
-              default=None, metavar="DIR",
-              help=f"каталог спеков (по умолчанию {SCENARIOS_DIR})")
+@click.option(
+    "--specs",
+    "specs_dir",
+    type=click.Path(exists=True, path_type=Path),
+    default=None,
+    metavar="DIR",
+    help=f"каталог спеков (по умолчанию {SCENARIOS_DIR})",
+)
 @click.option("--quiet", is_flag=True, help="только код возврата (для гейта в CI)")
 def cmd_validate(specs_dir: Path | None, quiet: bool) -> int:
     """Проверить спеки и связи (без стенда)."""
@@ -128,7 +134,9 @@ def cmd_validate(specs_dir: Path | None, quiet: bool) -> int:
     print(f"✓ спеков: {len(specs)}")
     print(f"✓ связей: {len(links)}")
     for link in sorted(links, key=lambda l: (l.scenario, l.target.value)):
-        print(f"    {link.scenario} → {link.target.value} ({link.carrier.value}) {link.source.name}")
+        print(
+            f"    {link.scenario} → {link.target.value} ({link.carrier.value}) {link.source.name}"
+        )
     if holes:
         print(f"○ дыр в покрытии: {len(holes)} (это не ошибка — это и есть смысл матрицы)")
         for scenario_id, target in holes:
@@ -140,13 +148,25 @@ def cmd_validate(specs_dir: Path | None, quiet: bool) -> int:
 
 
 @cli.command("coverage")
-@click.option("--specs", "specs_dir", type=click.Path(exists=True, path_type=Path),
-              default=None, metavar="DIR",
-              help=f"каталог спеков (по умолчанию {SCENARIOS_DIR})")
-@click.option("--out", "out_path", type=click.Path(path_type=Path), default=None, metavar="PATH",
-              help=f"куда писать (по умолчанию {COVERAGE_MATRIX_PATH})")
-@click.option("--check", is_flag=True,
-              help="сравнить с закоммиченной копией и упасть при расхождении (CI)")
+@click.option(
+    "--specs",
+    "specs_dir",
+    type=click.Path(exists=True, path_type=Path),
+    default=None,
+    metavar="DIR",
+    help=f"каталог спеков (по умолчанию {SCENARIOS_DIR})",
+)
+@click.option(
+    "--out",
+    "out_path",
+    type=click.Path(path_type=Path),
+    default=None,
+    metavar="PATH",
+    help=f"куда писать (по умолчанию {COVERAGE_MATRIX_PATH})",
+)
+@click.option(
+    "--check", is_flag=True, help="сравнить с закоммиченной копией и упасть при расхождении (CI)"
+)
 def cmd_coverage(specs_dir: Path | None, out_path: Path | None, check: bool) -> int:
     """Сгенерировать или проверить матрицу покрытия."""
     specs, links = _load(specs_dir)
@@ -193,21 +213,36 @@ def cmd_coverage(specs_dir: Path | None, out_path: Path | None, check: bool) -> 
 
 
 @cli.command("results")
-@click.option("--specs", "specs_dir", type=click.Path(exists=True, path_type=Path),
-              default=None, metavar="DIR",
-              help=f"каталог спеков (по умолчанию {SCENARIOS_DIR})")
+@click.option(
+    "--specs",
+    "specs_dir",
+    type=click.Path(exists=True, path_type=Path),
+    default=None,
+    metavar="DIR",
+    help=f"каталог спеков (по умолчанию {SCENARIOS_DIR})",
+)
 @click.option("--commit", "commit", default=None, help="коммит (по умолчанию git HEAD)")
-@click.option("--dirs", "dirs", default=None,
-              help="каталоги с XML через запятую, переопределяют умолчания")
-@click.option("--targets", "targets", default=None,
-              help="цели через запятую (android, desktop)")
+@click.option(
+    "--dirs", "dirs", default=None, help="каталоги с XML через запятую, переопределяют умолчания"
+)
+@click.option("--targets", "targets", default=None, help="цели через запятую (android, desktop)")
 @click.option("--maestro", is_flag=True, help="учесть XML потоков Maestro")
-@click.option("--partial", is_flag=True,
-              help="прогон был отфильтрован по тегам и не покрывает все сценарии")
-@click.option("--missing-scenarios", "missing_scenarios", default=None,
-              help="сценарии заявленные но не запускавшиеся (scenario/target,...)")
-@click.option("--out-dir", "out_dir", type=click.Path(path_type=Path), default=None,
-              help=f"куда писать (по умолчанию {OUTPUT_DIR})")
+@click.option(
+    "--partial", is_flag=True, help="прогон был отфильтрован по тегам и не покрывает все сценарии"
+)
+@click.option(
+    "--missing-scenarios",
+    "missing_scenarios",
+    default=None,
+    help="сценарии заявленные но не запускавшиеся (scenario/target,...)",
+)
+@click.option(
+    "--out-dir",
+    "out_dir",
+    type=click.Path(path_type=Path),
+    default=None,
+    help=f"куда писать (по умолчанию {OUTPUT_DIR})",
+)
 def cmd_results(
     specs_dir: Path | None,
     commit: str | None,
@@ -278,8 +313,7 @@ def cmd_results(
     print(f"✓ {json_path}")
     for scenario_id, row in sorted(matrix.cells.items()):
         glyphs = " ".join(
-            f"{t.value}={cell.glyph}"
-            for t, cell in sorted(row.items(), key=lambda kv: kv[0].value)
+            f"{t.value}={cell.glyph}" for t, cell in sorted(row.items(), key=lambda kv: kv[0].value)
         )
         print(f"    {scenario_id}: {glyphs}")
     return 0
@@ -289,16 +323,36 @@ def cmd_results(
 
 
 @cli.command("scenarios")
-@click.option("--specs", "specs_dir", type=click.Path(exists=True, path_type=Path),
-              default=None, metavar="DIR",
-              help=f"каталог спеков (по умолчанию {SCENARIOS_DIR})")
-@click.option("--speckit-specs", "speckit_specs_dir", type=click.Path(exists=True, path_type=Path),
-              default=None, metavar="DIR",
-              help="каталог спеков (алиас --specs, используется в тестах)")
-@click.option("--check", "mode", flag_value="check", default=True,
-              help="проверить что все объявления покрыты файлами")
-@click.option("--generate", "mode", flag_value="generate", default=False,
-              help="создать недостающие файлы сценариев (по умолчанию)")
+@click.option(
+    "--specs",
+    "specs_dir",
+    type=click.Path(exists=True, path_type=Path),
+    default=None,
+    metavar="DIR",
+    help=f"каталог спеков (по умолчанию {SCENARIOS_DIR})",
+)
+@click.option(
+    "--speckit-specs",
+    "speckit_specs_dir",
+    type=click.Path(exists=True, path_type=Path),
+    default=None,
+    metavar="DIR",
+    help="каталог спеков (алиас --specs, используется в тестах)",
+)
+@click.option(
+    "--check",
+    "mode",
+    flag_value="check",
+    default=True,
+    help="проверить что все объявления покрыты файлами",
+)
+@click.option(
+    "--generate",
+    "mode",
+    flag_value="generate",
+    default=False,
+    help="создать недостающие файлы сценариев (по умолчанию)",
+)
 def cmd_scenarios(
     specs_dir: Path | None,
     speckit_specs_dir: Path | None,
@@ -337,8 +391,10 @@ def cmd_scenarios(
         if problems:
             for p in problems:
                 print(f"✗ {p}", file=sys.stderr)
-            print(f"\n{len(problems)} problem(s) — сценарии должны совпадать с объявлениями",
-                  file=sys.stderr)
+            print(
+                f"\n{len(problems)} problem(s) — сценарии должны совпадать с объявлениями",
+                file=sys.stderr,
+            )
             return 1
         print(f"✓ все объявлений покрыты ({len(declarations)} сценариев)")
         if orphans:
@@ -370,13 +426,21 @@ def cmd_scenarios(
 
 
 @cli.command("carrier")
-@click.option("--specs", "specs_dir", type=click.Path(exists=True, path_type=Path),
-              default=None, metavar="DIR",
-              help=f"каталог спеков (по умолчанию {SCENARIOS_DIR})")
+@click.option(
+    "--specs",
+    "specs_dir",
+    type=click.Path(exists=True, path_type=Path),
+    default=None,
+    metavar="DIR",
+    help=f"каталог спеков (по умолчанию {SCENARIOS_DIR})",
+)
 @click.argument("scenario")
-@click.option("--target", default="desktop",
-              type=click.Choice([t.value for t in Target], case_sensitive=False),
-              help="тир носителя (по умолчанию desktop)")
+@click.option(
+    "--target",
+    default="desktop",
+    type=click.Choice([t.value for t in Target], case_sensitive=False),
+    help="тир носителя (по умолчанию desktop)",
+)
 @click.option("--dry-run", is_flag=True, help="показать путь и текст, ничего не записывая")
 def cmd_carrier(
     specs_dir: Path | None,
@@ -425,7 +489,9 @@ def cmd_carrier(
         )
         return 1
 
-    existing = [link for link in links if link.scenario == scenario_id and link.target is target_enum]
+    existing = [
+        link for link in links if link.scenario == scenario_id and link.target is target_enum
+    ]
     if existing:
         for link in existing:
             print(f"carrier: {scenario_id} / {target} уже несёт {link.source.name}")
@@ -454,7 +520,7 @@ def cmd_carrier(
     plan.path.parent.mkdir(parents=True, exist_ok=True)
     plan.path.write_text(text, encoding="utf-8")
     print(f"carrier: записан {plan.path}")
-    print(f"  @DisplayName(\"{plan.display_name}\") — id обязан быть первым токеном")
+    print(f'  @DisplayName("{plan.display_name}") — id обязан быть первым токеном')
     print(f"  Замените REPLACE_ME на testTag цели и пройдите навигацию как в тесте.")
     print(f"  Затем: just trace-coverage && just trace-carrier-check")
     return 0

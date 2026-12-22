@@ -70,6 +70,7 @@ Do **not** call `cli.main([...])` directly in tests.
 
 ```python
 from dataclasses import dataclass, field
+
 ...
 self.calls: list[Path] = field(default_factory=list)
 ```
@@ -88,6 +89,7 @@ Never use `field()` or other dataclass descriptors outside `@dataclass` bodies:
 class Foo:
     def __init__(self):
         self.items: list[int] = field(default_factory=list)
+
 
 # RIGHT
 class Foo:
@@ -126,7 +128,7 @@ cp = unittest.mock.Mock()
 cp.returncode = 0
 cp.stdout = ""
 cp.stderr = ""
-return cp   # NOT None (unless the real impl also returns None on OSError)
+return cp  # NOT None (unless the real impl also returns None on OSError)
 ```
 
 The real `try_run` returns `None` only on `OSError`; `run` always returns

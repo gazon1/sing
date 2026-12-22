@@ -677,7 +677,9 @@ class PublishDesktopEvidenceTest(unittest.TestCase):
         would be published is the number of one moment.
         """
         with tempfile.TemporaryDirectory() as tmp:
-            report = desktop_series(runs=1, gestures_per_run=2, opens=[460.0], gestures=[70.0, 80.0])
+            report = desktop_series(
+                runs=1, gestures_per_run=2, opens=[460.0], gestures=[70.0, 80.0]
+            )
             result = self._publish(tmp, [("2026-11-24T15:36:47", report)])
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("too little to be a baseline", result.stderr)
@@ -707,7 +709,9 @@ class PublishDesktopEvidenceTest(unittest.TestCase):
     def test_a_run_measured_twice_is_not_published(self):
         """Two runs are two numbers, and their median is their mean."""
         with tempfile.TemporaryDirectory() as tmp:
-            report = desktop_series(runs=2, gestures_per_run=1, opens=[460.0, 470.0], gestures=[70.0, 80.0])
+            report = desktop_series(
+                runs=2, gestures_per_run=1, opens=[460.0, 470.0], gestures=[70.0, 80.0]
+            )
             result = self._publish(tmp, [("2026-11-24T15:36:47", report)])
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("measured 2 time(s)", result.stderr)
@@ -795,7 +799,10 @@ class PublishAndroidEvidenceTest(unittest.TestCase):
                 published["scenarios"]["agenda-scroll"]["samples"][0]["measuredDurationsMs"],
                 [1.0],
             )
-            self.assertEqual(published["evidence"]["publishedBy"], "scripts/publish-android-frame-time-evidence.py")
+            self.assertEqual(
+                published["evidence"]["publishedBy"],
+                "scripts/publish-android-frame-time-evidence.py",
+            )
 
     def test_a_report_with_a_half_measured_scenario_is_not_published(self):
         """A scenario with two runs out of five says nothing about the other three."""
@@ -807,7 +814,9 @@ class PublishAndroidEvidenceTest(unittest.TestCase):
 
     def test_a_report_measured_on_more_than_one_build_is_not_published(self):
         with tempfile.TemporaryDirectory() as tmp:
-            result = self._publish(tmp, self._report(samples=2, measured_runs=2, builds=["0.1.0+abc", "0.1.0+def"]))
+            result = self._publish(
+                tmp, self._report(samples=2, measured_runs=2, builds=["0.1.0+abc", "0.1.0+def"])
+            )
             self.assertEqual(result.returncode, 1)
             self.assertIn("more than one build", result.stderr)
             self.assertFalse((Path(tmp) / "evidence.json").exists())
@@ -831,7 +840,9 @@ class PublishAndroidEvidenceTest(unittest.TestCase):
 
     def test_a_report_whose_runs_all_name_no_build_is_not_published(self):
         with tempfile.TemporaryDirectory() as tmp:
-            result = self._publish(tmp, self._report(samples=2, measured_runs=2, builds=[None, None]))
+            result = self._publish(
+                tmp, self._report(samples=2, measured_runs=2, builds=[None, None])
+            )
             self.assertEqual(result.returncode, 1)
             self.assertIn("does not name the build", result.stderr)
             self.assertFalse((Path(tmp) / "evidence.json").exists())
@@ -968,7 +979,9 @@ class UpdateDocTablesTest(unittest.TestCase):
             }
         }
 
-    def _update(self, tmp: str, report: dict, evidence: dict) -> tuple[subprocess.CompletedProcess, str]:
+    def _update(
+        self, tmp: str, report: dict, evidence: dict
+    ) -> tuple[subprocess.CompletedProcess, str]:
         report_path = Path(tmp) / "frame-time-report.json"
         report_path.write_text(json.dumps(report), encoding="utf-8")
         evidence_path = Path(tmp) / "desktop.json"

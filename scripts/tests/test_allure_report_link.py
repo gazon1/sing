@@ -215,7 +215,9 @@ class UpsertTest(unittest.TestCase):
     """One comment per target, updated instead of added."""
 
     def test_a_target_without_the_marker_gets_a_new_comment(self):
-        gh = FakeGh({"issues/42/comments": [{"id": 1, "body": "hello", "user": {"login": "someone"}}]})
+        gh = FakeGh(
+            {"issues/42/comments": [{"id": 1, "body": "hello", "user": {"login": "someone"}}]}
+        )
         action = arl.upsert_comment("gazon1/sing", 42, arl.comment_body("a", "b"), gh)
         self.assertEqual(action, "created")
         self.assertTrue(any("--method" in call and "POST" in call for call in gh.calls))
@@ -224,7 +226,11 @@ class UpsertTest(unittest.TestCase):
         gh = FakeGh(
             {
                 "issues/42/comments": [
-                    {"id": 9, "body": arl.MARKER + "\nold", "user": {"login": "github-actions[bot]"}}
+                    {
+                        "id": 9,
+                        "body": arl.MARKER + "\nold",
+                        "user": {"login": "github-actions[bot]"},
+                    }
                 ]
             }
         )
@@ -419,9 +425,7 @@ class PostReportLinkTest(unittest.TestCase):
             [{"target": 42, "action": "created"}, {"target": 7, "action": "updated"}],
         )
         posted = [
-            call
-            for call in gh.calls_to("issues/42/comments")
-            if "POST" in call or "PATCH" in call
+            call for call in gh.calls_to("issues/42/comments") if "POST" in call or "PATCH" in call
         ]
         self.assertTrue(posted)
         self.assertIn("http://maxdrobin.ru/sing/fast/3028/index.html", " ".join(posted[0]))

@@ -380,7 +380,9 @@ def tap_text(serial: str, prefix: str, timeout: float = NODE_TIMEOUT_SECONDS) ->
             tap_bounds(serial, target_bounds or bounds)
             return
         if time.monotonic() > deadline:
-            raise MeasurementError(f"no control with the text '{prefix}' appeared within {timeout:.0f}s")
+            raise MeasurementError(
+                f"no control with the text '{prefix}' appeared within {timeout:.0f}s"
+            )
         time.sleep(0.5)
 
 
@@ -548,6 +550,7 @@ def app_version(serial: str) -> str:
 
 def device_facts(serial: str) -> dict:
     """What the device is, for the report."""
+
     def prop(name: str) -> str:
         code, out = adb("shell", "getprop", name, serial=serial)
         return out.strip() if code == 0 else ""
@@ -681,7 +684,13 @@ def profile_task_relations(serial: str, profile_name: str) -> dict[str, dict[str
             "select id, title from tasks where user_id like ? and archived_at is null",
             (scope,),
         ):
-            relations[title] = {"children": 0, "tags": 0, "dependencies": 0, "notes": 0, "checklist": 0}
+            relations[title] = {
+                "children": 0,
+                "tags": 0,
+                "dependencies": 0,
+                "notes": 0,
+                "checklist": 0,
+            }
         for title, key, query in (
             (
                 None,
@@ -721,9 +730,7 @@ def profile_task_relations(serial: str, profile_name: str) -> dict[str, dict[str
     except MeasurementError:
         raise
     except Exception as exc:  # noqa: BLE001 — the report says what it could not read
-        raise MeasurementError(
-            f"the relations of the tasks could not be read: {exc}"
-        ) from exc
+        raise MeasurementError(f"the relations of the tasks could not be read: {exc}") from exc
     finally:
         connection.close()
 
@@ -737,7 +744,7 @@ def task_slug(tag: str) -> str:
     """
     name = tag.split("/")[-1]
     prefix = "task_item_"
-    return name[len(prefix):] if name.startswith(prefix) else name
+    return name[len(prefix) :] if name.startswith(prefix) else name
 
 
 def choose_task_row(
@@ -772,9 +779,7 @@ def choose_task_row(
         raise MeasurementError("the agenda showed no task row to open")
     return max(
         rows,
-        key=lambda row: sum(
-            relations.get(by_slug.get(task_slug(row[0]), row[1]), {}).values()
-        ),
+        key=lambda row: sum(relations.get(by_slug.get(task_slug(row[0]), row[1]), {}).values()),
     )
 
 
@@ -795,9 +800,7 @@ def device_database_files(serial: str) -> set[str]:
             "of this run is unknown"
         )
     return {
-        line.strip()
-        for line in proc.stdout.decode("utf-8", "replace").splitlines()
-        if line.strip()
+        line.strip() for line in proc.stdout.decode("utf-8", "replace").splitlines() if line.strip()
     }
 
 
@@ -845,8 +848,7 @@ def copy_device_database(serial: str, local: Path) -> None:
     present = device_database_files(serial)
     if "todo.db" not in present:
         raise MeasurementError(
-            "the device holds no database of the app, so the dataset of this "
-            "run is unknown"
+            "the device holds no database of the app, so the dataset of this run is unknown"
         )
     for name in ("todo.db", "todo.db-wal", "todo.db-shm"):
         if name not in present:
@@ -866,12 +868,13 @@ def copy_device_database(serial: str, local: Path) -> None:
                 f"the '{name}' of the device could not be copied, so the dataset "
                 "of this run is unknown"
             )
-        target = local if name == "todo.db" else local.with_name(local.name + name[len("todo.db"):])
+        target = (
+            local if name == "todo.db" else local.with_name(local.name + name[len("todo.db") :])
+        )
         target.write_bytes(proc.stdout)
     if not local.is_file() or local.stat().st_size == 0:
         raise MeasurementError(
-            "the database of the device could not be copied, so the dataset of "
-            "this run is unknown"
+            "the database of the device could not be copied, so the dataset of this run is unknown"
         )
 
 
@@ -895,8 +898,12 @@ def dataset_facts(serial: str, profile_name: str = "") -> dict:
 
             connection = sqlite3.connect(f"file:{local}?mode=rw", uri=True)
             try:
-                facts["tasksInDatabase"] = connection.execute("select count(*) from tasks").fetchone()[0]
-                facts["projectsInDatabase"] = connection.execute("select count(*) from projects").fetchone()[0]
+                facts["tasksInDatabase"] = connection.execute(
+                    "select count(*) from tasks"
+                ).fetchone()[0]
+                facts["projectsInDatabase"] = connection.execute(
+                    "select count(*) from projects"
+                ).fetchone()[0]
                 if profile_name:
                     facts["profile"] = profile_name
                     facts["profileScope"] = profile_scope_facts(connection, profile_name)
@@ -1152,11 +1159,7 @@ def navigate_agenda(device: Device) -> None:
 
 def visible_ids(nodes: list[dict]) -> set[str]:
     """The tags of the nodes that are on the screen right now."""
-    return {
-        node.get("resource-id", "").split("/")[-1]
-        for node in nodes
-        if node.get("resource-id")
-    }
+    return {node.get("resource-id", "").split("/")[-1] for node in nodes if node.get("resource-id")}
 
 
 def interact_agenda(device: Device) -> None:
@@ -1244,9 +1247,7 @@ def navigate_task_detail(device: Device, task_title: str) -> None:
             "the opened task shows no title, so the run does not know what it measured"
         )
     if task_title and slug(opened) != slug(task_title):
-        raise MeasurementError(
-            f"the run opened the task '{opened}' instead of '{task_title}'"
-        )
+        raise MeasurementError(f"the run opened the task '{opened}' instead of '{task_title}'")
     # The title of the open task is the title of the task the relations were
     # counted for: the report says what was measured, not what was planned.
     device.notes["task"] = opened
@@ -1511,6 +1512,7 @@ def aggregate(samples: list[dict]) -> dict:
     """The medians and the spread of a scenario's runs."""
     if not samples:
         return {}
+
     def median_of(values: list[float]) -> float | None:
         return round(statistics.median(values), 2) if values else None
 
@@ -1526,14 +1528,14 @@ def aggregate(samples: list[dict]) -> dict:
         "runs": len(samples),
         "framesPerRunMedian": median_of(totals),
         "jankyFramesPerRunMedian": median_of(janky),
-        "jankyPercentOverall": round(100.0 * total_janky / total_frames, 2) if total_frames else None,
+        "jankyPercentOverall": round(100.0 * total_janky / total_frames, 2)
+        if total_frames
+        else None,
         "gfxinfoP50MedianMs": median_of(p50),
         "gfxinfoP90MedianMs": median_of(p90),
         "gfxinfoP95MedianMs": median_of(p95),
         "measuredFramesMedianMs": median_of(durations),
-        "measuredFramesP95Ms": (
-            round(percentile(durations, 0.95), 2) if durations else None
-        ),
+        "measuredFramesP95Ms": (round(percentile(durations, 0.95), 2) if durations else None),
         "measuredFramesMaxMs": round(max(durations), 2) if durations else None,
     }
 
@@ -1562,11 +1564,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "task-detail-scroll",
             "calendar-periods",
         ],
-        help="the scenario to measure; may be given more than once "
-        "(default: all of them)",
+        help="the scenario to measure; may be given more than once (default: all of them)",
     )
     parser.add_argument("--runs", type=int, default=5, help="measured runs per scenario, default 5")
-    parser.add_argument("--warmup", type=int, default=2, help="warm-up runs per scenario, default 2")
+    parser.add_argument(
+        "--warmup", type=int, default=2, help="warm-up runs per scenario, default 2"
+    )
     parser.add_argument(
         "--project",
         default="",
@@ -1639,8 +1642,10 @@ def render_markdown(report: dict) -> str:
 def main(argv: list[str] | None = None) -> int:
     """Measure, and write the report."""
     args = parse_args(argv)
-    out_dir = Path(args.out) if args.out else ROOT / "build" / "perf" / (
-        "frame-time-" + time.strftime("%Y%m%d-%H%M%S")
+    out_dir = (
+        Path(args.out)
+        if args.out
+        else ROOT / "build" / "perf" / ("frame-time-" + time.strftime("%Y%m%d-%H%M%S"))
     )
     out_dir = out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)

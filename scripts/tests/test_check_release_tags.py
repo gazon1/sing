@@ -12,6 +12,7 @@ And one that matters just as much: a gate that can never go green is the same de
 an always-red advisory, so `tags_without_release` has to be honoured, and an exception
 that contradicts the snapshot has to be rejected.
 """
+
 import importlib.util
 import pathlib
 import sys
@@ -31,10 +32,18 @@ def _release(tag="v0.2.1-rc.1", assets=None, checksums=None, manifest=None, prer
     # `or` form silently substituted a default — which is precisely the case
     # `test_release_with_no_assets` exists to check.
     names = ["singularity-0.2.1-rc.1-android.apk"] if assets is None else assets
-    checks = checksums if checksums is not None else ("a" * 64 + "  ./" + names[0] + "\n" if names else "")
-    man = manifest if manifest is not None else (
-        f"version={tag.lstrip('v')}\nversion_code=2001\nprerelease={'true' if prerelease else 'false'}\n"
-        f"files={' '.join(names)}\n"
+    checks = (
+        checksums
+        if checksums is not None
+        else ("a" * 64 + "  ./" + names[0] + "\n" if names else "")
+    )
+    man = (
+        manifest
+        if manifest is not None
+        else (
+            f"version={tag.lstrip('v')}\nversion_code=2001\nprerelease={'true' if prerelease else 'false'}\n"
+            f"files={' '.join(names)}\n"
+        )
     )
     return {
         "tag": tag,
@@ -52,7 +61,9 @@ class HappyPathTest(unittest.TestCase):
         self.assertEqual(crt.check(snapshot), [])
 
     def test_plain_release_passes(self):
-        release = _release(tag="v0.2.1", assets=["singularity-0.2.1-linux-x64.rpm"], prerelease=False)
+        release = _release(
+            tag="v0.2.1", assets=["singularity-0.2.1-linux-x64.rpm"], prerelease=False
+        )
         snapshot = {"tags": ["v0.2.1"], "releases": [release]}
         self.assertEqual(crt.check(snapshot), [])
 
@@ -93,7 +104,9 @@ class ChecksumTest(unittest.TestCase):
         self.assertTrue(any("b.deb" in f for f in findings), findings)
 
     def test_checksum_naming_an_absent_file_is_a_finding(self):
-        release = _release(assets=["a.apk"], checksums="a" * 64 + "  ./a.apk\n" + "b" * 64 + "  ./ghost.apk\n")
+        release = _release(
+            assets=["a.apk"], checksums="a" * 64 + "  ./a.apk\n" + "b" * 64 + "  ./ghost.apk\n"
+        )
         findings = crt.check({"tags": [], "releases": [release]})
         self.assertTrue(any("ghost.apk" in f for f in findings), findings)
 
@@ -129,7 +142,9 @@ class TagTest(unittest.TestCase):
         snapshot = {
             "tags": ["v0.1.0", "v0.2.1-rc.1"],
             "releases": [_release()],
-            "tags_without_release": {"v0.1.0": "meta gate rejected it; CI could not install itself"},
+            "tags_without_release": {
+                "v0.1.0": "meta gate rejected it; CI could not install itself"
+            },
         }
         self.assertEqual(crt.check(snapshot), [])
 
@@ -140,13 +155,17 @@ class TagTest(unittest.TestCase):
             "tags_without_release": {"v0.2.1-rc.1": "stale entry"},
         }
         findings = crt.check(snapshot)
-        self.assertTrue(any("stale entry" not in f and "v0.2.1-rc.1" in f for f in findings), findings)
+        self.assertTrue(
+            any("stale entry" not in f and "v0.2.1-rc.1" in f for f in findings), findings
+        )
 
 
 class PrereleaseFlagTest(unittest.TestCase):
     def test_prerelease_tag_not_marked_prerelease(self):
         release = _release(prerelease=False)
-        release["manifest"] = "version=0.2.1-rc.1\nversion_code=2001\nprerelease=true\nfiles=singularity-0.2.1-rc.1-android.apk\n"
+        release["manifest"] = (
+            "version=0.2.1-rc.1\nversion_code=2001\nprerelease=true\nfiles=singularity-0.2.1-rc.1-android.apk\n"
+        )
         findings = crt.check({"tags": [], "releases": [release]})
         self.assertTrue(any("prerelease flag" in f for f in findings), findings)
 
@@ -178,7 +197,13 @@ class DistModeTest(unittest.TestCase):
     produce.
     """
 
-    def _dist(self, artifacts=("singularity-1.2.3-android.apk",), manifest=None, checksums=None, tag="1.2.3"):
+    def _dist(
+        self,
+        artifacts=("singularity-1.2.3-android.apk",),
+        manifest=None,
+        checksums=None,
+        tag="1.2.3",
+    ):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         dist = pathlib.Path(tmp.name)
@@ -365,7 +390,9 @@ class RefreshPreservesExceptionsTest(unittest.TestCase):
             # neither needs a token nor reaches the network.
             bin_dir = pathlib.Path(tmp) / "bin"
             bin_dir.mkdir()
-            listed = json.dumps([{"tagName": r, "isDraft": False, "isPrerelease": False} for r in releases])
+            listed = json.dumps(
+                [{"tagName": r, "isDraft": False, "isPrerelease": False} for r in releases]
+            )
             fake = bin_dir / "gh"
             fake.write_text(
                 "#!/usr/bin/env bash\n"

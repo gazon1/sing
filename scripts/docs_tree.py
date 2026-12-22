@@ -93,10 +93,8 @@ def render(
             if other > 0:
                 unit = "note" if other == 1 else "notes"
                 breakdown += f" + {other} other {unit}"
-            lines.append(f"{branch}{decisions_dir.name}/  {breakdown} "
-                         "— index in `DIGEST-full.md`")
-            subdirs = sorted(
-                (p for p in path.iterdir() if p.is_dir()), key=lambda p: p.name)
+            lines.append(f"{branch}{decisions_dir.name}/  {breakdown} — index in `DIGEST-full.md`")
+            subdirs = sorted((p for p in path.iterdir() if p.is_dir()), key=lambda p: p.name)
             for k, sub in enumerate(subdirs):
                 tick = "└── " if k == len(subdirs) - 1 else "├── "
                 n = _count_files(sub)

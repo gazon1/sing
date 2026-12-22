@@ -18,7 +18,7 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / 'src'))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "src"))
 
 from sgate.gatekit.gradle import (  # noqa: E402
     blocks,
@@ -112,8 +112,9 @@ class BlocksTest(unittest.TestCase):
     """A block is read by balancing braces, not by guessing where it ends."""
 
     def test_reads_a_block_body(self):
-        self.assertEqual(blocks("detekt { ignoreFailures = true }", "detekt"),
-                         [" ignoreFailures = true "])
+        self.assertEqual(
+            blocks("detekt { ignoreFailures = true }", "detekt"), [" ignoreFailures = true "]
+        )
 
     def test_reads_a_nested_block_to_its_end(self):
         """The regex this replaced stopped at the first line that starts with `}`."""

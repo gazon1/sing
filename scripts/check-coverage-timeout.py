@@ -264,7 +264,9 @@ def _timeout_in_block(lines: list[str], start: int, end: int) -> tuple[int | Non
     return None, None
 
 
-def _yaml_coverage_job(text: str, lines: list[str], blocks: dict[str, tuple[int, int]], jobs_line: int) -> CoverageJob | None:
+def _yaml_coverage_job(
+    text: str, lines: list[str], blocks: dict[str, tuple[int, int]], jobs_line: int
+) -> CoverageJob | None:
     """The coverage job, read from the YAML structure of the workflow.
 
     `None` when the workflow cannot be parsed as YAML — the caller then reads
@@ -298,7 +300,9 @@ def _yaml_coverage_job(text: str, lines: list[str], blocks: dict[str, tuple[int,
     return CoverageJob(None, None, None, jobs_line)
 
 
-def _text_coverage_job(lines: list[str], blocks: dict[str, tuple[int, int]], jobs_line: int) -> CoverageJob:
+def _text_coverage_job(
+    lines: list[str], blocks: dict[str, tuple[int, int]], jobs_line: int
+) -> CoverageJob:
     """The coverage job, read from the text of the workflow.
 
     The fallback for a tree without a YAML parser. A job block is the
@@ -453,9 +457,7 @@ def cli(ctx: click.Context, quiet: bool, root: str | None, emit_json: bool) -> N
         raise ctx.exit(VALIDATION_FAILURE)
 
     if not quiet:
-        costs, _ = _measured_costs(
-            _properties((tree / COST_FILE).read_text(encoding="utf-8"))
-        )
+        costs, _ = _measured_costs(_properties((tree / COST_FILE).read_text(encoding="utf-8")))
         population = max(costs, key=lambda key: costs[key])
         measured = costs[population]
         job = _coverage_job((tree / WORKFLOW).read_text(encoding="utf-8"))

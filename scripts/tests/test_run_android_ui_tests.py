@@ -14,6 +14,7 @@ The preparation that answers that lives in the emulator module — the one
 owner of what a prepared device is — and these tests hold the runner to
 asking for it rather than writing a second copy of it.
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -35,7 +36,6 @@ _spec.loader.exec_module(runner)
 
 
 class ThePreparationTest(unittest.TestCase):
-
     def setUp(self):
         self.text = SCRIPT.read_text(encoding="utf-8")
 
@@ -50,8 +50,7 @@ class ThePreparationTest(unittest.TestCase):
         The screen-off timeout, the error dialogs and the soft keyboard are
         the emulator module's; a second writer is a copy that drifts.
         """
-        for owned in ("screen_off_timeout", "hide_error_dialogs",
-                      "show_ime_with_hard_keyboard"):
+        for owned in ("screen_off_timeout", "hide_error_dialogs", "show_ime_with_hard_keyboard"):
             self.assertNotIn(
                 owned,
                 self.text,
@@ -67,8 +66,8 @@ class ThePreparationTest(unittest.TestCase):
         preparation that changes no state the app can see.
         """
         self.assertIn("keep_the_screen_awake(device)", self.text)
-        keeper = self.text[self.text.find("def keep_prepared"):]
-        keeper = keeper[:keeper.find("\n\ndef ")]
+        keeper = self.text[self.text.find("def keep_prepared") :]
+        keeper = keeper[: keeper.find("\n\ndef ")]
         self.assertNotIn(
             "prepare_device(",
             keeper,
@@ -96,7 +95,9 @@ class TheDeviceLivenessTest(unittest.TestCase):
     """The runner's liveness probe is a public behavior contract."""
 
     def _completed(self, stdout: str = "", returncode: int = 0, stderr: str = ""):
-        return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
+        return subprocess.CompletedProcess(
+            args=[], returncode=returncode, stdout=stdout, stderr=stderr
+        )
 
     def test_a_device_is_alive_only_when_get_state_and_ping_match_exactly(self):
         calls: list[dict] = []
@@ -112,10 +113,13 @@ class TheDeviceLivenessTest(unittest.TestCase):
         with unittest.mock.patch("emulator._device.subprocess.run", side_effect=fake_run):
             self.assertTrue(runner.device_alive("emulator-5554"))
 
-        self.assertEqual([c["args"] for c in calls], [
-            ["adb", "-s", "emulator-5554", "get-state"],
-            ["adb", "-s", "emulator-5554", "shell", "echo", "ping"],
-        ])
+        self.assertEqual(
+            [c["args"] for c in calls],
+            [
+                ["adb", "-s", "emulator-5554", "get-state"],
+                ["adb", "-s", "emulator-5554", "shell", "echo", "ping"],
+            ],
+        )
         # Android contract: each probe is bounded by an explicit 5s timeout.
         self.assertEqual([c["timeout"] for c in calls], [5, 5])
 
@@ -164,7 +168,9 @@ class TheDeviceLivenessTest(unittest.TestCase):
             self.assertFalse(runner.device_alive("emulator-5554"))
 
     def test_an_oserror_does_not_make_the_device_look_alive(self):
-        with unittest.mock.patch("emulator._device.subprocess.run", side_effect=OSError("adb missing")):
+        with unittest.mock.patch(
+            "emulator._device.subprocess.run", side_effect=OSError("adb missing")
+        ):
             self.assertFalse(runner.device_alive("emulator-5554"))
 
 
@@ -174,8 +180,9 @@ class TheAcquisitionTest(unittest.TestCase):
     def test_ensure_device_forwards_emulator_stderr_and_returns_none(self):
         err = io.StringIO()
         cp_err = subprocess.CalledProcessError(2, ["python3", "-m", "emulator"], stderr="boom\n")
-        with contextlib.redirect_stderr(err), unittest.mock.patch(
-            "emulator._device.subprocess.run", side_effect=cp_err
+        with (
+            contextlib.redirect_stderr(err),
+            unittest.mock.patch("emulator._device.subprocess.run", side_effect=cp_err),
         ):
             serial = runner.ensure_device("emulator-5554")
         self.assertIsNone(serial)
@@ -183,8 +190,11 @@ class TheAcquisitionTest(unittest.TestCase):
 
     def test_ensure_device_returns_none_when_the_cli_cannot_be_started(self):
         err = io.StringIO()
-        with contextlib.redirect_stderr(err), unittest.mock.patch(
-            "emulator._device.subprocess.run", side_effect=OSError("no python")
+        with (
+            contextlib.redirect_stderr(err),
+            unittest.mock.patch(
+                "emulator._device.subprocess.run", side_effect=OSError("no python")
+            ),
         ):
             serial = runner.ensure_device("emulator-5554")
         self.assertIsNone(serial)
@@ -192,7 +202,9 @@ class TheAcquisitionTest(unittest.TestCase):
     def test_ensure_device_returns_serial_on_success(self):
         def fake_run(args, **kwargs):
             # The acquisition CLI prints the serial as the last stdout line.
-            return subprocess.CompletedProcess(args=args, returncode=0, stdout="noise\nemulator-5554\n", stderr="")
+            return subprocess.CompletedProcess(
+                args=args, returncode=0, stdout="noise\nemulator-5554\n", stderr=""
+            )
 
         with unittest.mock.patch("emulator._device.subprocess.run", side_effect=fake_run):
             serial = runner.ensure_device("emulator-5554")

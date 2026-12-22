@@ -131,8 +131,12 @@ class InstallTest(unittest.TestCase):
         executable = self._install(opener)
         self.assertTrue(executable.is_file())
         # The failing mirror is retried before the next one is tried.
-        self.assertEqual(3, sum(1 for call in opener.calls if call == _mirror_url(arb.MAVEN_MIRRORS[0])))
-        self.assertEqual(1, sum(1 for call in opener.calls if call == _mirror_url(arb.MAVEN_MIRRORS[1])))
+        self.assertEqual(
+            3, sum(1 for call in opener.calls if call == _mirror_url(arb.MAVEN_MIRRORS[0]))
+        )
+        self.assertEqual(
+            1, sum(1 for call in opener.calls if call == _mirror_url(arb.MAVEN_MIRRORS[1]))
+        )
 
     def test_a_mirror_that_serves_other_bytes_is_not_trusted(self):
         opener = FakeOpener(
@@ -154,7 +158,9 @@ class InstallTest(unittest.TestCase):
         )
         self._install(opener, attempts=3)
         self.assertEqual(4, len(opener.calls))
-        self.assertEqual(3, sum(1 for call in opener.calls if call == _mirror_url(arb.MAVEN_MIRRORS[0])))
+        self.assertEqual(
+            3, sum(1 for call in opener.calls if call == _mirror_url(arb.MAVEN_MIRRORS[0]))
+        )
 
     def test_the_install_fails_when_every_mirror_failed(self):
         opener = FakeOpener({})

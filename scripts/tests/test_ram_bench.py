@@ -24,9 +24,9 @@ import tempfile
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
-SCRIPT = REPO_ROOT / 'scripts' / 'ram-bench.py'
+SCRIPT = REPO_ROOT / "scripts" / "ram-bench.py"
 
-_spec = importlib.util.spec_from_file_location('ram_bench', SCRIPT)
+_spec = importlib.util.spec_from_file_location("ram_bench", SCRIPT)
 assert _spec is not None and _spec.loader is not None
 ram_bench = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ram_bench)
@@ -84,9 +84,9 @@ class FakeRunner:
         @return the finished process.
         """
         self.calls.append(list(args))
-        key = ' '.join(args[:2])
-        answer = self.answers.get(key, self.answers.get(args[0], (0, '')))
-        return subprocess.CompletedProcess(list(args), answer[0], answer[1], '')
+        key = " ".join(args[:2])
+        answer = self.answers.get(key, self.answers.get(args[0], (0, "")))
+        return subprocess.CompletedProcess(list(args), answer[0], answer[1], "")
 
 
 def make_proc_tree(root: pathlib.Path, pid: str, status: str, threads: int) -> pathlib.Path:
@@ -99,10 +99,10 @@ def make_proc_tree(root: pathlib.Path, pid: str, status: str, threads: int) -> p
     @return the root of the tree.
     """
     process = root / pid
-    (process / 'task').mkdir(parents=True)
-    (process / 'status').write_text(status, encoding='utf-8')
+    (process / "task").mkdir(parents=True)
+    (process / "status").write_text(status, encoding="utf-8")
     for index in range(threads):
-        (process / 'task' / str(index)).mkdir()
+        (process / "task" / str(index)).mkdir()
     return root
 
 
@@ -111,22 +111,22 @@ class StatusParsingTest(unittest.TestCase):
 
     def test_the_memory_fields_are_read(self):
         values = ram_bench.parse_status(STATUS_TEXT)
-        self.assertEqual('204800', values['VmRSS'])
-        self.assertEqual('8123456', values['VmPeak'])
-        self.assertEqual('1024', values['VmSwap'])
+        self.assertEqual("204800", values["VmRSS"])
+        self.assertEqual("8123456", values["VmPeak"])
+        self.assertEqual("1024", values["VmSwap"])
 
     def test_a_field_that_is_not_there_is_not_invented(self):
-        values = ram_bench.parse_status('Name:\tsomething\n')
-        self.assertNotIn('VmRSS', values)
+        values = ram_bench.parse_status("Name:\tsomething\n")
+        self.assertNotIn("VmRSS", values)
 
     def test_the_threads_come_from_the_task_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = make_proc_tree(pathlib.Path(tmp), '4242', STATUS_TEXT, 3)
-            self.assertEqual(3, ram_bench.thread_count('4242', root))
+            root = make_proc_tree(pathlib.Path(tmp), "4242", STATUS_TEXT, 3)
+            self.assertEqual(3, ram_bench.thread_count("4242", root))
 
     def test_a_process_that_is_gone_has_no_threads(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(0, ram_bench.thread_count('4242', pathlib.Path(tmp)))
+            self.assertEqual(0, ram_bench.thread_count("4242", pathlib.Path(tmp)))
 
 
 class PmapParsingTest(unittest.TestCase):
@@ -140,7 +140,7 @@ class PmapParsingTest(unittest.TestCase):
 
     def test_the_mappings_come_back_largest_first(self):
         rows = ram_bench.top_mappings(PMAP_TEXT)
-        self.assertEqual(['16384', '8192', '4096', '2048', '12'], [row[1] for row in rows])
+        self.assertEqual(["16384", "8192", "4096", "2048", "12"], [row[1] for row in rows])
 
     def test_only_five_mappings_are_reported(self):
         rows = ram_bench.top_mappings(PMAP_TEXT)
@@ -148,7 +148,7 @@ class PmapParsingTest(unittest.TestCase):
 
     def test_a_mapping_keeps_its_text(self):
         rows = ram_bench.parse_pmap(PMAP_TEXT)
-        self.assertEqual('256 rw-p 00000000 00:00 0', rows[-1][2])
+        self.assertEqual("256 rw-p 00000000 00:00 0", rows[-1][2])
 
 
 class NativeMemoryParsingTest(unittest.TestCase):
@@ -157,11 +157,13 @@ class NativeMemoryParsingTest(unittest.TestCase):
     def test_the_totals_and_the_two_categories_are_kept(self):
         lines = ram_bench.native_memory_lines(NATIVE_TEXT)
         self.assertEqual(4, len(lines))
-        self.assertTrue(lines[0].startswith('Total:'))
-        self.assertTrue(any(line.lstrip().startswith('Class loading') for line in lines))
+        self.assertTrue(lines[0].startswith("Total:"))
+        self.assertTrue(any(line.lstrip().startswith("Class loading") for line in lines))
 
     def test_a_line_that_says_nothing_is_dropped(self):
-        self.assertEqual([], ram_bench.native_memory_lines('-                 Java Heap (reserved=1KB)'))
+        self.assertEqual(
+            [], ram_bench.native_memory_lines("-                 Java Heap (reserved=1KB)")
+        )
 
 
 class ReportTest(unittest.TestCase):
@@ -183,12 +185,12 @@ class ReportTest(unittest.TestCase):
                 argv,
                 runner=runner,
                 which=which if which is not None else (lambda name: None),
-                proc_root=proc_root if proc_root is not None else pathlib.Path('/proc'),
+                proc_root=proc_root if proc_root is not None else pathlib.Path("/proc"),
             )
         return code, out.getvalue(), err.getvalue()
 
     def test_an_app_that_is_not_running_is_a_refusal(self):
-        runner = FakeRunner({'pgrep': (1, '')})
+        runner = FakeRunner({"pgrep": (1, "")})
         code, out, _ = self.run_main([], runner)
         self.assertEqual(1, code)
         self.assertIn("ERROR: Process 'singularity-todo' not found.", out)
@@ -196,91 +198,88 @@ class ReportTest(unittest.TestCase):
     def test_a_given_pid_is_used_as_it_is(self):
         runner = FakeRunner()
         with tempfile.TemporaryDirectory() as tmp:
-            root = make_proc_tree(pathlib.Path(tmp), '4242', STATUS_TEXT, 2)
-            code, out, _ = self.run_main(['4242'], runner, proc_root=root)
+            root = make_proc_tree(pathlib.Path(tmp), "4242", STATUS_TEXT, 2)
+            code, out, _ = self.run_main(["4242"], runner, proc_root=root)
         self.assertEqual(0, code)
-        self.assertIn(' PID: 4242', out)
-        self.assertNotIn('pgrep', [call[0] for call in runner.calls])
+        self.assertIn(" PID: 4242", out)
+        self.assertNotIn("pgrep", [call[0] for call in runner.calls])
 
     def test_the_process_is_found_when_no_pid_is_given(self):
-        runner = FakeRunner({'pgrep': (0, '4242\n4343\n')})
+        runner = FakeRunner({"pgrep": (0, "4242\n4343\n")})
         with tempfile.TemporaryDirectory() as tmp:
-            root = make_proc_tree(pathlib.Path(tmp), '4242', STATUS_TEXT, 2)
+            root = make_proc_tree(pathlib.Path(tmp), "4242", STATUS_TEXT, 2)
             code, out, _ = self.run_main([], runner, proc_root=root)
         self.assertEqual(0, code)
-        self.assertIn(' PID: 4242', out)
-        self.assertIn(['pgrep', '-f', 'singularity-todo'], runner.calls)
+        self.assertIn(" PID: 4242", out)
+        self.assertIn(["pgrep", "-f", "singularity-todo"], runner.calls)
 
     def test_the_memory_figures_reach_the_report(self):
         runner = FakeRunner()
         with tempfile.TemporaryDirectory() as tmp:
-            root = make_proc_tree(pathlib.Path(tmp), '4242', STATUS_TEXT, 37)
-            _, out, _ = self.run_main(['4242'], runner, proc_root=root)
-        self.assertIn('  VmRSS:   204800 kB', out)
-        self.assertIn('  VmPeak:  8123456 kB', out)
-        self.assertIn('  VmSwap:  1024 kB', out)
-        self.assertIn('  Threads: 37', out)
+            root = make_proc_tree(pathlib.Path(tmp), "4242", STATUS_TEXT, 37)
+            _, out, _ = self.run_main(["4242"], runner, proc_root=root)
+        self.assertIn("  VmRSS:   204800 kB", out)
+        self.assertIn("  VmPeak:  8123456 kB", out)
+        self.assertIn("  VmSwap:  1024 kB", out)
+        self.assertIn("  Threads: 37", out)
 
     def test_the_report_is_framed_the_same_way(self):
         runner = FakeRunner()
         with tempfile.TemporaryDirectory() as tmp:
-            root = make_proc_tree(pathlib.Path(tmp), '4242', STATUS_TEXT, 1)
-            _, out, _ = self.run_main(['4242'], runner, proc_root=root)
-        self.assertIn('--- /proc/4242/status ---', out)
-        self.assertIn('--- pmap RSS (top 5 by RSS) ---', out)
-        self.assertIn('--- jcmd GC.heap_info ---', out)
-        self.assertIn('--- jcmd VM.native_memory summary ---', out)
-        self.assertIn(' Done.', out)
+            root = make_proc_tree(pathlib.Path(tmp), "4242", STATUS_TEXT, 1)
+            _, out, _ = self.run_main(["4242"], runner, proc_root=root)
+        self.assertIn("--- /proc/4242/status ---", out)
+        self.assertIn("--- pmap RSS (top 5 by RSS) ---", out)
+        self.assertIn("--- jcmd GC.heap_info ---", out)
+        self.assertIn("--- jcmd VM.native_memory summary ---", out)
+        self.assertIn(" Done.", out)
 
     def test_the_mappings_reach_the_report(self):
-        runner = FakeRunner({'pmap': (0, PMAP_TEXT)})
+        runner = FakeRunner({"pmap": (0, PMAP_TEXT)})
         with tempfile.TemporaryDirectory() as tmp:
-            root = make_proc_tree(pathlib.Path(tmp), '4242', STATUS_TEXT, 1)
-            _, out, _ = self.run_main(['4242'], runner, proc_root=root)
-        self.assertIn('  32768  16384 kB  256 rw-p 00000000 00:00 0', out)
+            root = make_proc_tree(pathlib.Path(tmp), "4242", STATUS_TEXT, 1)
+            _, out, _ = self.run_main(["4242"], runner, proc_root=root)
+        self.assertIn("  32768  16384 kB  256 rw-p 00000000 00:00 0", out)
 
     def test_a_missing_jcmd_is_said_once_per_section(self):
         runner = FakeRunner()
         with tempfile.TemporaryDirectory() as tmp:
-            root = make_proc_tree(pathlib.Path(tmp), '4242', STATUS_TEXT, 1)
-            _, out, _ = self.run_main(
-                ['4242'], runner, which=lambda name: None, proc_root=root
-            )
-        self.assertIn('  (jcmd not found — install JDK to enable)', out)
-        self.assertIn('  (jcmd not found)', out)
+            root = make_proc_tree(pathlib.Path(tmp), "4242", STATUS_TEXT, 1)
+            _, out, _ = self.run_main(["4242"], runner, which=lambda name: None, proc_root=root)
+        self.assertIn("  (jcmd not found — install JDK to enable)", out)
+        self.assertIn("  (jcmd not found)", out)
 
     def test_the_heap_figure_is_indented(self):
-        runner = FakeRunner({'jcmd': (0, HEAP_TEXT)})
+        runner = FakeRunner({"jcmd": (0, HEAP_TEXT)})
         with tempfile.TemporaryDirectory() as tmp:
-            root = make_proc_tree(pathlib.Path(tmp), '4242', STATUS_TEXT, 1)
+            root = make_proc_tree(pathlib.Path(tmp), "4242", STATUS_TEXT, 1)
             _, out, _ = self.run_main(
-                ['4242'], runner, which=lambda name: '/usr/bin/jcmd', proc_root=root
+                ["4242"], runner, which=lambda name: "/usr/bin/jcmd", proc_root=root
             )
-        self.assertIn('  Metaspace       used 65201K', out)
+        self.assertIn("  Metaspace       used 65201K", out)
 
     def test_a_jvm_without_native_memory_tracking_is_said_so(self):
-        runner = FakeRunner({'jcmd': (0, HEAP_TEXT)})
+        runner = FakeRunner({"jcmd": (0, HEAP_TEXT)})
         with tempfile.TemporaryDirectory() as tmp:
-            root = make_proc_tree(pathlib.Path(tmp), '4242', STATUS_TEXT, 1)
+            root = make_proc_tree(pathlib.Path(tmp), "4242", STATUS_TEXT, 1)
             _, out, _ = self.run_main(
-                ['4242'], runner, which=lambda name: '/usr/bin/jcmd', proc_root=root
+                ["4242"], runner, which=lambda name: "/usr/bin/jcmd", proc_root=root
             )
         self.assertIn(
-            '  (Native memory tracking not enabled — '
-            'run with -XX:NativeMemoryTracking=summary)',
+            "  (Native memory tracking not enabled — run with -XX:NativeMemoryTracking=summary)",
             out,
         )
 
     def test_the_native_memory_lines_are_indented(self):
-        runner = FakeRunner({'jcmd': (0, NATIVE_TEXT)})
+        runner = FakeRunner({"jcmd": (0, NATIVE_TEXT)})
         with tempfile.TemporaryDirectory() as tmp:
-            root = make_proc_tree(pathlib.Path(tmp), '4242', STATUS_TEXT, 1)
+            root = make_proc_tree(pathlib.Path(tmp), "4242", STATUS_TEXT, 1)
             _, out, _ = self.run_main(
-                ['4242'], runner, which=lambda name: '/usr/bin/jcmd', proc_root=root
+                ["4242"], runner, which=lambda name: "/usr/bin/jcmd", proc_root=root
             )
-        self.assertIn('  Total: reserved=5526816KB', out)
-        self.assertIn('  Class loading: reserved=1052704KB', out)
+        self.assertIn("  Total: reserved=5526816KB", out)
+        self.assertIn("  Class loading: reserved=1052704KB", out)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

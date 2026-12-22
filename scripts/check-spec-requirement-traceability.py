@@ -119,6 +119,7 @@ def known_files(tree: pathlib.Path) -> set[str]:
 
 def expand(cell: str) -> set[str]:
     """The requirement ids a traceability cell names, ranges expanded."""
+
     def expand_range(match: re.Match[str]) -> str:
         low, high = int(match.group(1)), int(match.group(2))
         if high < low:
@@ -129,7 +130,9 @@ def expand(cell: str) -> set[str]:
     return set(ONE.findall(without_ranges))
 
 
-def check_feature(spec: pathlib.Path, known: set[str], tree: pathlib.Path) -> tuple[list[str], bool]:
+def check_feature(
+    spec: pathlib.Path, known: set[str], tree: pathlib.Path
+) -> tuple[list[str], bool]:
     """What is wrong with one feature's specification, and whether it has a table."""
     text = spec.read_text(encoding="utf-8")
     problems: list[str] = []

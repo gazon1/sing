@@ -28,6 +28,7 @@ subtleties have never been the cause.
 
 Usage: python3 scripts/check-workflow-env-context.py [--json] [--check]
 """
+
 from __future__ import annotations
 
 import json
@@ -95,7 +96,7 @@ def _defined_names(workflow: dict) -> set[str]:
         if not isinstance(spec, dict):
             continue
         harvest(spec.get("env"))
-        for step in (spec.get("steps") or []):
+        for step in spec.get("steps") or []:
             if isinstance(step, dict):
                 harvest(step.get("env"))
     return names
@@ -107,7 +108,7 @@ def _published_names(workflow: dict) -> set[str]:
     for spec in (workflow.get("jobs") or {}).values():
         if not isinstance(spec, dict):
             continue
-        for step in (spec.get("steps") or []):
+        for step in spec.get("steps") or []:
             if isinstance(step, dict) and isinstance(step.get("run"), str):
                 texts.append(step["run"])
     found: set[str] = set()
@@ -119,9 +120,7 @@ def _published_names(workflow: dict) -> set[str]:
 def _workflow_files() -> list[pathlib.Path]:
     if not WORKFLOWS.is_dir():
         return []
-    return sorted(
-        p for p in WORKFLOWS.iterdir() if p.suffix in (".yml", ".yaml") and p.is_file()
-    )
+    return sorted(p for p in WORKFLOWS.iterdir() if p.suffix in (".yml", ".yaml") and p.is_file())
 
 
 def scan() -> list[dict]:
@@ -190,7 +189,9 @@ def cli(ctx: click.Context, emit_json: bool, check: bool) -> None:
         click.echo(json.dumps({"findings": findings}, indent=2))
     else:
         if not findings:
-            click.echo("workflow env context: every ${{ env.X }} resolves to a name the file defines")
+            click.echo(
+                "workflow env context: every ${{ env.X }} resolves to a name the file defines"
+            )
         else:
             click.echo(f"workflow env context: {len(findings)} unresolvable reference(s)")
             for finding in findings:

@@ -146,9 +146,7 @@ def incomplete_scenarios(report: dict) -> list[str]:
         # can be called complete.
         return sorted(names)
     return sorted(
-        name
-        for name in names
-        if len((scenarios.get(name) or {}).get("samples") or []) != wanted
+        name for name in names if len((scenarios.get(name) or {}).get("samples") or []) != wanted
     )
 
 
@@ -208,9 +206,7 @@ def check_report_is_complete(report: dict) -> list[str]:
             f"({expected_runs(report) or 'an unknown number of'} runs were asked for)"
         )
     method = report.get("method") or {}
-    problems.extend(
-        thin_measurement_problems(method.get("measuredRuns"), method.get("warmupRuns"))
-    )
+    problems.extend(thin_measurement_problems(method.get("measuredRuns"), method.get("warmupRuns")))
     mixed = mixed_build_scenarios(report)
     if mixed:
         problems.append(f"the scenarios {', '.join(mixed)} were measured on more than one build")

@@ -13,6 +13,7 @@ another flow's task is in the way.
 These tests pin what is left: two scopes, the wide one by default, and no
 sweep that names titles.
 """
+
 from __future__ import annotations
 
 import pathlib
@@ -57,18 +58,14 @@ class TheScopeListTest(unittest.TestCase):
     """The CLI offers two scopes, and the narrow one is not one of them."""
 
     def test_the_narrow_scope_is_refused(self) -> None:
-        result = CliRunner().invoke(
-            _cli.main, ["--dry-run", "--maestro-cleanup", "run"]
-        )
+        result = CliRunner().invoke(_cli.main, ["--dry-run", "--maestro-cleanup", "run"])
         self.assertEqual(2, result.exit_code)
         self.assertIn("run", result.output)
 
     def test_the_two_surviving_scopes_are_accepted(self) -> None:
         for scope in ("all", "off"):
             with self.subTest(scope=scope):
-                result = CliRunner().invoke(
-                    _cli.main, ["--dry-run", "--maestro-cleanup", scope]
-                )
+                result = CliRunner().invoke(_cli.main, ["--dry-run", "--maestro-cleanup", scope])
                 self.assertEqual(0, result.exit_code, f"output={result.output}")
 
     def test_the_help_lists_only_the_two_scopes(self) -> None:
@@ -109,7 +106,7 @@ class NoSweepByTitleTest(unittest.TestCase):
 
     def test_the_source_carries_no_title_list(self) -> None:
         """The hand-written list of fixed titles is gone from the implementation."""
-        source = (_fixtures.__file__ or "")
+        source = _fixtures.__file__ or ""
         text = pathlib.Path(source).read_text(encoding="utf-8")
         self.assertNotIn("Buy milk", text)
 

@@ -43,27 +43,77 @@ import re
 from dataclasses import dataclass
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-CONFIG_PATH = ROOT / 'config' / 'docs' / 'adr-corpus.json'
+CONFIG_PATH = ROOT / "config" / "docs" / "adr-corpus.json"
 
 # Fallbacks for a checkout whose config predates the frontmatter contract (#518).
 # Same reasoning as above: a fallback keeps a stale checkout working, and
 # check-adr-config-sync.py fails the moment these stop matching the file.
 DEFAULT_FRONTMATTER_KEYS = (
-    'title', 'date', 'created', 'updated', 'last_updated', 'status', 'tags', 'Tags',
-    'deciders', 'decider', 'authors', 'author', 'reviewedBy', 'review-by', 'owner',
-    'profile', 'epic', 'description', 'summary', 'id', 'slug', 'type', 'impact',
-    'review', 'supersedes', 'superseded-by', 'superseded_by', 'doesNotSupersede',
-    'replaces', 'follows', 'decides', 'adr', 'adr-number', 'end-date', 'labels',
-    'status-was', 'issuesRelated', 'related', 'references', 'skills', 'context',
-    'Context', 'Decision', 'Rationale', 'Consequences', 'Links', 'deprecated-by',
-    'gh', 'issue', 'backlog', 'tracked-as',
+    "title",
+    "date",
+    "created",
+    "updated",
+    "last_updated",
+    "status",
+    "tags",
+    "Tags",
+    "deciders",
+    "decider",
+    "authors",
+    "author",
+    "reviewedBy",
+    "review-by",
+    "owner",
+    "profile",
+    "epic",
+    "description",
+    "summary",
+    "id",
+    "slug",
+    "type",
+    "impact",
+    "review",
+    "supersedes",
+    "superseded-by",
+    "superseded_by",
+    "doesNotSupersede",
+    "replaces",
+    "follows",
+    "decides",
+    "adr",
+    "adr-number",
+    "end-date",
+    "labels",
+    "status-was",
+    "issuesRelated",
+    "related",
+    "references",
+    "skills",
+    "context",
+    "Context",
+    "Decision",
+    "Rationale",
+    "Consequences",
+    "Links",
+    "deprecated-by",
+    "gh",
+    "issue",
+    "backlog",
+    "tracked-as",
 )
 DEFAULT_FRONTMATTER_KEY_ORDER = (
-    'title', 'date', 'status', 'tags', 'deciders', 'supersedes', 'superseded-by', 'epic',
+    "title",
+    "date",
+    "status",
+    "tags",
+    "deciders",
+    "supersedes",
+    "superseded-by",
+    "epic",
 )
-DEFAULT_SECTION_KEYS = ('Context', 'Decision', 'Rationale', 'Consequences', 'Links')
-DEFAULT_NEW_ADR_STATUS = 'open'
-DEFAULT_NEW_ADR_KEY_ORDER = ('title', 'date', 'status', 'tags')
+DEFAULT_SECTION_KEYS = ("Context", "Decision", "Rationale", "Consequences", "Links")
+DEFAULT_NEW_ADR_STATUS = "open"
+DEFAULT_NEW_ADR_KEY_ORDER = ("title", "date", "status", "tags")
 DEFAULT_DISCOVER_MAX_DEPTH = 3  # Guards against unbounded filesystem walks (#536)
 
 
@@ -78,7 +128,7 @@ class AdrCorpusConfig:
     archived_status: str
     stale_days: int
     immutable_since: str | None = None
-    review_by_field: str = 'review-by'
+    review_by_field: str = "review-by"
     review_by_required: bool = False
     frontmatter_keys: frozenset[str] = frozenset(DEFAULT_FRONTMATTER_KEYS)
     frontmatter_key_order: tuple[str, ...] = DEFAULT_FRONTMATTER_KEY_ORDER
@@ -125,8 +175,8 @@ class AdrCorpusConfig:
         either being wrong alone.
         """
         if raw is None:
-            return ''
-        return raw.strip().strip('[]"\'').lower()
+            return ""
+        return raw.strip().strip("[]\"'").lower()
 
 
 # ── discovery, root passed explicitly ─────────────────────────────────────────
@@ -171,11 +221,7 @@ def _discover_in(root: pathlib.Path, cfg: AdrCorpusConfig, depth: int) -> list[p
             if path.name in (cfg.archive_dir, cfg.deferred_dir):
                 continue
             found.extend(_discover_in(path, cfg, depth + 1))
-        elif (
-            path.suffix == ".md"
-            and path.name not in cfg.ignored_files
-            and cfg._is_decision(path)
-        ):
+        elif path.suffix == ".md" and path.name not in cfg.ignored_files and cfg._is_decision(path):
             found.append(path)
     return found
 
@@ -184,7 +230,7 @@ def archived_in(root: pathlib.Path, cfg: AdrCorpusConfig) -> list[pathlib.Path]:
     d = root / cfg.archive_dir
     if not d.is_dir():
         return []
-    return [p for p in sorted(d.glob('*.md')) if p.name not in cfg.ignored_files]
+    return [p for p in sorted(d.glob("*.md")) if p.name not in cfg.ignored_files]
 
 
 def deferred_in(root: pathlib.Path, cfg: AdrCorpusConfig) -> list[pathlib.Path]:
@@ -208,33 +254,31 @@ def all_slugs_in(root: pathlib.Path, cfg: AdrCorpusConfig) -> set[str]:
 def load(root: pathlib.Path | None = None) -> AdrCorpusConfig:
     """Read `config/docs/adr-corpus.json` and resolve it against the repo root."""
     base = root or ROOT
-    raw = json.loads((base / 'config' / 'docs' / 'adr-corpus.json').read_text(encoding='utf-8'))
-    vocab = raw['vocabulary']
-    fm = raw.get('frontmatter', {})
+    raw = json.loads((base / "config" / "docs" / "adr-corpus.json").read_text(encoding="utf-8"))
+    vocab = raw["vocabulary"]
+    fm = raw.get("frontmatter", {})
     # deferredDir is no longer in the JSON (removed 2026-10-15), but the field
     # stays in the dataclass for Kotlin compatibility.  The value is unused because
     # deferred_in() returns [].
-    deferred_dir: str = raw.get('deferredDir', 'deferred')
+    deferred_dir: str = raw.get("deferredDir", "deferred")
     return AdrCorpusConfig(
-        root=base / raw['root'],
-        decision_pattern=re.compile(raw['decisionPattern']),
-        archive_dir=raw['archiveDir'],
+        root=base / raw["root"],
+        decision_pattern=re.compile(raw["decisionPattern"]),
+        archive_dir=raw["archiveDir"],
         deferred_dir=deferred_dir,
-        ignored_files=frozenset(raw['ignoredFiles']),
-        statuses=frozenset(vocab['statuses']),
-        archived_status=vocab['archivedStatus'],
-        stale_days=int(raw['staleDays']),
-        immutable_since=(raw.get('immutableSince') or {}).get('date'),
-        review_by_field=(raw.get('reviewBy') or {}).get('field', 'review-by'),
-        review_by_required=bool((raw.get('reviewBy') or {}).get('required', False)),
-        frontmatter_keys=frozenset(fm.get('knownKeys', DEFAULT_FRONTMATTER_KEYS)),
-        frontmatter_key_order=tuple(fm.get('keyOrder', DEFAULT_FRONTMATTER_KEY_ORDER)),
-        section_keys=frozenset(fm.get('sectionKeys', DEFAULT_SECTION_KEYS)),
-        new_adr_status=fm.get('newAdrStatus', DEFAULT_NEW_ADR_STATUS),
-        new_adr_key_order=tuple(fm.get('newAdrKeyOrder', DEFAULT_NEW_ADR_KEY_ORDER)),
-        discover_max_depth=int(
-            raw.get('discover', {}).get('maxDepth', DEFAULT_DISCOVER_MAX_DEPTH)
-        ),
+        ignored_files=frozenset(raw["ignoredFiles"]),
+        statuses=frozenset(vocab["statuses"]),
+        archived_status=vocab["archivedStatus"],
+        stale_days=int(raw["staleDays"]),
+        immutable_since=(raw.get("immutableSince") or {}).get("date"),
+        review_by_field=(raw.get("reviewBy") or {}).get("field", "review-by"),
+        review_by_required=bool((raw.get("reviewBy") or {}).get("required", False)),
+        frontmatter_keys=frozenset(fm.get("knownKeys", DEFAULT_FRONTMATTER_KEYS)),
+        frontmatter_key_order=tuple(fm.get("keyOrder", DEFAULT_FRONTMATTER_KEY_ORDER)),
+        section_keys=frozenset(fm.get("sectionKeys", DEFAULT_SECTION_KEYS)),
+        new_adr_status=fm.get("newAdrStatus", DEFAULT_NEW_ADR_STATUS),
+        new_adr_key_order=tuple(fm.get("newAdrKeyOrder", DEFAULT_NEW_ADR_KEY_ORDER)),
+        discover_max_depth=int(raw.get("discover", {}).get("maxDepth", DEFAULT_DISCOVER_MAX_DEPTH)),
     )
 
 
@@ -247,22 +291,22 @@ def read_review_by(text: str, cfg: AdrCorpusConfig) -> str:
     """
     front = frontmatter(text)
     if front is None:
-        return ''
+        return ""
     for line in front.splitlines():
-        if line.startswith(cfg.review_by_field + ':'):
-            return cfg.normalize_status(line.split(':', 1)[1])
-    return ''
+        if line.startswith(cfg.review_by_field + ":"):
+            return cfg.normalize_status(line.split(":", 1)[1])
+    return ""
 
 
 def read_status(text: str, cfg: AdrCorpusConfig) -> str:
     """Status from a file's frontmatter, normalized. '' when absent."""
     front = frontmatter(text)
     if front is None:
-        return ''
+        return ""
     for line in front.splitlines():
-        if line.startswith('status:'):
-            return cfg.normalize_status(line.split(':', 1)[1])
-    return ''
+        if line.startswith("status:"):
+            return cfg.normalize_status(line.split(":", 1)[1])
+    return ""
 
 
 def supersedes_slugs(value: str) -> list[str]:
@@ -281,11 +325,11 @@ def supersedes_slugs(value: str) -> list[str]:
     if not value:
         return []
     text = value.strip()
-    if text.startswith('[') and text.endswith(']'):
+    if text.startswith("[") and text.endswith("]"):
         text = text[1:-1]
     slugs = []
-    for raw in text.split(','):
-        slug = raw.strip().strip('"\'').removesuffix('.md').strip()
+    for raw in text.split(","):
+        slug = raw.strip().strip("\"'").removesuffix(".md").strip()
         if slug and slug not in slugs:
             slugs.append(slug)
     return slugs
@@ -294,10 +338,11 @@ def supersedes_slugs(value: str) -> list[str]:
 def frontmatter(text: str) -> str | None:
     """The fenced block at the top of the file, without the `---` fences."""
     lines = text.splitlines()
-    if not lines or lines[0].strip() != '---':
+    if not lines or lines[0].strip() != "---":
         return None
-    end = next((i for i, l in enumerate(lines[1:], 1) if l.strip() == '---'), None)
-    return None if end is None else '\n'.join(lines[1:end])
+    end = next((i for i, l in enumerate(lines[1:], 1) if l.strip() == "---"), None)
+    return None if end is None else "\n".join(lines[1:end])
+
 
 # ── command line ──────────────────────────────────────────────────────────────
 #

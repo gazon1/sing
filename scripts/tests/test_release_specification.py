@@ -14,6 +14,7 @@ the test that checks it is itself a gate:
 Without this, "действует" is a word, and the next person has to re-derive it by
 reading the whole pipeline again.
 """
+
 import pathlib
 import re
 import unittest
@@ -30,7 +31,9 @@ FR_IN_SPEC = re.compile(r"^- \*\*(FR-\d+)\*\*:.*?\*\*\[([^\]]+)\]\*\*", re.MULTI
 ROW_IN_REGISTER = re.compile(r"^\| (FR-\d+) \| (.+) \|\s*$", re.MULTILINE)
 
 #: An open requirement: `- **FR-030** — issue #3640 — признак закрытия: ...`
-OPEN_ITEM = re.compile(r"^- \*\*(FR-\d+)\*\* — issue (#\d+) — признак закрытия: (.+)$", re.MULTILINE)
+OPEN_ITEM = re.compile(
+    r"^- \*\*(FR-\d+)\*\* — issue (#\d+) — признак закрытия: (.+)$", re.MULTILINE
+)
 
 #: A file named in the register, and a test named in it.
 FILE_CELL = re.compile(r"`([^`]+)`")
@@ -47,9 +50,16 @@ class SpecificationTest(unittest.TestCase):
     def setUpClass(cls):
         cls.spec_text = SPEC.read_text(encoding="utf-8")
         cls.register_text = REGISTER.read_text(encoding="utf-8")
-        cls.spec_status = {m.group(1): m.group(2).strip() for m in FR_IN_SPEC.finditer(cls.spec_text)}
-        cls.register_rows = {m.group(1): _cells(m.group(2)) for m in ROW_IN_REGISTER.finditer(cls.register_text)}
-        cls.open_items = {m.group(1): (m.group(2), m.group(3).strip()) for m in OPEN_ITEM.finditer(cls.register_text)}
+        cls.spec_status = {
+            m.group(1): m.group(2).strip() for m in FR_IN_SPEC.finditer(cls.spec_text)
+        }
+        cls.register_rows = {
+            m.group(1): _cells(m.group(2)) for m in ROW_IN_REGISTER.finditer(cls.register_text)
+        }
+        cls.open_items = {
+            m.group(1): (m.group(2), m.group(3).strip())
+            for m in OPEN_ITEM.finditer(cls.register_text)
+        }
 
 
 class RegisterCoverageTest(SpecificationTest):
@@ -64,13 +74,16 @@ class RegisterCoverageTest(SpecificationTest):
 
     def test_the_register_names_no_requirement_the_specification_does_not_have(self):
         extra = sorted(set(self.register_rows) - set(self.spec_status))
-        self.assertEqual(extra, [], f"в реестре есть требования, которых нет в спецификации: {extra}")
+        self.assertEqual(
+            extra, [], f"в реестре есть требования, которых нет в спецификации: {extra}"
+        )
 
     def test_the_status_of_a_requirement_is_the_same_in_both_documents(self):
         for fr, status in sorted(self.spec_status.items()):
             row = self.register_rows[fr]
             self.assertEqual(
-                row[-1], status,
+                row[-1],
+                status,
                 f"{fr}: в спецификации статус {status!r}, в реестре {row[-1]!r}",
             )
 
@@ -113,7 +126,8 @@ class OpenRequirementTest(SpecificationTest):
             if status == "действует":
                 continue
             self.assertIn(
-                fr, self.open_items,
+                fr,
+                self.open_items,
                 f"{fr} (статус {status!r}) не имеет issue и признака закрытия",
             )
 
@@ -126,7 +140,13 @@ class OpenRequirementTest(SpecificationTest):
         # The issue numbers are the ones the specification itself names; a typo in a
         # register that no machine reads is how an open requirement gets forgotten.
         known = {
-            "#3578", "#3636", "#3637", "#3638", "#3639", "#3640", "#3648",
+            "#3578",
+            "#3636",
+            "#3637",
+            "#3638",
+            "#3639",
+            "#3640",
+            "#3648",
             # #3674 — the PR that removed the release-invariant test modules; the
             # requirements they used to cover are now open against it.
             "#3674",
@@ -137,7 +157,8 @@ class OpenRequirementTest(SpecificationTest):
     def test_the_register_does_not_leave_a_closed_requirement_open(self):
         for fr in sorted(self.open_items):
             self.assertNotEqual(
-                self.spec_status.get(fr), "действует",
+                self.spec_status.get(fr),
+                "действует",
                 f"{fr}: в реестре числится открытым, а в спецификации — действует",
             )
 

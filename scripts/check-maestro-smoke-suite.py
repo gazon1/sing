@@ -30,6 +30,7 @@ for the suite to be wrong — the same argument the shard plan makes.
 
 Usage: python3 scripts/check-maestro-smoke-suite.py [--list] [--json] [--check]
 """
+
 from __future__ import annotations
 
 import importlib.util
@@ -182,12 +183,12 @@ def cost_metric(floors: dict[str, float]) -> str:
     metric produced a verdict takes a count for a cost — so the metric is
     reported with every verdict, not only with the green one.
     """
-    return 'seconds' if floors else 'flow count'
+    return "seconds" if floors else "flow count"
 
 
 def _metric_note(metric: str) -> str:
     """The line that says which metric the comparison used, and why."""
-    if metric == 'seconds':
+    if metric == "seconds":
         return (
             "  the shard cost was compared by MEASURED SECONDS "
             f"({_display(ROOT / 'config' / 'docs' / 'maestro-flow-timings.txt')})"

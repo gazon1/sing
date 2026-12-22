@@ -115,8 +115,13 @@ class GeneratorTest(unittest.TestCase):
         """The seed lists the names in the order of the projection."""
         rows = rows_of(self.generate())
         self.assertEqual(
-            [("note", "bodyMarkdown"), ("note", "title"), ("task", "id"),
-             ("task", "title"), ("task", "description")],
+            [
+                ("note", "bodyMarkdown"),
+                ("note", "title"),
+                ("task", "id"),
+                ("task", "title"),
+                ("task", "description"),
+            ],
             rows,
         )
 

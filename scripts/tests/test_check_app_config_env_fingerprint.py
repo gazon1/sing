@@ -66,7 +66,7 @@ class FixtureTest(unittest.TestCase):
         # is the same as the one of an earlier run is restored FROM-CACHE, and
         # the gate that reads that as "the evaluation did not happen" fails on
         # the second run of the day. The marker makes every run its own input.
-        self.assertIn('{marker}', fingerprint.FIXTURE_TEMPLATE)
+        self.assertIn("{marker}", fingerprint.FIXTURE_TEMPLATE)
 
     def test_the_allowlist_approves_the_variable_it_reads(self):
         self.assertIn(fingerprint.VARIABLE, fingerprint.ALLOWLIST)

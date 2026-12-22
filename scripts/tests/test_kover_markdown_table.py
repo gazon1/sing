@@ -31,10 +31,10 @@ import sys
 import tempfile
 import unittest
 
-MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / 'kover-markdown-table.py'
-spec = importlib.util.spec_from_file_location('kover_markdown_table', MODULE_PATH)
+MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / "kover-markdown-table.py"
+spec = importlib.util.spec_from_file_location("kover_markdown_table", MODULE_PATH)
 mod = importlib.util.module_from_spec(spec)
-sys.modules['kover_markdown_table'] = mod  # must precede exec_module
+sys.modules["kover_markdown_table"] = mod  # must precede exec_module
 spec.loader.exec_module(mod)
 
 
@@ -82,44 +82,44 @@ class KoverMarkdownTableTest(unittest.TestCase):
 
     def write(self, name: str, text: str) -> pathlib.Path:
         path = self.dir / name
-        path.write_text(text, encoding='utf-8')
+        path.write_text(text, encoding="utf-8")
         return path
 
     def test_the_summary_reads_the_root_counters(self) -> None:
-        path = self.write('full.xml', _report(class_count=4642, instructions=315830))
+        path = self.write("full.xml", _report(class_count=4642, instructions=315830))
         counters = mod.parse_summary(path)
-        self.assertEqual(counters['INSTRUCTION'], (315830, 315850, '100.0%'))
-        self.assertEqual(counters['CLASS'][1], 4642)
-        self.assertEqual(counters['CLASS'][0], 2)
+        self.assertEqual(counters["INSTRUCTION"], (315830, 315850, "100.0%"))
+        self.assertEqual(counters["CLASS"][1], 4642)
+        self.assertEqual(counters["CLASS"][0], 2)
 
     def test_the_summary_does_not_sum_the_packages(self) -> None:
         # The packages carry 185 covered instructions between them; the root
         # says 315830. A reader must see the root's number.
-        path = self.write('full.xml', _report(class_count=4642, instructions=315830))
+        path = self.write("full.xml", _report(class_count=4642, instructions=315830))
         counters = mod.parse_summary(path)
-        self.assertNotEqual(counters['INSTRUCTION'][0], 185)
+        self.assertNotEqual(counters["INSTRUCTION"][0], 185)
 
     def test_two_reports_with_the_same_instructions_differ_in_classes(self) -> None:
-        fast = self.write('fast.xml', _report(class_count=4735, instructions=315830))
-        full = self.write('full.xml', _report(class_count=4642, instructions=315830))
+        fast = self.write("fast.xml", _report(class_count=4735, instructions=315830))
+        full = self.write("full.xml", _report(class_count=4642, instructions=315830))
         fast_counters = mod.parse_summary(fast)
         full_counters = mod.parse_summary(full)
-        self.assertEqual(fast_counters['INSTRUCTION'], full_counters['INSTRUCTION'])
-        self.assertNotEqual(fast_counters['CLASS'][1], full_counters['CLASS'][1])
+        self.assertEqual(fast_counters["INSTRUCTION"], full_counters["INSTRUCTION"])
+        self.assertNotEqual(fast_counters["CLASS"][1], full_counters["CLASS"][1])
 
     def test_the_summary_prints_the_class_count_first(self) -> None:
-        path = self.write('full.xml', _report(class_count=4642, instructions=315830))
+        path = self.write("full.xml", _report(class_count=4642, instructions=315830))
         text = mod.format_summary(mod.parse_summary(path))
-        self.assertIn('| Classes |', text)
-        self.assertIn('4642', text)
-        self.assertLess(text.index('Classes'), text.index('Instructions'))
+        self.assertIn("| Classes |", text)
+        self.assertIn("4642", text)
+        self.assertLess(text.index("Classes"), text.index("Instructions"))
 
     def test_the_table_still_prints_without_the_flag(self) -> None:
-        path = self.write('full.xml', _report(class_count=4642, instructions=315830))
+        path = self.write("full.xml", _report(class_count=4642, instructions=315830))
         rows = mod.parse_report(path)
         self.assertTrue(rows)
-        self.assertIn('| Module |', mod.format_table(rows))
+        self.assertIn("| Module |", mod.format_table(rows))
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

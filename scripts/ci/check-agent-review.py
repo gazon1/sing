@@ -245,7 +245,8 @@ def comments_of(pull_request: int) -> list[dict]:
     """
     result = subprocess.run(
         [
-            "gh", "api",
+            "gh",
+            "api",
             f"repos/{{owner}}/{{repo}}/issues/{pull_request}/comments",
             "--paginate",
         ],
@@ -271,10 +272,12 @@ def files_of(pull_request: int) -> list[str]:
     """
     result = subprocess.run(
         [
-            "gh", "api",
+            "gh",
+            "api",
             f"repos/{{owner}}/{{repo}}/pulls/{pull_request}/files",
             "--paginate",
-            "--jq", ".[] | .filename",
+            "--jq",
+            ".[] | .filename",
         ],
         capture_output=True,
         text=True,
@@ -384,7 +387,9 @@ def cli(
 ) -> None:
     """The pull request carries the review of an agent that did not write it."""
     if pull_request is None and comments_file is None:
-        click.echo("check-agent-review: ERROR — one of --pr or --comments-file is required", err=True)
+        click.echo(
+            "check-agent-review: ERROR — one of --pr or --comments-file is required", err=True
+        )
         raise SystemExit(VALIDATION_FAILURE)
 
     comments = (
@@ -433,7 +438,9 @@ def cli(
     if as_json:
         click.echo(json.dumps({"ok": True, "verdict": verdict, "url": url}))
     else:
-        click.echo(f"check-agent-review: OK — the agent review says `{verdict}`{f' ({url})' if url else ''}")
+        click.echo(
+            f"check-agent-review: OK — the agent review says `{verdict}`{f' ({url})' if url else ''}"
+        )
     raise SystemExit(CLEAN)
 
 

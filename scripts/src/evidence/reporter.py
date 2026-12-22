@@ -582,7 +582,9 @@ def read_report(root: pathlib.Path, path: pathlib.Path) -> Report:
                     ],
                 )
             )
-    return Report(path=path, module=module, task=task, readable=True, counts=counts, failures=failures)
+    return Report(
+        path=path, module=module, task=task, readable=True, counts=counts, failures=failures
+    )
 
 
 def collect(
@@ -617,7 +619,6 @@ def collect(
         if task not in produced:
             evidence.missing_tasks.append(task)
     return evidence
-
 
 
 # ── rendering ─────────────────────────────────────────────────────────────────
@@ -686,9 +687,7 @@ def render_index(evidence: Evidence) -> str:
 
     failures = evidence.failures
     if evidence.task_outcome in RUN_DID_NOT_FINISH:
-        lines.append(
-            f"## The run did not finish (`{evidence.task_outcome}`)"
-        )
+        lines.append(f"## The run did not finish (`{evidence.task_outcome}`)")
         lines.append("")
         lines.append(
             "The task outcome and the testcase outcomes are different things, and a "
@@ -837,7 +836,6 @@ def render_manifest(evidence: Evidence) -> dict:
     }
 
 
-
 # ── entry point ───────────────────────────────────────────────────────────────
 
 
@@ -907,7 +905,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--population", default="", help="The population the run selected")
     parser.add_argument("--commit", default="", help="The commit the run measured")
     parser.add_argument("--run-id", default="", help="The run id the evidence belongs to")
-    parser.add_argument("--out-dir", default="build/evidence", help="Where the index and the manifest go")
+    parser.add_argument(
+        "--out-dir", default="build/evidence", help="Where the index and the manifest go"
+    )
     parser.add_argument(
         "--summary",
         action="store_true",

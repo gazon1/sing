@@ -81,7 +81,9 @@ class ComparisonTest(unittest.TestCase):
         self.assertEqual(self.build(DEFINITION, FIXTURE_ROW), [])
 
     def test_a_fixture_of_the_wrong_type_is_reported(self):
-        findings = self.build(DEFINITION, '        TaskDetailCoordinator::class to listOf(TaskId("task-1")),')
+        findings = self.build(
+            DEFINITION, '        TaskDetailCoordinator::class to listOf(TaskId("task-1")),'
+        )
         self.assertEqual(len(findings), 1)
         self.assertIn("Detail", findings[0].message)
         self.assertIn("TaskId", findings[0].message)
@@ -106,7 +108,7 @@ class ComparisonTest(unittest.TestCase):
         )
     }
 """
-        fixture = '        CalendarViewModel::class to listOf(2026),'
+        fixture = "        CalendarViewModel::class to listOf(2026),"
         findings = self.build(definition, fixture)
         self.assertEqual(len(findings), 1)
         self.assertIn("supplies 1 value", findings[0].message)

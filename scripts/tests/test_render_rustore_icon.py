@@ -21,9 +21,7 @@ import xml.etree.ElementTree as ET
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 
-MODULE_PATH = (
-    pathlib.Path(__file__).resolve().parent.parent / "render_rustore_icon.py"
-)
+MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / "render_rustore_icon.py"
 
 
 def load_module():
@@ -59,18 +57,14 @@ class VectorToSvgTest(unittest.TestCase):
         self.res = MODULE_PATH.parent.parent / "androidApp" / "src" / "main" / "res"
 
     def test_gradient_stops_carry_separate_opacity(self):
-        svg = self.module.vector_to_svg(
-            self.res / "drawable-v24" / "ic_launcher_foreground.xml"
-        )
+        svg = self.module.vector_to_svg(self.res / "drawable-v24" / "ic_launcher_foreground.xml")
         self.assertIn('stop-color="#000000"', svg)
         self.assertIn('stop-opacity="0.267"', svg)
         self.assertNotIn("#44000000", svg)
         self.assertNotIn("#00000000", svg)
 
     def test_stroke_is_rendered_with_its_own_opacity(self):
-        svg = self.module.vector_to_svg(
-            self.res / "drawable" / "ic_launcher_background.xml"
-        )
+        svg = self.module.vector_to_svg(self.res / "drawable" / "ic_launcher_background.xml")
         self.assertIn('stroke="#FFFFFF"', svg)
         self.assertIn('stroke-opacity="0.2"', svg)
         self.assertIn('stroke-width="0.8"', svg)

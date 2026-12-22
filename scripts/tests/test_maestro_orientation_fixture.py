@@ -9,6 +9,7 @@ landscape layout with a portrait width — every visibility check on it comes ou
 false, and one defect is reported as forty. The orientation is put back before
 the next flow runs, and these tests pin that it is.
 """
+
 from __future__ import annotations
 
 import pathlib

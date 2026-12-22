@@ -136,17 +136,13 @@ def _git(repo: pathlib.Path, *args: str) -> None:
 
 def _git_output(repo: pathlib.Path, *args: str) -> str:
     """What git says, in text."""
-    completed = subprocess.run(
-        ["git", *args], cwd=repo, check=True, capture_output=True, text=True
-    )
+    completed = subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
     return completed.stdout
 
 
 def _git_succeeds(repo: pathlib.Path, *args: str) -> bool:
     """Did git answer without an error?"""
-    completed = subprocess.run(
-        ["git", *args], cwd=repo, capture_output=True, text=True
-    )
+    completed = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
     return completed.returncode == 0
 
 
@@ -229,7 +225,7 @@ class ReleasePolicyTest(unittest.TestCase):
         _git(repo, "commit", "-q", "-m", "chore: the first commit")
         for tag in tags:
             _git(repo, "tag", tag)
-        _git(repo, "push", "-q", "origin", "main", *( ["--tags"] if tags else []))
+        _git(repo, "push", "-q", "origin", "main", *(["--tags"] if tags else []))
 
         for index, message in enumerate(commits):
             (repo / "file.txt").write_text(f"{index}\n")
@@ -246,9 +242,7 @@ class ReleasePolicyTest(unittest.TestCase):
 
     def _release(self, repo: pathlib.Path) -> tuple[int, str]:
         """Run semantic-release in dry-run mode; return (exit code, log)."""
-        environment = {
-            key: value for key, value in os.environ.items() if key not in CI_IDENTITY
-        }
+        environment = {key: value for key, value in os.environ.items() if key not in CI_IDENTITY}
         completed = subprocess.run(
             [str(SEMANTIC_RELEASE), "--dry-run", "--no-ci"],
             cwd=repo,
@@ -265,19 +259,25 @@ class ReleasePolicyTest(unittest.TestCase):
         is a previous release, and "There is no previous release, the next
         release version is 1.0.0" for the bootstrap.
         """
-        match = re.search(r"next release version is ([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?)", log)
+        match = re.search(
+            r"next release version is ([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?)", log
+        )
         return match.group(1) if match else None
 
     # -- the rules ---------------------------------------------------------
 
-    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(
+        SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)"
+    )
     def test_a_fix_commit_is_a_patch_release(self) -> None:
         repo = self._fixture(["fix(notes): repair the thing that was broken"])
         code, log = self._release(repo)
         self.assertEqual(code, 0, log)
         self.assertEqual(self._version(log), "0.1.1")
 
-    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(
+        SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)"
+    )
     def test_a_feat_commit_is_a_minor_release(self) -> None:
         repo = self._fixture(["feat(notes): add the thing"])
         code, log = self._release(repo)
@@ -286,35 +286,47 @@ class ReleasePolicyTest(unittest.TestCase):
         self.assertIn("add the thing", log)
         self.assertEqual(self._version(log), "0.2.0")
 
-    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(
+        SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)"
+    )
     def test_a_perf_commit_is_a_patch_release(self) -> None:
         repo = self._fixture(["perf(notes): make the thing faster"])
         code, log = self._release(repo)
         self.assertEqual(code, 0, log)
         self.assertEqual(self._version(log), "0.1.1")
 
-    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(
+        SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)"
+    )
     def test_a_breaking_change_is_a_major_release(self) -> None:
-        repo = self._fixture(["feat(notes)!: drop the old shape\n\nBREAKING CHANGE: the old shape is gone"])
+        repo = self._fixture(
+            ["feat(notes)!: drop the old shape\n\nBREAKING CHANGE: the old shape is gone"]
+        )
         code, log = self._release(repo)
         self.assertEqual(code, 0, log)
         self.assertEqual(self._version(log), "1.0.0")
         self.assertIn("### BREAKING CHANGES", log)
 
-    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(
+        SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)"
+    )
     def test_commits_that_are_not_releases_produce_no_release(self) -> None:
-        repo = self._fixture([
-            "docs: describe the thing",
-            "chore: tidy the tree",
-            "refactor(core): move the helper to where it belongs",
-            "test(core): cover the thing that was broken",
-        ])
+        repo = self._fixture(
+            [
+                "docs: describe the thing",
+                "chore: tidy the tree",
+                "refactor(core): move the helper to where it belongs",
+                "test(core): cover the thing that was broken",
+            ]
+        )
         code, log = self._release(repo)
         self.assertEqual(code, 0, log)
         self.assertIsNone(self._version(log))
         self.assertIn("no relevant changes", log)
 
-    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(
+        SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)"
+    )
     def test_a_revert_commit_produces_no_release(self) -> None:
         # A revert undoes a change that is already released: it is not a new
         # feature, a new fix and a new performance change. The policy says
@@ -326,41 +338,47 @@ class ReleasePolicyTest(unittest.TestCase):
         # @semantic-release/commit-analyzer are consulted when no custom rule
         # matched. The built-in rules know a revert as a patch release, so a
         # revert that no custom rule covers used to be released as one.
-        repo = self._fixture([
-            "revert: undo the thing that was released\n\nThis reverts commit {sha}."
-        ])
+        repo = self._fixture(
+            ["revert: undo the thing that was released\n\nThis reverts commit {sha}."]
+        )
         code, log = self._release(repo)
         self.assertEqual(code, 0, log)
         self.assertIsNone(self._version(log), log)
 
-    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(
+        SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)"
+    )
     def test_a_git_revert_commit_produces_no_release(self) -> None:
         # The shape git itself writes: a quoted subject of the reverted
         # commit and the sha it undoes. It has no type of its own, so a rule
         # about the type "revert" does not cover it.
-        repo = self._fixture([
-            'Revert "feat(notes): add the thing"\n\nThis reverts commit {sha}.'
-        ])
+        repo = self._fixture(['Revert "feat(notes): add the thing"\n\nThis reverts commit {sha}.'])
         code, log = self._release(repo)
         self.assertEqual(code, 0, log)
         self.assertIsNone(self._version(log), log)
 
-    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(
+        SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)"
+    )
     def test_a_breaking_revert_is_still_a_major_release(self) -> None:
         # The rule that excludes a revert must not swallow a breaking
         # change: a revert that removes a public contract is a major release,
         # and the exclusion of a plain revert says nothing about it.
-        repo = self._fixture([
-            'Revert "feat(notes): add the thing"\n\n'
-            "This reverts commit {sha}.\n\n"
-            "BREAKING CHANGE: the reverted feature was public"
-        ])
+        repo = self._fixture(
+            [
+                'Revert "feat(notes): add the thing"\n\n'
+                "This reverts commit {sha}.\n\n"
+                "BREAKING CHANGE: the reverted feature was public"
+            ]
+        )
         code, log = self._release(repo)
         self.assertEqual(code, 0, log)
         self.assertEqual(self._version(log), "1.0.0")
         self.assertIn("### BREAKING CHANGES", log)
 
-    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(
+        SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)"
+    )
     def test_the_first_release_of_a_history_is_a_whole_version(self) -> None:
         # No tag at all: the bootstrap. The version is 1.0.0, not 0.0.1 — a
         # repository that has never released does not start at zero.
@@ -369,7 +387,9 @@ class ReleasePolicyTest(unittest.TestCase):
         self.assertEqual(code, 0, log)
         self.assertEqual(self._version(log), "1.0.0")
 
-    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(
+        SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)"
+    )
     def test_a_prerelease_tag_is_not_a_previous_release(self) -> None:
         # This repository publishes release candidates as `v0.2.3-rc.7` and
         # friends. A candidate is not a stable release, so it does not become
@@ -382,7 +402,9 @@ class ReleasePolicyTest(unittest.TestCase):
         self.assertEqual(self._version(log), "0.2.3")
         self.assertNotIn("rc", self._version(log))
 
-    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(
+        SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)"
+    )
     def test_a_retry_of_the_same_commit_does_not_allocate_another_version(self) -> None:
         repo = self._fixture(["feat(notes): add the thing"])
         first_code, first_log = self._release(repo)
@@ -397,7 +419,9 @@ class ReleasePolicyTest(unittest.TestCase):
         self.assertEqual(second_code, 0, second_log)
         self.assertIsNone(self._version(second_log))
 
-    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(
+        SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)"
+    )
     def test_a_branch_that_is_not_main_cannot_release(self) -> None:
         repo = self._fixture(["feat(notes): add the thing"])
         _git(repo, "checkout", "-q", "-b", "beta")
@@ -585,9 +609,7 @@ class HistoricalBaselineTest(unittest.TestCase):
                 indent=2,
             )
         )
-        environment = {
-            key: value for key, value in os.environ.items() if key not in CI_IDENTITY
-        }
+        environment = {key: value for key, value in os.environ.items() if key not in CI_IDENTITY}
         completed = subprocess.run(
             [str(SEMANTIC_RELEASE), "--dry-run", "--no-ci"],
             cwd=clone,
@@ -619,9 +641,7 @@ class HistoricalBaselineTest(unittest.TestCase):
             for line in _git_output(clone, "ls-remote", "--tags", "origin").splitlines()
             if "\t" in line
         }
-        missing = [
-            tag for tag in HISTORICAL_TAGS if f"refs/tags/{tag}" not in advertised
-        ]
+        missing = [tag for tag in HISTORICAL_TAGS if f"refs/tags/{tag}" not in advertised]
         if missing:
             raise AssertionError(
                 f"the fixture's origin does not carry the historical tags: {missing}"
@@ -630,9 +650,7 @@ class HistoricalBaselineTest(unittest.TestCase):
     @staticmethod
     def _base_version(log: str) -> str | None:
         """The version semantic-release counted the commits on from."""
-        match = re.search(
-            r"Found git tag (\S+) associated with version (\S+) on branch (\S+)", log
-        )
+        match = re.search(r"Found git tag (\S+) associated with version (\S+) on branch (\S+)", log)
         return match.group(2) if match else None
 
     @staticmethod
@@ -662,9 +680,7 @@ class HistoricalBaselineTest(unittest.TestCase):
             for tag in HISTORICAL_TAGS
             if not self._is_ancestor(f"{tag}^{{commit}}", self.main_sha)
         ]
-        self.assertEqual(
-            [], outside, f"the published tags no longer point into main: {outside}"
-        )
+        self.assertEqual([], outside, f"the published tags no longer point into main: {outside}")
 
     def test_the_snapshot_cannot_invent_history(self) -> None:
         # The snapshot is a note about the releases that carry assets. Every tag
@@ -688,7 +704,9 @@ class HistoricalBaselineTest(unittest.TestCase):
 
     # -- the baseline ------------------------------------------------------
 
-    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(
+        SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)"
+    )
     @unittest.skipUnless(shutil.which("node"), "node is not on the PATH")
     def test_the_previous_release_is_the_highest_stable_tag(self) -> None:
         # The base semantic-release counts from is the tag it finds on the
@@ -706,7 +724,9 @@ class HistoricalBaselineTest(unittest.TestCase):
             highest, base, f"the previous release is {base}, the highest stable tag is {highest}"
         )
 
-    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(
+        SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)"
+    )
     @unittest.skipUnless(shutil.which("node"), "node is not on the PATH")
     def test_the_first_automatic_version_is_above_every_published_version(self) -> None:
         # The version the next release would take has to be above every version

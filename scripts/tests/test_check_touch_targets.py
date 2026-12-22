@@ -32,6 +32,7 @@ has not found the violation that was planted.
 The tree is temporary: the gate is pointed at it with `--root`, so the
 working tree is never modified and an interrupted run leaves nothing behind.
 """
+
 from __future__ import annotations
 
 import importlib.util
@@ -433,10 +434,17 @@ class TouchTargetsPositiveControlTest(unittest.TestCase):
 
     def test_every_supported_size_modifier_has_the_same_threshold(self):
         """Below 48 is a finding; 48 and above are not, for all six modifiers."""
-        for modifier in ('size', 'width', 'height', 'requiredSize', 'requiredWidth', 'requiredHeight'):
+        for modifier in (
+            "size",
+            "width",
+            "height",
+            "requiredSize",
+            "requiredWidth",
+            "requiredHeight",
+        ):
             for dp, expected in ((40, FOUND), (48, 0), (52, 0)):
                 with self.subTest(modifier=modifier, dp=dp):
-                    source = f'''\
+                    source = f"""\
 package com.singularity.todo.probe
 
 import androidx.compose.foundation.clickable
@@ -448,7 +456,7 @@ import androidx.compose.ui.unit.dp
 private fun Probe(onClick: () -> Unit) {{
     Icon(modifier = Modifier.{modifier}({dp}.dp).clickable {{ onClick() }})
 }}
-'''
+"""
                     result = self._run_gate(source)
                     self.assertEqual(expected, result.returncode, result.stdout + result.stderr)
 
@@ -488,7 +496,7 @@ private fun Probe(onClick: () -> Unit) {
 """
         result = self._run_gate(source)
         self.assertEqual(FOUND, result.returncode, result.stdout + result.stderr)
-        self.assertEqual(2, result.stdout.count('Probe.kt'), result.stdout)
+        self.assertEqual(2, result.stdout.count("Probe.kt"), result.stdout)
 
     def test_an_outermost_expansion_covers_every_later_constraint(self):
         source = """\

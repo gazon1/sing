@@ -309,7 +309,9 @@ def _report(state: dict[str, object]) -> str:
     budget = instructions["budget"]
     if size:
         verdict = "fits" if instructions["fits"] else "DOES NOT FIT — the harness truncates it"
-        lines.append(f"instructions: {PROJECT_INSTRUCTIONS_FILE} is {size} bytes of {budget} — {verdict}")
+        lines.append(
+            f"instructions: {PROJECT_INSTRUCTIONS_FILE} is {size} bytes of {budget} — {verdict}"
+        )
         differs = instructions["differs"]
         if differs is True:
             lines.append(

@@ -26,9 +26,9 @@ import tempfile
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
-SCRIPT = REPO_ROOT / 'scripts' / 'setup-local-supabase.py'
+SCRIPT = REPO_ROOT / "scripts" / "setup-local-supabase.py"
 
-_spec = importlib.util.spec_from_file_location('setup_local_supabase', SCRIPT)
+_spec = importlib.util.spec_from_file_location("setup_local_supabase", SCRIPT)
 assert _spec is not None and _spec.loader is not None
 setup_local_supabase = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(setup_local_supabase)
@@ -56,12 +56,12 @@ class FakeRunner:
         """
         self.calls.append(list(args))
         self.stdins.append(stdin)
-        if args[:2] == ['git', 'clone']:
+        if args[:2] == ["git", "clone"]:
             # A real clone leaves the directory there.
             pathlib.Path(args[-1]).mkdir(parents=True, exist_ok=True)
         index = min(len(self.calls) - 1, len(self.returncodes) - 1)
         code = self.returncodes[index] if self.returncodes else 0
-        return subprocess.CompletedProcess(args, code, stdout='', stderr='')
+        return subprocess.CompletedProcess(args, code, stdout="", stderr="")
 
     def commands(self):
         """The commands that were run.
@@ -78,13 +78,13 @@ def make_stack(root: pathlib.Path, with_env: bool = True) -> pathlib.Path:
     @param with_env whether the .env is already there.
     @return the stack directory.
     """
-    stack = root / 'supabase-repo-sing'
-    (stack / 'volumes' / 'db').mkdir(parents=True)
-    (stack / 'volumes' / 'db' / 'roles.sql').write_text('-- roles\n', encoding='utf-8')
-    (stack / 'entrypoint.sh').write_text('#!/usr/bin/env bash\n', encoding='utf-8')
+    stack = root / "supabase-repo-sing"
+    (stack / "volumes" / "db").mkdir(parents=True)
+    (stack / "volumes" / "db" / "roles.sql").write_text("-- roles\n", encoding="utf-8")
+    (stack / "entrypoint.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
     if with_env:
-        (stack / '.env').write_text(
-            'POSTGRES_PASSWORD=p\nANON_KEY=header.payload.signature\n', encoding='utf-8'
+        (stack / ".env").write_text(
+            "POSTGRES_PASSWORD=p\nANON_KEY=header.payload.signature\n", encoding="utf-8"
         )
     return stack
 
@@ -95,69 +95,67 @@ class EnvTest(unittest.TestCase):
     def test_env_carries_every_key_the_stack_reads(self):
         """The keys are all there."""
         lines = setup_local_supabase.env_lines()
-        names = {line.split('=', 1)[0] for line in lines}
+        names = {line.split("=", 1)[0] for line in lines}
         for name in (
-            'POSTGRES_PASSWORD',
-            'POSTGRES_DB',
-            'JWT_SECRET',
-            'ANON_KEY',
-            'SERVICE_ROLE_KEY',
-            'SUPABASE_PUBLIC_URL',
-            'DASHBOARD_PASSWORD',
-            'MINIO_ROOT_PASSWORD',
-            'SECRET_KEY_BASE',
-            'VAULT_ENC_KEY',
-            'KONG_HTTP_PORT',
-            'POOLER_MAX_CLIENT_CONN',
-            'PGRST_DB_SCHEMAS',
+            "POSTGRES_PASSWORD",
+            "POSTGRES_DB",
+            "JWT_SECRET",
+            "ANON_KEY",
+            "SERVICE_ROLE_KEY",
+            "SUPABASE_PUBLIC_URL",
+            "DASHBOARD_PASSWORD",
+            "MINIO_ROOT_PASSWORD",
+            "SECRET_KEY_BASE",
+            "VAULT_ENC_KEY",
+            "KONG_HTTP_PORT",
+            "POOLER_MAX_CLIENT_CONN",
+            "PGRST_DB_SCHEMAS",
         ):
             self.assertIn(name, names)
 
     def test_env_lines_have_no_duplicates(self):
         """No key is written twice — the later one would silently win."""
-        names = [line.split('=', 1)[0] for line in setup_local_supabase.env_lines()]
+        names = [line.split("=", 1)[0] for line in setup_local_supabase.env_lines()]
         self.assertEqual(len(names), len(set(names)))
 
     def test_anon_key_is_a_verifiable_jwt(self):
         """The anon key is the header, the payload and the signature."""
-        secret = 'a' * 64
-        token = setup_local_supabase.make_jwt(secret, 'anon')
-        header, payload, signature = token.split('.')
+        secret = "a" * 64
+        token = setup_local_supabase.make_jwt(secret, "anon")
+        header, payload, signature = token.split(".")
         self.assertEqual(
             setup_local_supabase.b64url(b'{"alg": "HS256", "typ": "JWT"}'),
             header,
         )
-        decoded = base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4))
+        decoded = base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
         self.assertIn('"role": "anon"', decoded.decode())
         self.assertIn('"iss": "supabase"', decoded.decode())
         expected = setup_local_supabase.b64url(
-            hmac.new(
-                secret.encode(), f'{header}.{payload}'.encode(), hashlib.sha256
-            ).digest()
+            hmac.new(secret.encode(), f"{header}.{payload}".encode(), hashlib.sha256).digest()
         )
         self.assertEqual(expected, signature)
 
     def test_service_role_key_carries_the_service_role(self):
         """The two keys differ in the role they claim."""
-        secret = 'b' * 64
+        secret = "b" * 64
         self.assertNotEqual(
-            setup_local_supabase.make_jwt(secret, 'anon'),
-            setup_local_supabase.make_jwt(secret, 'service_role'),
+            setup_local_supabase.make_jwt(secret, "anon"),
+            setup_local_supabase.make_jwt(secret, "service_role"),
         )
 
     def test_read_value_finds_the_value(self):
         """A value is read back out of the file."""
         with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / '.env'
-            setup_local_supabase.write_env(path, ['A=1', 'B=2'])
-            self.assertEqual('2', setup_local_supabase.read_value(path, 'B'))
+            path = pathlib.Path(tmp) / ".env"
+            setup_local_supabase.write_env(path, ["A=1", "B=2"])
+            self.assertEqual("2", setup_local_supabase.read_value(path, "B"))
 
     def test_read_value_of_a_missing_key_is_empty(self):
         """A key that is not there is not a crash."""
         with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / '.env'
-            setup_local_supabase.write_env(path, ['A=1'])
-            self.assertEqual('', setup_local_supabase.read_value(path, 'Z'))
+            path = pathlib.Path(tmp) / ".env"
+            setup_local_supabase.write_env(path, ["A=1"])
+            self.assertEqual("", setup_local_supabase.read_value(path, "Z"))
 
 
 class MainTest(unittest.TestCase):
@@ -174,21 +172,21 @@ class MainTest(unittest.TestCase):
 
         @return the checkout root.
         """
-        migrations = self.root / 'checkout' / 'infra' / 'supabase' / 'migrations'
+        migrations = self.root / "checkout" / "infra" / "supabase" / "migrations"
         migrations.mkdir(parents=True, exist_ok=True)
-        (migrations / '001_first.sql').write_text('select 1;\n', encoding='utf-8')
-        (migrations / '002_second.sql').write_text('select 2;\n', encoding='utf-8')
-        return self.root / 'checkout'
+        (migrations / "001_first.sql").write_text("select 1;\n", encoding="utf-8")
+        (migrations / "002_second.sql").write_text("select 2;\n", encoding="utf-8")
+        return self.root / "checkout"
 
     def test_a_missing_stack_is_cloned(self):
         """The clone runs when the directory is not there."""
-        stack = self.root / 'clone-me'
+        stack = self.root / "clone-me"
         runner = FakeRunner()
         code = setup_local_supabase.main(
             [], runner=runner, root=self.make_migrations(), stack_dir=stack
         )
         self.assertEqual(0, code)
-        self.assertEqual('git', runner.commands()[0])
+        self.assertEqual("git", runner.commands()[0])
 
     def test_a_failed_clone_ends_the_run(self):
         """A failed clone is a failed bootstrap."""
@@ -197,10 +195,10 @@ class MainTest(unittest.TestCase):
             [],
             runner=runner,
             root=self.make_migrations(),
-            stack_dir=self.root / 'clone-me',
+            stack_dir=self.root / "clone-me",
         )
         self.assertEqual(1, code)
-        self.assertEqual(['git'], runner.commands())
+        self.assertEqual(["git"], runner.commands())
 
     def test_the_stack_comes_up_and_the_key_is_printed(self):
         """The happy path: compose runs, the migrations are applied, the key is printed."""
@@ -210,21 +208,17 @@ class MainTest(unittest.TestCase):
             [], runner=runner, root=self.make_migrations(), stack_dir=stack
         )
         self.assertEqual(0, code)
-        self.assertTrue((stack / '.env').is_file())
-        self.assertIn('docker', runner.commands())
-        self.assertIn(
-            'ANON_KEY', (stack / '.env').read_text(encoding='utf-8')
-        )
+        self.assertTrue((stack / ".env").is_file())
+        self.assertIn("docker", runner.commands())
+        self.assertIn("ANON_KEY", (stack / ".env").read_text(encoding="utf-8"))
 
     def test_the_migrations_are_applied_in_order(self):
         """The migrations run in the order the files are named."""
         stack = make_stack(self.root)
         runner = FakeRunner()
-        setup_local_supabase.main(
-            [], runner=runner, root=self.make_migrations(), stack_dir=stack
-        )
+        setup_local_supabase.main([], runner=runner, root=self.make_migrations(), stack_dir=stack)
         applied = [stdin for call, stdin in zip(runner.calls, runner.stdins) if stdin]
-        self.assertEqual(['select 1;\n', 'select 2;\n'], applied)
+        self.assertEqual(["select 1;\n", "select 2;\n"], applied)
 
     def test_a_failed_migration_ends_the_run(self):
         """A failed migration is a failed bootstrap."""
@@ -248,19 +242,17 @@ class MainTest(unittest.TestCase):
         """The .env is not regenerated when the stack already has one."""
         stack = make_stack(self.root, with_env=True)
         runner = FakeRunner()
-        setup_local_supabase.main(
-            [], runner=runner, root=self.make_migrations(), stack_dir=stack
+        setup_local_supabase.main([], runner=runner, root=self.make_migrations(), stack_dir=stack)
+        self.assertIn(
+            "ANON_KEY=header.payload.signature", (stack / ".env").read_text(encoding="utf-8")
         )
-        self.assertIn('ANON_KEY=header.payload.signature', (stack / '.env').read_text(encoding='utf-8'))
 
     def test_an_env_without_an_anon_key_ends_the_run(self):
         """A stack with no anon key cannot be printed for the caller."""
         stack = make_stack(self.root, with_env=False)
         runner = FakeRunner()
-        setup_local_supabase.main(
-            [], runner=runner, root=self.make_migrations(), stack_dir=stack
-        )
-        (stack / '.env').write_text('POSTGRES_PASSWORD=p\n', encoding='utf-8')
+        setup_local_supabase.main([], runner=runner, root=self.make_migrations(), stack_dir=stack)
+        (stack / ".env").write_text("POSTGRES_PASSWORD=p\n", encoding="utf-8")
         runner = FakeRunner()
         code = setup_local_supabase.main(
             [], runner=runner, root=self.make_migrations(), stack_dir=stack
@@ -268,5 +260,5 @@ class MainTest(unittest.TestCase):
         self.assertEqual(1, code)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

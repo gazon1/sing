@@ -43,7 +43,7 @@ was broken too: after `reset_adb_server()` it called the same no-op and gave up.
 `_artifacts.py` (four sites) and `_fixtures.py` (one) called:
 
 ```python
-deps.adb(serial, "shell", "screencap", "-p", remote)   # → adb emulator-5554 shell …
+deps.adb(serial, "shell", "screencap", "-p", remote)  # → adb emulator-5554 shell …
 ```
 
 Every other call site used `deps.adb("-s", serial, …)`. adb rejects a bare serial as an
@@ -79,7 +79,9 @@ could never fail, whatever the flows did.
 ```python
 def adb_on(serial: str, *args: str, timeout: float = 5) -> str | None:
     if not serial:
-        raise ValueError("adb_on requires a serial; use adb() for device-independent commands")
+        raise ValueError(
+            "adb_on requires a serial; use adb() for device-independent commands"
+        )
     return adb("-s", serial, *args, timeout=timeout)
 ```
 

@@ -58,28 +58,28 @@ import sys
 from typing import TextIO
 
 #: The name of the private home, relative to the checkout root.
-PRIVATE_HOME_NAME = '.gradle-user-home'
+PRIVATE_HOME_NAME = ".gradle-user-home"
 
 #: The name of the shared home, relative to the user's home directory.
-SHARED_HOME_NAME = '.gradle'
+SHARED_HOME_NAME = ".gradle"
 
 #: The entries of the shared home that are linked, not copied: read-mostly and
 #: expensive to rebuild.
-SHARED_ENTRIES = ('wrapper', 'jdks')
+SHARED_ENTRIES = ("wrapper", "jdks")
 
 #: The one entry inside a Gradle version directory that stays private.
-PRIVATE_ENTRY = 'cc-keystore'
+PRIVATE_ENTRY = "cc-keystore"
 
 #: A Gradle version directory is recognised by its NAME. It cannot be
 #: recognised by the keystore inside it: a version whose configuration cache has
 #: not run yet has no `cc-keystore/`, and linking such a directory whole would
 #: let the keystore land in the shared home -- the failure this script exists
 #: to prevent.
-VERSION_DIR_RE = re.compile(r'^[0-9]+(\.[0-9]+)*')
+VERSION_DIR_RE = re.compile(r"^[0-9]+(\.[0-9]+)*")
 
 #: The prefix every diagnostic carries, so a caller can tell them apart from
 #: the output of the tool it wraps.
-MESSAGE_PREFIX = 'setup-gradle-home: '
+MESSAGE_PREFIX = "setup-gradle-home: "
 
 
 def is_version_dir(name: str) -> bool:
@@ -103,9 +103,7 @@ def visible_entries(directory: pathlib.Path) -> list[pathlib.Path]:
     """
     if not directory.is_dir():
         return []
-    return sorted(
-        child for child in directory.iterdir() if not child.name.startswith('.')
-    )
+    return sorted(child for child in directory.iterdir() if not child.name.startswith("."))
 
 
 def unlink_link(link: pathlib.Path) -> None:
@@ -156,7 +154,7 @@ def link_entry(target: pathlib.Path, link: pathlib.Path, kept: list[pathlib.Path
         kept.append(link)
         return
 
-    temporary = link.with_name(f'.{link.name}.{os.getpid()}.tmp')
+    temporary = link.with_name(f".{link.name}.{os.getpid()}.tmp")
     unlink_link(temporary)
     try:
         temporary.symlink_to(target)
@@ -176,8 +174,13 @@ def link_entry(target: pathlib.Path, link: pathlib.Path, kept: list[pathlib.Path
         unlink_link(temporary)
 
 
-def share_version_directory(local_caches: pathlib.Path, shared_caches: pathlib.Path,
-                            name: str, kept: list[pathlib.Path], err: TextIO) -> None:
+def share_version_directory(
+    local_caches: pathlib.Path,
+    shared_caches: pathlib.Path,
+    name: str,
+    kept: list[pathlib.Path],
+    err: TextIO,
+) -> None:
     """Make one Gradle version directory a view of the shared one.
 
     The version directory is real here, its own entries are links, and its
@@ -211,8 +214,10 @@ def share_version_directory(local_caches: pathlib.Path, shared_caches: pathlib.P
             # here.
             shared_version.mkdir(parents=True, exist_ok=True)
         except OSError:
-            err.write(f'{MESSAGE_PREFIX}the shared home has no {name} and cannot be given '
-                      'one - it stays local\n')
+            err.write(
+                f"{MESSAGE_PREFIX}the shared home has no {name} and cannot be given "
+                "one - it stays local\n"
+            )
             return
 
     for child in visible_entries(local_version):
@@ -226,14 +231,15 @@ def share_version_directory(local_caches: pathlib.Path, shared_caches: pathlib.P
         # copy in a git hook is a hook that hangs. The content stays local in
         # that case: sharing is worth it, waiting is not.
         if os.stat(local_version).st_dev != os.stat(shared_version).st_dev:
-            err.write(f'{MESSAGE_PREFIX}{name}/{child.name} stays local - the shared home '
-                      'is on another filesystem\n')
+            err.write(
+                f"{MESSAGE_PREFIX}{name}/{child.name} stays local - the shared home "
+                "is on another filesystem\n"
+            )
             continue
         try:
             shutil.move(str(child), str(shared_version / child.name))
         except OSError:
-            err.write(f'{MESSAGE_PREFIX}{name}/{child.name} could not be shared - it stays '
-                      'local\n')
+            err.write(f"{MESSAGE_PREFIX}{name}/{child.name} could not be shared - it stays local\n")
 
     # Every entry of the shared version directory is a link here, and the
     # keystore is the one thing that is not: it is private, and it is private
@@ -249,8 +255,9 @@ def share_version_directory(local_caches: pathlib.Path, shared_caches: pathlib.P
     keystore.mkdir(parents=True, exist_ok=True)
 
 
-def share_caches(private_home: pathlib.Path, shared_home: pathlib.Path,
-                 kept: list[pathlib.Path], err: TextIO) -> None:
+def share_caches(
+    private_home: pathlib.Path, shared_home: pathlib.Path, kept: list[pathlib.Path], err: TextIO
+) -> None:
     """Make the private caches a view of the shared ones, keystore excluded.
 
     @param private_home: the private Gradle user home.
@@ -258,8 +265,8 @@ def share_caches(private_home: pathlib.Path, shared_home: pathlib.Path,
     @param kept: collects the links that were left alone, for the report.
     @param err: where the diagnostics go.
     """
-    shared_caches = shared_home / 'caches'
-    local_caches = private_home / 'caches'
+    shared_caches = shared_home / "caches"
+    local_caches = private_home / "caches"
 
     # The old layout linked `caches/` itself into the shared home. The link
     # goes -- whether or not the shared directory it pointed at still exists: a
@@ -299,8 +306,9 @@ def share_caches(private_home: pathlib.Path, shared_home: pathlib.Path,
         link_entry(entry, local_caches / entry.name, kept)
 
 
-def build_private_home(private_home: pathlib.Path, shared_home: pathlib.Path,
-                       out: TextIO, err: TextIO) -> int:
+def build_private_home(
+    private_home: pathlib.Path, shared_home: pathlib.Path, out: TextIO, err: TextIO
+) -> int:
     """Build the private Gradle home and report what was left alone.
 
     @param private_home: the private Gradle user home to build.
@@ -323,10 +331,11 @@ def build_private_home(private_home: pathlib.Path, shared_home: pathlib.Path,
     # Gradle on first use and are deliberately not linked -- daemon/ holds
     # registry.bin, which is the entire reason this script exists.
     if kept:
-        err.write(f'{MESSAGE_PREFIX}left {len(kept)} existing entries alone '
-                  '(this worktree owns them)\n')
+        err.write(
+            f"{MESSAGE_PREFIX}left {len(kept)} existing entries alone (this worktree owns them)\n"
+        )
 
-    out.write(f'{private_home}\n')
+    out.write(f"{private_home}\n")
     return 0
 
 
@@ -340,15 +349,15 @@ def main() -> int:
     # Bash version followed.
     root = pathlib.Path(__file__).resolve().parent.parent
     private_home = root / PRIVATE_HOME_NAME
-    home = pathlib.Path(os.environ.get('HOME') or str(pathlib.Path.home()))
+    home = pathlib.Path(os.environ.get("HOME") or str(pathlib.Path.home()))
     shared_home = home / SHARED_HOME_NAME
 
     try:
         return build_private_home(private_home, shared_home, sys.stdout, sys.stderr)
     except OSError as error:
-        sys.stderr.write(f'{MESSAGE_PREFIX}{error}\n')
+        sys.stderr.write(f"{MESSAGE_PREFIX}{error}\n")
         return 1
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main())

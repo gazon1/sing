@@ -82,7 +82,7 @@ ROOT: pathlib.Path = pathlib.Path(__file__).resolve().parent.parent
 # The settings reader uses the same Kotlin lexical boundary as the other
 # source scanners. This file is also loaded by path by the detekt lanes, so
 # the checkout package is made importable explicitly.
-_SCRIPTS_SRC = str(ROOT / 'scripts' / 'src')
+_SCRIPTS_SRC = str(ROOT / "scripts" / "src")
 if _SCRIPTS_SRC not in sys.path:
     sys.path.insert(0, _SCRIPTS_SRC)
 
@@ -98,7 +98,7 @@ from scanners.source_text import literal_end, strip_comments  # noqa: E402
 #: output is read as bytes and decoded here for exactly this reason: a
 #: text-mode subprocess also rewrites a carriage return in a filename into a
 #: newline, which changes the path rather than merely failing to read it.
-PATH_DECODE = 'surrogateescape'
+PATH_DECODE = "surrogateescape"
 
 
 def decode_path(raw: bytes) -> str:
@@ -106,11 +106,12 @@ def decode_path(raw: bytes) -> str:
 
     @param raw the bytes of one path.
     """
-    return raw.decode('utf-8', PATH_DECODE)
+    return raw.decode("utf-8", PATH_DECODE)
+
 
 #: The build file that declares the modules. It is the definition of what the
 #: build contains, so it is the definition of what the graph knows.
-SETTINGS: pathlib.Path = ROOT / 'settings.gradle.kts'
+SETTINGS: pathlib.Path = ROOT / "settings.gradle.kts"
 
 
 class Module(NamedTuple):
@@ -145,7 +146,7 @@ class Module(NamedTuple):
     #: The include-path directory, kept only to notice a path that MIGHT belong
     #: to a module whose trustworthy directory is missing. It is never used as
     #: ownership and never schedules a check.
-    candidate_directory: str = ''
+    candidate_directory: str = ""
 
 
 class ModuleGraphError(RuntimeError):
@@ -171,7 +172,7 @@ class OwnershipData(NamedTuple):
 
 #: An identifier in the settings file. The graph is interested in two of them:
 #: `include` and `if`.
-_IDENTIFIER = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _read_string(text: str, index: int) -> tuple[str, int]:
@@ -183,10 +184,12 @@ def _read_string(text: str, index: int) -> tuple[str, int]:
     raw = text.startswith('"""', index)
     end = literal_end(text, index)
     if end is None:
-        return '', index
+        return "", index
     delimiter = 3 if raw else 1
     start = index + delimiter
-    content_end = end - delimiter if text[max(start, end - delimiter):end] == '"' * delimiter else end
+    content_end = (
+        end - delimiter if text[max(start, end - delimiter) : end] == '"' * delimiter else end
+    )
     return text[start:content_end], end
 
 
@@ -204,7 +207,7 @@ def _skip_parens(text: str, index: int) -> int:
     own, so the group is counted rather than assumed to end at the first `)`.
     """
     index = _skip_space(text, index)
-    if index >= len(text) or text[index] != '(':
+    if index >= len(text) or text[index] != "(":
         return index
     depth = 0
     while index < len(text):
@@ -212,9 +215,9 @@ def _skip_parens(text: str, index: int) -> int:
         if char == '"':
             _value, index = _read_string(text, index)
             continue
-        if char == '(':
+        if char == "(":
             depth += 1
-        elif char == ')':
+        elif char == ")":
             depth -= 1
             if depth == 0:
                 return index + 1
@@ -231,15 +234,15 @@ def _include_argument(text: str, index: int) -> tuple[str | None, int]:
     cannot judge, and saying so beats guessing.
     """
     index = _skip_space(text, index)
-    if index >= len(text) or text[index] != '(':
+    if index >= len(text) or text[index] != "(":
         return None, index
     index = _skip_space(text, index + 1)
     if index >= len(text) or text[index] != '"':
-        end = text.find(')', index)
+        end = text.find(")", index)
         return None, len(text) if end < 0 else end + 1
     value, index = _read_string(text, index)
     index = _skip_space(text, index)
-    if index < len(text) and text[index] == ')':
+    if index < len(text) and text[index] == ")":
         index += 1
     return value, index
 
@@ -265,30 +268,30 @@ def _tokens(text: str) -> Iterator[tuple[str, str]]:
         if char == '"':
             _value, index = _read_string(masked, index)
             continue
-        if char == '{':
-            yield ('open', 'plain')
+        if char == "{":
+            yield ("open", "plain")
             index += 1
             continue
-        if char == '}':
-            yield ('close', '')
+        if char == "}":
+            yield ("close", "")
             index += 1
             continue
         match = _IDENTIFIER.match(masked, index)
         if match:
             word = match.group(0)
             index = match.end()
-            if word == 'include':
+            if word == "include":
                 argument, index = _include_argument(masked, index)
                 if argument is not None:
-                    yield ('include', argument)
+                    yield ("include", argument)
                 continue
-            if word == 'if':
+            if word == "if":
                 index = _skip_parens(masked, index)
                 cursor = _skip_space(masked, index)
-                if cursor < length and masked[cursor] == '{':
+                if cursor < length and masked[cursor] == "{":
                     # A block that opens on a condition is a conditional block,
                     # and everything inside it is conditional.
-                    yield ('open', 'conditional')
+                    yield ("open", "conditional")
                     index = cursor + 1
                 continue
             continue
@@ -307,22 +310,24 @@ def parse_modules(text: str) -> list[Module]:
     blocks: list[bool] = []
     modules: list[Module] = []
     for kind, value in _tokens(text):
-        if kind == 'open':
-            blocks.append(value == 'conditional')
-        elif kind == 'close':
+        if kind == "open":
+            blocks.append(value == "conditional")
+        elif kind == "close":
             if blocks:
                 blocks.pop()
         else:
-            segments = [segment for segment in value.strip(':').split(':') if segment]
+            segments = [segment for segment in value.strip(":").split(":") if segment]
             if not segments:
                 continue
-            name = ':'.join(segments)
-            modules.append(Module(
-                name=name,
-                gradle_path=f':{name}',
-                directory='/'.join(segments),
-                conditional=any(blocks),
-            ))
+            name = ":".join(segments)
+            modules.append(
+                Module(
+                    name=name,
+                    gradle_path=f":{name}",
+                    directory="/".join(segments),
+                    conditional=any(blocks),
+                )
+            )
     return modules
 
 
@@ -332,38 +337,40 @@ _INVENTORY_FIELDS = 4
 
 def _module_path_problem(module: str, *, allow_root: bool) -> str | None:
     """Why a table field is not a Gradle module path, or None when it is."""
-    if module == ':' and allow_root:
+    if module == ":" and allow_root:
         return None
-    if not module.startswith(':'):
-        return 'the module must be a Gradle path like `:shared`'
-    if not all(module[1:].split(':')):
-        return 'the module path has an empty segment'
-    if not all(re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]*', part) for part in module[1:].split(':')):
-        return f'{module!r} is not a valid Gradle module path'
+    if not module.startswith(":"):
+        return "the module must be a Gradle path like `:shared`"
+    if not all(module[1:].split(":")):
+        return "the module path has an empty segment"
+    if not all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", part) for part in module[1:].split(":")):
+        return f"{module!r} is not a valid Gradle module path"
     return None
 
 
 def _declares_or_contains(module: str, declared: set[str]) -> bool:
     """Whether a model module is declared, or is an automatic parent container."""
-    name = module.lstrip(':')
-    return name in declared or any(candidate.startswith(name + ':') for candidate in declared)
+    name = module.lstrip(":")
+    return name in declared or any(candidate.startswith(name + ":") for candidate in declared)
 
 
 def _project_directory_problem(directory: str, *, module: str) -> str | None:
     """Why a project directory is not a safe normalized checkout-relative path."""
-    if directory == '.':
-        return None if module == ':' else 'only the root Gradle project may use `.` as its directory'
+    if directory == ".":
+        return (
+            None if module == ":" else "only the root Gradle project may use `.` as its directory"
+        )
     if not directory:
-        return 'the project directory is empty'
-    if '\\' in directory:
-        return 'the project directory must use `/`, not `\\`'
-    if directory.startswith('/') or re.match(r'^[A-Za-z]:', directory):
-        return 'the project directory must be relative to the repository root'
+        return "the project directory is empty"
+    if "\\" in directory:
+        return "the project directory must use `/`, not `\\`"
+    if directory.startswith("/") or re.match(r"^[A-Za-z]:", directory):
+        return "the project directory must be relative to the repository root"
     path = pathlib.PurePosixPath(directory)
-    if path.is_absolute() or '..' in path.parts:
-        return 'the project directory must not leave the repository'
+    if path.is_absolute() or ".." in path.parts:
+        return "the project directory must not leave the repository"
     if path.as_posix() != directory:
-        return f'the project directory is not normalized; write {path.as_posix()!r}'
+        return f"the project directory is not normalized; write {path.as_posix()!r}"
     return None
 
 
@@ -382,8 +389,8 @@ def _record_directory(
     previous = records.get(module)
     if previous is not None and previous != directory:
         errors.append(
-            f'{source}:{line}: :{module.lstrip(":")} is declared in both '
-            f'{previous!r} and {directory!r}; ownership has one answer'
+            f"{source}:{line}: :{module.lstrip(':')} is declared in both "
+            f"{previous!r} and {directory!r}; ownership has one answer"
         )
         records.pop(module, None)
         conflicted.add(module)
@@ -402,67 +409,65 @@ def _read_generated_ownership(
     if not path.is_file():
         return records, errors
     seen_source_sets: dict[tuple[str, str], int] = {}
-    for number, raw in enumerate(path.read_text(encoding='utf-8').splitlines(), start=1):
-        if not raw.strip() or raw.lstrip().startswith('#'):
+    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not raw.strip() or raw.lstrip().startswith("#"):
             continue
-        fields = raw.split('\t')
+        fields = raw.split("\t")
         if len(fields) != _MODEL_FIELDS:
             errors.append(
-                f'{path}:{number}: expected {_MODEL_FIELDS} tab-separated fields, got {len(fields)}'
+                f"{path}:{number}: expected {_MODEL_FIELDS} tab-separated fields, got {len(fields)}"
             )
             continue
         module, directory, source_set, production, directories = (f.strip() for f in fields)
         module_problem = _module_path_problem(module, allow_root=True)
         if module_problem:
-            errors.append(f'{path}:{number}: {module_problem}, got {module!r}')
+            errors.append(f"{path}:{number}: {module_problem}, got {module!r}")
             continue
-        name = module.lstrip(':')
+        name = module.lstrip(":")
         if name and not _declares_or_contains(module, declared):
-            errors.append(f'{path}:{number}: :{name} is not declared by settings.gradle.kts')
+            errors.append(f"{path}:{number}: :{name} is not declared by settings.gradle.kts")
         directory_problem = _project_directory_problem(directory, module=module)
         if directory_problem:
-            errors.append(f'{path}:{number}: :{name}: {directory_problem}')
+            errors.append(f"{path}:{number}: :{name}: {directory_problem}")
             continue
-        if source_set == '-':
-            if production != '-' or directories != '-':
+        if source_set == "-":
+            if production != "-" or directories != "-":
                 errors.append(
-                    f'{path}:{number}: :{name} has no source set, so it has no production flag or directories'
+                    f"{path}:{number}: :{name} has no source set, so it has no production flag or directories"
                 )
         else:
             if not source_set:
-                errors.append(f'{path}:{number}: :{name} names no source set')
+                errors.append(f"{path}:{number}: :{name} names no source set")
                 continue
-            if production not in ('yes', 'no'):
-                errors.append(
-                    f'{path}:{number}: :{name}/{source_set} production must be yes or no'
-                )
-            if directories != '-':
-                parts = directories.split(',')
+            if production not in ("yes", "no"):
+                errors.append(f"{path}:{number}: :{name}/{source_set} production must be yes or no")
+            if directories != "-":
+                parts = directories.split(",")
                 if any(not part for part in parts):
-                    errors.append(f'{path}:{number}: :{name}/{source_set} has an empty directory')
+                    errors.append(f"{path}:{number}: :{name}/{source_set} has an empty directory")
                 for source_directory in parts:
                     problem = _project_directory_problem(source_directory, module=module)
                     if problem:
                         errors.append(
-                            f'{path}:{number}: :{name}/{source_set} directory {source_directory!r}: {problem}'
+                            f"{path}:{number}: :{name}/{source_set} directory {source_directory!r}: {problem}"
                         )
-                    elif directory != '.' and not (
+                    elif directory != "." and not (
                         source_directory == directory
-                        or source_directory.startswith(directory + '/')
+                        or source_directory.startswith(directory + "/")
                     ):
                         errors.append(
-                            f'{path}:{number}: :{name}/{source_set} directory {source_directory!r} '
-                            f'is outside the module directory {directory!r}'
+                            f"{path}:{number}: :{name}/{source_set} directory {source_directory!r} "
+                            f"is outside the module directory {directory!r}"
                         )
         key = (name, source_set)
         if key in seen_source_sets:
             errors.append(
-                f'{path}:{number}: :{name}/{source_set} is declared twice '
-                f'(line {seen_source_sets[key]})'
+                f"{path}:{number}: :{name}/{source_set} is declared twice "
+                f"(line {seen_source_sets[key]})"
             )
             continue
         seen_source_sets[key] = number
-        if name and directory != '.':
+        if name and directory != ".":
             _record_directory(records, conflicted, name, directory, errors, str(path), number)
     return records, errors
 
@@ -478,50 +483,52 @@ def _read_committed_ownership(
     if not path.is_file():
         return records, errors
     seen_source_sets: dict[tuple[str, str], int] = {}
-    for number, raw in enumerate(path.read_text(encoding='utf-8').splitlines(), start=1):
-        if not raw.strip() or raw.lstrip().startswith('#'):
+    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not raw.strip() or raw.lstrip().startswith("#"):
             continue
-        fields = raw.split('\t')
+        fields = raw.split("\t")
         if len(fields) != _INVENTORY_FIELDS:
             errors.append(
-                f'{path}:{number}: expected {_INVENTORY_FIELDS} tab-separated fields, got {len(fields)}'
+                f"{path}:{number}: expected {_INVENTORY_FIELDS} tab-separated fields, got {len(fields)}"
             )
             continue
         module, source_set, source_root, trees = (field.strip() for field in fields)
         module_problem = _module_path_problem(module, allow_root=False)
         if module_problem:
-            errors.append(f'{path}:{number}: {module_problem}, got {module!r}')
+            errors.append(f"{path}:{number}: {module_problem}, got {module!r}")
             continue
-        name = module.lstrip(':')
+        name = module.lstrip(":")
         if not _declares_or_contains(module, declared):
-            errors.append(f'{path}:{number}: :{name} is not declared by settings.gradle.kts')
+            errors.append(f"{path}:{number}: :{name} is not declared by settings.gradle.kts")
         if not source_set:
-            errors.append(f'{path}:{number}: :{name} names no source set')
+            errors.append(f"{path}:{number}: :{name} names no source set")
             continue
-        if not trees or (trees != '-' and any(not tree.strip() for tree in trees.split(','))):
-            errors.append(f'{path}:{number}: :{name}/{source_set} has an invalid trees field')
+        if not trees or (trees != "-" and any(not tree.strip() for tree in trees.split(","))):
+            errors.append(f"{path}:{number}: :{name}/{source_set} has an invalid trees field")
         root_problem = _project_directory_problem(source_root, module=module)
         if root_problem:
-            errors.append(f'{path}:{number}: :{name}/{source_set} root {source_root!r}: {root_problem}')
+            errors.append(
+                f"{path}:{number}: :{name}/{source_set} root {source_root!r}: {root_problem}"
+            )
             continue
         key = (name, source_set)
         if key in seen_source_sets:
             errors.append(
-                f'{path}:{number}: :{name}/{source_set} is declared twice '
-                f'(line {seen_source_sets[key]})'
+                f"{path}:{number}: :{name}/{source_set} is declared twice "
+                f"(line {seen_source_sets[key]})"
             )
             continue
         seen_source_sets[key] = number
-        marker = '/src/'
+        marker = "/src/"
         if marker not in source_root:
             errors.append(
-                f'{path}:{number}: :{name}/{source_set} root {source_root!r} does not contain {marker!r}'
+                f"{path}:{number}: :{name}/{source_set} root {source_root!r} does not contain {marker!r}"
             )
             continue
         directory = source_root.split(marker, 1)[0]
         problem = _project_directory_problem(directory, module=module)
         if problem:
-            errors.append(f'{path}:{number}: :{name}: derived directory {directory!r}: {problem}')
+            errors.append(f"{path}:{number}: :{name}: derived directory {directory!r}: {problem}")
             continue
         _record_directory(records, conflicted, name, directory, errors, str(path), number)
     return records, errors
@@ -530,10 +537,10 @@ def _read_committed_ownership(
 def _ownership_for(root: pathlib.Path, declared: set[str]) -> OwnershipData:
     """Merge the generated and committed ownership sources without guessing."""
     generated, generated_errors = _read_generated_ownership(
-        root / 'build' / 'source-roots' / 'model.tsv', declared
+        root / "build" / "source-roots" / "model.tsv", declared
     )
     committed, committed_errors = _read_committed_ownership(
-        root / 'config' / 'source-roots.tsv', declared
+        root / "config" / "source-roots.tsv", declared
     )
     errors = [*generated_errors, *committed_errors]
     hints: dict[str, str] = {}
@@ -544,8 +551,8 @@ def _ownership_for(root: pathlib.Path, declared: set[str]) -> OwnershipData:
         if generated_directory and committed_directory:
             if generated_directory != committed_directory:
                 errors.append(
-                    f':{name} ownership disagrees: generated {generated_directory!r}, '
-                    f'committed {committed_directory!r}'
+                    f":{name} ownership disagrees: generated {generated_directory!r}, "
+                    f"committed {committed_directory!r}"
                 )
                 ambiguous.add(name)
                 continue
@@ -560,8 +567,8 @@ def _ownership_for(root: pathlib.Path, declared: set[str]) -> OwnershipData:
         if len(names) < 2:
             continue
         errors.append(
-            f'{directory!r} is claimed by several modules: '
-            f'{", ".join(":" + name for name in sorted(names))}'
+            f"{directory!r} is claimed by several modules: "
+            f"{', '.join(':' + name for name in sorted(names))}"
         )
         ambiguous.update(names)
     for name in ambiguous:
@@ -574,20 +581,20 @@ def load_module_graph(settings: pathlib.Path | None = None) -> LoadedModuleGraph
     """The build's modules and every ownership error found while loading them."""
     source = SETTINGS if settings is None else settings
     try:
-        text = source.read_text(encoding='utf-8')
+        text = source.read_text(encoding="utf-8")
     except OSError as exc:
         if settings is None:
             return LoadedModuleGraph(
                 {},
-                (f'cannot read the build declaration {source}: {exc}',),
+                (f"cannot read the build declaration {source}: {exc}",),
             )
         modules = {
             name: Module(
                 name=name,
-                gradle_path=f':{name}',
-                directory='',
+                gradle_path=f":{name}",
+                directory="",
                 conditional=False,
-                candidate_directory=name.replace(':', '/'),
+                candidate_directory=name.replace(":", "/"),
             )
             for name in TASKS.keys()
         }
@@ -596,7 +603,7 @@ def load_module_graph(settings: pathlib.Path | None = None) -> LoadedModuleGraph
             module.name: Module(
                 name=module.name,
                 gradle_path=module.gradle_path,
-                directory='',
+                directory="",
                 conditional=module.conditional,
                 candidate_directory=module.directory,
             )
@@ -606,10 +613,10 @@ def load_module_graph(settings: pathlib.Path | None = None) -> LoadedModuleGraph
     ownership = _ownership_for(source.parent, set(modules))
     errors = list(ownership.errors)
     for name, module in modules.items():
-        directory = ownership.hints.get(name, '')
+        directory = ownership.hints.get(name, "")
         problem = None
         if name in ownership.ambiguous:
-            problem = f':{name} has no trustworthy project directory'
+            problem = f":{name} has no trustworthy project directory"
         modules[name] = module._replace(directory=directory, ownership_problem=problem)
     return LoadedModuleGraph(modules, tuple(errors))
 
@@ -634,7 +641,7 @@ def load_modules(settings: pathlib.Path | None = None) -> dict[str, Module]:
 #: the same mechanism that reads the module directories: one answer to "who
 #: owns this path", and not a second one that a lane has to know about.
 EXTERNAL_INPUT_AREAS: dict[str, str] = {
-    'config/app-config/': 'shared',
+    "config/app-config/": "shared",
 }
 
 
@@ -653,21 +660,17 @@ def path_modules(modules: dict[str, Module]) -> dict[str, str]:
     for name, module in modules.items():
         if not module.directory:
             continue
-        prefix = f'{module.directory}/'
+        prefix = f"{module.directory}/"
         previous = prefixes.get(prefix)
         if previous is not None and previous != name:
-            raise ModuleGraphError(
-                f'{prefix!r} is owned by both :{previous} and :{name}'
-            )
+            raise ModuleGraphError(f"{prefix!r} is owned by both :{previous} and :{name}")
         prefixes[prefix] = name
     for prefix, name in EXTERNAL_INPUT_AREAS.items():
         if name not in modules:
             continue
         previous = prefixes.get(prefix)
         if previous is not None and previous != name:
-            raise ModuleGraphError(
-                f'{prefix!r} is owned by both :{previous} and :{name}'
-            )
+            raise ModuleGraphError(f"{prefix!r} is owned by both :{previous} and :{name}")
         prefixes[prefix] = name
     return dict(sorted(prefixes.items(), key=lambda item: len(item[0]), reverse=True))
 
@@ -675,11 +678,7 @@ def path_modules(modules: dict[str, Module]) -> dict[str, str]:
 def path_owner(modules: dict[str, Module], path: str) -> str | None:
     """The module whose trustworthy directory contains `path`."""
     return next(
-        (
-            module
-            for prefix, module in path_modules(modules).items()
-            if path.startswith(prefix)
-        ),
+        (module for prefix, module in path_modules(modules).items() if path.startswith(prefix)),
         None,
     )
 
@@ -693,14 +692,14 @@ def ownership_gap_for_path(modules: dict[str, Module], path: str) -> str | None:
         for name, module in modules.items()
         if not module.directory
         and module.candidate_directory
-        and path.startswith(module.candidate_directory + '/')
+        and path.startswith(module.candidate_directory + "/")
     )
     if not possible:
         return None
-    names = ', '.join(f':{name}' for name in possible)
+    names = ", ".join(f":{name}" for name in possible)
     return (
-        f'{path!r} may belong to {names}, but no generated or committed '
-        f'ownership directory makes that module a trustworthy owner'
+        f"{path!r} may belong to {names}, but no generated or committed "
+        f"ownership directory makes that module a trustworthy owner"
     )
 
 
@@ -732,8 +731,9 @@ class ModuleChecks(dict):
     def detekt_modules(self) -> list[str]:
         """The modules that have a detekt verdict, in name order."""
         return sorted(
-            name for name, checks in dict.items(self)
-            if any(check.endswith(':detekt') for check in checks)
+            name
+            for name, checks in dict.items(self)
+            if any(check.endswith(":detekt") for check in checks)
         )
 
     def all_modules(self) -> list[str]:
@@ -749,60 +749,79 @@ class ModuleChecks(dict):
 #: `:tools:unwritten-properties` has a test task and NO detekt task: its build
 #: script applies the plain `kotlin("jvm")` plugin, and a detekt rule run is
 #: not something the build can do for it. Its checks are its tests.
-TASKS: ModuleChecks = ModuleChecks({
-    'shared': [':shared:jvmTest', ':shared:testAndroidHostTest', ':shared:detekt'],
-    'core-domain': [':core-domain:jvmTest', ':core-domain:detekt'],
-    'core-database': [':core-database:detekt'],
-    'desktopApp': [':desktopApp:test', ':desktopApp:detekt'],
-    'androidApp': [':androidApp:assembleDebug', ':androidApp:detekt'],
-    'mcp-server': [':mcp-server:test', ':mcp-server:detekt'],
-    'adr-core': [':adr-core:jvmTest', ':adr-core:detekt'],
-    'adr-cli': [':adr-cli:test', ':adr-cli:detekt'],
-    'core-base': [':core-base:detekt'],
-    'mvi': [':mvi:jvmTest', ':mvi:detekt', ':mvi:checkKotlinAbi', ':mvi:verifyDependencyBoundary'],
-    'mvi-consumer': [':mvi-consumer:jvmTest', ':mvi-consumer:detekt', ':mvi-consumer:verifyConsumerBoundary'],
-    'detekt-rules': [
-        ':detekt-rules:test',
-        ':detekt-rules:koverVerify',
-        ':detekt-rules:detekt',
-    ],
-    'tools:unwritten-properties': [':tools:unwritten-properties:test'],
-    'import-cli': [':import-cli:test', ':import-cli:detekt'],
-    # The migration suite: it applies the repository's own migrations to a
-    # real PostgreSQL. Its test task is NOT here — it is the MERGE lane's
-    # verdict, and it runs on the pull request that merges `dev` into `main`
-    # and nowhere else
-    # (ADR
-    # docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md). The
-    # affected lane is the everyday lane, and a lane that carries the suite
-    # pays for it — Docker, a 2.9 GB image, five containers — on every pull
-    # request that touches the suite. The detekt run is the same rules every
-    # other module gets, and it is cheap.
-    'integration-tests': [':integration-tests:detekt'],
-    # The Protobuf toolchain spike (#3753). A leaf module: nothing compiles
-    # against it, so its own tests and its detekt run are the whole verdict.
-    # The Android host test is there because the spike's claim is that the
-    # generated code compiles AND behaves the same on Android — a JVM-only
-    # suite would not demonstrate the second half.
-    'spike:protobuf': [':spike:protobuf:jvmTest', ':spike:protobuf:testAndroidHostTest', ':spike:protobuf:detekt'],
-    # The fixtures have no suite of their own: the modules that use them run the
-    # tests. The detekt run is there because the module holds Kotlin, and a module
-    # whose findings nobody reads is a module whose defects accumulate in silence.
-    'shared-test-fixtures': [':shared-test-fixtures:detekt'],
-    # The Protobuf contract of the sync protocol (#3755). A leaf of the build
-    # graph, so its own tests and its detekt run are the whole verdict. The
-    # Android host test is there because the contract's claim is that the
-    # generated code compiles AND behaves the same on Android.
-    'sync-proto': [':sync-proto:jvmTest', ':sync-proto:testAndroidHostTest', ':sync-proto:detekt'],
-    # The binary sync ingress (#3756): a service, and its suite is the contract
-    # test that proves the two transports ask the database the same question.
-    'sync-ingress': [':sync-ingress:test', ':sync-ingress:detekt'],
-    # The PostgreSQL proof for the Protobuf transport (#3757). Its suite is NOT
-    # here on purpose: it needs a database, and a task that needs a database the
-    # local loop does not have would fail in every run that touched this module.
-    # The detekt run is what the local loop judges.
-    'sync-integration': [':sync-integration:detekt'],
-})
+TASKS: ModuleChecks = ModuleChecks(
+    {
+        "shared": [":shared:jvmTest", ":shared:testAndroidHostTest", ":shared:detekt"],
+        "core-domain": [":core-domain:jvmTest", ":core-domain:detekt"],
+        "core-database": [":core-database:detekt"],
+        "desktopApp": [":desktopApp:test", ":desktopApp:detekt"],
+        "androidApp": [":androidApp:assembleDebug", ":androidApp:detekt"],
+        "mcp-server": [":mcp-server:test", ":mcp-server:detekt"],
+        "adr-core": [":adr-core:jvmTest", ":adr-core:detekt"],
+        "adr-cli": [":adr-cli:test", ":adr-cli:detekt"],
+        "core-base": [":core-base:detekt"],
+        "mvi": [
+            ":mvi:jvmTest",
+            ":mvi:detekt",
+            ":mvi:checkKotlinAbi",
+            ":mvi:verifyDependencyBoundary",
+        ],
+        "mvi-consumer": [
+            ":mvi-consumer:jvmTest",
+            ":mvi-consumer:detekt",
+            ":mvi-consumer:verifyConsumerBoundary",
+        ],
+        "detekt-rules": [
+            ":detekt-rules:test",
+            ":detekt-rules:koverVerify",
+            ":detekt-rules:detekt",
+        ],
+        "tools:unwritten-properties": [":tools:unwritten-properties:test"],
+        "import-cli": [":import-cli:test", ":import-cli:detekt"],
+        # The migration suite: it applies the repository's own migrations to a
+        # real PostgreSQL. Its test task is NOT here — it is the MERGE lane's
+        # verdict, and it runs on the pull request that merges `dev` into `main`
+        # and nowhere else
+        # (ADR
+        # docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md). The
+        # affected lane is the everyday lane, and a lane that carries the suite
+        # pays for it — Docker, a 2.9 GB image, five containers — on every pull
+        # request that touches the suite. The detekt run is the same rules every
+        # other module gets, and it is cheap.
+        "integration-tests": [":integration-tests:detekt"],
+        # The Protobuf toolchain spike (#3753). A leaf module: nothing compiles
+        # against it, so its own tests and its detekt run are the whole verdict.
+        # The Android host test is there because the spike's claim is that the
+        # generated code compiles AND behaves the same on Android — a JVM-only
+        # suite would not demonstrate the second half.
+        "spike:protobuf": [
+            ":spike:protobuf:jvmTest",
+            ":spike:protobuf:testAndroidHostTest",
+            ":spike:protobuf:detekt",
+        ],
+        # The fixtures have no suite of their own: the modules that use them run the
+        # tests. The detekt run is there because the module holds Kotlin, and a module
+        # whose findings nobody reads is a module whose defects accumulate in silence.
+        "shared-test-fixtures": [":shared-test-fixtures:detekt"],
+        # The Protobuf contract of the sync protocol (#3755). A leaf of the build
+        # graph, so its own tests and its detekt run are the whole verdict. The
+        # Android host test is there because the contract's claim is that the
+        # generated code compiles AND behaves the same on Android.
+        "sync-proto": [
+            ":sync-proto:jvmTest",
+            ":sync-proto:testAndroidHostTest",
+            ":sync-proto:detekt",
+        ],
+        # The binary sync ingress (#3756): a service, and its suite is the contract
+        # test that proves the two transports ask the database the same question.
+        "sync-ingress": [":sync-ingress:test", ":sync-ingress:detekt"],
+        # The PostgreSQL proof for the Protobuf transport (#3757). Its suite is NOT
+        # here on purpose: it needs a database, and a task that needs a database the
+        # local loop does not have would fail in every run that touched this module.
+        # The detekt run is what the local loop judges.
+        "sync-integration": [":sync-integration:detekt"],
+    }
+)
 
 #: What a change in a module can break.
 #:
@@ -825,62 +844,77 @@ TASKS: ModuleChecks = ModuleChecks({
 #: reaches is a fact about the dependency edges, not about how deep the module
 #: sits in the directory tree.
 DOWNSTREAM: dict[str, list[str]] = {
-    'core-base': ['core-base', 'adr-core', 'adr-cli', 'shared', 'androidApp', 'desktopApp', 'mcp-server'],
-    'adr-core': ['adr-core', 'adr-cli', 'shared', 'androidApp', 'desktopApp', 'mcp-server'],
-    'core-domain': ['core-domain', 'core-database', 'shared', 'androidApp', 'desktopApp', 'mcp-server'],
-    'core-database': ['core-database', 'shared', 'androidApp', 'desktopApp', 'mcp-server'],
-    'mvi': ['mvi', 'mvi-consumer', 'shared', 'androidApp', 'desktopApp', 'mcp-server'],
-    'mvi-consumer': ['mvi-consumer'],
-    'shared': [
-        'shared',
-        'shared-test-fixtures',
-        'androidApp',
-        'desktopApp',
-        'mcp-server',
-        'import-cli',
-        'sync-ingress',
-        'sync-integration',
+    "core-base": [
+        "core-base",
+        "adr-core",
+        "adr-cli",
+        "shared",
+        "androidApp",
+        "desktopApp",
+        "mcp-server",
+    ],
+    "adr-core": ["adr-core", "adr-cli", "shared", "androidApp", "desktopApp", "mcp-server"],
+    "core-domain": [
+        "core-domain",
+        "core-database",
+        "shared",
+        "androidApp",
+        "desktopApp",
+        "mcp-server",
+    ],
+    "core-database": ["core-database", "shared", "androidApp", "desktopApp", "mcp-server"],
+    "mvi": ["mvi", "mvi-consumer", "shared", "androidApp", "desktopApp", "mcp-server"],
+    "mvi-consumer": ["mvi-consumer"],
+    "shared": [
+        "shared",
+        "shared-test-fixtures",
+        "androidApp",
+        "desktopApp",
+        "mcp-server",
+        "import-cli",
+        "sync-ingress",
+        "sync-integration",
     ],
     # The fixtures are doubles of the application's own types, so a change in the
     # application can break them - and a change in them breaks the tests of the two
     # modules that use them.
-    'shared-test-fixtures': ['shared-test-fixtures', 'shared', 'desktopApp'],
-    'desktopApp': ['desktopApp'],
-    'androidApp': ['androidApp'],
-    'mcp-server': ['mcp-server'],
-    'adr-cli': ['adr-cli'],
-    'import-cli': ['import-cli'],
-    'core-base-only': ['core-base'],
-    'detekt-rules': ['detekt-rules'],
+    "shared-test-fixtures": ["shared-test-fixtures", "shared", "desktopApp"],
+    "desktopApp": ["desktopApp"],
+    "androidApp": ["androidApp"],
+    "mcp-server": ["mcp-server"],
+    "adr-cli": ["adr-cli"],
+    "import-cli": ["import-cli"],
+    "core-base-only": ["core-base"],
+    "detekt-rules": ["detekt-rules"],
     # The spike is a leaf: nothing in the product compiles against it, so a
     # change in it breaks it and nothing else.
-    'spike:protobuf': ['spike:protobuf'],
+    "spike:protobuf": ["spike:protobuf"],
     # The contract is a leaf of its own, but `:shared` compiles against it, and
     # the ingress and the proof compile against `:shared`.
-    'sync-proto': ['sync-proto', 'shared', 'sync-ingress', 'sync-integration'],
-    'sync-ingress': ['sync-ingress', 'sync-integration'],
-    'sync-integration': ['sync-integration'],
+    "sync-proto": ["sync-proto", "shared", "sync-ingress", "sync-integration"],
+    "sync-ingress": ["sync-ingress", "sync-integration"],
+    "sync-integration": ["sync-integration"],
 }
 
 #: The detekt runs of the modules that use the custom rules. A change in the
 #: rules changes what those modules report, so their detekt runs are what has to
 #: be repeated — not their tests, which do not read the rules.
 DETEKT_CONSUMERS: list[str] = [
-    ':shared:detekt',
-    ':core-domain:detekt',
-    ':core-database:detekt',
-    ':desktopApp:detekt',
-    ':androidApp:detekt',
-    ':core-base:detekt',
-    ':mvi:detekt',
-    ':mvi-consumer:detekt',
-    ':adr-core:detekt',
-    ':adr-cli:detekt',
-    ':shared-test-fixtures:detekt',
-    ':spike:protobuf:detekt',
-    ':sync-proto:detekt',
-    ':sync-ingress:detekt',
-    ':sync-integration:detekt',
+    ":shared:detekt",
+    ":core-domain:detekt",
+    ":core-database:detekt",
+    ":desktopApp:detekt",
+    ":androidApp:detekt",
+    ":core-base:detekt",
+    ":mvi:detekt",
+    ":mvi-consumer:detekt",
+    ":adr-core:detekt",
+    ":adr-cli:detekt",
+    ":shared-test-fixtures:detekt",
+    ":spike:protobuf:detekt",
+    ":sync-proto:detekt",
+    ":sync-ingress:detekt",
+    ":sync-integration:detekt",
 ]
 
 #: What the plan does with a module the build includes CONDITIONALLY.
@@ -895,17 +929,17 @@ DETEKT_CONSUMERS: list[str] = [
 #:
 #: `'include'` — the plan schedules the module's checks and the run needs the
 #: configuration that has them.
-CONDITIONAL_POLICY = 'exclude'
+CONDITIONAL_POLICY = "exclude"
 
 #: Paths that change the build itself. Everything downstream of them is affected.
 BUILD_AREAS = (
-    'gradle/',
-    'build-logic/',
-    'gradlew',
-    'gradlew.bat',
-    'gradle.properties',
-    'build.gradle.kts',
-    'settings.gradle.kts',
+    "gradle/",
+    "build-logic/",
+    "gradlew",
+    "gradlew.bat",
+    "gradle.properties",
+    "build.gradle.kts",
+    "settings.gradle.kts",
 )
 
 #: What has to COMPILE for a module that changed.
@@ -930,43 +964,46 @@ BUILD_AREAS = (
 #: Android toolchain is CI's, and the local loop says so rather than
 #: pretending it checked. The caller holds that policy.
 COMPILE_TASKS: dict[str, list[str]] = {
-    'shared': [':shared:compileKotlinJvm', ':shared:compileTestKotlinJvm'],
-    'core-domain': [':core-domain:compileKotlinJvm', ':core-domain:compileTestKotlinJvm'],
-    'core-database': [':core-database:compileKotlinJvm'],
-    'core-base': [':core-base:compileKotlinJvm', ':core-base:compileTestKotlinJvm'],
-    'mvi': [':mvi:compileKotlinJvm', ':mvi:compileTestKotlinJvm'],
-    'mvi-consumer': [':mvi-consumer:compileKotlinJvm', ':mvi-consumer:compileTestKotlinJvm'],
-    'adr-core': [':adr-core:compileKotlinJvm', ':adr-core:compileTestKotlinJvm'],
-    'adr-cli': [':adr-cli:compileKotlin', ':adr-cli:compileTestKotlin'],
-    'detekt-rules': [':detekt-rules:compileKotlin', ':detekt-rules:compileTestKotlin'],
-    'desktopApp': [':desktopApp:compileKotlin', ':desktopApp:compileTestKotlin'],
-    'mcp-server': [':mcp-server:compileKotlin', ':mcp-server:compileTestKotlin'],
-    'androidApp': [':androidApp:compileDebugKotlin'],
-    'tools:unwritten-properties': [':tools:unwritten-properties:compileKotlin', ':tools:unwritten-properties:compileTestKotlin'],
-    'import-cli': [':import-cli:compileKotlin', ':import-cli:compileTestKotlin'],
-    'integration-tests': [':integration-tests:compileTestKotlin'],
-    'shared-test-fixtures': [':shared-test-fixtures:compileKotlin'],
-    'spike:protobuf': [':spike:protobuf:compileKotlinJvm', ':spike:protobuf:compileTestKotlinJvm'],
-    'sync-proto': [':sync-proto:compileKotlinJvm', ':sync-proto:compileTestKotlinJvm'],
-    'sync-ingress': [':sync-ingress:compileKotlin', ':sync-ingress:compileTestKotlin'],
-    'sync-integration': [':sync-integration:compileTestKotlin'],
-    'pro': [],
+    "shared": [":shared:compileKotlinJvm", ":shared:compileTestKotlinJvm"],
+    "core-domain": [":core-domain:compileKotlinJvm", ":core-domain:compileTestKotlinJvm"],
+    "core-database": [":core-database:compileKotlinJvm"],
+    "core-base": [":core-base:compileKotlinJvm", ":core-base:compileTestKotlinJvm"],
+    "mvi": [":mvi:compileKotlinJvm", ":mvi:compileTestKotlinJvm"],
+    "mvi-consumer": [":mvi-consumer:compileKotlinJvm", ":mvi-consumer:compileTestKotlinJvm"],
+    "adr-core": [":adr-core:compileKotlinJvm", ":adr-core:compileTestKotlinJvm"],
+    "adr-cli": [":adr-cli:compileKotlin", ":adr-cli:compileTestKotlin"],
+    "detekt-rules": [":detekt-rules:compileKotlin", ":detekt-rules:compileTestKotlin"],
+    "desktopApp": [":desktopApp:compileKotlin", ":desktopApp:compileTestKotlin"],
+    "mcp-server": [":mcp-server:compileKotlin", ":mcp-server:compileTestKotlin"],
+    "androidApp": [":androidApp:compileDebugKotlin"],
+    "tools:unwritten-properties": [
+        ":tools:unwritten-properties:compileKotlin",
+        ":tools:unwritten-properties:compileTestKotlin",
+    ],
+    "import-cli": [":import-cli:compileKotlin", ":import-cli:compileTestKotlin"],
+    "integration-tests": [":integration-tests:compileTestKotlin"],
+    "shared-test-fixtures": [":shared-test-fixtures:compileKotlin"],
+    "spike:protobuf": [":spike:protobuf:compileKotlinJvm", ":spike:protobuf:compileTestKotlinJvm"],
+    "sync-proto": [":sync-proto:compileKotlinJvm", ":sync-proto:compileTestKotlinJvm"],
+    "sync-ingress": [":sync-ingress:compileKotlin", ":sync-ingress:compileTestKotlin"],
+    "sync-integration": [":sync-integration:compileTestKotlin"],
+    "pro": [],
     # The fixtures of the source roots collector are in the build only behind
     # -PsourceRootsFixtures=true, so the tasks above do not exist in the free
     # build the local loop runs.
-    'scripts:source-roots-fixtures:android': [],
-    'scripts:source-roots-fixtures:kmp': [],
-    'scripts:source-roots-fixtures:jvm': [],
-    'scripts:source-roots-fixtures:orphan': [],
-    'scripts:source-roots-fixtures:ambiguous': [],
-    'scripts:source-roots-fixtures:javasonly': [],
+    "scripts:source-roots-fixtures:android": [],
+    "scripts:source-roots-fixtures:kmp": [],
+    "scripts:source-roots-fixtures:jvm": [],
+    "scripts:source-roots-fixtures:orphan": [],
+    "scripts:source-roots-fixtures:ambiguous": [],
+    "scripts:source-roots-fixtures:javasonly": [],
     # The fixtures of the typed detekt wiring are in the build only behind
     # -PdetektTypedFixtures=true, so the tasks above do not exist in the free
     # build the local loop runs.
-    'scripts:detekt-typed-fixtures:android': [],
-    'scripts:detekt-typed-fixtures:kmp': [],
-    'scripts:detekt-typed-fixtures:jvm': [],
-    'scripts:detekt-typed-fixtures:native': [],
+    "scripts:detekt-typed-fixtures:android": [],
+    "scripts:detekt-typed-fixtures:kmp": [],
+    "scripts:detekt-typed-fixtures:jvm": [],
+    "scripts:detekt-typed-fixtures:native": [],
 }
 
 #: The modules the local loop does not compile, and why.
@@ -975,49 +1012,49 @@ COMPILE_TASKS: dict[str, list[str]] = {
 #: where the reason lives. A change in such a module is not a silent skip: the
 #: commit gate prints the reason.
 NOT_COMPILED_LOCALLY: dict[str, str] = {
-    'pro': (
-        'the pro catalogue exists only in the -PwithPro build — CI compiles it, '
-        'and a free clone has no pro sources to compile'
+    "pro": (
+        "the pro catalogue exists only in the -PwithPro build — CI compiles it, "
+        "and a free clone has no pro sources to compile"
     ),
-    'scripts:source-roots-fixtures:android': (
-        'the fixtures of the source roots collector exist only in the '
-        '-PsourceRootsFixtures build — the gate that uses them runs them itself'
+    "scripts:source-roots-fixtures:android": (
+        "the fixtures of the source roots collector exist only in the "
+        "-PsourceRootsFixtures build — the gate that uses them runs them itself"
     ),
-    'scripts:source-roots-fixtures:kmp': (
-        'the fixtures of the source roots collector exist only in the '
-        '-PsourceRootsFixtures build — the gate that uses them runs them itself'
+    "scripts:source-roots-fixtures:kmp": (
+        "the fixtures of the source roots collector exist only in the "
+        "-PsourceRootsFixtures build — the gate that uses them runs them itself"
     ),
-    'scripts:source-roots-fixtures:jvm': (
-        'the fixtures of the source roots collector exist only in the '
-        '-PsourceRootsFixtures build — the gate that uses them runs them itself'
+    "scripts:source-roots-fixtures:jvm": (
+        "the fixtures of the source roots collector exist only in the "
+        "-PsourceRootsFixtures build — the gate that uses them runs them itself"
     ),
-    'scripts:source-roots-fixtures:orphan': (
-        'the fixtures of the source roots collector exist only in the '
-        '-PsourceRootsFixtures build — the gate that uses them runs them itself'
+    "scripts:source-roots-fixtures:orphan": (
+        "the fixtures of the source roots collector exist only in the "
+        "-PsourceRootsFixtures build — the gate that uses them runs them itself"
     ),
-    'scripts:source-roots-fixtures:ambiguous': (
-        'the fixtures of the source roots collector exist only in the '
-        '-PsourceRootsFixtures build — the gate that uses them runs them itself'
+    "scripts:source-roots-fixtures:ambiguous": (
+        "the fixtures of the source roots collector exist only in the "
+        "-PsourceRootsFixtures build — the gate that uses them runs them itself"
     ),
-    'scripts:source-roots-fixtures:javasonly': (
-        'the fixtures of the source roots collector exist only in the '
-        '-PsourceRootsFixtures build — the gate that uses them runs them itself'
+    "scripts:source-roots-fixtures:javasonly": (
+        "the fixtures of the source roots collector exist only in the "
+        "-PsourceRootsFixtures build — the gate that uses them runs them itself"
     ),
-    'scripts:detekt-typed-fixtures:android': (
-        'the fixtures of the typed detekt wiring exist only in the '
-        '-PdetektTypedFixtures build — the gate that uses them runs them itself'
+    "scripts:detekt-typed-fixtures:android": (
+        "the fixtures of the typed detekt wiring exist only in the "
+        "-PdetektTypedFixtures build — the gate that uses them runs them itself"
     ),
-    'scripts:detekt-typed-fixtures:kmp': (
-        'the fixtures of the typed detekt wiring exist only in the '
-        '-PdetektTypedFixtures build — the gate that uses them runs them itself'
+    "scripts:detekt-typed-fixtures:kmp": (
+        "the fixtures of the typed detekt wiring exist only in the "
+        "-PdetektTypedFixtures build — the gate that uses them runs them itself"
     ),
-    'scripts:detekt-typed-fixtures:jvm': (
-        'the fixtures of the typed detekt wiring exist only in the '
-        '-PdetektTypedFixtures build — the gate that uses them runs them itself'
+    "scripts:detekt-typed-fixtures:jvm": (
+        "the fixtures of the typed detekt wiring exist only in the "
+        "-PdetektTypedFixtures build — the gate that uses them runs them itself"
     ),
-    'scripts:detekt-typed-fixtures:native': (
-        'the fixtures of the typed detekt wiring exist only in the '
-        '-PdetektTypedFixtures build — the gate that uses them runs them itself'
+    "scripts:detekt-typed-fixtures:native": (
+        "the fixtures of the typed detekt wiring exist only in the "
+        "-PdetektTypedFixtures build — the gate that uses them runs them itself"
     ),
 }
 
@@ -1025,16 +1062,16 @@ NOT_COMPILED_LOCALLY: dict[str, str] = {
 #: gates. The checks themselves are declared in `hk.pkl`; this is the command
 #: that runs them, and the fast profile is the one that runs the checks a
 #: change can break and nothing else.
-GATE_LANE = 'hk check --all --profile fast'
+GATE_LANE = "hk check --all --profile fast"
 
 #: The areas where a change is a change to the *gates* rather than to the app.
 GATE_AREAS = (
-    'scripts/',
-    '.github/',
-    'docs/',
-    'config/',
-    '.specify/',
-    'openspec/',
+    "scripts/",
+    ".github/",
+    "docs/",
+    "config/",
+    ".specify/",
+    "openspec/",
 )
 
 #: The configuration directories that are production INPUTS of a module.
@@ -1061,8 +1098,8 @@ PRODUCTION_CONFIG_AREAS = tuple(EXTERNAL_INPUT_AREAS)
 #: it still does what it says — and a plugin that is applied but never tested
 #: is a plugin that breaks the build of everybody who applies it.
 PLUGIN_AREAS = (
-    'build-logic/',
-    'settings.gradle.kts',
+    "build-logic/",
+    "settings.gradle.kts",
 )
 
 #: The task that runs the tests of the Pkl codegen plugin.
@@ -1071,9 +1108,7 @@ PLUGIN_AREAS = (
 #: included build is not addressable as `:pkl:test` from this one. The root
 #: build holds a bridge task — `:pklPluginTest` — and the bridge is the one
 #: name the plan, the CI and the developer use.
-PLUGIN_TASKS = (
-    ':pklPluginTest',
-)
+PLUGIN_TASKS = (":pklPluginTest",)
 
 #: The tasks that produce the application configuration.
 #:
@@ -1082,9 +1117,9 @@ PLUGIN_TASKS = (
 #: to say that the generation is part of the answer, and not only the tests
 #: that happen to compile the result.
 APP_CONFIG_TASKS = (
-    ':shared:generateAppConfig',
-    ':shared:evaluateAppConfig',
-    ':shared:generateAppConfigValues',
+    ":shared:generateAppConfig",
+    ":shared:evaluateAppConfig",
+    ":shared:generateAppConfigValues",
 )
 
 #: The modules the build declares, and the paths they own.
@@ -1121,21 +1156,23 @@ def consistency_errors(
     )
     for name, module in sorted(declared.items()):
         if module.ownership_problem:
-            errors.append(f'the ownership sources disagree for :{name} — {module.ownership_problem}')
+            errors.append(
+                f"the ownership sources disagree for :{name} — {module.ownership_problem}"
+            )
         if module.conditional:
             # A conditional module is judged by the configuration that has it;
             # `CONDITIONAL_POLICY` says which plan that is.
             continue
         if name not in owed:
             errors.append(
-                f'the build declares :{name}, and the graph judges no checks for it — '
-                f'a module nobody runs',
+                f"the build declares :{name}, and the graph judges no checks for it — "
+                f"a module nobody runs",
             )
     for name in owed.all_modules():
         if name not in declared:
             errors.append(
-                f'the graph judges :{name}, and the build does not declare it — '
-                f'a module that cannot be built',
+                f"the graph judges :{name}, and the build does not declare it — "
+                f"a module that cannot be built",
             )
     return errors
 
@@ -1152,14 +1189,20 @@ def base_usable(base: str) -> bool:
     A base that cannot be measured against is a failure, not an empty plan.
     """
     resolved = subprocess.run(
-        ['git', 'rev-parse', '--verify', '--quiet', f'{base}^{{commit}}'],
-        cwd=ROOT, capture_output=True, text=True, check=False,
+        ["git", "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if resolved.returncode != 0:
         return False
     merge_base = subprocess.run(
-        ['git', 'merge-base', base, 'HEAD'],
-        cwd=ROOT, capture_output=True, text=True, check=False,
+        ["git", "merge-base", base, "HEAD"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     return merge_base.returncode == 0
 
@@ -1177,7 +1220,7 @@ def porcelain_paths(output: str) -> list[str]:
     it. Both are changes — the module that gained the file and the module that
     lost it.
     """
-    records = [record for record in output.split('\0') if record]
+    records = [record for record in output.split("\0") if record]
     paths: list[str] = []
     index = 0
     while index < len(records):
@@ -1186,7 +1229,7 @@ def porcelain_paths(output: str) -> list[str]:
         if len(record) < 4:
             continue
         code, path = record[:2], record[3:]
-        if 'R' in code or 'C' in code:
+        if "R" in code or "C" in code:
             # The original path of the move is the next record.
             if index < len(records):
                 paths.append(records[index])
@@ -1225,23 +1268,38 @@ def changed_paths(base: str) -> list[str]:
     """
     paths: list[str] = []
     committed = subprocess.run(
-        ['git', '-c', 'core.quotePath=false', 'diff', '--name-only', '-z',
-         '--no-renames', f'{base}...HEAD'],
-        cwd=ROOT, capture_output=True, check=False,
+        [
+            "git",
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            f"{base}...HEAD",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        check=False,
     )
     if committed.returncode == 0:
-        paths.extend(
-            decode_path(part)
-            for part in committed.stdout.split(b'\0')
-            if part
-        )
+        paths.extend(decode_path(part) for part in committed.stdout.split(b"\0") if part)
     working = subprocess.run(
-        ['git', '-c', 'core.quotePath=false', 'status', '--porcelain', '-z',
-         '--untracked-files=all'],
-        cwd=ROOT, capture_output=True, check=False,
+        [
+            "git",
+            "-c",
+            "core.quotePath=false",
+            "status",
+            "--porcelain",
+            "-z",
+            "--untracked-files=all",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        check=False,
     )
     if working.returncode == 0:
-        paths.extend(porcelain_paths(working.stdout.decode('utf-8', PATH_DECODE)))
+        paths.extend(porcelain_paths(working.stdout.decode("utf-8", PATH_DECODE)))
     seen: set[str] = set()
     ordered: list[str] = []
     for path in paths:
@@ -1255,7 +1313,7 @@ def plan(paths: list[str]) -> tuple[list[str], list[str]]:
     """The tasks to run, and the reasons for them."""
     errors = consistency_errors()
     if errors:
-        raise ModuleGraphError('; '.join(errors))
+        raise ModuleGraphError("; ".join(errors))
     tasks: list[str] = []
     reasons: list[str] = []
     modules: set[str] = set()
@@ -1273,35 +1331,35 @@ def plan(paths: list[str]) -> tuple[list[str], list[str]]:
             for task in PLUGIN_TASKS:
                 if task not in tasks:
                     tasks.append(task)
-            reasons.append(f'{path} — the Pkl codegen plugin changed')
-        if path.startswith(('proto/backup/', 'proto/sync/')):
-            owner = 'shared' if path.startswith('proto/backup/') else 'sync-proto'
+            reasons.append(f"{path} — the Pkl codegen plugin changed")
+        if path.startswith(("proto/backup/", "proto/sync/")):
+            owner = "shared" if path.startswith("proto/backup/") else "sync-proto"
             modules.add(owner)
             gates = True
-            reasons.append(f'{path} — Protobuf input of :{owner}')
+            reasons.append(f"{path} — Protobuf input of :{owner}")
             continue
         if path.startswith(BUILD_AREAS):
             everything = True
-            reasons.append(f'{path} — the build itself changed')
+            reasons.append(f"{path} — the build itself changed")
             continue
         if path.startswith(PRODUCTION_CONFIG_AREAS):
             # The application configuration is a production input of `:shared`,
             # and the tree checks still run for it: the configuration lives
             # under `config/`, and a change under `config/` is a change to the
             # gates as well.
-            modules.add('shared')
+            modules.add("shared")
             gates = True
             for task in APP_CONFIG_TASKS:
                 if task not in tasks:
                     tasks.append(task)
             reasons.append(
-                f'{path} — the application configuration is a production input of :shared',
+                f"{path} — the application configuration is a production input of :shared",
             )
             continue
         if path.startswith(GATE_AREAS):
             gates = True
-            reasons.append(f'{path} — the gates changed')
-            if path.startswith('scripts/tests/'):
+            reasons.append(f"{path} — the gates changed")
+            if path.startswith("scripts/tests/"):
                 # The gate scripts' own tests: a change under scripts/tests is a
                 # change to the checks that check the checks.
                 script_tests = True
@@ -1311,30 +1369,30 @@ def plan(paths: list[str]) -> tuple[list[str], list[str]]:
             gap = ownership_gap_for_path(known, path)
             if gap is not None:
                 raise ModuleGraphError(gap)
-            reasons.append(f'{path} — no module owns it')
+            reasons.append(f"{path} — no module owns it")
             continue
         if known[owner].conditional:
             # The decision is written down, not implied by a lookup that
             # happens to miss the module.
-            if CONDITIONAL_POLICY == 'include':
+            if CONDITIONAL_POLICY == "include":
                 modules.add(owner)
                 reasons.append(
-                    f'{path} — {owner} changed, and it is included only in the '
-                    f'conditional build; its checks need that configuration',
+                    f"{path} — {owner} changed, and it is included only in the "
+                    f"conditional build; its checks need that configuration",
                 )
             else:
                 reasons.append(
-                    f'{path} — {owner} changed, and it is included only in the '
-                    f'conditional build; its checks are not part of this plan',
+                    f"{path} — {owner} changed, and it is included only in the "
+                    f"conditional build; its checks are not part of this plan",
                 )
             continue
         modules.add(owner)
-        reasons.append(f'{path} — {owner} changed')
+        reasons.append(f"{path} — {owner} changed")
 
     if everything:
         for module in TASKS.all_modules():
             tasks.extend(TASKS[module])
-        reasons.append('the build changed, so every module is checked')
+        reasons.append("the build changed, so every module is checked")
         gates = True
     else:
         affected: set[str] = set()
@@ -1342,18 +1400,18 @@ def plan(paths: list[str]) -> tuple[list[str], list[str]]:
             affected.update(DOWNSTREAM.get(module, [module]))
         for module in sorted(affected):
             tasks.extend(TASKS.get(module, []))
-        if 'detekt-rules' in modules:
+        if "detekt-rules" in modules:
             # The rules changed: what the other modules *report* changes, so their
             # detekt runs are repeated. Their tests do not read the rules.
             for task in DETEKT_CONSUMERS:
                 if task not in tasks:
                     tasks.append(task)
-            reasons.append('detekt-rules changed — the detekt runs of its consumers repeated')
+            reasons.append("detekt-rules changed — the detekt runs of its consumers repeated")
 
     if gates:
         tasks.append(GATE_LANE)
     if script_tests:
-        tasks.append('scripts/tests')
+        tasks.append("scripts/tests")
 
     ordered: list[str] = []
     for task in tasks:
@@ -1363,34 +1421,42 @@ def plan(paths: list[str]) -> tuple[list[str], list[str]]:
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('--base', default='origin/main',
-                        help='What the change is measured against.')
-    parser.add_argument('--explain', action='store_true',
-                        help='Print why each task is in the plan.')
-    parser.add_argument('--detekt-tasks', action='store_true',
-                        help=(
-                            'Print the detekt tasks of every module the build declares, '
-                            'one per line, and nothing else. This is the list CI judges '
-                            'and the list the local verdict judges: it is read from the '
-                            'build, so it cannot be a list somebody wrote out by hand.'
-                        ))
-    parser.add_argument('--compile-tasks', action='store_true',
-                        help=(
-                            'Print the compile tasks of every module the build declares, '
-                            'one per line, and nothing else. This is the list the CI lane '
-                            'that judges a version bump compiles: it is read from the '
-                            'module graph, so a module that joins the build is compiled '
-                            'without anybody writing its task down.'
-                        ))
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--base", default="origin/main", help="What the change is measured against."
+    )
+    parser.add_argument(
+        "--explain", action="store_true", help="Print why each task is in the plan."
+    )
+    parser.add_argument(
+        "--detekt-tasks",
+        action="store_true",
+        help=(
+            "Print the detekt tasks of every module the build declares, "
+            "one per line, and nothing else. This is the list CI judges "
+            "and the list the local verdict judges: it is read from the "
+            "build, so it cannot be a list somebody wrote out by hand."
+        ),
+    )
+    parser.add_argument(
+        "--compile-tasks",
+        action="store_true",
+        help=(
+            "Print the compile tasks of every module the build declares, "
+            "one per line, and nothing else. This is the list the CI lane "
+            "that judges a version bump compiles: it is read from the "
+            "module graph, so a module that joins the build is compiled "
+            "without anybody writing its task down."
+        ),
+    )
     args = parser.parse_args(argv)
 
     errors = consistency_errors()
     if errors:
         for error in errors:
-            print(f'error: {error}', file=sys.stderr)
+            print(f"error: {error}", file=sys.stderr)
         print(
-            'the module graph and the build disagree — no plan can be trusted',
+            "the module graph and the build disagree — no plan can be trusted",
             file=sys.stderr,
         )
         return 2
@@ -1402,7 +1468,7 @@ def main(argv: list[str]) -> int:
         # before the base is checked: the list is a property of the build, not
         # of a diff, and a CI runner with no usable base still has modules.
         for module in TASKS.detekt_modules():
-            print(f':{module}:detekt')
+            print(f":{module}:detekt")
         return 0
 
     if args.compile_tasks:
@@ -1421,9 +1487,9 @@ def main(argv: list[str]) -> int:
 
     if not base_usable(args.base):
         print(
-            f'changed-modules: the base {args.base!r} cannot be measured against — it '
-            f'does not resolve, or it has no merge base with HEAD. The committed part '
-            f'of the change would not be counted.',
+            f"changed-modules: the base {args.base!r} cannot be measured against — it "
+            f"does not resolve, or it has no merge base with HEAD. The committed part "
+            f"of the change would not be counted.",
             file=sys.stderr,
         )
         return 2
@@ -1433,11 +1499,11 @@ def main(argv: list[str]) -> int:
 
     if args.explain:
         for reason in reasons:
-            print(f'  {reason}', file=sys.stderr)
-        print('', file=sys.stderr)
+            print(f"  {reason}", file=sys.stderr)
+        print("", file=sys.stderr)
 
     if not tasks:
-        print('nothing to run: no module in this change owns a check.', file=sys.stderr)
+        print("nothing to run: no module in this change owns a check.", file=sys.stderr)
         return 0
 
     for task in tasks:
@@ -1445,5 +1511,5 @@ def main(argv: list[str]) -> int:
     return 0
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))

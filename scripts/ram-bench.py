@@ -46,33 +46,33 @@ from datetime import datetime
 
 #: The process this measures. The desktop app is a JVM, and its name is what
 #: `pgrep -f` looks for.
-APP_NAME = 'singularity-todo'
+APP_NAME = "singularity-todo"
 
 #: The rule around the report. It was a fixed-width banner in the shell
 #: version, and it is one here: a report that reflows is harder to read in a
 #: terminal than a report that lines up.
-BANNER = '=' * 46
+BANNER = "=" * 46
 
 #: The /proc tree. A parameter, so that a test can hand the script a tree it
 #: made itself instead of the machine's live processes.
-PROC_ROOT = pathlib.Path('/proc')
+PROC_ROOT = pathlib.Path("/proc")
 
 #: How a command is run: the command and its arguments in, the finished process
 #: out. The seam the tests inject.
-Runner = Callable[..., 'subprocess.CompletedProcess[str]']
+Runner = Callable[..., "subprocess.CompletedProcess[str]"]
 
 #: The `/proc/<pid>/status` fields this reports, in the order they are
 #: printed.
-STATUS_FIELDS = ('VmRSS', 'VmPeak', 'VmSwap')
+STATUS_FIELDS = ("VmRSS", "VmPeak", "VmSwap")
 
 #: The lines of `jcmd VM.native_memory summary` that say something: the
 #: totals and the two categories that grow for their own reasons.
-NATIVE_MEMORY_PATTERN = re.compile(r'Total:|Metaspace:|Class loading:|Internal:')
+NATIVE_MEMORY_PATTERN = re.compile(r"Total:|Metaspace:|Class loading:|Internal:")
 
 #: The lines of the probe's output that carry the handshake. The trailing
 #: alternative (a space) keeps the indented lines of a nested section.
 PROBE_LINE_PATTERN = re.compile(
-    r'^(bridge|working directory|connected|agent|failure|methods|frames| )'
+    r"^(bridge|working directory|connected|agent|failure|methods|frames| )"
 )
 
 
@@ -91,7 +91,7 @@ def run(args: Sequence[str]) -> subprocess.CompletedProcess[str]:
         )
     except FileNotFoundError:
         # A tool that is not installed is not a crash: the report says so.
-        return subprocess.CompletedProcess(list(args), 127, '', '')
+        return subprocess.CompletedProcess(list(args), 127, "", "")
 
 
 def find_pid(runner: Runner = run, app_name: str = APP_NAME) -> str:
@@ -101,10 +101,10 @@ def find_pid(runner: Runner = run, app_name: str = APP_NAME) -> str:
     @param app_name the process name to look for.
     @return the PID, or an empty string when the app is not running.
     """
-    result = runner(['pgrep', '-f', app_name])
+    result = runner(["pgrep", "-f", app_name])
     lines = result.stdout.splitlines()
     if not lines:
-        return ''
+        return ""
     return lines[0].strip()
 
 
@@ -116,7 +116,7 @@ def parse_status(text: str) -> dict[str, str]:
     """
     values: dict[str, str] = {}
     for line in text.splitlines():
-        name, _, rest = line.partition(':')
+        name, _, rest = line.partition(":")
         if name not in STATUS_FIELDS:
             continue
         parts = rest.split()
@@ -137,14 +137,14 @@ def parse_pmap(text: str) -> list[tuple[str, str, str]]:
     """
     rows: list[tuple[str, str, str]] = []
     for line in text.splitlines():
-        if line.startswith('total'):
+        if line.startswith("total"):
             # The totals line is not a mapping.
             continue
         # The shell version read four whitespace-separated names and let the
         # last one keep the rest of the line. A short line therefore still
         # produced a row, with the missing names empty.
         fields = line.split(None, 3)
-        fields += [''] * (4 - len(fields))
+        fields += [""] * (4 - len(fields))
         _, rss, dirty, mapping = fields
         rows.append((rss, dirty, mapping))
     return rows
@@ -173,7 +173,7 @@ def _as_number(text: str) -> float:
     @param text the column, e.g. "4096" or "4096K".
     @return the number, or 0.0 when the column is not one.
     """
-    cleaned = text.strip().rstrip('kK')
+    cleaned = text.strip().rstrip("kK")
     try:
         return float(cleaned)
     except ValueError:
@@ -187,14 +187,14 @@ def thread_count(pid: str, proc_root: pathlib.Path = PROC_ROOT) -> int:
     @param proc_root the /proc tree to count in.
     @return the number of threads, or 0 when the process is gone.
     """
-    task_dir = proc_root / pid / 'task'
+    task_dir = proc_root / pid / "task"
     try:
         return sum(1 for _ in task_dir.iterdir())
     except OSError:
         return 0
 
 
-def indent(text: str, prefix: str = '  ') -> str:
+def indent(text: str, prefix: str = "  ") -> str:
     """Text with every line indented.
 
     @param text the text to indent.
@@ -203,8 +203,8 @@ def indent(text: str, prefix: str = '  ') -> str:
     """
     lines = text.splitlines()
     if not lines:
-        return ''
-    return '\n'.join(prefix + line for line in lines)
+        return ""
+    return "\n".join(prefix + line for line in lines)
 
 
 def native_memory_lines(text: str) -> list[str]:
@@ -237,67 +237,66 @@ def main(
         return 1
 
     print(BANNER)
-    print(f' RAM Benchmark — {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}')
-    print(f' PID: {pid}')
+    print(f" RAM Benchmark — {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    print(f" PID: {pid}")
     print(BANNER)
 
-    status_path = proc_root / pid / 'status'
+    status_path = proc_root / pid / "status"
     try:
-        status_text = status_path.read_text(encoding='utf-8', errors='replace')
+        status_text = status_path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        status_text = ''
+        status_text = ""
     values = parse_status(status_text)
 
     print()
-    print(f'--- /proc/{pid}/status ---')
+    print(f"--- /proc/{pid}/status ---")
     for name in STATUS_FIELDS:
         value = values.get(name)
-        label = f'  {name + ":":<9}'
-        print(label if value is None else f'{label}{value} kB')
-    print(f'  {"Threads:":<9}{thread_count(pid, proc_root)}')
+        label = f"  {name + ':':<9}"
+        print(label if value is None else f"{label}{value} kB")
+    print(f"  {'Threads:':<9}{thread_count(pid, proc_root)}")
 
-    pmap_result = runner(['pmap', '-x', pid])
+    pmap_result = runner(["pmap", "-x", pid])
     print()
-    print('--- pmap RSS (top 5 by RSS) ---')
+    print("--- pmap RSS (top 5 by RSS) ---")
     for rss, dirty, mapping in top_mappings(pmap_result.stdout):
-        print(f'  {rss}  {dirty} kB  {mapping}')
+        print(f"  {rss}  {dirty} kB  {mapping}")
 
-    jcmd_present = which('jcmd') is not None
+    jcmd_present = which("jcmd") is not None
 
     print()
-    print('--- jcmd GC.heap_info ---')
+    print("--- jcmd GC.heap_info ---")
     if jcmd_present:
-        heap = runner(['jcmd', pid, 'GC.heap_info'])
+        heap = runner(["jcmd", pid, "GC.heap_info"])
         indented = indent(heap.stdout)
         if indented:
             print(indented)
     else:
-        print('  (jcmd not found — install JDK to enable)')
+        print("  (jcmd not found — install JDK to enable)")
 
     print()
-    print('--- jcmd VM.native_memory summary ---')
+    print("--- jcmd VM.native_memory summary ---")
     if jcmd_present:
-        native = runner(['jcmd', pid, 'VM.native_memory', 'summary'])
+        native = runner(["jcmd", pid, "VM.native_memory", "summary"])
         lines = native_memory_lines(native.stdout)
         if lines:
-            print(indent('\n'.join(lines)))
+            print(indent("\n".join(lines)))
         # The shell version piped jcmd through a grep and ended the pipeline
         # with "|| echo", so the note appeared whenever the pipeline failed:
         # when jcmd itself failed, and when the grep matched nothing.
         if native.returncode != 0 or not lines:
             print(
-                '  (Native memory tracking not enabled — '
-                'run with -XX:NativeMemoryTracking=summary)'
+                "  (Native memory tracking not enabled — run with -XX:NativeMemoryTracking=summary)"
             )
     else:
-        print('  (jcmd not found)')
+        print("  (jcmd not found)")
 
     print()
     print(BANNER)
-    print(' Done.')
+    print(" Done.")
     print(BANNER)
     return 0
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))

@@ -112,8 +112,12 @@ def _require_renovate_runtime() -> None:
     raise unittest.SkipTest(reason)
 
 
-def _run(cmd: list[str], *, cwd: pathlib.Path | None = None, timeout: int = 300) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False, timeout=timeout)
+def _run(
+    cmd: list[str], *, cwd: pathlib.Path | None = None, timeout: int = 300
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        cmd, cwd=cwd, capture_output=True, text=True, check=False, timeout=timeout
+    )
 
 
 def _make_fixture_dir(td: str) -> pathlib.Path:
@@ -153,7 +157,9 @@ def _init_git_repo(path: pathlib.Path) -> None:
     ):
         result = _run(cmd, cwd=path)
         if result.returncode != 0:
-            raise AssertionError(f"command failed: {cmd}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}")
+            raise AssertionError(
+                f"command failed: {cmd}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+            )
     # Make .git readable by container user too.
     for root, dirs, files in os.walk(path):
         root_path = pathlib.Path(root)
@@ -164,7 +170,9 @@ def _init_git_repo(path: pathlib.Path) -> None:
             (root_path / f).chmod(0o644)
 
 
-def _run_renovate_local(fixture: pathlib.Path, *, enabled_managers: list[str], dry_run: str = "lookup") -> dict:
+def _run_renovate_local(
+    fixture: pathlib.Path, *, enabled_managers: list[str], dry_run: str = "lookup"
+) -> dict:
     output = fixture / "renovate-output.jsonl"
     cmd = [
         CONTAINER_RUNTIME,
@@ -235,7 +243,12 @@ def _parse_renovate_jsonl(path: pathlib.Path) -> dict:
                 first = regex[0] if isinstance(regex[0], dict) else {}
                 deps = first.get("deps")
                 # Only accept extracted-dep shapes (depName/currentValue), not config echoes.
-                if isinstance(deps, list) and deps and isinstance(deps[0], dict) and "depName" in deps[0]:
+                if (
+                    isinstance(deps, list)
+                    and deps
+                    and isinstance(deps[0], dict)
+                    and "depName" in deps[0]
+                ):
                     package_files = cfg
         # Some versions emit `packageFiles` (list) in extraction summary.
         if isinstance(obj.get("packageFiles"), dict) and obj["packageFiles"].get("regex"):
@@ -247,13 +260,23 @@ def _parse_renovate_jsonl(path: pathlib.Path) -> dict:
             if isinstance(cfg, dict) and isinstance(cfg.get("regex"), list) and cfg["regex"]:
                 first = cfg["regex"][0]
                 deps = first.get("deps") if isinstance(first, dict) else None
-                if isinstance(deps, list) and deps and isinstance(deps[0], dict) and "depName" in deps[0]:
+                if (
+                    isinstance(deps, list)
+                    and deps
+                    and isinstance(deps[0], dict)
+                    and "depName" in deps[0]
+                ):
                     package_files = cfg
                     break
             if isinstance(obj.get("regex"), list) and obj["regex"]:
                 first = obj["regex"][0]
                 deps = first.get("deps") if isinstance(first, dict) else None
-                if isinstance(deps, list) and deps and isinstance(deps[0], dict) and "depName" in deps[0]:
+                if (
+                    isinstance(deps, list)
+                    and deps
+                    and isinstance(deps[0], dict)
+                    and "depName" in deps[0]
+                ):
                     package_files = {"regex": obj["regex"]}
                     break
     return {"messages": messages, "packageFiles": package_files, "extracted": extracted}
@@ -297,6 +320,7 @@ class RenovateGradlePropertiesManagersTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         _require_renovate_runtime()
+
     def test_custom_regex_extracts_only_four_gradle_properties_with_real_renovate(self) -> None:
         config = json.loads(RENOVATE_JSON.read_text(encoding="utf-8"))
 
@@ -326,13 +350,18 @@ class RenovateGradlePropertiesManagersTest(unittest.TestCase):
             # Extract-only mode: the proof is what the configuration extracts,
             # and extraction needs no registry. See the module docstring for
             # why the lookup mode is the wrong instrument for this claim.
-            parsed = _run_renovate_local(fixture, enabled_managers=["custom.regex"], dry_run="extract")
+            parsed = _run_renovate_local(
+                fixture, enabled_managers=["custom.regex"], dry_run="extract"
+            )
             package_files = parsed["extracted"]
             deps = _gradle_property_deps(package_files)
 
         by_dep_name = _dep_by_name(deps)
         self.assertEqual(
-            set(EXPECTED_GRADLE_PROPERTY_MANAGERS[e]["depName"] for e in EXPECTED_GRADLE_PROPERTY_MANAGERS),
+            set(
+                EXPECTED_GRADLE_PROPERTY_MANAGERS[e]["depName"]
+                for e in EXPECTED_GRADLE_PROPERTY_MANAGERS
+            ),
             set(by_dep_name),
             f"unexpected extracted deps: {sorted(by_dep_name)}",
         )
@@ -354,18 +383,22 @@ class RenovateGradlePropertiesManagersTest(unittest.TestCase):
                 self.assertTrue(package_file.endswith("gradle.properties"), package_file)
             self.assertEqual(expected["datasource"], dep.get("datasource"))
             self.assertEqual(expected["versioning"], dep.get("versioning"))
-            self.assertEqual(expected_values[prop], dep.get("currentValue"), f"{prop} currentValue mismatch")
+            self.assertEqual(
+                expected_values[prop], dep.get("currentValue"), f"{prop} currentValue mismatch"
+            )
             if "registryUrls" in expected:
                 self.assertEqual(expected["registryUrls"], dep.get("registryUrls"))
             else:
                 self.assertNotIn("registryUrls", dep)
             replace = dep.get("replaceString") or ""
             self.assertIn(f"{prop}=", replace, f"replaceString must target {prop}: {dep}")
-            self.assertIn(expected_values[prop], replace, f"replaceString must include current value for {prop}: {dep}")
+            self.assertIn(
+                expected_values[prop],
+                replace,
+                f"replaceString must include current value for {prop}: {dep}",
+            )
             self.assertNotIn("otherVersion", replace)
             self.assertNotIn("kspVersionExtra", replace)
-
-
 
         # Negative: decoys / unrelated properties must not be extracted.
         extracted_names = set(by_dep_name)
@@ -376,7 +409,9 @@ class RenovateGradlePropertiesManagersTest(unittest.TestCase):
         # No unrelated gradle.properties key should be targeted by replaceString.
         for dep in deps:
             replace = dep.get("replaceString") or ""
-            self.assertRegex(replace, r"^(agpVersion|kspVersion|koinCompilerPluginVersion|koverVersion)=")
+            self.assertRegex(
+                replace, r"^(agpVersion|kspVersion|koinCompilerPluginVersion|koverVersion)="
+            )
             # Prove point replacement shape: only the key/value token is selected.
             self.assertNotIn("\n", replace)
             self.assertLessEqual(replace.count("="), 1)
@@ -400,7 +435,9 @@ notAgpVersion=1.0.0
             dep = by_dep_name[expected["depName"]]
             replace = dep.get("replaceString") or ""
             self.assertTrue(replace)
-            self.assertEqual(1, original.count(replace), f"replaceString must match exactly once for {prop}")
+            self.assertEqual(
+                1, original.count(replace), f"replaceString must match exactly once for {prop}"
+            )
             bumped = original.replace(replace, f"{prop}=999.999.999", 1)
             self.assertNotEqual(original, bumped)
             # only the target line changes
@@ -424,7 +461,15 @@ notAgpVersion=1.0.0
         self.assertEqual(10, config.get("prConcurrentLimit"))
 
         managers = set(config.get("enabledManagers", []))
-        for required in {"gradle", "gradle-wrapper", "github-actions", "custom.regex", "npm", "pep621", "mise"}:
+        for required in {
+            "gradle",
+            "gradle-wrapper",
+            "github-actions",
+            "custom.regex",
+            "npm",
+            "pep621",
+            "mise",
+        }:
             self.assertIn(required, managers)
         self.assertNotIn("pip_requirements", managers)
         self.assertNotIn("pip_setup", managers)
@@ -437,42 +482,60 @@ notAgpVersion=1.0.0
 
         rules = config.get("packageRules", [])
         kotlin_rule = next(
-            r for r in rules
-            if r.get("description", "").startswith("Detekt 2.0.0-alpha.8 is compiled with Kotlin 2.5.0")
+            r
+            for r in rules
+            if r.get("description", "").startswith(
+                "Detekt 2.0.0-alpha.8 is compiled with Kotlin 2.5.0"
+            )
         )
         self.assertEqual("<2.5.1", kotlin_rule.get("allowedVersions"))
         self.assertIn("gradle", kotlin_rule.get("matchManagers", []))
 
-        toolchain_rule = next(
-            r for r in rules
-            if r.get("groupName") == "build toolchain"
-        )
+        toolchain_rule = next(r for r in rules if r.get("groupName") == "build toolchain")
         self.assertEqual(["gradle", "gradle-wrapper"], toolchain_rule.get("matchManagers"))
 
         gradle_props_rule = next(
-            r for r in rules
+            r
+            for r in rules
             if "Gradle plugin versions stored in gradle.properties" in r.get("description", "")
         )
         self.assertEqual(["custom.regex"], gradle_props_rule.get("matchManagers"))
         self.assertEqual(["gradle.properties"], gradle_props_rule.get("matchFileNames"))
         self.assertIsNone(gradle_props_rule.get("groupName"))
 
-        npm_rule = next(r for r in rules if r.get("matchManagers") == ["npm"] and r.get("groupName") == "node dependencies")
+        npm_rule = next(
+            r
+            for r in rules
+            if r.get("matchManagers") == ["npm"] and r.get("groupName") == "node dependencies"
+        )
         self.assertTrue(npm_rule.get("separateMajorMinor"))
-        pep_rule = next(r for r in rules if r.get("matchManagers") == ["pep621"] and r.get("groupName") == "python scripts dependencies")
+        pep_rule = next(
+            r
+            for r in rules
+            if r.get("matchManagers") == ["pep621"]
+            and r.get("groupName") == "python scripts dependencies"
+        )
         self.assertEqual(["scripts/src/pyproject.toml"], pep_rule.get("matchFileNames"))
         self.assertTrue(pep_rule.get("separateMajorMinor"))
 
         custom = config.get("customManagers", [])
         self.assertEqual(4, len(custom))
         by_dep = {m["depNameTemplate"]: m for m in custom}
-        self.assertEqual(set(EXPECTED_GRADLE_PROPERTY_MANAGERS[e]["depName"] for e in EXPECTED_GRADLE_PROPERTY_MANAGERS), set(by_dep))
+        self.assertEqual(
+            set(
+                EXPECTED_GRADLE_PROPERTY_MANAGERS[e]["depName"]
+                for e in EXPECTED_GRADLE_PROPERTY_MANAGERS
+            ),
+            set(by_dep),
+        )
         for prop, expected in EXPECTED_GRADLE_PROPERTY_MANAGERS.items():
             manager = by_dep[expected["depName"]]
             self.assertEqual(["(^|/)gradle\\.properties$"], manager.get("fileMatch"))
             self.assertEqual("maven", manager.get("datasourceTemplate"))
             self.assertEqual("gradle", manager.get("versioningTemplate"))
-            self.assertEqual([f"(?m)^{prop}=(?<currentValue>[^\\s#]+)\\s*$"], manager.get("matchStrings"))
+            self.assertEqual(
+                [f"(?m)^{prop}=(?<currentValue>[^\\s#]+)\\s*$"], manager.get("matchStrings")
+            )
             if "registryUrls" in expected:
                 self.assertEqual(expected["registryUrls"][0], manager.get("registryUrlTemplate"))
             else:
@@ -489,6 +552,7 @@ class RenovateNodePythonManagersTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         _require_renovate_runtime()
+
     def test_npm_and_pep621_extract_real_repo_manifests(self) -> None:
         config = json.loads(RENOVATE_JSON.read_text(encoding="utf-8"))
 
@@ -496,8 +560,13 @@ class RenovateNodePythonManagersTest(unittest.TestCase):
             fixture = _make_fixture_dir(td)
             _write_fixture_file(fixture / "renovate.json", json.dumps(config))
             # Minimal realistic fixtures copied from repo manifests/lockfiles.
-            _write_fixture_file(fixture / "package.json", (ROOT / "package.json").read_text(encoding="utf-8"))
-            _write_fixture_file(fixture / "package-lock.json", (ROOT / "package-lock.json").read_text(encoding="utf-8"))
+            _write_fixture_file(
+                fixture / "package.json", (ROOT / "package.json").read_text(encoding="utf-8")
+            )
+            _write_fixture_file(
+                fixture / "package-lock.json",
+                (ROOT / "package-lock.json").read_text(encoding="utf-8"),
+            )
             _write_fixture_file(
                 fixture / "scripts" / "src" / "pyproject.toml",
                 (ROOT / "scripts" / "src" / "pyproject.toml").read_text(encoding="utf-8"),
@@ -510,7 +579,9 @@ class RenovateNodePythonManagersTest(unittest.TestCase):
             _write_fixture_file(fixture / "gradle.properties", "agpVersion=9.4.1\n")
             _init_git_repo(fixture)
 
-            parsed = _run_renovate_local(fixture, enabled_managers=["npm", "pep621"], dry_run="lookup")
+            parsed = _run_renovate_local(
+                fixture, enabled_managers=["npm", "pep621"], dry_run="lookup"
+            )
             package_files = parsed["packageFiles"] or {}
 
         npm_files = package_files.get("npm", [])
@@ -563,7 +634,9 @@ class RenovateNodePythonManagersTest(unittest.TestCase):
                 "agpVersion=9.4.1\nkspVersion=2.3.16\nkoinCompilerPluginVersion=1.3.0-Beta1\nkoverVersion=0.9.11\n",
             )
             _init_git_repo(fixture)
-            parsed = _run_renovate_local(fixture, enabled_managers=["npm", "pep621"], dry_run="lookup")
+            parsed = _run_renovate_local(
+                fixture, enabled_managers=["npm", "pep621"], dry_run="lookup"
+            )
             package_files = parsed["packageFiles"] or {}
         self.assertEqual({}, package_files)
 

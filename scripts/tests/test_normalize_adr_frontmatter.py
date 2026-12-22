@@ -15,8 +15,8 @@ import sys
 import tempfile
 import unittest
 
-MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / 'normalize-adr-frontmatter.py'
-spec = importlib.util.spec_from_file_location('normalize_adr_frontmatter', MODULE_PATH)
+MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / "normalize-adr-frontmatter.py"
+spec = importlib.util.spec_from_file_location("normalize_adr_frontmatter", MODULE_PATH)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
@@ -51,6 +51,7 @@ class ExitCodeTest(unittest.TestCase):
         """Run main() with DECISIONS_DIR pointed at `corpus`."""
         import contextlib
         import io
+
         old = mod.DECISIONS_DIR
         saved_argv, saved_out = sys.argv, sys.stdout
         mod.DECISIONS_DIR = corpus
@@ -70,20 +71,21 @@ class ExitCodeTest(unittest.TestCase):
     def test_list_valued_corpus_exits_zero(self):
         with tempfile.TemporaryDirectory() as tmp:
             corpus = pathlib.Path(tmp)
-            (corpus / '2026-10-03-list-valued.md').write_text(
-                '---\ntitle: T\ndate: 2026-10-03\ndeciders:\n  - Someone\n---\n\n# Body\n')
+            (corpus / "2026-10-03-list-valued.md").write_text(
+                "---\ntitle: T\ndate: 2026-10-03\ndeciders:\n  - Someone\n---\n\n# Body\n"
+            )
             code, out = self._run(corpus, [])
         self.assertEqual(code, 0, out)
-        self.assertIn('not normalizable', out)
-        self.assertIn('0 structurally broken', out)
+        self.assertIn("not normalizable", out)
+        self.assertIn("0 structurally broken", out)
 
     def test_structurally_broken_corpus_exits_three(self):
         with tempfile.TemporaryDirectory() as tmp:
             corpus = pathlib.Path(tmp)
-            (corpus / '2026-10-03-broken.md').write_text(UNTERMINATED)
+            (corpus / "2026-10-03-broken.md").write_text(UNTERMINATED)
             code, out = self._run(corpus, [])
         self.assertEqual(code, 3, out)
-        self.assertIn('1 structurally broken', out)
+        self.assertIn("1 structurally broken", out)
 
 
 class ArgvTest(unittest.TestCase):
@@ -99,7 +101,7 @@ class ArgvTest(unittest.TestCase):
         buf = io.StringIO()
         code = 0
         try:
-            sys.argv = ['normalize-adr-frontmatter.py'] + args
+            sys.argv = ["normalize-adr-frontmatter.py"] + args
             with contextlib.redirect_stdout(buf):
                 try:
                     mod.parse_argv(args)
@@ -113,18 +115,18 @@ class ArgvTest(unittest.TestCase):
         self.assertFalse(mod.parse_argv([]))
 
     def test_apply_means_write(self):
-        self.assertTrue(mod.parse_argv(['--apply']))
+        self.assertTrue(mod.parse_argv(["--apply"]))
 
     def test_the_old_dead_flag_is_now_a_usage_error(self):
         """The flag `.just/tests/mod.just` used to pass."""
-        self.assertEqual(self._argv(['--dry-run']), 2)
+        self.assertEqual(self._argv(["--dry-run"]), 2)
 
     def test_an_unrelated_flag_is_also_refused(self):
-        self.assertEqual(self._argv(['--quiet']), 2)
+        self.assertEqual(self._argv(["--quiet"]), 2)
 
     def test_help_exits_zero(self):
-        self.assertEqual(self._argv(['--help']), 0)
+        self.assertEqual(self._argv(["--help"]), 0)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main(verbosity=2)

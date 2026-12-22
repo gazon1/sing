@@ -31,6 +31,7 @@ Exit codes:
     1 — at least one selected flow did not qualify, or a run could not be measured
     2 — arguments/configuration error
 """
+
 from __future__ import annotations
 
 import argparse
@@ -67,6 +68,7 @@ def _load_gate():
     sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     return mod
+
 
 GATE = _load_gate()
 
@@ -122,7 +124,9 @@ def classify_attempt(flow_rel: str, results_dir: pathlib.Path, return_code: int)
     summary = read_json(results_dir / "run-summary.json")
     outcome, reason = flow_report_outcome(junit)
     required_summary = ("passed", "failed", "not_measured", "retried")
-    if not isinstance(summary, dict) or not all(isinstance(summary.get(k), list) for k in required_summary):
+    if not isinstance(summary, dict) or not all(
+        isinstance(summary.get(k), list) for k in required_summary
+    ):
         outcome, reason = "infra_failure", "run-summary.json missing or invalid"
     else:
         passed = summary.get("passed") or []
@@ -132,21 +136,34 @@ def classify_attempt(flow_rel: str, results_dir: pathlib.Path, return_code: int)
         if stem in not_measured:
             outcome, reason = "infra_failure", "flow not measured (app/device unavailable)"
         elif stem in retried and outcome == "pass":
-            outcome, reason = "test_failure", "flow retried internally during attempt (not a clean pass)"
+            outcome, reason = (
+                "test_failure",
+                "flow retried internally during attempt (not a clean pass)",
+            )
         elif stem in failed and outcome == "pass":
-            outcome, reason = "test_failure", "run summary reports flow as failed despite passing JUnit"
+            outcome, reason = (
+                "test_failure",
+                "run summary reports flow as failed despite passing JUnit",
+            )
         elif outcome == "pass" and stem not in passed:
             outcome, reason = "infra_failure", "run summary does not confirm flow passed"
     if not junit.is_file():
         outcome, reason = "infra_failure", reason or "no JUnit report produced for the flow"
     if return_code != 0 and outcome == "pass":
-        outcome, reason = "infra_failure", f"maestro runner exited with code {return_code} despite a passing report"
+        outcome, reason = (
+            "infra_failure",
+            f"maestro runner exited with code {return_code} despite a passing report",
+        )
     return Attempt(
         attempt=0,
         outcome=outcome,
         reason=reason,
-        junit=str(junit.relative_to(ROOT)) if junit.exists() and _inside(junit, ROOT) else (str(junit) if junit.exists() else None),
-        results_dir=str(results_dir.relative_to(ROOT)) if _inside(results_dir, ROOT) else str(results_dir),
+        junit=str(junit.relative_to(ROOT))
+        if junit.exists() and _inside(junit, ROOT)
+        else (str(junit) if junit.exists() else None),
+        results_dir=str(results_dir.relative_to(ROOT))
+        if _inside(results_dir, ROOT)
+        else str(results_dir),
         environment=env if isinstance(env, dict) else None,
         run_summary=summary if isinstance(summary, dict) else None,
         return_code=return_code,
@@ -182,7 +199,9 @@ def snapshot_flow(flow_rel: str) -> tuple[pathlib.Path, pathlib.Path]:
     flow_key = pathlib.PurePosixPath(flow_rel).with_suffix("")
     # The snapshot lives inside the checkout: the runner reports flow paths
     # relative to the repository root and refuses a path that escapes it.
-    snapshot_root = ROOT / "build" / "maestro-qualification-snapshot" / flow_key.as_posix().replace("/", "__")
+    snapshot_root = (
+        ROOT / "build" / "maestro-qualification-snapshot" / flow_key.as_posix().replace("/", "__")
+    )
     if snapshot_root.exists():
         shutil.rmtree(snapshot_root)
     snapshot_root.parent.mkdir(parents=True, exist_ok=True)
@@ -223,7 +242,16 @@ def _refusal_summary(flow: str, issues: list[str]) -> dict:
     }
 
 
-def run_one_attempt(flow_rel: str, attempt: int, out_base: pathlib.Path, serial: str | None, engine: str | None, skip_install: bool, extra: list[str], flow_path: pathlib.Path | None = None) -> Attempt:
+def run_one_attempt(
+    flow_rel: str,
+    attempt: int,
+    out_base: pathlib.Path,
+    serial: str | None,
+    engine: str | None,
+    skip_install: bool,
+    extra: list[str],
+    flow_path: pathlib.Path | None = None,
+) -> Attempt:
     """Run one attempt of a flow.
 
     `flow_path` is the flow the attempt runs. The runner passes the immutable
@@ -237,7 +265,15 @@ def run_one_attempt(flow_rel: str, attempt: int, out_base: pathlib.Path, serial:
     if attempt_dir.exists():
         shutil.rmtree(attempt_dir)
     attempt_dir.mkdir(parents=True, exist_ok=True)
-    cmd = [sys.executable, "-m", "emulator.maestro", "--flow", str(flow_path), "--junit-dir", str(attempt_dir)]
+    cmd = [
+        sys.executable,
+        "-m",
+        "emulator.maestro",
+        "--flow",
+        str(flow_path),
+        "--junit-dir",
+        str(attempt_dir),
+    ]
     if serial:
         cmd += ["--serial", serial]
     if engine:
@@ -265,7 +301,9 @@ def run_one_attempt(flow_rel: str, attempt: int, out_base: pathlib.Path, serial:
             reason=f"the {engine_used} version could not be detected before the attempt",
             junit=None,
             results_dir=(
-                str(attempt_dir.relative_to(ROOT)) if _inside(attempt_dir, ROOT) else str(attempt_dir)
+                str(attempt_dir.relative_to(ROOT))
+                if _inside(attempt_dir, ROOT)
+                else str(attempt_dir)
             ),
             environment=None,
             run_summary=None,
@@ -376,23 +414,25 @@ def build_qualification_record(flow_rel: str, attempts: list[Attempt], fingerpri
     attempt_records = []
     for a in attempts:
         e = a.environment or {}
-        attempt_records.append({
-            "attempt": a.attempt,
-            "outcome": a.outcome,
-            "reason": a.reason,
-            "results_dir": a.results_dir,
-            "junit": a.junit,
-            "environment": {
-                "kind": e.get("kind"),
-                "api": e.get("api"),
-                "device": e.get("device"),
-                "serial": e.get("serial"),
-            },
-            "commit": e.get("commit"),
-            "apk_commit_sha": e.get("apk_commit_sha"),
-            "maestro_version": a.maestro_version,
-            "return_code": a.return_code,
-        })
+        attempt_records.append(
+            {
+                "attempt": a.attempt,
+                "outcome": a.outcome,
+                "reason": a.reason,
+                "results_dir": a.results_dir,
+                "junit": a.junit,
+                "environment": {
+                    "kind": e.get("kind"),
+                    "api": e.get("api"),
+                    "device": e.get("device"),
+                    "serial": e.get("serial"),
+                },
+                "commit": e.get("commit"),
+                "apk_commit_sha": e.get("apk_commit_sha"),
+                "maestro_version": a.maestro_version,
+                "return_code": a.return_code,
+            }
+        )
     versions = [a.maestro_version for a in attempts]
     mv = versions[0] if versions and all(v and v == versions[0] for v in versions) else None
     return {
@@ -447,15 +487,33 @@ def update_evidence_file(evidence_path: pathlib.Path, flow_rel: str, record: dic
         pass
     evidence_path.parent.mkdir(parents=True, exist_ok=True)
     header = "# Maestro flow qualification evidence and exceptions.\n# A qualification requires required_attempts consecutive passing test attempts\n# in the same documented environment/build, with every attempt recorded.\n"
-    evidence_path.write_text(header + yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    evidence_path.write_text(
+        header + yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8"
+    )
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--flow", action="append", default=[], help="Flow path (repo-relative or absolute). Repeatable.")
-    ap.add_argument("--admission-needed", action="store_true", help="Select flows in blocking scopes that are not admitted (need qualification/exception).")
-    ap.add_argument("--list", action="store_true", help="List selected flows and exit without running.")
-    ap.add_argument("--attempts", type=int, default=3, help="Number of consecutive attempts to run per flow (default: 3).")
+    ap.add_argument(
+        "--flow",
+        action="append",
+        default=[],
+        help="Flow path (repo-relative or absolute). Repeatable.",
+    )
+    ap.add_argument(
+        "--admission-needed",
+        action="store_true",
+        help="Select flows in blocking scopes that are not admitted (need qualification/exception).",
+    )
+    ap.add_argument(
+        "--list", action="store_true", help="List selected flows and exit without running."
+    )
+    ap.add_argument(
+        "--attempts",
+        type=int,
+        default=3,
+        help="Number of consecutive attempts to run per flow (default: 3).",
+    )
     ap.add_argument("--serial", help="Device serial to pin.")
     ap.add_argument("--engine", choices=["maestro", "maestro-runner"], help="Maestro engine.")
     ap.add_argument("--skip-install", action="store_true", help="Skip APK install on each attempt.")
@@ -464,15 +522,37 @@ def main(argv=None) -> int:
         action="store_true",
         help="Refused: a qualification has to certify the APK built from this checkout.",
     )
-    ap.add_argument("--out", type=pathlib.Path, default=DEFAULT_OUT, help="Base directory for attempt artifacts.")
+    ap.add_argument(
+        "--out",
+        type=pathlib.Path,
+        default=DEFAULT_OUT,
+        help="Base directory for attempt artifacts.",
+    )
     ap.add_argument("--catalogue", type=pathlib.Path, default=DEFAULT_CATALOGUE)
     ap.add_argument("--baseline", type=pathlib.Path, default=DEFAULT_BASELINE)
-    ap.add_argument("--initial", type=pathlib.Path, default=DEFAULT_INITIAL, help="The frozen set of flows that were in blocking scopes at rule introduction.")
+    ap.add_argument(
+        "--initial",
+        type=pathlib.Path,
+        default=DEFAULT_INITIAL,
+        help="The frozen set of flows that were in blocking scopes at rule introduction.",
+    )
     ap.add_argument("--evidence", type=pathlib.Path, default=DEFAULT_EVIDENCE)
-    ap.add_argument("--record", action="store_true", help="Write qualification records for flows that qualify.")
-    ap.add_argument("--no-write", action="store_true", help="With --record, print the record but do not update the evidence file.")
-    ap.add_argument("--report", type=pathlib.Path, help="Write a JSON qualification report to this path.")
-    ap.add_argument("extra", nargs=argparse.REMAINDER, help="Extra args after -- are passed to emulator.maestro.")
+    ap.add_argument(
+        "--record", action="store_true", help="Write qualification records for flows that qualify."
+    )
+    ap.add_argument(
+        "--no-write",
+        action="store_true",
+        help="With --record, print the record but do not update the evidence file.",
+    )
+    ap.add_argument(
+        "--report", type=pathlib.Path, help="Write a JSON qualification report to this path."
+    )
+    ap.add_argument(
+        "extra",
+        nargs=argparse.REMAINDER,
+        help="Extra args after -- are passed to emulator.maestro.",
+    )
     args = ap.parse_args(argv)
 
     if args.attempts < 1:
@@ -520,7 +600,9 @@ def main(argv=None) -> int:
 
     if args.admission_needed:
         try:
-            flows.extend(admission_needed(ROOT, args.catalogue, args.baseline, args.evidence, args.initial))
+            flows.extend(
+                admission_needed(ROOT, args.catalogue, args.baseline, args.evidence, args.initial)
+            )
         except Exception as exc:
             print(f"cannot determine unadmitted flows: {exc}", file=sys.stderr)
             return 2
@@ -619,7 +701,9 @@ def main(argv=None) -> int:
                 issues = _untracked_issues(snapshot_untracked)
                 all_results.append(_refusal_summary(flow, issues))
                 all_ok = False
-                print("  REFUSED: the flow was not qualified (untracked dependency in the snapshot)")
+                print(
+                    "  REFUSED: the flow was not qualified (untracked dependency in the snapshot)"
+                )
                 for issue in issues:
                     print(f"  note: {issue}")
                 continue
@@ -670,21 +754,34 @@ def main(argv=None) -> int:
             if args.record:
                 if args.no_write:
                     print("  (record not written: --no-write)")
-                    print(yaml.safe_dump({flow: {k: v for k, v in record.items() if k not in ('qualified',)}}, sort_keys=False))
+                    print(
+                        yaml.safe_dump(
+                            {flow: {k: v for k, v in record.items() if k not in ("qualified",)}},
+                            sort_keys=False,
+                        )
+                    )
                 else:
-                    update_evidence_file(args.evidence, flow, {k: v for k, v in record.items() if k not in ('qualified',)})
+                    update_evidence_file(
+                        args.evidence,
+                        flow,
+                        {k: v for k, v in record.items() if k not in ("qualified",)},
+                    )
                     print(f"  recorded in {args.evidence}")
         elif qualified and issues:
             all_ok = False
             print(f"  NOT RECORDED AS QUALIFIED: {flow} ({required} consecutive passing attempts)")
             for issue in issues:
                 print(f"  note: {issue}")
-            print("  note: attempt artifacts are preserved; fix the issues above and re-run — a record is written only when every attempt carries the evidence the gate requires")
+            print(
+                "  note: attempt artifacts are preserved; fix the issues above and re-run — a record is written only when every attempt carries the evidence the gate requires"
+            )
         else:
             all_ok = False
             outcomes = ", ".join(f"{a.attempt}:{a.outcome}" for a in attempts)
             print(f"  NOT QUALIFIED: {flow} ({outcomes})")
-            if any(a.outcome == "test_failure" for a in attempts) and any(a.outcome == "pass" for a in attempts):
+            if any(a.outcome == "test_failure" for a in attempts) and any(
+                a.outcome == "pass" for a in attempts
+            ):
                 print("  note: mixed pass/failure — flow is flaky, not qualified")
             if any(a.outcome == "infra_failure" for a in attempts):
                 print("  note: infrastructure failures are not successful test attempts")
@@ -697,7 +794,9 @@ def main(argv=None) -> int:
     }
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)
-        args.report.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        args.report.write_text(
+            json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
         print(f"\nReport: {args.report}")
 
     print(f"\nResult: {'all qualified' if all_ok else 'not all flows qualified'}")

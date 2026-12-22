@@ -352,7 +352,9 @@ def cli(ctx: click.Context, config: str, accept_growth: bool) -> None:
                     click.echo(f"  {coverage.glyph(scenario, target)} {scenario} [{target}]")
         click.echo("")
         click.echo("Either attach a carrier (the cheapest path is a reachability probe")
-        click.echo("first — see .agents/skills/singularity-todo-scenario-traceability/SKILL.md), or")
+        click.echo(
+            "first — see .agents/skills/singularity-todo-scenario-traceability/SKILL.md), or"
+        )
         click.echo("state the growth in the commit message and re-run with --accept-growth.")
         click.echo("Note that the spec's own comment header is the only place the plan is")
         click.echo("recorded, so a hole opened here can be opened without anyone noticing.")
@@ -378,8 +380,6 @@ def cli(ctx: click.Context, config: str, accept_growth: bool) -> None:
     # alternative is a gate that prints a corpus failure and exits 0.
     exit_code = CLEAN if (accept_growth and grew and not corpus_drift) else VALIDATION_FAILURE
     raise ctx.exit(exit_code)
-
-
 
 
 if __name__ == "__main__":

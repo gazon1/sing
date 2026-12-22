@@ -26,9 +26,9 @@ import subprocess
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
-SCRIPT = REPO_ROOT / 'scripts' / 'release' / 'install-and-smoke.py'
+SCRIPT = REPO_ROOT / "scripts" / "release" / "install-and-smoke.py"
 
-_spec = importlib.util.spec_from_file_location('install_and_smoke', SCRIPT)
+_spec = importlib.util.spec_from_file_location("install_and_smoke", SCRIPT)
 assert _spec is not None and _spec.loader is not None
 install_and_smoke = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(install_and_smoke)
@@ -37,19 +37,19 @@ LAUNCHER = install_and_smoke.LAUNCHER
 
 #: An environment that satisfies every requirement.
 ENV = {
-    'INSTALL_CMD': 'apt-get install -y ./app.deb',
-    'PKG_FORMAT': 'deb',
-    'PACKAGE': '/w/app.deb',
-    'EXPECT_VERSION': '0.2.1',
+    "INSTALL_CMD": "apt-get install -y ./app.deb",
+    "PKG_FORMAT": "deb",
+    "PACKAGE": "/w/app.deb",
+    "EXPECT_VERSION": "0.2.1",
 }
 
 #: What the package database reports for a good package.
-LISTING = '\n'.join(
+LISTING = "\n".join(
     [
-        '/opt/singularity-todo/',
-        '/opt/singularity-todo/bin/',
+        "/opt/singularity-todo/",
+        "/opt/singularity-todo/bin/",
         LAUNCHER,
-        '/usr/share/applications/singularity-todo.desktop',
+        "/usr/share/applications/singularity-todo.desktop",
     ]
 )
 
@@ -60,7 +60,7 @@ class FakeRunner:
     def __init__(
         self,
         listing=LISTING,
-        version='singularity-todo 0.2.1',
+        version="singularity-todo 0.2.1",
         install_rc=0,
         listing_rc=0,
         version_rc=0,
@@ -89,13 +89,13 @@ class FakeRunner:
         @return the finished process.
         """
         self.calls.append(list(args))
-        if args[0] == 'bash':
-            return subprocess.CompletedProcess(args, self.install_rc, '', '')
-        if args[0] in ('dpkg', 'rpm'):
-            return subprocess.CompletedProcess(args, self.listing_rc, self.listing, '')
+        if args[0] == "bash":
+            return subprocess.CompletedProcess(args, self.install_rc, "", "")
+        if args[0] in ("dpkg", "rpm"):
+            return subprocess.CompletedProcess(args, self.listing_rc, self.listing, "")
         if args[0] == LAUNCHER:
-            return subprocess.CompletedProcess(args, self.version_rc, self.version, '')
-        raise AssertionError(f'unexpected command: {args}')
+            return subprocess.CompletedProcess(args, self.version_rc, self.version, "")
+        raise AssertionError(f"unexpected command: {args}")
 
 
 def run_script(env=None, runner=None, file_exists=True, executable=True):
@@ -127,16 +127,16 @@ class MissingVariableTest(unittest.TestCase):
             env = {key: value for key, value in ENV.items() if key != name}
             code, _, err = run_script(env=env)
             self.assertEqual(1, code)
-            self.assertIn(f'::error::{name}', err)
+            self.assertIn(f"::error::{name}", err)
 
     def test_an_empty_variable_fails(self):
-        env = dict(ENV, EXPECT_VERSION='')
+        env = dict(ENV, EXPECT_VERSION="")
         code, _, err = run_script(env=env)
         self.assertEqual(1, code)
-        self.assertIn('::error::EXPECT_VERSION', err)
+        self.assertIn("::error::EXPECT_VERSION", err)
 
     def test_nothing_is_run_when_a_variable_is_missing(self):
-        env = {key: value for key, value in ENV.items() if key != 'PACKAGE'}
+        env = {key: value for key, value in ENV.items() if key != "PACKAGE"}
         runner = FakeRunner()
         run_script(env=env, runner=runner)
         self.assertEqual([], runner.calls)
@@ -149,7 +149,7 @@ class PackageFileTest(unittest.TestCase):
         code, _, err = run_script(file_exists=False)
         self.assertEqual(1, code)
         self.assertIn(
-            '::error::/w/app.deb is not inside the container; the mount or the copy failed',
+            "::error::/w/app.deb is not inside the container; the mount or the copy failed",
             err,
         )
 
@@ -165,52 +165,52 @@ class InstallTest(unittest.TestCase):
     def test_the_install_command_goes_through_a_shell(self):
         runner = FakeRunner()
         run_script(runner=runner)
-        self.assertEqual(['bash', '-c', ENV['INSTALL_CMD']], runner.calls[0])
+        self.assertEqual(["bash", "-c", ENV["INSTALL_CMD"]], runner.calls[0])
 
     def test_a_failed_install_is_reported(self):
         runner = FakeRunner(install_rc=100)
         code, _, err = run_script(runner=runner)
         self.assertEqual(1, code)
-        self.assertIn('::error::the install command exited 100', err)
+        self.assertIn("::error::the install command exited 100", err)
 
     def test_a_failed_install_stops_the_checks(self):
         runner = FakeRunner(install_rc=100)
         run_script(runner=runner)
-        self.assertEqual([['bash', '-c', ENV['INSTALL_CMD']]], runner.calls)
+        self.assertEqual([["bash", "-c", ENV["INSTALL_CMD"]]], runner.calls)
 
 
 class PackageDatabaseTest(unittest.TestCase):
     """The launcher is where the package database says it is."""
 
     def test_the_launcher_must_be_listed(self):
-        runner = FakeRunner(listing='/opt/singularity-todo/bin/other\n')
+        runner = FakeRunner(listing="/opt/singularity-todo/bin/other\n")
         code, _, err = run_script(runner=runner)
         self.assertEqual(1, code)
-        self.assertIn(f'::error::deb does not list {LAUNCHER}', err)
+        self.assertIn(f"::error::deb does not list {LAUNCHER}", err)
 
     def test_the_error_shows_where_the_package_put_its_binaries(self):
-        listing = '/opt/singularity-todo/bin/other\n/opt/singularity-todo/bin/singularity\n'
+        listing = "/opt/singularity-todo/bin/other\n/opt/singularity-todo/bin/singularity\n"
         runner = FakeRunner(listing=listing)
         _, _, err = run_script(runner=runner)
-        self.assertIn('/opt/singularity-todo/bin/other', err)
-        self.assertIn('/opt/singularity-todo/bin/singularity', err)
+        self.assertIn("/opt/singularity-todo/bin/other", err)
+        self.assertIn("/opt/singularity-todo/bin/singularity", err)
 
     def test_an_unknown_format_is_refused(self):
-        env = dict(ENV, PKG_FORMAT='snap')
+        env = dict(ENV, PKG_FORMAT="snap")
         code, _, err = run_script(env=env)
         self.assertEqual(1, code)
         self.assertIn("::error::unknown PKG_FORMAT 'snap'", err)
 
     def test_the_rpm_is_asked_its_own_question(self):
-        env = dict(ENV, PKG_FORMAT='rpm')
+        env = dict(ENV, PKG_FORMAT="rpm")
         runner = FakeRunner()
         run_script(env=env, runner=runner)
-        self.assertIn(['rpm', '-ql', 'singularity-todo'], runner.calls)
+        self.assertIn(["rpm", "-ql", "singularity-todo"], runner.calls)
 
     def test_the_deb_is_asked_its_own_question(self):
         runner = FakeRunner()
         run_script(runner=runner)
-        self.assertIn(['dpkg', '-L', 'singularity-todo'], runner.calls)
+        self.assertIn(["dpkg", "-L", "singularity-todo"], runner.calls)
 
 
 class ExecutableTest(unittest.TestCase):
@@ -219,35 +219,35 @@ class ExecutableTest(unittest.TestCase):
     def test_a_launcher_that_is_not_executable_is_reported(self):
         code, _, err = run_script(executable=False)
         self.assertEqual(1, code)
-        self.assertIn(f'::error::{LAUNCHER} is not executable after install', err)
+        self.assertIn(f"::error::{LAUNCHER} is not executable after install", err)
 
     def test_a_launcher_that_is_not_executable_is_never_run(self):
         runner = FakeRunner()
         run_script(runner=runner, executable=False)
-        self.assertNotIn([LAUNCHER, '--version'], runner.calls)
+        self.assertNotIn([LAUNCHER, "--version"], runner.calls)
 
 
 class VersionTest(unittest.TestCase):
     """The launcher must report the version the tag named."""
 
     def test_a_wrong_version_is_reported(self):
-        runner = FakeRunner(version='singularity-todo 0.1.0')
+        runner = FakeRunner(version="singularity-todo 0.1.0")
         code, out, err = run_script(runner=runner)
         self.assertEqual(1, code)
         self.assertIn(
             "::error::the installed launcher reports a version that is not the tag's",
             err,
         )
-        self.assertIn('  tag:      0.2.1', err)
-        self.assertIn('  reported: singularity-todo 0.1.0', err)
+        self.assertIn("  tag:      0.2.1", err)
+        self.assertIn("  reported: singularity-todo 0.1.0", err)
 
     def test_a_broken_launcher_is_reported(self):
         runner = FakeRunner(version_rc=1)
         code, _, err = run_script(runner=runner)
         self.assertEqual(1, code)
         self.assertIn(
-            f'::error::{LAUNCHER} --version exited 1; '
-            'the launcher or its bundled runtime is broken',
+            f"::error::{LAUNCHER} --version exited 1; "
+            "the launcher or its bundled runtime is broken",
             err,
         )
 
@@ -258,24 +258,24 @@ class HappyPathTest(unittest.TestCase):
     def test_a_good_package_passes(self):
         code, out, err = run_script()
         self.assertEqual(0, code)
-        self.assertEqual('', err)
-        self.assertIn('installed launcher reports: singularity-todo 0.2.1', out)
-        self.assertIn('install-and-smoke OK (deb 0.2.1)', out)
+        self.assertEqual("", err)
+        self.assertIn("installed launcher reports: singularity-todo 0.2.1", out)
+        self.assertIn("install-and-smoke OK (deb 0.2.1)", out)
 
     def test_the_rpm_passes_too(self):
-        env = dict(ENV, PKG_FORMAT='rpm')
+        env = dict(ENV, PKG_FORMAT="rpm")
         code, out, _ = run_script(env=env)
         self.assertEqual(0, code)
-        self.assertIn('install-and-smoke OK (rpm 0.2.1)', out)
+        self.assertIn("install-and-smoke OK (rpm 0.2.1)", out)
 
     def test_the_checks_run_in_order(self):
         runner = FakeRunner()
         run_script(runner=runner)
         self.assertEqual(
             [
-                ['bash', '-c', ENV['INSTALL_CMD']],
-                ['dpkg', '-L', 'singularity-todo'],
-                [LAUNCHER, '--version'],
+                ["bash", "-c", ENV["INSTALL_CMD"]],
+                ["dpkg", "-L", "singularity-todo"],
+                [LAUNCHER, "--version"],
             ],
             runner.calls,
         )

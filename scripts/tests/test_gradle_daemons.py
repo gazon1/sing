@@ -67,8 +67,28 @@ def write_process(root: pathlib.Path, pid: str, args: list[str], start_ticks: in
     # The comm field may contain spaces, so the reader has to cut the prefix by
     # the last ")". Field 22 of the stat line — the start time — is the 20th
     # field after that prefix.
-    fields = ["S", "1", "1", "1", "0", "-1", "0", "0", "0", "0",
-              "10", "5", "0", "0", "20", "0", "1", "0", "0", str(start_ticks)]
+    fields = [
+        "S",
+        "1",
+        "1",
+        "1",
+        "0",
+        "-1",
+        "0",
+        "0",
+        "0",
+        "0",
+        "10",
+        "5",
+        "0",
+        "0",
+        "20",
+        "0",
+        "1",
+        "0",
+        "0",
+        str(start_ticks),
+    ]
     (directory / "stat").write_text(
         f"{pid} (java) " + " ".join(fields) + " 0 0\n", encoding="utf-8"
     )
@@ -119,8 +139,12 @@ class TableTest(unittest.TestCase):
 
     def test_the_age_is_read_from_the_start_time(self):
         """The start time is in ticks; the age is in seconds."""
-        write_process(self.root, "7", ["/usr/bin/java", DAEMON_CLASS, "9.9.1"],
-                      start_ticks=(100_000 - 3_600) * 100)
+        write_process(
+            self.root,
+            "7",
+            ["/usr/bin/java", DAEMON_CLASS, "9.9.1"],
+            start_ticks=(100_000 - 3_600) * 100,
+        )
         lines, _ = gradle_daemons.scan(self.root, 100_000, 100)
         self.assertIn("1h0m", lines[0])
 
@@ -129,8 +153,13 @@ class TableTest(unittest.TestCase):
         write_process(
             self.root,
             "11",
-            ["/usr/bin/java", "-cp", "/worktree/.gradle-user-home/cp/gradle.jar",
-             DAEMON_CLASS, "9.9.1"],
+            [
+                "/usr/bin/java",
+                "-cp",
+                "/worktree/.gradle-user-home/cp/gradle.jar",
+                DAEMON_CLASS,
+                "9.9.1",
+            ],
         )
         lines, _ = gradle_daemons.scan(self.root, 100_000, 100)
         self.assertIn("/worktree", lines[0])
@@ -204,8 +233,7 @@ class CommandLineTest(unittest.TestCase):
             self.assertNotIn(
                 fragment,
                 result.stdout,
-                f"the script dumped the raw command line ({fragment!r}): "
-                f"{result.stdout!r}",
+                f"the script dumped the raw command line ({fragment!r}): {result.stdout!r}",
             )
 
     def test_every_daemon_line_is_one_short_line(self):
@@ -213,7 +241,8 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         for line in result.stdout.splitlines():
             self.assertLess(
-                len(line), 200,
+                len(line),
+                200,
                 f"a daemon line is too long to be a summary: {line!r}",
             )
 

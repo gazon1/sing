@@ -17,6 +17,7 @@ So the rule under test is the distinction: *unused* is not *stale*. Stale means
 the generator is gone. These tests pin both halves, because a rule that only
 rejects the false positives stops catching the real event it exists for.
 """
+
 from __future__ import annotations
 
 import importlib.util
@@ -56,7 +57,8 @@ class StaleEntryRuleTest(unittest.TestCase):
         every entry beneath it as live.
         """
         self.assertGreater(
-            len(self.prefixes), 20,
+            len(self.prefixes),
+            20,
             "expected TestTags.kt to declare 20+ dynamic id generators, "
             f"parsed {len(self.prefixes)}",
         )

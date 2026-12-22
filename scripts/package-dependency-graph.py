@@ -206,8 +206,7 @@ def require_no_untracked_inputs(root: pathlib.Path, scanned: ScanResult) -> None
     if offending:
         joined = "\n".join(f"  {path}" for path in offending)
         raise ValueError(
-            "--write refuses untracked dependency-inventory inputs; commit them first:\n"
-            + joined,
+            "--write refuses untracked dependency-inventory inputs; commit them first:\n" + joined,
         )
 
 
@@ -384,11 +383,10 @@ def scan(root: pathlib.Path, model_path: pathlib.Path) -> ScanResult:
                     module=source_root.module,
                     source_set=source_root.source_set,
                     package=package_match.group(1),
-                    imports=tuple(
-                        match.group("path") for match in IMPORT_RE.finditer(executable)
-                    ),
+                    imports=tuple(match.group("path") for match in IMPORT_RE.finditer(executable)),
                     qualified_usages=tuple(
-                        match.group(0) for match in QUALIFIED_USAGE_RE.finditer(without_declarations)
+                        match.group(0)
+                        for match in QUALIFIED_USAGE_RE.finditer(without_declarations)
                     ),
                 ),
             )
@@ -540,11 +538,7 @@ def cut_candidates(
     for (kind, source_cluster, target_cluster), cut_edges in grouped.items():
         source_packages = {source for source, _ in cut_edges}
         target_packages = {target for _, target in cut_edges}
-        source_file_paths = {
-            path
-            for edge in cut_edges
-            for path in edges[edge].file_paths
-        }
+        source_file_paths = {path for edge in cut_edges for path in edges[edge].file_paths}
         source_files = [file for file in files if file.path in source_file_paths]
         target_files = [file for package in target_packages for file in files_by_package[package]]
         rows.append(
@@ -561,7 +555,10 @@ def cut_candidates(
                 source_sets=",".join(sorted({file.source_set for file in source_files})),
                 source_platforms=",".join(
                     sorted(
-                        {platform_constraints(file.module, file.source_set) for file in source_files},
+                        {
+                            platform_constraints(file.module, file.source_set)
+                            for file in source_files
+                        },
                     ),
                 ),
                 target_package_modules=",".join(sorted({file.module for file in target_files})),
@@ -570,7 +567,10 @@ def cut_candidates(
                 ),
                 target_package_platforms=",".join(
                     sorted(
-                        {platform_constraints(file.module, file.source_set) for file in target_files},
+                        {
+                            platform_constraints(file.module, file.source_set)
+                            for file in target_files
+                        },
                     ),
                 ),
             ),
@@ -723,9 +723,7 @@ def render(
 
     import_statements = sum(len(file.imports) for file in files)
     internal_imports = sum(
-        imported.startswith(f"{ROOT_PACKAGE}.")
-        for file in files
-        for imported in file.imports
+        imported.startswith(f"{ROOT_PACKAGE}.") for file in files for imported in file.imports
     )
     qualified_references = sum(len(file.qualified_usages) for file in files)
     core_refs = sum(row.references for row in cuts if row.kind == "core-to-feature")
@@ -782,9 +780,7 @@ def render(
     unresolved_rows = [
         f"{row.path}\t{row.source_package}\t{row.imported_fqn}" for row in unresolved
     ]
-    scc_rows = [
-        f"package\t{len(group)}\t{' '.join(group)}" for group in package_sccs
-    ] + [
+    scc_rows = [f"package\t{len(group)}\t{' '.join(group)}" for group in package_sccs] + [
         f"cluster\t{len(group)}\t{' '.join(group)}" for group in cluster_sccs
     ]
 

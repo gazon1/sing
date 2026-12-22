@@ -101,6 +101,7 @@ Exit codes:
   1 — findings, or a refused rewrite
   2 — the floor file could not be read or written
 """
+
 from __future__ import annotations
 
 import json
@@ -382,8 +383,7 @@ def cli(
                     json.dumps(
                         {
                             "findings": [
-                                {"kind": "floor not rewritten", "detail": error}
-                                for error in errors
+                                {"kind": "floor not rewritten", "detail": error} for error in errors
                             ],
                             "measured": measured,
                             "floor": recorded,
@@ -409,9 +409,7 @@ def cli(
         rises = [name for name in FLOORS if updated[name] > recorded[name]]
         if emit_json:
             click.echo(
-                json.dumps(
-                    {"findings": [], "measured": measured, "floor": updated}, indent=2
-                )
+                json.dumps({"findings": [], "measured": measured, "floor": updated}, indent=2)
             )
         elif not quiet:
             click.echo(
@@ -431,9 +429,7 @@ def cli(
 
     if emit_json:
         click.echo(
-            json.dumps(
-                {"findings": findings, "measured": measured, "floor": recorded}, indent=2
-            )
+            json.dumps({"findings": findings, "measured": measured, "floor": recorded}, indent=2)
         )
     elif not findings and not quiet:
         click.echo(

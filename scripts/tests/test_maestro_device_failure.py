@@ -14,6 +14,7 @@ Two defects made a whole E2E suite look broken while it measured nothing:
   death into the flow's JUnit report, not into the process's stderr, so a runner
   that reads stderr alone never retries what it should have retried.
 """
+
 from __future__ import annotations
 
 import dataclasses
@@ -93,9 +94,7 @@ class JUnitReportReadingTest(unittest.TestCase):
 
     def test_a_missing_report_is_not_a_dead_device(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertFalse(
-                junit_reports_device_failure(pathlib.Path(tmp) / "never-written.xml")
-            )
+            self.assertFalse(junit_reports_device_failure(pathlib.Path(tmp) / "never-written.xml"))
 
 
 class StderrReadingTest(unittest.TestCase):
@@ -124,9 +123,7 @@ class InstallBuildTest(unittest.TestCase):
             cp.stderr = ""
             return cp
 
-        with unittest.mock.patch(
-            "emulator.maestro._device._subprocess_run", fake_run
-        ):
+        with unittest.mock.patch("emulator.maestro._device._subprocess_run", fake_run):
             gradle_install_debug("emulator-5554")
 
         self.assertEqual(len(captured), 1)
@@ -196,10 +193,12 @@ class RunnerReadsTheReportTest(unittest.TestCase):
         Without reading the report this is a broken flow: counted, not retried,
         and the suite reports a defect that is really a device that fell over.
         """
-        deps = _deps([
-            _DEAD_DEVICE_REPORT,
-            "<testsuites><testsuite name='Test Suite' tests='1' failures='0'/></testsuites>",
-        ])
+        deps = _deps(
+            [
+                _DEAD_DEVICE_REPORT,
+                "<testsuites><testsuite name='Test Suite' tests='1' failures='0'/></testsuites>",
+            ]
+        )
         flow = ROOT / "Maestro/flows/smoke/01-launch-today.yaml"
 
         with unittest.mock.patch("emulator.maestro._runner.time.sleep", lambda _s: None):
@@ -350,7 +349,7 @@ class InstallRecoveryTest(unittest.TestCase):
             adb_on=lambda s, *a, **kw: "",
             reset_adb_server=lambda: None,
             wait_for_app_resumed=lambda s, t=20: True,
-        wait_for_main_activity_resumed=lambda s, t=30: True,
+            wait_for_main_activity_resumed=lambda s, t=30: True,
             cleanup_run_fixtures=lambda *a, **kw: None,
             capture_artifacts=lambda *a, **kw: None,
             git_sha=lambda deps: "abc123def456",
@@ -404,7 +403,7 @@ class ALostDeviceStopsTheRunTest(unittest.TestCase):
             adb_on=lambda s, *a, **kw: "",
             reset_adb_server=lambda: None,
             wait_for_app_resumed=lambda s, t=20: True,
-        wait_for_main_activity_resumed=lambda s, t=30: True,
+            wait_for_main_activity_resumed=lambda s, t=30: True,
             cleanup_run_fixtures=lambda *a, **kw: None,
             capture_artifacts=lambda *a, **kw: None,
             probe_device_health=lambda s: DeviceHealth("gone", "the test says so"),

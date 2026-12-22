@@ -69,7 +69,7 @@ class VerifyProductionRollbackTest(unittest.TestCase):
                 fake.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
             else:
                 fake.write_text(
-                    '#!/usr/bin/env bash\n'
+                    "#!/usr/bin/env bash\n"
                     '[ "${FAKE_DNF_FAIL:-}" != true ] || exit 1\n'
                     '[ -z "${FAKE_DNF_ARGS_FILE:-}" ] || printf "%s\\n" "$@" > "$FAKE_DNF_ARGS_FILE"\n',
                     encoding="utf-8",
@@ -123,9 +123,7 @@ class VerifyProductionRollbackTest(unittest.TestCase):
         self.assertIn("production rollback is live", result.stdout)
 
     def test_the_public_key_is_compared_with_the_backup(self):
-        (self.remote / "RPM-GPG-KEY-singularity").write_text(
-            "different-key\n", encoding="utf-8"
-        )
+        (self.remote / "RPM-GPG-KEY-singularity").write_text("different-key\n", encoding="utf-8")
         result = self.run_script(FAKE_FAILED_RPM_STATUS="404")
         self.assertEqual(1, result.returncode)
         self.assertIn("saved production tree", result.stderr)
@@ -151,18 +149,14 @@ class VerifyProductionRollbackTest(unittest.TestCase):
         self.assertIn("metadata checksum mismatch", result.stderr)
 
     def test_dnf_makecache_failure_fails(self):
-        result = self.run_script(
-            FAKE_FAILED_RPM_STATUS="404", FAKE_DNF_FAIL="true"
-        )
+        result = self.run_script(FAKE_FAILED_RPM_STATUS="404", FAKE_DNF_FAIL="true")
         self.assertEqual(1, result.returncode)
         self.assertIn("production rollback was not confirmed", result.stderr)
         self.assertIn("dnf makecache failed", result.stderr)
 
     def test_dnf_is_forced_to_use_the_restored_repository_only(self):
         args_file = self.root / "dnf-args"
-        result = self.run_script(
-            FAKE_FAILED_RPM_STATUS="404", FAKE_DNF_ARGS_FILE=str(args_file)
-        )
+        result = self.run_script(FAKE_FAILED_RPM_STATUS="404", FAKE_DNF_ARGS_FILE=str(args_file))
         self.assertEqual(0, result.returncode, result.stderr)
         args = args_file.read_text(encoding="utf-8")
         self.assertIn("--disablerepo=*", args)

@@ -47,10 +47,10 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 POLL_INTERVAL_SECONDS = 2.0
 
 #: The prefix of the Gradle output lines that name the running task.
-TASK_LINE_PREFIX = '> Task '
+TASK_LINE_PREFIX = "> Task "
 
 #: The marker of the summary line Gradle prints when it is done.
-ACTIONABLE_MARKER = 'actionable tasks:'
+ACTIONABLE_MARKER = "actionable tasks:"
 
 
 def last_task_line(text: str) -> str:
@@ -59,7 +59,7 @@ def last_task_line(text: str) -> str:
     @param text the build output so far.
     @return the line, or an empty string when the output names no task yet.
     """
-    last = ''
+    last = ""
     for line in text.splitlines():
         if line.startswith(TASK_LINE_PREFIX):
             last = line
@@ -72,7 +72,7 @@ def actionable_summary_line(text: str) -> str:
     @param text the build output.
     @return the line, or an empty string when the build printed none.
     """
-    last = ''
+    last = ""
     for line in text.splitlines():
         if ACTIONABLE_MARKER in line:
             last = line
@@ -89,7 +89,7 @@ def format_progress(elapsed_seconds: int, task: str) -> str:
     @param task the most recent task line, possibly empty.
     @return the line to write to stderr.
     """
-    return f'\r\033[K[{elapsed_seconds}s] {task}'
+    return f"\r\033[K[{elapsed_seconds}s] {task}"
 
 
 def read_log(path: pathlib.Path) -> str:
@@ -99,9 +99,9 @@ def read_log(path: pathlib.Path) -> str:
     @return the text of the log, empty when it cannot be read.
     """
     try:
-        return path.read_text(encoding='utf-8', errors='replace')
+        return path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return ''
+        return ""
 
 
 def run_build(
@@ -129,7 +129,7 @@ def run_build(
     """
     out = sys.stdout if stdout is None else stdout
     err = sys.stderr if stderr is None else stderr
-    with open(log_path, 'w', encoding='utf-8') as log:
+    with open(log_path, "w", encoding="utf-8") as log:
         process = subprocess.Popen(
             list(command),
             cwd=cwd,
@@ -147,12 +147,12 @@ def run_build(
             time.sleep(poll_interval)
         code = process.wait()
 
-    err.write('\n')
-    err.write(f'--- gw finished (exit {code}) ---\n')
+    err.write("\n")
+    err.write(f"--- gw finished (exit {code}) ---\n")
     output = read_log(log_path)
     summary = actionable_summary_line(output)
     if summary:
-        err.write(f'{summary}\n')
+        err.write(f"{summary}\n")
     out.write(output)
     out.flush()
     return code
@@ -169,8 +169,8 @@ def make_log_path(directory: str | None = None) -> pathlib.Path:
     @param directory the directory the log is created in, or None for TMPDIR.
     @return the path of the new log file.
     """
-    target = directory or os.environ.get('TMPDIR') or '/tmp'
-    handle, name = tempfile.mkstemp(prefix='gw-progress-', suffix='.log', dir=target)
+    target = directory or os.environ.get("TMPDIR") or "/tmp"
+    handle, name = tempfile.mkstemp(prefix="gw-progress-", suffix=".log", dir=target)
     os.close(handle)
     return pathlib.Path(name)
 
@@ -207,9 +207,9 @@ def main() -> int:
 
     @return the exit code of the build.
     """
-    command = [str(ROOT / 'gw'), *sys.argv[1:]]
+    command = [str(ROOT / "gw"), *sys.argv[1:]]
     return run_and_clean(command, ROOT)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     sys.exit(main())

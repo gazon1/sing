@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Fail if a TagEntity(...) construction omits nameNormalized."""
+
 import pathlib
 import re
 import sys
@@ -24,9 +25,9 @@ for p in pathlib.Path(".").rglob("*.kt"):
                 if depth == 0:
                     break
             j += 1
-        block = text[i:j+1]
+        block = text[i : j + 1]
         # skip data class definition
-        if "data class TagEntity" in text[max(0,start-20):start+20]:
+        if "data class TagEntity" in text[max(0, start - 20) : start + 20]:
             continue
         if "nameNormalized" not in block:
             line = text[:start].count("\n") + 1

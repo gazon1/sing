@@ -1,4 +1,5 @@
 """emulator._cli — Click CLI entry point with loguru structured logging."""
+
 from __future__ import annotations
 
 import os
@@ -34,6 +35,7 @@ class EmulatorDeps:
     ``acquire_fn`` is the acquisition function (default: ``_startup.acquire_device``).
     All other fields mirror the ``Config`` fields the CLI applies overrides to.
     """
+
     # The actual implementation is imported lazily to avoid a module-level cycle.
     # Tests substitute a fake ``acquire_fn`` that returns a pre-built Acquisition.
     acquire_fn: callable = None  # type: ignore[assignment]
@@ -48,6 +50,7 @@ class EmulatorDeps:
         if self.acquire_fn is None:
             # Lazy import to avoid cycle with emulator._startup
             from emulator import _startup
+
             self.acquire_fn = _startup.acquire_device
 
 
@@ -74,6 +77,7 @@ _emulator_deps: EmulatorDeps = EmulatorDeps(
 
 # ── Click command ──────────────────────────────────────────────────────────────
 
+
 @click.command(
     help=(
         "Ensure a usable Android device is available; print its serial on stdout.\n\n"
@@ -86,19 +90,31 @@ _emulator_deps: EmulatorDeps = EmulatorDeps(
     ),
 )
 @click.option(
-    "--avd", "-a", "avd", default=None,
+    "--avd",
+    "-a",
+    "avd",
+    default=None,
     help=f"AVD name (default: from deps, also set via AVD env var)",
 )
 @click.option(
-    "--serial", "-s", "serial", default=None,
+    "--serial",
+    "-s",
+    "serial",
+    default=None,
     help="pin a specific device serial (also set via SERIAL env var)",
 )
 @click.option(
-    "--timeout", "-t", "timeout", type=int, default=None,
+    "--timeout",
+    "-t",
+    "timeout",
+    type=int,
+    default=None,
     help=f"boot timeout in seconds (default: from deps, also set via EMULATOR_TIMEOUT env var)",
 )
 @click.option(
-    "--verbose", "-v", is_flag=True,
+    "--verbose",
+    "-v",
+    is_flag=True,
     help="print detailed progress to stderr",
 )
 @click.pass_context

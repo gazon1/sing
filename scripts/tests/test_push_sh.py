@@ -33,60 +33,62 @@ import tempfile
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
-SCRIPT = REPO_ROOT / 'scripts' / 'push.sh'
-sys.path.insert(0, str(REPO_ROOT / 'scripts' / 'src'))
+SCRIPT = REPO_ROOT / "scripts" / "push.sh"
+sys.path.insert(0, str(REPO_ROOT / "scripts" / "src"))
 
 from sgate.gatekit.gitenv import tree_env as _clean_git_env  # noqa: E402
 
 
 class PushShTest(unittest.TestCase):
-
     """The wrapper must not lie about the push."""
 
     def setUp(self) -> None:
-        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix='push-sh-'))
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="push-sh-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
-        self.remote = self.tmp / 'remote.git'
+        self.remote = self.tmp / "remote.git"
         self.remote.mkdir()
         subprocess.run(
-            ['git', 'init', '-q', '--bare', '-b', 'main', str(self.remote)],
+            ["git", "init", "-q", "--bare", "-b", "main", str(self.remote)],
             check=True,
             env=_clean_git_env(),
         )
 
-        self.clone = self.tmp / 'clone'
+        self.clone = self.tmp / "clone"
         self.clone.mkdir()
         subprocess.run(
-            ['git', 'init', '-q', '-b', 'main', str(self.clone)],
+            ["git", "init", "-q", "-b", "main", str(self.clone)],
             check=True,
             env=_clean_git_env(),
         )
         # Local config only — the developer's global git config is not read
         # for identity here, and nothing global is written.
         for key, value in (
-            ('user.email', 'push-sh@example.invalid'),
-            ('user.name', 'push sh test'),
-            ('commit.gpgsign', 'false'),
+            ("user.email", "push-sh@example.invalid"),
+            ("user.name", "push sh test"),
+            ("commit.gpgsign", "false"),
         ):
             subprocess.run(
-                ['git', 'config', '--local', key, value],
+                ["git", "config", "--local", key, value],
                 cwd=self.clone,
                 check=True,
                 env=_clean_git_env(),
             )
         subprocess.run(
-            ['git', 'remote', 'add', 'origin', str(self.remote)],
+            ["git", "remote", "add", "origin", str(self.remote)],
             cwd=self.clone,
             check=True,
             env=_clean_git_env(),
         )
-        (self.clone / 'file.txt').write_text('hello\n', encoding='utf-8')
+        (self.clone / "file.txt").write_text("hello\n", encoding="utf-8")
         subprocess.run(
-            ['git', 'add', 'file.txt'], cwd=self.clone, check=True, env=_clean_git_env(),
+            ["git", "add", "file.txt"],
+            cwd=self.clone,
+            check=True,
+            env=_clean_git_env(),
         )
         subprocess.run(
-            ['git', 'commit', '-q', '-m', 'initial'],
+            ["git", "commit", "-q", "-m", "initial"],
             cwd=self.clone,
             check=True,
             env=_clean_git_env(),
@@ -94,7 +96,7 @@ class PushShTest(unittest.TestCase):
 
     def _run(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
-            ['bash', str(SCRIPT), *args],
+            ["bash", str(SCRIPT), *args],
             cwd=self.clone,
             capture_output=True,
             text=True,
@@ -103,12 +105,13 @@ class PushShTest(unittest.TestCase):
     def _log_path(self, result: subprocess.CompletedProcess) -> pathlib.Path:
         """The log file the script printed the path of."""
         paths = [
-            line.split(':', 1)[1].strip()
+            line.split(":", 1)[1].strip()
             for line in result.stdout.splitlines()
-            if line.startswith('push log:')
+            if line.startswith("push log:")
         ]
         self.assertEqual(
-            1, len(paths),
+            1,
+            len(paths),
             f"the script did not print exactly one log path: {result.stdout!r}",
         )
         path = pathlib.Path(paths[0])
@@ -118,57 +121,59 @@ class PushShTest(unittest.TestCase):
         return path
 
     def test_a_successful_push_exits_zero_and_says_so(self):
-        result = self._run('origin', 'main')
+        result = self._run("origin", "main")
         self.assertEqual(
-            0, result.returncode,
+            0,
+            result.returncode,
             f"a successful push must exit 0: {result.stdout!r} {result.stderr!r}",
         )
-        self.assertIn('git push exit code: 0', result.stdout)
+        self.assertIn("git push exit code: 0", result.stdout)
 
     def test_the_log_file_it_printed_exists_and_holds_git_output(self):
-        result = self._run('origin', 'main')
+        result = self._run("origin", "main")
         self.assertEqual(0, result.returncode, result.stdout)
         log = self._log_path(result)
         self.assertTrue(log.exists(), f"the printed log file does not exist: {log}")
-        text = log.read_text(encoding='utf-8', errors='replace')
+        text = log.read_text(encoding="utf-8", errors="replace")
         self.assertTrue(
             text.strip(),
             "the log file is empty: git's output was not captured",
         )
         # The pushed branch is named in git's own output.
-        self.assertIn('main', text)
+        self.assertIn("main", text)
 
     def test_a_failed_push_exits_non_zero_with_git_own_code(self):
         """The wrapper's code must be git's code, not the reader's."""
         expected = subprocess.run(
-            ['git', 'push', 'no-such-remote', 'main'],
+            ["git", "push", "no-such-remote", "main"],
             cwd=self.clone,
             capture_output=True,
             text=True,
         )
         self.assertNotEqual(
-            0, expected.returncode,
+            0,
+            expected.returncode,
             "git unexpectedly succeeded against a remote that does not exist",
         )
-        result = self._run('no-such-remote', 'main')
+        result = self._run("no-such-remote", "main")
         self.assertNotEqual(0, result.returncode)
         self.assertEqual(
             expected.returncode,
             result.returncode,
             f"the wrapper lost git's exit code: {result.stdout!r}",
         )
-        self.assertIn(f'git push exit code: {expected.returncode}', result.stdout)
+        self.assertIn(f"git push exit code: {expected.returncode}", result.stdout)
 
     def test_a_failed_push_still_writes_its_log(self):
-        result = self._run('no-such-remote', 'main')
+        result = self._run("no-such-remote", "main")
         self.assertNotEqual(0, result.returncode)
         log = self._log_path(result)
         self.assertTrue(log.exists(), f"the printed log file does not exist: {log}")
         self.assertTrue(
-            log.read_text(encoding='utf-8', errors='replace').strip(),
+            log.read_text(encoding="utf-8", errors="replace").strip(),
             "the log of a failed push is empty: git's complaint was lost",
         )
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

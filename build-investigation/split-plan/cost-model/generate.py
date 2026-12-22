@@ -30,14 +30,20 @@ def average_file_lines(repo_root):
             for name in names:
                 if name.endswith(".kt"):
                     total_files += 1
-                    with open(os.path.join(dirpath, name), encoding="utf-8", errors="replace") as handle:
+                    with open(
+                        os.path.join(dirpath, name), encoding="utf-8", errors="replace"
+                    ) as handle:
                         total_lines += sum(1 for _ in handle)
     return max(60, total_lines // max(total_files, 1))
 
 
 def file_text(index, target_lines, compose, module="a", serializable=False):
     """One class of ordinary Kotlin, about `target_lines` long, deterministic for a given index."""
-    lines = ["package standb", "import stand.Holder0", ""] if module == "b" else ["package stand", ""]
+    lines = (
+        ["package standb", "import stand.Holder0", ""]
+        if module == "b"
+        else ["package stand", ""]
+    )
     if compose and module == "a":
         lines.append("import androidx.compose.runtime.Composable")
         lines.append("import androidx.compose.runtime.mutableStateOf")
@@ -64,9 +70,11 @@ def file_text(index, target_lines, compose, module="a", serializable=False):
             "",
         ]
     if module == "b":
-        lines.append(f"    fun usesModuleA(): String = Holder0(seed).describe() + \"-b{index}\"")
+        lines.append(
+            f'    fun usesModuleA(): String = Holder0(seed).describe() + "-b{index}"'
+        )
     else:
-        lines.append(f"    fun describe(): String = \"holder-{index}\"")
+        lines.append(f'    fun describe(): String = "holder-{index}"')
     lines.append("}")
     lines.append("")
     if compose and module == "a":
@@ -107,7 +115,9 @@ def generate(size, target_lines, compose, module="a", serializable=False):
         written += 1
     actual = sorted(name for name in os.listdir(OUT) if name.endswith(".kt"))
     if len(actual) != size or written != size:
-        raise SystemExit(f"self-check failed: wrote {written}, found {len(actual)}, asked for {size}")
+        raise SystemExit(
+            f"self-check failed: wrote {written}, found {len(actual)}, asked for {size}"
+        )
     return actual
 
 
@@ -158,8 +168,11 @@ def signature(apply_it):
         text = open(target, encoding="utf-8").read()
         with open(original, "w", encoding="utf-8") as handle:
             handle.write(text)
-        edited = text.replace("    fun describe(): String",
-                              "    fun extraValue(): Int = seed\n\n    fun describe(): String", 1)
+        edited = text.replace(
+            "    fun describe(): String",
+            "    fun extraValue(): Int = seed\n\n    fun describe(): String",
+            1,
+        )
         if edited == text:
             raise SystemExit("self-check failed: the signature edit matched nothing")
         with open(target, "w", encoding="utf-8") as handle:
@@ -179,7 +192,9 @@ def main():
     parser.add_argument("--compose", action="store_true")
     parser.add_argument("--serializable", action="store_true")
     parser.add_argument("--module", choices=["a", "b"], default="a")
-    parser.add_argument("--repo-root", default=os.path.abspath(os.path.join(HERE, "..", "..", "..")))
+    parser.add_argument(
+        "--repo-root", default=os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+    )
     args = parser.parse_args()
 
     if args.edit:
@@ -198,7 +213,9 @@ def main():
         parser.error("--size is required unless --edit/--revert")
     target = average_file_lines(args.repo_root)
     names = generate(args.size, target, args.compose, args.module, args.serializable)
-    print(f"generated {len(names)} files of ~{target} lines under {out_dir(args.module)}")
+    print(
+        f"generated {len(names)} files of ~{target} lines under {out_dir(args.module)}"
+    )
     return 0
 
 

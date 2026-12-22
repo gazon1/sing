@@ -21,7 +21,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import frame_time_evidence  # noqa: E402  — one owner of the rule of a complete report
 
 ROOT = Path(__file__).resolve().parent.parent
-EVIDENCE = ROOT / "docs" / "architecture" / "frame-time-evidence" / "android-phone-frame-time-report.json"
+EVIDENCE = (
+    ROOT / "docs" / "architecture" / "frame-time-evidence" / "android-phone-frame-time-report.json"
+)
 
 
 def main(argv: list[str]) -> int:
@@ -56,7 +58,9 @@ def main(argv: list[str]) -> int:
     print(f"written {args.out}")
     for name, scenario in report["scenarios"].items():
         aggregate = scenario.get("summary", {})
-        versions = sorted({sample.get("appVersionName", "?") for sample in scenario.get("samples", [])})
+        versions = sorted(
+            {sample.get("appVersionName", "?") for sample in scenario.get("samples", [])}
+        )
         print(
             f"  {name}: frames/run={aggregate.get('framesPerRunMedian')} "
             f"janky/run={aggregate.get('jankyFramesPerRunMedian')} "

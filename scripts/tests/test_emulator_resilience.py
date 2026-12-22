@@ -13,6 +13,7 @@ several failures at once.
 So the device layer has to answer three questions apart: is the device gone, is
 it slow, and is an emulator process running at all.
 """
+
 from __future__ import annotations
 
 import os
@@ -61,9 +62,7 @@ class RunDetailedTest(unittest.TestCase):
         self.assertIn("no devices", outcome.stderr)
 
     def test_a_missing_binary_is_a_failure_and_not_a_timeout(self) -> None:
-        with unittest.mock.patch(
-            "emulator._device.subprocess.run", side_effect=OSError("no adb")
-        ):
+        with unittest.mock.patch("emulator._device.subprocess.run", side_effect=OSError("no adb")):
             outcome = try_run_detailed(["adb", "devices"], timeout=5)
 
         self.assertFalse(outcome.ok)
@@ -119,18 +118,14 @@ class AdbRetryTest(unittest.TestCase):
 class HealthTest(unittest.TestCase):
     def test_a_device_that_answers_is_alive(self) -> None:
         outcome = CommandOutcome(True, "ping", "", 0, False)
-        with unittest.mock.patch(
-            "emulator._device.adb_outcome", return_value=outcome
-        ):
+        with unittest.mock.patch("emulator._device.adb_outcome", return_value=outcome):
             health = probe_device_health("emulator-5554")
 
         self.assertEqual("alive", health.state)
 
     def test_a_device_that_does_not_answer_in_time_is_slow_and_not_gone(self) -> None:
         outcome = CommandOutcome(False, "", "", None, True)
-        with unittest.mock.patch(
-            "emulator._device.adb_outcome", return_value=outcome
-        ):
+        with unittest.mock.patch("emulator._device.adb_outcome", return_value=outcome):
             health = probe_device_health("emulator-5554")
 
         self.assertEqual("slow", health.state)
@@ -138,9 +133,7 @@ class HealthTest(unittest.TestCase):
 
     def test_a_device_adb_does_not_know_is_gone(self) -> None:
         outcome = CommandOutcome(False, "", "error: device 'x' not found", 1, False)
-        with unittest.mock.patch(
-            "emulator._device.adb_outcome", return_value=outcome
-        ):
+        with unittest.mock.patch("emulator._device.adb_outcome", return_value=outcome):
             health = probe_device_health("emulator-5554")
 
         self.assertEqual("gone", health.state)
@@ -159,9 +152,7 @@ class DeviceAliveTest(unittest.TestCase):
         sees a healthy device that cannot serve one command.
         """
         outcome = CommandOutcome(True, "device", "", 0, False)
-        with unittest.mock.patch(
-            "emulator._device.adb_outcome", return_value=outcome
-        ) as call:
+        with unittest.mock.patch("emulator._device.adb_outcome", return_value=outcome) as call:
             self.assertTrue(device_alive("emulator-5554"))
 
         self.assertIn("shell", call.call_args.args)

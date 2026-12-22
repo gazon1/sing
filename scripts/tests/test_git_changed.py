@@ -1,4 +1,5 @@
 """Tests for the git_changed helper — the changed files of a tree."""
+
 import importlib.util
 import pathlib
 import subprocess
@@ -23,6 +24,7 @@ def _load(name, path):
 
 
 git_changed = _load("git_changed_phase12", SCRIPTS / "git_changed.py")
+
 
 def _git(repo, *args):
     return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
@@ -67,9 +69,7 @@ class GitChangedTest(unittest.TestCase):
             (root / "a.md").write_text("x")
             _git(root, "add", "a.md")
             (root / "a.md").unlink()  # staged, but the file is gone from the tree
-            out = git_changed.changed_paths(
-                "origin/main", staged_only=True, root=root, cwd=root
-            )
+            out = git_changed.changed_paths("origin/main", staged_only=True, root=root, cwd=root)
         self.assertEqual(out, [])
 
     def test_a_rename_is_reported_under_its_new_name(self):
@@ -124,6 +124,7 @@ class GitChangedTest(unittest.TestCase):
                 "origin/nope", pathspec=("*.md",), root=root, cwd=root, require_base=False
             )
         self.assertEqual(out, [name])
+
 
 if __name__ == "__main__":
     unittest.main()

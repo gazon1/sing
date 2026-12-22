@@ -102,7 +102,7 @@ def start_ticks(proc_root: pathlib.Path, pid: str) -> int:
     marker = text.rfind(")")
     if marker < 0:
         return 0
-    fields = text[marker + 1:].split()
+    fields = text[marker + 1 :].split()
     if len(fields) < 20:
         return 0
     try:

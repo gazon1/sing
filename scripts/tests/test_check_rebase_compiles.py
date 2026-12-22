@@ -62,9 +62,7 @@ FEATURE_DI_FILE = (
     "shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/di/TasksDiModule.kt"
 )
 CORE_DI_FILE = "shared/src/commonMain/kotlin/com/singularity/todo/core/di/CoreDiModule.kt"
-COROUTINES_FILE = (
-    "shared/src/commonMain/kotlin/com/singularity/todo/core/coroutines/Scopes.kt"
-)
+COROUTINES_FILE = "shared/src/commonMain/kotlin/com/singularity/todo/core/coroutines/Scopes.kt"
 PLAIN_FILE = "shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/Task.kt"
 
 
@@ -155,22 +153,32 @@ class ChangedFilesTest(unittest.TestCase):
         )
 
     def test_with_an_upstream_the_diff_against_it_is_the_changed_set(self):
-        run_cmd, _calls = self._stub_git({
-            ("git", "rev-parse"): (0, "origin/main\n"),
-            ("git", "diff", "--name-only", "HEAD@{upstream}", "HEAD"): (0, FEATURE_DI_FILE + "\n"),
-            ("git", "diff", "--name-only", "HEAD"): (0, ""),
-        })
+        run_cmd, _calls = self._stub_git(
+            {
+                ("git", "rev-parse"): (0, "origin/main\n"),
+                ("git", "diff", "--name-only", "HEAD@{upstream}", "HEAD"): (
+                    0,
+                    FEATURE_DI_FILE + "\n",
+                ),
+                ("git", "diff", "--name-only", "HEAD"): (0, ""),
+            }
+        )
         with unittest.mock.patch.object(rebase, "run_cmd", run_cmd):
             changed = rebase.changed_files_since_upstream(quiet=True)
         self.assertEqual([FEATURE_DI_FILE], changed)
 
     def test_uncommitted_changes_are_included(self):
         """The gate runs on a dirty tree before pushing."""
-        run_cmd, _calls = self._stub_git({
-            ("git", "rev-parse"): (0, "origin/main\n"),
-            ("git", "diff", "--name-only", "HEAD@{upstream}", "HEAD"): (0, FEATURE_DI_FILE + "\n"),
-            ("git", "diff", "--name-only", "HEAD"): (0, PLAIN_FILE + "\n"),
-        })
+        run_cmd, _calls = self._stub_git(
+            {
+                ("git", "rev-parse"): (0, "origin/main\n"),
+                ("git", "diff", "--name-only", "HEAD@{upstream}", "HEAD"): (
+                    0,
+                    FEATURE_DI_FILE + "\n",
+                ),
+                ("git", "diff", "--name-only", "HEAD"): (0, PLAIN_FILE + "\n"),
+            }
+        )
         with unittest.mock.patch.object(rebase, "run_cmd", run_cmd):
             changed = rebase.changed_files_since_upstream(quiet=True)
         self.assertEqual([FEATURE_DI_FILE, PLAIN_FILE], changed)

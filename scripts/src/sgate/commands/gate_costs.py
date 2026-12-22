@@ -44,6 +44,7 @@ Exit codes:
   2 = I/O error (the measurement or the baseline could not be read)
   3 = configuration error (the published document could not be written)
 """
+
 from __future__ import annotations
 
 import json
@@ -305,7 +306,6 @@ The block below is generated. A hand-edited number is a failing gate, not a fact
     return header + _render_block(baseline) + footer
 
 
-
 def _render_block(baseline: dict[str, object]) -> list[str]:
     """The generated block: the medians, per gate and per step."""
     lines: list[str] = []
@@ -505,7 +505,9 @@ def compare(measurement: dict[str, object], baseline: dict[str, object]) -> dict
             continue
         for name in sorted(measured):
             current = measured[name]
-            baseline_entry = baseline_entries.get(name) if isinstance(baseline_entries, dict) else None
+            baseline_entry = (
+                baseline_entries.get(name) if isinstance(baseline_entries, dict) else None
+            )
             median = baseline_entry.get("medianMs") if isinstance(baseline_entry, dict) else None
             if not isinstance(median, (int, float)) or median <= 0:
                 verdict = "new"
@@ -587,13 +589,20 @@ def read_ci_run(repository: str = CI_REPOSITORY) -> dict[str, object] | None:
     price for something that was never measured.
     """
     listed = _gh(
-        "run", "list",
-        "--repo", repository,
-        "--workflow", "ci.yml",
-        "--branch", CI_BRANCH,
-        "--limit", "1",
-        "--status", "completed",
-        "--json", "databaseId,url,createdAt,conclusion",
+        "run",
+        "list",
+        "--repo",
+        repository,
+        "--workflow",
+        "ci.yml",
+        "--branch",
+        CI_BRANCH,
+        "--limit",
+        "1",
+        "--status",
+        "completed",
+        "--json",
+        "databaseId,url,createdAt,conclusion",
     )
     if listed is None:
         return None
@@ -608,9 +617,13 @@ def read_ci_run(repository: str = CI_REPOSITORY) -> dict[str, object] | None:
         return None
 
     detailed = _gh(
-        "run", "view", str(run.get("databaseId", "")),
-        "--repo", repository,
-        "--json", "jobs",
+        "run",
+        "view",
+        str(run.get("databaseId", "")),
+        "--repo",
+        repository,
+        "--json",
+        "jobs",
     )
     jobs: dict[str, int] = {}
     if detailed is not None:
@@ -709,8 +722,7 @@ def _coverage_cost_header(
         for population in sorted(measured)
     )
     against = (
-        f" — against {_format_ms(uninstrumented_ms)} for the uninstrumented "
-        "`:shared:jvmTest`"
+        f" — against {_format_ms(uninstrumented_ms)} for the uninstrumented `:shared:jvmTest`"
         if uninstrumented_ms
         else ""
     )
@@ -777,7 +789,9 @@ def write_coverage_costs(
 
 
 @click.command("gate-costs")
-@click.option("--record", is_flag=True, help="Record the measured cycle into the committed baseline.")
+@click.option(
+    "--record", is_flag=True, help="Record the measured cycle into the committed baseline."
+)
 @click.option(
     "--record-ci",
     is_flag=True,
@@ -789,7 +803,9 @@ def write_coverage_costs(
     help="Also measure the instrumented coverage run, once per population (slow: about an hour).",
 )
 @click.option("--render", is_flag=True, help="Render the published document from the baseline.")
-@click.option("--check", is_flag=True, help="Fail if the published document is not what the baseline says.")
+@click.option(
+    "--check", is_flag=True, help="Fail if the published document is not what the baseline says."
+)
 @click.option("--json", "emit_json", is_flag=True, help="Emit machine-readable output to stdout.")
 def gate_costs(
     record: bool,
@@ -835,12 +851,16 @@ def gate_costs(
         write_baseline(recorded)
         write_document(render_document(recorded))
         if emit_json:
-            click.echo(json.dumps({
-                "passed": True,
-                "status": "recorded",
-                "runId": run.get("runId"),
-                "jobs": len(run.get("jobs", {})),
-            }))
+            click.echo(
+                json.dumps(
+                    {
+                        "passed": True,
+                        "status": "recorded",
+                        "runId": run.get("runId"),
+                        "jobs": len(run.get("jobs", {})),
+                    }
+                )
+            )
         else:
             logger.info("recorded the last CI run and re-rendered the published page")
         raise SystemExit(CLEAN)
@@ -851,22 +871,30 @@ def gate_costs(
         current = path.read_text(encoding="utf-8") if path.is_file() else ""
         if current != expected:
             if emit_json:
-                click.echo(json.dumps({
-                    "passed": False,
-                    "status": "outdated",
-                    "path": str(path),
-                }))
+                click.echo(
+                    json.dumps(
+                        {
+                            "passed": False,
+                            "status": "outdated",
+                            "path": str(path),
+                        }
+                    )
+                )
             else:
                 logger.error(
                     f"{path} is not what the baseline says — run `sgate gate-costs --record`"
                 )
             raise SystemExit(VALIDATION_FAILURE)
         if emit_json:
-            click.echo(json.dumps({
-                "passed": True,
-                "status": "current",
-                "path": str(path),
-            }))
+            click.echo(
+                json.dumps(
+                    {
+                        "passed": True,
+                        "status": "current",
+                        "path": str(path),
+                    }
+                )
+            )
         else:
             logger.info(f"{path} is current")
         raise SystemExit(CLEAN)
@@ -896,11 +924,15 @@ def gate_costs(
         write_baseline(recorded)
         write_document(render_document(recorded))
         if emit_json:
-            click.echo(json.dumps({
-                "passed": True,
-                "status": "recorded",
-                "steps": len(recorded.get("steps", {})),
-            }))
+            click.echo(
+                json.dumps(
+                    {
+                        "passed": True,
+                        "status": "recorded",
+                        "steps": len(recorded.get("steps", {})),
+                    }
+                )
+            )
         else:
             logger.info("recorded the measured cycle and re-rendered the published page")
         raise SystemExit(CLEAN)
@@ -915,12 +947,18 @@ def gate_costs(
 
     verdict = compare(measurement, baseline)
     if emit_json:
-        click.echo(json.dumps({
-            "passed": True,
-            "measurement": measurement,
-            "comparable": verdict["comparable"],
-            "findings": verdict["findings"],
-        }, indent=2, sort_keys=True))
+        click.echo(
+            json.dumps(
+                {
+                    "passed": True,
+                    "measurement": measurement,
+                    "comparable": verdict["comparable"],
+                    "findings": verdict["findings"],
+                },
+                indent=2,
+                sort_keys=True,
+            )
+        )
         raise SystemExit(CLEAN)
 
     _print_report(measurement, baseline, verdict)
@@ -988,15 +1026,16 @@ def _print_report(
     elif not verdict["comparable"]:
         lines.append("")
         lines.append(
-            "The baseline was measured in a different environment, so the comparison "
-            "says nothing:"
+            "The baseline was measured in a different environment, so the comparison says nothing:"
         )
         for difference in verdict.get("differences", []):
             lines.append(f"  {difference}")
     slower = verdict["slower"]
     if slower:
         lines.append("")
-        lines.append(f"{len(slower)} measurement(s) are more than {REGRESSION_FACTOR}x the baseline.")
+        lines.append(
+            f"{len(slower)} measurement(s) are more than {REGRESSION_FACTOR}x the baseline."
+        )
     print("\n".join(lines))
 
 

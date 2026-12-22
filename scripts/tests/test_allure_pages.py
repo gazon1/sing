@@ -75,7 +75,9 @@ class AllurePagesTest(unittest.TestCase):
 
     def write_index(self, population_dir, report_path):
         """The population index, as the publication state writes it."""
-        ap._atomic_write_text(pathlib.Path(population_dir) / "index.html", ap._population_index_html(report_path))
+        ap._atomic_write_text(
+            pathlib.Path(population_dir) / "index.html", ap._population_index_html(report_path)
+        )
 
     def make_report(self, site, population="fast", path="10"):
         pdir = self.pop_dir(site, population)
@@ -130,7 +132,9 @@ class AllurePagesTest(unittest.TestCase):
     def test_same_run_higher_attempt_wins(self):
         first = pub(run_id=5, run_number=10, run_attempt=1, population="fast")
         manifest = manifest_of("fast", first)
-        action, _ = ap.decide(manifest, pub(run_id=5, run_number=10, run_attempt=2, population="fast"))
+        action, _ = ap.decide(
+            manifest, pub(run_id=5, run_number=10, run_attempt=2, population="fast")
+        )
         self.assertEqual(action, "publish")
 
     def test_same_identity_duplicate_is_idempotent(self):
@@ -143,17 +147,23 @@ class AllurePagesTest(unittest.TestCase):
         current = pub(run_id=5, run_number=10, run_attempt=1, sha="abc", population="fast")
         manifest = manifest_of("fast", current)
         with self.assertRaises(ap.PublishError):
-            ap.decide(manifest, pub(run_id=5, run_number=10, run_attempt=1, sha="def", population="fast"))
+            ap.decide(
+                manifest, pub(run_id=5, run_number=10, run_attempt=1, sha="def", population="fast")
+            )
 
     # ── Applying a publication ───────────────────────────────────────────────
 
     def test_apply_publish_updates_manifest_and_indexes(self):
         self.make_report(self.site, "fast", "10")
-        result = ap.apply_publication(self.site, pub(run_id=1, run_number=10, population="fast", report_path="10"))
+        result = ap.apply_publication(
+            self.site, pub(run_id=1, run_number=10, population="fast", report_path="10")
+        )
         self.assertEqual(result["action"], "publish")
         manifest = self.manifest(self.site, "fast")
         self.assertEqual(manifest.latest.run_id, 1)
-        self.assertIn("URL=10/index.html", (self.site / "fast" / "index.html").read_text(encoding="utf-8"))
+        self.assertIn(
+            "URL=10/index.html", (self.site / "fast" / "index.html").read_text(encoding="utf-8")
+        )
         self.assertIn("fast/index.html", (self.site / "index.html").read_text(encoding="utf-8"))
 
     def test_root_index_links_the_legacy_reports(self):
@@ -161,7 +171,9 @@ class AllurePagesTest(unittest.TestCase):
         legacy.mkdir()
         (legacy / "index.html").write_text("<html>legacy</html>", encoding="utf-8")
         self.make_report(self.site, "fast", "10")
-        ap.apply_publication(self.site, pub(run_id=1, run_number=10, population="fast", report_path="10"))
+        ap.apply_publication(
+            self.site, pub(run_id=1, run_number=10, population="fast", report_path="10")
+        )
         root = (self.site / "index.html").read_text(encoding="utf-8")
         self.assertIn('href="fast/index.html"', root)
         self.assertIn('href="2807/index.html"', root)
@@ -169,7 +181,9 @@ class AllurePagesTest(unittest.TestCase):
     def test_root_index_does_not_link_a_folder_that_is_not_a_report(self):
         (self.site / "2808").mkdir()
         self.make_report(self.site, "fast", "10")
-        ap.apply_publication(self.site, pub(run_id=1, run_number=10, population="fast", report_path="10"))
+        ap.apply_publication(
+            self.site, pub(run_id=1, run_number=10, population="fast", report_path="10")
+        )
         root = (self.site / "index.html").read_text(encoding="utf-8")
         self.assertNotIn('href="2808/index.html"', root)
 
@@ -198,7 +212,9 @@ class AllurePagesTest(unittest.TestCase):
         pdir = self.pop_dir(self.site, "fast")
         current = pub(run_id=7, run_number=70, population="fast", report_path="70")
         older = pub(run_id=6, run_number=60, population="fast", report_path="60")
-        ap.save_manifest(ap.manifest_path(pdir), manifest_of("fast", current, {current.identity: current}))
+        ap.save_manifest(
+            ap.manifest_path(pdir), manifest_of("fast", current, {current.identity: current})
+        )
         (pdir / "allure-manifest.json").write_text(
             ap.manifest_json(manifest_of("fast", older, {older.identity: older})),
             encoding="utf-8",
@@ -218,7 +234,9 @@ class AllurePagesTest(unittest.TestCase):
         self.assertEqual(result["action"], "skip-stale")
         manifest = self.manifest(self.site, "fast")
         self.assertEqual(manifest.latest.run_number, 11)
-        self.assertIn("URL=11/index.html", (self.site / "fast" / "index.html").read_text(encoding="utf-8"))
+        self.assertIn(
+            "URL=11/index.html", (self.site / "fast" / "index.html").read_text(encoding="utf-8")
+        )
         self.assertNotIn("10-1", manifest.publications)
 
     def test_apply_duplicate_is_idempotent(self):
@@ -234,7 +252,9 @@ class AllurePagesTest(unittest.TestCase):
     def test_apply_missing_report_target_fails(self):
         self.pop_dir(self.site, "fast")
         with self.assertRaises(ap.PublishError):
-            ap.apply_publication(self.site, pub(run_id=1, run_number=10, population="fast", report_path="10"))
+            ap.apply_publication(
+                self.site, pub(run_id=1, run_number=10, population="fast", report_path="10")
+            )
 
     def test_validate_population_state_detects_missing_target(self):
         pdir = self.pop_dir(self.site, "fast")
@@ -256,8 +276,12 @@ class AllurePagesTest(unittest.TestCase):
     def test_fast_full_histories_are_independent(self):
         self.make_report(self.site, "fast", "10")
         self.make_report(self.site, "full", "10")
-        ap.apply_publication(self.site, pub(run_id=1, run_number=10, population="fast", report_path="10"))
-        ap.apply_publication(self.site, pub(run_id=2, run_number=10, population="full", report_path="10", sha="def"))
+        ap.apply_publication(
+            self.site, pub(run_id=1, run_number=10, population="fast", report_path="10")
+        )
+        ap.apply_publication(
+            self.site, pub(run_id=2, run_number=10, population="full", report_path="10", sha="def")
+        )
         fast = self.manifest(self.site, "fast")
         full = self.manifest(self.site, "full")
         self.assertEqual(fast.latest.sha, "abc")
@@ -266,14 +290,18 @@ class AllurePagesTest(unittest.TestCase):
         self.assertEqual(set(full.publications), {"2-1"})
         # interleaving: fast update does not affect full latest/history state
         self.make_report(self.site, "fast", "11")
-        ap.apply_publication(self.site, pub(run_id=3, run_number=11, population="fast", report_path="11"))
+        ap.apply_publication(
+            self.site, pub(run_id=3, run_number=11, population="fast", report_path="11")
+        )
         full2 = self.manifest(self.site, "full")
         self.assertEqual(full2.latest.run_id, 2)
 
     def test_sequence_fast_full_fast(self):
         for n, (pop, rid) in enumerate([("fast", 1), ("full", 2), ("fast", 3)], start=10):
             self.make_report(self.site, pop, str(n))
-            ap.apply_publication(self.site, pub(run_id=rid, run_number=n, population=pop, report_path=str(n)))
+            ap.apply_publication(
+                self.site, pub(run_id=rid, run_number=n, population=pop, report_path=str(n))
+            )
         self.assertEqual(self.manifest(self.site, "fast").latest.run_number, 12)
         self.assertEqual(self.manifest(self.site, "full").latest.run_number, 11)
         self.assertNotIn("2-1", self.manifest(self.site, "fast").publications)
@@ -281,7 +309,9 @@ class AllurePagesTest(unittest.TestCase):
     def test_sequence_full_fast_full(self):
         for n, (pop, rid) in enumerate([("full", 1), ("fast", 2), ("full", 3)], start=10):
             self.make_report(self.site, pop, str(n))
-            ap.apply_publication(self.site, pub(run_id=rid, run_number=n, population=pop, report_path=str(n)))
+            ap.apply_publication(
+                self.site, pub(run_id=rid, run_number=n, population=pop, report_path=str(n))
+            )
         self.assertEqual(self.manifest(self.site, "full").latest.run_number, 12)
         self.assertEqual(self.manifest(self.site, "fast").latest.run_number, 11)
 
@@ -299,7 +329,11 @@ class AllurePagesTest(unittest.TestCase):
     def test_pruning_is_population_scoped_and_keeps_latest_and_history(self):
         for n in range(1, 8):  # 7 reports, keep 5
             self.make_report(self.site, "fast", str(n))
-            ap.apply_publication(self.site, pub(run_id=n, run_number=n, population="fast", report_path=str(n)), keep_reports=5)
+            ap.apply_publication(
+                self.site,
+                pub(run_id=n, run_number=n, population="fast", report_path=str(n)),
+                keep_reports=5,
+            )
         pdir = self.site / "fast"
         remaining = sorted(d.name for d in pdir.iterdir() if d.is_dir() and d.name.isdigit())
         self.assertEqual(remaining, ["3", "4", "5", "6", "7"])
@@ -313,17 +347,31 @@ class AllurePagesTest(unittest.TestCase):
     def test_fast_pruning_cannot_remove_full_reports(self):
         for n in range(1, 8):
             self.make_report(self.site, "fast", str(n))
-            ap.apply_publication(self.site, pub(run_id=n, run_number=n, population="fast", report_path=str(n)), keep_reports=5)
+            ap.apply_publication(
+                self.site,
+                pub(run_id=n, run_number=n, population="fast", report_path=str(n)),
+                keep_reports=5,
+            )
             self.make_report(self.site, "full", str(n))
-            ap.apply_publication(self.site, pub(run_id=100 + n, run_number=n, population="full", report_path=str(n)), keep_reports=20)
-        fast_remaining = sorted(d.name for d in (self.site / "fast").iterdir() if d.is_dir() and d.name.isdigit())
-        full_remaining = sorted(d.name for d in (self.site / "full").iterdir() if d.is_dir() and d.name.isdigit())
+            ap.apply_publication(
+                self.site,
+                pub(run_id=100 + n, run_number=n, population="full", report_path=str(n)),
+                keep_reports=20,
+            )
+        fast_remaining = sorted(
+            d.name for d in (self.site / "fast").iterdir() if d.is_dir() and d.name.isdigit()
+        )
+        full_remaining = sorted(
+            d.name for d in (self.site / "full").iterdir() if d.is_dir() and d.name.isdigit()
+        )
         self.assertEqual(fast_remaining, ["3", "4", "5", "6", "7"])
         self.assertEqual(full_remaining, ["1", "2", "3", "4", "5", "6", "7"])
 
     def test_retention_keeps_a_report_the_manifest_does_not_name(self):
         self.make_report(self.site, "fast", "10")
-        ap.apply_publication(self.site, pub(run_id=1, run_number=10, population="fast", report_path="10"))
+        ap.apply_publication(
+            self.site, pub(run_id=1, run_number=10, population="fast", report_path="10")
+        )
         unexplained = self.make_report(self.site, "fast", "9")
         self.make_report(self.site, "fast", "11")
         ap.apply_publication(
@@ -339,9 +387,13 @@ class AllurePagesTest(unittest.TestCase):
         # leaves a manifest entry naming something that is not there. The
         # entry goes; the publications that are still there stay.
         self.make_report(self.site, "fast", "10")
-        ap.apply_publication(self.site, pub(run_id=1, run_number=10, population="fast", report_path="10"))
+        ap.apply_publication(
+            self.site, pub(run_id=1, run_number=10, population="fast", report_path="10")
+        )
         self.make_report(self.site, "fast", "11")
-        ap.apply_publication(self.site, pub(run_id=2, run_number=11, population="fast", report_path="11"))
+        ap.apply_publication(
+            self.site, pub(run_id=2, run_number=11, population="fast", report_path="11")
+        )
         shutil.rmtree(self.site / "fast" / "10")
         self.make_report(self.site, "fast", "12")
         ap.apply_publication(
@@ -355,7 +407,9 @@ class AllurePagesTest(unittest.TestCase):
 
     def test_apply_writes_the_publication_state_as_one_unit(self):
         self.make_report(self.site, "fast", "10")
-        ap.apply_publication(self.site, pub(run_id=1, run_number=10, population="fast", report_path="10"))
+        ap.apply_publication(
+            self.site, pub(run_id=1, run_number=10, population="fast", report_path="10")
+        )
         before = ap.manifest_path(self.site / "fast").read_text(encoding="utf-8")
         self.make_report(self.site, "fast", "11")
         # The population index cannot be replaced. The manifest must not be
@@ -364,7 +418,9 @@ class AllurePagesTest(unittest.TestCase):
         index.unlink()
         index.mkdir()
         with self.assertRaises(OSError):
-            ap.apply_publication(self.site, pub(run_id=2, run_number=11, population="fast", report_path="11"))
+            ap.apply_publication(
+                self.site, pub(run_id=2, run_number=11, population="fast", report_path="11")
+            )
         self.assertEqual(ap.manifest_path(self.site / "fast").read_text(encoding="utf-8"), before)
 
     def test_a_failed_commit_restores_a_file_that_is_not_text(self):
@@ -392,11 +448,14 @@ class AllurePagesTest(unittest.TestCase):
 
     def test_publish_tree_validation_rejects_git_and_temp_archives(self):
         self.make_report(self.site, "fast", "10")
-        ap.apply_publication(self.site, pub(run_id=1, run_number=10, population="fast", report_path="10"))
+        ap.apply_publication(
+            self.site, pub(run_id=1, run_number=10, population="fast", report_path="10")
+        )
         (self.site / ".git").mkdir()
         with self.assertRaises(ap.PublishError):
             ap.validate_publish_tree(self.site, ["fast"])
         import shutil
+
         shutil.rmtree(self.site / ".git")
         ap.validate_publish_tree(self.site, ["fast"])
         (self.site / "tmp.tar.gz").write_text("x", encoding="utf-8")
@@ -405,7 +464,9 @@ class AllurePagesTest(unittest.TestCase):
 
     def test_publish_tree_requires_root_and_population_files(self):
         self.make_report(self.site, "fast", "10")
-        ap.apply_publication(self.site, pub(run_id=1, run_number=10, population="fast", report_path="10"))
+        ap.apply_publication(
+            self.site, pub(run_id=1, run_number=10, population="fast", report_path="10")
+        )
         ap.validate_publish_tree(self.site, ["fast"])
         (self.site / "fast" / "index.html").unlink()
         with self.assertRaises(ap.PublishError):
@@ -424,7 +485,9 @@ class AllurePagesTest(unittest.TestCase):
         return tar_path
 
     def test_bootstrap_success_extracts_tarball(self):
-        tar = self.make_tarball({"10/index.html": "ok", "last-history/x": "h", "index.html": "root"})
+        tar = self.make_tarball(
+            {"10/index.html": "ok", "last-history/x": "h", "index.html": "root"}
+        )
         result = ap.bootstrap_history_from_tarball(self.gh, tar, 200)
         self.assertEqual(result["status"], "ok")
         self.assertTrue((self.gh / "10" / "index.html").is_file())
@@ -584,12 +647,18 @@ class AllurePagesTest(unittest.TestCase):
         legacy.mkdir()
         (legacy / "index.html").write_text("<html>legacy</html>", encoding="utf-8")
         self.make_report(self.site, "fast", "10")
-        ap.apply_publication(self.site, pub(run_id=1, run_number=10, population="fast", report_path="10"))
-        self.assertIn('href="2807/index.html"', (self.site / "index.html").read_text(encoding="utf-8"))
+        ap.apply_publication(
+            self.site, pub(run_id=1, run_number=10, population="fast", report_path="10")
+        )
+        self.assertIn(
+            'href="2807/index.html"', (self.site / "index.html").read_text(encoding="utf-8")
+        )
 
         ap.drop_legacy_root(self.site)
         self.make_report(self.site, "fast", "11")
-        ap.apply_publication(self.site, pub(run_id=2, run_number=11, population="fast", report_path="11"))
+        ap.apply_publication(
+            self.site, pub(run_id=2, run_number=11, population="fast", report_path="11")
+        )
 
         root = (self.site / "index.html").read_text(encoding="utf-8")
         self.assertIn('href="fast/index.html"', root)
@@ -716,7 +785,9 @@ class PublicationContractTest(unittest.TestCase):
         pdir.mkdir(parents=True)
         path = ap.manifest_path(pdir)
         path.write_text(
-            json.dumps({"schema_version": 3, "population": "fast", "latest": None, "publications": {}}),
+            json.dumps(
+                {"schema_version": 3, "population": "fast", "latest": None, "publications": {}}
+            ),
             encoding="utf-8",
         )
         with self.assertRaises(ap.PublishError):
@@ -728,13 +799,22 @@ class PublicationContractTest(unittest.TestCase):
         path = ap.manifest_path(pdir)
         for bad in (True, False, 1.0, "1"):
             path.write_text(
-                json.dumps({"schema_version": bad, "population": "fast", "latest": None, "publications": {}}),
+                json.dumps(
+                    {
+                        "schema_version": bad,
+                        "population": "fast",
+                        "latest": None,
+                        "publications": {},
+                    }
+                ),
                 encoding="utf-8",
             )
             with self.assertRaises(ap.PublishError):
                 ap.load_manifest(path, "fast")
         path.write_text(
-            json.dumps({"schema_version": None, "population": "fast", "latest": None, "publications": {}}),
+            json.dumps(
+                {"schema_version": None, "population": "fast", "latest": None, "publications": {}}
+            ),
             encoding="utf-8",
         )
         with self.assertRaises(ap.PublishError):
@@ -772,7 +852,9 @@ class PublicationContractTest(unittest.TestCase):
         self.assertTrue(text.endswith("\n"))
         self.assertNotIn(" ", text)
         payload = json.loads(text)
-        self.assertEqual(sorted(payload), ["latest", "population", "publications", "schema_version"])
+        self.assertEqual(
+            sorted(payload), ["latest", "population", "publications", "schema_version"]
+        )
         self.assertEqual(
             sorted(payload["latest"]),
             ["event", "population", "report_path", "run_attempt", "run_id", "run_number", "sha"],
@@ -819,7 +901,6 @@ class PublicationContractTest(unittest.TestCase):
         self.assertGreater(ap.MAX_TAR_MEMBERS, 25_000 + 2 * 20 * 5_000)
         self.assertGreater(ap.MAX_TAR_BYTES, 2 * 1024 * 1024 * 1024)
 
-
     def test_cli_reports_a_filesystem_failure_as_a_publication_error(self):
         # A failed delete or a full disk is an OSError, not a PublishError.
         # The CLI must still say what happened in one line.
@@ -835,14 +916,22 @@ class PublicationContractTest(unittest.TestCase):
                 code = ap.main(
                     [
                         "apply",
-                        "--site-dir", str(self.tmp),
-                        "--run-id", "1",
-                        "--run-number", "10",
-                        "--run-attempt", "1",
-                        "--event", "push",
-                        "--sha", "abc",
-                        "--population", "fast",
-                        "--report-path", "10",
+                        "--site-dir",
+                        str(self.tmp),
+                        "--run-id",
+                        "1",
+                        "--run-number",
+                        "10",
+                        "--run-attempt",
+                        "1",
+                        "--event",
+                        "push",
+                        "--sha",
+                        "abc",
+                        "--population",
+                        "fast",
+                        "--report-path",
+                        "10",
                     ]
                 )
         finally:
@@ -890,7 +979,16 @@ class AllurePagesIntegrationTest(unittest.TestCase):
         (report_dir / "index.html").write_text("<html>report</html>", encoding="utf-8")
         return report_dir
 
-    def pub(self, run_id=100, run_number=10, run_attempt=1, event="push", sha="abc", population="fast", report_path=None):
+    def pub(
+        self,
+        run_id=100,
+        run_number=10,
+        run_attempt=1,
+        event="push",
+        sha="abc",
+        population="fast",
+        report_path=None,
+    ):
         if report_path is None:
             report_path = str(run_number)
         return ap.Publication(
@@ -906,7 +1004,11 @@ class AllurePagesIntegrationTest(unittest.TestCase):
     def test_bootstrap_then_publish_preserves_history_and_validates(self):
         # Seed an existing gh-pages tree with a previous valid publication
         prev_tar = self.make_tarball(
-            {"fast/5/index.html": "<html>old</html>", "fast/last-history/h.json": "{}", "fast/index.html": "redirect"},
+            {
+                "fast/5/index.html": "<html>old</html>",
+                "fast/last-history/h.json": "{}",
+                "fast/index.html": "redirect",
+            },
             top="repo-gh-pages",
         )
         # bootstrap from tarball into fresh gh-pages
@@ -922,17 +1024,25 @@ class AllurePagesIntegrationTest(unittest.TestCase):
 
         # simulate having applied previous publication state into site
         self.make_report(self.site, "fast", "5")
-        ap.apply_publication(self.site, self.pub(run_id=1, run_number=5, population="fast", report_path="5"))
+        ap.apply_publication(
+            self.site, self.pub(run_id=1, run_number=5, population="fast", report_path="5")
+        )
 
         # seed existing Pages tree into history input location (copy gh-pages history state)
-        shutil.copytree(self.gh / "fast" / "last-history", self.site / "fast" / "last-history", dirs_exist_ok=True)
+        shutil.copytree(
+            self.gh / "fast" / "last-history",
+            self.site / "fast" / "last-history",
+            dirs_exist_ok=True,
+        )
         # also copy previous report if present
         if (self.gh / "fast" / "5").exists() and not (self.site / "fast" / "5").exists():
             shutil.copytree(self.gh / "fast" / "5", self.site / "fast" / "5")
 
         # apply new publication
         self.make_report(self.site, "fast", "10")
-        result = ap.apply_publication(self.site, self.pub(run_id=2, run_number=10, population="fast", report_path="10"))
+        result = ap.apply_publication(
+            self.site, self.pub(run_id=2, run_number=10, population="fast", report_path="10")
+        )
         self.assertEqual(result["action"], "publish")
 
         # validate resulting publish tree
@@ -948,7 +1058,9 @@ class AllurePagesIntegrationTest(unittest.TestCase):
     def test_failed_bootstrap_or_apply_does_not_destroy_previous_valid_tree(self):
         # establish previous valid publication
         self.make_report(self.site, "fast", "5")
-        ap.apply_publication(self.site, self.pub(run_id=1, run_number=5, population="fast", report_path="5"))
+        ap.apply_publication(
+            self.site, self.pub(run_id=1, run_number=5, population="fast", report_path="5")
+        )
         ap.validate_publish_tree(self.site, ["fast"])
         before_manifest = ap.manifest_path(self.site / "fast").read_text(encoding="utf-8")
         before_index = (self.site / "fast" / "index.html").read_text(encoding="utf-8")
@@ -959,16 +1071,24 @@ class AllurePagesIntegrationTest(unittest.TestCase):
         res = ap.bootstrap_history_from_tarball(self.site, bad_tar, 200)
         self.assertEqual(res["status"], "malformed-tarball")
         ap.validate_publish_tree(self.site, ["fast"])
-        self.assertEqual(ap.manifest_path(self.site / "fast").read_text(encoding="utf-8"), before_manifest)
+        self.assertEqual(
+            ap.manifest_path(self.site / "fast").read_text(encoding="utf-8"), before_manifest
+        )
 
         # failed apply does not make partial tree publishable or destroy previous valid tree
         self.pop_dir_check()
         # try to apply with missing report target
         with self.assertRaises(ap.PublishError):
-            ap.apply_publication(self.site, self.pub(run_id=2, run_number=10, population="fast", report_path="10"))
+            ap.apply_publication(
+                self.site, self.pub(run_id=2, run_number=10, population="fast", report_path="10")
+            )
         ap.validate_publish_tree(self.site, ["fast"])
-        self.assertEqual(ap.manifest_path(self.site / "fast").read_text(encoding="utf-8"), before_manifest)
-        self.assertEqual((self.site / "fast" / "index.html").read_text(encoding="utf-8"), before_index)
+        self.assertEqual(
+            ap.manifest_path(self.site / "fast").read_text(encoding="utf-8"), before_manifest
+        )
+        self.assertEqual(
+            (self.site / "fast" / "index.html").read_text(encoding="utf-8"), before_index
+        )
         self.assertTrue((self.site / "fast" / "5" / "index.html").is_file())
 
     def pop_dir_check(self):

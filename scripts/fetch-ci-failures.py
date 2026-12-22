@@ -186,8 +186,7 @@ def render(report: Report, depth: int) -> list[str]:
         lines.extend(failure_lines(failure, depth))
     lines.append("=" * SEPARATOR_WIDTH)
     lines.append(
-        f"summary: {len(report.failures)} failing / {report.total} tests "
-        f"({report.skipped} skipped)"
+        f"summary: {len(report.failures)} failing / {report.total} tests ({report.skipped} skipped)"
     )
     return lines
 
@@ -266,9 +265,7 @@ def gh_authenticated() -> bool:
     """Whether `gh` is installed and authenticated."""
     if shutil.which("gh") is None:
         return False
-    result = subprocess.run(
-        ["gh", "auth", "status"], capture_output=True, text=True, check=False
-    )
+    result = subprocess.run(["gh", "auth", "status"], capture_output=True, text=True, check=False)
     return result.returncode == 0
 
 
@@ -313,9 +310,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     """
     parser = argparse.ArgumentParser(
         prog="fetch-ci-failures.py",
-        description=(
-            "Download a CI run's test artifacts and print a compact failure summary."
-        ),
+        description=("Download a CI run's test artifacts and print a compact failure summary."),
     )
     parser.add_argument(
         "run_id",
@@ -370,9 +365,7 @@ def main(argv: list[str]) -> int:
                 "HTML and JUnit reports are only uploaded for runs that include the",
                 file=sys.stderr,
             )
-            print(
-                "test-report upload steps in .github/workflows/ci.yml.", file=sys.stderr
-            )
+            print("test-report upload steps in .github/workflows/ci.yml.", file=sys.stderr)
             return 2
 
         html_reports = find_html_reports(dest)
@@ -399,8 +392,7 @@ def main(argv: list[str]) -> int:
                 print(line)
         elif report.problems:
             print(
-                f"could not read {len(report.problems)} report(s) — "
-                "the failure set is incomplete"
+                f"could not read {len(report.problems)} report(s) — the failure set is incomplete"
             )
         else:
             for line in render(report, args.depth):

@@ -141,8 +141,7 @@ def evaluate(verbose: bool = False) -> tuple[list[str], list[str]]:
         for job, steps in sorted(jobs.items()):
             writers: list[tuple[int, str]] = []
             for step in steps:
-                if any(inv.test_capable
-                       for inv in wg.iter_invocations(step.text, step.name)):
+                if any(inv.test_capable for inv in wg.iter_invocations(step.text, step.name)):
                     writers.append((step.position, step.name))
             if len(writers) < 2:
                 # A job with one test-capable invocation has nothing that can rewrite
@@ -178,15 +177,19 @@ def cli(ctx: click.Context, verbose: bool, check: bool, emit_json: bool) -> None
         violations, listing = evaluate(verbose=verbose)
     except (OSError, RuntimeError) as exc:
         if emit_json:
-            click.echo(json.dumps({"passed": False, "blocking_errors": [str(exc)]},
-                                  ensure_ascii=False))
+            click.echo(
+                json.dumps({"passed": False, "blocking_errors": [str(exc)]}, ensure_ascii=False)
+            )
         else:
             click.echo(f"check_build_output_readers: ERROR — {exc}", err=True)
         raise ctx.exit(2)
 
     if emit_json:
-        click.echo(json.dumps({"passed": not violations, "blocking_errors": violations},
-                              ensure_ascii=False))
+        click.echo(
+            json.dumps(
+                {"passed": not violations, "blocking_errors": violations}, ensure_ascii=False
+            )
+        )
         raise ctx.exit(0 if (not violations or check) else 1)
 
     for line in listing:

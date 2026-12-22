@@ -30,10 +30,10 @@ import unittest
 
 from click.testing import CliRunner
 
-MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / 'check-coverage-timeout.py'
-spec = importlib.util.spec_from_file_location('check_coverage_timeout', MODULE_PATH)
+MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / "check-coverage-timeout.py"
+spec = importlib.util.spec_from_file_location("check_coverage_timeout", MODULE_PATH)
 mod = importlib.util.module_from_spec(spec)
-sys.modules['check_coverage_timeout'] = mod  # must precede exec_module
+sys.modules["check_coverage_timeout"] = mod  # must precede exec_module
 spec.loader.exec_module(mod)
 
 
@@ -82,8 +82,8 @@ class CoverageTimeoutTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self._tmp.name)
-        self.write('.github/workflows/ci.yml', WORKFLOW)
-        self.write('config/docs/coverage-cost.properties', COSTS)
+        self.write(".github/workflows/ci.yml", WORKFLOW)
+        self.write("config/docs/coverage-cost.properties", COSTS)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -91,7 +91,7 @@ class CoverageTimeoutTest(unittest.TestCase):
     def write(self, relative: str, text: str) -> None:
         path = self.root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding='utf-8')
+        path.write_text(text, encoding="utf-8")
 
     def findings(self) -> list[str]:
         return mod.check(self.root)
@@ -112,22 +112,22 @@ class CoverageTimeoutTest(unittest.TestCase):
         that the workflow declares it.
         """
         repo = pathlib.Path(__file__).resolve().parent.parent.parent
-        workflow = (repo / '.github/workflows/ci.yml').read_text(encoding='utf-8')
-        costs = (repo / 'config/docs/coverage-cost.properties').read_text(encoding='utf-8')
+        workflow = (repo / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        costs = (repo / "config/docs/coverage-cost.properties").read_text(encoding="utf-8")
 
         measurements: dict[str, str] = {}
         for line in costs.splitlines():
             line = line.strip()
-            if not line or line.startswith('#') or '=' not in line:
+            if not line or line.startswith("#") or "=" not in line:
                 continue
-            name, _, value = line.partition('=')
+            name, _, value = line.partition("=")
             measurements[name.strip()] = value.strip()
 
-        measured = max(int(measurements['fast.ms']), int(measurements['full.ms']))
+        measured = max(int(measurements["fast.ms"]), int(measurements["full.ms"]))
         required = math.ceil(measured * 2 / 60000)
 
         job = mod._coverage_job(workflow)
-        self.assertEqual('tests', job.job_id)
+        self.assertEqual("tests", job.job_id)
         self.assertEqual(required, job.timeout_minutes)
 
         # And the gate agrees with the arithmetic on the real tree.
@@ -142,7 +142,7 @@ class CoverageTimeoutTest(unittest.TestCase):
         job's.
         """
         job = mod._coverage_job(WORKFLOW)
-        self.assertEqual(job.job_id, 'tests')
+        self.assertEqual(job.job_id, "tests")
         self.assertEqual(job.timeout_minutes, 75)
 
     def test_the_text_fallback_finds_the_same_job(self) -> None:
@@ -150,21 +150,21 @@ class CoverageTimeoutTest(unittest.TestCase):
         lines = WORKFLOW.splitlines()
         blocks, jobs_line = mod._job_blocks(WORKFLOW)
         job = mod._text_coverage_job(lines, blocks, jobs_line)
-        self.assertEqual(job.job_id, 'tests')
+        self.assertEqual(job.job_id, "tests")
         self.assertEqual(job.timeout_minutes, 75)
 
     def test_a_timeout_that_is_too_small_is_a_finding(self) -> None:
         """POSITIVE CONTROL: the workflow's timeout is shrunk below the cost."""
         self.write(
-            '.github/workflows/ci.yml',
-            WORKFLOW.replace('    timeout-minutes: 75', '    timeout-minutes: 40'),
+            ".github/workflows/ci.yml",
+            WORKFLOW.replace("    timeout-minutes: 75", "    timeout-minutes: 40"),
         )
         findings = self.findings()
         self.assertEqual(len(findings), 1, findings)
         finding = findings[0]
-        self.assertIn('.github/workflows/ci.yml:', finding)
-        self.assertIn('40-minute timeout', finding)
-        self.assertIn('2245000 ms', finding)
+        self.assertIn(".github/workflows/ci.yml:", finding)
+        self.assertIn("40-minute timeout", finding)
+        self.assertIn("2245000 ms", finding)
 
     def test_a_doubled_measurement_is_a_finding(self) -> None:
         """The gap the gate closes: the cost doubled, the workflow did not.
@@ -173,83 +173,83 @@ class CoverageTimeoutTest(unittest.TestCase):
         minutes it always was — and the timeout no longer covers the run.
         """
         self.write(
-            'config/docs/coverage-cost.properties',
-            COSTS.replace('fast.ms=2245000', 'fast.ms=4490000'),
+            "config/docs/coverage-cost.properties",
+            COSTS.replace("fast.ms=2245000", "fast.ms=4490000"),
         )
         findings = self.findings()
         self.assertEqual(len(findings), 1, findings)
-        self.assertIn('4490000 ms', findings[0])
-        self.assertIn('75-minute timeout', findings[0])
+        self.assertIn("4490000 ms", findings[0])
+        self.assertIn("75-minute timeout", findings[0])
 
     def test_a_job_without_a_timeout_is_a_finding(self) -> None:
         self.write(
-            '.github/workflows/ci.yml',
-            WORKFLOW.replace('    timeout-minutes: 75\n', ''),
+            ".github/workflows/ci.yml",
+            WORKFLOW.replace("    timeout-minutes: 75\n", ""),
         )
         findings = self.findings()
         self.assertEqual(len(findings), 1, findings)
-        self.assertIn('declares no', findings[0])
+        self.assertIn("declares no", findings[0])
         self.assertIn("job 'tests'", findings[0])
 
     def test_a_workflow_without_the_coverage_step_is_a_finding(self) -> None:
         self.write(
-            '.github/workflows/ci.yml',
+            ".github/workflows/ci.yml",
             WORKFLOW.replace(
                 '        run: ./gradlew :koverVerify -Ptest.population="$TEST_POPULATION"\n',
-                '',
+                "",
             ),
         )
         findings = self.findings()
         self.assertEqual(len(findings), 1, findings)
-        self.assertIn('no job in the workflow runs :koverVerify', findings[0])
+        self.assertIn("no job in the workflow runs :koverVerify", findings[0])
 
     def test_a_missing_cost_file_is_a_finding(self) -> None:
-        (self.root / 'config/docs/coverage-cost.properties').unlink()
+        (self.root / "config/docs/coverage-cost.properties").unlink()
         findings = self.findings()
         self.assertEqual(len(findings), 1, findings)
-        self.assertIn('the measured cost of the instrumented coverage run is missing', findings[0])
+        self.assertIn("the measured cost of the instrumented coverage run is missing", findings[0])
 
     def test_a_cost_that_is_not_a_number_is_a_finding(self) -> None:
         self.write(
-            'config/docs/coverage-cost.properties',
-            COSTS.replace('fast.ms=2245000', 'fast.ms=about half an hour'),
+            "config/docs/coverage-cost.properties",
+            COSTS.replace("fast.ms=2245000", "fast.ms=about half an hour"),
         )
         findings = self.findings()
         self.assertTrue(findings)
-        self.assertIn('is not a whole number of milliseconds', findings[0])
+        self.assertIn("is not a whole number of milliseconds", findings[0])
 
     def test_a_cost_file_without_any_cost_is_a_finding(self) -> None:
-        self.write('config/docs/coverage-cost.properties', "machine=16 vCPU\n")
+        self.write("config/docs/coverage-cost.properties", "machine=16 vCPU\n")
         findings = self.findings()
         self.assertEqual(len(findings), 1, findings)
         self.assertIn("holds no '<population>.ms' cost", findings[0])
 
     def test_a_missing_workflow_is_a_finding(self) -> None:
-        (self.root / '.github/workflows/ci.yml').unlink()
+        (self.root / ".github/workflows/ci.yml").unlink()
         findings = self.findings()
         self.assertEqual(len(findings), 1, findings)
-        self.assertIn('the CI workflow is missing', findings[0])
+        self.assertIn("the CI workflow is missing", findings[0])
 
     def test_the_root_option_points_the_gate_at_another_tree(self) -> None:
         """The `--root` flag is how the unit tests aim the gate at a tree."""
         runner = CliRunner()
-        result = runner.invoke(mod.cli, ['--root', str(self.root)])
+        result = runner.invoke(mod.cli, ["--root", str(self.root)])
         self.assertEqual(result.exit_code, 0, result.output)
-        self.assertIn('OK', result.output)
+        self.assertIn("OK", result.output)
 
         self.write(
-            '.github/workflows/ci.yml',
-            WORKFLOW.replace('    timeout-minutes: 75', '    timeout-minutes: 5'),
+            ".github/workflows/ci.yml",
+            WORKFLOW.replace("    timeout-minutes: 75", "    timeout-minutes: 5"),
         )
-        result = runner.invoke(mod.cli, ['--root', str(self.root)])
+        result = runner.invoke(mod.cli, ["--root", str(self.root)])
         self.assertEqual(result.exit_code, 1, result.output)
-        self.assertIn('2245000 ms', result.output)
+        self.assertIn("2245000 ms", result.output)
 
     def test_a_root_that_is_not_a_directory_is_a_configuration_error(self) -> None:
         runner = CliRunner()
-        result = runner.invoke(mod.cli, ['--root', str(self.root / 'nowhere')])
+        result = runner.invoke(mod.cli, ["--root", str(self.root / "nowhere")])
         self.assertEqual(result.exit_code, 3, result.output)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

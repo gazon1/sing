@@ -53,6 +53,7 @@ _DISPLAY_NAME = re.compile(r'@DisplayName\(\s*"([^"]*)"\s*\)')
 #: accepted form is a display name on the method, never on the class.
 _TEST_FUN = re.compile(r"fun\s+(`?)([A-Za-z_][A-Za-z0-9_]*)\1\s*\(")
 
+
 class Carrier(StrEnum):
     """Which mechanism carries the linkage."""
 
@@ -306,7 +307,9 @@ def scan_maestro(specs: dict[str, ScenarioSpec], root: Path = REPO_ROOT) -> list
                     f"даёт один результат; разделите на два потока"
                 )
     if errors:
-        raise ValidationError(f"нарушения связывания (теги scenario:):\n  - " + "\n  - ".join(errors))
+        raise ValidationError(
+            f"нарушения связывания (теги scenario:):\n  - " + "\n  - ".join(errors)
+        )
     return links
 
 
@@ -346,9 +349,13 @@ def assert_namespace_disjoint(root: Path = REPO_ROOT) -> None:
     for index, line in enumerate(tags_file.read_text(encoding="utf-8").splitlines(), start=1):
         for value in re.findall(r'"([^"]+)"', line):
             if value.startswith(SCENARIO_TAG_PREFIX):
-                problems.append(f"{tags_file.name}:{index}: значение '{value}' попадает в namespace scenario:")
+                problems.append(
+                    f"{tags_file.name}:{index}: значение '{value}' попадает в namespace scenario:"
+                )
             elif ID_PATTERN.match(value):
-                problems.append(f"{tags_file.name}:{index}: значение '{value}' совпадает с шаблоном id сценария")
+                problems.append(
+                    f"{tags_file.name}:{index}: значение '{value}' совпадает с шаблоном id сценария"
+                )
     if problems:
         raise ValidationError(
             "namespace сценариев пересекается с UI-селекторами:\n  - " + "\n  - ".join(problems)
@@ -375,7 +382,9 @@ def _assert_single_test_per_scenario(links: list[Link]) -> None:
             continue
         seen[slot] = link
     if problems:
-        raise ValidationError("один сценарий заявлен несколькими тестами:\n  - " + "\n  - ".join(problems))
+        raise ValidationError(
+            "один сценарий заявлен несколькими тестами:\n  - " + "\n  - ".join(problems)
+        )
 
 
 def scan_all(specs: dict[str, ScenarioSpec], root: Path = REPO_ROOT) -> list[Link]:

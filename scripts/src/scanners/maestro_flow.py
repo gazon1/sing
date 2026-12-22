@@ -21,6 +21,7 @@ The one thing the reader does *not* do is parse YAML. A flow file is not
 valid YAML as a whole — its commands are a list of maps whose keys repeat —
 and loading it would parse a document this module has no opinion about.
 """
+
 from __future__ import annotations
 
 __all__ = ["tag_entries", "flow_tags_text"]

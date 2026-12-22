@@ -102,7 +102,7 @@ import scanning  # noqa: E402 — the path entry above is the reason for the lat
 #: checks it against the build (`scripts/check-source-roots.py`). Both
 #: readers use ONE copy of the rules: a rule written down twice is a rule
 #: that can disagree with itself.
-_SCRIPTS_SRC = str(pathlib.Path(__file__).resolve().parent / 'src')
+_SCRIPTS_SRC = str(pathlib.Path(__file__).resolve().parent / "src")
 if _SCRIPTS_SRC not in sys.path:
     sys.path.insert(0, _SCRIPTS_SRC)
 
@@ -156,15 +156,15 @@ ARCH_SUITE = arch_suite.directory_marker()
 #: cannot be one table, because a marker that reads every tree is not the same
 #: marker as one that names a root.
 TREE_WIDE_MARKERS: tuple[str, ...] = (
-    'walkTopDown()',
-    'Files.walk',
-    'Files.list',
-    'commonMainRoot()',
-    'jvmTestSourcesRoot()',
-    'SourceScan.',
-    'Konsist.scopeFromExternalDirectory',
-    'TextFieldShapeScan.',
-    'SelectableTextScan.',
+    "walkTopDown()",
+    "Files.walk",
+    "Files.list",
+    "commonMainRoot()",
+    "jvmTestSourcesRoot()",
+    "SourceScan.",
+    "Konsist.scopeFromExternalDirectory",
+    "TextFieldShapeScan.",
+    "SelectableTextScan.",
 )
 
 #: The tree a gate reads, and the marker in the gate's own source that says so.
@@ -187,35 +187,35 @@ TREE_WIDE_MARKERS: tuple[str, ...] = (
 #: selection that leaves out a gate is worse than a wide one: the gate that
 #: would have said "this is broken" is not among the ones that ran.
 ROOT_MARKERS: tuple[tuple[str, str], ...] = (
-    ('commonMain.root', 'commonMain'),
-    ('SourceScan.commonMainRoot', 'commonMain'),
-    ('TextFieldShapeScan', 'commonMain'),
-    ('SelectableTextScan', 'commonMain'),
-    ('CommonMainKonsistScope', 'commonMain'),
-    ('Konsist.scopeFromExternalDirectory', 'commonMain'),
-    ('jvmTestSources.root', 'testSources'),
-    ('SourceScan.jvmTestSourcesRoot', 'testSources'),
-    ('jvmTestResources.root', 'testResources'),
-    ('SourceScan.jvmTestResourcesRoot', 'testResources'),
-    ('maestro.root', 'maestro'),
-    ('skills.root', 'skills'),
-    ('backupBucketPolicy.migration', 'backupMigration'),
-    ('desktopAppJvmTest.root', 'desktopAppTests'),
-    ('mcpServerTestSources', 'mcpServerTests'),
-    ('searchQueryGrammar.spec', 'searchGrammar'),
+    ("commonMain.root", "commonMain"),
+    ("SourceScan.commonMainRoot", "commonMain"),
+    ("TextFieldShapeScan", "commonMain"),
+    ("SelectableTextScan", "commonMain"),
+    ("CommonMainKonsistScope", "commonMain"),
+    ("Konsist.scopeFromExternalDirectory", "commonMain"),
+    ("jvmTestSources.root", "testSources"),
+    ("SourceScan.jvmTestSourcesRoot", "testSources"),
+    ("jvmTestResources.root", "testResources"),
+    ("SourceScan.jvmTestResourcesRoot", "testResources"),
+    ("maestro.root", "maestro"),
+    ("skills.root", "skills"),
+    ("backupBucketPolicy.migration", "backupMigration"),
+    ("desktopAppJvmTest.root", "desktopAppTests"),
+    ("mcpServerTestSources", "mcpServerTests"),
+    ("searchQueryGrammar.spec", "searchGrammar"),
     # A gate that names a tree by its PATH reads it too. The root name is how
     # a gate asks the build for a tree it knows by name; the path is how a gate
     # that walks it says so.
-    ('Maestro/', 'maestro'),
-    ('.agents/skills', 'skills'),
-    ('desktopApp/src/jvmTest', 'desktopAppTests'),
-    ('mcp-server/src/test', 'mcpServerTests'),
-    ('infra/supabase/migrations', 'backupMigration'),
-    ('docs/specs/search-query-grammar.md', 'searchGrammar'),
-    ('src/commonTest', 'testSources'),
-    ('androidApp/src/main/res', 'androidRes'),
-    ('androidRes()', 'androidRes'),
-    ('build.gradle.kts', 'buildFiles'),
+    ("Maestro/", "maestro"),
+    (".agents/skills", "skills"),
+    ("desktopApp/src/jvmTest", "desktopAppTests"),
+    ("mcp-server/src/test", "mcpServerTests"),
+    ("infra/supabase/migrations", "backupMigration"),
+    ("docs/specs/search-query-grammar.md", "searchGrammar"),
+    ("src/commonTest", "testSources"),
+    ("androidApp/src/main/res", "androidRes"),
+    ("androidRes()", "androidRes"),
+    ("build.gradle.kts", "buildFiles"),
 )
 
 #: The paths each tree is made of, apart from the tree of the production code.
@@ -232,22 +232,22 @@ ROOT_MARKERS: tuple[tuple[str, str], ...] = (
 #: are `@Tag("slow")` — so no rule here selects them, and listing the directory
 #: would select only gates that never open it. That gap is recorded in the ADR.
 STATIC_TREE_PATHS: dict[str, tuple[str, ...]] = {
-    'testSources': ('shared/src/jvmTest/', 'shared/src/commonTest/'),
-    'testResources': ('shared/src/jvmTest/resources/',),
-    'maestro': ('Maestro/',),
-    'skills': ('.agents/skills/',),
-    'backupMigration': ('infra/supabase/migrations/',),
-    'desktopAppTests': ('desktopApp/src/jvmTest/',),
-    'mcpServerTests': ('mcp-server/src/test/',),
-    'searchGrammar': ('docs/specs/search-query-grammar.md',),
-    'androidRes': ('androidApp/src/main/res/',),
+    "testSources": ("shared/src/jvmTest/", "shared/src/commonTest/"),
+    "testResources": ("shared/src/jvmTest/resources/",),
+    "maestro": ("Maestro/",),
+    "skills": (".agents/skills/",),
+    "backupMigration": ("infra/supabase/migrations/",),
+    "desktopAppTests": ("desktopApp/src/jvmTest/",),
+    "mcpServerTests": ("mcp-server/src/test/",),
+    "searchGrammar": ("docs/specs/search-query-grammar.md",),
+    "androidRes": ("androidApp/src/main/res/",),
 }
 
 #: The trees the map knows. A root of the inventory names the trees it
 #: belongs to, and a name that is not in this list is a typo that would take
 #: the root out of every tree — the root would keep existing and stop being
 #: read.
-KNOWN_TREES: frozenset[str] = frozenset(STATIC_TREE_PATHS) | {'commonMain', 'buildFiles'}
+KNOWN_TREES: frozenset[str] = frozenset(STATIC_TREE_PATHS) | {"commonMain", "buildFiles"}
 
 #: The production source roots of the repository — the ONE inventory the map
 #: reads, instead of keeping its own list of roots.
@@ -277,7 +277,7 @@ except source_roots.InventoryError as error:
 #: The paths each tree is made of. A change touches a tree when it touches one
 #: of its paths.
 TREE_PATHS: dict[str, tuple[str, ...]] = {
-    'commonMain': INVENTORY.tree_roots('commonMain'),
+    "commonMain": INVENTORY.tree_roots("commonMain"),
     **STATIC_TREE_PATHS,
 }
 
@@ -294,8 +294,8 @@ def _load_changed_modules():
     a narrow one: the fallback then selects every test, which is the safe
     direction of the mistake.
     """
-    path = pathlib.Path(__file__).resolve().parent / 'changed-modules.py'
-    spec = importlib.util.spec_from_file_location('changed_modules', path)
+    path = pathlib.Path(__file__).resolve().parent / "changed-modules.py"
+    spec = importlib.util.spec_from_file_location("changed_modules", path)
     if spec is None or spec.loader is None:
         return None
     module = importlib.util.module_from_spec(spec)
@@ -326,8 +326,8 @@ REACH: dict[str, list[str]] = _load_reach()
 #: selected eleven tasks for the same path, so the two strategies disagreed
 #: exactly where a build file changed.
 BUILD_FILE_NAMES: tuple[str, ...] = (
-    'build.gradle.kts',
-    'settings.gradle.kts',
+    "build.gradle.kts",
+    "settings.gradle.kts",
 )
 
 #: The build areas — the DIRECTORIES that change the build itself: the version
@@ -338,8 +338,8 @@ BUILD_FILE_NAMES: tuple[str, ...] = (
 #: A directory carries its trailing slash, because a prefix match is not a
 #: path match: `gradle/` is the catalogue, and `gradle-wrapper` is not it.
 BUILD_AREAS: tuple[str, ...] = (
-    'gradle/',
-    'build-logic/',
+    "gradle/",
+    "build-logic/",
 )
 
 #: The FILES at the repository root that change the build itself: the wrapper
@@ -349,29 +349,29 @@ BUILD_AREAS: tuple[str, ...] = (
 #: lands in the build tree widens the selection for a file that changes
 #: nothing.
 BUILD_ROOT_FILES: tuple[str, ...] = (
-    'gradle.properties',
-    'gradlew',
-    'gradlew.bat',
+    "gradle.properties",
+    "gradlew",
+    "gradlew.bat",
 )
 
 #: The Gradle property that switches the coverage agent off. The property
 #: DEFAULTS to on (`settings.gradle.kts`), so a run that does not name it is
 #: instrumented.
-COVERAGE_OFF = '-Pcoverage.enabled=false'
+COVERAGE_OFF = "-Pcoverage.enabled=false"
 
 #: The source sets that hold tests, and the module each belongs to.
 TEST_SOURCE_DIRS: dict[str, str] = {
-    'shared/src/commonTest': 'shared',
-    'core-database/src/commonTest': 'core-database',
-    'core-domain/src/commonTest': 'core-domain',
-    'mvi/src/commonTest': 'mvi',
-    'mvi-consumer/src/commonTest': 'mvi-consumer',
-    'mvi-consumer/src/jvmTest': 'mvi-consumer',
-    'shared/src/jvmTest': 'shared',
-    'shared/src/androidHostTest': 'shared',
-    'desktopApp/src/jvmTest': 'desktopApp',
-    'mcp-server/src/test': 'mcp-server',
-    'androidApp/src/test': 'androidApp',
+    "shared/src/commonTest": "shared",
+    "core-database/src/commonTest": "core-database",
+    "core-domain/src/commonTest": "core-domain",
+    "mvi/src/commonTest": "mvi",
+    "mvi-consumer/src/commonTest": "mvi-consumer",
+    "mvi-consumer/src/jvmTest": "mvi-consumer",
+    "shared/src/jvmTest": "shared",
+    "shared/src/androidHostTest": "shared",
+    "desktopApp/src/jvmTest": "desktopApp",
+    "mcp-server/src/test": "mcp-server",
+    "androidApp/src/test": "androidApp",
 }
 
 #: The source roots that hold production code — every root of the
@@ -384,12 +384,12 @@ PRODUCTION_SOURCE_DIRS: tuple[str, ...] = INVENTORY.production_paths()
 
 #: The areas where a change is a change to the *gates*, not to the app.
 GATE_AREAS: tuple[str, ...] = (
-    'scripts/',
-    '.github/',
-    'docs/',
-    'config/',
-    '.specify/',
-    'openspec/',
+    "scripts/",
+    ".github/",
+    "docs/",
+    "config/",
+    ".specify/",
+    "openspec/",
 )
 
 #: The configuration directories that are production INPUTS of a module.
@@ -408,9 +408,9 @@ GATE_AREAS: tuple[str, ...] = (
 #: in two places — the routing of the plan and the ownership of a path — and
 #: not two facts that can drift apart.
 PRODUCTION_CONFIG_AREAS: tuple[str, ...] = (
-    tuple(getattr(_CHANGED_MODULES, 'PRODUCTION_CONFIG_AREAS', ()))
+    tuple(getattr(_CHANGED_MODULES, "PRODUCTION_CONFIG_AREAS", ()))
     if _CHANGED_MODULES is not None
-    else ('config/app-config/',)
+    else ("config/app-config/",)
 )
 
 #: The gradle task that runs the test classes of each SOURCE SET.
@@ -429,22 +429,22 @@ PRODUCTION_CONFIG_AREAS: tuple[str, ...] = (
 #: class the map names. The population selects the candidate set; the filter
 #: runs it.
 SOURCE_SET_TASKS: dict[str, str] = {
-    'shared/src/commonTest': ':shared:jvmTest',
-    'core-database/src/commonTest': ':core-database:jvmTest',
-    'core-domain/src/commonTest': ':core-domain:jvmTest',
-    'mvi/src/commonTest': ':mvi:jvmTest',
-    'mvi-consumer/src/commonTest': ':mvi-consumer:jvmTest',
-    'mvi-consumer/src/jvmTest': ':mvi-consumer:jvmTest',
-    'shared/src/jvmTest': ':shared:jvmTest',
-    'shared/src/androidHostTest': ':shared:testAndroidHostTest',
-    'desktopApp/src/jvmTest': ':desktopApp:test',
-    'mcp-server/src/test': ':mcp-server:test',
+    "shared/src/commonTest": ":shared:jvmTest",
+    "core-database/src/commonTest": ":core-database:jvmTest",
+    "core-domain/src/commonTest": ":core-domain:jvmTest",
+    "mvi/src/commonTest": ":mvi:jvmTest",
+    "mvi-consumer/src/commonTest": ":mvi-consumer:jvmTest",
+    "mvi-consumer/src/jvmTest": ":mvi-consumer:jvmTest",
+    "shared/src/jvmTest": ":shared:jvmTest",
+    "shared/src/androidHostTest": ":shared:testAndroidHostTest",
+    "desktopApp/src/jvmTest": ":desktopApp:test",
+    "mcp-server/src/test": ":mcp-server:test",
     # `:androidApp:test` is a LIFECYCLE task in the Android Gradle plugin: it
     # depends on `testDebugUnitTest` and `testReleaseUnitTest` and runs
     # neither. Gradle rejects `--tests` on it — "Unknown command-line option
     # '--tests'" — and the filter is how this map narrows a run. The task that
     # draws the testcases and takes the filter is `testDebugUnitTest`.
-    'androidApp/src/test': ':androidApp:testDebugUnitTest',
+    "androidApp/src/test": ":androidApp:testDebugUnitTest",
 }
 
 #: The task the architecture gates run in.
@@ -453,7 +453,7 @@ SOURCE_SET_TASKS: dict[str, str] = {
 #: scope they build is per-JVM, and four forks built it four times. The split
 #: is by package, so the map has to know it — a class that names a task the
 #: build does not have produces a command that fails.
-ARCH_TASK = ':shared:archTest'
+ARCH_TASK = ":shared:archTest"
 
 #: The package the architecture gates live in.
 ARCH_PACKAGE = arch_suite.package()
@@ -461,14 +461,15 @@ ARCH_PACKAGE = arch_suite.package()
 
 def _task_for(source_dir: str, qualified_name: str) -> str:
     """The Gradle task that runs this test class."""
-    if qualified_name.startswith(f'{ARCH_PACKAGE}.'):
+    if qualified_name.startswith(f"{ARCH_PACKAGE}."):
         return ARCH_TASK
     return SOURCE_SET_TASKS[source_dir]
+
 
 #: The file that names the populations and the tags each one selects. The same
 #: file the build reads, so the map and the build cannot disagree about what
 #: `fast` means.
-POPULATIONS_FILE = 'config/test-populations.properties'
+POPULATIONS_FILE = "config/test-populations.properties"
 
 #: The Gradle entry point the emitted commands name.
 #:
@@ -476,15 +477,15 @@ POPULATIONS_FILE = 'config/test-populations.properties'
 #: wrapper (`./gw`) and not the shared `~/.gradle` that the wrapper exists to
 #: avoid — "Parallel git worktrees share `~/.gradle` by default, and sharing it
 #: has two costs that are easy to mistake for something else".
-GRADLE = './gradlew'
+GRADLE = "./gradlew"
 
 #: The branch the change is measured against when no base is named.
-DEFAULT_BASE = 'origin/main'
+DEFAULT_BASE = "origin/main"
 
 #: The revision a push event carries when the branch did not exist before the
 #: push: the all-zero SHA. It names no commit, so it is the absence of a
 #: baseline and not a measurement that found nothing wrong.
-ZERO_REVISION = '0' * 40
+ZERO_REVISION = "0" * 40
 
 #: What the map prints on stdout when the change selects no test class.
 #:
@@ -492,7 +493,7 @@ ZERO_REVISION = '0' * 40
 #: was EMPTY — as opposed to a comparison that failed, which is an error and a
 #: non-zero exit code. A selection that failed and a selection that found
 #: nothing used to look the same, and the difference is the whole answer.
-EMPTY_SELECTION = 'test-impact-map: the change selects no test class'
+EMPTY_SELECTION = "test-impact-map: the change selects no test class"
 
 #: What the map prints on stdout when there is nothing to COMPARE — the change
 #: is already inside the base.
@@ -503,25 +504,27 @@ EMPTY_SELECTION = 'test-impact-map: the change selects no test class'
 #: no test", and is really "your change is already published, there is no
 #: longer a difference to measure". A caller that treats those as the same
 #: thing prints a green line about tests it never ran.
-BASE_CONTAINS_HEAD = 'test-impact-map: the change is already contained in the base'
+BASE_CONTAINS_HEAD = "test-impact-map: the change is already contained in the base"
 
 #: The prefix of the line that names a class the population excludes.
-DROPPED = 'dropped:'
+DROPPED = "dropped:"
 
 #: A top-level class declaration in Kotlin. The indentation is part of the
 #: pattern on purpose: a nested class is not a test class a `--tests` filter
 #: can name.
 CLASS_DECLARATION = re.compile(
-    r'^(?:public\s+|internal\s+|private\s+|abstract\s+|open\s+|sealed\s+|data\s+)*'
-    r'class\s+([A-Za-z_][A-Za-z0-9_]*)',
+    r"^(?:public\s+|internal\s+|private\s+|abstract\s+|open\s+|sealed\s+|data\s+)*"
+    r"class\s+([A-Za-z_][A-Za-z0-9_]*)",
     re.MULTILINE,
 )
 
 #: A test member — the thing that makes a class a test class.
-TEST_MEMBER = re.compile(r'^\s*@(?:Test|ParameterizedTest|RepeatedTest|TestFactory)\b', re.MULTILINE)
+TEST_MEMBER = re.compile(
+    r"^\s*@(?:Test|ParameterizedTest|RepeatedTest|TestFactory)\b", re.MULTILINE
+)
 
 #: The package a file declares.
-PACKAGE_DECLARATION = re.compile(r'^\s*package\s+([\w.]+)', re.MULTILINE)
+PACKAGE_DECLARATION = re.compile(r"^\s*package\s+([\w.]+)", re.MULTILINE)
 
 
 class TestClass:
@@ -540,7 +543,7 @@ class TestClass:
         task: str,
         scope: str,
         body: str,
-        source: str = '',
+        source: str = "",
     ) -> None:
         self.qualified_name = qualified_name
         self.path = path
@@ -551,7 +554,7 @@ class TestClass:
         self.source = source
 
     def __repr__(self) -> str:  # pragma: no cover — debugging aid
-        return f'TestClass({self.qualified_name})'
+        return f"TestClass({self.qualified_name})"
 
 
 class UnresolvableBaseRef(Exception):
@@ -591,9 +594,9 @@ def default_population() -> str:
     declared = populations()
     if not declared:
         raise UnknownPopulation(
-            f'{POPULATIONS_FILE} declares no population, so the map has none to '
-            'select. A tool that names a population the repository has not '
-            'declared cannot be checked against it.'
+            f"{POPULATIONS_FILE} declares no population, so the map has none to "
+            "select. A tool that names a population the repository has not "
+            "declared cannot be checked against it."
         )
     return next(iter(declared))
 
@@ -602,11 +605,11 @@ def population_tags(population: str) -> list[str]:
     """The tags of a named population; an undeclared one is an error."""
     declared = populations()
     if population not in declared:
-        known = ', '.join(sorted(declared)) or 'none'
+        known = ", ".join(sorted(declared)) or "none"
         raise UnknownPopulation(
             f"the population '{population}' is not declared in {POPULATIONS_FILE} "
-            f'(declared: {known}). A command that names a population nobody '
-            'declared selects nothing and reports green.'
+            f"(declared: {known}). A command that names a population nobody "
+            "declared selects nothing and reports green."
         )
     return declared[population]
 
@@ -661,7 +664,7 @@ def _roots_for_path(path: str) -> set[str] | None:
     if _is_build_file(path):
         # A build file is a build file at any depth: the root script and a
         # module's own script belong to the same tree.
-        return {'buildFiles'}
+        return {"buildFiles"}
     return None
 
 
@@ -687,7 +690,7 @@ def _is_build_file(path: str) -> bool:
         return True
     if path.startswith(BUILD_AREAS):
         return True
-    return path.rsplit('/', 1)[-1] in BUILD_FILE_NAMES
+    return path.rsplit("/", 1)[-1] in BUILD_FILE_NAMES
 
 
 def _reads_roots(test: TestClass, roots: set[str] | None) -> bool:
@@ -710,16 +713,16 @@ def _scope_from_tail(tail: str) -> str:
     is the unit a developer thinks in, and the tests of a feature are the ones
     that know its rules.
     """
-    parts = [part for part in tail.split('/') if part]
-    for marker in ('feature', 'core'):
+    parts = [part for part in tail.split("/") if part]
+    for marker in ("feature", "core"):
         if marker in parts:
             index = parts.index(marker)
-            if marker == 'core' and index + 1 < len(parts):
-                return f'core.{parts[index + 1]}'
+            if marker == "core" and index + 1 < len(parts):
+                return f"core.{parts[index + 1]}"
             if index + 1 < len(parts):
-                return f'{marker}.{parts[index + 1]}'
+                return f"{marker}.{parts[index + 1]}"
             return marker
-    return ''
+    return ""
 
 
 def _is_zero_revision(ref: str) -> bool:
@@ -741,38 +744,47 @@ def changed_paths(base: str) -> list[str]:
     a change that genuinely touches no test.
     """
     resolved = subprocess.run(
-        ['git', 'rev-parse', '--verify', '--quiet', f'{base}^{{commit}}'],
-        cwd=ROOT, capture_output=True, text=True, check=False,
+        ["git", "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if resolved.returncode != 0:
         raise UnresolvableBaseRef(
             f"the base reference '{base}' does not resolve in this checkout. A "
-            'comparison that could not be made is not a comparison that found '
-            'nothing, so the map refuses to report an empty selection for it.'
+            "comparison that could not be made is not a comparison that found "
+            "nothing, so the map refuses to report an empty selection for it."
         )
 
     paths: list[str] = []
     committed = subprocess.run(
-        ['git', 'diff', '--name-only', f'{base}...HEAD'],
-        cwd=ROOT, capture_output=True, text=True, check=False,
+        ["git", "diff", "--name-only", f"{base}...HEAD"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if committed.returncode != 0:
-        detail = committed.stderr.strip() or f'git diff exited with {committed.returncode}'
+        detail = committed.stderr.strip() or f"git diff exited with {committed.returncode}"
         raise UnresolvableBaseRef(
             f"the comparison against the base reference '{base}' failed: {detail}. "
-            'A comparison that could not be made is not a comparison that found '
-            'nothing.'
+            "A comparison that could not be made is not a comparison that found "
+            "nothing."
         )
     paths.extend(line.strip() for line in committed.stdout.splitlines() if line.strip())
     working = subprocess.run(
-        ['git', 'status', '--porcelain'],
-        cwd=ROOT, capture_output=True, text=True, check=False,
+        ["git", "status", "--porcelain"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if working.returncode == 0:
         for line in working.stdout.splitlines():
             name = line[3:].strip()
-            if ' -> ' in name:
-                name = name.split(' -> ', 1)[1].strip()
+            if " -> " in name:
+                name = name.split(" -> ", 1)[1].strip()
             if name:
                 paths.append(name)
     seen: set[str] = set()
@@ -793,12 +805,18 @@ def base_contains_head(base: str) -> bool:
     cannot tell the two apart prints a green line about tests it never ran.
     """
     merge_base = subprocess.run(
-        ['git', 'merge-base', base, 'HEAD'],
-        cwd=ROOT, capture_output=True, text=True, check=False,
+        ["git", "merge-base", base, "HEAD"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     head = subprocess.run(
-        ['git', 'rev-parse', 'HEAD'],
-        cwd=ROOT, capture_output=True, text=True, check=False,
+        ["git", "rev-parse", "HEAD"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if merge_base.returncode != 0 or head.returncode != 0:
         return False
@@ -816,7 +834,7 @@ def _class_blocks(text: str) -> list[tuple[str, str]]:
     blocks: list[tuple[str, str]] = []
     for index, match in enumerate(matches):
         end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
-        blocks.append((match.group(1), text[match.start():end]))
+        blocks.append((match.group(1), text[match.start() : end]))
     return blocks
 
 
@@ -827,15 +845,15 @@ def test_classes() -> list[TestClass]:
         root = ROOT / source_dir
         if not root.is_dir():
             continue
-        for path in sorted(root.rglob('*.kt')):
-            text = path.read_text(encoding='utf-8', errors='replace')
+        for path in sorted(root.rglob("*.kt")):
+            text = path.read_text(encoding="utf-8", errors="replace")
             package_match = PACKAGE_DECLARATION.search(text)
-            package = package_match.group(1) if package_match else ''
+            package = package_match.group(1) if package_match else ""
             scope = _scope_from_tail(path.relative_to(ROOT / source_dir).as_posix())
             for name, body in _class_blocks(text):
-                if 'Test' not in name and not TEST_MEMBER.search(body):
+                if "Test" not in name and not TEST_MEMBER.search(body):
                     continue
-                qualified = f'{package}.{name}' if package else name
+                qualified = f"{package}.{name}" if package else name
                 found.append(
                     TestClass(
                         qualified,
@@ -853,9 +871,9 @@ def test_classes() -> list[TestClass]:
 def _declared_names(path: str) -> list[str]:
     """The names a production file declares — the ones another file can mention."""
     file_path = ROOT / path
-    if not file_path.is_file() or file_path.suffix != '.kt':
+    if not file_path.is_file() or file_path.suffix != ".kt":
         return []
-    text = file_path.read_text(encoding='utf-8', errors='replace')
+    text = file_path.read_text(encoding="utf-8", errors="replace")
     return [name for name, _ in _class_blocks(text)]
 
 
@@ -865,9 +883,7 @@ def _is_production(path: str) -> bool:
     The roots are the inventory's — every production source set of every
     module the selector maps, the platform sets included.
     """
-    return any(
-        path.startswith(directory) for directory in PRODUCTION_SOURCE_DIRS
-    )
+    return any(path.startswith(directory) for directory in PRODUCTION_SOURCE_DIRS)
 
 
 def _test_source_of(path: str) -> str | None:
@@ -884,7 +900,7 @@ def _reach_of(module: str) -> set[str] | None:
     so the modules that compile against it are unknown — and a selection that
     leaves a test out is worse than a wide one.
     """
-    reach = REACH.get(module.lstrip(':'))
+    reach = REACH.get(module.lstrip(":"))
     return set(reach) if reach else None
 
 
@@ -913,17 +929,17 @@ def _select_production_fallback(
     reach = _reach_of(module) if module else None
     if reach is None:
         reason = (
-            f'{path} — production code the selector cannot narrow — the '
-            f'conservative fallback: every test, because the reach of '
-            f'{module or "the module"} is unknown'
+            f"{path} — production code the selector cannot narrow — the "
+            f"conservative fallback: every test, because the reach of "
+            f"{module or 'the module'} is unknown"
         )
         for test in tests:
             selected.setdefault(test.qualified_name, reason)
     else:
         reason = (
-            f'{path} — production code the selector cannot narrow — the '
-            f'conservative fallback: the tests of {module} and of the modules '
-            f'it reaches'
+            f"{path} — production code the selector cannot narrow — the "
+            f"conservative fallback: the tests of {module} and of the modules "
+            f"it reaches"
         )
         for test in tests:
             if test.module in reach:
@@ -957,10 +973,10 @@ def map_tests(paths: list[str], tests: list[TestClass]) -> tuple[list[str], list
             # The application configuration is a production input of `:shared`,
             # so the tests that can break are the tests of `:shared` and of
             # the modules that compile against it, plus every tree-wide gate.
-            reach = _reach_of('shared') or {test.module for test in tests}
+            reach = _reach_of("shared") or {test.module for test in tests}
             reason = (
-                f'{path} — the application configuration is a production input of :shared, '
-                'so the tests of :shared and of the modules it reaches can break'
+                f"{path} — the application configuration is a production input of :shared, "
+                "so the tests of :shared and of the modules it reaches can break"
             )
             for test in tests:
                 if test.module in reach:
@@ -970,7 +986,7 @@ def map_tests(paths: list[str], tests: list[TestClass]) -> tuple[list[str], list
             continue
 
         if path.startswith(GATE_AREAS):
-            reasons.append(f'{path} — a change to the gates, not to the app')
+            reasons.append(f"{path} — a change to the gates, not to the app")
             continue
 
         if _test_source_of(path) is not None:
@@ -978,7 +994,7 @@ def map_tests(paths: list[str], tests: list[TestClass]) -> tuple[list[str], list
             # different about the code it checks.
             for test in tests:
                 if _relative(test.path) == path:
-                    selected.setdefault(test.qualified_name, f'{path} — the test itself changed')
+                    selected.setdefault(test.qualified_name, f"{path} — the test itself changed")
             # And it can break a gate that reads the whole test tree — a gate
             # that asserts every test class carries a @Tag is broken by a test
             # class that does not, and the class that broke it is the one that
@@ -987,15 +1003,15 @@ def map_tests(paths: list[str], tests: list[TestClass]) -> tuple[list[str], list
             # line, and the gate that reads the flows is not among the ones that
             # need to run.
             for test in tree_wide:
-                if not _reads_roots(test, {'testSources', 'testResources'}):
+                if not _reads_roots(test, {"testSources", "testResources"}):
                     continue
                 selected.setdefault(
                     test.qualified_name,
-                    f'{path} — the gate reads the whole tree the change is in',
+                    f"{path} — the gate reads the whole tree the change is in",
                 )
             continue
 
-        if not path.endswith('.kt'):
+        if not path.endswith(".kt"):
             # A file outside the Kotlin rules: a flow, a skill, a document, a
             # migration, a Java file, a resource.
             #
@@ -1008,9 +1024,7 @@ def map_tests(paths: list[str], tests: list[TestClass]) -> tuple[list[str], list
             # file and of the modules that compile against it, plus every
             # tree-wide gate.
             if _is_production(path):
-                reasons.append(
-                    _select_production_fallback(path, tests, tree_wide, selected)
-                )
+                reasons.append(_select_production_fallback(path, tests, tree_wide, selected))
                 continue
             # A file that is NOT production code: the gates that read it are
             # the gates whose tree it is in, and no others — a change to a
@@ -1019,7 +1033,7 @@ def map_tests(paths: list[str], tests: list[TestClass]) -> tuple[list[str], list
             roots = _roots_for_path(path)
             if roots is None:
                 reasons.append(
-                    f'{path} — no test class claims it',
+                    f"{path} — no test class claims it",
                 )
                 continue
             for test in tree_wide:
@@ -1027,34 +1041,34 @@ def map_tests(paths: list[str], tests: list[TestClass]) -> tuple[list[str], list
                     continue
                 selected.setdefault(
                     test.qualified_name,
-                    f'{path} — the gate reads the whole tree the change is in',
+                    f"{path} — the gate reads the whole tree the change is in",
                 )
-            reasons.append(f'{path} — a tree a gate reads, not a Kotlin source')
+            reasons.append(f"{path} — a tree a gate reads, not a Kotlin source")
             continue
 
         if not _is_production(path):
-            reasons.append(f'{path} — no test class claims it')
+            reasons.append(f"{path} — no test class claims it")
             continue
 
-        scope = _scope_from_tail(path.split('/src/', 1)[-1])
+        scope = _scope_from_tail(path.split("/src/", 1)[-1])
         names = _declared_names(path)
         for test in tests:
             if scope and test.scope == scope:
-                selected.setdefault(test.qualified_name, f'{path} — the {scope} scope')
+                selected.setdefault(test.qualified_name, f"{path} — the {scope} scope")
                 continue
             if _is_tree_wide(test):
                 selected.setdefault(
                     test.qualified_name,
-                    f'{path} — the gate reads the whole tree the change is in',
+                    f"{path} — the gate reads the whole tree the change is in",
                 )
                 continue
             if not names:
                 continue
             if any(name in test.body for name in names):
-                selected.setdefault(test.qualified_name, f'{path} — the test mentions it')
+                selected.setdefault(test.qualified_name, f"{path} — the test mentions it")
 
     for name in sorted(selected):
-        reasons.append(f'{name} — {selected[name]}')
+        reasons.append(f"{name} — {selected[name]}")
     return sorted(selected), reasons
 
 
@@ -1075,14 +1089,14 @@ def select_for_population(
     kept: list[TestClass] = []
     dropped: list[str] = []
     for test in tests:
-        simple = test.qualified_name.rsplit('.', 1)[-1]
+        simple = test.qualified_name.rsplit(".", 1)[-1]
         tag = scanning.read_tag(test.source, simple)
         if tag in selected:
             kept.append(test)
             continue
         dropped.append(
-            f'{DROPPED} {test.qualified_name} — its tag is \'{tag}\', which the '
-            f'population does not select'
+            f"{DROPPED} {test.qualified_name} — its tag is '{tag}', which the "
+            f"population does not select"
         )
     return kept, dropped
 
@@ -1112,9 +1126,9 @@ def gradle_commands(
 
     commands: list[list[str]] = []
     for task in sorted(by_task):
-        command = [gradle, task, f'-Ptest.population={population}']
+        command = [gradle, task, f"-Ptest.population={population}"]
         for name in sorted(by_task[task]):
-            command += ['--tests', name]
+            command += ["--tests", name]
         commands.append(command)
     return commands
 
@@ -1128,7 +1142,7 @@ def report_empty_selection() -> None:
     this line and exit code 0.
     """
     print(EMPTY_SELECTION)
-    print('nothing to run: the change claims no test class.', file=sys.stderr)
+    print("nothing to run: the change claims no test class.", file=sys.stderr)
 
 
 def report_base_contains_head(base: str) -> None:
@@ -1138,9 +1152,9 @@ def report_base_contains_head(base: str) -> None:
     comparison is not empty because the change touches no test; it is empty
     because there is no difference left between the change and the base.
     """
-    print(f'{BASE_CONTAINS_HEAD} ({base}) — there is nothing to compare')
+    print(f"{BASE_CONTAINS_HEAD} ({base}) — there is nothing to compare")
     print(
-        'nothing to run: the change is already inside the base.',
+        "nothing to run: the change is already inside the base.",
         file=sys.stderr,
     )
 
@@ -1152,23 +1166,33 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
     selection can be exercised without a change in the tree: the answer the
     caller reads has to be the same answer whatever the tree holds.
     """
-    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('--base', default=DEFAULT_BASE,
-                        help='What the change is measured against.')
-    parser.add_argument('--explain', action='store_true',
-                        help='Print why each test class is in the map.')
-    parser.add_argument('--command', action='store_true',
-                        help='Print the gradle commands that run the map.')
-    parser.add_argument('--run', action='store_true',
-                        help='Run those commands.')
-    parser.add_argument('--population', default=None,
-                        help=('The population the commands select, by name. '
-                              f'Defaults to the first population declared in '
-                              f'{POPULATIONS_FILE}.'))
-    parser.add_argument('--gradle', default=GRADLE,
-                        help=('The Gradle entry point the commands name. The '
-                              'local recipe passes the private wrapper (./gw), '
-                              'not the shared ~/.gradle.'))
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--base", default=DEFAULT_BASE, help="What the change is measured against.")
+    parser.add_argument(
+        "--explain", action="store_true", help="Print why each test class is in the map."
+    )
+    parser.add_argument(
+        "--command", action="store_true", help="Print the gradle commands that run the map."
+    )
+    parser.add_argument("--run", action="store_true", help="Run those commands.")
+    parser.add_argument(
+        "--population",
+        default=None,
+        help=(
+            "The population the commands select, by name. "
+            f"Defaults to the first population declared in "
+            f"{POPULATIONS_FILE}."
+        ),
+    )
+    parser.add_argument(
+        "--gradle",
+        default=GRADLE,
+        help=(
+            "The Gradle entry point the commands name. The "
+            "local recipe passes the private wrapper (./gw), "
+            "not the shared ~/.gradle."
+        ),
+    )
     args = parser.parse_args(argv)
 
     # The first push of a branch has no previous revision: the push event
@@ -1178,9 +1202,9 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
     base = args.base
     if _is_zero_revision(base):
         print(
-            'test-impact-map: the base is the zero revision — this push has no '
-            'previous revision, so the change is measured against the default '
-            'base branch instead',
+            "test-impact-map: the base is the zero revision — this push has no "
+            "previous revision, so the change is measured against the default "
+            "base branch instead",
             file=sys.stderr,
         )
         base = DEFAULT_BASE
@@ -1192,25 +1216,25 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
     # answer over them.
     if INVENTORY_PROBLEMS:
         print(
-            'test-impact-map: the source roots inventory is broken, and the map '
-            'cannot answer over it:',
+            "test-impact-map: the source roots inventory is broken, and the map "
+            "cannot answer over it:",
             file=sys.stderr,
         )
         for problem in INVENTORY_PROBLEMS:
-            print(f'  {problem}', file=sys.stderr)
+            print(f"  {problem}", file=sys.stderr)
         return 2
 
     try:
         population = args.population or default_population()
         tags = population_tags(population)
     except UnknownPopulation as error:
-        print(f'test-impact-map: {error}', file=sys.stderr)
+        print(f"test-impact-map: {error}", file=sys.stderr)
         return 2
 
     try:
         changed = changed_paths(base) if paths is None else paths
     except UnresolvableBaseRef as error:
-        print(f'test-impact-map: {error}', file=sys.stderr)
+        print(f"test-impact-map: {error}", file=sys.stderr)
         return 2
 
     # Nothing changed AND the head is inside the base: there is no difference
@@ -1236,8 +1260,8 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
 
     if args.explain:
         for reason in reasons:
-            print(f'  {reason}', file=sys.stderr)
-        print('', file=sys.stderr)
+            print(f"  {reason}", file=sys.stderr)
+        print("", file=sys.stderr)
 
     commands = gradle_commands(kept, population, args.gradle)
     if args.run:
@@ -1261,9 +1285,11 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
             # UP-TO-DATE test task runs NO test. The caller reads "N class(es)
             # ran", so they have to run — a second pass over the same tree would
             # otherwise report a run that never happened.
-            print(' '.join([*command, '--rerun', COVERAGE_OFF]), file=sys.stderr)
+            print(" ".join([*command, "--rerun", COVERAGE_OFF]), file=sys.stderr)
             result = subprocess.run(
-                [*command, '--rerun', COVERAGE_OFF], cwd=ROOT, check=False,
+                [*command, "--rerun", COVERAGE_OFF],
+                cwd=ROOT,
+                check=False,
             )
             if result.returncode != 0:
                 return result.returncode
@@ -1274,7 +1300,7 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
             report_empty_selection()
             return 0
         for command in commands:
-            print(' '.join(command))
+            print(" ".join(command))
         return 0
 
     for name in selected:
@@ -1282,5 +1308,5 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
     return 0
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))

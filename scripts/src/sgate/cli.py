@@ -1,4 +1,5 @@
 """sgate.cli — top-level Click CLI entry point."""
+
 from __future__ import annotations
 
 import importlib
@@ -42,9 +43,8 @@ def _register_gate_commands():
             logger.debug(f"loaded sgate.commands.{module_name}")
         except Exception:
             import traceback
-            logger.error(
-                f"failed to load sgate.commands.{module_name}: {traceback.format_exc()}"
-            )
+
+            logger.error(f"failed to load sgate.commands.{module_name}: {traceback.format_exc()}")
 
 
 _register_gate_commands()

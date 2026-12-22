@@ -84,9 +84,7 @@ def bundle_keys(path: Path) -> set[str]:
 
 def locale_bundles(bundles_dir: Path = BUNDLES) -> list[Path]:
     """The bundle of every locale, in a stable order."""
-    return sorted(
-        path for path in bundles_dir.glob("values-*") if (path / "strings.xml").is_file()
-    )
+    return sorted(path for path in bundles_dir.glob("values-*") if (path / "strings.xml").is_file())
 
 
 def untranslated_keys(path: Path = UNTRANSLATED) -> dict[str, set[str]]:

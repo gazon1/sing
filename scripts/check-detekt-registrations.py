@@ -48,35 +48,46 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-SERVICE = ROOT / 'detekt-rules/src/main/resources/META-INF/services/dev.detekt.api.RuleSetProvider'
-YML = ROOT / 'config/detekt/detekt.yml'
-SRC = ROOT / 'detekt-rules/src/main/kotlin'
+SERVICE = ROOT / "detekt-rules/src/main/resources/META-INF/services/dev.detekt.api.RuleSetProvider"
+YML = ROOT / "config/detekt/detekt.yml"
+SRC = ROOT / "detekt-rules/src/main/kotlin"
 
 #: Rules whose source is kept in the tree but are intentionally unwired from
 #: detekt.yml (e.g. retired per an ADR). They are excluded from the "every
 #: RuleSetId must have a detekt.yml block" invariant because the whole point of
 #: the retirement is to remove the block.
-RETIRED_RULES = frozenset({'no-direct-clock-system'})
+RETIRED_RULES = frozenset({"no-direct-clock-system"})
 
 #: The built-in detekt sections — not provider-backed.
-BUILTIN_SECTIONS = frozenset({
-    'config', 'processors', 'console-reports', 'comments', 'complexity',
-    'coroutines', 'empty-blocks', 'exceptions', 'naming', 'performance',
-    'potential-bugs', 'style',
-    # detekt 2.0.0-alpha.8 moved the "the standard library already has this"
-    # rules into a ruleset of their own. It is detekt's own ruleset — the
-    # block configures detekt's rules, not a custom provider's — so it belongs
-    # here and not to the provider registry.
-    'standard-library',
-})
+BUILTIN_SECTIONS = frozenset(
+    {
+        "config",
+        "processors",
+        "console-reports",
+        "comments",
+        "complexity",
+        "coroutines",
+        "empty-blocks",
+        "exceptions",
+        "naming",
+        "performance",
+        "potential-bugs",
+        "style",
+        # detekt 2.0.0-alpha.8 moved the "the standard library already has this"
+        # rules into a ruleset of their own. It is detekt's own ruleset — the
+        # block configures detekt's rules, not a custom provider's — so it belongs
+        # here and not to the provider registry.
+        "standard-library",
+    }
+)
 
 #: The provider class declaration — the provider class name is NOT the file name
 #: (NoRunBlockingRule.kt declares NoRunBlockingProvider), so the declaration is
 #: read rather than derived from the file name.
-PROVIDER_DECLARATION = re.compile(r'class\s+([A-Za-z0-9_]+)\s*:\s*RuleSetProvider')
+PROVIDER_DECLARATION = re.compile(r"class\s+([A-Za-z0-9_]+)\s*:\s*RuleSetProvider")
 RULE_SET_ID = re.compile(r'RuleSetId\("([^"]+)"\)')
-TOP_LEVEL_KEY = re.compile(r'^([a-z][a-z0-9-]+):', re.MULTILINE)
-IGNORE_FAILURES = re.compile(r'^\s*ignoreFailures\s*=\s*true')
+TOP_LEVEL_KEY = re.compile(r"^([a-z][a-z0-9-]+):", re.MULTILINE)
+IGNORE_FAILURES = re.compile(r"^\s*ignoreFailures\s*=\s*true")
 
 
 class Report:
@@ -87,20 +98,20 @@ class Report:
 
     def error(self, message: str) -> None:
         self.errors.append(message)
-        print(f'ERROR: {message}')
+        print(f"ERROR: {message}")
 
 
 def read(path: pathlib.Path) -> str:
     try:
-        return path.read_text(encoding='utf-8', errors='replace')
+        return path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return ''
+        return ""
 
 
 def kotlin_sources() -> list[pathlib.Path]:
     if not SRC.is_dir():
         return []
-    return sorted(SRC.rglob('*.kt'))
+    return sorted(SRC.rglob("*.kt"))
 
 
 def service_entries() -> list[str]:
@@ -108,7 +119,7 @@ def service_entries() -> list[str]:
     entries = []
     for line in read(SERVICE).splitlines():
         stripped = line.strip()
-        if not stripped or stripped.startswith('#'):
+        if not stripped or stripped.startswith("#"):
             continue
         entries.append(stripped)
     return entries
@@ -123,7 +134,7 @@ def check_duplicates_in_service(entries: list[str], report: Report) -> None:
             duplicates.append(entry)
         seen.add(entry)
     for entry in duplicates:
-        report.error(f'duplicate provider in RuleSetProvider: {entry}')
+        report.error(f"duplicate provider in RuleSetProvider: {entry}")
 
 
 def check_duplicate_rule_set_keys(report: Report) -> None:
@@ -136,38 +147,43 @@ def check_duplicate_rule_set_keys(report: Report) -> None:
             duplicates.append(key)
         seen.add(key)
     for key in duplicates:
-        report.error(f'duplicate rule-set key in detekt.yml: {key}')
+        report.error(f"duplicate rule-set key in detekt.yml: {key}")
 
 
-def check_providers_resolve(entries: list[str], sources: list[pathlib.Path],
-                             report: Report) -> None:
+def check_providers_resolve(
+    entries: list[str], sources: list[pathlib.Path], report: Report
+) -> None:
     """Invariant 3a: every listed provider class exists in the source."""
-    text = '\n'.join(read(path) for path in sources)
+    text = "\n".join(read(path) for path in sources)
     for fqcn in entries:
-        simple = fqcn.rsplit('.', 1)[-1]
-        if not re.search(rf'class\s+{re.escape(simple)}\b', text):
-            report.error(f'RuleSetProvider lists {fqcn} but no such class exists in '
-                         'detekt-rules/src')
+        simple = fqcn.rsplit(".", 1)[-1]
+        if not re.search(rf"class\s+{re.escape(simple)}\b", text):
+            report.error(
+                f"RuleSetProvider lists {fqcn} but no such class exists in detekt-rules/src"
+            )
 
 
-def check_providers_are_listed(sources: list[pathlib.Path], entries: list[str],
-                                report: Report) -> None:
+def check_providers_are_listed(
+    sources: list[pathlib.Path], entries: list[str], report: Report
+) -> None:
     """Invariant 3b: every provider class declared in the source is listed."""
     listed = set(entries)
     for path in sources:
         text = read(path)
-        package = ''
+        package = ""
         for line in text.splitlines():
-            if line.startswith('package '):
-                package = line[len('package '):].strip()
+            if line.startswith("package "):
+                package = line[len("package ") :].strip()
                 break
         if not package:
             continue
         for provider in PROVIDER_DECLARATION.findall(text):
-            fqcn = f'{package}.{provider}'
+            fqcn = f"{package}.{provider}"
             if fqcn not in listed:
-                report.error(f'provider not registered: {fqcn} (add it to '
-                             'META-INF/services/dev.detekt.api.RuleSetProvider)')
+                report.error(
+                    f"provider not registered: {fqcn} (add it to "
+                    "META-INF/services/dev.detekt.api.RuleSetProvider)"
+                )
 
 
 def check_rule_set_ids_have_blocks(sources: list[pathlib.Path], report: Report) -> None:
@@ -183,42 +199,45 @@ def check_rule_set_ids_have_blocks(sources: list[pathlib.Path], report: Report) 
         for rule_set_id in sorted(set(RULE_SET_ID.findall(text))):
             if rule_set_id in RETIRED_RULES:
                 continue
-            if not re.search(rf'^{re.escape(rule_set_id)}:', yml, re.MULTILINE):
-                report.error(f'rule-set \'{rule_set_id}\' ({path.name}) has no block in '
-                             'config/detekt/detekt.yml — the rule never runs')
+            if not re.search(rf"^{re.escape(rule_set_id)}:", yml, re.MULTILINE):
+                report.error(
+                    f"rule-set '{rule_set_id}' ({path.name}) has no block in "
+                    "config/detekt/detekt.yml — the rule never runs"
+                )
 
 
 def check_rule_set_blocks_have_providers(sources: list[pathlib.Path], report: Report) -> None:
     """Invariant 5: every rule-set block in detekt.yml belongs to a provider."""
-    text = '\n'.join(read(path) for path in sources)
+    text = "\n".join(read(path) for path in sources)
     for key in sorted(set(TOP_LEVEL_KEY.findall(read(YML)))):
         if key in BUILTIN_SECTIONS:
             continue
         if not re.search(rf'RuleSetId\("{re.escape(key)}"\)', text):
-            report.error(f'detekt.yml block \'{key}\' has no provider declaring that '
-                         'rule-set id')
+            report.error(f"detekt.yml block '{key}' has no provider declaring that rule-set id")
 
 
 def check_no_ignored_detekt_failures(report: Report) -> None:
     """Invariant 6: no module's detekt task sets `ignoreFailures = true`."""
-    for build in sorted(ROOT.rglob('build.gradle.kts')):
+    for build in sorted(ROOT.rglob("build.gradle.kts")):
         parts = build.relative_to(ROOT).parts
-        if 'build' in parts or parts and parts[0] == 'build-investigation':
+        if "build" in parts or parts and parts[0] == "build-investigation":
             continue
         for number, line in enumerate(read(build).splitlines(), start=1):
             if IGNORE_FAILURES.match(line):
-                report.error(f'{build.relative_to(ROOT)}:{number} sets `ignoreFailures = true`, '
-                             'so the task cannot fail a build — an invoked task that cannot '
-                             'fail is the same defect as a task nothing invokes')
+                report.error(
+                    f"{build.relative_to(ROOT)}:{number} sets `ignoreFailures = true`, "
+                    "so the task cannot fail a build — an invoked task that cannot "
+                    "fail is the same defect as a task nothing invokes"
+                )
 
 
 def main() -> int:
     report = Report()
     for path in (SERVICE, YML):
         if not path.is_file():
-            report.error(f'missing {path.relative_to(ROOT)}')
-            print('')
-            print(f'check-detekt-registrations.py: {len(report.errors)} error(s)')
+            report.error(f"missing {path.relative_to(ROOT)}")
+            print("")
+            print(f"check-detekt-registrations.py: {len(report.errors)} error(s)")
             return 1
     entries = service_entries()
     sources = kotlin_sources()
@@ -230,15 +249,18 @@ def main() -> int:
     check_rule_set_blocks_have_providers(sources, report)
     check_no_ignored_detekt_failures(report)
     if report.errors:
-        print('')
-        print(f'check-detekt-registrations.py: {len(report.errors)} error(s) '
-              f'({len(entries)} registered provider(s))')
+        print("")
+        print(
+            f"check-detekt-registrations.py: {len(report.errors)} error(s) "
+            f"({len(entries)} registered provider(s))"
+        )
         return 1
-    print(f'check-detekt-registrations.py: OK — {len(entries)} provider(s), no duplicates, '
-          'all resolvable')
+    print(
+        f"check-detekt-registrations.py: OK — {len(entries)} provider(s), no duplicates, "
+        "all resolvable"
+    )
     return 0
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main())
-

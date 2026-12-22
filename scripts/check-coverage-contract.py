@@ -19,6 +19,7 @@ can fail. `--only <name>` runs one member, which is how a control drives it.
 
 See docs/decisions/2026-10-20-gate-clusters-and-the-two-registries.md.
 """
+
 from __future__ import annotations
 
 import pathlib
@@ -95,8 +96,7 @@ def _selected(only: str | None) -> list[Member]:
         if _slug(member.name) == only or member.name == only:
             return [member]
     raise click.ClickException(
-        f"unknown member {only!r}. Known members: "
-        + ", ".join(_slug(m.name) for m in MEMBERS)
+        f"unknown member {only!r}. Known members: " + ", ".join(_slug(m.name) for m in MEMBERS)
     )
 
 
@@ -153,14 +153,10 @@ def cli(ctx: click.Context, only: str | None, emit_json: bool) -> None:
                 click.echo(f"      {line}")
 
     if failed:
-        click.echo(
-            f"check_coverage_contract.py: {failed} of {len(members)} check(s) failed"
-        )
+        click.echo(f"check_coverage_contract.py: {failed} of {len(members)} check(s) failed")
         raise ctx.exit(VALIDATION_FAILURE)
 
-    click.echo(
-        f"check_coverage_contract.py: OK — {len(members)} check(s) on the coverage contract"
-    )
+    click.echo(f"check_coverage_contract.py: OK — {len(members)} check(s) on the coverage contract")
     raise ctx.exit(CLEAN)
 
 

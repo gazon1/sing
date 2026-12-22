@@ -27,7 +27,9 @@ DIAGNOSTICS = Path("desktopApp/build/diagnostics")
 
 # name(detail) is recovered up to the double-space separator; detail may itself
 # contain spaces, so the separator run is what delimits fields.
-STEP_LINE = re.compile(r"^\+(?P<offset>[\d.]+)s\s+(?P<name>.+?)\s{2,}(?P<ok>OK|FAIL)\s+(?P<dur>[\d.]+)s")
+STEP_LINE = re.compile(
+    r"^\+(?P<offset>[\d.]+)s\s+(?P<name>.+?)\s{2,}(?P<ok>OK|FAIL)\s+(?P<dur>[\d.]+)s"
+)
 
 #: An attempt directory: `attempt-1`, `attempt-10`. The steps of a test live in
 #: the attempt directory of an invocation.

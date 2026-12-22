@@ -192,7 +192,9 @@ class ReviewTest(unittest.TestCase):
         # by the newest one that happens to be readable.
         comments = [
             comment(review("pass"), url="https://example.com/first"),
-            comment(f"{MARKER}\n## Agent review\n\nI looked at it.\n", url="https://example.com/second"),
+            comment(
+                f"{MARKER}\n## Agent review\n\nI looked at it.\n", url="https://example.com/second"
+            ),
         ]
         with self.assertRaises(ReviewWithoutVerdict):
             review_of(comments)
@@ -264,7 +266,9 @@ class PointerTest(unittest.TestCase):
     between them.
     """
 
-    def _findings(self, files: dict[str, str], paths: list[str], pull_request: int = 1017) -> list[str]:
+    def _findings(
+        self, files: dict[str, str], paths: list[str], pull_request: int = 1017
+    ) -> list[str]:
         with tempfile.TemporaryDirectory() as directory:
             reviews = pathlib.Path(directory) / "reviews"
             reviews.mkdir()

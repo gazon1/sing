@@ -17,6 +17,7 @@ stand is gone, and the three traceability checks that used to declare
 themselves Kiwi-dependent never needed it. A soft skip that reads as a pass
 is worse than a hard failure.
 """
+
 from __future__ import annotations
 
 __version__ = "0.1.0"

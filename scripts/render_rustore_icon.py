@@ -69,7 +69,7 @@ def vector_to_svg(path: Path) -> str:
                 stops.append(
                     f'<stop offset="{item.get(ANDROID + "offset", "0")}" '
                     f'stop-color="{split_argb(color)[0]}"'
-                    f'{_opacity_attrs("stop", color)}/>'
+                    f"{_opacity_attrs('stop', color)}/>"
                 )
             defs.append(
                 f'<linearGradient id="{gradient_id}" gradientUnits="userSpaceOnUse" '
@@ -91,7 +91,7 @@ def vector_to_svg(path: Path) -> str:
             stroke_color, _ = split_argb(stroke)
             attributes += (
                 f' stroke="{stroke_color}"'
-                f'{_opacity_attrs("stroke", stroke)}'
+                f"{_opacity_attrs('stroke', stroke)}"
                 f' stroke-width="{element.get(ANDROID + "strokeWidth", "0")}"'
             )
         attributes += "/>"
@@ -127,12 +127,8 @@ def main() -> int:
     # The adaptive icon canvas is 108dp with a 72dp visible area; a standalone
     # store icon shows that visible area, so render wide and crop to it.
     big = args.size * 2
-    background = render(
-        vector_to_svg(RES / "drawable" / "ic_launcher_background.xml"), big
-    )
-    foreground = render(
-        vector_to_svg(RES / "drawable-v24" / "ic_launcher_foreground.xml"), big
-    )
+    background = render(vector_to_svg(RES / "drawable" / "ic_launcher_background.xml"), big)
+    foreground = render(vector_to_svg(RES / "drawable-v24" / "ic_launcher_foreground.xml"), big)
     image = Image.alpha_composite(background, foreground)
 
     visible = int(round(big * 72 / 108))

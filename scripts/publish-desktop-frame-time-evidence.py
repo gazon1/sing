@@ -34,7 +34,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import frame_time_evidence  # noqa: E402  — one owner of the rule of a complete measurement
 
 ROOT = Path(__file__).resolve().parent.parent
-EVIDENCE = ROOT / "docs" / "architecture" / "frame-time-evidence" / "desktop-jvm-frame-time-baseline.json"
+EVIDENCE = (
+    ROOT / "docs" / "architecture" / "frame-time-evidence" / "desktop-jvm-frame-time-baseline.json"
+)
 
 # The screens the desktop baseline measures. The set is written down here and
 # not taken from the runs: three runs that measured the same three screens
@@ -236,9 +238,7 @@ def check_the_measurement_is_repeatable(run: dict, index: int) -> None:
     place, and every publisher of a frame-time number asks it the same
     question.
     """
-    problems = frame_time_evidence.thin_measurement_problems(
-        run.get("runs"), run.get("warmupRuns")
-    )
+    problems = frame_time_evidence.thin_measurement_problems(run.get("runs"), run.get("warmupRuns"))
     if problems:
         raise SystemExit(
             f"run {index} measured too little to be a baseline: " + "; ".join(problems) + "."
@@ -338,8 +338,15 @@ def scenario_evidence(
     results = {}
     samples = {}
     for name in names:
-        measurements = [run["measurements"][index] for run in runs for index, m in enumerate(run["measurements"]) if m["name"] == name]
-        pooled = [sample for measurement in measurements for sample in measurement.get("samplesMs", [])]
+        measurements = [
+            run["measurements"][index]
+            for run in runs
+            for index, m in enumerate(run["measurements"])
+            if m["name"] == name
+        ]
+        pooled = [
+            sample for measurement in measurements for sample in measurement.get("samplesMs", [])
+        ]
         medians = [measurement["medianMs"] for measurement in measurements]
         results[name] = {
             # The median of the pooled samples - the population that the sample
@@ -508,7 +515,8 @@ def main(argv: list[str]) -> int:
         print(
             f"scenario={scenario} "
             + " ".join(
-                f"{name}={published['results'][name]['medianMs']:.1f}ms" for name in published["results"]
+                f"{name}={published['results'][name]['medianMs']:.1f}ms"
+                for name in published["results"]
             )
         )
     return 0

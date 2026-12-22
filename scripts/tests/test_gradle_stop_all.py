@@ -48,8 +48,16 @@ def make_home(base: pathlib.Path, version: str, downloaded: bool = True) -> path
     home = base / ".gradle-user-home"
     (home / "daemon" / version).mkdir(parents=True, exist_ok=True)
     if downloaded:
-        binary = (home / "wrapper" / "dists" / f"gradle-{version}-bin" / "abc123"
-                  / f"gradle-{version}" / "bin" / "gradle")
+        binary = (
+            home
+            / "wrapper"
+            / "dists"
+            / f"gradle-{version}-bin"
+            / "abc123"
+            / f"gradle-{version}"
+            / "bin"
+            / "gradle"
+        )
         binary.parent.mkdir(parents=True, exist_ok=True)
         binary.write_text("#!/bin/sh\n", encoding="utf-8")
     return home
@@ -86,13 +94,16 @@ class StopAllTest(unittest.TestCase):
         @param code: the exit code the fake client reports.
         @return: the fake client.
         """
+
         def runner(binary: str, env: dict[str, str]) -> int:
             self.stopped.append((binary, env))
             return code
+
         return runner
 
-    def _run(self, argv: list[str], git_output: str, stop_code: int = 0,
-             stdin: str = "") -> tuple[int, str, str]:
+    def _run(
+        self, argv: list[str], git_output: str, stop_code: int = 0, stdin: str = ""
+    ) -> tuple[int, str, str]:
         """Run the script with everything injected.
 
         @param argv: the command line arguments.

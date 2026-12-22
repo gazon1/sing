@@ -49,7 +49,7 @@ import click
 
 # This script must resolve `sgate` against *this* checkout: an editable
 # install of a sibling worktree is a different tree under the same name.
-_SCRIPTS_SRC = str(pathlib.Path(__file__).resolve().parent / 'src')
+_SCRIPTS_SRC = str(pathlib.Path(__file__).resolve().parent / "src")
 if _SCRIPTS_SRC not in sys.path:
     sys.path.insert(0, _SCRIPTS_SRC)
 # The architecture suite's declaration lives next to this script, and the
@@ -71,19 +71,19 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 #: The report of a `slow` class that never ran is a missing file, and a
 #: missing file is what this gate is about.
 SOURCES = (
-    ('shared/src/commonTest/kotlin', 'shared/build/test-results/jvmTest'),
+    ("shared/src/commonTest/kotlin", "shared/build/test-results/jvmTest"),
     # The architecture gates have a task of their own, so their report lands in
     # its own directory — and they live inside this source root. Both
     # directories are read: a slow class ran if a report of it exists in
     # either. The architecture directory is the one the DECLARATION holds
     # (`config/docs/arch-suite.properties`), the same one the build writes to.
-    ('shared/src/jvmTest/kotlin', ('shared/build/test-results/jvmTest', arch_suite.report_dir())),
-    ('shared/src/androidHostTest/kotlin', 'shared/build/test-results/testAndroidHostTest'),
-    ('desktopApp/src/jvmTest/kotlin', 'desktopApp/build/test-results/test'),
-    ('mcp-server/src/test/kotlin', 'mcp-server/build/test-results/test'),
-    ('detekt-rules/src/test/kotlin', 'detekt-rules/build/test-results/test'),
-    ('adr-cli/src/test/kotlin', 'adr-cli/build/test-results/test'),
-    ('adr-core/src/jvmTest/kotlin', 'adr-core/build/test-results/jvmTest'),
+    ("shared/src/jvmTest/kotlin", ("shared/build/test-results/jvmTest", arch_suite.report_dir())),
+    ("shared/src/androidHostTest/kotlin", "shared/build/test-results/testAndroidHostTest"),
+    ("desktopApp/src/jvmTest/kotlin", "desktopApp/build/test-results/test"),
+    ("mcp-server/src/test/kotlin", "mcp-server/build/test-results/test"),
+    ("detekt-rules/src/test/kotlin", "detekt-rules/build/test-results/test"),
+    ("adr-cli/src/test/kotlin", "adr-cli/build/test-results/test"),
+    ("adr-core/src/jvmTest/kotlin", "adr-core/build/test-results/jvmTest"),
 )
 
 #: The suite that applies the repository's migrations to a real PostgreSQL.
@@ -96,7 +96,7 @@ SOURCES = (
 #: gate that asks for a report nobody produced is a gate that fails on a tree
 #: that is fine.
 MERGE_SOURCES = (
-    ('integration-tests/src/test/kotlin', 'integration-tests/build/test-results/test'),
+    ("integration-tests/src/test/kotlin", "integration-tests/build/test-results/test"),
 )
 
 #: The fewest slow classes each lane's check must look at. It is a backstop,
@@ -111,7 +111,7 @@ MERGE_SOURCES = (
 #: lane owns ONE module — the migration suite — and its slow classes are the
 #: suite's own. A floor that demanded most of them would fail the day the
 #: suite legitimately lost a class, which is a false alarm and not a finding.
-MIN_SLOW_CLASSES = {'ordinary': 10, 'merge': 1}
+MIN_SLOW_CLASSES = {"ordinary": 10, "merge": 1}
 
 
 def _scanner():
@@ -169,8 +169,8 @@ def slow_classes(source_root: pathlib.Path) -> set[str]:
         return set()
     scanner = _scanner()
     names: set[str] = set()
-    for source_file in sorted(source_root.rglob('*Test.kt')):
-        source = source_file.read_text(encoding='utf-8', errors='replace')
+    for source_file in sorted(source_root.rglob("*Test.kt")):
+        source = source_file.read_text(encoding="utf-8", errors="replace")
         for name in scanner.test_classes_in(source):
             if is_slow(scanner.read_tags(source, name)):
                 names.add(name)
@@ -182,14 +182,14 @@ def reported_suites(results_dir: pathlib.Path) -> dict[str, int]:
     suites: dict[str, int] = {}
     if not results_dir.is_dir():
         return suites
-    for xml in sorted(results_dir.glob('**/*.xml')):
+    for xml in sorted(results_dir.glob("**/*.xml")):
         try:
             root = parse_junit_file_raw(xml)
         except JUNIT_READ_ERRORS:
             continue
-        if root.tag != 'testsuite':
+        if root.tag != "testsuite":
             continue
-        name = root.get('name')
+        name = root.get("name")
         if not name:
             continue
         # A Kotlin Multiplatform suite is named `<ClassName>[<target>]` —
@@ -197,8 +197,8 @@ def reported_suites(results_dir: pathlib.Path) -> dict[str, int]:
         # name. Without stripping the target suffix, every slow class in a
         # KMP module reads as "did not run" although it ran, and the gate
         # fails on every run of the very tree it is meant to protect.
-        key = name.rsplit('.', 1)[-1].split('[')[0]
-        suites[key] = suites.get(key, 0) + int(root.get('skipped', 0) or 0)
+        key = name.rsplit(".", 1)[-1].split("[")[0]
+        suites[key] = suites.get(key, 0) + int(root.get("skipped", 0) or 0)
     return suites
 
 
@@ -211,18 +211,18 @@ def test_roots(tree: pathlib.Path) -> list[pathlib.Path]:
     """
     roots: list[pathlib.Path] = []
     for dirpath, dirnames, filenames in os.walk(tree):
-        dirnames[:] = [d for d in dirnames if d not in ('build', '.gradle', '.git')]
-        if 'build.gradle.kts' not in filenames:
+        dirnames[:] = [d for d in dirnames if d not in ("build", ".gradle", ".git")]
+        if "build.gradle.kts" not in filenames:
             continue
-        sources = pathlib.Path(dirpath) / 'src'
+        sources = pathlib.Path(dirpath) / "src"
         if not sources.is_dir():
             continue
         for candidate in sorted(sources.iterdir()):
             if not candidate.is_dir():
                 continue
-            if not (candidate.name.endswith('Test') or candidate.name == 'test'):
+            if not (candidate.name.endswith("Test") or candidate.name == "test"):
                 continue
-            kotlin = candidate / 'kotlin'
+            kotlin = candidate / "kotlin"
             if kotlin.is_dir():
                 roots.append(kotlin)
     return roots
@@ -244,11 +244,11 @@ def unmapped_slow_classes(root: pathlib.Path, mapped: set[str]) -> list[str]:
             continue
         if relative in mapped:
             continue
-        for source_file in sorted(source_root.rglob('*Test.kt')):
-            source = source_file.read_text(encoding='utf-8', errors='replace')
+        for source_file in sorted(source_root.rglob("*Test.kt")):
+            source = source_file.read_text(encoding="utf-8", errors="replace")
             for name in scanner.test_classes_in(source):
                 if is_slow(scanner.read_tags(source, name)):
-                    unmapped.append(f'{relative}:{name}')
+                    unmapped.append(f"{relative}:{name}")
     return sorted(unmapped)
 
 
@@ -258,7 +258,7 @@ def unmapped_slow_classes(root: pathlib.Path, mapped: set[str]) -> list[str]:
 #: class of the tree it ran. The merge lane owns the migration suite alone —
 #: that suite runs in the merge lane and nowhere else, so the merge lane is
 #: the one that owes its report.
-LANES = {'ordinary': SOURCES, 'merge': MERGE_SOURCES}
+LANES = {"ordinary": SOURCES, "merge": MERGE_SOURCES}
 
 
 def sources_of(lane: str) -> tuple[tuple[str, object], ...]:
@@ -266,7 +266,7 @@ def sources_of(lane: str) -> tuple[tuple[str, object], ...]:
     return LANES[lane]
 
 
-def find_problems(root: pathlib.Path, lane: str = 'ordinary') -> tuple[list[str], list[str]]:
+def find_problems(root: pathlib.Path, lane: str = "ordinary") -> tuple[list[str], list[str]]:
     """The slow classes that did not run, and the ones that were skipped."""
     problems: list[str] = []
     checked: list[str] = []
@@ -280,8 +280,8 @@ def find_problems(root: pathlib.Path, lane: str = 'ordinary') -> tuple[list[str]
 
         if not any((root / one).is_dir() for one in results_dirs):
             problems.append(
-                f'no report at {results_rel} — the slow classes of {source_rel} '
-                f'({", ".join(sorted(expected))}) cannot be seen'
+                f"no report at {results_rel} — the slow classes of {source_rel} "
+                f"({', '.join(sorted(expected))}) cannot be seen"
             )
             continue
 
@@ -292,31 +292,29 @@ def find_problems(root: pathlib.Path, lane: str = 'ordinary') -> tuple[list[str]
         for name in sorted(expected):
             checked.append(name)
             if name not in suites:
-                problems.append(
-                    f'{name} is tagged slow and did not run: no suite in {results_rel}'
-                )
+                problems.append(f"{name} is tagged slow and did not run: no suite in {results_rel}")
             elif suites[name]:
                 problems.append(
-                    f'{name} is tagged slow and {suites[name]} of its tests were skipped'
+                    f"{name} is tagged slow and {suites[name]} of its tests were skipped"
                 )
 
     return problems, checked
 
 
 @click.command()
-@click.option('--quiet', is_flag=True)
+@click.option("--quiet", is_flag=True)
 @click.option(
-    '--root',
+    "--root",
     default=None,
-    help='the tree to read (default: the repository this script lives in)',
+    help="the tree to read (default: the repository this script lives in)",
 )
 @click.option(
-    '--lane',
+    "--lane",
     type=click.Choice(sorted(LANES)),
-    default='ordinary',
+    default="ordinary",
     help=(
-        'the lane whose reports are checked: `ordinary` (the full JVM run) or '
-        '`merge` (the migration suite, which runs at the merge of dev into main)'
+        "the lane whose reports are checked: `ordinary` (the full JVM run) or "
+        "`merge` (the migration suite, which runs at the merge of dev into main)"
     ),
 )
 @click.pass_context
@@ -325,7 +323,7 @@ def cli(ctx: click.Context, quiet: bool, root: str | None, lane: str) -> None:
     problems, checked = find_problems(tree, lane)
 
     for problem in problems:
-        click.echo(f'ERROR: {problem}')
+        click.echo(f"ERROR: {problem}")
 
     # Every root is mapped — to SOME lane. A root that belongs to the merge
     # lane is not an unmapped root of the ordinary lane: it is a root whose
@@ -335,43 +333,43 @@ def cli(ctx: click.Context, quiet: bool, root: str | None, lane: str) -> None:
     unmapped = unmapped_slow_classes(tree, mapped)
     for entry in unmapped:
         click.echo(
-            f'ERROR: {entry} is tagged slow and lives in a root the gate does not map — '
-            f'it would run nowhere and be checked by nothing'
+            f"ERROR: {entry} is tagged slow and lives in a root the gate does not map — "
+            f"it would run nowhere and be checked by nothing"
         )
     if unmapped:
-        click.echo('')
+        click.echo("")
         click.echo(
-            'check-slow-tests-ran: a slow class in a root the gate does not map is a class '
-            'nobody checks. Map the root (and make its test task run) or the rule is not the '
-            'rule it says it is.'
+            "check-slow-tests-ran: a slow class in a root the gate does not map is a class "
+            "nobody checks. Map the root (and make its test task run) or the rule is not the "
+            "rule it says it is."
         )
         raise ctx.exit(VALIDATION_FAILURE)
 
     floor = MIN_SLOW_CLASSES[lane]
     if len(checked) < floor:
         click.echo(
-            f'ERROR: the {lane} lane found {len(checked)} slow class(es); fewer than '
-            f'{floor} means it is not looking at the tree it thinks it is'
+            f"ERROR: the {lane} lane found {len(checked)} slow class(es); fewer than "
+            f"{floor} means it is not looking at the tree it thinks it is"
         )
         raise ctx.exit(VALIDATION_FAILURE)
 
     if problems:
-        click.echo('')
+        click.echo("")
         click.echo(
-            'check-slow-tests-ran: a slow test that does not run is a test whose breakage '
-            'nobody local ever sees — the suite is green locally and red in CI, and the two '
-            'disagree about what the suite is.'
+            "check-slow-tests-ran: a slow test that does not run is a test whose breakage "
+            "nobody local ever sees — the suite is green locally and red in CI, and the two "
+            "disagree about what the suite is."
         )
-        click.echo('  fix with — run the full suite (-Ptest.population=full) and make it pass')
+        click.echo("  fix with — run the full suite (-Ptest.population=full) and make it pass")
         raise ctx.exit(VALIDATION_FAILURE)
 
     if not quiet:
         click.echo(
-            f'check-slow-tests-ran: OK — the {lane} lane: {len(checked)} slow classes '
-            f'ran, none skipped'
+            f"check-slow-tests-ran: OK — the {lane} lane: {len(checked)} slow classes "
+            f"ran, none skipped"
         )
     raise ctx.exit(CLEAN)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(run(cli))

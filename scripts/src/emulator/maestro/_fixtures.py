@@ -1,4 +1,5 @@
 """maestro._fixtures — per-run fixture setup and teardown."""
+
 from __future__ import annotations
 
 import time
@@ -158,7 +159,9 @@ def restore_orientation(serial: str, deps: "DeviceDeps") -> None:
 
 
 def cleanup_run_fixtures(
-    serial: str, mode: str, deps: "DeviceDeps",
+    serial: str,
+    mode: str,
+    deps: "DeviceDeps",
 ) -> None:
     """Remove what the previous flow left on the device. Best-effort.
 

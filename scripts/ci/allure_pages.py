@@ -166,9 +166,7 @@ class Manifest(BaseModel):
     def _invariants(self) -> "Manifest":
         for key, publication in self.publications.items():
             if key != publication.identity:
-                raise ValueError(
-                    f"identity key {key!r} does not match {publication.identity!r}"
-                )
+                raise ValueError(f"identity key {key!r} does not match {publication.identity!r}")
             if publication.population != self.population:
                 raise ValueError(
                     f"publication {key!r} population {publication.population!r} does not match "
@@ -408,7 +406,10 @@ def decide(manifest: Manifest, incoming: Publication) -> tuple[str, str]:
                 f"publication identity {incoming.identity} already recorded with different metadata"
             )
         if manifest.latest is not None and manifest.latest.identity == incoming.identity:
-            return "skip-duplicate", f"{incoming.identity} is already the recorded latest publication"
+            return (
+                "skip-duplicate",
+                f"{incoming.identity} is already the recorded latest publication",
+            )
         return "skip-duplicate", f"{incoming.identity} is already recorded"
 
     if manifest.latest is not None and incoming.order_key <= manifest.latest.order_key:
@@ -575,7 +576,9 @@ def validate_pages_input(results_dir: Path) -> None:
         )
 
 
-def validate_population_state(population_dir: Path, population: str, manifest: Manifest | None = None) -> Publication:
+def validate_population_state(
+    population_dir: Path, population: str, manifest: Manifest | None = None
+) -> Publication:
     if manifest is None:
         manifest = load_manifest(manifest_path(population_dir), population)
     if manifest.latest is None:
@@ -583,7 +586,9 @@ def validate_population_state(population_dir: Path, population: str, manifest: M
     latest = manifest.latest
     report_dir_path = report_dir(population_dir, latest.report_path)
     if not report_dir_path.is_dir():
-        raise PublishError(f"manifest latest points to missing report: {population}/{latest.report_path}")
+        raise PublishError(
+            f"manifest latest points to missing report: {population}/{latest.report_path}"
+        )
     if not (report_dir_path / "index.html").is_file():
         raise PublishError(
             f"manifest latest report is missing index.html: {population}/{latest.report_path}"
@@ -608,7 +613,9 @@ def validate_publish_tree(site_dir: Path, populations: Iterable[str] | None = No
     for git_dir in site_dir.rglob(".git"):
         raise PublishError(f"publish tree contains git metadata: {git_dir.relative_to(site_dir)}")
     for archive in list(site_dir.rglob("*.tar.gz")) + list(site_dir.rglob("*.tgz")):
-        raise PublishError(f"publish tree contains temporary archive: {archive.relative_to(site_dir)}")
+        raise PublishError(
+            f"publish tree contains temporary archive: {archive.relative_to(site_dir)}"
+        )
     root_index = site_dir / "index.html"
     if not root_index.is_file():
         raise PublishError("publish tree missing root index.html")
@@ -691,7 +698,12 @@ def drop_legacy_root(site_dir: Path) -> dict[str, Any]:
     Idempotent: a tree that carries no legacy root is left as it is, and the
     populations are not touched.
     """
-    empty = {"removed_reports": [], "removed_history": False, "removed_files": 0, "removed_bytes": 0}
+    empty = {
+        "removed_reports": [],
+        "removed_history": False,
+        "removed_files": 0,
+        "removed_bytes": 0,
+    }
     if not site_dir.is_dir():
         return empty
     removed: list[str] = []
@@ -732,7 +744,9 @@ def reconcile_population(site_dir: Path, population: str) -> None:
     _commit_files(changes)
 
 
-def apply_publication(site_dir: Path, incoming: Publication, keep_reports: int = REPORTS_PER_POPULATION) -> dict[str, Any]:
+def apply_publication(
+    site_dir: Path, incoming: Publication, keep_reports: int = REPORTS_PER_POPULATION
+) -> dict[str, Any]:
     """Apply the publication decision of `incoming` to one population."""
     population_dir = site_dir / incoming.population
     mpath = manifest_path(population_dir)
@@ -861,14 +875,14 @@ def _extract_tarball(tarball_path: Path, destination: Path) -> None:
                 raise PublishError(f"tarball contains a link or a device: {member.name}")
             if not member.name.startswith(prefix):
                 continue
-            relative = member.name[len(prefix):]
+            relative = member.name[len(prefix) :]
             if not relative:
                 continue
             _safe_member_path(relative)
         for member in members:
             if not member.name.startswith(prefix):
                 continue
-            relative = member.name[len(prefix):]
+            relative = member.name[len(prefix) :]
             if not relative:
                 continue
             member.name = relative
@@ -910,7 +924,12 @@ def bootstrap_history_from_tarball(
         (staging / "last-history").mkdir(parents=True, exist_ok=True)
     except (tarfile.TarError, OSError, PublishError) as exc:
         shutil.rmtree(staging, ignore_errors=True)
-        return {"status": "malformed-tarball", "http_status": 200, "extracted": False, "error": str(exc)}
+        return {
+            "status": "malformed-tarball",
+            "http_status": 200,
+            "extracted": False,
+            "error": str(exc),
+        }
 
     _promote(staging, gh_pages_dir)
     return {"status": "ok", "http_status": 200, "extracted": True}
@@ -994,7 +1013,9 @@ def cmd_decide(args: argparse.Namespace) -> int:
 
 def cmd_apply(args: argparse.Namespace) -> int:
     incoming = _publication_from_args(args)
-    result = apply_publication(Path(args.site_dir), incoming, _positive_int(args.keep_reports, "keep-reports"))
+    result = apply_publication(
+        Path(args.site_dir), incoming, _positive_int(args.keep_reports, "keep-reports")
+    )
     _print_json(
         {
             "action": result["action"],
@@ -1007,7 +1028,11 @@ def cmd_apply(args: argparse.Namespace) -> int:
 
 def cmd_validate_state(args: argparse.Namespace) -> int:
     site_dir = Path(args.site_dir)
-    populations = [_population(p) for p in args.population] if args.population else present_populations(site_dir)
+    populations = (
+        [_population(p) for p in args.population]
+        if args.population
+        else present_populations(site_dir)
+    )
     if not populations:
         raise PublishError("no published populations found to validate")
     validate_publish_tree(site_dir, populations)
@@ -1043,35 +1068,47 @@ def build_parser() -> argparse.ArgumentParser:
     p_vi.add_argument("--results-dir", required=True)
     p_vi.set_defaults(func=cmd_validate_input)
 
-    p_bh = sub.add_parser("bootstrap-history", help="extract gh-pages tarball or initialize clean history state")
+    p_bh = sub.add_parser(
+        "bootstrap-history", help="extract gh-pages tarball or initialize clean history state"
+    )
     p_bh.add_argument("--gh-pages-dir", required=True)
     p_bh.add_argument("--tarball")
     p_bh.add_argument("--http-status")
     p_bh.set_defaults(func=cmd_bootstrap_history)
 
-    p_pn = sub.add_parser("prepare-namespace", help="prepare per-population namespace with isolated history")
+    p_pn = sub.add_parser(
+        "prepare-namespace", help="prepare per-population namespace with isolated history"
+    )
     p_pn.add_argument("--gh-pages-dir", required=True)
     p_pn.add_argument("--population", required=True)
     p_pn.set_defaults(func=cmd_prepare_namespace)
 
-    p_decide = sub.add_parser("decide", help="decide whether incoming publication may become latest for its population")
+    p_decide = sub.add_parser(
+        "decide", help="decide whether incoming publication may become latest for its population"
+    )
     p_decide.add_argument("--site-dir", required=True)
     p_decide.add_argument("--results-dir")
     add_publication_args(p_decide)
     p_decide.set_defaults(func=cmd_decide)
 
-    p_apply = sub.add_parser("apply", help="apply monotonic/idempotent publication state for a population")
+    p_apply = sub.add_parser(
+        "apply", help="apply monotonic/idempotent publication state for a population"
+    )
     p_apply.add_argument("--site-dir", required=True)
     p_apply.add_argument("--keep-reports", default=str(REPORTS_PER_POPULATION))
     add_publication_args(p_apply)
     p_apply.set_defaults(func=cmd_apply)
 
-    p_validate = sub.add_parser("validate-state", help="validate publish tree, manifests and latest/index consistency")
+    p_validate = sub.add_parser(
+        "validate-state", help="validate publish tree, manifests and latest/index consistency"
+    )
     p_validate.add_argument("--site-dir", required=True)
     p_validate.add_argument("--population", action="append")
     p_validate.set_defaults(func=cmd_validate_state)
 
-    p_measure = sub.add_parser("measure", help="report file count and byte size of a directory tree")
+    p_measure = sub.add_parser(
+        "measure", help="report file count and byte size of a directory tree"
+    )
     p_measure.add_argument("--path", required=True)
     p_measure.set_defaults(func=cmd_measure)
 

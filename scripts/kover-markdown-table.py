@@ -42,7 +42,7 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-KOVER_NS = ""          # Kover XML has no namespace
+KOVER_NS = ""  # Kover XML has no namespace
 
 #: The counters the summary prints, in the order a reader wants them.
 SUMMARY_COUNTERS = (
@@ -63,7 +63,7 @@ def last_counter(root: ET.Element, counter_type: str) -> tuple[int, int]:
     missed = covered = 0
     for el in root.iter("counter"):
         if el.get("type") == counter_type:
-            missed  = int(el.get("missed",  0))
+            missed = int(el.get("missed", 0))
             covered = int(el.get("covered", 0))
     return missed, covered
 
@@ -74,26 +74,30 @@ def parse_report(xml_path: str | Path) -> list[dict]:
     root = tree.getroot()
     results = []
 
-    for project in root.findall("project") + root.findall("package"):   # fallback: some formats nest under <package>
+    for project in root.findall("project") + root.findall(
+        "package"
+    ):  # fallback: some formats nest under <package>
         name = project.get("name", "?")
-        missed_l, cov_l   = last_counter(project, "LINE")
-        missed_b, cov_b   = last_counter(project, "BRANCH")
-        missed_i, cov_i   = last_counter(project, "INSTRUCTION")
+        missed_l, cov_l = last_counter(project, "LINE")
+        missed_b, cov_b = last_counter(project, "BRANCH")
+        missed_i, cov_i = last_counter(project, "INSTRUCTION")
 
-        total_l  = missed_l + cov_l
-        total_b  = missed_b + cov_b
-        total_i  = missed_i + cov_i
+        total_l = missed_l + cov_l
+        total_b = missed_b + cov_b
+        total_i = missed_i + cov_i
 
         pct_l = _pct(cov_l, total_l)
         pct_b = _pct(cov_b, total_b)
         pct_i = _pct(cov_i, total_i)
 
-        results.append({
-            "module":   name,
-            "line":     (cov_l, total_l, pct_l),
-            "branch":   (cov_b, total_b, pct_b),
-            "instruction": (cov_i, total_i, pct_i),
-        })
+        results.append(
+            {
+                "module": name,
+                "line": (cov_l, total_l, pct_l),
+                "branch": (cov_b, total_b, pct_b),
+                "instruction": (cov_i, total_i, pct_i),
+            }
+        )
 
     return results
 
@@ -108,18 +112,23 @@ def format_table(rows: list[dict]) -> str:
     if not rows:
         return "_No coverage data found._"
 
-    header = "| Module | LINE (covered/total) | BRANCH (covered/total) | INSTRUCTION (covered/total) |"
-    sep    = "|---|---|---|---|"
+    header = (
+        "| Module | LINE (covered/total) | BRANCH (covered/total) | INSTRUCTION (covered/total) |"
+    )
+    sep = "|---|---|---|---|"
 
     lines = [header, sep]
     for r in rows:
+
         def cell(key: str) -> str:
             cov, tot, pct = r[key]
             if tot == 0:
                 return "—"
             return f"{cov}/{tot} ({pct})"
 
-        lines.append(f"| {r['module']} | {cell('line')} | {cell('branch')} | {cell('instruction')} |")
+        lines.append(
+            f"| {r['module']} | {cell('line')} | {cell('branch')} | {cell('instruction')} |"
+        )
 
     return "\n".join(lines)
 

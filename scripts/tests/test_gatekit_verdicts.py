@@ -56,7 +56,7 @@ class FrontmatterTest(unittest.TestCase):
         self.assertEqual({}, fields("---\nchange: the-change\n"))
 
     def test_a_value_may_be_quoted(self):
-        text = "---\npr: \"1040\"\n---\n"
+        text = '---\npr: "1040"\n---\n'
         self.assertEqual({"pr": "1040"}, fields(text))
 
 

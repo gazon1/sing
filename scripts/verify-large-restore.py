@@ -48,6 +48,7 @@ WHY THE DEVICE POLICY LIVES IN `store-capture.py`
     the same kind of work on the same kind of device, so it uses the same
     implementation instead of a second one that drifts.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -154,9 +155,7 @@ PROFILE_STATE_FILE = "files/profile_state.preferences_pb"
 #: was `e2cd571f-c792-4826-bdfa-d05659144256`. A pattern that expects a ULID
 #: does not match it, and a driver that cannot read the active profile cannot
 #: tell a switch that happened from one that did not.
-PROFILE_ID_PATTERN = re.compile(
-    rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-)
+PROFILE_ID_PATTERN = re.compile(rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 #: The shape an id has to have to be written into the ownership marker: the
 #: shape the app gives a profile, or the word "default". The marker is written
@@ -391,7 +390,7 @@ def installed_apk_digest(serial: str) -> str:
     remote = ""
     for line in out.splitlines():
         if line.startswith("package:"):
-            remote = line.strip()[len("package:"):]
+            remote = line.strip()[len("package:") :]
             break
     if not remote:
         return ""
@@ -552,9 +551,7 @@ def generate_archive(profile: str, seed: int, out_dir: Path) -> tuple[Path, Path
     cp = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
     if cp.returncode != 0:
         raise RunError(
-            "the generator failed:\n"
-            + (cp.stdout or "")[-2000:]
-            + (cp.stderr or "")[-2000:]
+            "the generator failed:\n" + (cp.stdout or "")[-2000:] + (cp.stderr or "")[-2000:]
         )
     if not archive.is_file() or not sidecar.is_file():
         raise RunError(f"the generator produced no archive at {archive}")
@@ -573,9 +570,10 @@ def padded_archive(archive: Path, out_dir: Path) -> Path:
     refuse it for the budget's reason and not for a malformed archive's.
     """
     padded = out_dir / "over-budget.zip"
-    with zipfile.ZipFile(archive) as source, zipfile.ZipFile(
-        padded, "w", zipfile.ZIP_DEFLATED
-    ) as target:
+    with (
+        zipfile.ZipFile(archive) as source,
+        zipfile.ZipFile(padded, "w", zipfile.ZIP_DEFLATED) as target,
+    ):
         for info in source.infolist():
             target.writestr(info.filename, source.read(info.filename))
         target.writestr("padding.bin", b"\0" * OVER_BUDGET_PADDING_BYTES)
@@ -934,9 +932,7 @@ def host_version(command: list[str]) -> str:
         result = subprocess.run(command, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return "unknown"
-    lines = (result.stdout or "").strip().splitlines() or (
-        result.stderr or ""
-    ).strip().splitlines()
+    lines = (result.stdout or "").strip().splitlines() or (result.stderr or "").strip().splitlines()
     return lines[0].strip() if lines else "unknown"
 
 
@@ -997,9 +993,7 @@ def repo_uncommitted_diff() -> str:
     flag.
     """
     try:
-        result = subprocess.run(
-            ["git", "diff", "HEAD"], capture_output=True, text=True, timeout=60
-        )
+        result = subprocess.run(["git", "diff", "HEAD"], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return ""
     if result.returncode != 0:
@@ -1445,9 +1439,7 @@ def owner_id(db_path: Path, profile_id: str | None = None) -> str | None:
     if len(plain) == 1:
         return plain.pop()
     owners = {
-        str(row[0])
-        for row in rows_of(db_path, "sync_state", "DISTINCT owner_id")
-        if row and row[0]
+        str(row[0]) for row in rows_of(db_path, "sync_state", "DISTINCT owner_id") if row and row[0]
     }
     if len(owners) == 1:
         return owners.pop()
@@ -1610,12 +1602,12 @@ def claim_profile(serial: str, profile_id: str, profile_name: str) -> None:
         serial=serial,
     )
     if code != 0:
-        raise RunError(
-            f"the ownership marker {marker} could not be written:\n{out.strip()}"
-        )
+        raise RunError(f"the ownership marker {marker} could not be written:\n{out.strip()}")
 
 
-def profile_ownership_problem(existing_id: str | None, marker_id: str | None, name: str) -> str | None:
+def profile_ownership_problem(
+    existing_id: str | None, marker_id: str | None, name: str
+) -> str | None:
     """Why the profile under test may not be wiped — or nothing when it may.
 
     A profile of the name the run works in that the run cannot claim is a
@@ -1737,8 +1729,7 @@ def count_query(table: str, scope: str | None) -> tuple[str, list]:
     if table in SCOPED_TABLES:
         return f"SELECT COUNT(*) FROM {table} WHERE user_id = ?", [scope]
     return (
-        f"SELECT COUNT(*) FROM {table} c JOIN tasks t ON c.task_id = t.id "
-        "WHERE t.user_id = ?",
+        f"SELECT COUNT(*) FROM {table} c JOIN tasks t ON c.task_id = t.id WHERE t.user_id = ?",
         [scope],
     )
 
@@ -1750,8 +1741,7 @@ def rows_query(table: str, scope: str | None) -> tuple[str, list]:
     if table in SCOPED_TABLES:
         return f"SELECT * FROM {table} WHERE user_id = ?", [scope]
     return (
-        f"SELECT c.* FROM {table} c JOIN tasks t ON c.task_id = t.id "
-        "WHERE t.user_id = ?",
+        f"SELECT c.* FROM {table} c JOIN tasks t ON c.task_id = t.id WHERE t.user_id = ?",
         [scope],
     )
 
@@ -2016,7 +2006,9 @@ def related_task_title(db_path: Path, scope: str | None = None) -> str | None:
     return task[1] if task is not None else None
 
 
-def picker_candidate(db_path: Path, current_id: str, scope: str | None = None) -> tuple[str, str] | None:
+def picker_candidate(
+    db_path: Path, current_id: str, scope: str | None = None
+) -> tuple[str, str] | None:
     """A task the related-tasks picker can offer, and the query that finds it.
 
     The picker refuses the task itself, the tasks it already holds relations
@@ -2069,9 +2061,7 @@ def picker_candidate(db_path: Path, current_id: str, scope: str | None = None) -
     candidates = [
         (task_id, title)
         for task_id, title in rows
-        if counts.get(title) == 1
-        and (number := number_of(title)) > 0
-        and 10 * number > largest
+        if counts.get(title) == 1 and (number := number_of(title)) > 0 and 10 * number > largest
     ]
     if not candidates:
         return None
@@ -2254,9 +2244,7 @@ def write_report(out_dir: Path, report: dict, serial: str = "") -> None:
             f"Android {device.get('androidRelease')} (SDK {device.get('sdk')})"
         )
     if apk:
-        lines.append(
-            f"* build: `{apk.get('version')}` ({apk.get('variant')}) — {apk.get('path')}"
-        )
+        lines.append(f"* build: `{apk.get('version')}` ({apk.get('variant')}) — {apk.get('path')}")
         if apk.get("digest"):
             lines.append(f"* apk digest: `{apk['digest']}`")
     if report.get("tools"):
@@ -2268,24 +2256,20 @@ def write_report(out_dir: Path, report: dict, serial: str = "") -> None:
                 "the report carries them"
             )
     if dataset:
-        lines.append(
-            f"* dataset: profile `{dataset.get('profile')}`, seed `{dataset.get('seed')}`"
-        )
+        lines.append(f"* dataset: profile `{dataset.get('profile')}`, seed `{dataset.get('seed')}`")
         lines.append(
             f"* archive: {dataset.get('archiveBytes')} bytes on disk, "
             f"{dataset.get('decompressedBytes')} bytes decompressed"
         )
     if imported:
         lines.append(
-            f"* import: {imported.get('durationSeconds') or '—'} s "
-            f"({imported.get('measured')})"
+            f"* import: {imported.get('durationSeconds') or '—'} s ({imported.get('measured')})"
         )
         lines.append(f"* memory: {imported.get('memory') or '—'}")
     if database:
         lines.append(f"* database: {database.get('bytes')} bytes")
     lines.append(
-        "* wipe of the profile before the run: "
-        f"{report.get('wipe', {}).get('seconds', '—')} s"
+        f"* wipe of the profile before the run: {report.get('wipe', {}).get('seconds', '—')} s"
     )
     profile = report.get("profile", {})
     if profile:
@@ -2511,7 +2495,9 @@ def wipe_section(wipes: list[dict]) -> dict:
         "seconds": round(sum(wipe["seconds"] for wipe in section), 1),
         "counts": section[0]["counts"],
         "countsBefore": section[0]["countsBefore"],
-        "problems": list(dict.fromkeys(problem for wipe in section for problem in wipe["problems"])),
+        "problems": list(
+            dict.fromkeys(problem for wipe in section for problem in wipe["problems"])
+        ),
         "wipes": section,
     }
 
@@ -2607,9 +2593,7 @@ def interrupted_import_problems(
     it would hide that.
     """
     if not stopped:
-        return [
-            "the app was not stopped, so the import was not cut short — the case is untested"
-        ]
+        return ["the app was not stopped, so the import was not cut short — the case is untested"]
     if not started:
         return [
             "the restore never started, so there was nothing to cut short — the case is untested"
@@ -2783,8 +2767,7 @@ def restored_links(db_path: Path, scope: str | None = None) -> dict[str, set[tup
         }
     except sqlite3.OperationalError as exc:
         raise RunError(
-            f"the restored database does not have the tables the links are read "
-            f"from: {exc}"
+            f"the restored database does not have the tables the links are read from: {exc}"
         ) from exc
     finally:
         connection.close()
@@ -2892,9 +2875,7 @@ def verdict_problems(
     return problems
 
 
-def pull_counts(
-    serial: str, out_dir: Path, scope: str | None = None
-) -> tuple[dict[str, int], str]:
+def pull_counts(serial: str, out_dir: Path, scope: str | None = None) -> tuple[dict[str, int], str]:
     """The counts of the profile on the device, or a note that they are unknown.
 
     The copy can fail: the app may refuse to stop, and then the database
@@ -3027,9 +3008,7 @@ def check_interrupted_import(
         importing, evidence = False, "the confirmation was never tapped"
     stopped = stop_app(serial)
     counts, pull_problem = pull_counts(serial, out_dir / "interrupted-db", scope)
-    problems = interrupted_import_problems(
-        stopped, importing, counts, dict(expected_counts or {})
-    )
+    problems = interrupted_import_problems(stopped, importing, counts, dict(expected_counts or {}))
     if pull_problem:
         problems.append(pull_problem)
     if problems:
@@ -3271,7 +3250,9 @@ def main(argv: list[str] | None = None) -> int:
             )
         scope = scoped_user_id(test_profile_id, owner)
         home_scope = scoped_user_id(home_profile_id, owner)
-        print(f"profile: {test_profile_name} ({test_profile_id}) — the device was in {home_profile_id}")
+        print(
+            f"profile: {test_profile_name} ({test_profile_id}) — the device was in {home_profile_id}"
+        )
 
         # One wipe before the negative phases, and both of them share it: a
         # refused archive writes nothing, so the profile is still empty for
@@ -3538,9 +3519,7 @@ def main(argv: list[str] | None = None) -> int:
                 # and the exit code says so too — a run that cannot be
                 # reported as "the dataset was restored whole" is not one.
                 problems = report.setdefault("verdict", {}).setdefault("problems", [])
-                problems.append(
-                    f"the app was left in the profile {test_profile_name}: {exc}"
-                )
+                problems.append(f"the app was left in the profile {test_profile_name}: {exc}")
                 if exit_code == EXIT_OK:
                     exit_code = EXIT_FAILED
                 # The report says the run failed whatever else it managed to

@@ -693,9 +693,7 @@ def main(
                     "repo": repo,
                     "owner": owner,
                     "current_branch": current,
-                    "plan": [
-                        {"branch": c.name, "pr": c.pr, "match": c.match} for c in plan
-                    ],
+                    "plan": [{"branch": c.name, "pr": c.pr, "match": c.match} for c in plan],
                     "skipped": [
                         {
                             "branch": s.name,

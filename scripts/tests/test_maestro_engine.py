@@ -15,6 +15,7 @@ The other invariant here is the command itself. The device is pinned with
 both — a flow that talks to the host has to reach the same bridge no matter
 which engine is running it.
 """
+
 from __future__ import annotations
 
 import importlib.util
@@ -126,7 +127,7 @@ class NormaliseJUnitTest(unittest.TestCase):
             '<testsuites><testsuite name="maestro-runner">'
             '<testcase id="f" name="f" classname="f" status="ERROR">'
             '<properties><property name="file" value="Maestro/flows/tasks/x.yaml"/>'
-            '</properties>'
+            "</properties>"
             '<failure message="boom">boom</failure>'
             "</testcase></testsuite></testsuites>\n"
         )
@@ -305,9 +306,7 @@ class FailureWordingTest(unittest.TestCase):
                         {
                             "type": "scrollUntilVisible",
                             "status": "failed",
-                            "params": {
-                                "selector": {"type": "id", "value": "task_item_${TASK_ID}"}
-                            },
+                            "params": {"selector": {"type": "id", "value": "task_item_${TASK_ID}"}},
                         }
                     ]
                 }

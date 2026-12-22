@@ -21,6 +21,7 @@ Exit codes:
   0 = the root was printed
   2 = the root could not be resolved (the package is not inside a checkout)
 """
+
 from __future__ import annotations
 
 import json as _json

@@ -161,7 +161,9 @@ def _findings_for_release(release: dict) -> list[str]:
         # it asserts a verification that cannot be performed.
         ghost = sorted(name for name in listed if name not in assets)
         if ghost:
-            findings.append(f"{tag}: SHA256SUMS.txt names files that are not attached: {', '.join(ghost)}")
+            findings.append(
+                f"{tag}: SHA256SUMS.txt names files that are not attached: {', '.join(ghost)}"
+            )
         if "SHA256SUMS.txt" in listed:
             findings.append(f"{tag}: SHA256SUMS.txt hashes itself")
 
@@ -170,7 +172,9 @@ def _findings_for_release(release: dict) -> list[str]:
         findings.append(f"{tag}: no MANIFEST.txt")
     else:
         fields = dict(
-            line.split("=", 1) for line in manifest.splitlines() if "=" in line and not line.startswith("#")
+            line.split("=", 1)
+            for line in manifest.splitlines()
+            if "=" in line and not line.startswith("#")
         )
         if fields.get("version") != version:
             findings.append(
@@ -192,6 +196,7 @@ def describe_dist(dist: Path, tag: str, prerelease: bool | None) -> dict:
     directory IS the release, described by the release's own files -- so it can be put
     through the same rules the snapshot's releases are put through.
     """
+
     def read(name: str) -> str:
         path = dist / name
         return path.read_text(encoding="utf-8") if path.is_file() else ""
@@ -258,7 +263,9 @@ def check(snapshot: dict, history_tags: set[str] | None = None) -> list[str]:
 
     for tag in snapshot.get("tags", []):
         if tag not in by_tag and tag not in snapshot.get("tags_without_release", {}):
-            findings.append(f"{tag}: tag has no release, and is not recorded in tags_without_release")
+            findings.append(
+                f"{tag}: tag has no release, and is not recorded in tags_without_release"
+            )
 
     # An exception that names a release contradicts the snapshot.
     for tag in snapshot.get("tags_without_release", {}):
@@ -287,9 +294,7 @@ def check(snapshot: dict, history_tags: set[str] | None = None) -> list[str]:
                 continue
             expected = _state_of(tag, by_tag, exceptions)
             if state != expected:
-                findings.append(
-                    f"{tag}: tag_states says {state!r}, the snapshot says {expected!r}"
-                )
+                findings.append(f"{tag}: tag_states says {state!r}, the snapshot says {expected!r}")
 
     for release in releases:
         findings.extend(_findings_for_release(release))
@@ -411,20 +416,39 @@ def refresh(path: Path, tags: list[str] | None = None) -> list[str]:
 # CLI
 # --------------------------------------------------------------------------
 
+
 @click.command()
-@click.option("--snapshot", type=click.Path(exists=True, path_type=Path),
-              default=ROOT / "config/docs/releases-snapshot.json",
-              help="path to the releases snapshot (default: config/docs/releases-snapshot.json)")
-@click.option("--refresh", "do_refresh", is_flag=True,
-              help="refetch snapshot from GitHub (needs auth)")
-@click.option("--dist", "dist", type=click.Path(exists=True, file_okay=False, path_type=Path),
-              help="validate the release staged in this directory, instead of the snapshot")
+@click.option(
+    "--snapshot",
+    type=click.Path(exists=True, path_type=Path),
+    default=ROOT / "config/docs/releases-snapshot.json",
+    help="path to the releases snapshot (default: config/docs/releases-snapshot.json)",
+)
+@click.option(
+    "--refresh", "do_refresh", is_flag=True, help="refetch snapshot from GitHub (needs auth)"
+)
+@click.option(
+    "--dist",
+    "dist",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="validate the release staged in this directory, instead of the snapshot",
+)
 @click.option("--tag", help="the tag being published (required with --dist)")
-@click.option("--prerelease/--no-prerelease", "prerelease", default=None,
-              help="the prerelease flag of the release (default: derived from the tag)")
+@click.option(
+    "--prerelease/--no-prerelease",
+    "prerelease",
+    default=None,
+    help="the prerelease flag of the release (default: derived from the tag)",
+)
 @click.pass_context
-def cli(ctx: click.Context, snapshot: Path, do_refresh: bool, dist: Path | None,
-        tag: str | None, prerelease: bool | None) -> None:
+def cli(
+    ctx: click.Context,
+    snapshot: Path,
+    do_refresh: bool,
+    dist: Path | None,
+    tag: str | None,
+    prerelease: bool | None,
+) -> None:
     if do_refresh:
         unaccounted = refresh(snapshot)
         if unaccounted:
@@ -484,8 +508,6 @@ def cli(ctx: click.Context, snapshot: Path, do_refresh: bool, dist: Path | None,
         click.echo(f"::error::{finding}")
     click.echo(f"{len(findings)} release problem(s)", err=True)
     raise ctx.exit(VALIDATION_FAILURE)
-
-
 
 
 if __name__ == "__main__":

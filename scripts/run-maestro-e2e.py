@@ -19,6 +19,7 @@ Environment (set by e2e.yml workflow):
     SHARDS          — total number of shards
     MAESTRO_VERSION — Maestro CLI version (for --version check)
 """
+
 from __future__ import annotations
 
 import argparse
@@ -69,6 +70,7 @@ YELLOW = lambda s: _col("0;33", s)
 
 # ── subprocess helpers ──────────────────────────────────────────────────────────
 
+
 def try_run(args: list[str], **kwargs) -> subprocess.CompletedProcess | None:
     """Run a command, or return None on failure.
 
@@ -81,6 +83,7 @@ def try_run(args: list[str], **kwargs) -> subprocess.CompletedProcess | None:
 
 
 # ── Device acquisition (delegates to scripts/src/emulator) ────────────────────
+
 
 def ensure_device(serial: str | None = None) -> str | None:
     """Return serial of a ready device via `python3 -m emulator`.
@@ -116,6 +119,7 @@ def device_alive(serial: str) -> bool:
 
 
 # ── APK installation ───────────────────────────────────────────────────────────
+
 
 def resolve_apk(path: Path) -> Path | None:
     """The APK to install: the file itself, or the one inside a directory.
@@ -212,13 +216,12 @@ def ensure_app_ready(serial: str, timeout: int = 90) -> bool:
     the app is not running, so it can only time out.
     """
     if not launch_app(serial):
-        sys.stderr.write(
-            "WARNING: the app did not start; the readiness check cannot pass\n"
-        )
+        sys.stderr.write("WARNING: the app did not start; the readiness check cannot pass\n")
     return wait_for_app_ready(serial, timeout=timeout)
 
 
 # ── Maestro run ───────────────────────────────────────────────────────────────
+
 
 def maestro_argv(
     *,
@@ -235,11 +238,15 @@ def maestro_argv(
     something a test can read.
     """
     argv = [
-        sys.executable, "-m", "emulator.maestro",
-        "--serial", serial,
-        "--skip-install",          # APK already installed via adb
-        "--allow-stale-apk",      # provenance N/A for artifact APK
-        "--junit-dir", str(junit_dir),
+        sys.executable,
+        "-m",
+        "emulator.maestro",
+        "--serial",
+        serial,
+        "--skip-install",  # APK already installed via adb
+        "--allow-stale-apk",  # provenance N/A for artifact APK
+        "--junit-dir",
+        str(junit_dir),
         # The cleanup scope is deliberately *not* passed here. The default is
         # the one the local runner uses, and the two have to measure the same
         # thing: a CI run that swept its fixtures differently from the local
@@ -428,10 +435,15 @@ def run_maestro(
     # MAESTRO_CONFIG for the config.yaml location
     env = {
         **os.environ,
-        "PYTHONPATH": os.pathsep.join(filter(None, [
-            str(SCRIPTS_SRC),
-            os.environ.get("PYTHONPATH", ""),
-        ])),
+        "PYTHONPATH": os.pathsep.join(
+            filter(
+                None,
+                [
+                    str(SCRIPTS_SRC),
+                    os.environ.get("PYTHONPATH", ""),
+                ],
+            )
+        ),
         "MAESTRO_CONFIG": str(ROOT / "Maestro/config.yaml"),
     }
 
@@ -441,30 +453,42 @@ def run_maestro(
 
 # ── Main ──────────────────────────────────────────────────────────────────────
 
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__,
-                                    formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--apk", required=True, type=Path,
-                        help="Path to the downloaded APK artifact")
-    parser.add_argument("--suite", required=True, choices=["smoke", "full"],
-                        help="Test suite to run")
-    parser.add_argument("--shard", required=True, type=int,
-                        help="Shard index (1-based)")
-    parser.add_argument("--shards", required=True, type=int,
-                        help="Total number of shards")
-    parser.add_argument("--serial", default=None,
-                        help="Device serial to pin (also via SERIAL env var)")
-    parser.add_argument("--artifact-dir", default=None,
-                        help="Directory for JUnit XML (default: build/maestro-results)")
-    parser.add_argument("--skip-device-check", action="store_true",
-                        help="Skip ensure_device() — device is already running (workflow started it)")
-    parser.add_argument("--engine", default=None,
-                        choices=["maestro", "maestro-runner"],
-                        help=(
-                            "Which executor runs the flows (default: the Maestro CLI). "
-                            "'maestro-runner' reads the same flows without a JVM and is "
-                            "faster; see docs/decisions/2026-11-17-maestro-runner-is-a-second-engine.md"
-                        ))
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--apk", required=True, type=Path, help="Path to the downloaded APK artifact"
+    )
+    parser.add_argument(
+        "--suite", required=True, choices=["smoke", "full"], help="Test suite to run"
+    )
+    parser.add_argument("--shard", required=True, type=int, help="Shard index (1-based)")
+    parser.add_argument("--shards", required=True, type=int, help="Total number of shards")
+    parser.add_argument(
+        "--serial", default=None, help="Device serial to pin (also via SERIAL env var)"
+    )
+    parser.add_argument(
+        "--artifact-dir",
+        default=None,
+        help="Directory for JUnit XML (default: build/maestro-results)",
+    )
+    parser.add_argument(
+        "--skip-device-check",
+        action="store_true",
+        help="Skip ensure_device() — device is already running (workflow started it)",
+    )
+    parser.add_argument(
+        "--engine",
+        default=None,
+        choices=["maestro", "maestro-runner"],
+        help=(
+            "Which executor runs the flows (default: the Maestro CLI). "
+            "'maestro-runner' reads the same flows without a JVM and is "
+            "faster; see docs/decisions/2026-11-17-maestro-runner-is-a-second-engine.md"
+        ),
+    )
     args = parser.parse_args(argv)
 
     serial = args.serial or os.environ.get("SERIAL") or ""
@@ -481,8 +505,10 @@ def main(argv: list[str] | None = None) -> int:
                         serial = parts[0]
                         break
         if not serial:
-            print(f"{RED}No device serial available and --skip-device-check set.{_col('0', '')}",
-                  flush=True)
+            print(
+                f"{RED}No device serial available and --skip-device-check set.{_col('0', '')}",
+                flush=True,
+            )
             return EXIT_DEVICE_UNAVAILABLE
         device = serial
         print(f"{YELLOW}Using pre-started device: {device}{_col('0', '')}", flush=True)
@@ -490,8 +516,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{YELLOW}Acquiring device...{_col('0', '')}", flush=True)
         device = ensure_device(serial)
         if not device:
-            print(f"{RED}ensure-emulator could not produce a ready device.{_col('0', '')}",
-                  flush=True)
+            print(
+                f"{RED}ensure-emulator could not produce a ready device.{_col('0', '')}", flush=True
+            )
             out = try_run(["adb", "devices"])
             print(f"adb devices:\n{out.stdout if out else '(none)'}", flush=True)
             return EXIT_DEVICE_UNAVAILABLE
@@ -544,8 +571,10 @@ def main(argv: list[str] | None = None) -> int:
     junit_dir = Path(args.artifact_dir) if args.artifact_dir else ROOT / "build" / "maestro-results"
     junit_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"\n{YELLOW}=== Running Maestro E2E (suite={args.suite}, shard {args.shard}/{args.shards}) ==={_col('0', '')}",
-          flush=True)
+    print(
+        f"\n{YELLOW}=== Running Maestro E2E (suite={args.suite}, shard {args.shard}/{args.shards}) ==={_col('0', '')}",
+        flush=True,
+    )
 
     # The dialogs `prepare_device` hides include the app's own crash and ANR
     # windows, so a flow can pass over a crashed process. The collector starts

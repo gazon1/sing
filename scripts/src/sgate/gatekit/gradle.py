@@ -28,6 +28,7 @@ live here, once:
 
 ADR `docs/decisions/2026-10-22-the-gate-suite-runs-this-checkout.md`.
 """
+
 from __future__ import annotations
 
 import re
@@ -58,9 +59,7 @@ def _strip_comments(text: str) -> str:
     that names a construct must not count as declaring it. A comment with
     unbalanced braces would otherwise derail the matcher entirely.
     """
-    without_block = _BLOCK_COMMENT_RE.sub(
-        lambda m: "\n" * m.group(0).count("\n"), text
-    )
+    without_block = _BLOCK_COMMENT_RE.sub(lambda m: "\n" * m.group(0).count("\n"), text)
     return _LINE_COMMENT_RE.sub("", without_block)
 
 
@@ -140,10 +139,7 @@ def module_build_relpaths(root: Path) -> list[str]:
     gate can compare them with what the tree holds without a second spelling of
     the same path.
     """
-    return [
-        path.relative_to(root).as_posix()
-        for path in build_files_of(root, modules(root))
-    ]
+    return [path.relative_to(root).as_posix() for path in build_files_of(root, modules(root))]
 
 
 def blocks(text: str, name: str) -> list[str]:
@@ -167,7 +163,7 @@ def blocks(text: str, name: str) -> list[str]:
             elif source[i] == "}":
                 depth -= 1
                 if depth == 0:
-                    out.append(source[match.end():i])
+                    out.append(source[match.end() : i])
                     break
     return out
 

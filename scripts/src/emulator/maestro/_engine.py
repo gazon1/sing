@@ -19,6 +19,7 @@ Only the *execution* is swapped. The runner around it — the fixture wipe, the
 session reset, the retry, the device-loss recovery, the provenance check — is
 the same code either way, because that is where the meaning of a run lives.
 """
+
 from __future__ import annotations
 
 import json
@@ -55,6 +56,7 @@ _VERSION_NUMBER = r"\d+\.\d+(?:\.\d+)*"
 #: A line that is a version number and nothing else: the bare version some
 #: builds print as their whole output (`2.10.0`).
 _BARE_VERSION = re.compile(rf"^\s*v?({_VERSION_NUMBER})\s*$")
+
 
 #: The engine's own banner: the engine's name, and the version right after it.
 #:
@@ -241,19 +243,31 @@ def flow_command(
     """
     if engine == ENGINE_MAESTRO:
         cmd = [
-            "maestro", "test", str(flow_path),
-            "--device", serial,
-            "--env", f"RUN_ID={run_id}",
-            "--format", "JUNIT",
-            "--output", str(junit_file),
+            "maestro",
+            "test",
+            str(flow_path),
+            "--device",
+            serial,
+            "--env",
+            f"RUN_ID={run_id}",
+            "--format",
+            "JUNIT",
+            "--output",
+            str(junit_file),
         ]
     elif engine == ENGINE_MAESTRO_RUNNER:
         cmd = [
-            MAESTRO_RUNNER_BIN, "test", str(flow_path),
-            "--device", serial,
-            "--env", f"RUN_ID={run_id}",
-            "--format", "junit",
-            "--output", str(junit_file),
+            MAESTRO_RUNNER_BIN,
+            "test",
+            str(flow_path),
+            "--device",
+            serial,
+            "--env",
+            f"RUN_ID={run_id}",
+            "--format",
+            "junit",
+            "--output",
+            str(junit_file),
         ]
         if report_dir is not None:
             cmd += ["--test-output-dir", str(report_dir)]

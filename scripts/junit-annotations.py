@@ -72,7 +72,7 @@ def annotation_title(classname: str, methodname: str, max_len: int = 64) -> str:
     if len(raw) <= max_len:
         return raw
     # Truncate from the front (keep method name which is more specific)
-    return raw[len(raw) - max_len:]
+    return raw[len(raw) - max_len :]
 
 
 def emit_error(classname: str, methodname: str, message: str, file_path: str = "."):

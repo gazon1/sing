@@ -25,7 +25,7 @@ import pathlib
 
 #: The name the graph is loaded under. It is not a package name: the file is
 #: loaded from a path, so the name only has to be unique inside this process.
-_GRAPH_MODULE_NAME = 'changed_modules'
+_GRAPH_MODULE_NAME = "changed_modules"
 
 
 def load_module_graph(root: pathlib.Path):
@@ -36,7 +36,7 @@ def load_module_graph(root: pathlib.Path):
     a gate that cannot read the graph must not silently conclude that a
     module has no checks.
     """
-    path = pathlib.Path(root) / 'scripts' / 'changed-modules.py'
+    path = pathlib.Path(root) / "scripts" / "changed-modules.py"
     if not path.is_file():
         return None
     spec = importlib.util.spec_from_file_location(_GRAPH_MODULE_NAME, path)
@@ -57,10 +57,10 @@ def detekt_tasks(root: pathlib.Path) -> set[str]:
     module = load_module_graph(root)
     if module is None:
         return set()
-    tasks = getattr(module, 'TASKS', None)
+    tasks = getattr(module, "TASKS", None)
     if tasks is None:
         return set()
-    return {f':{name}:detekt' for name in tasks.detekt_modules()}
+    return {f":{name}:detekt" for name in tasks.detekt_modules()}
 
 
-__all__ = ['detekt_tasks', 'load_module_graph']
+__all__ = ["detekt_tasks", "load_module_graph"]

@@ -1,4 +1,5 @@
 """maestro._types — constants, exit codes, path roots, and DeviceDeps."""
+
 from __future__ import annotations
 
 import subprocess
@@ -24,6 +25,7 @@ EXIT_FAIL = 1
 def _junit_reports_device_failure(report: Path) -> bool:
     """Late-bound import: `emulator.maestro._device` imports this module."""
     from emulator.maestro._device import junit_reports_device_failure
+
     return junit_reports_device_failure(report)
 
 

@@ -54,7 +54,7 @@ from dataclasses import dataclass
 # `scripts/src` on sys.path, and it has to be there *before* the first import
 # that uses it: this gate must resolve `source_roots` against *this* checkout,
 # not against whatever happens to be installed.
-_scripts_src = str(pathlib.Path(__file__).resolve().parent / 'src')
+_scripts_src = str(pathlib.Path(__file__).resolve().parent / "src")
 if _scripts_src not in sys.path:
     sys.path.insert(0, _scripts_src)
 
@@ -72,13 +72,13 @@ import source_roots  # noqa: E402
 # inventory; nothing else in the repository needs to know what a Gradle
 # model is.
 #: Where the Gradle task writes the model of the build.
-MODEL_FILE = 'build/source-roots/model.tsv'
+MODEL_FILE = "build/source-roots/model.tsv"
 
 #: What the model says about a module that has no source sets of its own.
-NO_SOURCE_SET = '-'
+NO_SOURCE_SET = "-"
 
 #: What the model says about a source set that declares no directory.
-NO_DIRECTORY = '-'
+NO_DIRECTORY = "-"
 
 
 @dataclass(frozen=True)
@@ -97,11 +97,7 @@ class BuildSourceSet:
         there is no code to map. The build says where the code would be; the
         checkout says whether it is.
         """
-        return tuple(
-            directory
-            for directory in self.directories
-            if (root / directory).is_dir()
-        )
+        return tuple(directory for directory in self.directories if (root / directory).is_dir())
 
     def has_code(self, root: pathlib.Path) -> bool:
         """Does this source set hold code in this checkout?"""
@@ -125,9 +121,7 @@ class BuildModule:
 
     def production_source_sets(self) -> tuple[BuildSourceSet, ...]:
         """The source sets the build compiles into production code."""
-        return tuple(
-            source_set for source_set in self.source_sets if source_set.production
-        )
+        return tuple(source_set for source_set in self.source_sets if source_set.production)
 
 
 @dataclass(frozen=True)
@@ -176,116 +170,117 @@ def read_model(path: pathlib.Path) -> BuildModel:
     seen: dict[tuple[str, str], int] = {}
 
     for number, raw in source_roots.data_lines(path):
-        fields = raw.split('\t')
+        fields = raw.split("\t")
         if len(fields) != 5:
             problems.append(
-                f'line {number}: expected 5 tab-separated fields '
-                f'(module, directory, source set, production, directories), got {len(fields)}',
+                f"line {number}: expected 5 tab-separated fields "
+                f"(module, directory, source set, production, directories), got {len(fields)}",
             )
             continue
-        module, directory, source_set, production, directories = (
-            field.strip() for field in fields
-        )
+        module, directory, source_set, production, directories = (field.strip() for field in fields)
         if not module:
-            problems.append(f'line {number}: the module is empty')
+            problems.append(f"line {number}: the module is empty")
             continue
-        if module != ':' and not source_roots.is_module(module):
+        if module != ":" and not source_roots.is_module(module):
             problems.append(
-                f'line {number}: the module must be a Gradle path like `:shared`, got `{module}`',
+                f"line {number}: the module must be a Gradle path like `:shared`, got `{module}`",
             )
             continue
         if not directory:
-            problems.append(f'line {number}: {module} names no directory')
+            problems.append(f"line {number}: {module} names no directory")
             continue
         directory_problems = source_roots.path_problems(directory)
         if directory_problems:
             problems.extend(
-                f'line {number}: {module} names the directory `{directory}`: {problem}'
+                f"line {number}: {module} names the directory `{directory}`: {problem}"
                 for problem in directory_problems
             )
             continue
         known_directory = directories_of.setdefault(module, directory)
         if known_directory != directory:
             problems.append(
-                f'line {number}: {module} is declared with the directory `{directory}` '
-                f'and with `{known_directory}` — a module has one directory',
+                f"line {number}: {module} is declared with the directory `{directory}` "
+                f"and with `{known_directory}` — a module has one directory",
             )
             continue
         source_sets.setdefault(module, {})
         if source_set == NO_SOURCE_SET:
             if production != NO_SOURCE_SET:
                 problems.append(
-                    f'line {number}: {module} has no source set, so it has no production flag either',
+                    f"line {number}: {module} has no source set, so it has no production flag either",
                 )
             if directories != NO_SOURCE_SET:
                 problems.append(
-                    f'line {number}: {module} has no source set, so it has no directory either',
+                    f"line {number}: {module} has no source set, so it has no directory either",
                 )
             if module in sentinel_lines:
                 problems.append(
-                    f'line {number}: {module} is declared twice without a source set '
-                    f'(line {sentinel_lines[module]})',
+                    f"line {number}: {module} is declared twice without a source set "
+                    f"(line {sentinel_lines[module]})",
                 )
                 continue
             sentinel_lines[module] = number
             continue
         if not source_set:
-            problems.append(f'line {number}: {module} names no source set')
+            problems.append(f"line {number}: {module} names no source set")
             continue
-        if production not in ('yes', 'no'):
+        if production not in ("yes", "no"):
             problems.append(
-                f'line {number}: the production flag of {module} / {source_set} '
-                f'must be `yes` or `no`, got `{production}`',
+                f"line {number}: the production flag of {module} / {source_set} "
+                f"must be `yes` or `no`, got `{production}`",
             )
             continue
         if directories == NO_DIRECTORY:
             listed: tuple[str, ...] = ()
         else:
-            parts = directories.split(',')
+            parts = directories.split(",")
             listed = tuple(part for part in parts if part)
             if len(listed) != len(parts):
                 problems.append(
-                    f'line {number}: {module} / {source_set} names an empty directory',
+                    f"line {number}: {module} / {source_set} names an empty directory",
                 )
                 continue
             for directory_of_set in listed:
                 problems.extend(
-                    f'line {number}: {module} / {source_set} names the directory '
-                    f'`{directory_of_set}`: {problem}'
+                    f"line {number}: {module} / {source_set} names the directory "
+                    f"`{directory_of_set}`: {problem}"
                     for problem in source_roots.path_problems(directory_of_set)
                 )
         key = (module, source_set)
         if key in seen:
             problems.append(
-                f'line {number}: {module} / {source_set} is declared twice (line {seen[key]})',
+                f"line {number}: {module} / {source_set} is declared twice (line {seen[key]})",
             )
             continue
         seen[key] = number
         source_sets[module][source_set] = BuildSourceSet(
             name=source_set,
-            production=production == 'yes',
+            production=production == "yes",
             directories=listed,
         )
 
     for module in sorted(sentinel_lines):
         if source_sets.get(module):
             problems.append(
-                f'{module} is declared both with source sets and with a row without one',
+                f"{module} is declared both with source sets and with a row without one",
             )
 
     if problems:
         raise source_roots.InventoryError(problems)
 
-    return BuildModel(tuple(
-        BuildModule(
-            path=module,
-            directory=directories_of[module],
-            source_sets=tuple(
-                source_sets[module][name] for name in sorted(source_sets[module])
-            ),
+    return BuildModel(
+        tuple(
+            BuildModule(
+                path=module,
+                directory=directories_of[module],
+                source_sets=tuple(
+                    source_sets[module][name] for name in sorted(source_sets[module])
+                ),
+            )
+            for module in sorted(source_sets)
         )
-        for module in sorted(source_sets)
-    ))
+    )
+
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -316,31 +311,31 @@ class Report:
         return not (self.missing or self.stale or self.invalid)
 
     def render(self) -> str:
-        lines = ['Source roots inventory is inconsistent:', '']
+        lines = ["Source roots inventory is inconsistent:", ""]
         if self.missing:
-            lines.append('Missing:')
-            lines.extend(f'  {entry}' for entry in self.missing)
-            lines.append('')
+            lines.append("Missing:")
+            lines.extend(f"  {entry}" for entry in self.missing)
+            lines.append("")
         if self.stale:
-            lines.append('Stale:')
-            lines.extend(f'  {entry}' for entry in self.stale)
-            lines.append('')
+            lines.append("Stale:")
+            lines.extend(f"  {entry}" for entry in self.stale)
+            lines.append("")
         if self.invalid:
-            lines.append('Invalid:')
+            lines.append("Invalid:")
             for entry, why in self.invalid:
-                lines.append(f'  {entry}')
+                lines.append(f"  {entry}")
                 if why:
-                    lines.append(f'  {why}')
-            lines.append('')
+                    lines.append(f"  {why}")
+            lines.append("")
         lines.extend(self._without_code_lines())
-        return '\n'.join(lines).rstrip() + '\n'
+        return "\n".join(lines).rstrip() + "\n"
 
     def verdict(self) -> str:
         """The lines that say what was checked, when nothing was found."""
-        lines = ['The source roots inventory matches the build.']
+        lines = ["The source roots inventory matches the build."]
         lines.extend(self._without_code_lines())
         lines.extend(self._by_decision_lines())
-        return '\n'.join(lines) + '\n'
+        return "\n".join(lines) + "\n"
 
     def _by_decision_lines(self) -> list[str]:
         """The modules the selector does not map, and why.
@@ -353,27 +348,27 @@ class Report:
         if not self.by_decision:
             return []
         lines = [
-            f'{len(self.by_decision)} modules the selector does not map, on purpose:',
+            f"{len(self.by_decision)} modules the selector does not map, on purpose:",
         ]
-        lines.extend(f'  {label} - {why}' for label, why in self.by_decision)
-        lines.append('')
+        lines.extend(f"  {label} - {why}" for label, why in self.by_decision)
+        lines.append("")
         return lines
 
     def _without_code_lines(self) -> list[str]:
         if not self.without_code:
             return []
         lines = [
-            f'{len(self.without_code)} production source sets hold no code in this '
-            'checkout and need no root:',
+            f"{len(self.without_code)} production source sets hold no code in this "
+            "checkout and need no root:",
         ]
-        lines.extend(f'  {label} — {why}' for label, why in self.without_code)
-        lines.append('')
+        lines.extend(f"  {label} — {why}" for label, why in self.without_code)
+        lines.append("")
         return lines
 
 
 def _inside(root_path: str, directory: str) -> bool:
     """Is this directory the root itself, or a directory inside it?"""
-    return directory == root_path or directory.startswith(root_path + '/')
+    return directory == root_path or directory.startswith(root_path + "/")
 
 
 def _foreign_directories(
@@ -394,8 +389,8 @@ def _foreign_directories(
             continue
         for directory in other.existing(root):
             if _inside(root_path, directory):
-                foreign.append(f'{other.name} ({directory})')
-    return ', '.join(sorted(foreign))
+                foreign.append(f"{other.name} ({directory})")
+    return ", ".join(sorted(foreign))
 
 
 def _nested_directories(
@@ -417,8 +412,8 @@ def _nested_directories(
             continue
         for directory in other.existing(root):
             if _inside(directory, root_path):
-                nested.append(f'{other.name} ({directory})')
-    return ', '.join(sorted(nested))
+                nested.append(f"{other.name} ({directory})")
+    return ", ".join(sorted(nested))
 
 
 def compare(
@@ -435,12 +430,12 @@ def compare(
     # Every module of the build is mapped or excluded on purpose. A module
     # that is neither is a module the build has and nobody wrote down.
     for module in model.modules:
-        if module.path == ':':
+        if module.path == ":":
             continue
         if module.path not in covered and module.path not in excluded:
             report.missing.append(
-                f'{module.path} — the build declares it, and the inventory '
-                'neither maps it nor excludes it',
+                f"{module.path} — the build declares it, and the inventory "
+                "neither maps it nor excludes it",
             )
 
     # Every entry of the inventory names something the build has, and the root
@@ -455,23 +450,23 @@ def compare(
         label = source_root.label
         module = model.module(source_root.module)
         if module is None:
-            report.stale.append(f'{label} — the build has no such module')
+            report.stale.append(f"{label} — the build has no such module")
             continue
         build_set = module.source_set(source_root.source_set)
         if build_set is None:
-            report.stale.append(f'{label} — the build declares no such source set')
+            report.stale.append(f"{label} — the build declares no such source set")
             continue
         if not build_set.production:
             report.invalid.append(
-                (label, 'The build does not compile it into production code.'),
+                (label, "The build does not compile it into production code."),
             )
             continue
         if not source_roots.root_belongs_to_directory(module.directory, source_root.path):
             report.invalid.append(
                 (
                     label,
-                    f'The root `{source_root.path}` belongs to another module — '
-                    f'{module.path} is `{module.directory}`.',
+                    f"The root `{source_root.path}` belongs to another module — "
+                    f"{module.path} is `{module.directory}`.",
                 ),
             )
             continue
@@ -480,39 +475,41 @@ def compare(
             report.invalid.append(
                 (
                     label,
-                    f'The build compiles it from '
-                    f'{", ".join(build_set.directories)}, and that directory is not there.',
+                    f"The build compiles it from "
+                    f"{', '.join(build_set.directories)}, and that directory is not there.",
                 ),
             )
             continue
-        outside = [
-            directory
-            for directory in existing
-            if not _inside(source_root.path, directory)
-        ]
+        outside = [directory for directory in existing if not _inside(source_root.path, directory)]
         if outside:
             report.invalid.append(
                 (
                     label,
-                    f'The build compiles it from {", ".join(outside)}, '
-                    f'which is not inside `{source_root.path}`.',
+                    f"The build compiles it from {', '.join(outside)}, "
+                    f"which is not inside `{source_root.path}`.",
                 ),
             )
             continue
         foreign = _foreign_directories(
-            module, source_root.source_set, source_root.path, root,
+            module,
+            source_root.source_set,
+            source_root.path,
+            root,
         )
         if foreign:
             report.invalid.append(
-                (label, f'`{source_root.path}` also holds the code of {foreign}.'),
+                (label, f"`{source_root.path}` also holds the code of {foreign}."),
             )
             continue
         nested = _nested_directories(
-            module, source_root.source_set, source_root.path, root,
+            module,
+            source_root.source_set,
+            source_root.path,
+            root,
         )
         if nested:
             report.invalid.append(
-                (label, f'`{source_root.path}` lies inside the code of {nested}.'),
+                (label, f"`{source_root.path}` lies inside the code of {nested}."),
             )
 
     # Every production source set of a mapped module that HOLDS CODE is in
@@ -520,20 +517,20 @@ def compare(
     # not hold has nothing to map — and that is said out loud, because an
     # absent root has to be a checked fact and not a silence.
     for module in model.modules:
-        if module.path == ':' or module.path in excluded:
+        if module.path == ":" or module.path in excluded:
             continue
         for build_set in module.production_source_sets():
             if not build_set.has_code(root):
                 report.without_code.append(
                     (
-                        f'{module.path} / {build_set.name}',
-                        f'the build compiles it from '
-                        f'{", ".join(build_set.directories)}, and that directory is not there',
+                        f"{module.path} / {build_set.name}",
+                        f"the build compiles it from "
+                        f"{', '.join(build_set.directories)}, and that directory is not there",
                     ),
                 )
                 continue
             if (module.path, build_set.name) not in known:
-                report.missing.append(f'{module.path} / {build_set.name}')
+                report.missing.append(f"{module.path} / {build_set.name}")
 
     # Every exclusion is a CLAIM about a module, and the build is the answer
     # to that claim. The three categories are not the same kind of claim:
@@ -559,21 +556,21 @@ def compare(
             if (root / source_roots.module_dir(exclusion.module)).is_dir():
                 continue
             report.stale.append(
-                f'{exclusion.module} — excluded, but the build has no such module',
+                f"{exclusion.module} — excluded, but the build has no such module",
             )
             continue
         if exclusion.category == source_roots.UNFINISHED:
             report.invalid.append(
                 (
                     exclusion.label,
-                    'It is not an exclusion: it is work that is not done. The '
-                    'module holds production code, so the map has to cover it '
-                    '— or the decision to leave it out has to be written down '
-                    'as one.',
+                    "It is not an exclusion: it is work that is not done. The "
+                    "module holds production code, so the map has to cover it "
+                    "— or the decision to leave it out has to be written down "
+                    "as one.",
                 ),
             )
             continue
-        if exclusion.category == 'no production code':
+        if exclusion.category == "no production code":
             production = [
                 build_set
                 for build_set in module.production_source_sets()
@@ -583,9 +580,9 @@ def compare(
                 report.invalid.append(
                     (
                         exclusion.label,
-                        'The build compiles '
-                        + ', '.join(build_set.name for build_set in production)
-                        + ' into production code, so the module holds some.',
+                        "The build compiles "
+                        + ", ".join(build_set.name for build_set in production)
+                        + " into production code, so the module holds some.",
                     ),
                 )
             continue
@@ -596,20 +593,20 @@ def compare(
 
 @click.command()
 @click.option(
-    '--model',
-    'model_path',
+    "--model",
+    "model_path",
     type=click.Path(path_type=pathlib.Path),
     default=DEFAULT_MODEL,
-    help='The model of the build, written by the Gradle task.',
+    help="The model of the build, written by the Gradle task.",
 )
-@click.option('--quiet', is_flag=True, help='Print only the findings.')
+@click.option("--quiet", is_flag=True, help="Print only the findings.")
 @click.pass_context
 def cli(ctx: click.Context, model_path: pathlib.Path, quiet: bool) -> None:
     """Check the source roots inventory against the build."""
     if not model_path.is_file():
         click.echo(
-            f'check-source-roots: the build model {model_path} is missing — '
-            'run the Gradle task `verifySourceRootsInventory` first',
+            f"check-source-roots: the build model {model_path} is missing — "
+            "run the Gradle task `verifySourceRootsInventory` first",
             err=True,
         )
         raise ctx.exit(UNREADABLE)
@@ -617,16 +614,16 @@ def cli(ctx: click.Context, model_path: pathlib.Path, quiet: bool) -> None:
     try:
         model = read_model(model_path)
     except source_roots.InventoryError as error:
-        click.echo('The build model cannot be read:', err=True)
+        click.echo("The build model cannot be read:", err=True)
         for problem in error.problems:
-            click.echo(f'  {problem}', err=True)
+            click.echo(f"  {problem}", err=True)
         raise ctx.exit(UNREADABLE)
 
     try:
         inventory = source_roots.load(ROOT)
     except source_roots.InventoryError as error:
         report = Report()
-        report.invalid.extend((problem, '') for problem in error.problems)
+        report.invalid.extend((problem, "") for problem in error.problems)
         click.echo(report.render(), nl=False)
         raise ctx.exit(FINDINGS)
 
@@ -640,5 +637,5 @@ def cli(ctx: click.Context, model_path: pathlib.Path, quiet: bool) -> None:
     raise ctx.exit(FINDINGS)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     cli()
