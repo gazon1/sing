@@ -492,4 +492,199 @@ class BackupProtobufArchiveTest : BackupProtobufArchiveFixture() {
             val written = BackupPayloadProtobuf.decode(payloadBytesOf(path))
             assertEquals(listOf("task-1"), written.tasks.map { it.id }, "the task did not travel")
         }
+
+    /**
+     * A JSON change of the manifest's version is restored.
+     *
+     * A chain is one chain: the base and the change that follows it say the
+     * same thing about the shape of their rows, and the change is applied
+     * after the base — so the account that comes back carries the rows of the
+     * base with the rows of the change on top of them.
+     */
+    @Test
+    fun `a JSON change of the manifest's version is restored`() =
+        runTest {
+            val payload = payloadWithATask()
+            val path =
+                writeArchive(
+                    name = "json-chain.zip",
+                    payloadBytes = jsonBytesOf(payload),
+                    encoding = BackupPayloadEncoding.JSON.wireName,
+                    payloadSchemaVersion = 0,
+                )
+            val changed = payload.copy(tasks = payload.tasks.map { it.copy(title = "changed") })
+
+            val restored =
+                importer().import(
+                    ImportOptions(
+                        sourcePath = path,
+                        targetUserId = owner,
+                        entries = listOf(jsonChangeOf(BackupDelta(payload.schemaVersion, 2L, changed))),
+                    ),
+                )
+
+            assertTrue(restored.isSuccess, "the restore failed: ${restored.exceptionOrNull()}")
+            assertEquals(
+                "changed",
+                targetDb
+                    .taskDao()
+                    .listAllForUser(owner.value)
+                    .single()
+                    .title,
+                "the change did not come back",
+            )
+        }
+
+    /**
+     * A JSON change of another version is refused.
+     *
+     * The manifest says what shape the rows of the chain are, and every frame
+     * of the chain has to be of that shape: a change of another shape is a
+     * change of another archive, and applying it to this one is a restore that
+     * mixes two accounts. It is refused — before the first row of the base is
+     * written, so the account keeps the rows it had.
+     */
+    @Test
+    fun `a JSON change of another version is refused`() =
+        runTest {
+            val payload = payloadWithATask()
+            val path =
+                writeArchive(
+                    name = "json-chain-of-another-version.zip",
+                    payloadBytes = jsonBytesOf(payload),
+                    encoding = BackupPayloadEncoding.JSON.wireName,
+                    payloadSchemaVersion = 0,
+                )
+            val otherVersion = BackupFormat.json_schema_version - 1
+            val changed =
+                payload.copy(
+                    schemaVersion = otherVersion,
+                    tasks = payload.tasks.map { it.copy(title = "changed") },
+                )
+            targetDb.taskDao().upsert(task("sentinel"))
+
+            val restored =
+                importer().import(
+                    ImportOptions(
+                        sourcePath = path,
+                        targetUserId = owner,
+                        entries = listOf(jsonChangeOf(BackupDelta(otherVersion, 2L, changed))),
+                    ),
+                )
+
+            assertTrue(restored.isFailure, "a change of another version must be refused")
+            val failure = assertIs<BackupPayloadError.SchemaVersionMismatch>(restored.exceptionOrNull())
+            assertEquals(BackupFormat.json_schema_version, failure.manifestVersion)
+            assertEquals(otherVersion, failure.payloadVersion)
+            assertEquals(
+                listOf("sentinel"),
+                targetDb.taskDao().listAllForUser(owner.value).map { it.id },
+                "a refused chain leaves the account exactly as it was",
+            )
+        }
+
+    /**
+     * A Protobuf change of the manifest's version is restored.
+     *
+     * The same chain in the other encoding: the base and the change say the
+     * same thing about the shape of their rows, and the change lands on top of
+     * the base.
+     */
+    @Test
+    fun `a Protobuf change of the manifest's version is restored`() =
+        runTest {
+            val payload = payloadWithATask()
+            val path =
+                writeArchive(
+                    name = "protobuf-chain.zip",
+                    payloadBytes = BackupPayloadProtobuf.encode(payload),
+                    encoding = BackupPayloadEncoding.PROTOBUF.wireName,
+                    payloadSchemaVersion = BackupFormat.protobuf_schema_version,
+                )
+            val changed = payload.copy(tasks = payload.tasks.map { it.copy(title = "changed") })
+
+            val restored =
+                importer().import(
+                    ImportOptions(
+                        sourcePath = path,
+                        targetUserId = owner,
+                        entries =
+                            listOf(
+                                BackupPayloadProtobuf.encodeDelta(
+                                    BackupDelta(payload.schemaVersion, 2L, changed),
+                                ),
+                            ),
+                    ),
+                )
+
+            assertTrue(restored.isSuccess, "the restore failed: ${restored.exceptionOrNull()}")
+            assertEquals(
+                "changed",
+                targetDb
+                    .taskDao()
+                    .listAllForUser(owner.value)
+                    .single()
+                    .title,
+                "the change did not come back",
+            )
+        }
+
+    /**
+     * A Protobuf change of another version is refused.
+     *
+     * The chain is one shape in Protobuf as it is in JSON: a change of
+     * another shape belongs to another archive, and it is refused before the
+     * account is touched.
+     */
+    @Test
+    fun `a Protobuf change of another version is refused`() =
+        runTest {
+            val payload = payloadWithATask()
+            val path =
+                writeArchive(
+                    name = "protobuf-chain-of-another-version.zip",
+                    payloadBytes = BackupPayloadProtobuf.encode(payload),
+                    encoding = BackupPayloadEncoding.PROTOBUF.wireName,
+                    payloadSchemaVersion = BackupFormat.protobuf_schema_version,
+                )
+            val otherVersion = BackupFormat.json_schema_version - 1
+            val changed =
+                payload.copy(
+                    schemaVersion = otherVersion,
+                    tasks = payload.tasks.map { it.copy(title = "changed") },
+                )
+            targetDb.taskDao().upsert(task("sentinel"))
+
+            val restored =
+                importer().import(
+                    ImportOptions(
+                        sourcePath = path,
+                        targetUserId = owner,
+                        entries =
+                            listOf(
+                                BackupPayloadProtobuf.encodeDelta(
+                                    BackupDelta(otherVersion, 2L, changed),
+                                ),
+                            ),
+                    ),
+                )
+
+            assertTrue(restored.isFailure, "a change of another version must be refused")
+            val failure = assertIs<BackupPayloadError.SchemaVersionMismatch>(restored.exceptionOrNull())
+            assertEquals(BackupFormat.json_schema_version, failure.manifestVersion)
+            assertEquals(otherVersion, failure.payloadVersion)
+            assertEquals(
+                listOf("sentinel"),
+                targetDb.taskDao().listAllForUser(owner.value).map { it.id },
+                "a refused chain leaves the account exactly as it was",
+            )
+        }
+
+    /** The change, as the bytes of a JSON archive carry it. */
+    private fun jsonChangeOf(delta: BackupDelta): ByteArray =
+        StableJson
+            .encodeToString(
+                BackupDelta.serializer(),
+                delta,
+            ).encodeToByteArray()
 }

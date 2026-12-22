@@ -54,23 +54,57 @@ internal object BackupPayloadReader {
         manifest: BackupManifest,
         bytes: ByteArray,
     ): BackupPayload {
-        if (manifest.payloadEncoding == BackupPayloadEncoding.PROTOBUF &&
-            manifest.payloadSchemaVersion > BackupFormat.LEGACY_PROTOBUF_SCHEMA_VERSION
-        ) {
-            // The delta is a Protobuf payload, and it is migrated exactly like
-            // a Protobuf base is: the same chain, on the same content. A delta
-            // that was written by an older build carries rows of an older
-            // shape, and the chain is what takes them to this build's shape.
-            // Skipping it here is what left an old delta applied to a
-            // migrated base — rows of two shapes in one account.
-            val delta = BackupPayloadProtobuf.decodeDelta(bytes, manifest.payloadSchemaVersion)
-            return migratePayload(delta.payload, canonicalJson(delta.payload))
+        val delta =
+            if (manifest.payloadEncoding == BackupPayloadEncoding.PROTOBUF &&
+                manifest.payloadSchemaVersion > BackupFormat.LEGACY_PROTOBUF_SCHEMA_VERSION
+            ) {
+                // The delta is a Protobuf payload, and it is migrated exactly
+                // like a Protobuf base is: the same chain, on the same
+                // content. A delta that was written by an older build carries
+                // rows of an older shape, and the chain is what takes them to
+                // this build's shape. Skipping it here is what left an old
+                // delta applied to a migrated base — rows of two shapes in one
+                // account.
+                BackupPayloadProtobuf.decodeDelta(bytes, manifest.payloadSchemaVersion)
+            } else {
+                decodeJsonDelta(bytes)
+            }
+        requireSameRowShape(manifest, delta)
+        return migratePayload(delta.payload, canonicalJson(delta.payload))
+    }
+
+    /**
+     * The chain is one shape.
+     *
+     * The manifest names the shape of the rows the archive carries, and every
+     * frame of the chain carries rows of that shape: the base, and every
+     * change that follows it. A change of another shape is a change of
+     * another archive — one that was written by another build, or one that
+     * was assembled by hand — and applying it to this archive is a restore
+     * that mixes two accounts: the rows of one shape on top of the rows of
+     * another.
+     *
+     * The version is not guessed and not fixed up. The reader cannot know
+     * which of the two numbers is the right one, and a reader that picked one
+     * would restore the rows of an archive it cannot describe. So the two
+     * numbers are compared, and an archive whose change disagrees with its
+     * manifest is refused — by the version it names, before the migration and
+     * before a single row of it is written.
+     *
+     * The change has to agree with itself as well: the shape it names and the
+     * shape its rows carry are one fact said twice, and a change whose two
+     * numbers differ does not hold together either.
+     */
+    private fun requireSameRowShape(
+        manifest: BackupManifest,
+        delta: BackupDelta,
+    ) {
+        if (manifest.schemaVersion != delta.schemaVersion) {
+            throw BackupPayloadError.SchemaVersionMismatch(manifest.schemaVersion, delta.schemaVersion)
         }
-        val delta = decodeJsonDelta(bytes)
         if (delta.schemaVersion != delta.payload.schemaVersion) {
             throw BackupPayloadError.SchemaVersionMismatch(delta.schemaVersion, delta.payload.schemaVersion)
         }
-        return migratePayload(delta.payload, canonicalJson(delta.payload))
     }
 
     /**
