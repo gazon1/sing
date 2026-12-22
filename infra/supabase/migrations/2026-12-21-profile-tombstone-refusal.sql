@@ -27,6 +27,12 @@
 -- 3. A patch that only deletes is still let through. The rows of a deleted
 --    profile are cleaned up by their own deletions, and refusing those would
 --    leave the server holding content under a namespace nobody can reach.
+--    "Only deletes" is read strictly: the operation has to be the field
+--    `deletedAt`, it has to set a value, and the value has to be a date the
+--    server can turn into the row's typed `deleted_at`. A value that is not a
+--    date -- an empty string, a string that is not a timestamp -- deletes
+--    nothing, and a patch that carries one is refused like any other write
+--    into a dead namespace.
 -- 4. The account's writes are serialized again. `sync_batch_apply` takes the
 --    owner advisory lock that `2026-12-18-sync-profile-snapshot3-owner-lock.sql`
 --    gave it, and that `2026-12-18-sync-protocol-compatibility.sql` dropped when
@@ -34,6 +40,11 @@
 --    being a commit watermark, and a concurrent delete of a profile and a write
 --    into its namespace are no longer ordered against each other. See the
 --    "The lock" section below.
+-- 5. The snapshot tells the truth about the tombstone. `sync_profiles.deleted_at`
+--    is the server's own record of the deletion, so the snapshot answers from
+--    it whatever the document's own `deletedAt` says. A document that carries
+--    an empty or an unreadable `deletedAt` used to be able to hide the
+--    tombstone, and the client read such a profile as a live one.
 --
 -- ## The lock
 --
@@ -64,7 +75,8 @@
 --
 -- md5 of `pg_proc.prosrc` for each function in this file, as installed:
 --
---   5cb362030c42d1ab5d2eb76d141cdcbe  sync_batch_apply(p_patches jsonb)
+--   ca6b8f32e8dc365e9dea9aada3ede891  sync_batch_apply(p_patches jsonb)
+--   60a2fb0c9992f873b9716c1229cf102c  sync_profile_snapshot()
 --
 -- The fingerprint is of the body the file installs, and the body is what the
 -- server runs: a mismatch later means the function drifted, not that somebody
@@ -76,6 +88,12 @@
 -- here rather than patched in place because the server has no other way to
 -- change a function body: a migration that says what it means is the whole of
 -- the change.
+--
+-- The snapshot's body is the one `2026-12-18-sync-profile-snapshot3-owner-lock.sql`
+-- installed, with the tombstone read from the server's own column. It is here
+-- for the same reason: the file that carries the tombstone is the file that
+-- says what the tombstone means, and the snapshot is where the client learns
+-- about it.
 --
 -- The lock is restored rather than introduced here: it belongs to the account's
 -- writes, and the function that took it was re-created without it when the
@@ -307,15 +325,28 @@ begin
         v_target := case when v_type = 'profile' then v_entity else v_profile end;
 
         -- A patch is a cleanup only when every one of its operations is a real
-        -- deletion: the field is `deletedAt` and the operation carries a value.
+        -- deletion: the field is `deletedAt`, the operation sets a value, and
+        -- the value is a date the server can read.
         --
-        -- The value matters. The server writes the operation's value into the
-        -- row's document and turns it into the row's `deleted_at`, so an
-        -- operation that carries no value does not delete anything -- it writes
-        -- an empty tombstone over the one the server holds, and a row whose
-        -- document says "not deleted" is a row the account can see alive again.
-        -- Such an operation is not a deletion, and a patch that carries it is
-        -- refused like any other write into a dead namespace.
+        -- The value matters, and not only because it is there. The server writes
+        -- the operation's value into the row's document and turns it into the
+        -- row's typed `deleted_at`, and `sync_to_millis` returns NULL for a
+        -- value it cannot read: an operation that carries no value at all, an
+        -- empty string, and a string that is not a date at all. Such an
+        -- operation deletes nothing -- the row it creates has no tombstone, so
+        -- the namespace of a deleted profile comes back as a namespace with a
+        -- live row in it, and the resurrection this file exists to prevent is
+        -- back through the door the cleanup was supposed to be.
+        --
+        -- So the value is read the way the server reads it: with the same
+        -- `sync_to_millis` that fills the column. One parser of a timestamp,
+        -- not two -- a second one would answer a question the first one has
+        -- already answered, and could answer it differently.
+        --
+        -- The operation has to be a `set` as well. An operation that says
+        -- `unset` says the opposite of a deletion -- it asks for the tombstone
+        -- to be cleared -- and the fact that the server's merge happens to
+        -- write the value anyway is not a promise this check may rely on.
         --
         -- An empty set of operations is not a cleanup either: it deletes nothing,
         -- and letting it past the check would answer a patch that changes
@@ -325,7 +356,9 @@ begin
                 select 1
                 from jsonb_array_elements(v_ops) op
                 where op ->> 'field' is distinct from 'deletedAt'
-                   or jsonb_typeof(coalesce(op -> 'value', 'null'::jsonb)) = 'null'
+                   or op ->> 'op' is distinct from 'set'
+                   or jsonb_typeof(coalesce(op -> 'value', 'null'::jsonb)) <> 'string'
+                   or public.sync_to_millis(jsonb_build_object('v', op -> 'value'), 'v') is null
             );
 
         if v_target is not null and v_target <> '' then
@@ -423,3 +456,90 @@ begin
     );
 end;
 $fn$;
+
+-- The snapshot of the account's profile documents.
+--
+-- The body is the one `2026-12-18-sync-profile-snapshot3-owner-lock.sql`
+-- installed, with one thing changed: the tombstone is now the server's own
+-- column and not the document's field.
+--
+-- The tombstone of a profile is `sync_profiles.deleted_at` -- the server's own
+-- record that the profile is gone. The document's own `deletedAt` is the
+-- client's own statement about it, and the two can disagree: the document is
+-- merged per field, so a client that wrote an empty `deletedAt`, or one that
+-- is not a date at all, leaves the document saying something the server's
+-- column does not say. The snapshot used to complete the document from the
+-- column only when the document had no `deletedAt` key at all, so a document
+-- that carried one kept it -- and the snapshot handed the client a deleted
+-- profile as a live one. The client reads a document without a tombstone as a
+-- live profile and writes it back, and the namespace of a deleted profile
+-- comes back.
+--
+-- So the column answers, always: when `deleted_at` is set, the snapshot says
+-- so, in the server's own rendering of the instant, whatever the document
+-- says. A live profile is unchanged -- the snapshot adds nothing to it.
+--
+-- The owner filtering, the ordering, the boundary and the owner lock are the
+-- ones the body already had.
+create or replace function public.sync_profile_snapshot()
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_temp
+as $fn$
+declare
+    v_owner uuid := auth.uid();
+    v_profiles jsonb;
+    v_boundary_lsn bigint;
+begin
+    if v_owner is null then
+        raise exception 'not authenticated' using errcode = '42501';
+    end if;
+
+    -- The same lock `sync_batch_apply` takes. It is what makes the boundary below
+    -- a commit watermark: while this transaction holds it, no write of this account
+    -- is in flight, so every event at or below the boundary has committed and its
+    -- row is visible below, and no event above it exists yet.
+    perform pg_catalog.pg_advisory_xact_lock(public.sync_owner_lock_key(v_owner));
+
+    -- The boundary is the account's newest event at the moment this snapshot is
+    -- read. An event at or below it was committed before the rows below were read,
+    -- so the snapshot already carries it; an event above it was committed after,
+    -- so the snapshot does not and the client has to apply it.
+    select coalesce(max(e.lsn), 0)
+    into v_boundary_lsn
+    from public.sync_events e
+    where e.owner_id = v_owner;
+
+    select coalesce(jsonb_agg(
+        p.doc
+        || jsonb_build_object('id', p.id, 'userId', p.owner_id)
+        || case
+               -- The server's own tombstone. It is put after the document, so it
+               -- is the one that survives: the document's own `deletedAt` is the
+               -- client's statement, and the column is the server's record.
+               when p.deleted_at is not null then
+                   jsonb_build_object(
+                       'deletedAt',
+                       to_char(
+                           to_timestamp(p.deleted_at / 1000.0) at time zone 'UTC',
+                           'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
+                       )
+                   )
+               else '{}'::jsonb
+           end
+        order by p.id
+    ), '[]'::jsonb)
+    into v_profiles
+    from public.sync_profiles p
+    where p.owner_id = v_owner
+      and p.profile_id = '';
+
+    return jsonb_build_object('profiles', v_profiles, 'boundaryLsn', v_boundary_lsn);
+end;
+$fn$;
+
+revoke all on function public.sync_profile_snapshot() from public, anon, authenticated;
+grant execute on function public.sync_profile_snapshot() to authenticated;
+grant execute on function public.sync_profile_snapshot() to service_role;

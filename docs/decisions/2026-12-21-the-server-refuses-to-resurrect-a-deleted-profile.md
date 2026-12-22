@@ -73,13 +73,40 @@ namespace nobody can reach, and would make the profile's own deletion — which 
 a patch — unapplicable to a profile that was already deleted elsewhere.
 
 Only deletes means *only real deletions*: every operation names the field
-`deletedAt` **and carries a value**. An operation with no value deletes nothing — the
-server writes the operation's value into the row's document, and a document whose
-`deletedAt` is null says 'not deleted' while the row's own `deleted_at` still says
-otherwise. A patch that carried such an operation was therefore letting a device
-write 'alive' over a tombstone, and it is refused like any other write into a dead
-namespace. A patch with no operations at all is not a cleanup either: it deletes
-nothing, and answering it as if the profile were alive would be a lie.
+`deletedAt`, sets a value, and the value is **a date the server can read**. An
+operation with no value deletes nothing — the server writes the operation's value
+into the row's document, and a document whose `deletedAt` is null says 'not deleted'
+while the row's own `deleted_at` still says otherwise. A patch that carried such an
+operation was therefore letting a device write 'alive' over a tombstone, and it is
+refused like any other write into a dead namespace. A patch with no operations at all
+is not a cleanup either: it deletes nothing, and answering it as if the profile were
+alive would be a lie.
+
+The value has to be a *date*, and that is the part a first version of this rule got
+wrong. The server turns the operation's value into the row's typed `deleted_at`, and
+`sync_to_millis` returns NULL for a value it cannot read: an empty string, and a
+string that is not a date at all. An operation carrying such a value deletes
+nothing — the row it creates has no tombstone, and the namespace of a deleted profile
+comes back as a namespace with a **live row in it**. That is the resurrection this
+ADR exists to prevent, arriving through the very door the cleanup was supposed to
+be. So the value is read with `sync_to_millis` — the same function that fills the
+column — and one parser of a timestamp answers for both, rather than two parsers
+answering the same question and possibly answering it differently. The operation
+has to be a `set` as well: an operation that says `unset` asks for the tombstone to
+be cleared, which is the opposite of a deletion.
+
+**The snapshot answers from the server's own column.** The tombstone of a profile is
+`sync_profiles.deleted_at` — the server's record that the profile is gone. The
+document's own `deletedAt` is the client's statement about it, and the two can
+disagree, because the document is merged per field. The snapshot used to complete
+the document from the column only when the document carried no `deletedAt` key at
+all, so a document that carried one kept it — and a document whose `deletedAt` was
+empty, or was not a date at all, hid the tombstone from the snapshot. The client
+reads a document without a tombstone as a live profile and writes it back, and the
+namespace of a deleted profile came back that way. So the column answers, always:
+when `deleted_at` is set, the snapshot says so, in the server's own rendering of the
+instant, whatever the document says. A live profile is unchanged — the snapshot adds
+nothing to it.
 
 **The account's writes are serialized.** `sync_batch_apply` takes the owner advisory
 lock that `sync_profile_snapshot` takes, and holds it until its transaction ends. The
@@ -156,7 +183,15 @@ statement, and one dead namespace would then hold up the whole batch.
 - Cleanup deletions under a dead profile are still accepted, so a server that holds
   rows of a deleted profile can be emptied by the deletions that were queued before
   the deletion arrived. A deletion that carries no value is not one of them: it is
-  refused, because accepting it would write 'not deleted' over the tombstone.
+  refused, because accepting it would write 'not deleted' over the tombstone. A
+  deletion whose value is not a date is not one of them either — it would leave a
+  live row in a dead namespace, which is the resurrection itself.
+- The snapshot of the account's profile documents now answers from the server's own
+  `deleted_at` column, so a document that carries an empty or an unreadable
+  `deletedAt` can no longer present a deleted profile as a live one. The snapshot's
+  tombstone is the server's own rendering of the instant, so it is written as
+  `YYYY-MM-DDTHH:MM:SS.mmmZ` rather than in whatever shape the document happened to
+  carry.
 - The client-side half of the guarantee — a recovery surface for the shelved work —
   is still follow-up work (#3550). What this change guarantees is that the work is
   not destroyed and not retried forever.
@@ -176,7 +211,7 @@ statement, and one dead namespace would then hold up the whole batch.
 - Issue #3543, #3547, #3550
 - ADR `2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope` — the transport this refusal rides on
 - ADR `2026-12-14-profile-lifecycle-is-a-separate-account-feed` — the superseded decision that promised this refusal
-- `infra/supabase/migrations/2026-12-21-profile-tombstone-refusal.sql` — the apply path and the tombstone check
+- `infra/supabase/migrations/2026-12-21-profile-tombstone-refusal.sql` — the apply path with the tombstone check, and the snapshot's body, which answers from the server's own tombstone
 - `infra/supabase/migrations/2026-12-21-sync-protocol-policy-acl.sql` — the policy table's grants
 - `docs/sync-server-integration-test.sql` — scenario SQ-27, the refusal against a live database
 - `infra/supabase/tests/2026-12-21-profile-tombstone-refusal-regression.sql` — the refusal, the cleanup rule, the lock and the ACL, against a live database

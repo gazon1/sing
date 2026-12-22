@@ -15,12 +15,26 @@ about the deletion would not be a guarantee.
 
 The refusal SHALL be per patch, so that one patch for a deleted namespace does not
 hold up the patches for the namespaces that are alive. A patch whose every operation
-is a real deletion — the field `deletedAt` carrying a value — SHALL still be applied:
-the rows of a deleted profile are cleaned up by their own deletions, and refusing
-those would leave the server holding content under a namespace nobody can reach. An
-operation that carries no value deletes nothing, and a patch with no operations at
-all is not a cleanup; both SHALL be refused like any other write into a dead
-namespace.
+is a real deletion SHALL still be applied: the rows of a deleted profile are cleaned
+up by their own deletions, and refusing those would leave the server holding content
+under a namespace nobody can reach.
+
+A real deletion is an operation that names the field `deletedAt`, sets a value, and
+whose value is a date the server can read — the server turns that value into the
+row's typed `deleted_at`, so a value it cannot read as a date (`NULL`, an empty
+string, a string that is not a timestamp) leaves the row with no tombstone, and the
+namespace of a deleted profile comes back as a namespace with a live row in it. An
+operation that carries no value, an operation whose value is not a date, and a patch
+with no operations at all are not cleanups; all of them SHALL be refused like any
+other write into a dead namespace, with the same `ok: false`, `conflict: true` and
+`error: 'profile_deleted'` answer, and none of them SHALL create a document, an
+event or a row in the ledger.
+
+The snapshot of the account's profile documents SHALL answer from the server's own
+record of the deletion — the typed `deleted_at` of the profile's row — whatever the
+document's own `deletedAt` says. A document that carries no `deletedAt`, an empty
+one, or one that is not a date SHALL NOT be able to present a deleted profile as a
+live one.
 
 The client SHALL treat the code as permanent: it SHALL NOT retry the patch, and it
 SHALL shelve it on the dead-letter shelf under the account and profile that queued
@@ -54,6 +68,22 @@ it.
   has no value
 - The server refuses the patch and answers `profile_deleted`
 - The server does not write an empty tombstone over the one it holds
+
+#### Scenario: A deletion whose value is not a date is refused
+
+- A patch for a row of a deleted profile carries an operation for `deletedAt` whose
+  value the server cannot read as a date — an empty string, or a string that is not
+  a timestamp
+- The server refuses the patch and answers `profile_deleted`
+- The server creates no row: the row would have had no tombstone, and the namespace
+  of a deleted profile would have come back as a namespace with a live row in it
+
+#### Scenario: The snapshot tells the truth about the tombstone
+
+- The server holds the tombstone of a profile, and the profile's document carries an
+  empty `deletedAt` — or one that is not a date
+- The snapshot is taken
+- The snapshot carries the server's own tombstone, and not the document's
 
 #### Scenario: A patch that changes nothing is refused
 

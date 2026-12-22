@@ -377,6 +377,73 @@ begin
     perform pg_temp.assert_eq('the refusal of a valueless deletion names the profile',
         v_r #>> '{results,0,error}', 'profile_deleted');
 
+    -- ── A deletion whose value is not a date is not a deletion ─────────────
+    --
+    -- The value of the operation is what the server turns into the row's typed
+    -- `deleted_at`, and `sync_to_millis` returns NULL for a value it cannot
+    -- read: an empty string, and a string that is not a date at all. Such an
+    -- operation deletes nothing -- the row it creates has no tombstone, and the
+    -- namespace of a deleted profile comes back as a namespace with a live row
+    -- in it. That is the resurrection the refusal exists to prevent, and the
+    -- operation that brings it back looks like a cleanup to a check that only
+    -- asks whether the field is `deletedAt` and the value is there.
+    --
+    -- So the value has to be a date the server can read. Both shapes are
+    -- refused, and neither of them leaves a row behind.
+
+    v_r := sync_batch_apply(jsonb_build_array(
+        jsonb_build_object(
+            'patchId', 'tc-empty-date', 'entityType', 'note', 'entityId', 'tc-empty-date-note',
+            'profileId', 'tc-dead',
+            'ops', jsonb_build_array(
+                jsonb_build_object('field', 'deletedAt', 'op', 'set', 'value', '')
+            ),
+            'hlc', jsonb_build_object('p', 4205, 'c', 0, 'n', 'b')
+        )
+    ));
+    perform pg_temp.assert_eq('a deletion with an empty value is refused',
+        (v_r ->> 'failed')::int, 1);
+    perform pg_temp.assert_eq('the refusal of an empty value names the profile',
+        v_r #>> '{results,0,error}', 'profile_deleted');
+    perform pg_temp.assert_eq('the refusal of an empty value is a conflict',
+        (v_r #> '{results,0,conflict}')::boolean, true);
+    perform pg_temp.assert_eq('the refusal of an empty value is not ok',
+        (v_r #> '{results,0,ok}')::boolean, false);
+
+    v_r := sync_batch_apply(jsonb_build_array(
+        jsonb_build_object(
+            'patchId', 'tc-bad-date', 'entityType', 'note', 'entityId', 'tc-bad-date-note',
+            'profileId', 'tc-dead',
+            'ops', jsonb_build_array(
+                jsonb_build_object('field', 'deletedAt', 'op', 'set', 'value', 'not-a-timestamp')
+            ),
+            'hlc', jsonb_build_object('p', 4206, 'c', 0, 'n', 'b')
+        )
+    ));
+    perform pg_temp.assert_eq('a deletion that is not a date is refused',
+        (v_r ->> 'failed')::int, 1);
+    perform pg_temp.assert_eq('the refusal of an unreadable date names the profile',
+        v_r #>> '{results,0,error}', 'profile_deleted');
+    perform pg_temp.assert_eq('the refusal of an unreadable date is a conflict',
+        (v_r #> '{results,0,conflict}')::boolean, true);
+
+    -- The refused patches are not remembered as applied, so a delivery of them
+    -- again is refused again -- and neither of them wrote a row.
+    v_r := sync_batch_apply(jsonb_build_array(
+        jsonb_build_object(
+            'patchId', 'tc-bad-date', 'entityType', 'note', 'entityId', 'tc-bad-date-note',
+            'profileId', 'tc-dead',
+            'ops', jsonb_build_array(
+                jsonb_build_object('field', 'deletedAt', 'op', 'set', 'value', 'not-a-timestamp')
+            ),
+            'hlc', jsonb_build_object('p', 4207, 'c', 0, 'n', 'b')
+        )
+    ));
+    perform pg_temp.assert_eq('the repeated refusal is refused again',
+        (v_r ->> 'failed')::int, 1);
+    perform pg_temp.assert_eq('the repeated refusal is not a cached answer',
+        (v_r #> '{results,0,cached}')::boolean, false);
+
     -- ── A deletion together with an ordinary change is not a cleanup ───────
 
     v_r := sync_batch_apply(jsonb_build_array(
@@ -457,6 +524,16 @@ begin
         (select count(*) from sync_notes where id = 'tc-nofield-note'), 0::bigint);
     perform pg_temp.assert_eq('the legacy write wrote no row',
         (select count(*) from sync_notes where id = 'tc-legacy-write-note'), 0::bigint);
+    perform pg_temp.assert_eq('the deletion with an empty value wrote no row',
+        (select count(*) from sync_notes where id = 'tc-empty-date-note'), 0::bigint);
+    perform pg_temp.assert_eq('the deletion that is not a date wrote no row',
+        (select count(*) from sync_notes where id = 'tc-bad-date-note'), 0::bigint);
+
+    -- And the ledger holds none of them: a refused patch is not an applied
+    -- one, so it is not remembered as one.
+    perform pg_temp.assert_eq('the ledger holds the refused invalid cleanups nowhere',
+        (select count(*) from sync_applied_patches
+         where owner_id = v_owner and patch_id in ('tc-empty-date', 'tc-bad-date')), 0::bigint);
 
     -- And the tombstone of the profile is untouched: a refused patch does not
     -- put a name or a value into the dead namespace.
@@ -467,6 +544,108 @@ begin
     perform pg_temp.assert_eq('the profile keeps its tombstone',
         (select p.deleted_at is not null from sync_profiles p
          where p.owner_id = v_owner and p.id = 'tc-dead' and p.profile_id = ''), true);
+end;
+$$;
+
+rollback;
+
+-- ═══ 2b. The snapshot tells the truth about the tombstone ═══
+--
+-- The tombstone of a profile is the server's own column: `sync_profiles.deleted_at`.
+-- The snapshot used to complete the document's own `deletedAt` from that column
+-- only when the document carried no such key -- so a document that carried one
+-- could hide the tombstone: an empty string, or a value that is not a date at
+-- all, and the snapshot handed the profile to the client as one that is not
+-- deleted. The client reads a document without a tombstone as a live profile and
+-- writes it back, and the namespace of a deleted profile comes back.
+--
+-- The typed column is the server's own record of the deletion, so it is the one
+-- the snapshot answers from -- whatever the document says about the same field.
+--
+-- The state below is written by postgres rather than by a patch, on purpose: the
+-- question is what the snapshot does with a document that disagrees with the
+-- server's own tombstone, and a patch cannot produce that state -- a patch that
+-- sets `deletedAt` fills the typed column from the very same value.
+
+begin;
+
+do $$
+declare
+    v_owner uuid := '55555555-5555-5555-5555-555555555555';
+    v_r     jsonb;
+    v_doc   jsonb;
+    v_at    bigint := 1795219200000;  -- 2026-11-21T00:00:00Z
+begin
+    perform set_config('role', 'postgres', true);
+
+    insert into sync_profiles (id, owner_id, profile_id, doc, deleted_at, server_version)
+    values
+        -- The document says nothing about the deletion.
+        ('ts-no-key', v_owner, '', jsonb_build_object('name', 'Doomed'), v_at, 1),
+        -- The document says an empty tombstone.
+        ('ts-empty', v_owner, '', jsonb_build_object('name', 'Doomed', 'deletedAt', ''), v_at, 1),
+        -- The document says something that is not a date.
+        ('ts-bogus', v_owner, '', jsonb_build_object('name', 'Doomed', 'deletedAt', 'not-a-timestamp'), v_at, 1),
+        -- The document says a date, but not the one the server holds.
+        ('ts-other', v_owner, '', jsonb_build_object('name', 'Doomed', 'deletedAt', '2020-01-01T00:00:00Z'), v_at, 1),
+        -- A live profile: the snapshot's behaviour for it does not change.
+        ('ts-live', v_owner, '', jsonb_build_object('name', 'Alive'), null, 1);
+
+    perform set_config('role', 'authenticated', true);
+    perform set_config('request.jwt.claim.sub', v_owner::text, true);
+    perform set_config('request.jwt.claims', json_build_object('sub', v_owner::text)::text, true);
+
+    v_r := sync_profile_snapshot();
+
+    -- The checks below read the instant out of the answer, and
+    -- `sync_to_millis` is not an entry point -- so they are read as the
+    -- privileged role, after the snapshot itself was taken as the account.
+    perform set_config('role', 'postgres', true);
+
+    -- ── A document that says nothing is completed from the column ─────────
+
+    select p into v_doc from jsonb_array_elements(v_r -> 'profiles') p where p ->> 'id' = 'ts-no-key';
+    perform pg_temp.assert_eq('the snapshot carries the tombstone of a document that does not',
+        coalesce(v_doc ? 'deletedAt', false), true);
+    perform pg_temp.assert_eq('the tombstone is the one the server holds',
+        public.sync_to_millis(v_doc, 'deletedAt'), v_at);
+
+    -- ── A document that hides the tombstone does not hide it ───────────────
+
+    select p into v_doc from jsonb_array_elements(v_r -> 'profiles') p where p ->> 'id' = 'ts-empty';
+    perform pg_temp.assert_eq('an empty tombstone in the document does not hide the server''s',
+        coalesce(v_doc ? 'deletedAt', false), true);
+    perform pg_temp.assert_eq('the server''s tombstone is what an empty document gets',
+        public.sync_to_millis(v_doc, 'deletedAt'), v_at);
+
+    select p into v_doc from jsonb_array_elements(v_r -> 'profiles') p where p ->> 'id' = 'ts-bogus';
+    perform pg_temp.assert_eq('an unreadable tombstone in the document does not hide the server''s',
+        coalesce(v_doc ? 'deletedAt', false), true);
+    perform pg_temp.assert_eq('the server''s tombstone is what an unreadable document gets',
+        public.sync_to_millis(v_doc, 'deletedAt'), v_at);
+
+    -- ── The server's tombstone wins over the document's own date ───────────
+
+    select p into v_doc from jsonb_array_elements(v_r -> 'profiles') p where p ->> 'id' = 'ts-other';
+    perform pg_temp.assert_eq('the document''s own date does not override the server''s',
+        public.sync_to_millis(v_doc, 'deletedAt'), v_at);
+
+    -- ── A live profile is unchanged ────────────────────────────────────────
+
+    select p into v_doc from jsonb_array_elements(v_r -> 'profiles') p where p ->> 'id' = 'ts-live';
+    perform pg_temp.assert_eq('a live profile carries no tombstone',
+        coalesce(v_doc ? 'deletedAt', false), false);
+    perform pg_temp.assert_eq('a live profile keeps its name', v_doc ->> 'name', 'Alive');
+
+    -- ── The snapshot is still the account's own ────────────────────────────
+
+    perform set_config('role', 'authenticated', true);
+    perform set_config('request.jwt.claim.sub', '88888888-8888-8888-8888-888888888888', true);
+    perform set_config('request.jwt.claims',
+        json_build_object('sub', '88888888-8888-8888-8888-888888888888')::text, true);
+    v_r := sync_profile_snapshot();
+    perform pg_temp.assert_eq('another account sees none of them',
+        jsonb_array_length(v_r -> 'profiles'), 0);
 end;
 $$;
 

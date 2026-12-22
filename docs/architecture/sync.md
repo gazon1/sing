@@ -568,11 +568,16 @@ entity for a `profile` patch and the patch's scope for every other type, and the
 - A patch whose every operation is a **real deletion** is still let through: the
   rows of a deleted profile are cleaned up by their own deletions, and refusing
   those would leave content under a namespace nobody can reach. A real deletion
-  names the field `deletedAt` **and carries a value**: an operation with no value
-  writes an empty tombstone over the one the server holds, and a document whose
-  `deletedAt` is null says 'not deleted' while the row's own `deleted_at` says
-  otherwise. A patch with no operations at all is not a cleanup either — it
-  deletes nothing.
+  names the field `deletedAt`, **sets a value**, and the value is **a date the
+  server can read**: the server turns the operation's value into the row's typed
+  `deleted_at`, and `sync_to_millis` returns NULL for a value it cannot read — an
+  operation with no value at all, an empty string, a string that is not a date. Such
+  an operation deletes nothing: an operation with no value writes an empty tombstone
+  over the one the server holds, and a value that is not a date leaves a row with no
+  tombstone at all — a **live row in a dead namespace**, which is the resurrection
+  itself. A patch with no operations at all is not a cleanup either — it deletes
+  nothing. The value is read with `sync_to_millis`, the same function that fills the
+  column, so one parser of a timestamp answers for both.
 - On the client `profile_deleted` is a **terminal error** — it is in
   `SyncProtocol.TERMINAL_ERRORS`, so `PatchResult.isRetriable` is false for it.
   `PushPhase` reads the code before the retriable branch and moves the patch to the
@@ -601,6 +606,17 @@ tombstone migration restores it.
 
 The guarantee is server-side on purpose: a rule that depended on every device having
 already learned about the deletion would not be a guarantee at all.
+
+**The snapshot tells the truth about the tombstone.** The tombstone of a profile is
+the server's own column, `sync_profiles.deleted_at`. The document's own `deletedAt`
+is the client's statement about it, and the two can disagree — the document is
+merged per field, so a client that wrote an empty `deletedAt`, or one that is not a
+date at all, leaves the document saying something the column does not say. The
+snapshot answers from the column: when `deleted_at` is set, the snapshot says so, in
+the server's own rendering of the instant, whatever the document says. A live
+profile is unchanged — the snapshot adds nothing to it. Without this, a document
+that hid the tombstone made the snapshot hand the client a deleted profile as a live
+one, and the client writes such a profile back.
 
 See ADR `2026-12-21-the-server-refuses-to-resurrect-a-deleted-profile`.
 
@@ -664,7 +680,10 @@ protocol, so it is checked against a real PostgreSQL:
   is real — independent connections and transactions through `dblink` — so the
   test fails without the lock.
 - `infra/supabase/tests/2026-12-21-profile-tombstone-refusal-regression.sql` —
-  the refusal itself, the cleanup rule, the owner lock and the ACL. It applies
+  the refusal itself, the cleanup rule (a cleanup is a `set` of `deletedAt` that
+  carries a date the server can read — an empty or an unreadable value is refused
+  and writes no row), the snapshot's own tombstone (a document that hides it does not
+  hide it), the owner lock and the ACL. It applies
   the whole chain of the sync migrations — the compatibility migration included,
   because the lock is proved against the chain as it stands — and it asserts the
   state of the tables, not only the counters of the answer. Its concurrency

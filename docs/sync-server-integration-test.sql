@@ -598,10 +598,16 @@ begin
         (select count(*) from jsonb_array_elements(v_r -> 'profiles') p where p ->> 'id' = 'cap-profile')::int,
         1
     );
+    -- The tombstone in the snapshot is the server's own column, `sync_profiles.deleted_at`,
+    -- rendered by the server -- so the answer carries the milliseconds the column holds,
+    -- and not the string the document happened to carry. The document's own `deletedAt`
+    -- is the client's statement about the deletion; the column is the server's record of
+    -- it, and the column is what the snapshot answers from. See ADR
+    -- `2026-12-21-the-server-refuses-to-resurrect-a-deleted-profile`.
     perform pg_temp.sq_check(
         v_scenario, 'tombstone present with deletedAt',
         (select count(*) from jsonb_array_elements(v_r -> 'profiles') p
-          where p ->> 'id' = 'cap-deleted' and p ->> 'deletedAt' = '2026-01-02T00:00:00Z')::int,
+          where p ->> 'id' = 'cap-deleted' and p ->> 'deletedAt' = '2026-01-02T00:00:00.000Z')::int,
         1
     );
     perform set_config('request.jwt.claims', json_build_object('sub', v_owner_b)::text, true);

@@ -5,9 +5,15 @@
 - [x] Add the forward-only Supabase migration that re-creates `sync_batch_apply` with
       the tombstone check ahead of the apply.
 - [x] Keep the cleanup-only patches applicable: a patch whose every operation is a
-      real deletion — the field `deletedAt` with a value — still goes through. An
-      operation with no value and an empty set of operations are not cleanups and
-      are refused like any other write into a dead namespace.
+      real deletion still goes through. A real deletion is an operation that names
+      the field `deletedAt`, sets a value, and whose value is a date the server can
+      read — the value is read with `sync_to_millis`, the same function that fills
+      the row's typed `deleted_at`. An operation with no value, an operation whose
+      value is not a date, and an empty set of operations are not cleanups and are
+      refused like any other write into a dead namespace.
+- [x] Make the snapshot answer from the server's own tombstone: `sync_profiles.deleted_at`
+      is authoritative, so a document whose own `deletedAt` is absent, empty or
+      unreadable cannot present a deleted profile as a live one.
 - [x] Restore the owner advisory lock in `sync_batch_apply`: the compatibility
       migration re-created the function without the lock that the snapshot and the
       writes share, and the refusal reads the account's state, so it needs the
@@ -39,6 +45,9 @@
       and the ACL — with the concurrency proved against `pg_locks`, and the whole
       chain of the sync migrations applied so that the restored lock is proved
       against the chain as it stands.
+- [x] Extend the server regression file with the invalid cleanup (a value that is
+      not a date) and with the snapshot's own tombstone: the patch is refused, no row
+      is created, and the document cannot hide the tombstone the server holds.
 - [x] Add the client regression tests: the legacy patch keeps the profile it was
       queued under, a patch that names its own profile keeps it, the outbox row is
       deleted only after the dead-letter row is written, and shelving the same patch

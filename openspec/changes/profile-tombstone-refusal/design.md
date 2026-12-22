@@ -31,13 +31,43 @@ account-scope row that holds it.
 The refusal is **per patch**: one patch for a dead namespace does not hold up the
 patches for the namespaces that are alive.
 
-A patch whose every operation is a real deletion — the field `deletedAt` carrying a
-value — is a cleanup and is still let through: the rows of a deleted profile are
-cleaned up by their own deletions, and refusing those would leave content under a
-namespace nobody can reach. An operation that carries no value deletes nothing — it
-writes an empty tombstone over the one the server holds, and a document whose
-`deletedAt` is null says 'not deleted' while the row's own `deleted_at` says
-otherwise — and a patch with no operations at all is not a cleanup either.
+A patch whose every operation is a real deletion is a cleanup and is still let
+through: the rows of a deleted profile are cleaned up by their own deletions, and
+refusing those would leave content under a namespace nobody can reach.
+
+A real deletion is stricter than "the field is `deletedAt` and there is a value".
+The server turns the operation's value into the row's typed `deleted_at`, and
+`sync_to_millis` — the same function that fills the column — returns NULL for a
+value it cannot read: `NULL`, an empty string, a string that is not a timestamp. An
+operation carrying such a value deletes nothing: the row it creates has no tombstone,
+and the namespace of a deleted profile comes back as a namespace with a **live row in
+it**. So the cleanup rule asks the value the question the server asks it, and the
+operation has to be a `set` as well — an operation that says `unset` asks for the
+tombstone to be cleared, which is the opposite of a deletion. A patch with no
+operations at all is not a cleanup either.
+
+The answer is the same as for any other write into a dead namespace: `ok: false`,
+`conflict: true`, `error: 'profile_deleted'`, counted in `failed`, with no
+document, no event and no row in the applied-patches ledger.
+
+## The snapshot answers from the server's own column
+
+The tombstone of a profile is `sync_profiles.deleted_at` — the server's own record
+that the profile is gone. The document's own `deletedAt` is the client's statement
+about it, and the two can disagree, because the document is merged per field: a
+client that wrote an empty `deletedAt`, or one that is not a date at all, leaves
+the document saying something the column does not say.
+
+The snapshot used to complete the document from the column only when the document
+carried no `deletedAt` key at all, so a document that carried one kept it — and the
+snapshot handed the client a deleted profile as a live one. The client reads a
+document without a tombstone as a live profile and writes it back, and the namespace
+of a deleted profile came back that way.
+
+So the column answers, always: when `deleted_at` is set, the snapshot says so, in
+the server's own rendering of the instant, whatever the document says. A live profile
+is unchanged — the snapshot adds nothing to it. The owner filtering, the ordering,
+the boundary and the owner lock are the ones the body already had.
 
 ## The account's writes are serialized
 
