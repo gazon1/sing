@@ -792,15 +792,36 @@ class ConditionalModulePlanTest(unittest.TestCase):
     """
 
     def test_a_conditional_module_without_ownership_refuses_guessing(self):
-        module = changed.MODULES['pro']
+        # The real checkout may contain a model from verifySourceRootsInventory
+        # -PwithPro=true. Exercise a build declaration with no ownership model.
+        with tempfile.TemporaryDirectory() as directory:
+            settings = pathlib.Path(directory) / 'settings.gradle.kts'
+            settings.write_text('if (withPro) {\n    include(":pro")\n}\n', encoding='utf-8')
+            module = changed.load_modules(settings)['pro']
 
         self.assertTrue(module.conditional)
         self.assertEqual('', module.directory)
         self.assertEqual('pro', module.candidate_directory)
 
     def test_a_conditional_module_without_ownership_raises_a_gate_error(self):
-        with self.assertRaisesRegex(changed.ModuleGraphError, ':pro'):
+        with _modules_with({'pro': ''}), self.assertRaisesRegex(changed.ModuleGraphError, ':pro'):
             changed.plan(['pro/src/main/kotlin/Foo.kt'])
+
+    def test_a_conditional_module_in_the_pro_model_is_recognized(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            settings = root / 'settings.gradle.kts'
+            settings.write_text('if (withPro) {\n    include(":pro")\n}\n', encoding='utf-8')
+            model = root / 'build/source-roots/model.tsv'
+            model.parent.mkdir(parents=True)
+            model.write_text(':pro\tpro\tmain\tyes\tpro/src/main/kotlin\n', encoding='utf-8')
+            module = changed.load_modules(settings)['pro']
+        self.assertTrue(module.conditional)
+        self.assertEqual('pro', module.directory)
+        with _modules_with({'pro': module.directory}):
+            tasks, reasons = changed.plan(['pro/src/main/kotlin/Foo.kt'])
+        self.assertEqual([], tasks)
+        self.assertTrue(any('conditional build' in reason for reason in reasons), reasons)
 
 
 class FallbackTest(unittest.TestCase):

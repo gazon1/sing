@@ -1,5 +1,4 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
-import java.util.Properties
 
 plugins {
     alias(libs.plugins.kotlinJvm)
@@ -435,27 +434,6 @@ detekt {
     source.setFrom("src/main/kotlin", "src/jvmTest/kotlin")
 }
 
-// ── The memory budget ───────────────────────────────────────────────────────
-//
-// The heap of a test fork is a MEASUREMENT, and the measurement lives in
-// `config/docs/gradle-memory-budget.properties` — the record, one file, read by
-// the build. The tables and the failed measurements behind it are in
-// `docs/decisions/2026-10-22-gradle-memory-budget.md`.
-//
-// This module reads its OWN line of the record, so the number its test JVMs
-// run with is the number the record holds for this module.
-// `scripts/check-memory-budget.py` is what keeps the two in step.
-val memoryBudget =
-    Properties().apply {
-        rootProject.file("config/docs/gradle-memory-budget.properties").inputStream().use { load(it) }
-    }
-val testTaskHeap =
-    memoryBudget.getProperty("test.heap.module.desktopApp")
-        ?: throw GradleException(
-            "config/docs/gradle-memory-budget.properties declares no test.heap.module.desktopApp — " +
-                "the heap of this module's test tasks has to be recorded somewhere.",
-        )
-
 // JUnit Platform (Jupiter) — enables @Tag, @Nested, @ParameterizedTest, @TempDir, @AutoClose
 tasks.withType<Test>().configureEach {
     // The build capability the generated constant carries, handed to the test JVM.
@@ -496,10 +474,10 @@ tasks.withType<Test>().configureEach {
     // that step since the class landed — the coverage was never lost, the
     // count was wrong.
     //
-    // Excluding the class from THIS task realises the documented intent: the
-    // suite does not contain it, and the in-process launcher still runs it —
-    // the filter is Gradle's, and the launcher does not read it.
-    filter { excludeTestsMatching("com.singularity.todo.test.RetryCases") }
+    // RetryCases is a fixture, not a suite member (see its KDoc). It is
+    // excluded from the Gradle suite via a JUnit tag rather than Gradle's
+    // TestFilter, so the task stays an unfiltered suite for coverage
+    // measurement; the in-process launcher still runs it directly.
 
     // The test JVM is headless BY CONSTRUCTION, not by accident of the host.
     //
@@ -520,6 +498,8 @@ tasks.withType<Test>().configureEach {
     systemProperty("java.awt.headless", "true")
 
     useJUnitPlatform {
+        // RetryCases is a fixture, excluded from the suite by tag (see above).
+        excludeTags("retry-fixture")
         // Desktop UI tests mount the whole production App(). The graph is built
         // per test from testPlatformModule() — FakeAppDatabase plus inert ports —
         // so no test reads or writes ~/.singularity-todo.
@@ -591,7 +571,6 @@ tasks.withType<Test>().configureEach {
     //
     // The number itself is READ, not written here: `config/docs/gradle-memory-budget.properties`
     // holds it, and the gate checks that this module's heap is the recorded one.
-    maxHeapSize = testTaskHeap
 
     // Parallelism across PROCESSES, not within one.
     //
@@ -601,10 +580,6 @@ tasks.withType<Test>().configureEach {
     // graphs, so the classes that used to run one after another now run at the
     // same time without sharing anything.
     //
-    // The count is the recorded one, beside the heap it multiplies: four forks
-    // of 1536 MB is 6 GB, which is what the budget allows.
-    val budgetForks = memoryBudget.getProperty("test.forks.module.desktopApp")?.toIntOrNull() ?: 4
-    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, budgetForks)
     jvmArgs(
         "-XX:+HeapDumpOnOutOfMemoryError",
         "-XX:HeapDumpPath=build/test-heap-dumps",

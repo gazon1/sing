@@ -13,6 +13,13 @@
   ``/.gradle` — общий лок кэша и общий реестр демонов (5 минут против 40).
   Исключение — `cc-keystore/` каждой версии Gradle: он приватный на worktree,
   иначе второй worktree не откроет keystore под локом.
+- **Gradle Build Cache** — `build-cache/` в корне каждого worktree, задан в
+  `settings.gradle.kts`, включён в `gradle.properties` и исключён из Git.
+  Dependency cache и Wrapper остаются общими. `FROM-CACHE` означает
+  восстановление outputs, `UP-TO-DATE` означает повторное использование локального
+  состояния задачи. Форматирующие ktlint tasks меняют inputs и кеш не используют.
+  Проверка двух чистых worktree запускается из закоммиченного состояния командой
+  `WORKTREE_BUILD_CACHE=1 python3 -m unittest discover -s scripts/tests -p 'test_check_sh_format_step.py' -v`.
 - **Локальный цикл — точка входа, а не программа.** `./check.sh` (без флагов — полный
   цикл, `--fast`, `--affected`) выбирает профиль и запускает `hk check --all`; шаги
   объявлены в `hk.pkl`. Устройство — отдельный хук: `hk run device`
@@ -82,9 +89,13 @@
   `./check.sh` руками.
 - **`just lint-changed`** — detekt только по изменённым файлам (секунды); он же в
   pre-commit. Полный модульный detekt — `just lint`.
-- **Форматирование — отдельный инструмент.** ktlint CLI владеет раскладкой, detekt —
-  семантикой. `just ktlint` — весь формат за секунды, `just ktlint-fix` — починить.
+- **Форматирование — отдельный инструмент.** ktlint владеет раскладкой, detekt —
+  семантикой. `just ktlint` и `just ktlint-fix` запускают Gradle-плагин по всему дереву,
+  а pre-commit и `lint-changed.py` используют CLI только по выбранным файлам.
   Полный линт — `just lint` (ktlint + detekt).
+- **Список задач coverage проверяет Gradle.** `./gw verifyCoverageTaskList` читает
+  живую модель зависимостей `koverReport` и использует модель source roots.
+  `check-coverage-contract.py` проверяет декларации порогов и таймаут CI.
 - **Markdown (rumdl, opt-in/advisory).** Конфиг — `.rumdl.toml` (respect-gitignore,
   исключены генерируемые/архивные деревья; часть шумных правил отключена). Пин —
   `rumdl` в `mise.toml` — единственном месте, где записаны версии гейтового
@@ -410,7 +421,7 @@
   нём могут переставить под прогоном, поэтому версия сборки пишется в **каждый**
   прогон отчёта, и прогоны с разной версией — это разные замеры.
 
-> **Дешёвая проверка — отдельно, когда нужен её ответ.** `just ktlint` — секунды;
+> **Дешёвая проверка — отдельно, когда нужен её ответ.** `just ktlint` — только форматирование;
 > `./gw :shared:detekt` — пара минут; `./gw :shared:jvmTest -Ptest.tags=slow:konsist` —
 > десятки минут.
 > В одной команде вердикт detekt придёт в конце, вместе с медленной: правило

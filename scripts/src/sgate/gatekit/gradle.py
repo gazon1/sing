@@ -30,7 +30,9 @@ ADR `docs/decisions/2026-10-22-the-gate-suite-runs-this-checkout.md`.
 """
 from __future__ import annotations
 
+import hashlib
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 #: `include(":shared")` — the settings file's way of naming a module.
@@ -175,3 +177,101 @@ def blocks(text: str, name: str) -> list[str]:
 def has_block(text: str, name: str) -> bool:
     """Whether the build script declares a block with that name."""
     return bool(blocks(text, name))
+
+
+@dataclass(frozen=True)
+class TestTaskModel:
+    kind: str
+    enabled: bool
+    reports: tuple[str, ...]
+    roots: tuple[str, ...]
+    includes: tuple[str, ...]
+    excludes: tuple[str, ...]
+    filter_includes: tuple[str, ...]
+    filter_excludes: tuple[str, ...]
+
+
+def read_test_task_model(root: Path) -> dict[str, TestTaskModel]:
+    """Read facts exported by writeTestTaskModel in the current checkout."""
+    path = root / "build/test-task-model/model.tsv"
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        raise RuntimeError(f"{path}: run ./gw writeTestTaskModel first ({exc})") from exc
+    if not lines or not lines[0].startswith("# task-model-v1:"):
+        raise RuntimeError(f"{path}: unsupported or empty test task model")
+    entries = {}
+    for number, line in enumerate(lines[1:], 2):
+        fields = line.split("\t")
+        if len(fields) != 9 or fields[1] not in {"project", "jvm", "device", "source"} or fields[2] not in {"true", "false"}:
+            raise RuntimeError(f"{path}:{number}: invalid test task model row")
+        name, kind, enabled, *lists = fields
+        if not name.startswith(":") or name in entries:
+            raise RuntimeError(f"{path}:{number}: invalid or duplicate task name {name}")
+        entries[name] = TestTaskModel(kind, enabled == "true", *(tuple(x.split(",")) if x else () for x in lists))
+    if not entries or not any(row.kind == "jvm" for row in entries.values()):
+        raise RuntimeError(f"{path}: model contains no Test tasks")
+    return entries
+
+
+def read_test_outcome(root: Path, task: str) -> dict[str, str] | None:
+    """The latest completion event of this actual Gradle task, if present."""
+    path = root / "build/test-run-outcomes" / (task.lstrip(":").replace(":", "/") + ".properties")
+    if not path.is_file():
+        return None
+    fields = dict(line.split("=", 1) for line in path.read_text(encoding="utf-8").splitlines() if "=" in line)
+    if fields.get("task") != task or fields.get("outcome") not in {
+        "EXECUTED", "UP-TO-DATE", "FROM-CACHE", "SKIPPED", "NO-SOURCE", "FAILED",
+    }:
+        return None
+    try:
+        started, finished = int(fields["startedAt"]), int(fields["finishedAt"])
+    except (KeyError, ValueError):
+        return None
+    return fields if 0 < started <= finished else None
+
+
+def _manifest_fields(text: str) -> dict[str, str]:
+    fields = {}
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        fields[key.strip()] = value.strip()
+    return fields
+
+
+def read_test_result_manifest(directory: Path) -> dict[str, str] | None:
+    """The metadata stored with the JUnit result, including cache-restored output."""
+    try:
+        return _manifest_fields((directory / "run-manifest.properties").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+
+
+def results_in_window(root: Path, task: str, directory: Path, cutoff: float) -> bool:
+    """Match a successful completion event with the report it owns."""
+    event = read_test_outcome(root, task)
+    if not event or event["outcome"] not in {"EXECUTED", "UP-TO-DATE", "FROM-CACHE"}:
+        return False
+    actual_directory = event.get("resultDirectory")
+    if not actual_directory or Path(actual_directory).resolve() != directory.resolve():
+        return False
+    try:
+        raw = (directory / "run-manifest.properties").read_bytes()
+    except FileNotFoundError:
+        return False
+    if hashlib.sha256(raw).hexdigest() != event.get("manifestSha256"):
+        return False
+    manifest = _manifest_fields(raw.decode("utf-8"))
+    if manifest.get("taskPath") != task:
+        return False
+    start, end = int(event["startedAt"]), int(event["finishedAt"])
+    try:
+        result_finished = int(manifest["finishedAt"])
+    except (KeyError, ValueError):
+        return False
+    return (
+        start / 1000 >= cutoff and 0 < result_finished <= end
+        and (event["outcome"] != "EXECUTED" or result_finished >= start)
+    )

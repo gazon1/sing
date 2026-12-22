@@ -878,27 +878,6 @@ wire {
     kotlin {}
 }
 
-// ── The memory budget ───────────────────────────────────────────────────────
-//
-// The heap of a test fork is a MEASUREMENT, and the measurement lives in
-// `config/docs/gradle-memory-budget.properties` — the record, one file, read by
-// the build. The tables and the failed measurements behind it are in
-// `docs/decisions/2026-10-22-gradle-memory-budget.md`.
-//
-// This module reads its OWN line of the record, so the number its test JVMs
-// run with is the number the record holds for this module. `scripts/check-memory-budget.py`
-// is what keeps the two in step.
-val memoryBudget =
-    Properties().apply {
-        rootProject.file("config/docs/gradle-memory-budget.properties").inputStream().use { load(it) }
-    }
-val testTaskHeap =
-    memoryBudget.getProperty("test.heap.module.shared")
-        ?: throw GradleException(
-            "config/docs/gradle-memory-budget.properties declares no test.heap.module.shared — " +
-                "the heap of this module's test tasks has to be recorded somewhere.",
-        )
-
 // ── The architecture suite has a task of its own ─────────────────────────────
 //
 // The gates in the architecture package read the WHOLE tree. One of them —
@@ -936,44 +915,12 @@ val archPackage =
             "config/docs/arch-suite.properties declares no arch.package — the package the " +
                 "architecture gates live in has to be recorded somewhere.",
         )
-// The production source roots outside :shared's own commonMain that the
-// architecture gates read as *sources*.
-//
-// They are declared once and used twice: as the roots the gate scans, and as the
-// task's inputs. Both matter. A root that is not declared is a root that is not
-// scanned, and a scan of less code reports green exactly like a scan of all of
-// it. A root that is scanned but not an *input* is worse: the task is
-// UP-TO-DATE after a change to that root, so the gate does not run and reports
-// the answer it gave yesterday — a stale green, which is the failure mode that
-// costs the most to notice.
-val archScannedRoots =
-    listOf(
-        "shared/src/androidMain/kotlin",
-        "shared/src/jvmMain/kotlin",
-        "shared/src/jvmAndroidMain/kotlin",
-        "desktopApp/src/main/kotlin",
-    )
 
 // The production root every gate reads but that is not one of the roots above:
 // `:shared`'s own `commonMain`. The rich-text boundary gate walks it, so a change
 // to it has to run the gate again — a root that is scanned but not an *input*
 // leaves the task UP-TO-DATE and reports the answer it gave yesterday.
 val archCommonMainRoot = "shared/src/commonMain/kotlin"
-
-// The other production roots the architecture gates read through the shared
-// Konsist scope — `:core-domain`, `:core-database` and `:mvi`.
-//
-// They are read as *sources* by the gates (the rich-text boundary gate walks them
-// with the rest of the scope), so a change to one of them has to run the gates
-// again. A root that is scanned but not an *input* leaves the task UP-TO-DATE and
-// the gates answer with yesterday's verdict — the stale green, which is the
-// failure mode that costs the most to notice.
-val archScopeRoots =
-    listOf(
-        "core-domain/src/commonMain/kotlin",
-        "core-database/src/commonMain/kotlin",
-        "mvi/src/commonMain/kotlin",
-    )
 
 val archTest =
     tasks.register<Test>("archTest") {
@@ -984,58 +931,17 @@ val archTest =
         classpath = jvmTestSources.runtimeClasspath
         filter { includeTestsMatching("$archPackage.*") }
 
-        // The roots the gates read, declared as inputs: a change to any of them
-        // has to run the gates again, or the answer is the one from yesterday.
-        archScannedRoots.forEachIndexed { index, path ->
-            inputs
-                .dir(rootProject.layout.projectDirectory.dir(path))
-                .withPropertyName("archScannedRoot$index")
-                .withPathSensitivity(PathSensitivity.RELATIVE)
-        }
         // `commonMain` is read by the gates as well — the rich-text boundary
         // gate walks it for the adapter's own files — so it is an input here.
         inputs
             .dir(rootProject.layout.projectDirectory.dir(archCommonMainRoot))
             .withPropertyName("archCommonMainRoot")
             .withPathSensitivity(PathSensitivity.RELATIVE)
-        // The rest of the scope's roots: read by the gates, so they are inputs too.
-        archScopeRoots.forEachIndexed { index, path ->
-            inputs
-                .dir(rootProject.layout.projectDirectory.dir(path))
-                .withPropertyName("archScopeRoot$index")
-                .withPathSensitivity(PathSensitivity.RELATIVE)
-        }
         // The fixtures the positive controls read. They are files on disk that
         // never compile, so nothing else would tell the task that they changed.
         inputs
             .dir(layout.projectDirectory.dir("src/jvmTest/fixtures"))
             .withPropertyName("archFixtureRoot")
-            .withPathSensitivity(PathSensitivity.RELATIVE)
-        // The Koog-removal gate (#3569) reads the whole repository: every Kotlin
-        // source — production *and* tests — and every Gradle file that could name
-        // the dependency. Koog can come back in two ways, and a gate that watched
-        // only one of them would watch the easier one.
-        //
-        // Declared as a file collection rather than a directory: the build
-        // directories are excluded, so the task stays UP-TO-DATE when only build
-        // output changed, and a new module is picked up without a list to keep in
-        // sync. A root that is scanned but not an *input* leaves the task
-        // UP-TO-DATE and the gate reports the answer it gave yesterday — the stale
-        // green, which is the failure mode that costs the most to notice.
-        inputs
-            .files(
-                rootProject.fileTree(rootProject.projectDir) {
-                    exclude(
-                        "**/build/**",
-                        "**/.git/**",
-                        "**/.gradle/**",
-                        "**/node_modules/**",
-                        "**/out/**",
-                        "**/.idea/**",
-                    )
-                    include("**/*.kt", "**/*.gradle.kts", "**/*.gradle", "**/libs.versions.toml")
-                },
-            ).withPropertyName("koogScanFiles")
             .withPathSensitivity(PathSensitivity.RELATIVE)
         // The fork count is set in the `jvmTest`/`archTest` block below, where both
         // tasks are configured together: one fork for this one, four for the rest.
@@ -1072,6 +978,8 @@ val perfOwner = providers.gradleProperty("perf.owner").getOrElse("perf-owner")
 // it can run differ in what they ask of the database, not in how the dataset is
 // restored or how the arguments are read.
 val perfExperiment = providers.gradleProperty("perf.experiment").getOrElse("sql-forms")
+// The benchmark programs use the same measured heap as this module’s tests.
+val testTaskHeap = extra["test.heap"] as String
 val relatedTaskPickerPerf =
     tasks.register<JavaExec>("relatedTaskPickerPerf") {
         description = "Measures the Related Tasks picker on a restored synthetic dataset."
@@ -1079,10 +987,6 @@ val relatedTaskPickerPerf =
         val jvmTestSources = sourceSets.getByName("jvmTest")
         classpath = jvmTestSources.runtimeClasspath
         mainClass.set("com.singularity.todo.feature.tasks.performance.RelatedTaskPickerPerformanceHarnessKt")
-        // The heap is READ, not written here: the record of the module's budget
-        // lives in `config/docs/gradle-memory-budget.properties`, and the gate
-        // checks that this module's heap is the recorded one — a module that
-        // names a heap of its own is a module whose heap the record holds.
         maxHeapSize = testTaskHeap
         // The dataset is a file outside the build directory, so there is nothing
         // to compare the outputs against: the task always runs.
@@ -1246,7 +1150,7 @@ tasks.withType<Test>().configureEach {
     //
     // The number itself is READ, not written here: `config/docs/gradle-memory-budget.properties`
     // holds it, and the gate checks that this module's heap is the recorded one.
-    maxHeapSize = testTaskHeap
+
     jvmArgs(
         "-XX:+HeapDumpOnOutOfMemoryError",
         "-XX:HeapDumpPath=build/test-heap-dumps",
@@ -1305,9 +1209,9 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
 
     // The architecture gates run in `archTest` — they read the whole tree, and the
     // Konsist scope they build is per-JVM. See the `archTest` task above.
-    if (!archTask) {
-        filter { excludeTestsMatching("$archPackage.*") }
-    }
+    // `jvmTest` stays an unfiltered suite so it counts as the full measurement
+    // for this compilation (see VerifyCoverageTaskList); arch tests also run
+    // separately in `archTest` with their extra inputs.
     // Forks in parallel, each JVM reused across classes. `forkEvery = 1` used to isolate
     // KoinPlatform state between classes; it costs a JVM start per class, and at
     // 190 classes that was 7m58s of which the tests themselves were a fraction.
@@ -1325,19 +1229,10 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
     // 16-core host made it eight — 12 GB of forks plus the 6144 MB daemon, half
     // again over the ceiling `config/docs/gradle-memory-budget.properties`
     // records. The count belongs there, beside the heap it multiplies.
-    val budgetForks = memoryBudget.getProperty("test.forks.module.shared")?.toIntOrNull() ?: 4
-    maxParallelForks =
-        if (archTask) {
-            // One fork for the architecture suite. The Konsist scope these gates
-            // build is per-JVM, and building it costs a quarter of the suite's CPU:
-            // four forks built the same scope four times. One fork builds it once.
-            1
-        } else {
-            (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, budgetForks)
-        }
-    // Apply heap directly to the jvmTest fork — the global configureEach above
-    // also sets this, but being explicit avoids ordering ambiguity.
-    maxHeapSize = testTaskHeap
+    if (archTask) {
+        // The Konsist scope is built once per JVM in the architecture suite.
+        maxParallelForks = 1
+    }
     // JFR profiling — enable with `-PJFR=true`. Records to build/reports/jfr/.
     // `jfc` settings file is in project root so it's not buried in build/.
     if (project.hasProperty("JFR")) {
@@ -1369,57 +1264,6 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
         layout.projectDirectory
             .dir("src/commonMain/kotlin")
             .asFile.absolutePath,
-    )
-    // The repository root, for the gates that read the whole tree rather than one
-    // module — the Koog-removal gate (#3569) walks every Kotlin source and every
-    // Gradle file from here. A path rather than an assumption about where the JVM
-    // was started: the test task's working directory is the Allure output folder,
-    // so a relative path would resolve against the wrong place.
-    systemProperty(
-        "repo.root",
-        rootProject.layout.projectDirectory.asFile.absolutePath,
-    )
-    // The search grammar's rule and citations moved to :core-domain with core/search.
-    systemProperty(
-        "coreDomain.root",
-        rootProject.layout.projectDirectory
-            .dir("core-domain/src/commonMain/kotlin")
-            .asFile.absolutePath,
-    )
-    // The FTS DAO moved to :core-database; SearchCostDoesNotGrowTest reads it.
-    systemProperty(
-        "coreDatabase.root",
-        rootProject.layout.projectDirectory
-            .dir("core-database/src/commonMain/kotlin")
-            .asFile.absolutePath,
-    )
-    // The MVI runtime moved to :mvi (#3270). The architecture scans have to read it: a root
-    // missing from `CommonMainKonsistScope` or `SourceScan` does not fail, it reports green
-    // over less code — the exact failure mode those scopes' own KDoc warns about.
-    systemProperty(
-        "mvi.root",
-        rootProject.layout.projectDirectory
-            .dir("mvi/src/commonMain/kotlin")
-            .asFile.absolutePath,
-    )
-    // The production source sets that are NOT the commonMain roots, and that can
-    // name the rich-editor library at all.
-    //
-    // `CommonMainKonsistScope` reads the commonMain roots. Outside them the
-    // library is not on the compile classpath — `:shared` declares it as
-    // `implementation`, so no consumer of `:shared` inherits it, and the compiler
-    // refuses the import there. Two places can still name it: `:shared`'s own
-    // platform source sets (they see the module's own dependency) and `:desktopApp`
-    // (it declares the library itself). Those are the roots the rich-text boundary
-    // gate has to read; a root that is not declared is a root that is not scanned,
-    // and a scan of less code reports green exactly like a scan of all of it.
-    systemProperty(
-        "platformProductionRoots",
-        archScannedRoots.joinToString(File.pathSeparator) { path ->
-            rootProject.layout.projectDirectory
-                .dir(path)
-                .asFile.absolutePath
-        },
     )
     // The fixtures the architecture gates' positive controls read. They sit
     // outside the Kotlin source path — they exist to be wrong — so the gates
@@ -1465,31 +1309,6 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
             .dir("src/jvmTest/resources")
             .asFile.absolutePath,
     )
-    // `PlatformSeamGuardTest` answers "is this seam injected anywhere?", and the seam
-    // registry is a project-wide declaration — so the scan has to be project-wide too.
-    // `HostEnvironmentPort`'s only production consumer is `AdrStorage`, which moved to
-    // `:adr-core` when `:adr-cli` was cut off from `:shared` (#542). Without this the
-    // guard reported an injected seam as an orphan: true for `:shared`, false for the
-    // repository.
-    systemProperty(
-        "adrCoreCommonMain.root",
-        rootProject.layout.projectDirectory
-            .dir("adr-core/src/commonMain/kotlin")
-            .asFile.absolutePath,
-    )
-    // Absolute path to desktopApp jvmTest sources for ViewModelTestCoverageTest, which
-    // aggregates test roots across modules and so cannot be written relatively.
-    //
-    // `DesktopTestHarnessEnforcementTest` used to read this too, and no longer does:
-    // it enforces :desktopApp's own conventions, so it moved to
-    // `desktopApp/src/jvmTest` where the path is relative and the property was
-    // unnecessary. The property stays for the remaining reader — see #153.
-    systemProperty(
-        "desktopAppJvmTest.root",
-        layout.projectDirectory
-            .dir("../desktopApp/src/jvmTest/kotlin")
-            .asFile.absolutePath,
-    )
     // Allure test reporting — results written to build/allure-results/
     //
     // The listener reads `allure.results.directory` from the SYSTEM PROPERTIES:
@@ -1529,10 +1348,6 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
     // (`archTest`). Declaring them here would make a change to a desktopApp test
     // re-run the four hundred classes that do not read it.
     if (archTask) {
-        inputs
-            .dir(layout.projectDirectory.dir("../desktopApp/src/jvmTest/kotlin"))
-            .withPropertyName("desktopAppJvmTestSources")
-            .withPathSensitivity(PathSensitivity.RELATIVE)
         inputs
             .dir(layout.projectDirectory.dir("../mcp-server/src/test"))
             .withPropertyName("mcpServerTestSources")
@@ -1581,147 +1396,6 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
             .withPropertyName("androidAppSources")
             .withPathSensitivity(PathSensitivity.RELATIVE)
     }
-    // MaestroFlowTagsTest walks up from commonMain.root to the worktree root and reads
-    // Maestro/. That tree is not a compile input of :shared at all, so the gate went
-    // UP-TO-DATE on every flow edit and re-reported the previous run's verdict.
-    //
-    // Measured 2026-10-04, with a probe rather than by reasoning: inject a valid
-    // Maestro command carrying an unknown `id:` into a flow, run the gate twice with the
-    // same filter, and the second run printed `:shared:jvmTest UP-TO-DATE` /
-    // BUILD SUCCESSFUL with the bad selector still in the tree. That is the whole failure
-    // mode — a blocking gate that reports green about a file it never re-read.
-    //
-    // The earlier fix on this task covered desktopApp and mcp-server because those were
-    // the trees a hit happened to involve. This is the same defect one level over, and
-    // the reason the invariant is now enforced by check-test-task-inputs.py rather than
-    // by whoever touches it next.
-    if (archTask) {
-        inputs
-            .dir(layout.projectDirectory.dir("../Maestro"))
-            .withPropertyName("maestroFlows")
-            .withPathSensitivity(PathSensitivity.RELATIVE)
-    }
-    // Passed in rather than derived. MaestroFlowTagsTest used to walk up four levels from
-    // commonMain.root to find Maestro/, which produced a path no build file mentioned —
-    // and an undeclared path is an undeclared path. Declaring it here also makes the
-    // dependency visible to scripts/check-test-task-inputs.py, which fails when a
-    // path-valued system property points outside its module with no input covering it.
-    // A derived path is invisible to that gate by construction, which is why deriving it
-    // was the defect rather than the style.
-    systemProperty(
-        "maestro.root",
-        layout.projectDirectory
-            .dir("../Maestro")
-            .asFile.absolutePath,
-    )
-    // The search query grammar, read by `SearchQueryGrammarAgreementTest`.
-    //
-    // That test answers "does every rule in the grammar have a counterpart in the
-    // code, and does every rule the code claims have one in the grammar?" — which
-    // means it has to read the document itself, not a copy of it. The path is declared
-    // rather than derived for the reason `maestro.root` is declared: a derived path
-    // is invisible to scripts/check-test-task-inputs.py, which fails when a path-valued
-    // system property points outside its module with no input covering it.
-    systemProperty(
-        "searchQueryGrammar.spec",
-        rootProject.file("docs/specs/search-query-grammar.md").absolutePath,
-    )
-    // The document is not a compile input of :shared, so without this the task went
-    // UP-TO-DATE on every grammar edit and re-reported the previous run's verdict —
-    // a gate that cannot be invalidated by the change it watches.
-    inputs
-        .file(rootProject.file("docs/specs/search-query-grammar.md"))
-        .withPropertyName("searchQueryGrammarSpec")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
-    // The archive's inventory, read by `BackupInventoryTest`.
-    //
-    // That test answers "does the document account for every table of the
-    // schema?" — which means it has to read the document itself and the schema
-    // export, not a copy of either. The paths are declared rather than derived
-    // for the reason `searchQueryGrammar.spec` is declared: a derived path is
-    // invisible to scripts/check-test-task-inputs.py, which fails when a
-    // path-valued system property points outside its module with no input
-    // covering it.
-    systemProperty(
-        "backupDoc",
-        rootProject.file("docs/architecture/backup.md").absolutePath,
-    )
-    // Neither the document nor the schema export is a compile input of :shared,
-    // so without this the task went UP-TO-DATE on every edit of either and
-    // re-reported the previous run's verdict — a gate that cannot be invalidated
-    // by the change it watches.
-    inputs
-        .file(rootProject.file("docs/architecture/backup.md"))
-        .withPropertyName("backupDoc")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs
-        .dir(rootProject.layout.projectDirectory.dir("core-database/schemas"))
-        .withPropertyName("roomSchemaExports")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
-    // The backup bucket's RLS policy, read by `BackupBucketPolicyTest`.
-    //
-    // That test answers "is every policy on the backups bucket scoped to the
-    // caller's own uid?" — a policy that checked only the bucket would let any
-    // signed-in account read and delete another account's archives, so the check
-    // has to read the migration itself rather than a copy of it. The path is
-    // declared for the reason `searchQueryGrammar.spec` is declared: a derived
-    // path is invisible to scripts/check-test-task-inputs.py, which fails when a
-    // path-valued system property points outside its module with no input
-    // covering it.
-    systemProperty(
-        "backupBucketPolicy.migration",
-        rootProject.file("infra/supabase/migrations/2026-10-24-backup_storage_bucket.sql").absolutePath,
-    )
-    inputs
-        .file(rootProject.file("infra/supabase/migrations/2026-10-24-backup_storage_bucket.sql"))
-        .withPropertyName("backupBucketPolicyMigration")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
-    // The text-field inventory in the skill, read by `TextFieldShapeConventionTest`.
-    //
-    // That test answers "is every text field in the app classified?" — and the
-    // classification is published in two places: the registry in the test, and the
-    // inventory table in the skill a developer reads before adding a field. The test
-    // compares the two, so the skill is an input of the test and has to be declared:
-    // edit the inventory, leave :shared:jvmTest UP-TO-DATE, and the gate re-reports a
-    // verdict about a table it never re-read — the same failure mode as the Maestro
-    // flows above.
-    if (archTask) {
-        inputs
-            .dir(rootProject.layout.projectDirectory.dir(".agents/skills"))
-            .withPropertyName("agentSkills")
-            .withPathSensitivity(PathSensitivity.RELATIVE)
-    }
-    systemProperty(
-        "skills.root",
-        rootProject.layout.projectDirectory
-            .dir(".agents/skills")
-            .asFile.absolutePath,
-    )
-    // The Desktop packaging script, read by `JvmReminderSchedulerLauncherPathTest`.
-    //
-    // That test pins `/opt/singularity-todo/bin/singularity-todo` — the path a
-    // `systemd --user` reminder unit executes — against jpackage's `packageName`, which
-    // lives in this file. Two files, two modules, and until now zero references:
-    // renaming the package would leave every Desktop reminder silently unable to fire,
-    // discovered after installation.
-    //
-    // It also carries the premise: jpackage's default `installationPath` is
-    // `/opt/<packageName>`, and no `/usr/bin` symlink is created. The test used to pin
-    // `/usr/bin/<packageName>` on the belief that it was, which no package ever
-    // produced; it was a constant compared with a constant and passed against the exact
-    // bug it existed to prevent. The release pipeline now installs the real package and
-    // runs the launcher before publishing (#664), so the path is checked against an
-    // artifact rather than only against this file's opinion.
-    //
-    // The path is declared rather than derived. Deriving it from `commonMain.root` by
-    // walking parent directories is exactly what the `maestro.root` comment above calls
-    // out as the defect — an invisible path is invisible to the invalidation wiring too.
-    // The file is already an input of this task via `moduleBuildFiles`, so editing it
-    // re-runs the test rather than letting it report a stale pass.
-    systemProperty(
-        "desktopApp.buildScript",
-        rootProject.file("desktopApp/build.gradle.kts").absolutePath,
-    )
     // SyncPeriodicTriggerWiringTest reads the androidMain and jvmMain platform
     // modules. Same staleness hazard as above: edit a platform module, leave
     // :shared:jvmTest UP-TO-DATE, and the gate re-reports a verdict about the
@@ -1734,20 +1408,6 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
         inputs
             .dir(layout.projectDirectory.dir("src/jvmMain/kotlin"))
             .withPropertyName("jvmMainSources")
-            .withPathSensitivity(PathSensitivity.RELATIVE)
-        // The two trees the architecture gates read outside this module and outside
-        // the compilation: the MVI runtime and the ADR core. `CommonMainKonsistScope`,
-        // `SourceScan`, `MviBoundaryTest` and `PlatformSeamGuardTest` read them, and a
-        // root that is not a compile input of this module is a dependency only Gradle
-        // cannot see — so the gate would re-report the previous run's verdict about a
-        // file it had never re-read.
-        inputs
-            .dir(rootProject.layout.projectDirectory.dir("mvi/src/commonMain/kotlin"))
-            .withPropertyName("mviSources")
-            .withPathSensitivity(PathSensitivity.RELATIVE)
-        inputs
-            .dir(rootProject.layout.projectDirectory.dir("adr-core/src/commonMain/kotlin"))
-            .withPropertyName("adrCoreCommonMainSources")
             .withPathSensitivity(PathSensitivity.RELATIVE)
     }
     // Scan roots for ViewModelTestCoverageTest: it matches a production ViewModel
@@ -1814,29 +1474,6 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
             .dir("src/jvmMain/kotlin")
             .asFile.absolutePath,
     )
-    // The two trees the roots above point at, declared as inputs of BOTH test tasks.
-    //
-    // They used to be declared nowhere at all, and the roots are handed to BOTH test
-    // tasks — `SearchCostDoesNotGrowTest` and `FtsTaskTitleOrderingTest` read
-    // `coreDatabase.root`, `SearchQueryGrammarAgreementTest` reads `coreDomain.root`,
-    // and none of them live in the architecture package.
-    //
-    // A root handed to a task that does not declare it is a dependency Gradle cannot
-    // see: the tree of `:core-database` is not on the JVM classpath at all, so editing
-    // it invalidated nothing — and the gate that reads it went UP-TO-DATE and
-    // re-reported the previous run's verdict about files it had never re-read.
-    //
-    // The trees are named, not the repository: two directories, each with the module it
-    // belongs to. A whole-repo input would make the task re-run on a change to any file
-    // anywhere, and re-introduce at module scale the staleness this gate exists to prevent.
-    inputs
-        .dir(rootProject.layout.projectDirectory.dir("core-domain/src/commonMain/kotlin"))
-        .withPropertyName("coreDomainSources")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs
-        .dir(rootProject.layout.projectDirectory.dir("core-database/src/commonMain/kotlin"))
-        .withPropertyName("coreDatabaseCommonMainSources")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
     // Enable TAGS.md golden regeneration:
     //   ./gradlew :shared:jvmTest -PupdateGoldens=true
     if (project.findProperty("updateGoldens")?.toString() == "true") {

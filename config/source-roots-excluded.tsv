@@ -5,7 +5,7 @@
 # has and the inventory does not know, and the Gradle task
 # (verifySourceRootsInventory) says so.
 #
-# One module per line, three tab-separated fields:
+# Module exclusions use three tab-separated fields:
 #
 #     <module> <TAB> <category> <TAB> <reason>
 #
@@ -50,3 +50,9 @@
 :scripts:source-roots-fixtures:javasonly	not mapped by decision	a fixture of the source roots collector, included by the build only behind -PsourceRootsFixtures=javasonly - it holds no code of the application
 :scripts:source-roots-fixtures	no production code	the container of the source roots fixtures
 :scripts	no production code	the container of the gate scripts
+
+# Conditional directory exclusions of a mapped source set use five fields:
+# module, source set, exact compiled directory, condition module, reason.
+# The directory must be declared exactly when the condition module is in the
+# live build. The selector continues to use only the mapped root.
+:androidApp	main	androidApp/src/pro/kotlin	:pro	pro-only Android overlay, compiled by the existing pro CI leg and outside the free affected-test selector

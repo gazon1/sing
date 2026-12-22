@@ -1,17 +1,105 @@
 # build-logic
 
-Two things live here, and they are not the same thing:
+Three things live here, and they are not the same thing:
 
 | Directory | What it is | Wired? |
 |---|---|---|
-| `build-logic/pkl` | the Pkl codegen plugin (`singularity.pkl`) — an INCLUDED build of its own | yes: `settings.gradle.kts` includes it in `pluginManagement`, and `:shared` applies it |
-| `build-logic/convention` | the reference convention plugins | no — see below |
+| `build-logic/` (this directory's own included build) | the test/coverage convention plugins (`sing.test-conventions`, `sing.test-verification`, `sing.coverage-conventions`) | yes: `pluginManagement.includeBuild("build-logic")` in `settings.gradle.kts`; the root build applies `sing.test-verification` and `sing.coverage-conventions` |
+| `build-logic/pkl` | the Pkl codegen plugin (`singularity.pkl`) — an included build of its own | yes: `pluginManagement.includeBuild("build-logic/pkl")` in `settings.gradle.kts`, and `:shared` applies `singularity.pkl` |
+| `build-logic/convention` | the reference app-structure convention plugins | no — see [the convention section](#build-logicconvention) below |
 
-The rest of this file is about `build-logic/convention`.
+The active test/coverage convention build and the Pkl plugin build are documented first. The long final section is the unwired `build-logic/convention` reference set, its status and its migration path.
+
+## Active test/coverage conventions (`build-logic/`)
+
+`settings.gradle.kts` connects this included build through
+`pluginManagement.includeBuild("build-logic")`. The repository's Gradle wrapper
+provides the Kotlin DSL plugin. The included build uses JDK 21 and has its own
+plugin and dependency repositories.
+
+### Active conventions
+
+| Plugin | Responsibility |
+| --- | --- |
+| `sing.test-conventions` | Effective test memory budget, population mapping, external test inputs, XML/report conventions and result manifest. Applied to the projects by `sing.test-verification`. |
+| `sing.test-verification` | Registers the completion listener and the live memory, external-input and test-task-model checks. |
+| `sing.coverage-conventions` | Verifies `koverReport` against the actual test dependencies, coverage denominator and collected test source roots. |
+
+Typed task implementations and the shared logic live under
+`src/main/kotlin/com/singularity/build/testing` and `coverage`. The root build
+supplies the source-root snapshot and the compilation/variant adapter through
+`TestVerification.register` and `CoverageVerification.register`. AGP and KGP
+remain on the root plugin classpath with their existing versions. The included
+build uses Gradle API types and does not add a second AGP or KGP dependency.
+
+The public task names and report locations stay the same.
+
+```sh
+./gw verifyTestMemoryBudget verifyTestExternalInputs writeTestTaskModel verifyCoverageTaskList
+TEST_INFRA_GRADLE=1 python3 -m unittest discover -s scripts/tests -p test_gradle_test_infrastructure.py -v
+COVERAGE_MODEL_GRADLE=1 python3 -m unittest discover -s scripts/tests -p test_check_coverage_task_list.py -v
+```
+
+`./gw` uses the repository wrapper and worktree-local Gradle settings.
+
+### Build cache boundary
+
+The root build pins its task-output cache to `rootDir/build-cache` (see
+`settings.gradle.kts`). Ordinary included builds inherit that configuration,
+but the two builds here are loaded through `pluginManagement.includeBuild(...)`,
+which configures them **before** the main build's settings are evaluated, so
+they do NOT inherit it. Each therefore declares its own `buildCache { local {
+directory = ... } }` block, resolving to the **same** `build-cache/` directory
+of this checkout:
+
+- root build: `rootDir/build-cache`
+- `build-logic`: `rootDir.parentFile/build-cache`
+- `build-logic/pkl`: `rootDir.parentFile.parentFile/build-cache`
+
+All three resolve to one physical directory inside the current worktree, so
+`FROM-CACHE` reuse works within a checkout and no task output leaks into the
+shared `GRADLE_USER_HOME` (or into another worktree).
+
+What is shared on purpose, and stays shared:
+
+- the Gradle dependency cache and wrapper distributions (read-mostly, safe
+  to share across worktrees — see `scripts/setup-gradle-home.py`);
+- the project-local Configuration Cache (`org.gradle.configuration-cache=true`,
+  `problems=fail`), which lives in the project's own `.gradle/`.
+
+What stays private per worktree:
+
+- the daemon registry, native and notification state (`.gradle-user-home/`);
+- the Configuration Cache keystore (`cc-keystore/`);
+- the task-output Build Cache (`build-cache/`).
+
+Running the same verification invocation twice checks Configuration Cache reuse.
+
+The current wrapper (Gradle 9.9.4) compiled and executed this precompiled
+convention build, configured the Android and JVM compilation graphs, and
+reused Configuration Cache on its second execution. See the
+[Gradle guide to convention builds](https://docs.gradle.org/9.9.4/userguide/sharing_build_logic_between_subprojects.html)
+and the repository's [test infrastructure decision](../docs/decisions/2026-12-20-test-infrastructure-reads-the-gradle-model.md).
+
+## Pkl codegen plugin (`build-logic/pkl`)
+
+`build-logic/pkl` is an included build of its own and publishes
+`id("singularity.pkl")`. The root `settings.gradle.kts` includes it through
+`pluginManagement.includeBuild("build-logic/pkl")`, and `:shared` applies the
+plugin to generate Kotlin from the repository's Pkl configuration. It is
+independent of both the active `build-logic/` convention build above and the
+unwired `build-logic/convention` reference set; the two included builds do not
+interact. The plugin's design is documented in
+[`docs/architecture/pkl-codegen-plugin.md`](../docs/architecture/pkl-codegen-plugin.md).
 
 # build-logic/convention
 
-Reference implementations for convention plugins. **Not yet wired into the main build** — Gradle 9's included-build classpath isolation makes wiring a `kotlin-dsl` convention build non-trivial.
+Reference implementations for the app-structure convention plugins.
+**`build-logic/convention/` itself is not wired into the main build** — unlike
+the active `build-logic/` test/coverage build and the `build-logic/pkl` plugin
+above, `build-logic/convention/` has no Gradle build file, and Gradle 9's
+included-build classpath isolation makes wiring that `kotlin-dsl` convention
+set non-trivial.
 
 ## Trigger conditions
 

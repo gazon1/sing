@@ -267,28 +267,25 @@ gate:
 # ---------------------------------------------------------------------------
 # Lint / static analysis
 # Two tools, two jobs:
-#   - ktlint = formatting, imports, whitespace (the ktlint CLI, pinned)
+#   - ktlint = formatting, imports, whitespace (ktlint, pinned)
 #   - detekt = logic, complexity, naming, style, performance
 # ---------------------------------------------------------------------------
 
 [group('lint')]
-[doc('Check the Kotlin formatting with the pinned ktlint CLI')]
+[doc('Check the Kotlin formatting with the Gradle ktlint plugin')]
 [working-directory(justfile_directory())]
 ktlint:
     #!/bin/bash
     set -euo pipefail
-    # The formatting check is a separate tool, not a detekt plugin: it answers
-    # in seconds where detekt answers in minutes, and the two never argue
-    # about the same rule.
-    python3 scripts/ktlint-lint.py --require
+    ./gw ktlintCheck --continue
 
 [group('lint')]
-[doc('Format the Kotlin sources with the pinned ktlint CLI')]
+[doc('Format the Kotlin sources with the Gradle ktlint plugin')]
 [working-directory(justfile_directory())]
 ktlint-fix:
     #!/bin/bash
     set -euo pipefail
-    python3 scripts/ktlint-lint.py --format --require
+    ./gw ktlintFormat --continue
 
 [group('lint')]
 [doc('Run detekt analysis (report-only); use detekt-fix to auto-fix')]
@@ -449,7 +446,7 @@ lint-changed:
     #
     # The file list is computed from git: the merge base with the base branch
     # plus the working tree, so a staged-but-uncommitted change counts.
-    python3 scripts/lint-changed.py "$@"
+    ./gw ktlintChanged "$@"
 
 
 # ---------------------------------------------------------------------------

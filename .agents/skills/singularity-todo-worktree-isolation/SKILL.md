@@ -49,9 +49,9 @@ All worktrees **share the same `.git`** directory with the main checkout. This m
 
 3. **Main checkout must be on `main`** — don't `git checkout` in the main directory while worktrees exist.
 
-### Gradle caches are shared
+### Gradle cache boundaries
 
-`~/.gradle/caches` is shared by default — this is fine and desirable. No special setup needed. The one exception is the configuration-cache keystore inside a Gradle version's cache directory: it is worktree-private, because Gradle opens it under a lock and two worktrees that share one keystore break each other's build. `./gw` lays that out for you.
+Gradle dependency caches and wrapper distributions are shared. The configuration-cache keystore inside a Gradle version's cache directory is worktree-private, because Gradle opens it under a lock and two worktrees that share one keystore break each other's build. `./gw` lays that out for you. Settings select `build-cache/` in the worktree root for task output restoration; the project `.gradle/` also holds its own task history and Configuration Cache.
 
 ### IDE integration
 

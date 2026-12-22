@@ -20,7 +20,7 @@ wrong fails silently: the file already contained both `ImportOrdering` and
 
 **There is no `ktlint:` ruleset any more.** The ktlint wrapper was removed from
 detekt (ADR `2026-11-02-ktlint-cli-replaces-the-detekt-formatting-layer.md`):
-formatting rules live in the standalone ktlint CLI and are configured in
+formatting rules live in ktlint (Gradle plugin and scoped CLI) and are configured in
 `.editorconfig` under `ktlint_*` keys. A detekt rule that was only a formatting
 wrapper has no home in detekt's config — it is either deleted or rewritten as a
 semantic rule.

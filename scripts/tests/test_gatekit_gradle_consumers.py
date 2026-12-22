@@ -47,7 +47,6 @@ from sgate.gatekit.gradle import (  # noqa: E402
 )
 
 CONSUMERS = {
-    "check-test-task-inputs.py": ["module_build_files"],
     "check-pro-licence-boundary.py": ["module_build_relpaths"],
 }
 
@@ -148,8 +147,8 @@ detekt {
         self.assertEqual(len(body), 1)
         self.assertIn("ignoreFailures = true", body[0])
 
-    def test_the_task_inputs_gate_walks_the_module_build_files(self):
-        """The gate reads the build files through the shared reader."""
+    def test_the_shared_reader_walks_the_module_build_files(self):
+        """The shared reader finds top-level module build files."""
         self.assertEqual(
             [p.name for p in module_build_files(REPO)],
             [p.name for p in module_build_files(REPO)],

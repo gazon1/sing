@@ -1,6 +1,10 @@
 import com.android.build.api.dsl.ApplicationExtension
 import com.android.build.api.dsl.LibraryExtension
 import com.android.build.api.variant.AndroidComponentsExtension
+import com.singularity.build.coverage.CoverageVerification
+import com.singularity.build.testing.AndroidTestSources
+import com.singularity.build.testing.TestCompilation
+import com.singularity.build.testing.TestVerification
 import dev.detekt.gradle.Detekt
 import dev.detekt.gradle.DetektCreateBaselineTask
 import dev.detekt.gradle.extensions.DetektExtension
@@ -12,7 +16,6 @@ import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
 import org.gradle.api.specs.Spec
 import org.gradle.api.tasks.Delete
-import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidExtension
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.dsl.KotlinProjectExtension
@@ -21,10 +24,16 @@ import org.jetbrains.kotlin.gradle.plugin.KotlinCompilation
 import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
 import org.jetbrains.kotlin.gradle.plugin.KotlinSourceSetContainer
 import org.jetbrains.kotlin.gradle.plugin.KotlinTarget
+import org.jlleitschuh.gradle.ktlint.KtlintExtension
+import org.jlleitschuh.gradle.ktlint.tasks.BaseKtLintCheckTask
+import org.jlleitschuh.gradle.ktlint.tasks.GenerateReportsTask
+import org.jlleitschuh.gradle.ktlint.tasks.KtLintFormatTask
 import java.io.File
 import java.nio.file.Path
 
 plugins {
+    id("sing.test-verification")
+    id("sing.coverage-conventions")
     // this is necessary to avoid the plugins to be loaded multiple times
     // in each subproject's classloader
     id("com.android.application") apply false
@@ -35,6 +44,7 @@ plugins {
     alias(libs.plugins.kotlinMultiplatform) apply false
     id("com.google.devtools.ksp") apply false
     alias(libs.plugins.detekt) apply false
+    alias(libs.plugins.ktlint) apply false
     // koinCompiler — the version is the DEFAULT of this id (settings.gradle.kts reads it
     // from gradle.properties), so the id alone is enough here.
     id("io.insert-koin.compiler.plugin") apply false
@@ -91,7 +101,7 @@ tasks.register("pklPluginTest") {
 }
 
 allprojects {
-    configurations.all {
+    configurations.matching { !it.name.startsWith("ktlint") }.all {
         resolutionStrategy.eachDependency {
             if (requested.group == "org.jetbrains.kotlin") {
                 useVersion(kotlinVersion)
@@ -111,158 +121,114 @@ allprojects {
     }
 }
 
-// ---------------------------------------------------------------------------
-// The test population, and the manifest of every run
-// ---------------------------------------------------------------------------
-//
-// A POPULATION is a name: `-Ptest.population=fast` or `-Ptest.population=full`.
-// The tags each name selects live in `config/test-populations.properties` —
-// one file, read here, in settings.gradle.kts (which picks the coverage floors
-// by population) and by the Python gates (which compare what a job's
-// invocations asked for). Before this file existed the selection was the
-// literal string "fast,slow", written in the workflow, in settings.gradle.kts
-// and in a gate, and nothing said which of them was the definition.
-//
-// The name is turned into the tag list ONCE, here, and handed to every module
-// as the `test.tags` property the modules already read. A module's build script
-// does not know about populations: it reads a tag list, and this block is what
-// puts the list there.
-//
-// The mapping itself is read by `settings.gradle.kts` and handed over through
-// `gradle.extra` — the channel this repository already uses between a settings
-// script and a module's build script (see the detekt coverage floor in
-// `detekt-rules/build.gradle.kts`). Two readers of one file are two answers to
-// "which populations exist", and they were: the settings script read the file
-// with Java's Properties parser, which reads the `:` separator as well as the
-// `=`, so it saw each population's PROPERTIES as populations of their own.
-//
-// `-Ptest.tags` still works and still wins: it is the raw knob, for a local
-// run that wants a selection no population names. What does NOT work is
-// passing both — two spellings of one selection is how they drift apart.
-subprojects {
-    val populations =
-        (gradle.extra["test.populations"] as? Map<*, *>)
-            ?.entries
-            ?.associate { (name, tags) -> name.toString() to tags.toString() }
-            ?: emptyMap()
-    val population = providers.gradleProperty("test.population").orNull
-    val explicitTags = providers.gradleProperty("test.tags").orNull
-
-    if (population != null && explicitTags != null) {
-        throw GradleException(
-            "-Ptest.population=$population and -Ptest.tags=$explicitTags were both given. " +
-                "One selection, one spelling: name a population, or spell the tags.",
-        )
-    }
-    if (population != null) {
-        val tags = populations[population]
-        if (tags == null) {
-            throw GradleException(
-                "unknown test population '$population' — the known ones are: " +
-                    populations.keys.sorted().joinToString(", ") +
-                    " (config/test-populations.properties)",
-            )
+// The old CLI checked Git's tracked and non-ignored untracked Kotlin files, including
+// fixtures, standalone builds and conditional modules. The plugin's default source-set
+// tasks omit some of these and can visit generated or overlapping sources. Give each
+// project one disjoint file collection using the plugin's check/format task API.
+val lintRoot = layout.projectDirectory.asFile
+val lintProjectDirs = allprojects.map { it.projectDir }.sortedByDescending { it.path.length }
+val lintPaths =
+    providers
+        .exec {
+            workingDir(lintRoot)
+            commandLine("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.kt", "*.kts")
+        }.standardOutput.asText
+        .map { output ->
+            val paths = output.split('\u0000').filter { it.isNotEmpty() }.distinct()
+            check(paths.isNotEmpty()) { "Git returned no Kotlin files for the repository formatting check" }
+            paths
         }
-        // The modules read `project.findProperty("test.tags")`. Handing them the
-        // resolved list here is what lets six build scripts stay free of the
-        // population vocabulary.
-        extra["test.tags"] = tags
+val ktlintVersion =
+    providers.fileContents(layout.projectDirectory.file("mise.toml")).asText.map { text ->
+        Regex("(?m)^ktlint = \"([^\"]+)\"$").find(text)?.groupValues?.get(1)
+            ?: throw GradleException("mise.toml must pin ktlint for the scoped CLI and Gradle")
     }
-    extra["test.population"] = population ?: ""
-
-    // ── The memory budget ───────────────────────────────────────────────────
-    //
-    // One record: `config/docs/gradle-memory-budget.properties`. The heap of a
-    // test fork and the heap of the Gradle daemon were literal strings in five
-    // build scripts and in gradle.properties, and the measurement that
-    // produced them lived in an ADR that no build read and no gate checked.
-    //
-    // The modules that name a budget of their own read their OWN key from the
-    // record (`test.heap.module.<project>`), so the number a module runs with is
-    // the number the record holds for that module. The default below is what a
-    // module that names no budget of its own gets — the two small toolchain
-    // modules, which declare no `maxHeapSize` at all.
-    //
-    // The measurement is in `docs/decisions/2026-10-22-gradle-memory-budget.md`;
-    // the gate is `scripts/check-memory-budget.py`, which checks that every
-    // module's heap is the recorded one and that gradle.properties carries the
-    // recorded daemon heap.
-    val memoryBudget =
-        java.util.Properties().apply {
-            rootProject.file("config/docs/gradle-memory-budget.properties").inputStream().use { load(it) }
+allprojects {
+    pluginManager.apply("org.jlleitschuh.gradle.ktlint")
+    extensions.configure<KtlintExtension> {
+        version.set(ktlintVersion)
+    }
+}
+// Source-set tasks are registered by Kotlin and Android plugins as those plugins
+// configure their model. Replace sources after their registration actions have run.
+gradle.projectsEvaluated {
+    allprojects {
+        // Check the effective baseline after the module has configured the plugin.
+        // The standalone CLI has no baseline.
+        val baseline = extensions.getByType<KtlintExtension>().baseline
+        require(!baseline.get().asFile.exists()) { "ktlint baselines are not part of the repository formatting policy" }
+        baseline.disallowChanges()
+        val moduleDir = projectDir
+        val checkoutRoot = lintRoot
+        val projectDirs = lintProjectDirs
+        val ownedFiles =
+            lintPaths.map { paths ->
+                paths.map { checkoutRoot.resolve(it) }.filter { file ->
+                    file.isFile && projectDirs.first { file.toPath().startsWith(it.toPath()) } == moduleDir
+                }
+            }
+        tasks.withType<BaseKtLintCheckTask>().forEach { lint ->
+            if (lint.name.endsWith("OverKotlinScripts")) {
+                lint.setSource(ownedFiles)
+                // Ktlint 15.0.1 skips its incremental action when the only change
+                // is a removed source, leaving that file's old finding in the report.
+                // Membership changes must force a non-incremental run.
+                lint.inputs.property(
+                    "gitKotlinPaths",
+                    ownedFiles.map { files ->
+                        files.map { it.relativeTo(checkoutRoot).invariantSeparatorsPath }.sorted()
+                    },
+                )
+                // The plugin's relative source collection contains individual files.
+                // Preserve file identity even when two paths have the same name.
+                // Absolute path sensitivity also prevents a cache entry created
+                // before a worktree move from restoring serialized old paths.
+                lint.inputs
+                    .files(ownedFiles)
+                    .withPropertyName("gitKotlinFileContents")
+                    .withPathSensitivity(PathSensitivity.ABSOLUTE)
+                if (lint is KtLintFormatTask) {
+                    // 15.0.1 also adds paths from its previous-run snapshot to
+                    // the format work, even after a source disappears from Git's
+                    // selection. The snapshot is plugin local state; clear it
+                    // AFTER the up-to-date predicate has consumed it.
+                    val snapshot = layout.buildDirectory.file("intermediates/ktLint/${lint.name}-snapshot.bin")
+                    lint.doFirst {
+                        val file = snapshot.get().asFile
+                        check(!file.exists() || file.delete()) { "Cannot clear stale ktlint format snapshot: $file" }
+                    }
+                }
+                // The plugin tracks editorconfigs above the project, but a source
+                // below it may have a more specific editorconfig as well.
+                lint.inputs
+                    .files(
+                        ownedFiles.map { files ->
+                            files
+                                .flatMap { file ->
+                                    generateSequence(file.parentFile) { it.parentFile }
+                                        .takeWhile { it.toPath().startsWith(checkoutRoot.toPath()) }
+                                        .map { it.resolve(".editorconfig") }
+                                        .toList()
+                                }.distinct()
+                                .filter { it.isFile }
+                        },
+                    ).withPathSensitivity(PathSensitivity.ABSOLUTE)
+            } else {
+                lint.setSource(emptyList<File>())
+            }
+            // A cache hit cannot replay the formatter's changes to its input files.
+            if (lint is KtLintFormatTask) {
+                lint.outputs.doNotCacheIf("ktlint format rewrites its inputs") { true }
+            }
         }
-    val defaultTestHeap =
-        memoryBudget.getProperty("test.heap.default")
-            ?: throw GradleException(
-                "config/docs/gradle-memory-budget.properties declares no test.heap.default — " +
-                    "the heap of a test task has to be recorded somewhere.",
-            )
-    // The default is applied to EVERY test task in the build. A module that
-    // names a budget of its own overrides it, because its own configuration
-    // runs after this one.
-    tasks.withType<Test>().configureEach {
-        maxHeapSize = defaultTestHeap
-    }
-
-    // ── The run manifest ────────────────────────────────────────────────────
-    //
-    // Gradle leaves no record of whether a run was filtered, so a run that
-    // selected one class rewrites the XML directory with that class's results,
-    // and every gate that reads it — `check-test-runs.py`,
-    // `check-flaky-tests.py` — reports a verdict it cannot source. The gates
-    // were right and useless: they said "a suite stopped running" about a tree
-    // where nothing had.
-    //
-    // The manifest is written here, for EVERY module, because a convention that
-    // lives in one module is a convention the other modules do not have. It used
-    // to be written by `shared/build.gradle.kts` alone, and the gate that asks
-    // "were the slow classes supposed to run here?" could only answer for
-    // `shared` — for `desktopApp` (where 49 of 62 classes are slow) the answer
-    // was a fallback that cannot tell "selected no slow class" from
-    // "deliberately fast-only". That distinction is the whole question.
-    //
-    // One property decides "partial", and it is the one Gradle already tracks:
-    // a `--tests` filter populates `filter.includePatterns`, and nothing else
-    // does. A `-Ptest.population` filter deliberately does NOT mark the run
-    // partial — population selection is what CI does on purpose, and the floors
-    // are recorded against it. The population IS recorded, though: it is what
-    // this run measured, and the gate needs it to answer the slow-class
-    // question.
-    tasks.withType<Test>().configureEach {
-        val runDir = layout.buildDirectory.dir("test-results/$name")
-        val selectedPopulation = (project.findProperty("test.population") as String?) ?: ""
-        val selectedTags = (project.findProperty("test.tags") as String?) ?: ""
-        doLast {
-            val filters = filter.includePatterns
-            val partial = filters.isNotEmpty()
-            val executed =
-                runDir
-                    .get()
-                    .asFile
-                    .listFiles()
-                    ?.count { it.name.startsWith("TEST-") && it.name.endsWith(".xml") } ?: 0
-            runDir.get().asFile.resolve("run-manifest.properties").writeText(
-                """
-                # Written by the root build script. Read by scripts/check-test-runs.py.
-                task=$name
-                partial=$partial
-                filters=${filters.joinToString(",")}
-                population=$selectedPopulation
-                tags=$selectedTags
-                executedClasses=$executed
-                finishedAt=${System.currentTimeMillis()}
-                """.trimIndent() + "\n",
-            )
-            logger.lifecycle(
-                "$name run manifest: ${if (partial) "PARTIAL" else "full"} " +
-                    "($executed classes${if (partial) ", filters=${filters.joinToString(",")}" else ""}" +
-                    "${if (selectedPopulation.isNotEmpty()) ", population=$selectedPopulation" else ""}" +
-                    "${if (selectedTags.isNotEmpty()) ", tags=$selectedTags" else ""})",
-            )
+        tasks.withType<GenerateReportsTask>().configureEach {
+            // The plugin uses the project directory for paths in its reports.
+            inputs.property("reportProjectDirectory", moduleDir.absolutePath)
         }
     }
 }
 
+// ---------------------------------------------------------------------------
 // detektChanged — the scoped lint: the same detekt, over the changed files
 // ---------------------------------------------------------------------------
 // WHY
@@ -1176,6 +1142,12 @@ subprojects {
             // reason: a baseline task that writes into `config/detekt/`
             // overwrites a committed baseline.
             module.tasks.withType(DetektCreateBaselineTask::class.java).forEach { task ->
+                // The experimental PSI rule is informational in analysis. Detekt also
+                // writes Info findings to baselines, so exclude only this pilot from
+                // baseline creation until the legacy gate can be replaced (#3814).
+                if (rootProject.file("config/detekt/detekt.yml") in task.config.files) {
+                    task.config.from(rootProject.file("config/detekt/touch-target-pilot-baseline.yml"))
+                }
                 val expectedTyped = compilations.any { it.baselineTaskName == task.name }
                 task.baseline.set(
                     module.layout.file(
@@ -1419,79 +1391,6 @@ subprojects {
     }
 }
 
-// Test tasks are never served from the build cache
-// ---------------------------------------------------------------------------
-//
-// The build cache is what makes the JVM job reusable: compiling `shared`,
-// `desktopApp` and `androidApp` is the same work on every run of the same
-// commit, and re-doing it is a large share of the job's half hour. A cache
-// entry for a compilation task is exactly what the cache is for.
-//
-// A test task is a different thing. Served from the cache, it did not run — and
-// the gate that measures how many tests ran (`scripts/check-test-runs.py`) has to
-// be able to tell a real run from a restored one. A restored run is not evidence
-// about today; it is evidence about the last run of the same commit, on a
-// machine nobody is watching.
-//
-// So the exclusion lives here, in the build, rather than in the CI step. The step
-// used to pass `--no-build-cache`, which excluded *everything* — the compilation
-// included — while the comment next to it claimed the cache stayed "warm for
-// configuration and compilation tasks". A flag is a property of the invocation;
-// this is a property of the task, and it holds in every invocation: CI, the
-// CI, and a local run.
-allprojects {
-    tasks.withType<Test>().configureEach {
-        outputs.cacheIf { false }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// The report every test task writes
-// ---------------------------------------------------------------------------
-//
-// Four settings that decide what a failed test LOOKS like, and that every
-// module has to agree on — because the reporters read the reports, and a
-// report whose shape depends on which module produced it is a report that
-// has to be understood twice.
-//
-// 1. `mergeReruns` — a retried test is ONE testcase with a `<flakyFailure>`
-//    child, not two testcases. Without it the XML holds a failed testcase and
-//    a passed one under the same name, the count floor sees two tests where
-//    there is one, and the CI reporter cannot tell "passed on retry" from
-//    "failed and then somebody ran it again". The reader in
-//    `scripts/src/traceability/junit_xml.py` reads `<flakyFailure>` as retry
-//    HISTORY, so a module that does not merge its reruns reports a retried
-//    failure as a plain failure. Two modules set this by hand; it belongs to
-//    every test task.
-//
-// 2. `events("failed", "skipped")` — a failed testcase prints its identity and
-//    full trace; a skipped testcase prints as SKIPPED, never as a failure.
-//
-// 3. `exceptionFormat = FULL` — Gradle's default prints the exception's
-//    `toString()` and a truncated trace. The trace is the evidence: a
-//    developer who reads the CI log has to find the failing frame in it, and
-//    a summary where the evidence is is the defect this audit found.
-//
-// 4. There is no third knob: Gradle's `maxStackTraceLines` is gone from the
-//    `Test` task (it was a Gradle 2.x property, and `FULL` prints the whole
-//    trace without a cap). The audit that proposed it had remembered a
-//    property that no longer exists.
-//
-// The tag selection is NOT here, and cannot be: a module whose test classes
-// are untagged would discover nothing under an explicit tag list, and a
-// module whose only class is `@Tag("slow")` discovers nothing without one.
-// The selection stays where the module knows the shape of its own tests.
-allprojects {
-    tasks.withType<Test>().configureEach {
-        reports.junitXml.mergeReruns.set(true)
-        testLogging {
-            events("failed", "skipped")
-            exceptionFormat = TestExceptionFormat.FULL
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // The Allure report
 // ---------------------------------------------------------------------------
 //
@@ -1693,6 +1592,10 @@ tasks.register("koverReport") {
         ":detekt-rules:test", // rule-coverage measurement: koverXmlReport needs test data
         ":koverXmlReport",
     )
+    if (rootProject.findProject(":pro") != null) {
+        // The Pro module joins the coverage denominator only in the Pro build.
+        dependsOn(":pro:testDebugUnitTest")
+    }
 }
 
 // `:koverVerify` on its own measures NOTHING.
@@ -2047,7 +1950,7 @@ fun relativePathOf(file: File): String =
 /** The directories an Android variant compiles its code from. */
 fun variantDirectories(
     module: Project,
-    variant: com.android.build.api.variant.Variant,
+    variant: com.android.build.api.variant.Component,
 ): Set<String> {
     val buildDirectory =
         module.layout.buildDirectory
@@ -2566,6 +2469,54 @@ gradle.projectsEvaluated {
     sourceRootsModel.set(modelText(collectedRows))
 }
 
+// Adapt the pinned Kotlin and Android plugin models to the included build's
+// Gradle-only verification types. The source-root collector remains the owner
+// of source membership and the root plugin classpath remains the owner of AGP/KGP.
+fun testCompilations(module: Project): List<TestCompilation> {
+    val kotlin = module.extensions.findByType(KotlinProjectExtension::class.java)
+    val targets =
+        when (kotlin) {
+            is KotlinMultiplatformExtension -> kotlin.targets.toList()
+            is KotlinSingleTargetExtension<*> -> listOf(kotlin.target)
+            else -> emptyList()
+        }
+    return targets
+        .flatMap { it.compilations }
+        .filter { it.target.platformType != KotlinPlatformType.common }
+        .map { compilation ->
+            TestCompilation(compilation.output.classesDirs.files, compilation.allKotlinSourceSets.map { it.name })
+        }
+}
+
+fun androidTestSources(module: Project): AndroidTestSources {
+    val variants = androidVariants[module.path].orEmpty()
+    val unit =
+        variants
+            .mapNotNull { variant ->
+                val test = (variant as? com.android.build.api.variant.HasUnitTest)?.unitTest ?: return@mapNotNull null
+                variant.computeTaskName("test", "UnitTest") to variantDirectories(module, test)
+            }.toMap()
+    val device =
+        variants
+            .mapNotNull { variant ->
+                val test =
+                    (variant as? com.android.build.api.variant.HasAndroidTest)?.androidTest ?: return@mapNotNull null
+                val name = variant.computeTaskName("connected", "AndroidTest")
+                if (module.tasks.findByName(name) == null) return@mapNotNull null
+                name to variantDirectories(module, test)
+            }.toMap()
+    return AndroidTestSources(unit, device)
+}
+
+gradle.projectsEvaluated {
+    rootProject.extensions.getByType<CoverageVerification>().register(collectedRows)
+    rootProject.extensions.getByType<TestVerification>().register(
+        collectedRows,
+        ::testCompilations,
+        ::androidTestSources,
+    )
+}
+
 val writeSourceRootsModel =
     tasks.register("writeSourceRootsModel") {
         group = "verification"
@@ -2598,3 +2549,135 @@ val verifySourceRootsInventory =
         // the check is shown.
         commandLine("python3", judge.path, "--model", modelFile.get().asFile.path)
     }
+
+// ---------------------------------------------------------------------------
+// ktlintChanged / ktlintStaged (Gradle-native)
+// ---------------------------------------------------------------------------
+val changedLintPathsProvider =
+    providers
+        .exec {
+            workingDir(lintRoot)
+            commandLine(
+                "sh",
+                "-c",
+                "git merge-base HEAD origin/dev 2>/dev/null || git merge-base HEAD origin/main 2>/dev/null || git merge-base HEAD main 2>/dev/null",
+            )
+        }.standardOutput.asText
+        .flatMap { base ->
+            providers
+                .exec {
+                    workingDir(lintRoot)
+                    commandLine(
+                        "sh",
+                        "-c",
+                        "git diff --name-only -z ${base.trim()} HEAD; git diff --name-only -z --cached; git diff --name-only -z; git ls-files -z --others --exclude-standard",
+                    )
+                }.standardOutput.asText
+                .map { out ->
+                    out
+                        .split(
+                            '\u0000',
+                        ).filter { it.isNotEmpty() }
+                        .filter { it.endsWith(".kt") || it.endsWith(".kts") }
+                        .distinct()
+                }
+        }
+
+tasks.register("ktlintChanged") {
+    group = "verification"
+    description = "KtLint over changed files (merge-base + staged + unstaged + untracked)."
+    dependsOn(tasks.matching { it.name == "ktlintChanged" && it !== this })
+}
+
+tasks.register("ktlintStaged") {
+    group = "verification"
+    description = "KtLint over Git index blobs (staged content)."
+    dependsOn(tasks.matching { it.name == "ktlintStaged" && it !== this })
+    doFirst {
+        val root = project.rootProject.projectDir
+        val dir = root.resolve("build/ktlint-staged")
+        if (dir.exists()) dir.deleteRecursively()
+        dir.mkdirs()
+        // materialize staged kotlin files from git index
+        val proc =
+            ProcessBuilder(
+                "git",
+                "diff",
+                "--cached",
+                "--name-only",
+                "-z",
+                "--diff-filter=ACMR",
+            ).directory(root).start()
+        val out = proc.inputStream.readBytes().toString(Charsets.UTF_8)
+        proc.waitFor()
+        val paths = out.split('\u0000').filter { it.isNotEmpty() }.filter { it.endsWith(".kt") || it.endsWith(".kts") }
+        for (p in paths) {
+            val show = ProcessBuilder("git", "show", ":$p").directory(root).start()
+            val content = show.inputStream.readBytes()
+            show.waitFor()
+            val target = dir.resolve(p)
+            target.parentFile.mkdirs()
+            target.writeBytes(content)
+        }
+        // copy editorconfigs from repo
+        root.walkTopDown().filter { it.isFile && it.name == ".editorconfig" }.forEach { ec ->
+            val rel = ec.relativeTo(root)
+            val target = dir.resolve(rel)
+            target.parentFile.mkdirs()
+            ec.copyTo(target, overwrite = true)
+        }
+    }
+    doLast {
+        project.rootProject.projectDir
+            .resolve("build/ktlint-staged")
+            .deleteRecursively()
+    }
+}
+
+gradle.projectsEvaluated {
+    subprojects {
+        val moduleDir = projectDir
+        val checkoutRoot = project.rootProject.projectDir
+        val projectDirs = lintProjectDirs
+        val stagedDir = project.rootProject.projectDir.resolve("build/ktlint-staged")
+        val stagedOwnedFiles =
+            providers.provider {
+                if (!stagedDir.exists()) {
+                    emptyList<File>()
+                } else {
+                    stagedDir
+                        .walkTopDown()
+                        .filter {
+                            it.isFile && (
+                                it.name.endsWith(
+                                    ".kt",
+                                ) || it.name.endsWith(".kts")
+                            )
+                        }.filter { file ->
+                            projectDirs.firstOrNull { file.toPath().startsWith(it.toPath()) } == moduleDir
+                        }.toList()
+                }
+            }
+        tasks.register("ktlintStaged", org.jlleitschuh.gradle.ktlint.tasks.KtLintCheckTask::class.java) {
+            setSource(stagedOwnedFiles)
+        }
+    }
+}
+
+gradle.projectsEvaluated {
+    subprojects {
+        val moduleDir = projectDir
+        val checkoutRoot = project.rootProject.projectDir
+        val projectDirs = lintProjectDirs
+        val changedDir = project.rootProject.projectDir // use working tree files directly
+        val changedOwnedFiles =
+            changedLintPathsProvider.map { paths ->
+                paths.map { checkoutRoot.resolve(it) }.filter { file ->
+                    file.isFile && (projectDirs.firstOrNull { file.toPath().startsWith(it.toPath()) } == moduleDir)
+                }
+            }
+        tasks.register("ktlintChanged", org.jlleitschuh.gradle.ktlint.tasks.KtLintCheckTask::class.java) {
+            setSource(changedOwnedFiles)
+        }
+    }
+}

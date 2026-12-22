@@ -16,6 +16,10 @@ Gradle version's cache stays private, because it is opened under a lock). A
 detail, but on a machine with several
 checkouts it is the difference between 5 and 40 minutes.
 
+The Gradle Build Cache is separate from the shared dependency caches: settings
+select `build-cache/` inside the worktree. Deleting task outputs and seeing
+`FROM-CACHE` verifies restoration. `UP-TO-DATE` verifies task history reuse.
+
 ```bash
 just gate         # every gate: check.sh → detekt → just cr → just gm agenda (SKIP_MAESTRO=1 — no flows)
 ./check.sh        # the gates + tests + Android + detekt
@@ -33,7 +37,7 @@ just tests::impact    # the tests this change can break (a map over the tree)
 ./gw :shared:exportToolSurface   # regenerate config/docs/tool-surface.json
 
 just lint        # ktlint + detekt (every module, with its baseline), enforcing
-just ktlint      # the formatting check on its own (seconds)
+just ktlint      # full-tree Gradle formatting check
 just ktlint-fix  # format the tree with ktlint
 just detekt-fix  # auto-fix what detekt can correct
 
@@ -60,14 +64,15 @@ flows. See `docs/testing/android-instrumentation-runbook.md`.
 ### Format after every Kotlin edit
 
 ```bash
-just ktlint-fix   # ktlint CLI rewrites the tree — seconds, no Gradle daemon
+just ktlint-fix   # Gradle ktlint plugin formats the Git-selected tree
 just ktlint        # check only
 ```
 
 A Kotlin edit is followed by the **formatter**, not by a lint round. Layout
-(wrapping, imports, indentation, trailing commas) is ktlint's job and the CLI
-does it in seconds; detekt owns the semantics and costs a Gradle run. Without
-the format step, every formatting finding costs a full lint round trip.
+(wrapping, imports, indentation, trailing commas) is ktlint's job. The Gradle
+plugin handles full-tree checks and formatting, and the standalone CLI handles
+explicit staged/changed paths. Without the format step, every formatting
+finding costs a full lint round trip.
 
 Run `just ktlint-fix` right after writing Kotlin, then `just lint` when the
 change is otherwise done. See ADR

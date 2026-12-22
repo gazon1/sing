@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import importlib.util
 import pathlib
+import re
 import sys
 import tempfile
 import textwrap
@@ -166,6 +167,24 @@ class FakeRepo:
         for module, sets in (source_sets or DEFAULT_SOURCE_SETS).items():
             for name in sets:
                 (self.root / module.replace(":", "/") / "src" / name).mkdir(parents=True, exist_ok=True)
+        # The fixture supplies the facts Gradle would export. No settings or
+        # build-script parsing participates in the production gate.
+        self.model = self.root / "build/test-task-model/model.tsv"
+        self.model.parent.mkdir(parents=True)
+        rows = ["# task-model-v1: fixture"]
+        projects = re.findall(r'include\(":([^"]+)"\)', settings)
+        for module in projects:
+            rows.append("\t".join([f":{module}", "project", "true", "", "", "", "", "", ""]))
+            for source in (source_sets or DEFAULT_SOURCE_SETS).get(module, ()):
+                name = {"jvmTest": "jvmTest", "test": "test", "androidTest": "connectedDebugAndroidTest"}.get(source)
+                if name:
+                    kind = "device" if source == "androidTest" else "jvm"
+                    root = f"{module.replace(':', '/')}/src/{source}"
+                    report = f"{module.replace(':', '/')}/build/test-results/{name}" if kind == "jvm" else ""
+                    rows.append("\t".join([f":{module}:{name}", kind, "true", report, root, "", "", "", ""]))
+        if ":androidApp" in {row.split("\t")[0] for row in rows} and not any(row.startswith(":androidApp:test\t") for row in rows):
+            rows.append("\t".join([":androidApp:test", "jvm", "true", "", "", "", "", "", ""]))
+        self.model.write_text("\n".join(rows) + "\n", encoding="utf-8")
         self._saved_globals: dict[str, object] | None = None
 
     def point_the_gate_at(self) -> None:
@@ -175,14 +194,12 @@ class FakeRepo:
                 "ROOT": mod.ROOT,
                 "WORKFLOWS": mod.WORKFLOWS,
                 "LOCAL_SURFACE": mod.LOCAL_SURFACE,
-                "SETTINGS": mod.SETTINGS,
                 "PROFILES_FILE": mod.PROFILES_FILE,
                 "POPULATIONS_FILE": mod.POPULATIONS_FILE,
             }
         mod.ROOT = self.root
         mod.WORKFLOWS = self.root / ".github" / "workflows"
         mod.LOCAL_SURFACE = self.root / "hk.pkl"
-        mod.SETTINGS = self.root / "settings.gradle.kts"
         mod.PROFILES_FILE = self.root / "config" / "test-profiles.properties"
         mod.POPULATIONS_FILE = self.root / "config" / "test-populations.properties"
 
@@ -360,6 +377,15 @@ class ProfilesGateTest(unittest.TestCase):
             f"the unknown tier was not called out: {violations}",
         )
 
+    def test_a_disabled_or_redirected_junit_report_is_a_finding(self) -> None:
+        for replacement in ("", "desktopApp/build/other-results/test", "desktopApp/build/test-results/renamed-suite"):
+            with self.subTest(replacement=replacement):
+                repo = FakeRepo()
+                repo.model.write_text(repo.model.read_text().replace("desktopApp/build/test-results/test", replacement))
+                findings = repo.violations()
+                self.assertTrue(any("desktopApp:test" in finding and ("disabled" in finding or "report glob" in finding or "identified as" in finding)
+                                    for finding in findings), findings)
+
     def test_a_profile_without_report_globs_is_a_finding(self) -> None:
         profiles = PROFILES.replace("e2e.reports: build/maestro-results/**/*.xml\n", "")
         violations = FakeRepo(profiles=profiles).violations()
@@ -433,115 +459,7 @@ class ProfilesGateTest(unittest.TestCase):
 
 
 class AndroidHostTestTargetTest(unittest.TestCase):
-    """The host-test task exists only where the module declares the target.
-
-    `commonTest` says which sources the task draws from, not that the task
-    exists. A module without an Android target has no `testAndroidHostTest`
-    task at all, and a table that reads the source set as the task's existence
-    makes such a module look like one that can run it.
-    """
-
-    def setUp(self) -> None:
-        mod.wg.load_profiles.cache_clear()
-        mod.wg.load_populations.cache_clear()
-
-    def _repo(self, build_file: str | None, file_name: str = "build.gradle.kts") -> FakeRepo:
-        repo = FakeRepo(
-            settings=SETTINGS + 'include(":lib")\n',
-            source_sets=dict(DEFAULT_SOURCE_SETS, **{"lib": ("commonTest",)}),
-        )
-        if build_file is not None:
-            (repo.root / "lib").mkdir(parents=True, exist_ok=True)
-            (repo.root / "lib" / file_name).write_text(build_file, encoding="utf-8")
-        repo.point_the_gate_at()
-        return repo
-
-    def _assert_missing_target(
-        self,
-        expected_missing: bool,
-        build_file: str | None,
-        message: str,
-        *,
-        file_name: str = "build.gradle.kts",
-    ) -> None:
-        repo = self._repo(build_file, file_name=file_name)
-        try:
-            missing = mod._missing_target("lib", "testAndroidHostTest")
-            if expected_missing:
-                self.assertIsNotNone(missing, message)
-            else:
-                self.assertIsNone(missing, message)
-        finally:
-            repo.restore()
-
-    def test_common_test_alone_does_not_imply_the_host_test_task(self) -> None:
-        self._assert_missing_target(
-            True,
-            None,
-            "a module with a commonTest source set and no Android target has no host-test task",
-        )
-
-    def test_a_declared_host_test_target_provides_the_task(self) -> None:
-        self._assert_missing_target(
-            False,
-            "android {\n    withHostTest {}\n}\n",
-            "the module declares the target, so the task exists",
-        )
-
-    def test_the_builder_variant_declares_the_target_too(self) -> None:
-        self._assert_missing_target(
-            False,
-            "android {\n    withHostTestBuilder {}\n}\n",
-            "the builder variant is the same declaration written another way",
-        )
-
-    def test_a_groovy_declaration_provides_the_task(self) -> None:
-        self._assert_missing_target(
-            False,
-            "android {\n    withHostTest()\n}\n",
-            "the Groovy DSL spells the same declaration, so it must be read the same way",
-            file_name="build.gradle",
-        )
-
-    def test_a_groovy_builder_declaration_provides_the_task(self) -> None:
-        self._assert_missing_target(
-            False,
-            "android {\n    withHostTest {}\n}\n",
-            "the Groovy DSL spells the same declaration, so it must be read the same way",
-            file_name="build.gradle",
-        )
-
-    def test_a_comment_is_not_a_declaration(self) -> None:
-        self._assert_missing_target(
-            True,
-            "// the host test used to be declared here\n",
-            "a comment says what somebody wished the module did, not what it does",
-        )
-
-    def test_a_string_literal_is_not_a_declaration(self) -> None:
-        self._assert_missing_target(
-            True,
-            'val note = "the host test used to be declared here"\n',
-            "a string literal is text, not a declaration — a note that names the task must not "
-            "make the gate believe the module declares it",
-        )
-
-    def test_a_string_literal_naming_the_declaration_is_not_a_declaration(self) -> None:
-        self._assert_missing_target(
-            True,
-            'val note = "we should call withHostTest here"\n',
-            "a string literal is text, not a declaration — the word inside it is not the word "
-            "in the code",
-        )
-
-    def test_a_groovy_string_literal_is_not_a_declaration(self) -> None:
-        self._assert_missing_target(
-            True,
-            "def note = 'we should call withHostTest here'\n",
-            "a string literal is text, not a declaration — the word inside it is not the word "
-            "in the code",
-            file_name="build.gradle",
-        )
+    """Only the exported task model establishes that a host test exists."""
 
     def test_a_host_test_task_in_a_module_without_the_target_is_a_finding(self) -> None:
         workflow = WORKFLOW.replace(
@@ -555,7 +473,7 @@ class AndroidHostTestTargetTest(unittest.TestCase):
         )
         violations = repo.violations()
         self.assertTrue(
-            any("lib:testAndroidHostTest" in v and "host test" in v for v in violations),
+            any("lib:testAndroidHostTest" in v and "absent or disabled" in v for v in violations),
             f"the task in a module without the target was not called out: {violations}",
         )
 

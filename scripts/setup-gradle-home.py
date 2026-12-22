@@ -292,7 +292,8 @@ def share_caches(private_home: pathlib.Path, shared_home: pathlib.Path,
         share_version_directory(local_caches, shared_caches, name, kept, err)
 
     # Everything else in `caches/` is shared whole: the module cache, the
-    # jar cache, the build cache.
+    # jar cache, and any default build-cache directory. The project's settings
+    # explicitly select its own rootDir/build-cache for task output restoration.
     for entry in visible_entries(shared_caches):
         if is_version_dir(entry.name):
             continue

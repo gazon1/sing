@@ -98,7 +98,7 @@ reach — это не узкий reach. Файл вне продакшн-код�
 | Контракт | Поля | Кто пишет | Кто читает |
 |---|---|---|---|
 | `config/source-roots.tsv` | модуль, source set, корень, деревья | человек | `scripts/src/source_roots.py` — селектор и судья |
-| `config/source-roots-excluded.tsv` | модуль, категория, причина | человек | там же |
+| `config/source-roots-excluded.tsv` | модуль, категория, причина или модуль, source set, условный исключённый каталог, модуль-условие, причина | человек | там же |
 | `config/source-roots-compilations.tsv` | модуль, компиляция, роль | человек | коллектор в `build.gradle.kts` |
 | `config/source-roots-fixtures.tsv` | вид, модуль, предмет, ожидание | человек | `scripts/check-source-roots-fixtures.py` |
 | `build/source-roots/model.tsv` | модуль, каталог, source set, продакшн, каталоги | сборка | `scripts/check-source-roots.py` |
@@ -107,6 +107,11 @@ reach — это не узкий reach. Файл вне продакшн-код�
 (категория, роль, вид ожидания), повтор запрещён, путь корня проверяется на «не выходит из
 репозитория» и «без запятой». Модель читается тем же reader'ом, что и инвентарь — судья фикстур
 грузит reader судьи инвентаря, — поэтому два читателя модели не могут разойтись.
+
+Условное исключение каталога в `config/source-roots-excluded.tsv` описывает
+`androidApp/src/pro/kotlin`: AGP подключает его в `main` только при наличии
+`:pro`. Судья сверяет это условие с живой моделью обеих конфигураций и называет
+исключённый каталог. Селектор сохраняет исходный набор маппированных корней.
 
 **Коллектор проверяется фикстурами, а не только этой сборкой.** Сборка читает модель source set'ов,
 а гейт сверяет инвентарь с моделью ЭТОЙ сборки — а в ней нет ни flavor'ов, ни variant-specific
@@ -461,7 +466,7 @@ private val fixture = DatabaseTestFixture.onDisk()   // закрывается �
 
 Диагностика падения — не только бандл: `scripts/src/traceability/junit_xml.py` читает JUnit
 отчёты, а `scripts/junit-annotations.py` и `scripts/print-test-failures.py` показывают
-одну и ту же сводку по ним. Формат отчёта задаёт `build.gradle.kts` (`mergeReruns`,
+одну и ту же сводку по ним. Формат отчёта задаёт `sing.test-conventions` из `build-logic/` (`mergeReruns`,
 `exceptionFormat = FULL`), поэтому читателю не нужно знать, какой модуль отчёт породил.
 
 ### Артефакты прогона
@@ -561,6 +566,18 @@ warn`): шаг с `always()` выполняется и тогда, когда о
 место. Без этого `python3 scripts/test-evidence.py --profile e2e` рапортовал бы «доказательств
 нет» при прогоне, где они лежат.
 
+Плагин `sing.test-verification` экспортирует фактические задачи, source roots,
+фильтры и каталоги JUnit отчётов командой `./gw writeTestTaskModel`. Модель хранится в
+`build/test-task-model/model.tsv` и используется `check-test-profiles.py` и
+`check-slow-tests-ran.py`. В CI и `hk` модель строится перед её чтением.
+
+`./gw verifyTestMemoryBudget verifyTestExternalInputs` проверяет конечную
+конфигурацию `Test`. Heap и потолок числа fork-процессов задаёт
+`config/docs/gradle-memory-budget.properties`. Свойство тестовой JVM, которое
+указывает на внешний корень, объявляется через `externalTestPath` вместе с
+соответствующим входом задачи. Для ограниченной выборки файлов используется
+`externalTestTree`. Чтение файлов другими способами требует явных task inputs.
+
 Правила, которые держит гейт `scripts/check-test-profiles.py`:
 
 1. Словарь закрыт: ровно `fast`, `full`, `device`, `e2e`, `all`.
@@ -582,6 +599,13 @@ warn`): шаг с `always()` выполняется и тогда, когда о
 не запускали, — это свидетельство о другом исполнении.
 
 ## Доказательства прогона
+
+`run-manifest.properties` рядом с JUnit XML описывает результат тестовой
+задачи. Gradle отдельно записывает её исход, время начала и завершения в
+`build/test-run-outcomes/`. `check-test-runs.py --since` и
+`check-slow-tests-ran.py --since` проверяют актуальное событие успешного
+выполнения и принадлежность результата задаче. `UP-TO-DATE` позволяет
+использовать уже существующий JUnit XML при подтверждённом новом событии.
 
 **`scripts/test-evidence.py`** собирает из JUnit-отчётов индекс: что запускалось, чем
 закончилось и где лежит бандл упавшего теста. Он пишет два файла — `index.md` (человек) и

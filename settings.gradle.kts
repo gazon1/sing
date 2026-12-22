@@ -4,6 +4,7 @@ import kotlinx.kover.gradle.plugin.dsl.CoverageUnit
 rootProject.name = "singularity-todo"
 
 pluginManagement {
+    includeBuild("build-logic")
     repositories {
         google {
             mavenContent {
@@ -28,10 +29,9 @@ pluginManagement {
         // Central stays in the list as the fallback for whatever the mirror
         // does not carry.
         //
-        // The plugin portal stays last, as the fallback for whatever the
-        // mirror does not carry. Nothing in this build NEEDS it: the plugins
-        // that used to make the portal mandatory (the foojay toolchain
-        // resolver) are gone — see the ADR below.
+        // The plugin portal stays last. The ktlint implementation is published
+        // there, and the build resolves it directly below after a cold CI marker
+        // lookup failed. The JDK resolver remains removed (see the ADR below).
         maven {
             name = "MavenCentralGoogleMirror"
             url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
@@ -83,6 +83,11 @@ pluginManagement {
     // plugin-marker artifact, so the plugins DSL alone can't resolve it.
     resolutionStrategy {
         eachPlugin {
+            // The published marker's only dependency is this implementation.
+            // Resolve it directly using the version from the catalog.
+            if (requested.id.id == "org.jlleitschuh.gradle.ktlint") {
+                useModule("org.jlleitschuh.gradle:ktlint-gradle:${requested.version}")
+            }
             if (requested.id.id == "koin") {
                 useModule("io.insert-koin:koin-gradle-plugin:${requested.version}")
             }
@@ -193,6 +198,14 @@ plugins {
     // The `.aggregation` id is the settings-level variant: the plain id resolves to the
     // project plugin, which Gradle refuses to apply to a Settings object.
     id("org.jetbrains.kotlinx.kover.aggregation")
+}
+
+// Task outputs belong to this checkout, even when Gradle's dependency and
+// wrapper caches are shared by several Git worktrees.
+buildCache {
+    local {
+        directory = File(rootDir, "build-cache")
+    }
 }
 
 // Coverage is measured across every test JVM in the build, not per project.
@@ -510,7 +523,7 @@ kover {
     // classes would otherwise enter the denominator with no test task behind
     // them, and the report would score them 0%.
     //
-    // `scripts/check-coverage-task-list.py` is what keeps the two lists
+    // `verifyCoverageTaskList` is what keeps the two lists
     // honest against each other: every project with tests is either measured
     // by the report or excluded from its scope.
     //
@@ -563,6 +576,7 @@ kover {
         // generator's output.
         ":spike:protobuf",
     )
+    gradle.extra["coverage.skippedProjects"] = skipProjects
     instrumentation {
         includedClasses.add("com.singularity.todo.*")
     }

@@ -142,15 +142,16 @@ def kotlin_files(paths: list[str]) -> list[pathlib.Path]:
 def ktlint_command(files: list[pathlib.Path]) -> list[str]:
     """The ktlint invocation that checks exactly these files.
 
-    The same script the CI job and the commit hook run, so the surfaces
-    cannot disagree about what the formatting rules are.
+    The same explicit-file adapter the commit hook runs. Gradle owns full-tree
+    checks and uses the same ktlint version and editorconfig.
     """
     launcher = os.environ.get("LINT_CHANGED_KTLINT")
     if not launcher:
         launcher = sys.executable
     return [
         launcher,
-        str(ROOT / "scripts" / "ktlint-lint.py"),
+        str(ROOT / "scripts" / "ktlint-files.py"),
+        "--",
         *[str(path.relative_to(ROOT)) for path in files],
     ]
 

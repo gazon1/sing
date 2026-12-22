@@ -6,6 +6,7 @@ import com.singularity.todo.test.helpers.FailureBundle
 import com.singularity.todo.test.helpers.FailureBundleCollector
 import com.singularity.todo.test.helpers.runDesktopAppTest
 import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -23,6 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * under test are aborted instead of failed.
  */
 @OptIn(ExperimentalTestApi::class)
+@Tag("retry-fixture")
 class RetryCases {
     companion object {
         /** The property that names the case the in-process run executes. */
