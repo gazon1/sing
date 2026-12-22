@@ -202,6 +202,6 @@ class CounterViewModelTest {
                 assertFailsWith<IllegalArgumentException> {
                     CounterViewModel(RecordingDiagnostics(), jobless)
                 }
-            assertTrue("Job" in (thrown.message ?: ""), "the message says what is missing: ${thrown.message}")
+            assertTrue("Job" in thrown.message.orEmpty(), "the message says what is missing: ${thrown.message}")
         }
 }

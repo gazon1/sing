@@ -665,7 +665,7 @@ class ConsumerApiVisibilityTest {
             .listFiles()
             ?.filter { it.isDirectory && it.name.endsWith("Main") }
             ?.sortedBy { it.name }
-            ?: emptyList()
+            .orEmpty()
 
     /** The production source sets of the library this fixture consumes. */
     private fun libraryRoots(): List<File> = productionRoots(librarySourceRoot())
