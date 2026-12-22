@@ -2,6 +2,5 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>NoRealDelayInTest:McpServerEndToEndTest.kt:McpServerEndToEndTest$sleep(3_000)</ID>
   </CurrentIssues>
 </SmellBaseline>
