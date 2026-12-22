@@ -330,7 +330,7 @@ internal object PklValues {
     }
 
     /** The Kotlin literal that carries [value]. */
-    private fun literal(value: Any?): String =
+    internal fun literal(value: Any?): String =
         when (value) {
             null -> {
                 "null"
@@ -349,55 +349,70 @@ internal object PklValues {
             }
 
             is String -> {
-                val builder = StringBuilder()
-                builder.append('"')
-                value.forEach { char ->
-                    when (char) {
-                        '\\' -> {
-                            builder.append("\\\\")
-                        }
+                buildString {
+                    append('"')
+                    for (char in value) {
+                        val code = char.code
+                        when {
+                            char == '\\' -> {
+                                append("\\\\")
+                            }
 
-                        '"' -> {
-                            builder.append("\\\"")
-                        }
+                            char == '"' -> {
+                                append("\\\"")
+                            }
 
-                        '\n' -> {
-                            builder.append("\\n")
-                        }
+                            char == '$' -> {
+                                append("\\$")
+                            }
 
-                        '\r' -> {
-                            builder.append("\\r")
-                        }
+                            char == '\n' -> {
+                                append("\\n")
+                            }
 
-                        '\t' -> {
-                            builder.append("\\t")
-                        }
+                            char == '\r' -> {
+                                append("\\r")
+                            }
 
-                        '\b' -> {
-                            builder.append("\\b")
-                        }
+                            char == '\t' -> {
+                                append("\\t")
+                            }
 
-                        '\u000C' -> {
-                            builder.append("\\u000C")
-                        }
+                            char == '\b' -> {
+                                append("\\b")
+                            }
 
-                        '$' -> {
-                            builder.append("\\$")
-                        }
+                            code == 0x0C -> {
+                                append("\\u000C")
+                            }
 
-                        else -> {
-                            val code = char.code
-                            if (code < 0x20 || (code in 0x7F..0x9F)) {
-                                builder.append("\\u")
-                                builder.append(code.toString(16).padStart(4, '0'))
-                            } else {
-                                builder.append(char)
+                            code < 0x20 || code == 0x7F || code in 0x80..0x9F -> {
+                                append("\\u")
+                                append(code.toString(16).uppercase().padStart(4, '0'))
+                            }
+
+                            // Kotlin source treats these as line terminators in some contexts;
+                            // emit them as escapes so the generated source stays a single-line literal.
+                            code == 0x2028 || code == 0x2029 -> {
+                                append("\\u")
+                                append(code.toString(16).uppercase().padStart(4, '0'))
+                            }
+
+                            // Preserve unpaired surrogates exactly (they are valid String chars).
+                            // Emit as a Kotlin unicode escape (not raw char) so the source stays
+                            // valid UTF-8 and the generated .kt file is portable.
+                            char.isSurrogate() -> {
+                                append("\\u")
+                                append(code.toString(16).uppercase().padStart(4, '0'))
+                            }
+
+                            else -> {
+                                append(char)
                             }
                         }
                     }
+                    append('"')
                 }
-                builder.append('"')
-                builder.toString()
             }
 
             else -> {

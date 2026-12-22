@@ -282,13 +282,15 @@ class PklCodegenPlugin : Plugin<Project> {
         const val JAVA_VERSION = 21
 
         /**
-         * The identity of a JVM: its vendor and its version.
+         * The portable identity of the JVM the Pkl tools run with.
          *
-         * The path of the installation is NOT part of it: a path is a property of
-         * the machine, and a build cache entry that carries it does not travel to
-         * the next machine. The identity travels, and it is what says whether the
-         * result of a build can be reused — two JVMs of the same vendor and the
-         * same version are treated as the same tool, and the ADR says so.
+         * It is the vendor, the language version and the full runtime version
+         * (the build), and it is what the tasks declare as an input: two JVMs
+         * with the same identity are treated as the same tool.
+         *
+         * The installation path is NOT part of it: a path is a property of the
+         * machine, and a build cache entry that carries it does not travel to
+         * the next machine.
          */
         internal fun identity(launcher: JavaLauncher): String {
             val metadata = launcher.metadata
@@ -296,6 +298,3 @@ class PklCodegenPlugin : Plugin<Project> {
         }
     }
 }
-
-/** The identity of a JVM, exposed for build logic and tests without widening the plugin internals. */
-internal fun pklJvmIdentity(launcher: JavaLauncher): String = PklCodegenPlugin.identity(launcher)

@@ -7,6 +7,7 @@ import org.gradle.jvm.toolchain.JavaLanguageVersion
 import org.gradle.jvm.toolchain.JavaLauncher
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
 
@@ -49,6 +50,15 @@ class PklCodegenPluginIdentityTest {
             identity("Azul", 21, "21.0.3+9", "/jdk/a"),
             identity("Azul", 21, "21.0.3+9", "/jdk/b"),
         )
+    }
+
+    @Test
+    fun `identity carries vendor language version and runtime build`() {
+        val value = identity("Azul", 21, "21.0.3+9", "/jdk/a")
+        assertEquals("Azul:21:21.0.3+9", value)
+        assertTrue(value.contains("Azul"))
+        assertTrue(value.contains(":21:"))
+        assertTrue(value.contains("21.0.3+9"))
     }
 
     private fun identity(
