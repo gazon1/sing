@@ -36,9 +36,7 @@ sys.path.insert(0, str(_ROOT / "scripts"))
 
 import scanning  # noqa: E402 — needs the sys.path entry above
 
-KOTLIN_GATE = (
-    _ROOT / "shared/src/jvmTest/kotlin/com/singularity/todo/arch/TestTagCoverageTest.kt"
-)
+KOTLIN_GATE = _ROOT / "shared/src/jvmTest/kotlin/com/singularity/todo/arch/TestTagCoverageTest.kt"
 
 #: The Kotlin source sets the tag filter applies to. A file in one of them
 #: MUST carry a readable tag, or `includeTags` selects nothing for it.

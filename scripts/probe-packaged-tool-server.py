@@ -78,21 +78,21 @@ from dataclasses import dataclass
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 #: The main class the tool server ships.
-MCP_MAIN_CLASS = 'com.singularity.todo.mcp.MainKt'
+MCP_MAIN_CLASS = "com.singularity.todo.mcp.MainKt"
 
 #: The main class the desktop application ships.
-DESKTOP_MAIN_CLASS = 'com.singularity.todo.MainKt'
+DESKTOP_MAIN_CLASS = "com.singularity.todo.MainKt"
 
 #: The tool server's own distributable — the artifact option B depends on.
-MCP_JAR = 'mcp-server/build/libs/mcp-server.jar'
+MCP_JAR = "mcp-server/build/libs/mcp-server.jar"
 
 #: Where the packaged images are looked for, in the order they are tried.
 APP_IMAGE_ROOTS = (
-    'desktopApp/build/compose/binaries/main/deb',
-    'desktopApp/build/compose/binaries/main/rpm',
-    'desktopApp/build/compose/binaries/main/msi',
-    'desktopApp/build/compose/binaries/main/dmg',
-    'desktopApp/build/compose/binaries/main/app',
+    "desktopApp/build/compose/binaries/main/deb",
+    "desktopApp/build/compose/binaries/main/rpm",
+    "desktopApp/build/compose/binaries/main/msi",
+    "desktopApp/build/compose/binaries/main/dmg",
+    "desktopApp/build/compose/binaries/main/app",
 )
 
 #: How deep below a root the exploded image is looked for.
@@ -105,18 +105,18 @@ UNPACKED_SEARCH_DEPTH = 5
 #: desktop application's main class, and two shared classes that say whether the
 #: shared code is on the packaged classpath at all.
 PROBE_CLASSES = (
-    ('tool server main', 'com/singularity/todo/mcp/MainKt.class'),
-    ('desktop app main', 'com/singularity/todo/MainKt.class'),
-    ('shared activity events', 'com/singularity/todo/core/llm/AgentEvent.class'),
-    ('shared tool catalogue', 'com/singularity/todo/feature/ai/McpToolCatalog.class'),
+    ("tool server main", "com/singularity/todo/mcp/MainKt.class"),
+    ("desktop app main", "com/singularity/todo/MainKt.class"),
+    ("shared activity events", "com/singularity/todo/core/llm/AgentEvent.class"),
+    ("shared tool catalogue", "com/singularity/todo/feature/ai/McpToolCatalog.class"),
 )
 
 #: What the JVM says when a class is not on the classpath. The wording is
 #: fixed by the JVM, which is why it can be the discriminator between "the
 #: class is not there" and "the class started and then did something else".
 MISSING_CLASS_PATTERN = (
-    'Could not find or load main class',
-    'ClassNotFoundException',
+    "Could not find or load main class",
+    "ClassNotFoundException",
 )
 
 #: How long a start probe may run before it is given up on.
@@ -127,11 +127,11 @@ PROBE_OUTPUT_LINES = 3
 
 #: Where the scratch files go when the caller names no TMPDIR. A shared /tmp
 #: fills up, and `mktemp` in a full /tmp starts failing.
-DEFAULT_TMPDIR = pathlib.Path.home() / '.cache' / 'singularity-todo-tmp'
+DEFAULT_TMPDIR = pathlib.Path.home() / ".cache" / "singularity-todo-tmp"
 
 #: How a command is run: the command and its arguments in, the finished process
 #: out. The seam the tests inject.
-Runner = Callable[..., 'subprocess.CompletedProcess[str]']
+Runner = Callable[..., "subprocess.CompletedProcess[str]"]
 
 
 @dataclass(frozen=True)
@@ -148,7 +148,7 @@ class ProbeOutcome:
     output: str
 
 
-def run(args: Sequence[str], cwd: pathlib.Path | None = None) -> 'subprocess.CompletedProcess[str]':
+def run(args: Sequence[str], cwd: pathlib.Path | None = None) -> "subprocess.CompletedProcess[str]":
     """Run a command and collect what it said.
 
     stdout and stderr are collected together: the probe's own report quotes
@@ -174,15 +174,15 @@ def run(args: Sequence[str], cwd: pathlib.Path | None = None) -> 'subprocess.Com
             timeout=PROBE_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired as expired:
-        output = expired.output or ''
+        output = expired.output or ""
         if isinstance(output, bytes):
-            output = output.decode('utf-8', errors='replace')
-        return subprocess.CompletedProcess(list(args), 124, output, '')
+            output = output.decode("utf-8", errors="replace")
+        return subprocess.CompletedProcess(list(args), 124, output, "")
     except OSError as error:
         # A command that cannot be executed is a failed command, not a
         # crashed probe: the shell version's `timeout` reported it as 126
         # and carried on, and the report says what happened.
-        return subprocess.CompletedProcess(list(args), 126, f'{error}\n', '')
+        return subprocess.CompletedProcess(list(args), 126, f"{error}\n", "")
 
 
 class ArgumentParser(argparse.ArgumentParser):
@@ -193,9 +193,9 @@ class ArgumentParser(argparse.ArgumentParser):
 
         @param message what argparse would have said.
         """
-        if message.startswith('unrecognized arguments'):
-            unknown = message.split('unrecognized arguments: ', 1)[-1]
-            print(f'unknown argument: {unknown.split()[0]}', file=sys.stderr)
+        if message.startswith("unrecognized arguments"):
+            unknown = message.split("unrecognized arguments: ", 1)[-1]
+            print(f"unknown argument: {unknown.split()[0]}", file=sys.stderr)
             raise SystemExit(2)
         super().error(message)
 
@@ -207,27 +207,28 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     @return the parsed arguments.
     """
     parser = ArgumentParser(
-        prog='probe-packaged-tool-server.py',
+        prog="probe-packaged-tool-server.py",
         add_help=False,
-        description='Determine HOW the MCP tool server can be launched from a '
-                    'packaged desktop build.',
+        description="Determine HOW the MCP tool server can be launched from a "
+        "packaged desktop build.",
     )
     parser.add_argument(
-        '--app-image',
-        metavar='DIR',
+        "--app-image",
+        metavar="DIR",
         default=None,
-        help='Use an existing app image instead of searching for one.',
+        help="Use an existing app image instead of searching for one.",
     )
     parser.add_argument(
-        '--build',
-        action='store_true',
-        help='Build the distribution first (slow: jpackage).',
+        "--build",
+        action="store_true",
+        help="Build the distribution first (slow: jpackage).",
     )
     parser.add_argument(
-        '-h', '--help',
-        dest='help',
-        action='store_true',
-        help='Show this help and exit.',
+        "-h",
+        "--help",
+        dest="help",
+        action="store_true",
+        help="Show this help and exit.",
     )
     return parser.parse_args(list(argv))
 
@@ -241,7 +242,7 @@ def help_text() -> str:
 
     @return the text the --help flag prints.
     """
-    return __doc__ or ''
+    return __doc__ or ""
 
 
 def say(title: str) -> None:
@@ -252,7 +253,7 @@ def say(title: str) -> None:
 
     @param title the section's title.
     """
-    sys.stdout.write(f'\n=== {title} ===\n')
+    sys.stdout.write(f"\n=== {title} ===\n")
     sys.stdout.flush()
 
 
@@ -295,7 +296,7 @@ def find_images(root: pathlib.Path, depth: int) -> list[pathlib.Path]:
         dirnames.sort()
         for name in list(dirnames):
             candidate = here / name
-            if name == 'app' and candidate.parent.name == 'lib':
+            if name == "app" and candidate.parent.name == "lib":
                 images.append(candidate.parent.parent)
     return images
 
@@ -318,10 +319,10 @@ def find_deb(root: pathlib.Path) -> pathlib.Path | None:
     @param root the checkout.
     @return the package, or None when there is none.
     """
-    deb_root = root / 'desktopApp/build/compose/binaries/main/deb'
+    deb_root = root / "desktopApp/build/compose/binaries/main/deb"
     if not deb_root.is_dir():
         return None
-    packages = sorted(deb_root.glob('*.deb'))
+    packages = sorted(deb_root.glob("*.deb"))
     return packages[0] if packages else None
 
 
@@ -331,12 +332,13 @@ def launcher_path(app_image: pathlib.Path) -> pathlib.Path | None:
     @param app_image the application image.
     @return the launcher, or None when there is none.
     """
-    bin_dir = app_image / 'bin'
+    bin_dir = app_image / "bin"
     if not bin_dir.is_dir():
         return None
     candidates = sorted(
-        entry for entry in bin_dir.iterdir()
-        if entry.is_file() and entry.suffix not in ('.exe', '.bat')
+        entry
+        for entry in bin_dir.iterdir()
+        if entry.is_file() and entry.suffix not in (".exe", ".bat")
     )
     return candidates[0] if candidates else None
 
@@ -352,13 +354,13 @@ def launcher_classpath_lines(launcher: pathlib.Path) -> list[str]:
         them, at most five of them.
     """
     try:
-        text = launcher.read_text(encoding='utf-8', errors='replace')
+        text = launcher.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return []
     return [
-        f'{number}:{line}'
+        f"{number}:{line}"
         for number, line in enumerate(text.splitlines(), start=1)
-        if 'CLASSPATH=' in line
+        if "CLASSPATH=" in line
     ][:5]
 
 
@@ -368,10 +370,10 @@ def app_jars(app_image: pathlib.Path) -> list[pathlib.Path]:
     @param app_image the application image.
     @return the jars, in a stable order.
     """
-    jar_dir = app_image / 'lib/app'
+    jar_dir = app_image / "lib/app"
     if not jar_dir.is_dir():
         return []
-    return sorted(jar_dir.glob('*.jar'))
+    return sorted(jar_dir.glob("*.jar"))
 
 
 def reconstructed_classpath(jars: Sequence[pathlib.Path], root: pathlib.Path) -> str:
@@ -381,7 +383,7 @@ def reconstructed_classpath(jars: Sequence[pathlib.Path], root: pathlib.Path) ->
     @param root the checkout, for printing the paths.
     @return the classpath, colon-separated.
     """
-    return ''.join(f'{display(jar, root)}:' for jar in jars)
+    return "".join(f"{display(jar, root)}:" for jar in jars)
 
 
 def bundled_java(app_image: pathlib.Path) -> pathlib.Path | None:
@@ -391,9 +393,9 @@ def bundled_java(app_image: pathlib.Path) -> pathlib.Path | None:
     @return the java binary, or None when the image carries no runtime.
     """
     candidates = (
-        app_image / 'lib/runtime/bin/java',
-        app_image / 'runtime/bin/java',
-        app_image.parent / 'runtime/bin/java',
+        app_image / "lib/runtime/bin/java",
+        app_image / "runtime/bin/java",
+        app_image.parent / "runtime/bin/java",
     )
     for candidate in candidates:
         if candidate.is_file() and os.access(candidate, os.X_OK):
@@ -418,8 +420,8 @@ def jar_has_class(
     @param root the checkout, for running the command in.
     @return True when the jar carries the class.
     """
-    result = runner(['unzip', '-l', str(jar), class_path], cwd=root)
-    output = result.stdout or ''
+    result = runner(["unzip", "-l", str(jar), class_path], cwd=root)
+    output = result.stdout or ""
     return class_path in output
 
 
@@ -441,8 +443,8 @@ def report_class(
     """
     for jar in jars:
         if jar_has_class(jar, class_path, runner=runner, root=root):
-            return f'  {label:<28} PRESENT in {jar.name}'
-    return f'  {label:<28} ABSENT'
+            return f"  {label:<28} PRESENT in {jar.name}"
+    return f"  {label:<28} ABSENT"
 
 
 def probe_class(
@@ -466,10 +468,10 @@ def probe_class(
     @return what the probe found.
     """
     result = runner(
-        [str(java_bin), '-cp', classpath, main_class, '--probe'],
+        [str(java_bin), "-cp", classpath, main_class, "--probe"],
         cwd=root,
     )
-    output = result.stdout or ''
+    output = result.stdout or ""
     missing = any(pattern in output for pattern in MISSING_CLASS_PATTERN)
     return ProbeOutcome(
         started=not missing,
@@ -485,7 +487,7 @@ def quote_output(output: str, lines: int = PROBE_OUTPUT_LINES) -> list[str]:
     @param lines how many lines to quote.
     @return the quoted lines, indented.
     """
-    return [f'    {line}' for line in output.splitlines()[:lines]]
+    return [f"    {line}" for line in output.splitlines()[:lines]]
 
 
 def allocated_size(path: pathlib.Path) -> int:
@@ -503,7 +505,7 @@ def allocated_size(path: pathlib.Path) -> int:
         stat = path.stat()
     except OSError:
         return 0
-    blocks = getattr(stat, 'st_blocks', None)
+    blocks = getattr(stat, "st_blocks", None)
     if blocks is None:
         return stat.st_size
     return blocks * 512
@@ -520,11 +522,11 @@ def human_size(size: int) -> str:
     """
     kibibytes = -(-size // 1024)
     value = float(kibibytes)
-    for unit in ('K', 'M', 'G', 'T'):
+    for unit in ("K", "M", "G", "T"):
         if value < 1024.0:
-            return f'{math.ceil(value * 10) / 10:.1f}{unit}'
+            return f"{math.ceil(value * 10) / 10:.1f}{unit}"
         value /= 1024.0
-    return f'{math.ceil(value * 10) / 10:.1f}P'
+    return f"{math.ceil(value * 10) / 10:.1f}P"
 
 
 def main(
@@ -558,11 +560,11 @@ def main(
 
     # ── 1. Locate the packaged application image ─────────────────────────────
     if args.build:
-        say('Building the packaged distribution')
-        build = runner(['./gw', ':desktopApp:packageDeb'], cwd=root)
+        say("Building the packaged distribution")
+        build = runner(["./gw", ":desktopApp:packageDeb"], cwd=root)
         if build.returncode != 0:
             print(
-                'packaging failed — cannot probe a build that does not exist',
+                "packaging failed — cannot probe a build that does not exist",
                 file=sys.stderr,
             )
             return 1
@@ -572,84 +574,86 @@ def main(
     # package is unpacked rather than searched for: what is probed is exactly
     # what a user would install.
     if app_image is None:
-        say('Locating the packaged application image')
+        say("Locating the packaged application image")
         app_image = find_app_image(root)
         if app_image is None:
             package = find_deb(root)
             if package is not None:
-                print(f'package: {display(package, root)} — unpacking it')
-                base_dir = tmp_dir if tmp_dir is not None else pathlib.Path(
-                    os.environ.get('TMPDIR') or DEFAULT_TMPDIR
+                print(f"package: {display(package, root)} — unpacking it")
+                base_dir = (
+                    tmp_dir
+                    if tmp_dir is not None
+                    else pathlib.Path(os.environ.get("TMPDIR") or DEFAULT_TMPDIR)
                 )
                 base_dir.mkdir(parents=True, exist_ok=True)
                 unpack_dir = pathlib.Path(
-                    tempfile.mkdtemp(prefix='probe-packaged-tool-server.', dir=str(base_dir))
+                    tempfile.mkdtemp(prefix="probe-packaged-tool-server.", dir=str(base_dir))
                 )
-                runner(['dpkg-deb', '-x', str(package), str(unpack_dir)], cwd=root)
+                runner(["dpkg-deb", "-x", str(package), str(unpack_dir)], cwd=root)
                 for image in find_images(unpack_dir, UNPACKED_SEARCH_DEPTH):
                     app_image = image
                     break
                 if app_image is None:
-                    print('the package does not contain a lib/app image', file=sys.stderr)
+                    print("the package does not contain a lib/app image", file=sys.stderr)
                     return 1
-                print(f'unpacked to: {app_image}')
+                print(f"unpacked to: {app_image}")
         if app_image is None:
             print(
-                'No packaged application image found.\n'
-                '\n'
-                'Build one first, then re-run:\n'
-                '\n'
-                '    scripts/probe-packaged-tool-server.py --build\n'
-                '\n'
-                'or point the probe at an existing image:\n'
-                '\n'
-                '    scripts/probe-packaged-tool-server.py --app-image /opt/singularity-todo',
+                "No packaged application image found.\n"
+                "\n"
+                "Build one first, then re-run:\n"
+                "\n"
+                "    scripts/probe-packaged-tool-server.py --build\n"
+                "\n"
+                "or point the probe at an existing image:\n"
+                "\n"
+                "    scripts/probe-packaged-tool-server.py --app-image /opt/singularity-todo",
                 file=sys.stderr,
             )
             return 1
 
-    say('Application image')
-    print(f'path: {display(app_image, root)}')
+    say("Application image")
+    print(f"path: {display(app_image, root)}")
 
     launcher = launcher_path(app_image)
     if launcher is None:
-        print('launcher: (none found)')
+        print("launcher: (none found)")
     else:
-        print(f'launcher: {display(launcher, root)}')
+        print(f"launcher: {display(launcher, root)}")
 
     # ── 2. What does the launcher put on the classpath? ──────────────────────
-    say('Classpath as the packaged launcher assembles it')
+    say("Classpath as the packaged launcher assembles it")
     if launcher is not None:
         for line in launcher_classpath_lines(launcher):
             print(line)
     jars = app_jars(app_image)
     classpath = reconstructed_classpath(jars, root)
-    print(f'reconstructed: {classpath}')
+    print(f"reconstructed: {classpath}")
 
     # ── 3. The bundled JRE ───────────────────────────────────────────────────
-    say('Bundled JRE')
+    say("Bundled JRE")
     java_bin = bundled_java(app_image)
     if java_bin is None:
-        found = which('java')
+        found = which("java")
         java_bin = pathlib.Path(found) if found else None
-        print(f'no bundled JRE found; falling back to: {found or ""}')
+        print(f"no bundled JRE found; falling back to: {found or ''}")
     else:
-        print(f'java: {display(java_bin, root)}')
+        print(f"java: {display(java_bin, root)}")
     if java_bin is None:
-        print('no java at all — cannot probe', file=sys.stderr)
+        print("no java at all — cannot probe", file=sys.stderr)
         return 1
 
-    say('Application jars in the image')
+    say("Application jars in the image")
     if jars:
         for jar in jars:
             print(jar.name)
     else:
-        print('(none)')
+        print("(none)")
     app_jar = jars[0] if jars else None
-    print(f'app jar: {display(app_jar, root) if app_jar else "<none>"}')
+    print(f"app jar: {display(app_jar, root) if app_jar else '<none>'}")
 
     # ── 4. Which classes does that classpath actually carry? ─────────────────
-    say('Classes carried by the packaged classpath')
+    say("Classes carried by the packaged classpath")
     for label, class_path in PROBE_CLASSES:
         print(report_class(label, class_path, jars, runner=runner, root=root))
 
@@ -662,8 +666,8 @@ def main(
         runner=runner,
         root=root,
     )
-    state = 'STARTED' if outcome.started else 'NOT ON THE CLASSPATH'
-    print(f'tool server main ({MCP_MAIN_CLASS}): {state} (exit {outcome.code})')
+    state = "STARTED" if outcome.started else "NOT ON THE CLASSPATH"
+    print(f"tool server main ({MCP_MAIN_CLASS}): {state} (exit {outcome.code})")
     for line in quote_output(outcome.output):
         print(line)
 
@@ -675,8 +679,8 @@ def main(
         runner=runner,
         root=root,
     )
-    state = 'STARTED' if outcome.started else 'NOT ON THE CLASSPATH'
-    print(f'desktop main ({DESKTOP_MAIN_CLASS}): {state} (exit {outcome.code})')
+    state = "STARTED" if outcome.started else "NOT ON THE CLASSPATH"
+    print(f"desktop main ({DESKTOP_MAIN_CLASS}): {state} (exit {outcome.code})")
     for line in quote_output(outcome.output):
         print(line)
 
@@ -688,52 +692,52 @@ def main(
     mcp_jar = root / MCP_JAR
     if mcp_jar.is_file():
         size = human_size(allocated_size(mcp_jar))
-        print(f'fat jar: {MCP_JAR} ({size})')
+        print(f"fat jar: {MCP_JAR} ({size})")
         result = runner(
-            [str(java_bin), '-jar', str(mcp_jar), '--probe'],
+            [str(java_bin), "-jar", str(mcp_jar), "--probe"],
             cwd=root,
         )
-        output = result.stdout or ''
+        output = result.stdout or ""
         missing = any(pattern in output for pattern in MISSING_CLASS_PATTERN)
-        state = 'NOT STARTABLE' if missing else 'STARTED'
-        print(f'fat jar main: {state} (exit {result.returncode})')
+        state = "NOT STARTABLE" if missing else "STARTED"
+        print(f"fat jar main: {state} (exit {result.returncode})")
         for line in quote_output(output):
             print(line)
     else:
-        print(f'fat jar: {MCP_JAR} — NOT BUILT (run ./gw :mcp-server:jar)')
+        print(f"fat jar: {MCP_JAR} — NOT BUILT (run ./gw :mcp-server:jar)")
 
     # ── 7. Verdict ───────────────────────────────────────────────────────────
-    say('Verdict')
+    say("Verdict")
     print(
-        'Read the class listing and the start probes together:\n'
-        '\n'
-        '  tool server main PRESENT + STARTED\n'
-        '      -> the packaged classpath carries everything. Option A: the MCP code lives\n'
-        '         in shared/src/jvmMain, :mcp-server is a thin main(), and the agent gets\n'
-        '         a command that runs from the app\'s own classpath. One runtime, one\n'
-        '         copy of the classes.\n'
-        '\n'
-        '  tool server main ABSENT + desktop main STARTED\n'
-        '      -> the classpath is complete for what the app ships, and the only missing\n'
-        '         piece is the module boundary. Two ways to close it, and the probe\n'
-        '         below says which one is open:\n'
-        '           * move the MCP code into shared/src/jvmMain (option A) — no extra\n'
-        '             bytes in the distribution;\n'
-        '           * package the tool server\'s own fat jar into the distribution\n'
-        '             (option B) — a second copy of the runtime in the download.\n'
-        '\n'
-        '  desktop main NOT ON THE CLASSPATH\n'
-        '      -> the packaged classpath cannot start a second main class at all.\n'
-        '         Option B, and the artifact must be launched with its own classpath.\n'
-        '\n'
-        'The fat-jar probe above decides between the two routes in the middle case.\n'
-        'Record the outcome in\n'
-        'docs/decisions/2026-10-23-acp-client-and-agent-activity.md before implementing\n'
-        'the delivery mechanism. Exactly ONE mechanism is implemented on the strength of\n'
-        'this probe.'
+        "Read the class listing and the start probes together:\n"
+        "\n"
+        "  tool server main PRESENT + STARTED\n"
+        "      -> the packaged classpath carries everything. Option A: the MCP code lives\n"
+        "         in shared/src/jvmMain, :mcp-server is a thin main(), and the agent gets\n"
+        "         a command that runs from the app's own classpath. One runtime, one\n"
+        "         copy of the classes.\n"
+        "\n"
+        "  tool server main ABSENT + desktop main STARTED\n"
+        "      -> the classpath is complete for what the app ships, and the only missing\n"
+        "         piece is the module boundary. Two ways to close it, and the probe\n"
+        "         below says which one is open:\n"
+        "           * move the MCP code into shared/src/jvmMain (option A) — no extra\n"
+        "             bytes in the distribution;\n"
+        "           * package the tool server's own fat jar into the distribution\n"
+        "             (option B) — a second copy of the runtime in the download.\n"
+        "\n"
+        "  desktop main NOT ON THE CLASSPATH\n"
+        "      -> the packaged classpath cannot start a second main class at all.\n"
+        "         Option B, and the artifact must be launched with its own classpath.\n"
+        "\n"
+        "The fat-jar probe above decides between the two routes in the middle case.\n"
+        "Record the outcome in\n"
+        "docs/decisions/2026-10-23-acp-client-and-agent-activity.md before implementing\n"
+        "the delivery mechanism. Exactly ONE mechanism is implemented on the strength of\n"
+        "this probe."
     )
     return 0
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))

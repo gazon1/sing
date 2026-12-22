@@ -44,7 +44,9 @@ def main(argv: list[str]) -> int:
             print(f"  {problem}", file=sys.stderr)
         return 1
     scenarios = report["scenarios"]
-    print("| сценарий | кадров на прогон | janky на прогон | janky, % | p50 сводки | p95 сводки | кадр: медиана | кадр: p95 | сборка |")
+    print(
+        "| сценарий | кадров на прогон | janky на прогон | janky, % | p50 сводки | p95 сводки | кадр: медиана | кадр: p95 | сборка |"
+    )
     print("|---|---|---|---|---|---|---|---|---|")
     for name, what in ROWS:
         scenario = scenarios.get(name)

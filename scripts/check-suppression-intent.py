@@ -75,8 +75,14 @@ from sgate.commands.base import CLEAN, VALIDATION_FAILURE, run
 ROOT = Path(__file__).resolve().parent.parent
 RULE_SOURCES = ROOT / "detekt-rules" / "src" / "main" / "kotlin"
 PROVIDER_SERVICE = (
-    ROOT / "detekt-rules" / "src" / "main" / "resources"
-    / "META-INF" / "services" / "dev.detekt.api.RuleSetProvider"
+    ROOT
+    / "detekt-rules"
+    / "src"
+    / "main"
+    / "resources"
+    / "META-INF"
+    / "services"
+    / "dev.detekt.api.RuleSetProvider"
 )
 
 # Where production code lives. A test double in `test/fakes/` is exempt through
@@ -92,7 +98,7 @@ SOURCE_ROOTS = [
     ROOT / "mcp-server" / "src" / "main" / "kotlin",
 ]
 
-FILE_SUPPRESS = re.compile(r'@file:Suppress\(\s*(?P<body>[^)]*)\)')
+FILE_SUPPRESS = re.compile(r"@file:Suppress\(\s*(?P<body>[^)]*)\)")
 QUOTED = re.compile(r'"([^"]+)"')
 
 
@@ -108,7 +114,9 @@ def custom_rule_ids() -> set[str]:
         return set()
     ids: set[str] = set()
     for path in RULE_SOURCES.rglob("*.kt"):
-        ids.update(re.findall(r'RuleName\(\s*"([A-Za-z0-9_-]+)"\s*\)', path.read_text(encoding="utf-8")))
+        ids.update(
+            re.findall(r'RuleName\(\s*"([A-Za-z0-9_-]+)"\s*\)', path.read_text(encoding="utf-8"))
+        )
     return ids
 
 
@@ -160,7 +168,7 @@ def scan_file_suppressions() -> list[tuple[Path, str, str, int]]:
                     for quoted in QUOTED.findall(match.group("body")):
                         if quoted in ids:
                             block = " ".join(
-                                ln.strip() for ln in lines[index:index + 4] if ln.strip()
+                                ln.strip() for ln in lines[index : index + 4] if ln.strip()
                             )
                             found.append((path, quoted, block, index + 1))
                 in_block_comment = _block_comment_state(lines, index, in_block_comment)
@@ -263,7 +271,7 @@ def cli(ctx: click.Context, list: bool) -> None:
         if state == "justified":
             continue
         errors.append(
-            f"{rel}:{line} — @file:Suppress(\"{rule_id}\") with no reason. "
+            f'{rel}:{line} — @file:Suppress("{rule_id}") with no reason. '
             f"A file-level suppression says nothing in this file is checked, "
             f"including calls nobody has written yet. Put the reason on the line "
             f"below, or add the path to JUSTIFIED_FILE_SUPPRESSIONS in "
@@ -303,8 +311,6 @@ def cli(ctx: click.Context, list: bool) -> None:
         raise ctx.exit(VALIDATION_FAILURE)
 
     click.echo("check-suppression-intent: OK — every file-level custom suppression is justified")
-
-
 
 
 if __name__ == "__main__":

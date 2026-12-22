@@ -70,12 +70,12 @@ def _step_block(text: str) -> str:
     depth = 0
     for index in range(start, len(text)):
         char = text[index]
-        if char == '{':
+        if char == "{":
             depth += 1
-        elif char == '}':
+        elif char == "}":
             depth -= 1
             if depth == 0:
-                return text[start:index + 1]
+                return text[start : index + 1]
     raise AssertionError(f"the block after {key!r} is not closed")
 
 

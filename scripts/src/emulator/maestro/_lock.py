@@ -20,6 +20,7 @@ The lock is a file per serial that names the owning process. A lock whose owner
 is dead is stale and is taken over — a killed run must not lock the device out
 of the next one, which is why the owner is a PID and not a timestamp.
 """
+
 from __future__ import annotations
 
 import errno

@@ -36,7 +36,7 @@ SCRIPT = ROOT / "scripts" / "release" / "wait-for-release-draft.sh"
 EXIT_ABSENT = 3
 
 
-FAKE_GH = r'''#!/usr/bin/env bash
+FAKE_GH = r"""#!/usr/bin/env bash
 # The fake GitHub client. It answers one question — what is the release of
 # this tag — and it records every call so a test can prove that the script
 # under test did not create, delete or edit anything.
@@ -65,7 +65,7 @@ case "$mode" in
   server-error) echo "gh: Server Error (HTTP 500)" >&2; exit 1 ;;
   *) echo "gh: unknown fake state: $mode" >&2; exit 2 ;;
 esac
-'''
+"""
 
 
 class DraftWaitCase(unittest.TestCase):
@@ -99,7 +99,9 @@ class DraftWaitCase(unittest.TestCase):
         self.counter = self.base / "counter"
         self.state.write_text("draft", encoding="utf-8")
 
-    def run_script(self, *args: str, repo: pathlib.Path | None = None, extra_env: dict | None = None):
+    def run_script(
+        self, *args: str, repo: pathlib.Path | None = None, extra_env: dict | None = None
+    ):
         environment = dict(os.environ)
         environment.pop("GITHUB_SHA", None)
         environment["PATH"] = f"{self.bin}{os.pathsep}{environment['PATH']}"

@@ -88,6 +88,7 @@ __all__ = [
     "check_bindings",
 ]
 
+
 @dataclass(frozen=True, slots=True)
 class SpecSource:
     """One directory of authored specs that may carry a ``## Scenario Matrix``.
@@ -305,14 +306,12 @@ def _parse_one(raw: Any, spec_rel: str) -> Declaration:
     if not area:
         problems.append("поле 'area' обязательно (например feature.tasks)")
     elif not _AREA.match(area):
-        problems.append(
-            f"area '{area}' недопустима: ожидается 'feature.<x>' или 'core.<x>'"
-        )
+        problems.append(f"area '{area}' недопустима: ожидается 'feature.<x>' или 'core.<x>'")
     else:
         dirs = _dirs_for(area, group)
         if decl_id and _ID_PATTERN.match(decl_id):
             problems.extend(_check_id_against_dirs(decl_id, dirs))
-        for level in (group.split("/") if group else []):
+        for level in group.split("/") if group else []:
             if not _GROUP_SEGMENT.match(level):
                 problems.append(
                     f"уровень группы '{level}' недопустим: ожидается "
@@ -401,9 +400,6 @@ def extract_declarations(spec_path: Path, repo_root: Path = REPO_ROOT) -> list[D
     return [_parse_one(entry, rel) for entry in entries]
 
 
-
-
-
 def load_declarations(sources: tuple[SpecSource, ...] = SPEC_SOURCES) -> dict[str, Declaration]:
     """Every declaration across every configured source, keyed by scenario id.
 
@@ -427,15 +423,13 @@ def load_declarations(sources: tuple[SpecSource, ...] = SPEC_SOURCES) -> dict[st
             if declaration.id in declarations:
                 first = declarations[declaration.id]
                 errors.append(
-                    f"сценарий '{declaration.id}' объявлен и в {first.spec}, "
-                    f"и в {declaration.spec}"
+                    f"сценарий '{declaration.id}' объявлен и в {first.spec}, и в {declaration.spec}"
                 )
                 continue
             declarations[declaration.id] = declaration
     if errors:
         raise ValidationError(
-            "невалидных объявлений сценариев: "
-            f"{len(errors)}\n  - " + "\n  - ".join(errors)
+            f"невалидных объявлений сценариев: {len(errors)}\n  - " + "\n  - ".join(errors)
         )
     return declarations
 
@@ -548,19 +542,16 @@ def check_bindings(
             )
         if spec.priority != decl.priority:
             problems.append(
-                f"{decl_id}: priority в спеке {decl.priority!r}, "
-                f"в YAML {spec.priority!r}"
+                f"{decl_id}: priority в спеке {decl.priority!r}, в YAML {spec.priority!r}"
             )
         if spec.status.value != decl.status:
             problems.append(
-                f"{decl_id}: status в спеке {decl.status!r}, "
-                f"в YAML {spec.status.value!r}"
+                f"{decl_id}: status в спеке {decl.status!r}, в YAML {spec.status.value!r}"
             )
         declared_targets = tuple(t.value for t in spec.targets)
         if declared_targets != decl.targets:
             problems.append(
-                f"{decl_id}: targets в спеке {list(decl.targets)}, "
-                f"в YAML {list(declared_targets)}"
+                f"{decl_id}: targets в спеке {list(decl.targets)}, в YAML {list(declared_targets)}"
             )
         if not spec.is_claimed:
             problems.append(

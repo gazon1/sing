@@ -86,7 +86,9 @@ class SelectTestPopulationTest(unittest.TestCase):
 
     def test_main_reports_error(self) -> None:
         err = io.StringIO()
-        with mock.patch.dict(os.environ, {"EVENT_NAME": "nope", "GITHUB_OUTPUT": "/tmp/x"}, clear=False):
+        with mock.patch.dict(
+            os.environ, {"EVENT_NAME": "nope", "GITHUB_OUTPUT": "/tmp/x"}, clear=False
+        ):
             with redirect_stderr(err):
                 code = mod.main([])
         self.assertEqual(1, code)

@@ -57,6 +57,7 @@ command at all. A rejected command is a 400 with a JSON body saying why; it is
 never executed. A flow that needs the bridge and does not have it fails with a
 message that says so, rather than passing on its next assertion.
 """
+
 from __future__ import annotations
 
 import json

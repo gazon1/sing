@@ -65,8 +65,7 @@ class TestCount(unittest.TestCase):
             d = pathlib.Path(tmp)
             write_suite(d, "A", tests=10)
             (d / "TEST-other.xml").write_text(
-                '<?xml version="1.0"?><testsuites><testsuite tests="99">'
-                "</testsuite></testsuites>",
+                '<?xml version="1.0"?><testsuites><testsuite tests="99"></testsuite></testsuites>',
                 encoding="utf-8",
             )
             self.assertEqual(ctr.count(d), (1, 10, 0))
@@ -175,8 +174,12 @@ class TestFreshness(unittest.TestCase):
             # Without --require a silent source set is not this job's business; the
             # strict form only bites where the job promised to produce it.
             sys.argv = [
-                "check-test-runs.py", "--quiet",
-                "--require", "shared:jvmTest", "--since", str(time.time()),
+                "check-test-runs.py",
+                "--quiet",
+                "--require",
+                "shared:jvmTest",
+                "--since",
+                str(time.time()),
             ]
             self.assertEqual(ctr.main(), 1)
         finally:
@@ -209,8 +212,12 @@ class TestFreshness(unittest.TestCase):
             for xml in d.glob("*.xml"):
                 os.utime(xml, (old, old))
             sys.argv = [
-                "check-test-runs.py", "--require", "shared:jvmTest",
-                "--since", str(time.time() - 3600), "--quiet",
+                "check-test-runs.py",
+                "--require",
+                "shared:jvmTest",
+                "--since",
+                str(time.time() - 3600),
+                "--quiet",
             ]
             self.assertEqual(ctr.main(), 1)
         finally:
@@ -449,7 +456,7 @@ class ExpectedFastClassesTest(unittest.TestCase):
         self.assertIn("RruleGeneratorTest", found)
 
     def test_unknown_source_set_yields_none_not_an_empty_set(self):
-        """"Out of scope" and "there is nothing to check" must not look alike."""
+        """ "Out of scope" and "there is nothing to check" must not look alike."""
         self.assertIsNone(ctr.expected_fast_classes("no:such-source-set"))
 
 
@@ -516,17 +523,11 @@ class PopulationIncludesSlowTest(unittest.TestCase):
 
     def test_the_manifest_says_the_run_measured_the_slow_population(self):
         self._write_manifest("fast,slow")
-        self.assertTrue(
-            ctr.population_includes_slow("shared:jvmTest", set(), {"SlowTest"})
-        )
+        self.assertTrue(ctr.population_includes_slow("shared:jvmTest", set(), {"SlowTest"}))
 
     def test_the_manifest_says_the_run_measured_the_fast_population(self):
         self._write_manifest("fast")
-        self.assertFalse(
-            ctr.population_includes_slow(
-                "shared:jvmTest", {"SlowTest"}, {"SlowTest"}
-            )
-        )
+        self.assertFalse(ctr.population_includes_slow("shared:jvmTest", {"SlowTest"}, {"SlowTest"}))
 
     def test_without_a_manifest_an_executed_slow_class_is_the_signal(self):
         """The fallback: a declared slow class that produced a report can only
@@ -538,11 +539,7 @@ class PopulationIncludesSlowTest(unittest.TestCase):
         )
 
     def test_without_a_manifest_and_without_a_slow_report_the_population_is_unknown(self):
-        self.assertFalse(
-            ctr.population_includes_slow(
-                "shared:jvmTest", {"FastTest"}, {"SlowTest"}
-            )
-        )
+        self.assertFalse(ctr.population_includes_slow("shared:jvmTest", {"FastTest"}, {"SlowTest"}))
 
 
 class ScannerFailureIsLoudTest(unittest.TestCase):
@@ -704,8 +701,7 @@ class UpdateBaselineTest(unittest.TestCase):
 
     def _write_baseline(self) -> None:
         ctr.BASELINE.write_text(
-            "shared:jvmTest 50 0\n"
-            "shared:testAndroidHostTest 998 0\n",
+            "shared:jvmTest 50 0\nshared:testAndroidHostTest 998 0\n",
             encoding="utf-8",
         )
 

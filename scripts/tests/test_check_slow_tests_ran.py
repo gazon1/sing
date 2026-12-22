@@ -25,12 +25,10 @@ import sys
 import tempfile
 import unittest
 
-MODULE_PATH = (
-    pathlib.Path(__file__).resolve().parent.parent / 'check-slow-tests-ran.py'
-)
-spec = importlib.util.spec_from_file_location('check_slow_tests_ran', MODULE_PATH)
+MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / "check-slow-tests-ran.py"
+spec = importlib.util.spec_from_file_location("check_slow_tests_ran", MODULE_PATH)
 mod = importlib.util.module_from_spec(spec)
-sys.modules['check_slow_tests_ran'] = mod  # must precede exec_module
+sys.modules["check_slow_tests_ran"] = mod  # must precede exec_module
 spec.loader.exec_module(mod)
 
 
@@ -103,39 +101,39 @@ class SlowTestsRanTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self._tmp.name)
-        self.source = self.root / 'shared' / 'src' / 'commonTest' / 'kotlin'
+        self.source = self.root / "shared" / "src" / "commonTest" / "kotlin"
         self.source.mkdir(parents=True)
-        self.results = self.root / 'shared' / 'build' / 'test-results' / 'jvmTest'
+        self.results = self.root / "shared" / "build" / "test-results" / "jvmTest"
         self.results.mkdir(parents=True)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
     def _source(self, name: str, text: str) -> None:
-        (self.source / name).write_text(text, encoding='utf-8')
+        (self.source / name).write_text(text, encoding="utf-8")
 
     def _suite(self, name: str, skipped: int = 0) -> None:
-        (self.results / f'TEST-{name}.xml').write_text(
-            SUITE.format(name=name, skipped=skipped), encoding='utf-8'
+        (self.results / f"TEST-{name}.xml").write_text(
+            SUITE.format(name=name, skipped=skipped), encoding="utf-8"
         )
 
     def test_a_slow_class_without_a_suite_is_a_finding(self) -> None:
-        self._source('SlowTest.kt', SLOW_SOURCE)
+        self._source("SlowTest.kt", SLOW_SOURCE)
 
         problems, checked = mod.find_problems(self.root)
 
-        self.assertEqual(1, len(problems), 'a slow class that did not run is the gap')
-        self.assertIn('SlowTest', problems[0])
-        self.assertEqual(['SlowTest'], checked)
+        self.assertEqual(1, len(problems), "a slow class that did not run is the gap")
+        self.assertIn("SlowTest", problems[0])
+        self.assertEqual(["SlowTest"], checked)
 
     def test_a_slow_class_that_ran_is_clean(self) -> None:
-        self._source('SlowTest.kt', SLOW_SOURCE)
-        self._suite('com.singularity.todo.SlowTest')
+        self._source("SlowTest.kt", SLOW_SOURCE)
+        self._suite("com.singularity.todo.SlowTest")
 
         problems, checked = mod.find_problems(self.root)
 
         self.assertEqual([], problems)
-        self.assertEqual(['SlowTest'], checked)
+        self.assertEqual(["SlowTest"], checked)
 
     def test_a_kotlin_multiplatform_suite_name_is_recognised(self) -> None:
         # A KMP suite is named `<ClassName>[<target>]` — `SlowTest[jvm]` — while
@@ -145,13 +143,13 @@ class SlowTestsRanTest(unittest.TestCase):
         # the CI step failed on every run of the tree it was written to
         # protect. The regression test is here so that the suffix cannot be
         # dropped without a red test.
-        self._source('SlowTest.kt', SLOW_SOURCE)
-        self._suite('com.singularity.todo.SlowTest[jvm]')
+        self._source("SlowTest.kt", SLOW_SOURCE)
+        self._suite("com.singularity.todo.SlowTest[jvm]")
 
         problems, checked = mod.find_problems(self.root)
 
-        self.assertEqual([], problems, 'a KMP suite name is the same class')
-        self.assertEqual(['SlowTest'], checked)
+        self.assertEqual([], problems, "a KMP suite name is the same class")
+        self.assertEqual(["SlowTest"], checked)
 
     def test_a_slow_class_with_a_sub_tag_is_still_slow(self) -> None:
         # Since 2026-10-22 a slow class carries two tags: the primary `slow`,
@@ -161,13 +159,13 @@ class SlowTestsRanTest(unittest.TestCase):
         # gate saw, and 98 of the repository's slow classes read as "not slow":
         # the CI step found 4 of them and failed on every run. The rule is on
         # the presence of the primary tag, not on which annotation is last.
-        self._source('SlowTest.kt', SLOW_SUBTAG_SOURCE)
+        self._source("SlowTest.kt", SLOW_SUBTAG_SOURCE)
 
         problems, checked = mod.find_problems(self.root)
 
-        self.assertEqual(1, len(problems), 'a slow class with a sub-tag is still slow')
-        self.assertIn('SlowTest', problems[0])
-        self.assertEqual(['SlowTest'], checked)
+        self.assertEqual(1, len(problems), "a slow class with a sub-tag is still slow")
+        self.assertIn("SlowTest", problems[0])
+        self.assertEqual(["SlowTest"], checked)
 
     def test_an_aliased_tag_annotation_is_recognised(self) -> None:
         # A file whose short name `Tag` is taken by a domain entity imports the
@@ -176,13 +174,13 @@ class SlowTestsRanTest(unittest.TestCase):
         # real slow classes read as `untagged` — and a class the rule does not
         # know about is a class nobody requires to have run. The Kotlin
         # convention resolves the alias; the scanner now does the same.
-        self._source('SlowTest.kt', ALIASED_TAG_SOURCE)
+        self._source("SlowTest.kt", ALIASED_TAG_SOURCE)
 
         problems, checked = mod.find_problems(self.root)
 
         self.assertEqual(1, len(problems), 'an aliased @Tag("slow") is still slow')
-        self.assertIn('SlowTest', problems[0])
-        self.assertEqual(['SlowTest'], checked)
+        self.assertIn("SlowTest", problems[0])
+        self.assertEqual(["SlowTest"], checked)
 
     def test_a_class_with_only_a_sub_tag_is_not_this_rules_business(self) -> None:
         # The repository's rule is that the primary tag is always there: CI
@@ -191,7 +189,7 @@ class SlowTestsRanTest(unittest.TestCase):
         # requires a class in the report of a run that selects on the primary
         # tag — so a class without one is not this rule's business, and
         # requiring it here would invent a failure another rule already owns.
-        self._source('SlowTest.kt', SUBTAG_ONLY_SOURCE)
+        self._source("SlowTest.kt", SUBTAG_ONLY_SOURCE)
 
         problems, checked = mod.find_problems(self.root)
 
@@ -199,20 +197,20 @@ class SlowTestsRanTest(unittest.TestCase):
         self.assertEqual([], checked)
 
     def test_a_slow_class_whose_tests_were_skipped_is_a_finding(self) -> None:
-        self._source('SlowTest.kt', SLOW_SOURCE)
-        self._suite('com.singularity.todo.SlowTest', skipped=1)
+        self._source("SlowTest.kt", SLOW_SOURCE)
+        self._suite("com.singularity.todo.SlowTest", skipped=1)
 
         problems, _ = mod.find_problems(self.root)
 
         self.assertEqual(1, len(problems))
-        self.assertIn('skipped', problems[0])
+        self.assertIn("skipped", problems[0])
 
     def test_a_fast_class_is_not_this_gates_business(self) -> None:
         # The run floor (`check-test-runs.py`) requires the `fast` classes: they
         # are what a local run executes. Requiring `slow` there would fail every
         # local run, since the absent-`-Ptest.tags` default is
         # `excludeTags("slow")`.
-        self._source('FastTest.kt', FAST_SOURCE)
+        self._source("FastTest.kt", FAST_SOURCE)
 
         problems, checked = mod.find_problems(self.root)
 
@@ -220,13 +218,13 @@ class SlowTestsRanTest(unittest.TestCase):
         self.assertEqual([], checked)
 
     def test_a_missing_report_is_a_finding_not_an_absence(self) -> None:
-        self._source('SlowTest.kt', SLOW_SOURCE)
-        (self.root / 'shared' / 'build' / 'test-results' / 'jvmTest').rmdir()
+        self._source("SlowTest.kt", SLOW_SOURCE)
+        (self.root / "shared" / "build" / "test-results" / "jvmTest").rmdir()
 
         problems, _ = mod.find_problems(self.root)
 
         self.assertEqual(1, len(problems))
-        self.assertIn('no report', problems[0])
+        self.assertIn("no report", problems[0])
 
     def test_a_tree_without_slow_classes_is_clean(self) -> None:
         problems, checked = mod.find_problems(self.root)
@@ -253,7 +251,7 @@ class SlowTestsRanTest(unittest.TestCase):
         self.assertEqual(
             [],
             unmapped,
-            'a slow class in a root the gate does not map is a class nobody checks',
+            "a slow class in a root the gate does not map is a class nobody checks",
         )
 
     # ── the lanes ─────────────────────────────────────────────────────────────
@@ -265,11 +263,11 @@ class SlowTestsRanTest(unittest.TestCase):
         # ordinary lanes do not run it, so asking them for its report would be
         # asking for evidence nobody produced — a gate that fails on a tree
         # that is fine.
-        source = self.root / 'integration-tests' / 'src' / 'test' / 'kotlin'
+        source = self.root / "integration-tests" / "src" / "test" / "kotlin"
         source.mkdir(parents=True)
-        (source / 'SlowTest.kt').write_text(SLOW_SOURCE, encoding='utf-8')
+        (source / "SlowTest.kt").write_text(SLOW_SOURCE, encoding="utf-8")
 
-        problems, checked = mod.find_problems(self.root, 'ordinary')
+        problems, checked = mod.find_problems(self.root, "ordinary")
 
         self.assertEqual([], problems)
         self.assertEqual([], checked)
@@ -278,31 +276,31 @@ class SlowTestsRanTest(unittest.TestCase):
         # The same tree, read by the merge lane: the lane that RUNS the suite
         # is the lane that owes its report. A missing report there is a
         # finding, exactly as it is in the ordinary lane.
-        source = self.root / 'integration-tests' / 'src' / 'test' / 'kotlin'
+        source = self.root / "integration-tests" / "src" / "test" / "kotlin"
         source.mkdir(parents=True)
-        (source / 'SlowTest.kt').write_text(SLOW_SOURCE, encoding='utf-8')
+        (source / "SlowTest.kt").write_text(SLOW_SOURCE, encoding="utf-8")
 
-        problems, checked = mod.find_problems(self.root, 'merge')
+        problems, checked = mod.find_problems(self.root, "merge")
 
         self.assertEqual(1, len(problems))
-        self.assertIn('no report', problems[0])
+        self.assertIn("no report", problems[0])
         self.assertEqual([], checked)
 
     def test_the_merge_lane_is_happy_with_a_report_of_its_own(self) -> None:
-        source = self.root / 'integration-tests' / 'src' / 'test' / 'kotlin'
+        source = self.root / "integration-tests" / "src" / "test" / "kotlin"
         source.mkdir(parents=True)
-        (source / 'SlowTest.kt').write_text(SLOW_SOURCE, encoding='utf-8')
-        results = self.root / 'integration-tests' / 'build' / 'test-results' / 'test'
+        (source / "SlowTest.kt").write_text(SLOW_SOURCE, encoding="utf-8")
+        results = self.root / "integration-tests" / "build" / "test-results" / "test"
         results.mkdir(parents=True)
-        (results / 'TEST-SlowTest.xml').write_text(
-            SUITE.format(name='SlowTest', skipped=0), encoding='utf-8'
+        (results / "TEST-SlowTest.xml").write_text(
+            SUITE.format(name="SlowTest", skipped=0), encoding="utf-8"
         )
 
-        problems, checked = mod.find_problems(self.root, 'merge')
+        problems, checked = mod.find_problems(self.root, "merge")
 
         self.assertEqual([], problems)
-        self.assertEqual(['SlowTest'], checked)
+        self.assertEqual(["SlowTest"], checked)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

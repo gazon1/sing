@@ -105,8 +105,7 @@ def resolve(base: str, version: str) -> str:
             continue
         if not SHA_PATTERN.match(sha):
             raise LockError(
-                f"The tag '{candidate}' of {base} points at '{sha}', "
-                "which is not a commit."
+                f"The tag '{candidate}' of {base} points at '{sha}', which is not a commit."
             )
         return sha
 

@@ -35,7 +35,7 @@ def _load(name: str, filename: str):
     return module
 
 
-usage = _load('mcp_toolbox_usage', 'mcp-toolbox-usage.py')
+usage = _load("mcp_toolbox_usage", "mcp-toolbox-usage.py")
 
 
 def _record(tool: str, outcome: str = "ok", ts: int | None = None, **extra) -> dict:
@@ -141,11 +141,13 @@ class SummaryTest(unittest.TestCase):
     """What the report says about the records it read."""
 
     def test_outcomes_are_counted_per_tool(self):
-        summary = usage.summarize([
-            _record("create_task"),
-            _record("create_task"),
-            _record("create_task", outcome="business_error", errorCode="validation"),
-        ])
+        summary = usage.summarize(
+            [
+                _record("create_task"),
+                _record("create_task"),
+                _record("create_task", outcome="business_error", errorCode="validation"),
+            ]
+        )
 
         entry = summary["create_task"]
         self.assertEqual(3, entry["calls"])
@@ -159,10 +161,12 @@ class SummaryTest(unittest.TestCase):
         that said every tool in the toolbox failed, every time, and said it
         confidently. The contract test caught it against a real record.
         """
-        summary = usage.summarize([
-            _record("create_task", outcome="OK"),
-            _record("create_task", outcome="BUSINESS_ERROR"),
-        ])
+        summary = usage.summarize(
+            [
+                _record("create_task", outcome="OK"),
+                _record("create_task", outcome="BUSINESS_ERROR"),
+            ]
+        )
 
         entry = summary["create_task"]
         self.assertEqual(1, entry["ok"])
@@ -176,11 +180,13 @@ class SummaryTest(unittest.TestCase):
         confident statement about a vocabulary it has not read. A future outcome —
         or a typo — has to be counted separately and named.
         """
-        summary = usage.summarize([
-            _record("create_task", outcome="OK"),
-            _record("create_task", outcome="CANCELLED"),
-            _record("create_task", outcome="CANCELLED"),
-        ])
+        summary = usage.summarize(
+            [
+                _record("create_task", outcome="OK"),
+                _record("create_task", outcome="CANCELLED"),
+                _record("create_task", outcome="CANCELLED"),
+            ]
+        )
 
         entry = summary["create_task"]
         self.assertEqual(1, entry["ok"])
@@ -240,11 +246,13 @@ class PolicyTest(unittest.TestCase):
 
     def test_the_error_rate_is_a_share_of_the_calls(self):
         """Three errors beside three calls is a division a reader may not do."""
-        summary = usage.summarize([
-            _record("create_task"),
-            _record("create_task"),
-            _record("create_task", outcome="business_error", errorCode="validation"),
-        ])
+        summary = usage.summarize(
+            [
+                _record("create_task"),
+                _record("create_task"),
+                _record("create_task", outcome="business_error", errorCode="validation"),
+            ]
+        )
 
         self.assertEqual(33.3, summary["create_task"]["errorRate"])
 
@@ -310,8 +318,14 @@ class RegistryTest(unittest.TestCase):
     def _report(self, registry) -> str:
         records, malformed, files, unknown, outside = usage.read_records(self.dir, None)
         return usage.render(
-            usage.summarize(records), registry, malformed, files, len(records), None,
-            unknown, outside,
+            usage.summarize(records),
+            registry,
+            malformed,
+            files,
+            len(records),
+            None,
+            unknown,
+            outside,
         )
 
     def test_a_registered_tool_that_was_never_called_is_named(self):
@@ -361,10 +375,12 @@ class RegistryTest(unittest.TestCase):
     def test_an_entry_that_does_not_match_its_version_is_counted(self):
         """A string in a version 1 list is a defect, and a defect is counted."""
         (self.dir / "registry.json").write_text(
-            json.dumps({
-                "schemaVersion": 1,
-                "registeredTools": [{"name": "create_task"}, "list_tasks"],
-            }),
+            json.dumps(
+                {
+                    "schemaVersion": 1,
+                    "registeredTools": [{"name": "create_task"}, "list_tasks"],
+                }
+            ),
             encoding="utf-8",
         )
 
@@ -378,10 +394,12 @@ class RegistryTest(unittest.TestCase):
     def test_a_registry_of_an_unknown_version_is_not_read(self):
         """Its fields may mean something else, so the tool list is not read at all."""
         (self.dir / "registry.json").write_text(
-            json.dumps({
-                "schemaVersion": 99,
-                "registeredTools": [{"name": "create_task"}],
-            }),
+            json.dumps(
+                {
+                    "schemaVersion": 99,
+                    "registeredTools": [{"name": "create_task"}],
+                }
+            ),
             encoding="utf-8",
         )
 

@@ -177,18 +177,14 @@ class RoutingContractTest(unittest.TestCase):
 
     def test_the_events_of_ci_are_preserved(self) -> None:
         events = triggers(self.ci)
-        self.assertEqual(
-            ["pull_request", "push", "schedule", "workflow_dispatch"], sorted(events)
-        )
+        self.assertEqual(["pull_request", "push", "schedule", "workflow_dispatch"], sorted(events))
         self.assertEqual(["dev", "main"], events["push"]["branches"])
         self.assertEqual(["dev", "main"], events["pull_request"]["branches"])
         self.assertEqual(
             ["opened", "synchronize", "reopened", "edited"],
             events["pull_request"]["types"],
         )
-        self.assertEqual(
-            [{"cron": "0 1 * * *"}, {"cron": "0 6 * * 0"}], events["schedule"]
-        )
+        self.assertEqual([{"cron": "0 1 * * *"}, {"cron": "0 6 * * 0"}], events["schedule"])
 
     def test_the_manual_inputs_of_ci_are_preserved(self) -> None:
         inputs = triggers(self.ci)["workflow_dispatch"]["inputs"]
@@ -278,8 +274,7 @@ class SecurityContractTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.documents = {
-            path.name: workflow_document(path)
-            for path in sorted(WORKFLOWS_DIR.glob("*.yml"))
+            path.name: workflow_document(path) for path in sorted(WORKFLOWS_DIR.glob("*.yml"))
         }
 
     def test_every_third_party_action_is_pinned_to_a_commit(self) -> None:

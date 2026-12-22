@@ -151,7 +151,9 @@ class FakeRepo:
         (self.root / ".github" / "workflows").mkdir(parents=True)
         (self.root / "scripts").mkdir()
         (self.root / "config" / "test-profiles.properties").write_text(profiles, encoding="utf-8")
-        (self.root / "config" / "test-populations.properties").write_text(populations, encoding="utf-8")
+        (self.root / "config" / "test-populations.properties").write_text(
+            populations, encoding="utf-8"
+        )
         (self.root / "settings.gradle.kts").write_text(settings, encoding="utf-8")
         (self.root / ".github" / "workflows" / "ci.yml").write_text(workflow, encoding="utf-8")
         (self.root / ".github" / "workflows" / "supabase-migrations.yml").write_text(
@@ -165,7 +167,9 @@ class FakeRepo:
         # would say nothing at all.
         for module, sets in (source_sets or DEFAULT_SOURCE_SETS).items():
             for name in sets:
-                (self.root / module.replace(":", "/") / "src" / name).mkdir(parents=True, exist_ok=True)
+                (self.root / module.replace(":", "/") / "src" / name).mkdir(
+                    parents=True, exist_ok=True
+                )
         self._saved_globals: dict[str, object] | None = None
 
     def point_the_gate_at(self) -> None:
@@ -273,7 +277,8 @@ class ProfilesGateTest(unittest.TestCase):
 
     def test_a_task_that_runs_and_is_declared_nowhere_is_a_finding(self) -> None:
         workflow = WORKFLOW.replace(
-            ":shared:jvmTest :desktopApp:test", ":shared:jvmTest :desktopApp:test :core-domain:jvmTest"
+            ":shared:jvmTest :desktopApp:test",
+            ":shared:jvmTest :desktopApp:test :core-domain:jvmTest",
         )
         settings = SETTINGS + 'include(":core-domain")\n'
         source_sets = dict(DEFAULT_SOURCE_SETS, **{"core-domain": ("jvmTest",)})
@@ -369,11 +374,14 @@ class ProfilesGateTest(unittest.TestCase):
         )
 
     def test_a_workflow_may_not_carry_its_own_expectations(self) -> None:
-        workflow = WORKFLOW + """\
+        workflow = (
+            WORKFLOW
+            + """\
       - name: index
         run: |
           python3 scripts/test-evidence.py --profile fast --expect shared:jvmTest
 """
+        )
         violations = FakeRepo(workflow=workflow).violations()
         self.assertTrue(
             any("--expect" in v for v in violations),
@@ -381,11 +389,14 @@ class ProfilesGateTest(unittest.TestCase):
         )
 
     def test_a_workflow_may_not_carry_its_own_glob_override(self) -> None:
-        workflow = WORKFLOW + """\
+        workflow = (
+            WORKFLOW
+            + """\
       - name: index
         run: |
           python3 scripts/test-evidence.py --profile fast --glob "**/build/test-results/**/*.xml"
 """
+        )
         violations = FakeRepo(workflow=workflow).violations()
         self.assertTrue(
             any("--glob" in v for v in violations),
@@ -393,11 +404,14 @@ class ProfilesGateTest(unittest.TestCase):
         )
 
     def test_a_workflow_glob_override_is_detected_with_equals_syntax(self) -> None:
-        workflow = WORKFLOW + """\
+        workflow = (
+            WORKFLOW
+            + """\
       - name: index
         run: |
           python3 scripts/test-evidence.py --profile fast --glob="**/build/test-results/**/*.xml"
 """
+        )
         violations = FakeRepo(workflow=workflow).violations()
         self.assertTrue(
             any("--glob" in v for v in violations),
@@ -407,11 +421,14 @@ class ProfilesGateTest(unittest.TestCase):
     def test_a_workflow_may_mention_glob_for_another_tool(self) -> None:
         # The rule targets manual overrides of the evidence reporter, not every
         # --glob flag in a workflow.
-        workflow = WORKFLOW + """\
+        workflow = (
+            WORKFLOW
+            + """\
       - name: index
         run: |
           python3 scripts/other-tool.py --glob "**/*.xml"
 """
+        )
         violations = FakeRepo(workflow=workflow).violations()
         self.assertFalse(
             any("--glob" in v for v in violations),
@@ -419,12 +436,15 @@ class ProfilesGateTest(unittest.TestCase):
         )
 
     def test_a_comment_mentioning_glob_is_not_a_violation(self) -> None:
-        workflow = WORKFLOW + """\
+        workflow = (
+            WORKFLOW
+            + """\
       - name: index
         # python3 scripts/test-evidence.py --profile fast --glob "**/build/test-results/**/*.xml"
         run: |
           python3 scripts/test-evidence.py --profile fast
 """
+        )
         violations = FakeRepo(workflow=workflow).violations()
         self.assertFalse(
             any("--glob" in v for v in violations),
@@ -568,7 +588,9 @@ class EvidenceConditionTest(unittest.TestCase):
         mod.wg.load_populations.cache_clear()
 
     def _workflow(self, condition: str) -> str:
-        return WORKFLOW + f"""\
+        return (
+            WORKFLOW
+            + f"""\
       - name: Upload JUnit results
         if: ${{{{ {condition} }}}}
         uses: actions/upload-artifact@v7
@@ -576,6 +598,7 @@ class EvidenceConditionTest(unittest.TestCase):
           name: junit-results-${{{{ github.run_id }}}}
           path: shared/build/test-results/**/*.xml
 """
+        )
 
     def test_a_cancelled_job_must_not_throw_its_evidence_away(self) -> None:
         violations = FakeRepo(workflow=self._workflow("!cancelled()")).violations()
@@ -585,13 +608,16 @@ class EvidenceConditionTest(unittest.TestCase):
         )
 
     def test_an_upload_without_a_condition_is_a_finding(self) -> None:
-        workflow = WORKFLOW + """\
+        workflow = (
+            WORKFLOW
+            + """\
       - name: Upload JUnit results
         uses: actions/upload-artifact@v7
         with:
           name: junit-results
           path: shared/build/test-results/**/*.xml
 """
+        )
         violations = FakeRepo(workflow=workflow).violations()
         self.assertTrue(
             any("always()" in v for v in violations),
@@ -609,7 +635,9 @@ class EvidenceConditionTest(unittest.TestCase):
         # The upload runs under `always()`, so the report it looks for may
         # never have been written — and a job cancelled before that would be
         # reported as a failure of the upload instead of as the cancellation.
-        workflow = WORKFLOW + """\
+        workflow = (
+            WORKFLOW
+            + """\
       - name: Upload JUnit results
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
@@ -618,6 +646,7 @@ class EvidenceConditionTest(unittest.TestCase):
           path: shared/build/test-results/**/*.xml
           if-no-files-found: error
 """
+        )
         violations = FakeRepo(workflow=workflow).violations()
         self.assertTrue(
             any("if-no-files-found" in v for v in violations),
@@ -625,7 +654,9 @@ class EvidenceConditionTest(unittest.TestCase):
         )
 
     def test_an_upload_that_warns_about_a_missing_report_is_not_a_finding(self) -> None:
-        workflow = WORKFLOW + """\
+        workflow = (
+            WORKFLOW
+            + """\
       - name: Upload JUnit results
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
@@ -634,6 +665,7 @@ class EvidenceConditionTest(unittest.TestCase):
           path: shared/build/test-results/**/*.xml
           if-no-files-found: warn
 """
+        )
         violations = FakeRepo(workflow=workflow).violations()
         self.assertFalse(
             any("if-no-files-found" in v for v in violations),

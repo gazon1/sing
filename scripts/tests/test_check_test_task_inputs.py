@@ -15,14 +15,14 @@ import sys
 import tempfile
 import unittest
 
-SCRIPT = pathlib.Path(__file__).resolve().parent.parent / 'check-test-task-inputs.py'
+SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "check-test-task-inputs.py"
 #: The gate imports `sgate`; the suite runs it against *this* checkout, so the
 #: fixture does too. Without this the fixture would import whichever `sgate`
 #: happens to be installed on the machine — a different tree under the same
 #: package name, and one that can be missing a module this gate needs.
-PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent.parent / 'src'
+PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent.parent / "src"
 
-GOOD = '''
+GOOD = """
 // no external roots: the module only points at its own source
 tasks.withType<Test>().configureEach {
     systemProperty(
@@ -30,18 +30,18 @@ tasks.withType<Test>().configureEach {
         layout.projectDirectory.dir("src/commonMain/kotlin").asFile.absolutePath,
     )
 }
-'''
+"""
 
-UNDECLARED_EXTERNAL_ROOT = '''
+UNDECLARED_EXTERNAL_ROOT = """
 tasks.withType<Test>().configureEach {
     systemProperty(
         "maestroRoot",
         layout.projectDirectory.dir("../Maestro/flows").asFile.absolutePath,
     )
 }
-'''
+"""
 
-DECLARED_EXTERNAL_ROOT = '''
+DECLARED_EXTERNAL_ROOT = """
 tasks.withType<Test>().configureEach {
     systemProperty(
         "maestroRoot",
@@ -51,11 +51,11 @@ tasks.withType<Test>().configureEach {
         .withPropertyName("maestroFlows")
         .withPathSensitivity(PathSensitivity.RELATIVE)
 }
-'''
+"""
 
 # An ancestor directory covers the root: declaring `../Maestro` satisfies a root that
 # points at `../Maestro/flows`.
-ANCESTOR_COVERS_ROOT = '''
+ANCESTOR_COVERS_ROOT = """
 tasks.withType<Test>().configureEach {
     systemProperty(
         "maestroRoot",
@@ -65,11 +65,11 @@ tasks.withType<Test>().configureEach {
         .withPropertyName("maestro")
         .withPathSensitivity(PathSensitivity.RELATIVE)
 }
-'''
+"""
 
 # Sibling path: declared, but not the tree the root resolves to. Must still fail, or the
 # gate would pass on any input existing at all.
-DECLARED_SIBLING = '''
+DECLARED_SIBLING = """
 tasks.withType<Test>().configureEach {
     systemProperty(
         "maestroRoot",
@@ -79,22 +79,22 @@ tasks.withType<Test>().configureEach {
         .withPropertyName("wrongTree")
         .withPathSensitivity(PathSensitivity.RELATIVE)
 }
-'''
+"""
 
 # A repo-relative root: `rootProject.layout.projectDirectory` is the repository, not the
 # module. The string contains `layout.projectDirectory` as a substring, so a parser that
 # takes the shorter base reads it as module-relative — resolves the root INSIDE the
 # module, sees a root that needs no declaration, and skips the tree entirely.
-REPO_RELATIVE_ROOT = '''
+REPO_RELATIVE_ROOT = """
 tasks.withType<Test>().configureEach {
     systemProperty(
         "coreDomain.root",
         rootProject.layout.projectDirectory.dir("core-domain/src/commonMain/kotlin").asFile.absolutePath,
     )
 }
-'''
+"""
 
-DECLARED_REPO_RELATIVE_ROOT = '''
+DECLARED_REPO_RELATIVE_ROOT = """
 tasks.withType<Test>().configureEach {
     systemProperty(
         "coreDomain.root",
@@ -104,7 +104,7 @@ tasks.withType<Test>().configureEach {
         .withPropertyName("coreDomainSources")
         .withPathSensitivity(PathSensitivity.RELATIVE)
 }
-'''
+"""
 
 
 def run_gate(files: dict[str, str]) -> tuple[int, str]:
@@ -118,7 +118,7 @@ def run_gate(files: dict[str, str]) -> tuple[int, str]:
     """
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
-        script_dest = root / 'scripts' / 'check-test-task-inputs.py'
+        script_dest = root / "scripts" / "check-test-task-inputs.py"
         script_dest.parent.mkdir(parents=True, exist_ok=True)
         script_dest.write_text(SCRIPT.read_text())
         script_dest.chmod(0o755)
@@ -128,8 +128,10 @@ def run_gate(files: dict[str, str]) -> tuple[int, str]:
             path.write_text(content)
         proc = subprocess.run(
             [sys.executable, str(script_dest)],
-            capture_output=True, text=True, cwd=root,
-            env={'PATH': '/usr/bin:/bin', 'PYTHONPATH': str(PACKAGE_ROOT)},
+            capture_output=True,
+            text=True,
+            cwd=root,
+            env={"PATH": "/usr/bin:/bin", "PYTHONPATH": str(PACKAGE_ROOT)},
         )
         return proc.returncode, proc.stdout + proc.stderr
 
@@ -138,26 +140,26 @@ class RootIsADeclaredInput(unittest.TestCase):
     """The rule: a root outside the module must be covered by a declared input."""
 
     def test_external_root_without_a_declared_input_fails(self):
-        code, out = run_gate({'shared/build.gradle.kts': UNDECLARED_EXTERNAL_ROOT})
+        code, out = run_gate({"shared/build.gradle.kts": UNDECLARED_EXTERNAL_ROOT})
         self.assertEqual(code, 1, out)
-        self.assertIn('maestroRoot', out)
-        self.assertIn('Maestro/flows', out)
+        self.assertIn("maestroRoot", out)
+        self.assertIn("Maestro/flows", out)
 
     def test_external_root_with_a_declared_input_passes(self):
-        code, out = run_gate({'shared/build.gradle.kts': DECLARED_EXTERNAL_ROOT})
+        code, out = run_gate({"shared/build.gradle.kts": DECLARED_EXTERNAL_ROOT})
         self.assertEqual(code, 0, out)
 
     def test_ancestor_directory_counts_as_covering(self):
-        code, out = run_gate({'shared/build.gradle.kts': ANCESTOR_COVERS_ROOT})
+        code, out = run_gate({"shared/build.gradle.kts": ANCESTOR_COVERS_ROOT})
         self.assertEqual(code, 0, out)
 
     def test_a_declared_but_unrelated_tree_does_not_count(self):
-        code, out = run_gate({'shared/build.gradle.kts': DECLARED_SIBLING})
+        code, out = run_gate({"shared/build.gradle.kts": DECLARED_SIBLING})
         self.assertEqual(code, 1, out)
-        self.assertIn('maestroRoot', out)
+        self.assertIn("maestroRoot", out)
 
     def test_a_root_inside_the_module_needs_no_declaration(self):
-        code, out = run_gate({'shared/build.gradle.kts': GOOD})
+        code, out = run_gate({"shared/build.gradle.kts": GOOD})
         self.assertEqual(code, 0, out)
 
     def test_a_repo_relative_root_without_a_declared_input_fails(self):
@@ -168,13 +170,13 @@ class RootIsADeclaredInput(unittest.TestCase):
         so a parser that takes the shorter base resolves the root INSIDE the module and
         concludes that no declaration is needed. The tree is never checked.
         """
-        code, out = run_gate({'shared/build.gradle.kts': REPO_RELATIVE_ROOT})
+        code, out = run_gate({"shared/build.gradle.kts": REPO_RELATIVE_ROOT})
         self.assertEqual(code, 1, out)
-        self.assertIn('coreDomain.root', out)
-        self.assertIn('core-domain/src/commonMain/kotlin', out)
+        self.assertIn("coreDomain.root", out)
+        self.assertIn("core-domain/src/commonMain/kotlin", out)
 
     def test_a_repo_relative_root_with_a_declared_input_passes(self):
-        code, out = run_gate({'shared/build.gradle.kts': DECLARED_REPO_RELATIVE_ROOT})
+        code, out = run_gate({"shared/build.gradle.kts": DECLARED_REPO_RELATIVE_ROOT})
         self.assertEqual(code, 0, out)
 
 
@@ -191,8 +193,8 @@ class TheGateIsNotVacuous(unittest.TestCase):
         proc = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
         out = proc.stdout + proc.stderr
         self.assertEqual(proc.returncode, 0, out)
-        self.assertNotIn('checked 0 external roots', out)
-        match = re.search(r'OK — (\d+) external root', out)
+        self.assertNotIn("checked 0 external roots", out)
+        match = re.search(r"OK — (\d+) external root", out)
         self.assertIsNotNone(match, out)
         self.assertGreaterEqual(int(match.group(1)), 1, out)
 
@@ -202,22 +204,24 @@ class TheGateIsNotVacuous(unittest.TestCase):
         This is the fixture for a broken parser: the declarations exist, the gate simply
         stops matching them. It has to fail rather than report a clean tree.
         """
-        code, out = run_gate({'shared/build.gradle.kts': 'tasks.withType<Test>() {}\n'})
+        code, out = run_gate({"shared/build.gradle.kts": "tasks.withType<Test>() {}\n"})
         self.assertEqual(code, 1, out)
-        self.assertIn('proves nothing', out)
+        self.assertIn("proves nothing", out)
 
     def test_a_non_path_system_property_is_not_treated_as_a_root(self):
         """A boolean or tag property is not this gate's business."""
-        code, out = run_gate({
-            'shared/build.gradle.kts': (
-                'systemProperty("junit.jupiter.execution.parallel.enabled", "true")\n'
-            ),
-        })
+        code, out = run_gate(
+            {
+                "shared/build.gradle.kts": (
+                    'systemProperty("junit.jupiter.execution.parallel.enabled", "true")\n'
+                ),
+            }
+        )
         # No path properties at all → the guard fires, because the gate has nothing to say
         # about this tree and must not pretend otherwise.
         self.assertEqual(code, 1, out)
-        self.assertIn('proves nothing', out)
+        self.assertIn("proves nothing", out)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

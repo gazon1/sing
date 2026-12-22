@@ -22,7 +22,7 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-HOOKS = ROOT / '.githooks'
+HOOKS = ROOT / ".githooks"
 
 #: Stands in for `scripts/setup-gradle-home.py`. It records the tree it ran in
 #: and the git variables it inherited, and prints the home it would have set up.
@@ -48,36 +48,36 @@ print('/tmp/gradle-home')
 
 class LifecycleHookTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix='lifecycle-hooks-'))
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="lifecycle-hooks-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.repo = self.tmp / 'repo'
+        self.repo = self.tmp / "repo"
         self.repo.mkdir()
-        self.calls = self.tmp / 'calls.txt'
-        self.env_log = self.tmp / 'env.txt'
+        self.calls = self.tmp / "calls.txt"
+        self.env_log = self.tmp / "env.txt"
 
-        self._git('init', '-q', '-b', 'main', cwd=self.repo)
-        self._git('config', 'user.email', 'hooks@example.com', cwd=self.repo)
-        self._git('config', 'user.name', 'Hooks Test', cwd=self.repo)
-        self._git('config', 'commit.gpgsign', 'false', cwd=self.repo)
-        self._git('config', 'core.hooksPath', '.githooks', cwd=self.repo)
+        self._git("init", "-q", "-b", "main", cwd=self.repo)
+        self._git("config", "user.email", "hooks@example.com", cwd=self.repo)
+        self._git("config", "user.name", "Hooks Test", cwd=self.repo)
+        self._git("config", "commit.gpgsign", "false", cwd=self.repo)
+        self._git("config", "core.hooksPath", ".githooks", cwd=self.repo)
 
-        self._copy(HOOKS / 'post-checkout', self.repo / '.githooks' / 'post-checkout')
+        self._copy(HOOKS / "post-checkout", self.repo / ".githooks" / "post-checkout")
         self._copy(
-            ROOT / 'scripts' / 'hooks' / 'post-checkout-tasks.sh',
-            self.repo / 'scripts' / 'hooks' / 'post-checkout-tasks.sh',
+            ROOT / "scripts" / "hooks" / "post-checkout-tasks.sh",
+            self.repo / "scripts" / "hooks" / "post-checkout-tasks.sh",
         )
         self._copy(
-            ROOT / 'scripts' / 'src' / 'sgate' / 'gatekit' / 'gitenv.py',
-            self.repo / 'scripts' / 'src' / 'sgate' / 'gatekit' / 'gitenv.py',
+            ROOT / "scripts" / "src" / "sgate" / "gatekit" / "gitenv.py",
+            self.repo / "scripts" / "src" / "sgate" / "gatekit" / "gitenv.py",
         )
-        recorder = self.repo / 'scripts' / 'setup-gradle-home.py'
+        recorder = self.repo / "scripts" / "setup-gradle-home.py"
         recorder.parent.mkdir(parents=True, exist_ok=True)
-        recorder.write_text(RECORDER, encoding='utf-8')
+        recorder.write_text(RECORDER, encoding="utf-8")
         recorder.chmod(0o755)
 
-        (self.repo / 'README.md').write_text('fixture\n', encoding='utf-8')
-        self._git('add', '-A', cwd=self.repo)
-        self._git('commit', '-q', '-m', 'seed', cwd=self.repo)
+        (self.repo / "README.md").write_text("fixture\n", encoding="utf-8")
+        self._git("add", "-A", cwd=self.repo)
+        self._git("commit", "-q", "-m", "seed", cwd=self.repo)
 
     def _copy(self, source: pathlib.Path, target: pathlib.Path) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -86,13 +86,13 @@ class LifecycleHookTest(unittest.TestCase):
 
     def _env(self, cwd: pathlib.Path, **updates: str) -> dict[str, str]:
         env = dict(os.environ)
-        for name in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR'):
+        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
             env.pop(name, None)
-        env['GIT_CEILING_DIRECTORIES'] = str(self.tmp)
-        env['GIT_AUTHOR_NAME'] = env['GIT_COMMITTER_NAME'] = 'Hooks Test'
-        env['GIT_AUTHOR_EMAIL'] = env['GIT_COMMITTER_EMAIL'] = 'hooks@example.com'
-        env['SETUP_LOG'] = str(self.calls)
-        env['ENV_LOG'] = str(self.env_log)
+        env["GIT_CEILING_DIRECTORIES"] = str(self.tmp)
+        env["GIT_AUTHOR_NAME"] = env["GIT_COMMITTER_NAME"] = "Hooks Test"
+        env["GIT_AUTHOR_EMAIL"] = env["GIT_COMMITTER_EMAIL"] = "hooks@example.com"
+        env["SETUP_LOG"] = str(self.calls)
+        env["ENV_LOG"] = str(self.env_log)
         env.update(updates)
         return env
 
@@ -104,7 +104,7 @@ class LifecycleHookTest(unittest.TestCase):
         check: bool = True,
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            ['git', *args],
+            ["git", *args],
             cwd=cwd,
             capture_output=True,
             text=True,
@@ -117,23 +117,23 @@ class LifecycleHookTest(unittest.TestCase):
             return []
         return [
             pathlib.Path(line)
-            for line in self.calls.read_text(encoding='utf-8').splitlines()
+            for line in self.calls.read_text(encoding="utf-8").splitlines()
             if line
         ]
 
     def test_a_branch_checkout_provisions_the_gradle_home(self):
-        self._git('checkout', '-q', '-b', 'next', cwd=self.repo)
+        self._git("checkout", "-q", "-b", "next", cwd=self.repo)
 
         trees = self._recorded_trees()
         self.assertEqual(1, len(trees), trees)
         self.assertEqual(self.repo.resolve(), trees[0].resolve())
 
     def test_a_checkout_in_a_linked_worktree_provisions_its_own_home(self):
-        worktree = self.tmp / 'worktree'
-        self._git('worktree', 'add', '-q', '--detach', str(worktree), 'HEAD', cwd=self.repo)
+        worktree = self.tmp / "worktree"
+        self._git("worktree", "add", "-q", "--detach", str(worktree), "HEAD", cwd=self.repo)
         self.calls.unlink(missing_ok=True)
 
-        self._git('checkout', '-q', '-b', 'linked', cwd=worktree)
+        self._git("checkout", "-q", "-b", "linked", cwd=worktree)
 
         trees = self._recorded_trees()
         self.assertEqual(1, len(trees), trees)
@@ -143,34 +143,36 @@ class LifecycleHookTest(unittest.TestCase):
         """Git's third argument is 0 for a file checkout: that is not branch work."""
         self.calls.unlink(missing_ok=True)
 
-        self._git('checkout', '-q', '--', 'README.md', cwd=self.repo)
+        self._git("checkout", "-q", "--", "README.md", cwd=self.repo)
 
         self.assertEqual([], self._recorded_trees())
 
     def test_a_new_worktree_says_where_its_gradle_home_is(self):
-        worktree = self.tmp / 'worktree'
+        worktree = self.tmp / "worktree"
 
-        result = self._git('worktree', 'add', '-q', '--detach', str(worktree), 'HEAD', cwd=self.repo)
+        result = self._git(
+            "worktree", "add", "-q", "--detach", str(worktree), "HEAD", cwd=self.repo
+        )
 
-        self.assertIn('new worktree', result.stdout + result.stderr)
+        self.assertIn("new worktree", result.stdout + result.stderr)
 
     def test_a_foreign_git_environment_cannot_redirect_the_hook(self):
-        outer = self.tmp / 'outer'
+        outer = self.tmp / "outer"
         outer.mkdir()
-        self._git('init', '-q', '-b', 'main', cwd=outer)
+        self._git("init", "-q", "-b", "main", cwd=outer)
         env = self._env(
             self.repo,
-            GIT_DIR=str(outer / '.git'),
+            GIT_DIR=str(outer / ".git"),
             GIT_WORK_TREE=str(outer),
-            GIT_INDEX_FILE=str(outer / '.git' / 'index'),
-            GIT_COMMON_DIR=str(outer / '.git'),
-            GIT_OBJECT_DIRECTORY=str(outer / '.git' / 'objects'),
-            GIT_ALTERNATE_OBJECT_DIRECTORIES=str(outer / '.git' / 'objects'),
-            GIT_QUARANTINE_PATH=str(outer / '.git' / 'quarantine'),
+            GIT_INDEX_FILE=str(outer / ".git" / "index"),
+            GIT_COMMON_DIR=str(outer / ".git"),
+            GIT_OBJECT_DIRECTORY=str(outer / ".git" / "objects"),
+            GIT_ALTERNATE_OBJECT_DIRECTORIES=str(outer / ".git" / "objects"),
+            GIT_QUARANTINE_PATH=str(outer / ".git" / "quarantine"),
         )
 
         result = subprocess.run(
-            [str(self.repo / '.githooks' / 'post-checkout'), 'old', 'new', '1'],
+            [str(self.repo / ".githooks" / "post-checkout"), "old", "new", "1"],
             cwd=self.repo,
             capture_output=True,
             text=True,
@@ -182,28 +184,28 @@ class LifecycleHookTest(unittest.TestCase):
         trees = self._recorded_trees()
         self.assertEqual(1, len(trees), trees)
         self.assertEqual(self.repo.resolve(), trees[0].resolve())
-        self.assertEqual('', self._git('status', '--short', cwd=outer).stdout)
+        self.assertEqual("", self._git("status", "--short", cwd=outer).stdout)
         # Nothing that names a repository reaches the child command: the
         # cleanup happens before the first git call, not after it.
-        seen = self.env_log.read_text(encoding='utf-8').split()
+        seen = self.env_log.read_text(encoding="utf-8").split()
         for name in (
-            'GIT_DIR',
-            'GIT_WORK_TREE',
-            'GIT_INDEX_FILE',
-            'GIT_COMMON_DIR',
-            'GIT_OBJECT_DIRECTORY',
-            'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-            'GIT_QUARANTINE_PATH',
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_QUARANTINE_PATH",
         ):
             self.assertFalse(
-                any(line.startswith(f'{name}=') for line in seen),
-                f'{name} reached the child command: {seen}',
+                any(line.startswith(f"{name}=") for line in seen),
+                f"{name} reached the child command: {seen}",
             )
 
     def test_the_hook_does_not_regenerate_the_decisions_digest(self):
         """The digest is generated documentation, not a prerequisite for a checkout."""
-        tasks = (ROOT / 'scripts' / 'hooks' / 'post-checkout-tasks.sh').read_text(encoding='utf-8')
-        self.assertNotIn('refresh-decisions-digest', tasks)
+        tasks = (ROOT / "scripts" / "hooks" / "post-checkout-tasks.sh").read_text(encoding="utf-8")
+        self.assertNotIn("refresh-decisions-digest", tasks)
 
     def test_running_the_hook_again_is_safe(self):
         """A checkout that runs twice is two checkouts, not a broken one.
@@ -212,10 +214,10 @@ class LifecycleHookTest(unittest.TestCase):
         proves that of the script); this is the hook around it: run again, and
         the checkout still succeeds.
         """
-        hook = str(self.repo / '.githooks' / 'post-checkout')
+        hook = str(self.repo / ".githooks" / "post-checkout")
         for _ in range(2):
             result = subprocess.run(
-                [hook, 'old', 'new', '1'],
+                [hook, "old", "new", "1"],
                 cwd=self.repo,
                 capture_output=True,
                 text=True,
@@ -225,7 +227,7 @@ class LifecycleHookTest(unittest.TestCase):
             self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
         self.assertEqual(2, len(self._recorded_trees()))
-        self.assertEqual('', self._git('status', '--short', cwd=self.repo).stdout)
+        self.assertEqual("", self._git("status", "--short", cwd=self.repo).stdout)
 
     def test_a_failed_gradle_home_setup_leaves_the_checkout_alive(self):
         """A failed optimisation must not fail the checkout.
@@ -235,18 +237,18 @@ class LifecycleHookTest(unittest.TestCase):
         contract; a checkout that fails because a home could not be built is
         a broken repository.
         """
-        failing = self.repo / 'scripts' / 'setup-gradle-home.py'
+        failing = self.repo / "scripts" / "setup-gradle-home.py"
         failing.write_text(
-            '#!/usr/bin/env python3\n'
-            'import sys\n'
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
             'print("the private home could not be created", file=sys.stderr)\n'
-            'sys.exit(1)\n',
-            encoding='utf-8',
+            "sys.exit(1)\n",
+            encoding="utf-8",
         )
         failing.chmod(0o755)
 
         result = subprocess.run(
-            [str(self.repo / '.githooks' / 'post-checkout'), 'old', 'new', '1'],
+            [str(self.repo / ".githooks" / "post-checkout"), "old", "new", "1"],
             cwd=self.repo,
             capture_output=True,
             text=True,
@@ -255,12 +257,12 @@ class LifecycleHookTest(unittest.TestCase):
         )
 
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertIn('share', result.stdout + result.stderr)
+        self.assertIn("share", result.stdout + result.stderr)
 
     def test_there_is_no_post_merge_hook(self):
         """A merge has nothing to provision: the worktree it happens in is already set up."""
-        self.assertFalse((HOOKS / 'post-merge').exists())
+        self.assertFalse((HOOKS / "post-merge").exists())
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

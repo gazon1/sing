@@ -57,9 +57,7 @@ class FakeLsRemote:
 
     def run(self, command, **_kwargs):
         self.commands.append(list(command))
-        return subprocess.CompletedProcess(
-            command, self.returncode, self.stdout, self.stderr
-        )
+        return subprocess.CompletedProcess(command, self.returncode, self.stdout, self.stderr)
 
     def install(self, module) -> None:
         """Put the fake in the place of the process the updater calls."""
@@ -270,9 +268,7 @@ class MainTest(unittest.TestCase):
 
     def run_main(self, argument: str) -> int:
         """The command as it runs, with its output kept out of the report."""
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(
-            io.StringIO()
-        ):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             return self.module.main([argument])
 
     def test_a_new_action_is_added_to_the_registry(self) -> None:

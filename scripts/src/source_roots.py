@@ -42,17 +42,17 @@ import pathlib
 from dataclasses import dataclass
 
 #: The production roots, and the modules that are deliberately not mapped.
-ROOTS_FILE = 'config/source-roots.tsv'
-EXCLUDED_FILE = 'config/source-roots-excluded.tsv'
+ROOTS_FILE = "config/source-roots.tsv"
+EXCLUDED_FILE = "config/source-roots-excluded.tsv"
 
 #: What a root that belongs to no tree says.
-NO_TREE = '-'
+NO_TREE = "-"
 
 #: The fields of a line of the roots file.
-ROOT_FIELDS = ('module', 'source set', 'root', 'trees')
+ROOT_FIELDS = ("module", "source set", "root", "trees")
 
 #: The fields of a line of the exclusions file.
-EXCLUDED_FIELDS = ('module', 'category', 'reason')
+EXCLUDED_FIELDS = ("module", "category", "reason")
 
 #: The categories an exclusion can have.
 #:
@@ -68,14 +68,14 @@ EXCLUDED_FIELDS = ('module', 'category', 'reason')
 #:                              implemented. This is unfinished work, not an
 #:                              exclusion: the judge refuses it.
 EXCLUSION_CATEGORIES = (
-    'not mapped by decision',
-    'no production code',
-    'not mapped yet',
+    "not mapped by decision",
+    "no production code",
+    "not mapped yet",
 )
 
 #: The category of an exclusion that is not an exclusion at all: the work is
 #: not done, and the gate says so instead of letting the hole pass.
-UNFINISHED = 'not mapped yet'
+UNFINISHED = "not mapped yet"
 
 
 @dataclass(frozen=True)
@@ -95,7 +95,7 @@ class SourceRoot:
     @property
     def label(self) -> str:
         """How a diagnostic names this root: `:core-base / androidMain`."""
-        return f'{self.module} / {self.source_set}'
+        return f"{self.module} / {self.source_set}"
 
 
 @dataclass(frozen=True)
@@ -109,7 +109,7 @@ class Exclusion:
     @property
     def label(self) -> str:
         """How a diagnostic names this exclusion: `:core-base (no production code)`."""
-        return f'{self.module} ({self.category})'
+        return f"{self.module} ({self.category})"
 
 
 @dataclass(frozen=True)
@@ -121,13 +121,7 @@ class Inventory:
 
     def tree_roots(self, tree: str) -> tuple[str, ...]:
         """The roots that belong to a tree, as paths with a trailing slash."""
-        return tuple(
-            sorted(
-                root.path + '/'
-                for root in self.roots
-                if tree in root.trees
-            )
-        )
+        return tuple(sorted(root.path + "/" for root in self.roots if tree in root.trees))
 
     def production_paths(self) -> tuple[str, ...]:
         """Every production root, as paths with a trailing slash.
@@ -136,7 +130,7 @@ class Inventory:
         is a PREFIX of another root (`androidApp/src/main` and
         `androidApp/src/maintenance`) must not make the second one production.
         """
-        return tuple(sorted(root.path + '/' for root in self.roots))
+        return tuple(sorted(root.path + "/" for root in self.roots))
 
     def module_of(self, path: str) -> str | None:
         """The module a production path belongs to, or None when it belongs to none.
@@ -149,11 +143,7 @@ class Inventory:
         it are the ones that know its rules, and the inventory is what says
         which module owns it.
         """
-        owners = [
-            root
-            for root in self.roots
-            if path.startswith(root.path + '/')
-        ]
+        owners = [root for root in self.roots if path.startswith(root.path + "/")]
         if not owners:
             return None
         return max(owners, key=lambda root: len(root.path)).module
@@ -169,12 +159,12 @@ class InventoryError(Exception):
 
     def __init__(self, problems: list[str]) -> None:
         self.problems: tuple[str, ...] = tuple(problems)
-        super().__init__('; '.join(self.problems))
+        super().__init__("; ".join(self.problems))
 
 
 def module_dir(module: str) -> str:
     """The directory of a Gradle module: `:tools:unwritten-properties` -> `tools/unwritten-properties`."""
-    return module.lstrip(':').replace(':', '/')
+    return module.lstrip(":").replace(":", "/")
 
 
 def path_problems(root_path: str) -> list[str]:
@@ -186,14 +176,14 @@ def path_problems(root_path: str) -> list[str]:
     the kind that only shows up when a test does not run.
     """
     problems: list[str] = []
-    if root_path.startswith('/') or (len(root_path) > 1 and root_path[1] == ':'):
-        problems.append('the root must be relative to the repository root')
-    if '..' in root_path.split('/'):
-        problems.append('the root must not leave the repository')
-    if ',' in root_path:
+    if root_path.startswith("/") or (len(root_path) > 1 and root_path[1] == ":"):
+        problems.append("the root must be relative to the repository root")
+    if ".." in root_path.split("/"):
+        problems.append("the root must not leave the repository")
+    if "," in root_path:
         problems.append(
-            'the root must not contain a comma — the model of the build lists '
-            'the directories of a source set comma-separated',
+            "the root must not contain a comma — the model of the build lists "
+            "the directories of a source set comma-separated",
         )
     return problems
 
@@ -210,9 +200,9 @@ def root_belongs_to_directory(directory: str, root_path: str) -> bool:
     the code of one module as the production code of another, and the gate
     that should have said so is the one that did not run.
     """
-    if directory in ('', '.'):
+    if directory in ("", "."):
         return True
-    return root_path == directory or root_path.startswith(directory + '/')
+    return root_path == directory or root_path.startswith(directory + "/")
 
 
 def data_lines(path: pathlib.Path) -> list[tuple[int, str]]:
@@ -224,40 +214,38 @@ def data_lines(path: pathlib.Path) -> list[tuple[int, str]]:
     `scripts/check-source-roots.py`.
     """
     lines: list[tuple[int, str]] = []
-    for number, raw in enumerate(path.read_text(encoding='utf-8').splitlines(), start=1):
+    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         text = raw.strip()
-        if not text or text.startswith('#'):
+        if not text or text.startswith("#"):
             continue
         lines.append((number, raw))
     return lines
 
 
-def _trees_of(field: str, number: int, problems: list[str], known: set[str] | None) -> tuple[str, ...]:
+def _trees_of(
+    field: str, number: int, problems: list[str], known: set[str] | None
+) -> tuple[str, ...]:
     """The trees a line names, or an empty tuple when it names none."""
     if field == NO_TREE:
         return ()
-    trees = tuple(tree.strip() for tree in field.split(',') if tree.strip())
+    trees = tuple(tree.strip() for tree in field.split(",") if tree.strip())
     if not trees:
         problems.append(
-            f'line {number}: the trees are empty — use `{NO_TREE}` for a root that belongs to no tree',
+            f"line {number}: the trees are empty — use `{NO_TREE}` for a root that belongs to no tree",
         )
         return ()
     if known is not None:
         for tree in trees:
             if tree not in known:
                 problems.append(
-                    f'line {number}: unknown tree `{tree}` — the trees are: {", ".join(sorted(known))}',
+                    f"line {number}: unknown tree `{tree}` — the trees are: {', '.join(sorted(known))}",
                 )
     return trees
 
 
 def is_module(field: str) -> bool:
     """Is this a Gradle module path? `:shared`, `:tools:unwritten-properties`."""
-    return (
-        field.startswith(':')
-        and len(field) > 1
-        and all(part for part in field[1:].split(':'))
-    )
+    return field.startswith(":") and len(field) > 1 and all(part for part in field[1:].split(":"))
 
 
 def read_roots(
@@ -275,28 +263,28 @@ def read_roots(
     seen_paths: dict[str, int] = {}
 
     for number, raw in data_lines(path):
-        fields = raw.split('\t')
+        fields = raw.split("\t")
         if len(fields) != len(ROOT_FIELDS):
             problems.append(
-                f'line {number}: expected {len(ROOT_FIELDS)} tab-separated fields '
-                f'({", ".join(ROOT_FIELDS)}), got {len(fields)}',
+                f"line {number}: expected {len(ROOT_FIELDS)} tab-separated fields "
+                f"({', '.join(ROOT_FIELDS)}), got {len(fields)}",
             )
             continue
         module, source_set, root_path, trees_field = (field.strip() for field in fields)
 
         if not module:
-            problems.append(f'line {number}: the module is empty')
+            problems.append(f"line {number}: the module is empty")
             continue
         if not is_module(module):
             problems.append(
-                f'line {number}: the module must be a Gradle path like `:shared`, got `{module}`',
+                f"line {number}: the module must be a Gradle path like `:shared`, got `{module}`",
             )
             continue
         if not source_set:
-            problems.append(f'line {number}: {module} names no source set')
+            problems.append(f"line {number}: {module} names no source set")
             continue
         if not root_path:
-            problems.append(f'line {number}: {module} / {source_set} names no root')
+            problems.append(f"line {number}: {module} / {source_set} names no root")
             continue
 
         trees = _trees_of(trees_field, number, problems, known_trees)
@@ -304,14 +292,13 @@ def read_roots(
         key = (module, source_set)
         if key in seen_keys:
             problems.append(
-                f'line {number}: {module} / {source_set} is declared twice '
-                f'(line {seen_keys[key]})',
+                f"line {number}: {module} / {source_set} is declared twice (line {seen_keys[key]})",
             )
             continue
         if root_path in seen_paths:
             problems.append(
-                f'line {number}: the root `{root_path}` is declared twice '
-                f'(line {seen_paths[root_path]})',
+                f"line {number}: the root `{root_path}` is declared twice "
+                f"(line {seen_paths[root_path]})",
             )
             continue
 
@@ -329,38 +316,38 @@ def read_exclusions(path: pathlib.Path) -> tuple[list[Exclusion], list[str]]:
     seen: dict[str, int] = {}
 
     for number, raw in data_lines(path):
-        fields = raw.split('\t')
+        fields = raw.split("\t")
         if len(fields) != len(EXCLUDED_FIELDS):
             problems.append(
-                f'line {number}: expected {len(EXCLUDED_FIELDS)} tab-separated fields '
-                f'({", ".join(EXCLUDED_FIELDS)}), got {len(fields)}',
+                f"line {number}: expected {len(EXCLUDED_FIELDS)} tab-separated fields "
+                f"({', '.join(EXCLUDED_FIELDS)}), got {len(fields)}",
             )
             continue
         module, category, reason = (field.strip() for field in fields)
 
         if not module:
-            problems.append(f'line {number}: the module is empty')
+            problems.append(f"line {number}: the module is empty")
             continue
         if not is_module(module):
             problems.append(
-                f'line {number}: the module must be a Gradle path like `:shared`, got `{module}`',
+                f"line {number}: the module must be a Gradle path like `:shared`, got `{module}`",
             )
             continue
         if not category:
-            problems.append(f'line {number}: {module} is excluded without a category')
+            problems.append(f"line {number}: {module} is excluded without a category")
             continue
         if category not in EXCLUSION_CATEGORIES:
             problems.append(
-                f'line {number}: {module} is excluded with the category `{category}` '
-                f'- it is one of: {", ".join(EXCLUSION_CATEGORIES)}',
+                f"line {number}: {module} is excluded with the category `{category}` "
+                f"- it is one of: {', '.join(EXCLUSION_CATEGORIES)}",
             )
             continue
         if not reason:
-            problems.append(f'line {number}: {module} is excluded without a reason')
+            problems.append(f"line {number}: {module} is excluded without a reason")
             continue
         if module in seen:
             problems.append(
-                f'line {number}: {module} is excluded twice (line {seen[module]})',
+                f"line {number}: {module} is excluded twice (line {seen[module]})",
             )
             continue
 
@@ -400,12 +387,12 @@ def structural_problems(roots: list[SourceRoot], root: pathlib.Path) -> list[str
         format_problems = path_problems(source_root.path)
         if format_problems:
             problems.extend(
-                f'{label} names the root `{source_root.path}`: {problem}'
+                f"{label} names the root `{source_root.path}`: {problem}"
                 for problem in format_problems
             )
             continue
         if not (root / source_root.path).is_dir():
-            problems.append(f'{label} names the root `{source_root.path}`, which does not exist')
+            problems.append(f"{label} names the root `{source_root.path}`, which does not exist")
     return problems
 
 
@@ -425,14 +412,14 @@ def load(root: pathlib.Path, known_trees: set[str] | None = None) -> Inventory:
     exclusions: list[Exclusion] = []
 
     if not roots_path.is_file():
-        problems.append(f'{ROOTS_FILE} is missing — the production roots are not written down')
+        problems.append(f"{ROOTS_FILE} is missing — the production roots are not written down")
     else:
         roots, root_problems = read_roots(roots_path, known_trees)
         problems.extend(root_problems)
 
     if not excluded_path.is_file():
         problems.append(
-            f'{EXCLUDED_FILE} is missing — the modules the selector does not map are not written down',
+            f"{EXCLUDED_FILE} is missing — the modules the selector does not map are not written down",
         )
     else:
         exclusions, exclusion_problems = read_exclusions(excluded_path)
@@ -442,7 +429,7 @@ def load(root: pathlib.Path, known_trees: set[str] | None = None) -> Inventory:
     for source_root in roots:
         if source_root.module in excluded_modules:
             problems.append(
-                f'{source_root.label} is in the inventory and {source_root.module} is excluded',
+                f"{source_root.label} is in the inventory and {source_root.module} is excluded",
             )
 
     problems.extend(structural_problems(roots, root))

@@ -211,9 +211,7 @@ REPORTER_INVOCATION = re.compile(r"(^|[\s'\"/])test-evidence\.py(\s|$)")
 #: uploads one of them has to run even when the job was cancelled: a
 #: cancelled run is still a run, and its account of how far it got is worth
 #: more than no account.
-EVIDENCE_ARTIFACT = re.compile(
-    r"(evidence|junit|allure|traceability|html-reports)", re.IGNORECASE
-)
+EVIDENCE_ARTIFACT = re.compile(r"(evidence|junit|allure|traceability|html-reports)", re.IGNORECASE)
 
 
 def _gradle_projects() -> set[str]:
@@ -403,8 +401,7 @@ def _evidence_steps() -> list[tuple[str, dict]]:
                 with_block = step.get("with") if isinstance(step.get("with"), dict) else {}
                 artifact = str(with_block.get("name") or "")
                 if "test-evidence.py" in run_text or (
-                    "upload-artifact" in uses
-                    and EVIDENCE_ARTIFACT.search(f"{name} {artifact}")
+                    "upload-artifact" in uses and EVIDENCE_ARTIFACT.search(f"{name} {artifact}")
                 ):
                     found.append((f"{workflow.name}::{job_name}::{name}", step))
     return found
@@ -449,8 +446,7 @@ def evaluate(verbose: bool = False) -> tuple[list[str], list[str], list[str]]:
         for task in tasks:
             if ":" not in task:
                 violations.append(
-                    f"the profile {name!r} declares the task {task!r}, which is not "
-                    f"'module:task'"
+                    f"the profile {name!r} declares the task {task!r}, which is not 'module:task'"
                 )
                 continue
             module = task.rsplit(":", 1)[0]
@@ -474,8 +470,7 @@ def evaluate(verbose: bool = False) -> tuple[list[str], list[str], list[str]]:
             )
         for extra in sorted(all_tasks - union):
             violations.append(
-                f"the profile 'all' declares the task {extra!r}, which no other profile "
-                f"declares"
+                f"the profile 'all' declares the task {extra!r}, which no other profile declares"
             )
 
     # Rules 4 and 5: the population is what differs, and only where there is one.
@@ -532,7 +527,9 @@ def evaluate(verbose: bool = False) -> tuple[list[str], list[str], list[str]]:
                     f"the profile {name!r} lists the task {task!r} as {label}, and the "
                     f"profile does not declare it"
                 )
-        for task in sorted((reported & deferred) | (reported & conditional) | (deferred & conditional)):
+        for task in sorted(
+            (reported & deferred) | (reported & conditional) | (deferred & conditional)
+        ):
             violations.append(
                 f"the profile {name!r} lists the task {task!r} in more than one of "
                 f"reported, deferred and conditional — a task is in one of them or in "
@@ -609,7 +606,11 @@ def evaluate(verbose: bool = False) -> tuple[list[str], list[str], list[str]]:
 
             # A non-continued, non-flag-following line ends the command context
             # unless it was the reporter invocation line itself.
-            if not line.endswith("\\") and not line.startswith("-") and REPORTER_INVOCATION.search(line) is None:
+            if (
+                not line.endswith("\\")
+                and not line.startswith("-")
+                and REPORTER_INVOCATION.search(line) is None
+            ):
                 in_reporter_cmd = False
                 reporter_cmd_continued = False
         for invocation in wg.iter_invocations(text, location):
@@ -706,21 +707,27 @@ def cli(ctx: click.Context, verbose: bool, check: bool, emit_json: bool) -> None
         violations, notes, listing = evaluate(verbose=verbose)
     except (OSError, RuntimeError) as exc:
         if emit_json:
-            click.echo(json.dumps({"passed": False, "blocking_errors": [str(exc)],
-                                   "warnings": []}, ensure_ascii=False))
+            click.echo(
+                json.dumps(
+                    {"passed": False, "blocking_errors": [str(exc)], "warnings": []},
+                    ensure_ascii=False,
+                )
+            )
         else:
             click.echo(f"check_test_profiles: ERROR — {exc}", err=True)
         raise ctx.exit(2)
 
     if emit_json:
-        click.echo(json.dumps(
-            {
-                "passed": not violations,
-                "blocking_errors": violations,
-                "warnings": notes,
-            },
-            ensure_ascii=False,
-        ))
+        click.echo(
+            json.dumps(
+                {
+                    "passed": not violations,
+                    "blocking_errors": violations,
+                    "warnings": notes,
+                },
+                ensure_ascii=False,
+            )
+        )
         raise ctx.exit(0 if (not violations or check) else 1)
 
     for line in listing:
@@ -739,7 +746,9 @@ def cli(ctx: click.Context, verbose: bool, check: bool, emit_json: bool) -> None
         )
         raise ctx.exit(0 if check else 1)
 
-    click.echo("check_test_profiles: OK — the profiles agree with each other and with the repository")
+    click.echo(
+        "check_test_profiles: OK — the profiles agree with each other and with the repository"
+    )
     raise ctx.exit(0)
 
 

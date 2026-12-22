@@ -4,6 +4,7 @@
 Usage: python3 scripts/documentation/backtest.py <rev-range>  (e.g. HEAD~30..HEAD)
 Output: CSV commit,changed_files,affected_concepts
 """
+
 from __future__ import annotations
 
 import subprocess
@@ -18,7 +19,9 @@ import check  # noqa: E402
 def commits(rng):
     out = subprocess.run(
         ["git", "-C", str(ROOT), "rev-list", "--reverse", rng],
-        capture_output=True, text=True, check=True,
+        capture_output=True,
+        text=True,
+        check=True,
     )
     return [c for c in out.stdout.split() if c]
 
@@ -26,7 +29,9 @@ def commits(rng):
 def changed_files(commit):
     out = subprocess.run(
         ["git", "-C", str(ROOT), "diff-tree", "--no-commit-id", "--name-only", "-r", commit],
-        capture_output=True, text=True, check=True,
+        capture_output=True,
+        text=True,
+        check=True,
     )
     return [f for f in out.stdout.split() if f]
 
@@ -47,7 +52,7 @@ def main():
                     fm, body, _ = check.parse_concept(p)
                 except Exception:
                     continue
-                for s in (fm.get("sources") or []):
+                for s in fm.get("sources") or []:
                     sp = check.resolve_source(s["resource"])
                     if sp is not None and sp.relative_to(ROOT).as_posix() == f:
                         affected.add(p.stem)

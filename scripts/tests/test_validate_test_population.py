@@ -22,7 +22,9 @@ spec.loader.exec_module(mod)
 
 class ValidateTestPopulationTest(unittest.TestCase):
     def test_accepts_known_population(self) -> None:
-        self.assertEqual("full", mod.validate("full", {"fast": ("fast",), "full": ("fast", "slow")}))
+        self.assertEqual(
+            "full", mod.validate("full", {"fast": ("fast",), "full": ("fast", "slow")})
+        )
 
     def test_rejects_empty_population(self) -> None:
         with self.assertRaises(ValueError):

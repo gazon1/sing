@@ -153,9 +153,7 @@ class ExternalPackageMetadataTest(unittest.TestCase):
 
         command = calls[0]
         self.assertIn("--baseurl", command)
-        self.assertEqual(
-            "https://github.example/assets/", command[command.index("--baseurl") + 1]
-        )
+        self.assertEqual("https://github.example/assets/", command[command.index("--baseurl") + 1])
 
     def test_missing_repository_locations_are_rejected(self):
         def runner(args, cwd=None, env=None):

@@ -83,9 +83,7 @@ class PublishTest(unittest.TestCase):
         self.write_generated("ci.yml", workflow("ci"))
         written = self.module.publish(self.generated)
         self.assertEqual(["ci.yml"], written)
-        self.assertEqual(
-            workflow("ci"), (self.workflows / "ci.yml").read_text(encoding="utf-8")
-        )
+        self.assertEqual(workflow("ci"), (self.workflows / "ci.yml").read_text(encoding="utf-8"))
 
     def test_the_published_workflow_is_readable_by_everybody(self) -> None:
         self.write_generated("ci.yml", workflow("ci"))
@@ -97,9 +95,7 @@ class PublishTest(unittest.TestCase):
         handwritten = "# Written by hand.\nname: Handwritten\n"
         self.write_committed("hand.yml", handwritten)
         self.module.publish(self.generated)
-        self.assertEqual(
-            handwritten, (self.workflows / "hand.yml").read_text(encoding="utf-8")
-        )
+        self.assertEqual(handwritten, (self.workflows / "hand.yml").read_text(encoding="utf-8"))
 
     def test_a_workflow_that_is_no_longer_declared_is_removed(self) -> None:
         self.write_generated("ci.yml", workflow("ci"))
@@ -239,12 +235,8 @@ class PublicationFailureTest(unittest.TestCase):
             with self.assertRaises(self.module.GeneratorError):
                 self.module.publish(self.generated)
 
-        self.assertEqual(
-            committed, (self.workflows / "a.yml").read_text(encoding="utf-8")
-        )
-        self.assertEqual(
-            committed, (self.workflows / "b.yml").read_text(encoding="utf-8")
-        )
+        self.assertEqual(committed, (self.workflows / "a.yml").read_text(encoding="utf-8"))
+        self.assertEqual(committed, (self.workflows / "b.yml").read_text(encoding="utf-8"))
 
     def test_the_generator_can_run_again_after_a_failure(self) -> None:
         self.write_generated("a.yml", workflow("a"))
@@ -256,12 +248,8 @@ class PublicationFailureTest(unittest.TestCase):
 
         written = self.module.publish(self.generated)
         self.assertEqual(["a.yml", "b.yml"], written)
-        self.assertEqual(
-            workflow("a"), (self.workflows / "a.yml").read_text(encoding="utf-8")
-        )
-        self.assertEqual(
-            workflow("b"), (self.workflows / "b.yml").read_text(encoding="utf-8")
-        )
+        self.assertEqual(workflow("a"), (self.workflows / "a.yml").read_text(encoding="utf-8"))
+        self.assertEqual(workflow("b"), (self.workflows / "b.yml").read_text(encoding="utf-8"))
 
     def test_an_incomplete_rollback_is_reported(self) -> None:
         """A rollback that cannot restore a file says so."""
@@ -367,12 +355,8 @@ class PublicationFailureTest(unittest.TestCase):
         self.write_committed("a.yml", old)
         (self.workflows / "a.yml").chmod(0o640)
 
-        with mock.patch.object(
-            os, "link", side_effect=OSError(1, "Operation not permitted")
-        ):
-            with mock.patch.object(
-                os, "replace", self.failing_rollback("a.yml", fail_after=0)
-            ):
+        with mock.patch.object(os, "link", side_effect=OSError(1, "Operation not permitted")):
+            with mock.patch.object(os, "replace", self.failing_rollback("a.yml", fail_after=0)):
                 with self.assertRaises(self.module.GeneratorError):
                     self.module.publish(self.generated)
 

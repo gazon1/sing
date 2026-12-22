@@ -181,9 +181,7 @@ def metadata_entries(repomd_xml: str, repo_base: str) -> list[tuple[str, str, st
         for data in root:
             if data.tag.rsplit("}", 1)[-1] != "data":
                 continue
-            locations = [
-                child for child in data if child.tag.rsplit("}", 1)[-1] == "location"
-            ]
+            locations = [child for child in data if child.tag.rsplit("}", 1)[-1] == "location"]
             if element not in locations:
                 continue
             checksum = next(
@@ -319,9 +317,7 @@ def main(
                 repomd_xml = checked.stdout
 
         assert repomd_xml is not None
-        for checksum_type, checksum, url in metadata_entries(
-            repomd_xml, f"{repo_root}/{ARCH}/"
-        ):
+        for checksum_type, checksum, url in metadata_entries(repomd_xml, f"{repo_root}/{ARCH}/"):
             with tempfile.NamedTemporaryFile() as observed:
                 checked = fetch_https_to_file(url, Path(observed.name), runner)
                 if checked.returncode != 0:
@@ -335,7 +331,6 @@ def main(
                         actual.update(chunk)
             if actual.hexdigest() != checksum:
                 raise RuntimeError(f"metadata checksum mismatch for {url}")
-
 
         user = test_user(env)
         test_home = Path(env["TEST_HOME"])

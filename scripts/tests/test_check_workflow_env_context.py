@@ -103,8 +103,7 @@ class UnresolvableTest(WorkflowTreeTest):
     def test_a_reference_to_an_undefined_name_is_reported(self):
         self.write_workflow(
             "ci.yml",
-            WORKFLOW_TEMPLATE
-            + "      - run: echo ${{ env.ANDROID_HOME }}\n",
+            WORKFLOW_TEMPLATE + "      - run: echo ${{ env.ANDROID_HOME }}\n",
         )
         findings = self.scan()
         self.assertEqual(1, len(findings), findings)

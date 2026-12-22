@@ -37,6 +37,7 @@ a pair of numbers that only mean something on the screen they were measured on.
 
 Usage: python3 scripts/check-maestro-screen-geometry.py [--json] [maestro-dir]
 """
+
 from __future__ import annotations
 
 import json
@@ -217,7 +218,7 @@ def check_flows(flows_dir: pathlib.Path, exceptions: Dict[str, str] | None = Non
                     command="exception",
                     reason=(
                         "the exceptions registry lists this flow without a reason: "
-                        "\"no reason\" is not a reason"
+                        '"no reason" is not a reason'
                     ),
                 )
             )
@@ -265,7 +266,7 @@ def main(argv: List[str] | None = None) -> int:
             click.echo(
                 "\nA flow that is written for one screen size is green on that screen and\n"
                 "meaningless on every other one. A swipe may be a share of the screen\n"
-                "(`start: \"50%, 88%\"`) or the element that scrolls\n"
+                '(`start: "50%, 88%"`) or the element that scrolls\n'
                 "(`swipe: {direction: UP, element: {id: ...}}`) — both mean the same\n"
                 "gesture on every display.\n\n"
                 "A flow that cannot say it any other way may name a pixel, and then it\n"

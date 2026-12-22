@@ -45,9 +45,7 @@ def select_population(
 
     if event_name == "pull_request":
         if not pr_base or not pr_head or pr_base == pr_head:
-            raise ValueError(
-                f"unexpected pull_request branch pair {pr_base!r} -> {pr_head!r}"
-            )
+            raise ValueError(f"unexpected pull_request branch pair {pr_base!r} -> {pr_head!r}")
         if pr_base == "main":
             return "full"
         if pr_base == "dev":

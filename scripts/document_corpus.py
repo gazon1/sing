@@ -29,18 +29,18 @@ import pathlib
 ROOT: pathlib.Path = pathlib.Path(__file__).resolve().parent.parent
 
 #: Where the policy lives, relative to the repo root.
-CONFIG_PATH = pathlib.Path('config') / 'docs' / 'document-corpus.json'
+CONFIG_PATH = pathlib.Path("config") / "docs" / "document-corpus.json"
 
 #: The policy a checkout without the file falls back to.
 #:
 #: The same roots the literals had. A missing policy file must not change what a
 #: search can see — it must only mean that the policy is not there.
 DEFAULT_MAX_DEPTH = 6
-DEFAULT_FILE_EXTENSION = '.md'
+DEFAULT_FILE_EXTENSION = ".md"
 DEFAULT_ROOTS: dict[str, list[str]] = {
-    'architecture': ['docs/architecture'],
-    'skills': ['.agents/skills'],
-    'specs': ['openspec/specs'],
+    "architecture": ["docs/architecture"],
+    "skills": [".agents/skills"],
+    "specs": ["openspec/specs"],
 }
 
 
@@ -75,19 +75,19 @@ def load(root: pathlib.Path | None = None) -> DocumentCorpusConfig:
             file_extension=DEFAULT_FILE_EXTENSION,
             roots={scope: list(roots) for scope, roots in DEFAULT_ROOTS.items()},
         )
-    raw = json.loads(path.read_text(encoding='utf-8'))
-    corpora = raw.get('corpora') or {}
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    corpora = raw.get("corpora") or {}
     roots: dict[str, list[str]] = {}
     for scope, value in corpora.items():
-        declared = value.get('roots') if isinstance(value, dict) else None
+        declared = value.get("roots") if isinstance(value, dict) else None
         if not isinstance(declared, list):
             continue
         cleaned = [str(item) for item in declared if str(item).strip()]
         if cleaned:
             roots[scope] = cleaned
     return DocumentCorpusConfig(
-        max_depth=int(raw.get('maxDepth', DEFAULT_MAX_DEPTH)),
-        file_extension=str(raw.get('fileExtension', DEFAULT_FILE_EXTENSION)),
+        max_depth=int(raw.get("maxDepth", DEFAULT_MAX_DEPTH)),
+        file_extension=str(raw.get("fileExtension", DEFAULT_FILE_EXTENSION)),
         roots=roots or {scope: list(items) for scope, items in DEFAULT_ROOTS.items()},
     )
 
@@ -135,20 +135,20 @@ def relative_paths(root: pathlib.Path, cfg: DocumentCorpusConfig, scope: str) ->
     return [path.relative_to(root).as_posix() for path in documents_in(root, cfg, scope)]
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     import sys
 
     _config = load()
-    _arguments = [arg for arg in sys.argv[1:] if not arg.startswith('-')]
-    _scope = _arguments[0] if _arguments else 'architecture'
-    if '--documents' not in sys.argv:
+    _arguments = [arg for arg in sys.argv[1:] if not arg.startswith("-")]
+    _scope = _arguments[0] if _arguments else "architecture"
+    if "--documents" not in sys.argv:
         print(
-            'usage: document_corpus.py --documents <scope> '
+            "usage: document_corpus.py --documents <scope> "
             f"(scopes: {', '.join(sorted(_config.roots))})",
             file=sys.stderr,
         )
         raise SystemExit(2)
     if not _config.is_declared(_scope):
-        print(f'unknown scope: {_scope}', file=sys.stderr)
+        print(f"unknown scope: {_scope}", file=sys.stderr)
         raise SystemExit(2)
-    print('\n'.join(relative_paths(ROOT, _config, _scope)))
+    print("\n".join(relative_paths(ROOT, _config, _scope)))

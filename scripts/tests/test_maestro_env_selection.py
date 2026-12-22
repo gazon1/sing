@@ -27,6 +27,7 @@ import time. `CliRunner` replaces `sys.stdout` for the duration of the call
 and the log lines never reach it, so an in-process test would assert on an
 empty string and pass. A child process is what a caller actually observes.
 """
+
 from __future__ import annotations
 
 import os
@@ -119,9 +120,7 @@ class ExcludeTagsSelectionTest(unittest.TestCase):
 
     def test_a_manual_flow_can_still_be_run_directly(self):
         """The CI exclusion is not a global ban: the flow is runnable by name."""
-        out = _dry_run(
-            {"FLOW": "Maestro/flows/auth/08-signup-network-error.yaml"}
-        )
+        out = _dry_run({"FLOW": "Maestro/flows/auth/08-signup-network-error.yaml"})
         self.assertIn("Total discovered: 1", out)
         self.assertIn("08-signup-network-error", out)
 

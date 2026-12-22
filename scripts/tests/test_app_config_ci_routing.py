@@ -20,7 +20,7 @@ import unittest
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
-SCRIPTS = ROOT / 'scripts'
+SCRIPTS = ROOT / "scripts"
 
 
 def _load(name: str, filename: str):
@@ -30,7 +30,7 @@ def _load(name: str, filename: str):
     return module
 
 
-changed = _load('changed_modules', 'changed-modules.py')
+changed = _load("changed_modules", "changed-modules.py")
 
 
 def _filters(workflow: str) -> dict[str, list[str]]:
@@ -42,19 +42,19 @@ def _filters(workflow: str) -> dict[str, list[str]]:
     not a filter of this step.
     """
     document = yaml.safe_load(workflow)
-    for job in document.get('jobs', {}).values():
-        for step in job.get('steps', []) or []:
+    for job in document.get("jobs", {}).values():
+        for step in job.get("steps", []) or []:
             if not isinstance(step, dict):
                 continue
-            uses = step.get('uses', '')
-            if 'dorny/paths-filter' not in uses:
+            uses = step.get("uses", "")
+            if "dorny/paths-filter" not in uses:
                 continue
-            filters = (step.get('with') or {}).get('filters')
+            filters = (step.get("with") or {}).get("filters")
             if isinstance(filters, str) and filters.strip():
                 return _parse_filters(filters)
             if isinstance(filters, dict) and filters:
                 return {name: list(globs) for name, globs in filters.items()}
-    raise AssertionError('the workflow declares no path filters')
+    raise AssertionError("the workflow declares no path filters")
 
 
 def _parse_filters(block: str) -> dict[str, list[str]]:
@@ -62,9 +62,9 @@ def _parse_filters(block: str) -> dict[str, list[str]]:
     filters: dict[str, list[str]] = {}
     current: str | None = None
     for line in block.splitlines():
-        if not line.strip() or line.lstrip().startswith('#'):
+        if not line.strip() or line.lstrip().startswith("#"):
             continue
-        name = re.match(r'^([A-Za-z0-9_-]+):\s*$', line)
+        name = re.match(r"^([A-Za-z0-9_-]+):\s*$", line)
         if name:
             current = name.group(1)
             filters[current] = []
@@ -77,8 +77,8 @@ def _parse_filters(block: str) -> dict[str, list[str]]:
 
 def _matches(glob: str, path: str) -> bool:
     """The glob syntax dorny/paths-filter uses: `**` crosses directories."""
-    pattern = re.escape(glob).replace(r'\*\*', '\x00').replace(r'\*', '[^/]*')
-    pattern = pattern.replace('\x00', '.*')
+    pattern = re.escape(glob).replace(r"\*\*", "\x00").replace(r"\*", "[^/]*")
+    pattern = pattern.replace("\x00", ".*")
     return re.fullmatch(pattern, path) is not None
 
 
@@ -87,36 +87,36 @@ class CiRoutingTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+        cls.workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         cls.filters = _filters(cls.workflow)
 
     def test_the_workflow_declares_the_filters_the_routing_reads(self):
-        for name in ('shared', 'gates', 'android'):
+        for name in ("shared", "gates", "android"):
             self.assertIn(name, self.filters)
 
     def test_a_change_in_the_application_configuration_selects_the_shared_lane(self):
         """The generated Kotlin is compiled by `commonMain` — the lane has to run."""
         for path in (
-            'config/app-config/AppConfig.pkl',
-            'config/app-config/approved-environment.tsv',
-            'config/app-config/parts/Deep.pkl',
+            "config/app-config/AppConfig.pkl",
+            "config/app-config/approved-environment.tsv",
+            "config/app-config/parts/Deep.pkl",
         ):
             with self.subTest(path=path):
                 self.assertTrue(
-                    any(_matches(glob, path) for glob in self.filters['shared']),
-                    f'{path} does not select the shared lane in CI',
+                    any(_matches(glob, path) for glob in self.filters["shared"]),
+                    f"{path} does not select the shared lane in CI",
                 )
 
     def test_a_change_in_the_application_configuration_still_selects_the_gates(self):
         """The gate coverage of `config/**` is not traded for the module coverage."""
         for path in (
-            'config/app-config/AppConfig.pkl',
-            'config/detekt/detekt.yml',
+            "config/app-config/AppConfig.pkl",
+            "config/detekt/detekt.yml",
         ):
             with self.subTest(path=path):
                 self.assertTrue(
-                    any(_matches(glob, path) for glob in self.filters['gates']),
-                    f'{path} does not select the gate lane in CI',
+                    any(_matches(glob, path) for glob in self.filters["gates"]),
+                    f"{path} does not select the gate lane in CI",
                 )
 
     def test_the_local_selector_and_ci_agree_on_the_production_input(self):
@@ -126,18 +126,18 @@ class CiRoutingTest(unittest.TestCase):
         tools. They agree today because both name the same directory — and
         the test is what says so out loud when one of them stops.
         """
-        path = 'config/app-config/AppConfig.pkl'
+        path = "config/app-config/AppConfig.pkl"
         tasks, _reasons = changed.plan([path])
 
-        self.assertIn(':shared:jvmTest', tasks)
-        self.assertTrue(any(_matches(glob, path) for glob in self.filters['shared']))
+        self.assertIn(":shared:jvmTest", tasks)
+        self.assertTrue(any(_matches(glob, path) for glob in self.filters["shared"]))
 
     def test_an_unrelated_config_file_does_not_select_the_shared_lane(self):
         """The CI rule is narrow on purpose, exactly like the local one."""
-        path = 'config/detekt/detekt.yml'
+        path = "config/detekt/detekt.yml"
 
-        self.assertFalse(any(_matches(glob, path) for glob in self.filters['shared']))
+        self.assertFalse(any(_matches(glob, path) for glob in self.filters["shared"]))
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

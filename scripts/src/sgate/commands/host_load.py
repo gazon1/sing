@@ -96,6 +96,7 @@ Exit codes:
   0 = the host was measured (busy or idle — this is a report, not a gate)
   2 = the load could not be read (a platform without it)
 """
+
 from __future__ import annotations
 
 import json as _json

@@ -11,6 +11,7 @@ Two rules this module exists to enforce:
 * Readiness is reported with the name of the probe that failed, so a wedged
   device is distinguishable from an unauthorized one in the logs.
 """
+
 from __future__ import annotations
 
 import os
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Callable, NamedTuple
 
 # ── subprocess helpers ─────────────────────────────────────────────────────────
+
 
 class CommandOutcome(NamedTuple):
     """What one command produced, and — the part that matters — *why* it failed.
@@ -186,9 +188,7 @@ def adb_on(
     the defect this function removes, so it must fail loudly instead of guessing.
     """
     if not serial:
-        raise ValueError(
-            "adb_on requires a serial; use adb() for device-independent commands"
-        )
+        raise ValueError("adb_on requires a serial; use adb() for device-independent commands")
     outcome = adb_outcome("-s", serial, *args, timeout=timeout, retries=retries)
     return outcome.stdout if outcome.ok else None
 
@@ -219,10 +219,18 @@ _READY_PROBES: tuple[tuple[str, tuple[str, ...], float, Callable[[str], bool]], 
     ("boot_completed", ("shell", "getprop", "sys.boot_completed"), 5.0, lambda out: out == "1"),
     # pm path android resolves to "package:<path>" only once packages are indexed;
     # a booted-but-still-indexing emulator returns empty or times out.
-    ("package_manager", ("shell", "pm", "path", "android"), 10.0,
-     lambda out: out.startswith("package:")),
-    ("surfaceflinger", ("shell", "dumpsys", "SurfaceFlinger"), 10.0,
-     lambda out: "SurfaceFlinger" in out),
+    (
+        "package_manager",
+        ("shell", "pm", "path", "android"),
+        10.0,
+        lambda out: out.startswith("package:"),
+    ),
+    (
+        "surfaceflinger",
+        ("shell", "dumpsys", "SurfaceFlinger"),
+        10.0,
+        lambda out: "SurfaceFlinger" in out,
+    ),
 )
 
 
@@ -273,6 +281,7 @@ def device_alive(serial: str) -> bool:
     if not serial:
         return False
     return probe_device_health(serial).state == "alive"
+
 
 def adb_device_responsive(serial: str, *, timeout: float = 5) -> bool:
     """Lightweight liveness probe for a serial a runner already holds.
@@ -341,9 +350,7 @@ def ensure_device_via_cli(
     env = {**os.environ}
     if serial:
         env["SERIAL"] = serial
-    env["PYTHONPATH"] = os.pathsep.join(
-        filter(None, [str(scripts_src), env.get("PYTHONPATH", "")])
-    )
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(scripts_src), env.get("PYTHONPATH", "")]))
     cmd = [python or sys.executable, "-m", "emulator"]
     try:
         result = subprocess.run(
@@ -365,7 +372,6 @@ def ensure_device_via_cli(
         return None
 
 
-
 class DeviceHealth(NamedTuple):
     """Is the device gone, or merely slow?
 
@@ -384,7 +390,11 @@ def probe_device_health(serial: str, *, timeout: float = 15.0) -> DeviceHealth:
     if not serial:
         return DeviceHealth("gone", "no serial was given")
     outcome = adb_outcome(
-        "-s", serial, "shell", "echo", "ping",
+        "-s",
+        serial,
+        "shell",
+        "echo",
+        "ping",
         timeout=timeout,
         retries=ADB_TIMEOUT_RETRIES,
     )

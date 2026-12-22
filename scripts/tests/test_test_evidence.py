@@ -135,7 +135,10 @@ class DiagnosticsAssociationTest(TreeTestCase):
     """
 
     def test_the_bundle_of_the_failing_class_is_named(self):
-        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _xml(FAILURE, cls="com.example.MenuBarTest"),
+        )
         self.write("desktopApp/build/diagnostics/MenuBarTest/attempt-1/tree.txt", "tree")
         evidence = self.collect()
         self.assertEqual(
@@ -144,7 +147,10 @@ class DiagnosticsAssociationTest(TreeTestCase):
         )
 
     def test_the_latest_attempt_wins(self):
-        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _xml(FAILURE, cls="com.example.MenuBarTest"),
+        )
         self.write("desktopApp/build/diagnostics/MenuBarTest/attempt-1/tree.txt", "one")
         self.write("desktopApp/build/diagnostics/MenuBarTest/attempt-2/tree.txt", "two")
         evidence = self.collect()
@@ -157,7 +163,10 @@ class DiagnosticsAssociationTest(TreeTestCase):
         # `attempt-10` is LATER than `attempt-2`, and a string comparison
         # says the opposite — the reporter would link a failed test to the
         # bundle of a run nine attempts older.
-        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _xml(FAILURE, cls="com.example.MenuBarTest"),
+        )
         self.write("desktopApp/build/diagnostics/MenuBarTest/attempt-2/tree.txt", "two")
         self.write("desktopApp/build/diagnostics/MenuBarTest/attempt-10/tree.txt", "ten")
         evidence = self.collect()
@@ -169,7 +178,10 @@ class DiagnosticsAssociationTest(TreeTestCase):
     def test_a_directory_that_is_not_an_attempt_is_not_guessed_at(self):
         # `attempt-x` is not an attempt the reporter can order, so it is
         # ignored: the numbered bundle is the one it can speak about.
-        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _xml(FAILURE, cls="com.example.MenuBarTest"),
+        )
         self.write("desktopApp/build/diagnostics/MenuBarTest/attempt-1/tree.txt", "one")
         self.write("desktopApp/build/diagnostics/MenuBarTest/attempt-x/tree.txt", "x")
         evidence = self.collect()
@@ -181,13 +193,19 @@ class DiagnosticsAssociationTest(TreeTestCase):
     def test_another_class_bundle_is_not_borrowed(self):
         # The association is by class, so a bundle that belongs to a different
         # test is never attached to this one.
-        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _xml(FAILURE, cls="com.example.MenuBarTest"),
+        )
         self.write("desktopApp/build/diagnostics/OtherTest/attempt-1/tree.txt", "tree")
         evidence = self.collect()
         self.assertEqual(evidence.failures[0].diagnostics, [])
 
     def test_a_nested_test_falls_back_to_its_outer_class(self):
-        self.write("shared/build/test-results/jvmTest/TEST-x.xml", _xml(FAILURE, cls="com.example.OuterTest$Inner"))
+        self.write(
+            "shared/build/test-results/jvmTest/TEST-x.xml",
+            _xml(FAILURE, cls="com.example.OuterTest$Inner"),
+        )
         self.write("shared/build/diagnostics/OuterTest/coroutines.txt", "dump")
         evidence = self.collect()
         self.assertEqual(
@@ -198,7 +216,10 @@ class DiagnosticsAssociationTest(TreeTestCase):
     def test_the_invocation_scoped_bundle_is_named(self):
         # #3431 — the attempt directory belongs to an invocation, so it sits
         # one level below the class directory.
-        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _xml(FAILURE, cls="com.example.MenuBarTest"),
+        )
         self.write("desktopApp/build/diagnostics/MenuBarTest/9f2c/attempt-1/tree.txt", "tree")
         evidence = self.collect()
         self.assertEqual(
@@ -210,7 +231,10 @@ class DiagnosticsAssociationTest(TreeTestCase):
         # One invocation, two attempts: the last attempt of the run is the one
         # the report talks about. The attempts of one invocation are ordered
         # by their number, and that order is a fact about the run.
-        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _xml(FAILURE, cls="com.example.MenuBarTest"),
+        )
         self.write("desktopApp/build/diagnostics/MenuBarTest/only/attempt-1/tree.txt", "one")
         self.write("desktopApp/build/diagnostics/MenuBarTest/only/attempt-2/tree.txt", "two")
         evidence = self.collect()
@@ -223,7 +247,10 @@ class DiagnosticsAssociationTest(TreeTestCase):
         # Two invocations of one class: two methods of one class that failed
         # in the same run leave exactly this. Nothing in the tree says which
         # of them this failure belongs to, so nothing is attached.
-        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _xml(FAILURE, cls="com.example.MenuBarTest"),
+        )
         self.write("desktopApp/build/diagnostics/MenuBarTest/old/attempt-1/tree.txt", "old")
         self.write("desktopApp/build/diagnostics/MenuBarTest/new/attempt-1/tree.txt", "new")
         evidence = self.collect()
@@ -233,7 +260,10 @@ class DiagnosticsAssociationTest(TreeTestCase):
         # The newer invocation is not the answer either: the age of a
         # directory says which run wrote last, not which run this failure
         # belongs to. A wrong link is worse than no link.
-        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _xml(FAILURE, cls="com.example.MenuBarTest"),
+        )
         old = self.write("desktopApp/build/diagnostics/MenuBarTest/old/attempt-1/tree.txt", "old")
         new = self.write("desktopApp/build/diagnostics/MenuBarTest/new/attempt-1/tree.txt", "new")
         os.utime(old.parent.parent, (1000, 1000))
@@ -245,7 +275,10 @@ class DiagnosticsAssociationTest(TreeTestCase):
         # The old run failed twice and the new one once. The attempt number
         # belongs to the attempt, not to the run, and neither of them says
         # which run the failure came from.
-        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _xml(FAILURE, cls="com.example.MenuBarTest"),
+        )
         old = self.write("desktopApp/build/diagnostics/MenuBarTest/old/attempt-2/tree.txt", "old")
         new = self.write("desktopApp/build/diagnostics/MenuBarTest/new/attempt-1/tree.txt", "new")
         os.utime(old.parent.parent, (1000, 1000))
@@ -258,7 +291,10 @@ class DiagnosticsAssociationTest(TreeTestCase):
         # directory) is still read — a report can travel from a run of either
         # layout — but a legacy attempt beside an invocation is a second
         # candidate, and two candidates are not a proof.
-        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _xml(FAILURE, cls="com.example.MenuBarTest"),
+        )
         self.write("desktopApp/build/diagnostics/MenuBarTest/attempt-2/tree.txt", "legacy")
         self.write("desktopApp/build/diagnostics/MenuBarTest/new/attempt-1/tree.txt", "new")
         evidence = self.collect()
@@ -267,13 +303,17 @@ class DiagnosticsAssociationTest(TreeTestCase):
     def test_the_legacy_layout_with_one_candidate_still_works(self):
         # The layout before #3431 on its own: one candidate, and the reader
         # says it.
-        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        self.write(
+            "desktopApp/build/test-results/test/TEST-x.xml",
+            _xml(FAILURE, cls="com.example.MenuBarTest"),
+        )
         self.write("desktopApp/build/diagnostics/MenuBarTest/attempt-2/tree.txt", "legacy")
         evidence = self.collect()
         self.assertEqual(
             evidence.failures[0].diagnostics,
             ["desktopApp/build/diagnostics/MenuBarTest/attempt-2"],
         )
+
 
 def _marked_xml(cases, cls: str = "com.example.MenuBarTest") -> str:
     """A JUnit XML whose failures name their own diagnostics bundle.
@@ -288,9 +328,7 @@ def _marked_xml(cases, cls: str = "com.example.MenuBarTest") -> str:
     body = "".join(
         '<testcase classname="{cls}" name="{name}">'
         '<failure message="assertion failed">java.lang.AssertionError: boom{markers}\n'
-        "</failure></testcase>".format(
-            cls=cls, name=name, markers=_marker_text(path)
-        )
+        "</failure></testcase>".format(cls=cls, name=name, markers=_marker_text(path))
         for name, path in cases
     )
     return (
@@ -352,13 +390,9 @@ class DiagnosticsMarkerTest(TreeTestCase):
         cases = [("testCreate", str(first.parent)), ("testDelete", str(second.parent))]
         results = []
         for order in (cases, list(reversed(cases))):
-            self.write(
-                "desktopApp/build/test-results/test/TEST-x.xml", _marked_xml(order)
-            )
+            self.write("desktopApp/build/test-results/test/TEST-x.xml", _marked_xml(order))
             evidence = self.collect()
-            results.append(
-                {failure.name: failure.diagnostics for failure in evidence.failures}
-            )
+            results.append({failure.name: failure.diagnostics for failure in evidence.failures})
         self.assertEqual(results[0], results[1])
 
     def test_parallel_invocations_of_one_class_do_not_mix(self):
@@ -414,7 +448,9 @@ class DiagnosticsMarkerTest(TreeTestCase):
         # the only other directory here is exactly that.
         self.write(
             "desktopApp/build/test-results/test/TEST-x.xml",
-            _marked_xml([("testCreate", "desktopApp/build/diagnostics/MenuBarTest/gone/attempt-1")]),
+            _marked_xml(
+                [("testCreate", "desktopApp/build/diagnostics/MenuBarTest/gone/attempt-1")]
+            ),
         )
         self.write("desktopApp/build/diagnostics/MenuBarTest/new/attempt-1/tree.txt", "new")
         evidence = self.collect()
@@ -470,7 +506,9 @@ class DiagnosticsMarkerTest(TreeTestCase):
     def test_a_marker_of_the_invocation_directory_is_rejected(self):
         # The invocation directory holds several attempts and is not a
         # bundle: only an attempt directory is one.
-        invocation = self.write("desktopApp/build/diagnostics/MenuBarTest/aaa/attempt-1/tree.txt", "a")
+        invocation = self.write(
+            "desktopApp/build/diagnostics/MenuBarTest/aaa/attempt-1/tree.txt", "a"
+        )
         self.write(
             "desktopApp/build/test-results/test/TEST-x.xml",
             _marked_xml([("testCreate", str(invocation.parent.parent))]),
@@ -481,7 +519,9 @@ class DiagnosticsMarkerTest(TreeTestCase):
     def test_a_marker_of_a_directory_inside_an_attempt_is_rejected(self):
         # A directory below the attempt directory is a part of the bundle,
         # not the bundle: the reader attaches the attempt itself.
-        inside = self.write("desktopApp/build/diagnostics/MenuBarTest/aaa/attempt-1/nested/tree.txt", "a")
+        inside = self.write(
+            "desktopApp/build/diagnostics/MenuBarTest/aaa/attempt-1/nested/tree.txt", "a"
+        )
         self.write(
             "desktopApp/build/test-results/test/TEST-x.xml",
             _marked_xml([("testCreate", str(inside.parent))]),
@@ -548,7 +588,10 @@ class IncompleteEvidenceTest(TreeTestCase):
     def test_an_empty_report_is_not_missing(self):
         # The task ran and selected nothing. That is a successful empty report,
         # and it is NOT the same thing as a task that never ran.
-        self.write("desktopApp/build/test-results/test/TEST-empty.xml", '<?xml version="1.0"?><testsuite name="e" tests="0"/>')
+        self.write(
+            "desktopApp/build/test-results/test/TEST-empty.xml",
+            '<?xml version="1.0"?><testsuite name="e" tests="0"/>',
+        )
         evidence = self.collect(expect=["desktopApp:test"])
         self.assertEqual(evidence.missing_tasks, [])
         self.assertFalse(evidence.incomplete)
@@ -582,7 +625,9 @@ class IncompleteEvidenceTest(TreeTestCase):
         self.write("shared/build/test-results/jvmTest/TEST-a.xml", _xml(FAILURE))
         evidence = self.collect(expect=["shared:jvmTest"])
         self.assertFalse(evidence.incomplete)
-        self.assertIn("None: every expected task produced a readable report.", mod.render_index(evidence))
+        self.assertIn(
+            "None: every expected task produced a readable report.", mod.render_index(evidence)
+        )
 
 
 class ReportIdentityTest(TreeTestCase):
@@ -606,7 +651,10 @@ class ReportIdentityTest(TreeTestCase):
         self.assertEqual(evidence.reports[0].task, "androidApp:connectedDebugAndroidTest")
 
     def test_a_maestro_report_names_the_maestro_task(self):
-        self.write("build/maestro-results/01-launch-today.xml", _xml(FAILURE, file=' file="Maestro/flows/smoke/01-launch-today.yaml"'))
+        self.write(
+            "build/maestro-results/01-launch-today.xml",
+            _xml(FAILURE, file=' file="Maestro/flows/smoke/01-launch-today.yaml"'),
+        )
         evidence = self.collect(globs=["build/maestro-results/*.xml"])
         self.assertEqual(evidence.reports[0].task, "maestro:flows")
         self.assertEqual(evidence.reports[0].module, "maestro")
@@ -646,9 +694,7 @@ class ProfileAndMetadataTest(TreeTestCase):
     """#2663/#2669 — the profile names the run, the metadata describes it."""
 
     def run_main(self, *args: str) -> dict:
-        code = mod.main(
-            ["--root", str(self.root), "--out-dir", "build/evidence", *args]
-        )
+        code = mod.main(["--root", str(self.root), "--out-dir", "build/evidence", *args])
         self.assertEqual(code, 0)
         manifest = self.root / "build" / "evidence" / "manifest.json"
         return json.loads(manifest.read_text(encoding="utf-8"))
@@ -660,10 +706,14 @@ class ProfileAndMetadataTest(TreeTestCase):
         with self.assertRaises(SystemExit) as raised:
             mod.main(
                 [
-                    "--root", str(self.root),
-                    "--out-dir", "build/evidence",
-                    "--profile", "fast",
-                    "--expect", "shared:jvmTest",
+                    "--root",
+                    str(self.root),
+                    "--out-dir",
+                    "build/evidence",
+                    "--profile",
+                    "fast",
+                    "--expect",
+                    "shared:jvmTest",
                 ]
             )
         self.assertEqual(raised.exception.code, 2)
@@ -674,10 +724,14 @@ class ProfileAndMetadataTest(TreeTestCase):
         with self.assertRaises(SystemExit) as raised:
             mod.main(
                 [
-                    "--root", str(self.root),
-                    "--out-dir", "build/evidence",
-                    "--profile", "fast",
-                    "--glob", "**/build/test-results/**/*.xml",
+                    "--root",
+                    str(self.root),
+                    "--out-dir",
+                    "build/evidence",
+                    "--profile",
+                    "fast",
+                    "--glob",
+                    "**/build/test-results/**/*.xml",
                 ]
             )
         self.assertEqual(raised.exception.code, 2)
@@ -687,9 +741,12 @@ class ProfileAndMetadataTest(TreeTestCase):
         # --profile is the escape hatch for ad-hoc local runs.
         self.write("shared/build/test-results/jvmTest/TEST-a.xml", _xml(FAILURE))
         manifest = self.run_main(
-            "--glob", "**/build/test-results/**/*.xml",
-            "--expect", "shared:jvmTest",
-            "--task-outcome", "failed",
+            "--glob",
+            "**/build/test-results/**/*.xml",
+            "--expect",
+            "shared:jvmTest",
+            "--task-outcome",
+            "failed",
         )
         self.assertEqual(manifest["missing_tasks"], [])
         self.assertEqual(manifest["profile"], "")
@@ -774,16 +831,23 @@ class ProfileAndMetadataTest(TreeTestCase):
     def test_a_metadata_file_describes_the_environment(self):
         # The platform runner already knows the device, the API level and the
         # APK; the workflow passes its file on rather than retyping it.
-        self.write("build/android-ui-results/environment.json", json.dumps({
-            "kind": "emulator",
-            "device": "Pixel 6",
-            "api": "36",
-            "apk": "app-debug.apk",
-            "commit": "abc1234",
-        }))
+        self.write(
+            "build/android-ui-results/environment.json",
+            json.dumps(
+                {
+                    "kind": "emulator",
+                    "device": "Pixel 6",
+                    "api": "36",
+                    "apk": "app-debug.apk",
+                    "commit": "abc1234",
+                }
+            ),
+        )
         manifest = self.run_main(
-            "--profile", "device",
-            "--metadata-file", "build/android-ui-results/environment.json",
+            "--profile",
+            "device",
+            "--metadata-file",
+            "build/android-ui-results/environment.json",
         )
         self.assertEqual(manifest["metadata"]["device"], "Pixel 6")
         self.assertEqual(manifest["metadata"]["api"], "36")
@@ -794,8 +858,10 @@ class ProfileAndMetadataTest(TreeTestCase):
         # about the evidence, and the environment is a fact about the machine.
         self.write("build/android-ui-results/environment.json", "{not json")
         manifest = self.run_main(
-            "--profile", "device",
-            "--metadata-file", "build/android-ui-results/environment.json",
+            "--profile",
+            "device",
+            "--metadata-file",
+            "build/android-ui-results/environment.json",
         )
         self.assertNotIn("device", manifest["metadata"])
 

@@ -32,19 +32,19 @@ def _filters(workflow: str) -> dict[str, list[str]]:
     not a filter of this step.
     """
     document = yaml.safe_load(workflow)
-    for job in document.get('jobs', {}).values():
-        for step in job.get('steps', []) or []:
+    for job in document.get("jobs", {}).values():
+        for step in job.get("steps", []) or []:
             if not isinstance(step, dict):
                 continue
-            uses = step.get('uses', '')
-            if 'dorny/paths-filter' not in uses:
+            uses = step.get("uses", "")
+            if "dorny/paths-filter" not in uses:
                 continue
-            filters = (step.get('with') or {}).get('filters')
+            filters = (step.get("with") or {}).get("filters")
             if isinstance(filters, str) and filters.strip():
                 return _parse_filters(filters)
             if isinstance(filters, dict) and filters:
                 return {name: list(globs) for name, globs in filters.items()}
-    raise AssertionError('the workflow declares no path filters')
+    raise AssertionError("the workflow declares no path filters")
 
 
 def _parse_filters(block: str) -> dict[str, list[str]]:
@@ -52,9 +52,9 @@ def _parse_filters(block: str) -> dict[str, list[str]]:
     filters: dict[str, list[str]] = {}
     current: str | None = None
     for line in block.splitlines():
-        if not line.strip() or line.lstrip().startswith('#'):
+        if not line.strip() or line.lstrip().startswith("#"):
             continue
-        name = re.match(r'^([A-Za-z0-9_-]+):\s*$', line)
+        name = re.match(r"^([A-Za-z0-9_-]+):\s*$", line)
         if name:
             current = name.group(1)
             filters[current] = []
@@ -67,8 +67,8 @@ def _parse_filters(block: str) -> dict[str, list[str]]:
 
 def _matches(glob: str, path: str) -> bool:
     """The glob syntax dorny/paths-filter uses: `**` crosses directories."""
-    pattern = re.escape(glob).replace(r'\*\*', '\x00').replace(r'\*', '[^/]*')
-    pattern = pattern.replace('\x00', '.*')
+    pattern = re.escape(glob).replace(r"\*\*", "\x00").replace(r"\*", "[^/]*")
+    pattern = pattern.replace("\x00", ".*")
     return re.fullmatch(pattern, path) is not None
 
 
@@ -77,7 +77,7 @@ class ProtobufRoutingTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.workflow_text = (ROOT / '.github/workflows/ci.yml').read_text()
+        cls.workflow_text = (ROOT / ".github/workflows/ci.yml").read_text()
         cls.filters = _filters(cls.workflow_text)
         cls.document = yaml.safe_load(cls.workflow_text)
 
@@ -85,72 +85,77 @@ class ProtobufRoutingTest(unittest.TestCase):
         return any(_matches(glob, path) for glob in self.filters[filter_name])
 
     def test_the_workflow_declares_the_filters_the_routing_reads(self):
-        for name in ('proto', 'build'):
+        for name in ("proto", "build"):
             self.assertIn(name, self.filters)
 
     def test_the_fixtures_reach_the_structural_gate(self):
         """The fixtures are the proof that the rules work — they have to run."""
         for path in (
-            'tools/buf-fixtures/baseline/buf/fixture/v1/fixture.proto',
-            'tools/buf-fixtures/variants/safe-additive/buf/fixture/v1/fixture.proto',
-            'tools/buf-fixtures/README.md',
+            "tools/buf-fixtures/baseline/buf/fixture/v1/fixture.proto",
+            "tools/buf-fixtures/variants/safe-additive/buf/fixture/v1/fixture.proto",
+            "tools/buf-fixtures/README.md",
         ):
             with self.subTest(path=path):
                 self.assertTrue(
-                    self._selects('proto', path),
-                    f'{path} does not select the structural gate in CI',
+                    self._selects("proto", path),
+                    f"{path} does not select the structural gate in CI",
                 )
 
     def test_the_contract_still_reaches_the_structural_gate(self):
-        for path in ('proto/sync/v1/sync.proto', 'proto/backup/v1/backup.proto', 'buf.yaml', 'scripts/check-buf-breaking.py'):
+        for path in (
+            "proto/sync/v1/sync.proto",
+            "proto/backup/v1/backup.proto",
+            "buf.yaml",
+            "scripts/check-buf-breaking.py",
+        ):
             with self.subTest(path=path):
-                self.assertTrue(self._selects('proto', path))
+                self.assertTrue(self._selects("proto", path))
 
     def test_the_structural_gate_runs_when_the_contract_or_the_fixtures_change(self):
         """The filter is only useful if the lane that reads it waits for it."""
-        static = self.document['jobs']['static']
-        condition = static.get('if', '')
+        static = self.document["jobs"]["static"]
+        condition = static.get("if", "")
         self.assertIn("needs.changes.outputs.proto == 'true'", condition)
 
     def test_both_schema_trees_reach_the_gradle_lane(self):
-        for path in ('proto/sync/v1/sync.proto', 'proto/backup/v1/backup.proto'):
+        for path in ("proto/sync/v1/sync.proto", "proto/backup/v1/backup.proto"):
             with self.subTest(path=path):
-                self.assertTrue(self._selects('build', path))
+                self.assertTrue(self._selects("build", path))
 
     def test_sync_contract_runs_on_both_gradle_targets(self):
-        self.assertIn(':sync-proto:jvmTest', self.workflow_text)
-        self.assertIn(':sync-proto:testAndroidHostTest', self.workflow_text)
+        self.assertIn(":sync-proto:jvmTest", self.workflow_text)
+        self.assertIn(":sync-proto:testAndroidHostTest", self.workflow_text)
 
     def test_the_spike_reaches_the_gradle_lane(self):
         """The spike is compiled and tested like any other module."""
         for path in (
-            'spike/protobuf/src/commonMain/proto/spike/v1/spike.proto',
-            'spike/protobuf/src/commonTest/kotlin/com/singularity/todo/spike/protobuf/SpikeProtobufTest.kt',
-            'spike/protobuf/build.gradle.kts',
+            "spike/protobuf/src/commonMain/proto/spike/v1/spike.proto",
+            "spike/protobuf/src/commonTest/kotlin/com/singularity/todo/spike/protobuf/SpikeProtobufTest.kt",
+            "spike/protobuf/build.gradle.kts",
         ):
             with self.subTest(path=path):
                 self.assertTrue(
-                    self._selects('build', path),
-                    f'{path} does not select the Gradle lane in CI',
+                    self._selects("build", path),
+                    f"{path} does not select the Gradle lane in CI",
                 )
 
     def test_the_spike_is_in_the_population_the_gradle_lane_runs(self):
         """The lane runs the tests of the profile — the spike has to be in it."""
-        profiles = (ROOT / 'config/test-profiles.properties').read_text()
+        profiles = (ROOT / "config/test-profiles.properties").read_text()
         for line in profiles.splitlines():
-            if line.startswith('fast='):
-                self.assertIn('spike:protobuf:jvmTest', line)
-                self.assertIn('spike:protobuf:testAndroidHostTest', line)
+            if line.startswith("fast="):
+                self.assertIn("spike:protobuf:jvmTest", line)
+                self.assertIn("spike:protobuf:testAndroidHostTest", line)
                 return
-        self.fail('the fast profile does not exist')
+        self.fail("the fast profile does not exist")
 
     def test_an_unrelated_change_selects_neither_lane(self):
         """The routing is narrow on purpose: a PR outside these areas pays nothing."""
-        path = 'shared/src/commonMain/kotlin/com/singularity/todo/core/ids/Ids.kt'
+        path = "shared/src/commonMain/kotlin/com/singularity/todo/core/ids/Ids.kt"
 
-        self.assertFalse(self._selects('proto', path))
-        self.assertFalse(self._selects('build', path))
+        self.assertFalse(self._selects("proto", path))
+        self.assertFalse(self._selects("build", path))
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

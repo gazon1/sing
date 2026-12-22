@@ -7,6 +7,7 @@ Two runs on one emulator do not queue behind each other: the device servers
 kill each other, and every flow fails within a second with a signature that
 reads like a broken suite. The lock refuses the second run instead.
 """
+
 from __future__ import annotations
 
 import os
@@ -18,7 +19,6 @@ from emulator.maestro._lock import DeviceLock, DeviceLocked
 
 
 class DeviceLockTest(unittest.TestCase):
-
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.dir = pathlib.Path(self._tmp.name)

@@ -28,14 +28,18 @@ class FlakeRateVerdictTest(unittest.TestCase):
             p.write_text(json.dumps({"state": "found"}), encoding="utf-8")
             out = StringIO()
             with redirect_stdout(out):
-                code = mod.main(["field", "--file", str(p), "--field", "state", "--default", "broken"])
+                code = mod.main(
+                    ["field", "--file", str(p), "--field", "state", "--default", "broken"]
+                )
         self.assertEqual(0, code)
         self.assertEqual("found\n", out.getvalue())
 
     def test_field_uses_default_for_missing_file(self) -> None:
         out = StringIO()
         with redirect_stdout(out):
-            code = mod.main(["field", "--file", "/nope.json", "--field", "state", "--default", "broken"])
+            code = mod.main(
+                ["field", "--file", "/nope.json", "--field", "state", "--default", "broken"]
+            )
         self.assertEqual(0, code)
         self.assertEqual("broken\n", out.getvalue())
 
@@ -45,10 +49,19 @@ class FlakeRateVerdictTest(unittest.TestCase):
             verdict = root / "v.json"
             out = root / "body.md"
             verdict.write_text(json.dumps({"unacknowledged": ["A", "B"]}), encoding="utf-8")
-            code = mod.main([
-                "issue-body", "--file", str(verdict), "--kind", "found",
-                "--run-url", "https://example/run/1", "--output", str(out),
-            ])
+            code = mod.main(
+                [
+                    "issue-body",
+                    "--file",
+                    str(verdict),
+                    "--kind",
+                    "found",
+                    "--run-url",
+                    "https://example/run/1",
+                    "--output",
+                    str(out),
+                ]
+            )
             body = out.read_text(encoding="utf-8")
         self.assertEqual(0, code)
         self.assertIn("**unacknowledged** flaky tests", body)
@@ -59,10 +72,19 @@ class FlakeRateVerdictTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             out = root / "body.md"
-            code = mod.main([
-                "issue-body", "--file", str(root / "missing.json"), "--kind", "broken",
-                "--run-url", "https://example/run/2", "--output", str(out),
-            ])
+            code = mod.main(
+                [
+                    "issue-body",
+                    "--file",
+                    str(root / "missing.json"),
+                    "--kind",
+                    "broken",
+                    "--run-url",
+                    "https://example/run/2",
+                    "--output",
+                    str(out),
+                ]
+            )
             body = out.read_text(encoding="utf-8")
         self.assertEqual(0, code)
         self.assertIn("did not complete", body)

@@ -392,9 +392,7 @@ def resolve_comparison_ref(explicit: str | None) -> tuple[str, str]:
             )
         found = merge_base(from_env)
         if not found:
-            raise UnmeasurableComparison(
-                f"SGATE_BASE_REF='{from_env}' has no merge-base with HEAD"
-            )
+            raise UnmeasurableComparison(f"SGATE_BASE_REF='{from_env}' has no merge-base with HEAD")
         return found, f"merge-base({from_env}, HEAD) = {found[:12]}"
 
     for candidate in _BASE_CANDIDATES:
@@ -470,9 +468,7 @@ def config_for_baseline(baseline: Path) -> Path | None:
 
 def suppressed_for_disabled(text: str, disabled: dict[str, int]) -> list[str]:
     """Entries in `text` whose rule is declared `active: false`."""
-    return sorted(
-        {e for e in entries(text) if disabled.get(rule_of_entry(e))}
-    )
+    return sorted({e for e in entries(text) if disabled.get(rule_of_entry(e))})
 
 
 @click.command()
@@ -594,9 +590,7 @@ def cli(
     # between "no new baseline" and "the declaration of the new baseline is
     # unreadable" is the difference between a green gate and a lying one.
     manifest_path = (
-        ROOT / bootstrap_manifest
-        if bootstrap_manifest
-        else ROOT / DEFAULT_BOOTSTRAP_MANIFEST
+        ROOT / bootstrap_manifest if bootstrap_manifest else ROOT / DEFAULT_BOOTSTRAP_MANIFEST
     )
     try:
         bootstrap = load_bootstrap_manifest(manifest_path)
@@ -682,7 +676,9 @@ def _check_one(
         click.echo("much. Fix by regenerating the baseline — a disabled rule")
         click.echo("contributes no current findings, so the entries disappear on their")
         click.echo("own:")
-        click.echo(f"  ./gradlew :{name.replace('baseline-', '').replace('.xml', '')}:detektBaseline")
+        click.echo(
+            f"  ./gradlew :{name.replace('baseline-', '').replace('.xml', '')}:detektBaseline"
+        )
         click.echo("")
         click.echo("If instead a rule was disabled by mistake and the findings are")
         click.echo("real, set it back to `active: true` in config/detekt/detekt.yml and")
@@ -765,7 +761,9 @@ def _check_new_baseline(
         click.echo("")
         click.echo("  config/detekt/baseline-bootstrap.json")
         click.echo("")
-        click.echo('  {"path": "config/detekt/%s", "entries": %d, "reason": "..."}' % (name, current))
+        click.echo(
+            '  {"path": "config/detekt/%s", "entries": %d, "reason": "..."}' % (name, current)
+        )
         click.echo("")
         click.echo("`entries` is a ceiling: the file may shrink from it, never grow past")
         click.echo("it. Once the baseline is in the base branch, the ordinary shrink-only")
@@ -793,8 +791,6 @@ def _check_new_baseline(
         f"registered as a bootstrap with a ceiling of {ceiling}"
     )
     return True
-
-
 
 
 if __name__ == "__main__":

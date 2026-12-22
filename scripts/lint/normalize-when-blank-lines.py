@@ -8,6 +8,7 @@ branch is single-line, there is no blank line at all.
 This script applies exactly that, so the rule stops being something an agent has to
 re-derive from the ktlint bytecode.
 """
+
 import re
 import sys
 
@@ -31,7 +32,7 @@ def has_multiline_branch(lines, branches):
     for position in range(len(branches) - 1):
         start = branches[position]
         end = branches[position + 1]
-        code = [line for line in lines[start + 1:end] if line.strip()]
+        code = [line for line in lines[start + 1 : end] if line.strip()]
         if code:
             return True
     return False
@@ -50,7 +51,10 @@ def normalise(path):
             end = index + 1
             while end < len(lines):
                 candidate = lines[end]
-                if candidate.strip() == "}" and (len(candidate) - len(candidate.lstrip())) == indent:
+                if (
+                    candidate.strip() == "}"
+                    and (len(candidate) - len(candidate.lstrip())) == indent
+                ):
                     break
                 end += 1
             branches = branch_lines(lines, index, end)

@@ -202,6 +202,7 @@ Uses sgate.commands.base.CLEAN and VALIDATION_FAILURE for exit codes.
 Run standalone: PYTHONPATH=scripts/src python3 scripts/check-sync-allowlist-regenerated.py
 Run self-test:  PYTHONPATH=scripts/src python3 scripts/check-sync-allowlist-regenerated.py --self-test
 """
+
 from __future__ import annotations
 
 import json
@@ -292,7 +293,10 @@ _UNMODELLED = (
             r"\btruncate\s+(?:table\s+)?(?:only\s+)?(?P<table>" + _NAME + r")", re.IGNORECASE
         ),
     ),
-    ("a merge", re.compile(r"\bmerge\s+into\s+(?:only\s+)?(?P<table>" + _NAME + r")", re.IGNORECASE)),
+    (
+        "a merge",
+        re.compile(r"\bmerge\s+into\s+(?:only\s+)?(?P<table>" + _NAME + r")", re.IGNORECASE),
+    ),
 )
 
 #: The upsert that renames a row on conflict. It is scoped to the statement
@@ -340,7 +344,9 @@ _TARGET_ENDS = re.compile(
 #: A call: a name and the parentheses of its arguments. A call where a
 #: table's name stands is not a table — PostgreSQL refuses it — and the
 #: literals inside it are literals of the target.
-_CALL_AT_THE_START = re.compile(r"\s*(?:[A-Za-z_][A-Za-z_0-9$]*\s*\.\s*)*[A-Za-z_][A-Za-z_0-9$]*\s*\(")
+_CALL_AT_THE_START = re.compile(
+    r"\s*(?:[A-Za-z_][A-Za-z_0-9$]*\s*\.\s*)*[A-Za-z_][A-Za-z_0-9$]*\s*\("
+)
 
 #: A statement a migration runs through `execute`. What it runs is a
 #: statement, not a table name, so the target of such a write is never a name
@@ -477,6 +483,7 @@ def _literal_body(text: str, span: tuple[str, int, int, str]) -> str:
         return body if body is not None else ""
     return _string_body(content)
 
+
 #: The names the table goes by in text: bare, and qualified with the schema
 #: the migrations put it in.
 _NAMES_OF_OUR_TABLE = frozenset({_TABLE, f"{_SCHEMA}.{_TABLE}"})
@@ -569,16 +576,11 @@ def derived_lists(path: str) -> dict[str, set[str]]:
     lists: dict[str, set[str]] = {}
     for entity_type, entry in doc_types.items():
         if not isinstance(entry, dict):
-            raise _ExportUnreadable(
-                f"the export's entry for '{entity_type}' is not an object"
-            )
+            raise _ExportUnreadable(f"the export's entry for '{entity_type}' is not an object")
         writable = entry.get("serverWritable")
-        if not isinstance(writable, list) or not all(
-            isinstance(name, str) for name in writable
-        ):
+        if not isinstance(writable, list) or not all(isinstance(name, str) for name in writable):
             raise _ExportUnreadable(
-                f"the export's entry for '{entity_type}' holds no 'serverWritable' "
-                "list of names"
+                f"the export's entry for '{entity_type}' holds no 'serverWritable' list of names"
             )
         lists[entity_type] = set(writable)
     return lists
@@ -886,9 +888,7 @@ def _copy_writes_into_our_table(statement: str) -> bool:
         if not re.match(r"\s*from\b", rest[close + 1 :], re.IGNORECASE):
             return False
         return _mentions_our_table(rest[:close])
-    direct = re.match(
-        r"\s+(?:binary\s+)?(?:only\s+)?(" + _NAME + r")", rest, re.IGNORECASE
-    )
+    direct = re.match(r"\s+(?:binary\s+)?(?:only\s+)?(" + _NAME + r")", rest, re.IGNORECASE)
     if direct is None:
         return False
     if not re.search(r"\bfrom\b", rest[direct.end() :], re.IGNORECASE):
@@ -1040,7 +1040,9 @@ _DANGLING = re.compile(r"(?:\|\||::|[+\-*/]|<>|!=|[,=(])\s*$")
 #: A `*` that stands for "every column" is not an operator: `returning *` and
 #: `returning t.*` are finished statements, and `returning *` is how a row is
 #: read back.
-_STAR = re.compile(r"\b(returning|select)\s+(?:[A-Za-z_][A-Za-z_0-9$]*\s*\.\s*)?\*\s*$", re.IGNORECASE)
+_STAR = re.compile(
+    r"\b(returning|select)\s+(?:[A-Za-z_][A-Za-z_0-9$]*\s*\.\s*)?\*\s*$", re.IGNORECASE
+)
 
 
 def _ends_in_the_middle_of_an_expression(statement: str) -> bool:
@@ -1108,18 +1110,14 @@ def _creates_a_view_over_our_table(statement: str) -> bool:
     body = statement[match.end() :]
     if not _mentions_our_table(body):
         return False
-    return not any(
-        re.search(mark, body, re.IGNORECASE) for mark in _NOT_UPDATABLE_VIEW
-    )
+    return not any(re.search(mark, body, re.IGNORECASE) for mark in _NOT_UPDATABLE_VIEW)
 
 
 #: The ways a table can become a child of another one. Every one of them
 #: makes the parent's rows include the child's rows: PostgreSQL returns the
 #: rows of a child when the parent is queried.
 _INHERITS = re.compile(r"\binherits\s*\(([^)]*)\)", re.IGNORECASE)
-_PARTITION_OF = re.compile(
-    r"\bpartition\s+of\s+(?:only\s+)?(" + _NAME + r")", re.IGNORECASE
-)
+_PARTITION_OF = re.compile(r"\bpartition\s+of\s+(?:only\s+)?(" + _NAME + r")", re.IGNORECASE)
 _ALTER_INHERIT = re.compile(
     r"\balter\s+table\s+(?:only\s+)?(?:if\s+exists\s+)?(?:"
     + _NAME
@@ -1165,17 +1163,88 @@ def _makes_a_child_of_our_table(statement: str) -> bool:
 #: puts a row's worth of text in a column, and a column holds words.
 _NOT_A_CALL = frozenset(
     {
-        "all", "and", "any", "array", "as", "at", "between", "both", "case",
-        "cast", "check", "collate", "conflict", "constraint", "cross", "default",
-        "deferrable", "distinct", "do", "else", "elsif", "end", "except",
-        "exclude", "exists", "false", "fetch", "for", "foreign", "from",
-        "full", "group", "having", "if", "ilike", "in", "inner", "intersect",
-        "into", "is", "join", "lateral", "leading", "left", "like", "limit",
-        "loop", "natural", "not", "null", "nulls", "offset", "on", "only",
-        "or", "order", "outer", "over", "partition", "perform", "placing",
-        "primary", "returning", "right", "row", "select", "similar", "some",
-        "symmetric", "table", "then", "to", "trailing", "union", "unique",
-        "unknown", "using", "values", "when", "where", "while", "with",
+        "all",
+        "and",
+        "any",
+        "array",
+        "as",
+        "at",
+        "between",
+        "both",
+        "case",
+        "cast",
+        "check",
+        "collate",
+        "conflict",
+        "constraint",
+        "cross",
+        "default",
+        "deferrable",
+        "distinct",
+        "do",
+        "else",
+        "elsif",
+        "end",
+        "except",
+        "exclude",
+        "exists",
+        "false",
+        "fetch",
+        "for",
+        "foreign",
+        "from",
+        "full",
+        "group",
+        "having",
+        "if",
+        "ilike",
+        "in",
+        "inner",
+        "intersect",
+        "into",
+        "is",
+        "join",
+        "lateral",
+        "leading",
+        "left",
+        "like",
+        "limit",
+        "loop",
+        "natural",
+        "not",
+        "null",
+        "nulls",
+        "offset",
+        "on",
+        "only",
+        "or",
+        "order",
+        "outer",
+        "over",
+        "partition",
+        "perform",
+        "placing",
+        "primary",
+        "returning",
+        "right",
+        "row",
+        "select",
+        "similar",
+        "some",
+        "symmetric",
+        "table",
+        "then",
+        "to",
+        "trailing",
+        "union",
+        "unique",
+        "unknown",
+        "using",
+        "values",
+        "when",
+        "where",
+        "while",
+        "with",
     }
 )
 
@@ -1186,10 +1255,31 @@ _NOT_A_CALL = frozenset(
 #: string handed to it is reported.
 _TEXT_BUILDING_CALLS = frozenset(
     {
-        "ascii", "btrim", "chr", "coalesce", "concat", "concat_ws", "format",
-        "left", "lower", "lpad", "ltrim", "md5", "nullif", "quote_ident",
-        "quote_literal", "repeat", "replace", "reverse", "right", "rpad",
-        "rtrim", "substring", "to_char", "trim", "upper",
+        "ascii",
+        "btrim",
+        "chr",
+        "coalesce",
+        "concat",
+        "concat_ws",
+        "format",
+        "left",
+        "lower",
+        "lpad",
+        "ltrim",
+        "md5",
+        "nullif",
+        "quote_ident",
+        "quote_literal",
+        "repeat",
+        "replace",
+        "reverse",
+        "right",
+        "rpad",
+        "rtrim",
+        "substring",
+        "to_char",
+        "trim",
+        "upper",
     }
 )
 
@@ -1218,9 +1308,7 @@ def _calls_in(statement: str) -> list[tuple[str, list[str]]]:
         calls.append(
             (
                 name,
-                _split_top_level(
-                    statement[open_index + 1 : close], mask[open_index + 1 : close]
-                ),
+                _split_top_level(statement[open_index + 1 : close], mask[open_index + 1 : close]),
             )
         )
     return calls
@@ -1315,9 +1403,7 @@ def _name_usage(scope: str, scope_raw: str) -> bool:
     run later, and the reader cannot follow it there. A scope that only
     READS the table spells no write, and stays quiet.
     """
-    if _spells_a_write_into_our_table(scope) or _spells_a_write_into_our_table(
-        scope_raw
-    ):
+    if _spells_a_write_into_our_table(scope) or _spells_a_write_into_our_table(scope_raw):
         return True
     spans = _spans(scope)
     for match in _MENTIONS.finditer(scope):
@@ -1373,9 +1459,7 @@ def _holds_the_name_whole(text: str) -> bool:
     variable, or one piece of a name the reader folds. A literal that holds
     the name among other words is a text that mentions it.
     """
-    return any(
-        literal.lower() in _NAMES_OF_OUR_TABLE for literal in _literals_of(text)
-    )
+    return any(literal.lower() in _NAMES_OF_OUR_TABLE for literal in _literals_of(text))
 
 
 def _holds_a_write_into_our_table(text: str) -> bool:
@@ -1389,9 +1473,7 @@ def _holds_a_write_into_our_table(text: str) -> bool:
     Only a LITERAL counts: the seed insert is a statement, not data, and a
     statement the reader reads is not a write it cannot place.
     """
-    return any(
-        _spells_a_write_into_our_table(literal) for literal in _literals_of(text)
-    )
+    return any(_spells_a_write_into_our_table(literal) for literal in _literals_of(text))
 
 
 def _pieces_in(text: str) -> set[str]:
@@ -1407,9 +1489,7 @@ def _pieces_in(text: str) -> set[str]:
     it.
     """
     return {
-        literal.lower()
-        for literal in _literals_of(text)
-        if literal.lower() in _PIECES_OF_OUR_NAME
+        literal.lower() for literal in _literals_of(text) if literal.lower() in _PIECES_OF_OUR_NAME
     }
 
 
@@ -1615,8 +1695,10 @@ def _fold_concatenations(text: str, spelling: bool) -> str:
         bits = False
         following = index
         while following < len(spans):
-            piece = _spelled_text(text, spans[following]) if spelling else _piece_text(
-                text, spans[following]
+            piece = (
+                _spelled_text(text, spans[following])
+                if spelling
+                else _piece_text(text, spans[following])
             )
             if piece is None:
                 break
@@ -1646,9 +1728,7 @@ def _fold_concatenations(text: str, spelling: bool) -> str:
 _FOLDERS = ("format", "concat_ws", "concat")
 
 #: A name — a variable the reader cannot follow.
-_VARIABLE = re.compile(
-    r"(?:[A-Za-z_][A-Za-z_0-9$]*)(?:\s*\.\s*(?:[A-Za-z_][A-Za-z_0-9$]*))*"
-)
+_VARIABLE = re.compile(r"(?:[A-Za-z_][A-Za-z_0-9$]*)(?:\s*\.\s*(?:[A-Za-z_][A-Za-z_0-9$]*))*")
 
 #: The words a table's name stands after. The parenthesis that follows is
 #: the table's column list, not a call: `insert into sync_field_allowlist
@@ -1669,6 +1749,7 @@ def _is_a_variable(argument: str) -> bool:
     while text.startswith("(") and text.endswith(")"):
         text = text[1:-1].strip()
     return _VARIABLE.fullmatch(text) is not None
+
 
 #: How many times the reader folds a statement before it gives up. A
 #: statement with more nested calls than this is not a thing a migration
@@ -1702,16 +1783,12 @@ def _fold_calls(text: str, spelling: bool = True) -> tuple[str, bool]:
 def _fold_one_call(text: str, spelling: bool) -> str | None:
     """The text with one folding call replaced by the literal it builds."""
     mask = _mask(text, _spans(text))
-    for match in re.finditer(
-        r"\b(" + "|".join(_FOLDERS) + r")\s*\(", mask, re.IGNORECASE
-    ):
+    for match in re.finditer(r"\b(" + "|".join(_FOLDERS) + r")\s*\(", mask, re.IGNORECASE):
         open_index = match.end() - 1
         close = _matching_paren(mask, open_index, len(mask))
         if close is None:
             continue
-        args = _split_top_level(
-            text[open_index + 1 : close], mask[open_index + 1 : close]
-        )
+        args = _split_top_level(text[open_index + 1 : close], mask[open_index + 1 : close])
         built = _build_call(match.group(1).lower(), args, spelling)
         if built is None:
             continue
@@ -1953,9 +2030,7 @@ def _declares_another_default(statement: str) -> bool:
     )
     if match is None or not _is_our_table(_table_key(match.group(1))):
         return False
-    column = re.search(
-        r"\bwritable\b[^,)]*?\bdefault\s+([^,)]+)", statement, re.IGNORECASE
-    )
+    column = re.search(r"\bwritable\b[^,)]*?\bdefault\s+([^,)]+)", statement, re.IGNORECASE)
     if column is None:
         return False
     default = column.group(1).strip()
@@ -2188,9 +2263,7 @@ def _bits_to_bytes(bits: str) -> str | None:
     """
     if len(bits) % 8:
         return None
-    return "".join(
-        chr(int(bits[index : index + 8], 2)) for index in range(0, len(bits), 8)
-    )
+    return "".join(chr(int(bits[index : index + 8], 2)) for index in range(0, len(bits), 8))
 
 
 def _literal(raw: str) -> tuple[str, object] | None:
@@ -2268,12 +2341,7 @@ def _split_cast(raw: str, masked: str) -> tuple[str, str | None]:
             depth += 1
         elif char == ")":
             depth -= 1
-        elif (
-            char == ":"
-            and index + 1 < len(masked)
-            and masked[index + 1] == ":"
-            and depth == 0
-        ):
+        elif char == ":" and index + 1 < len(masked) and masked[index + 1] == ":" and depth == 0:
             cut = index
             break
     if cut < 0:
@@ -2448,11 +2516,11 @@ def _pglast_insert_rows(
     select = getattr(insert, "selectStmt", None)
     if select is None:
         return None
-    values = getattr(select, 'valuesLists', None)
+    values = getattr(select, "valuesLists", None)
     if values:
         rows = [[_pglast_value(item) for item in row] for row in values]
     else:
-        targets = getattr(select, 'targetList', None)
+        targets = getattr(select, "targetList", None)
         if not targets:
             return None
         rows = [[_pglast_value(target.val) for target in targets]]
@@ -2689,9 +2757,7 @@ class _Reader:
                         outer_scope=statement_scope,
                         outer_scope_raw=statement_scope_raw,
                     )
-            self._handed_to_a_call(
-                raw_statement, origin, statement_scope, statement_scope_raw
-            )
+            self._handed_to_a_call(raw_statement, origin, statement_scope, statement_scope_raw)
             self._statement(
                 folded,
                 folded_masked,
@@ -2791,9 +2857,7 @@ class _Reader:
         statement that runs something the reader cannot see may be running
         that text.
         """
-        return (
-            self._file_names or self._file_writes or _name_usage(scope, scope_raw)
-        )
+        return self._file_names or self._file_writes or _name_usage(scope, scope_raw)
 
     def _may_be_assembled_into_our_name(
         self,
@@ -2860,19 +2924,13 @@ class _Reader:
         if _drops_our_table(statement):
             self._problem(origin, "unmodelled", "a drop of the field table")
         if _creates_our_table_from_a_query(statement):
-            self._problem(
-                origin, "unmodelled", "a table created from a query over the field table"
-            )
+            self._problem(origin, "unmodelled", "a table created from a query over the field table")
         if _drops_our_schema(statement):
             self._problem(origin, "unmodelled", "a drop of the schema the field table lives in")
         if _changes_our_column_default(statement):
-            self._problem(
-                origin, "unmodelled", "a change of the field table's own column default"
-            )
+            self._problem(origin, "unmodelled", "a change of the field table's own column default")
         if _selects_into_our_table(statement):
-            self._problem(
-                origin, "unmodelled", "a table made out of a query over the field table"
-            )
+            self._problem(origin, "unmodelled", "a table made out of a query over the field table")
         if _declares_another_default(statement):
             self._problem(
                 origin,
@@ -2890,8 +2948,7 @@ class _Reader:
             self._problem(
                 origin,
                 "unmodelled",
-                "the field table renamed or moved out of the schema the server "
-                "looks it up in",
+                "the field table renamed or moved out of the schema the server looks it up in",
             )
         if _creates_a_view_over_our_table(statement):
             self._problem(
@@ -2920,14 +2977,17 @@ class _Reader:
         for match in _INSERT.finditer(rows_masked):
             if not _is_our_table(_table_key(match.group("table"))):
                 continue
-            handled = self._insert(
-                rows_text,
-                rows_masked,
-                match.start(),
-                match.end(),
-                len(rows_text),
-                origin,
-            ) or handled
+            handled = (
+                self._insert(
+                    rows_text,
+                    rows_masked,
+                    match.start(),
+                    match.end(),
+                    len(rows_text),
+                    origin,
+                )
+                or handled
+            )
 
         # A write verb whose target is written as a string cannot run: the
         # database does not accept a string where a table's name stands. The
@@ -3026,9 +3086,7 @@ class _Reader:
         # same statement is another table's business.
         own = masked[table_end:end]
         if _ON_CONFLICT.search(own) and _DO_UPDATE.search(own):
-            self._problem(
-                origin, "unmodelled", "an upsert that renames a row of the field table"
-            )
+            self._problem(origin, "unmodelled", "an upsert that renames a row of the field table")
             return True
 
         index = table_end
@@ -3274,7 +3332,8 @@ def cli(ctx: click.Context, self_test: bool) -> None:
         # Regenerate
         result = subprocess.run(
             ["python3", GEN_SCRIPT, ROOT],
-            capture_output=True, text=True,
+            capture_output=True,
+            text=True,
         )
         if result.returncode != 0:
             click.echo(f"FAIL: generator script exited {result.returncode}")
@@ -3340,9 +3399,7 @@ def cli(ctx: click.Context, self_test: bool) -> None:
     unmodelled = [line for kind, line in problems if kind == "unmodelled"]
     unreadable = [line for kind, line in problems if kind == "unreadable"]
     if unmodelled:
-        click.echo(
-            "FAIL: a migration changes the field table in a way the gate does not model:"
-        )
+        click.echo("FAIL: a migration changes the field table in a way the gate does not model:")
         for line in unmodelled:
             click.echo(f"  {line}")
         click.echo(
@@ -3352,9 +3409,7 @@ def cli(ctx: click.Context, self_test: bool) -> None:
         )
         raise ctx.exit(VALIDATION_FAILURE)
     if unreadable:
-        click.echo(
-            "FAIL: a migration holds a row of the field table the gate cannot read:"
-        )
+        click.echo("FAIL: a migration holds a row of the field table the gate cannot read:")
         for line in unreadable:
             click.echo(f"  {line}")
         click.echo(
@@ -3417,10 +3472,7 @@ def cli(ctx: click.Context, self_test: bool) -> None:
         raise ctx.exit(VALIDATION_FAILURE)
 
     if unknown:
-        click.echo(
-            "FAIL: the server's field table names fields outside the derived "
-            "server list:"
-        )
+        click.echo("FAIL: the server's field table names fields outside the derived server list:")
         for name in unknown:
             click.echo(f"  {name}")
         click.echo(
@@ -3432,10 +3484,7 @@ def cli(ctx: click.Context, self_test: bool) -> None:
         raise ctx.exit(VALIDATION_FAILURE)
 
     if refused:
-        click.echo(
-            "FAIL: the server's field table refuses a field the client expects "
-            "it to write:"
-        )
+        click.echo("FAIL: the server's field table refuses a field the client expects it to write:")
         for name in refused:
             click.echo(f"  {name}")
         click.echo(
@@ -3463,8 +3512,7 @@ def cli(ctx: click.Context, self_test: bool) -> None:
     owed: list[str] = []
     for entity_type, fields in sorted(derived.items()):
         written = {
-            field for e_type, field, writable, _n in rows
-            if e_type == entity_type and writable
+            field for e_type, field, writable, _n in rows if e_type == entity_type and writable
         }
         for field in sorted(fields - written):
             owed.append(f"{entity_type}.{field}")

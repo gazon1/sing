@@ -114,9 +114,7 @@ def _diff(commit: Commit, other, pathspec: Sequence[str], what: str) -> Iterable
 def _paths_of(diff: Iterable[Diff]) -> list[str]:
     """The paths a diff touches, keeping the change types ACMR keeps."""
     return [
-        entry.b_path
-        for entry in diff
-        if entry.change_type in KEPT_CHANGE_TYPES and entry.b_path
+        entry.b_path for entry in diff if entry.change_type in KEPT_CHANGE_TYPES and entry.b_path
     ]
 
 
@@ -147,7 +145,9 @@ def changed_paths(
     Branch-wide uses ``git merge-base`` + the diff between that commit and the
     working tree (covering staged+unstaged tracked changes) plus untracked files.
     """
-    root = pathlib.Path(root) if root is not None else (pathlib.Path(cwd) if cwd is not None else ROOT)
+    root = (
+        pathlib.Path(root) if root is not None else (pathlib.Path(cwd) if cwd is not None else ROOT)
+    )
     cwd = pathlib.Path(cwd) if cwd is not None else root
     paths = list(pathspec)
 

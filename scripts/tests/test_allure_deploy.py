@@ -289,16 +289,12 @@ class CnameTest(unittest.TestCase):
 
     def test_a_branch_without_a_cname_has_nothing_to_lose(self):
         gh = self._gh(None)
-        result = ad.verify_cname(
-            "gazon1/sing", "gh-pages", None, set(), gh, sleep=lambda _: None
-        )
+        result = ad.verify_cname("gazon1/sing", "gh-pages", None, set(), gh, sleep=lambda _: None)
         self.assertEqual(result["status"], "not-expected")
 
     def test_a_branch_without_a_cname_is_not_asked_about_the_deployment(self):
         gh = self._gh(None)
-        result = ad.verify_cname(
-            "gazon1/sing", "gh-pages", None, set(), gh, sleep=lambda _: None
-        )
+        result = ad.verify_cname("gazon1/sing", "gh-pages", None, set(), gh, sleep=lambda _: None)
         self.assertEqual(result["status"], "not-expected")
         self.assertEqual(result["attempts"], 0)
         self.assertEqual(gh.calls, [])

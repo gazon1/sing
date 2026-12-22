@@ -90,7 +90,9 @@ NODE = (
     'long-clickable="false" password="false" selected="false" bounds="[12,340][1080,420]" />'
 )
 
-PREFIXED_NODE = NODE.replace('resource-id="task_item_task_1"', 'resource-id="com.singularity.todo:task_item_task_1"')
+PREFIXED_NODE = NODE.replace(
+    'resource-id="task_item_task_1"', 'resource-id="com.singularity.todo:task_item_task_1"'
+)
 
 
 class FrameSummaryTest(unittest.TestCase):
@@ -275,7 +277,9 @@ class SwitchProfileTest(unittest.TestCase):
         driver.adb_ok = fake_adb
         driver.time.sleep = lambda seconds: None
         try:
-            driver.switch_profile(driver.Device("serial", "com.singularity.todo", 10, 10), "my profile")
+            driver.switch_profile(
+                driver.Device("serial", "com.singularity.todo", 10, 10), "my profile"
+            )
         finally:
             driver.adb_ok = original_adb
             driver.time.sleep = original_sleep
@@ -465,7 +469,9 @@ class DatabaseCopyTest(unittest.TestCase):
     def test_a_log_that_came_back_empty_while_the_device_holds_it_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(driver.MeasurementError):
-                self._copy(tmp, empty={"databases/todo.db-wal"}, sizes={"databases/todo.db-wal": 4096})
+                self._copy(
+                    tmp, empty={"databases/todo.db-wal"}, sizes={"databases/todo.db-wal": 4096}
+                )
 
     def test_a_device_without_a_database_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -820,7 +826,7 @@ class TapTextTest(unittest.TestCase):
         tree = (
             '<hierarchy><node clickable="true" bounds="[0,0][100,100]">'
             '<node text="See all 85 tasks" clickable="false" bounds="[10,20][60,29]" />'
-            '</node></hierarchy>'
+            "</node></hierarchy>"
         )
         self.assertEqual(self._tap(tree), ("0,0,100,100",))
 
@@ -993,8 +999,10 @@ class ForeignScreenTest(unittest.TestCase):
             if foreign:
                 return []
             return [
-                {"resource-id": "com.singularity.todo:id/task_editor_title_input",
-                 "bounds": "[0,0][10,10]"}
+                {
+                    "resource-id": "com.singularity.todo:id/task_editor_title_input",
+                    "bounds": "[0,0][10,10]",
+                }
             ]
 
         driver.dump_ui = fake_dump
@@ -1092,7 +1100,9 @@ class ProfileRelationsTest(unittest.TestCase):
         connection.execute("insert into checklist_items values ('t1')")
         connection.execute("insert into checklist_items values ('t1')")
         connection.execute("insert into checklist_items values ('t1')")
-        connection.execute("insert into tasks values ('t3', 'Task three', 'p2/u2', null, null, null)")
+        connection.execute(
+            "insert into tasks values ('t3', 'Task three', 'p2/u2', null, null, null)"
+        )
         connection.commit()
         connection.close()
         return path
@@ -1298,9 +1308,7 @@ class MeasureScenarioTest(unittest.TestCase):
         try:
             device = driver.Device(serial="serial", package="pkg", width=100, height=200)
             device.notes.update(notes or {})
-            return driver.measure_scenario(
-                device, self._Scenario(events), runs=runs, warmup=warmup
-            )
+            return driver.measure_scenario(device, self._Scenario(events), runs=runs, warmup=warmup)
         finally:
             for name, value in original.items():
                 setattr(driver, name, value)
@@ -1311,9 +1319,17 @@ class MeasureScenarioTest(unittest.TestCase):
         self.assertEqual(
             events,
             [
-                "navigate", "restore", "interact",
-                "navigate", "restore", "interact", "restore",
-                "reset", "interact", "summary", "durations",
+                "navigate",
+                "restore",
+                "interact",
+                "navigate",
+                "restore",
+                "interact",
+                "restore",
+                "reset",
+                "interact",
+                "summary",
+                "durations",
             ],
         )
         self.assertEqual(len(measured["samples"]), 1)

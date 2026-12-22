@@ -79,13 +79,15 @@ class GateCostsTest(unittest.TestCase):
     def test_the_steps_file_is_read(self):
         """`hk` writes the build steps; the command reads them."""
         self.paths.steps.write_text(
-            json.dumps({
-                "total": {"wall_time_ms": 57000},
-                "steps": {
-                    "shared:jvmTest": {"wall_time_ms": 45000},
-                    "detekt": {"wall_time_ms": 12000},
-                },
-            }),
+            json.dumps(
+                {
+                    "total": {"wall_time_ms": 57000},
+                    "steps": {
+                        "shared:jvmTest": {"wall_time_ms": 45000},
+                        "detekt": {"wall_time_ms": 12000},
+                    },
+                }
+            ),
             encoding="utf-8",
         )
         measurement = read_measurement()
@@ -98,12 +100,14 @@ class GateCostsTest(unittest.TestCase):
         """A step that never ran was not measured — reporting it as zero would
         price a step that did not happen."""
         self.paths.steps.write_text(
-            json.dumps({
-                "steps": {
-                    "shared:jvmTest": {"wall_time_ms": 45000},
-                    "never ran": {},
-                },
-            }),
+            json.dumps(
+                {
+                    "steps": {
+                        "shared:jvmTest": {"wall_time_ms": 45000},
+                        "never ran": {},
+                    },
+                }
+            ),
             encoding="utf-8",
         )
         measurement = read_measurement()
@@ -143,7 +147,7 @@ class GateCostsTest(unittest.TestCase):
         self.assertEqual(verdict["slower"], [])
 
     def test_the_environment_difference_is_named(self):
-        """"Another machine" is true but useless when the difference is one interpreter."""
+        """ "Another machine" is true but useless when the difference is one interpreter."""
         measurement = {"environment": {"os": "linux", "python": "3.14.8"}, "steps": {}}
         baseline = {"environment": {"os": "linux", "python": "3.12.15"}, "steps": {}}
 
@@ -229,17 +233,15 @@ class CiCostTest(unittest.TestCase):
     """
 
     def test_a_job_duration_is_read_from_its_two_timestamps(self):
-        duration = costs._duration_ms(
-            '2026-10-21T10:00:00Z', '2026-10-21T10:01:30Z'
-        )
+        duration = costs._duration_ms("2026-10-21T10:00:00Z", "2026-10-21T10:01:30Z")
 
         self.assertEqual(90_000, duration)
 
     def test_a_job_that_has_not_finished_has_no_duration(self):
-        self.assertIsNone(costs._duration_ms('2026-10-21T10:00:00Z', None))
+        self.assertIsNone(costs._duration_ms("2026-10-21T10:00:00Z", None))
 
     def test_a_timestamp_it_cannot_read_is_not_a_duration(self):
-        self.assertIsNone(costs._duration_ms('not a timestamp', 'also not'))
+        self.assertIsNone(costs._duration_ms("not a timestamp", "also not"))
 
     def test_a_skipped_job_has_no_duration(self):
         """A job that never ran is reported as finishing before it started.
@@ -248,10 +250,10 @@ class CiCostTest(unittest.TestCase):
         not in order. A negative price is not a price, and a job that did not
         run has nothing to price.
         """
-        self.assertIsNone(costs._duration_ms('2026-10-23T14:54:11Z', '2026-10-23T14:54:10Z'))
+        self.assertIsNone(costs._duration_ms("2026-10-23T14:54:11Z", "2026-10-23T14:54:10Z"))
 
     def test_a_job_that_took_no_time_has_no_duration(self):
-        self.assertIsNone(costs._duration_ms('2026-10-23T14:54:10Z', '2026-10-23T14:54:10Z'))
+        self.assertIsNone(costs._duration_ms("2026-10-23T14:54:10Z", "2026-10-23T14:54:10Z"))
 
     def test_the_recorded_run_is_the_branch_run_that_has_finished(self):
         """The price is of the loop, so it is read from the branch's finished run.
@@ -266,21 +268,27 @@ class CiCostTest(unittest.TestCase):
         def fake_gh(*args: str) -> str:
             asked.append(args)
             if "list" in args:
-                return json.dumps([
-                    {
-                        "databaseId": 42,
-                        "url": "https://example.invalid/run/42",
-                        "createdAt": "2026-10-23T14:54:00Z",
-                        "conclusion": "success",
-                    }
-                ])
-            return json.dumps({"jobs": [
+                return json.dumps(
+                    [
+                        {
+                            "databaseId": 42,
+                            "url": "https://example.invalid/run/42",
+                            "createdAt": "2026-10-23T14:54:00Z",
+                            "conclusion": "success",
+                        }
+                    ]
+                )
+            return json.dumps(
                 {
-                    "name": "Static gates",
-                    "startedAt": "2026-10-23T14:54:12Z",
-                    "completedAt": "2026-10-23T14:56:00Z",
+                    "jobs": [
+                        {
+                            "name": "Static gates",
+                            "startedAt": "2026-10-23T14:54:12Z",
+                            "completedAt": "2026-10-23T14:56:00Z",
+                        }
+                    ]
                 }
-            ]})
+            )
 
         costs._gh = fake_gh
         try:
@@ -306,14 +314,16 @@ class CiCostTest(unittest.TestCase):
 
         def fake_gh(*args: str) -> str:
             if "list" in args:
-                return json.dumps([
-                    {
-                        "databaseId": 42,
-                        "url": "https://example.invalid/run/42",
-                        "createdAt": "2026-10-23T14:54:00Z",
-                        "conclusion": "success",
-                    }
-                ])
+                return json.dumps(
+                    [
+                        {
+                            "databaseId": 42,
+                            "url": "https://example.invalid/run/42",
+                            "createdAt": "2026-10-23T14:54:00Z",
+                            "conclusion": "success",
+                        }
+                    ]
+                )
             return json.dumps({"jobs": []})
 
         costs._gh = fake_gh
@@ -328,26 +338,32 @@ class CiCostTest(unittest.TestCase):
 
         def fake_gh(*args: str) -> str:
             if "list" in args:
-                return json.dumps([
-                    {
-                        "databaseId": 42,
-                        "url": "https://example.invalid/run/42",
-                        "createdAt": "2026-10-23T14:54:00Z",
-                        "conclusion": "success",
-                    }
-                ])
-            return json.dumps({"jobs": [
+                return json.dumps(
+                    [
+                        {
+                            "databaseId": 42,
+                            "url": "https://example.invalid/run/42",
+                            "createdAt": "2026-10-23T14:54:00Z",
+                            "conclusion": "success",
+                        }
+                    ]
+                )
+            return json.dumps(
                 {
-                    "name": "spec-create",
-                    "startedAt": "2026-10-23T14:54:11Z",
-                    "completedAt": "2026-10-23T14:54:10Z",
-                },
-                {
-                    "name": "Static gates",
-                    "startedAt": "2026-10-23T14:54:12Z",
-                    "completedAt": "2026-10-23T14:56:00Z",
-                },
-            ]})
+                    "jobs": [
+                        {
+                            "name": "spec-create",
+                            "startedAt": "2026-10-23T14:54:11Z",
+                            "completedAt": "2026-10-23T14:54:10Z",
+                        },
+                        {
+                            "name": "Static gates",
+                            "startedAt": "2026-10-23T14:54:12Z",
+                            "completedAt": "2026-10-23T14:56:00Z",
+                        },
+                    ]
+                }
+            )
 
         costs._gh = fake_gh
         try:

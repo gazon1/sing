@@ -40,15 +40,15 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-MODEL = ROOT / 'build' / 'source-roots' / 'model.tsv'
-LOGS = ROOT / 'build' / 'diagnostics'
-TASK = 'verifySourceRootsInventory'
+MODEL = ROOT / "build" / "source-roots" / "model.tsv"
+LOGS = ROOT / "build" / "diagnostics"
+TASK = "verifySourceRootsInventory"
 #: The wording of the marker belongs to Gradle, not to us. A gate that knows
 #: one sentence breaks when Gradle says it another way — and it breaks
 #: SILENTLY, because the run still succeeds.
 REUSE_MARKERS = (
-    'configuration cache entry reused',
-    'reusing configuration cache',
+    "configuration cache entry reused",
+    "reusing configuration cache",
 )
 
 CLEAN = 0
@@ -64,7 +64,7 @@ def _digest(path: pathlib.Path) -> str:
 def _run(gradle: str, arguments: list[str], log: pathlib.Path) -> subprocess.CompletedProcess:
     """A Gradle run, with its output in a file of its own."""
     log.parent.mkdir(parents=True, exist_ok=True)
-    with log.open('w', encoding='utf-8') as handle:
+    with log.open("w", encoding="utf-8") as handle:
         return subprocess.run(
             [gradle, *arguments],
             cwd=ROOT,
@@ -86,57 +86,57 @@ def verdict(reuse_log: str, before: str, after: str | None) -> tuple[int, str]:
     `after` is None when the model is not there at all.
     """
     if not _reused(reuse_log):
-        return FINDINGS, 'the second run did not reuse the cache entry'
+        return FINDINGS, "the second run did not reuse the cache entry"
     if after is None:
-        return FINDINGS, 'the model was not written from the cached configuration'
+        return FINDINGS, "the model was not written from the cached configuration"
     if before != after:
-        return FINDINGS, 'the model from the cached configuration differs'
-    return CLEAN, 'the cached configuration carries the model of the build'
+        return FINDINGS, "the model from the cached configuration differs"
+    return CLEAN, "the cached configuration carries the model of the build"
 
 
 def _fail(reason: str) -> int:
     """A measurement that could not be made."""
-    print(f'verify-source-roots-configuration-cache: {reason}', file=sys.stderr)
+    print(f"verify-source-roots-configuration-cache: {reason}", file=sys.stderr)
     return UNREADABLE
 
 
 def main(argv: list[str]) -> int:
-    gradle = argv[0] if argv else str(ROOT / 'gw')
+    gradle = argv[0] if argv else str(ROOT / "gw")
 
     if not MODEL.is_file():
-        written = _run(gradle, [TASK, '--quiet'], LOGS / 'cache-first.log')
+        written = _run(gradle, [TASK, "--quiet"], LOGS / "cache-first.log")
         if written.returncode != 0 or not MODEL.is_file():
-            return _fail(f'the model was not written: see {LOGS / "cache-first.log"}')
+            return _fail(f"the model was not written: see {LOGS / 'cache-first.log'}")
 
     before = _digest(MODEL)
 
     # The model is DELETED: nothing on disk can be the answer any more.
     MODEL.unlink()
-    stored = _run(gradle, ['--configuration-cache', TASK], LOGS / 'cache-store.log')
+    stored = _run(gradle, ["--configuration-cache", TASK], LOGS / "cache-store.log")
     if stored.returncode != 0:
-        return _fail(f'the gate failed: see {LOGS / "cache-store.log"}')
+        return _fail(f"the gate failed: see {LOGS / 'cache-store.log'}")
 
     MODEL.unlink(missing_ok=True)
-    reused = _run(gradle, ['--configuration-cache', TASK], LOGS / 'cache-reuse.log')
-    reuse_log = LOGS / 'cache-reuse.log'
-    text = reuse_log.read_text(encoding='utf-8') if reuse_log.is_file() else ''
+    reused = _run(gradle, ["--configuration-cache", TASK], LOGS / "cache-reuse.log")
+    reuse_log = LOGS / "cache-reuse.log"
+    text = reuse_log.read_text(encoding="utf-8") if reuse_log.is_file() else ""
     if reused.returncode != 0:
-        return _fail(f'the second run failed: see {reuse_log}')
+        return _fail(f"the second run failed: see {reuse_log}")
 
     after = _digest(MODEL) if MODEL.is_file() else None
     code, reason = verdict(text, before, after)
     if code == FINDINGS:
-        print(f'verify-source-roots-configuration-cache: {reason}:', file=sys.stderr)
-        print(f'  before {before}', file=sys.stderr)
-        print(f'  after  {after}', file=sys.stderr)
+        print(f"verify-source-roots-configuration-cache: {reason}:", file=sys.stderr)
+        print(f"  before {before}", file=sys.stderr)
+        print(f"  after  {after}", file=sys.stderr)
         print(text, file=sys.stderr)
         return FINDINGS
 
-    print('The cached configuration carries the model of the build:')
-    print('  the model file was deleted, the second run reused the cache entry,')
-    print(f'  and the model came back with the same content ({after}).')
+    print("The cached configuration carries the model of the build:")
+    print("  the model file was deleted, the second run reused the cache entry,")
+    print(f"  and the model came back with the same content ({after}).")
     return CLEAN
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))

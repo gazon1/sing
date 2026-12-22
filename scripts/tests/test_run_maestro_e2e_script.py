@@ -9,6 +9,7 @@ file, so the run reached the install step and stopped with "APK not found:
 That was invisible until the transport worked: the shard died earlier, on the
 missing emulator binary, and never reached the install step.
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -26,15 +27,11 @@ SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "run-maestro-e2e.py"
 #: realme RMX3938 (0O65321F32204DD5). There is no ``topResumedActivity`` line
 #: on this device at all.
 API_35_DUMP = (
-    "  ResumedActivity: ActivityRecord{5a1b95b u0 "
-    "com.singularity.todo/.MainActivity t3273 d0}\n"
+    "  ResumedActivity: ActivityRecord{5a1b95b u0 com.singularity.todo/.MainActivity t3273 d0}\n"
 )
 
 #: The shape older Android versions print.
-LEGACY_DUMP = (
-    "  topResumedActivity=ActivityRecord{8f3 u0 "
-    "com.singularity.todo/.MainActivity t42}\n"
-)
+LEGACY_DUMP = "  topResumedActivity=ActivityRecord{8f3 u0 com.singularity.todo/.MainActivity t42}\n"
 
 
 def _load_script():
@@ -124,10 +121,7 @@ class CleanupScopeParityTest(unittest.TestCase):
         """
         from emulator.maestro import _cli
 
-        default = next(
-            param for param in _cli.main.params
-            if param.name == "maestro_cleanup"
-        )
+        default = next(param for param in _cli.main.params if param.name == "maestro_cleanup")
         self.assertEqual(default.default, "all")
 
 
@@ -147,7 +141,10 @@ class AppReadinessTest(unittest.TestCase):
     @staticmethod
     def _completed(stdout: str = "", returncode: int = 0):
         return subprocess.CompletedProcess(
-            args=[], returncode=returncode, stdout=stdout, stderr="",
+            args=[],
+            returncode=returncode,
+            stdout=stdout,
+            stderr="",
         )
 
     def test_the_matcher_is_the_runner_s_own(self):
@@ -159,24 +156,30 @@ class AppReadinessTest(unittest.TestCase):
 
     def test_the_api_35_shape_is_recognised(self):
         with unittest.mock.patch.object(
-            self.mod, "try_run", return_value=self._completed(API_35_DUMP),
+            self.mod,
+            "try_run",
+            return_value=self._completed(API_35_DUMP),
         ):
             self.assertTrue(self.mod.wait_for_app_ready("serial", timeout=5))
 
     def test_the_legacy_shape_is_recognised(self):
         with unittest.mock.patch.object(
-            self.mod, "try_run", return_value=self._completed(LEGACY_DUMP),
+            self.mod,
+            "try_run",
+            return_value=self._completed(LEGACY_DUMP),
         ):
             self.assertTrue(self.mod.wait_for_app_ready("serial", timeout=5))
 
     def test_another_app_in_front_is_not_the_app(self):
-        dump = (
-            "  ResumedActivity: ActivityRecord{99 u0 "
-            "com.android.settings/.Settings t1 d0}\n"
-        )
-        with unittest.mock.patch.object(
-            self.mod, "try_run", return_value=self._completed(dump),
-        ), unittest.mock.patch.object(self.mod.time, "sleep"):
+        dump = "  ResumedActivity: ActivityRecord{99 u0 com.android.settings/.Settings t1 d0}\n"
+        with (
+            unittest.mock.patch.object(
+                self.mod,
+                "try_run",
+                return_value=self._completed(dump),
+            ),
+            unittest.mock.patch.object(self.mod.time, "sleep"),
+        ):
             self.assertFalse(self.mod.wait_for_app_ready("serial", timeout=1))
 
     def test_the_app_is_started_before_the_wait(self):
@@ -238,7 +241,9 @@ class TheDeviceLivenessTest(unittest.TestCase):
         self.mod = _load_script()
 
     def _completed(self, stdout: str = "", returncode: int = 0, stderr: str = ""):
-        return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
+        return subprocess.CompletedProcess(
+            args=[], returncode=returncode, stdout=stdout, stderr=stderr
+        )
 
     def test_a_device_is_alive_when_markers_are_present(self):
         calls: list[dict] = []
@@ -254,10 +259,13 @@ class TheDeviceLivenessTest(unittest.TestCase):
         with unittest.mock.patch("emulator._device.subprocess.run", side_effect=fake_run):
             self.assertTrue(self.mod.device_alive("emulator-5554"))
 
-        self.assertEqual([c["args"] for c in calls], [
-            ["adb", "-s", "emulator-5554", "get-state"],
-            ["adb", "-s", "emulator-5554", "shell", "echo", "ping"],
-        ])
+        self.assertEqual(
+            [c["args"] for c in calls],
+            [
+                ["adb", "-s", "emulator-5554", "get-state"],
+                ["adb", "-s", "emulator-5554", "shell", "echo", "ping"],
+            ],
+        )
         # Maestro legacy contract: no forced timeout. The shared helper must not
         # inject a default timeout that the runner never asked for.
         self.assertEqual([c["timeout"] for c in calls], [None, None])
@@ -290,7 +298,9 @@ class TheDeviceLivenessTest(unittest.TestCase):
             self.assertFalse(self.mod.device_alive("emulator-5554"))
 
     def test_an_oserror_does_not_make_the_device_look_alive(self):
-        with unittest.mock.patch("emulator._device.subprocess.run", side_effect=OSError("adb missing")):
+        with unittest.mock.patch(
+            "emulator._device.subprocess.run", side_effect=OSError("adb missing")
+        ):
             self.assertFalse(self.mod.device_alive("emulator-5554"))
 
 
@@ -303,8 +313,9 @@ class TheAcquisitionTest(unittest.TestCase):
     def test_ensure_device_forwards_emulator_stderr_and_returns_none(self):
         err = io.StringIO()
         cp_err = subprocess.CalledProcessError(2, ["python3", "-m", "emulator"], stderr="boom\n")
-        with contextlib.redirect_stderr(err), unittest.mock.patch(
-            "emulator._device.subprocess.run", side_effect=cp_err
+        with (
+            contextlib.redirect_stderr(err),
+            unittest.mock.patch("emulator._device.subprocess.run", side_effect=cp_err),
         ):
             serial = self.mod.ensure_device("emulator-5554")
         self.assertIsNone(serial)
@@ -312,15 +323,20 @@ class TheAcquisitionTest(unittest.TestCase):
 
     def test_ensure_device_returns_none_when_the_cli_cannot_be_started(self):
         err = io.StringIO()
-        with contextlib.redirect_stderr(err), unittest.mock.patch(
-            "emulator._device.subprocess.run", side_effect=OSError("no python")
+        with (
+            contextlib.redirect_stderr(err),
+            unittest.mock.patch(
+                "emulator._device.subprocess.run", side_effect=OSError("no python")
+            ),
         ):
             serial = self.mod.ensure_device("emulator-5554")
         self.assertIsNone(serial)
 
     def test_ensure_device_returns_serial_on_success(self):
         def fake_run(args, **kwargs):
-            return subprocess.CompletedProcess(args=args, returncode=0, stdout="noise\nemulator-5554\n", stderr="")
+            return subprocess.CompletedProcess(
+                args=args, returncode=0, stdout="noise\nemulator-5554\n", stderr=""
+            )
 
         with unittest.mock.patch("emulator._device.subprocess.run", side_effect=fake_run):
             serial = self.mod.ensure_device("emulator-5554")
@@ -345,8 +361,7 @@ class AppCrashEvidenceTest(unittest.TestCase):
 
     def test_an_app_anr_is_reported(self):
         log = (
-            "I/ActivityManager: ANR in com.singularity.todo "
-            "(com.singularity.todo/.MainActivity)\n"
+            "I/ActivityManager: ANR in com.singularity.todo (com.singularity.todo/.MainActivity)\n"
         )
         self.assertTrue(
             self._evidence(log),
@@ -384,8 +399,7 @@ class AppCrashEvidenceTest(unittest.TestCase):
         """The collector exists so the buffer cannot roll over a crash: an
         entry at the top of a long capture must still be found at the end."""
         head = (
-            "I/ActivityManager: ANR in com.singularity.todo "
-            "(com.singularity.todo/.MainActivity)\n"
+            "I/ActivityManager: ANR in com.singularity.todo (com.singularity.todo/.MainActivity)\n"
         )
         noise = "".join(f"I/SomeTag: unrelated chatter line {n}\n" for n in range(50_000))
         self.assertTrue(
@@ -413,15 +427,18 @@ class CrashLogCollectorTest(unittest.TestCase):
             "I/ActivityManager: ANR in com.singularity.todo (stale, previous shard)\n",
             encoding="utf-8",
         )
-        with unittest.mock.patch.object(self.mod.subprocess, "Popen") as popen, \
-                unittest.mock.patch.object(self.mod, "try_run") as try_run:
+        with (
+            unittest.mock.patch.object(self.mod.subprocess, "Popen") as popen,
+            unittest.mock.patch.object(self.mod, "try_run") as try_run,
+        ):
             popen.return_value = unittest.mock.Mock()
             collector = self.mod.CrashLogCollector("emulator-5554", self.path)
             with collector:
                 pass
             popen.assert_called_once()
             self.assertEqual(
-                [], collector.findings(),
+                [],
+                collector.findings(),
                 "the collector must not read a crash from before the shard started",
             )
 
@@ -444,8 +461,10 @@ class CrashLogCollectorTest(unittest.TestCase):
             order.append("start-reader")
             return unittest.mock.Mock()
 
-        with unittest.mock.patch.object(self.mod, "try_run", recording_try_run), \
-                unittest.mock.patch.object(self.mod.subprocess, "Popen", recording_popen):
+        with (
+            unittest.mock.patch.object(self.mod, "try_run", recording_try_run),
+            unittest.mock.patch.object(self.mod.subprocess, "Popen", recording_popen),
+        ):
             with self.mod.CrashLogCollector("emulator-5554", self.path):
                 pass
 
@@ -475,8 +494,10 @@ class CrashLogCollectorTest(unittest.TestCase):
                 handle.flush()
             return unittest.mock.Mock()
 
-        with unittest.mock.patch.object(self.mod, "try_run", clear_then_nothing), \
-                unittest.mock.patch.object(self.mod.subprocess, "Popen", fake_popen):
+        with (
+            unittest.mock.patch.object(self.mod, "try_run", clear_then_nothing),
+            unittest.mock.patch.object(self.mod.subprocess, "Popen", fake_popen),
+        ):
             collector = self.mod.CrashLogCollector("emulator-5554", self.path)
             with collector:
                 pass
@@ -488,15 +509,18 @@ class CrashLogCollectorTest(unittest.TestCase):
         )
 
     def test_the_collector_streams_logcat_into_the_file(self):
-        with unittest.mock.patch.object(self.mod.subprocess, "Popen") as popen, \
-                unittest.mock.patch.object(self.mod, "try_run"):
+        with (
+            unittest.mock.patch.object(self.mod.subprocess, "Popen") as popen,
+            unittest.mock.patch.object(self.mod, "try_run"),
+        ):
             popen.return_value = unittest.mock.Mock()
             collector = self.mod.CrashLogCollector("emulator-5554", self.path)
             with collector:
                 argv = popen.call_args.args[0]
             self.assertIn("logcat", argv)
             self.assertNotIn(
-                "-d", argv,
+                "-d",
+                argv,
                 "a one-shot dump is what the collector replaces; it must stream",
             )
             self.assertEqual(self.path, pathlib.Path(popen.call_args.kwargs["stdout"].name))

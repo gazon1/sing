@@ -32,7 +32,8 @@ class PackageDependencyGraphTest(unittest.TestCase):
                 "import com.singularity.todo.feature.tasks.domain.model.*\n",
             )
             self.write(
-                root / "b/src/commonMain/kotlin/com/singularity/todo/feature/tasks/domain/model/Task.kt",
+                root
+                / "b/src/commonMain/kotlin/com/singularity/todo/feature/tasks/domain/model/Task.kt",
                 "package com.singularity.todo.feature.tasks.domain.model\nclass Task\n",
             )
             self.write(
@@ -67,11 +68,22 @@ class PackageDependencyGraphTest(unittest.TestCase):
                 "com.singularity.todo.core.sync\tcom.singularity.todo.feature.tasks.domain.model\t1\t0\t1",
                 generated["package-graph.tsv"],
             )
-            self.assertIn(":a\t:b\timplementation\tmain-compile\ta/build.gradle.kts", generated["gradle-project-dependencies.tsv"])
-            self.assertIn(":empty\t:a\tdetektPlugins\ttooling\tempty/build.gradle.kts", generated["gradle-project-dependencies.tsv"])
-            self.assertIn(":pro\t:b\tapi\tmain-compile\tpro/build.gradle.kts", generated["gradle-project-dependencies.tsv"])
+            self.assertIn(
+                ":a\t:b\timplementation\tmain-compile\ta/build.gradle.kts",
+                generated["gradle-project-dependencies.tsv"],
+            )
+            self.assertIn(
+                ":empty\t:a\tdetektPlugins\ttooling\tempty/build.gradle.kts",
+                generated["gradle-project-dependencies.tsv"],
+            )
+            self.assertIn(
+                ":pro\t:b\tapi\tmain-compile\tpro/build.gradle.kts",
+                generated["gradle-project-dependencies.tsv"],
+            )
             self.assertIn("## 2. Kotlin package graph", generated["report.md"])
-            self.assertIn("## 3. Ownership, runtime and extraction evidence", generated["report.md"])
+            self.assertIn(
+                "## 3. Ownership, runtime and extraction evidence", generated["report.md"]
+            )
             self.assertIn("## 4. Declared Gradle project dependencies", generated["report.md"])
 
     def test_parser_handles_wildcards_aliases_nested_types_and_qualified_references(self):
@@ -87,11 +99,13 @@ class PackageDependencyGraphTest(unittest.TestCase):
                 "val project = com.singularity.todo.feature.projects.domain.Project\n",
             )
             self.write(
-                root / "tasks/src/commonMain/kotlin/com/singularity/todo/feature/tasks/domain/model/Task.kt",
+                root
+                / "tasks/src/commonMain/kotlin/com/singularity/todo/feature/tasks/domain/model/Task.kt",
                 "package com.singularity.todo.feature.tasks.domain.model\nclass Task\n",
             )
             self.write(
-                root / "projects/src/commonMain/kotlin/com/singularity/todo/feature/projects/domain/Project.kt",
+                root
+                / "projects/src/commonMain/kotlin/com/singularity/todo/feature/projects/domain/Project.kt",
                 "package com.singularity.todo.feature.projects.domain\nclass Project\n",
             )
 
@@ -130,7 +144,8 @@ class PackageDependencyGraphTest(unittest.TestCase):
                 "val real = com.singularity.todo.feature.tasks.domain.model.Task\n",
             )
             self.write(
-                root / "tasks/src/commonMain/kotlin/com/singularity/todo/feature/tasks/domain/model/Task.kt",
+                root
+                / "tasks/src/commonMain/kotlin/com/singularity/todo/feature/tasks/domain/model/Task.kt",
                 "package com.singularity.todo.feature.tasks.domain.model\nclass Task\n",
             )
 
@@ -201,7 +216,8 @@ class PackageDependencyGraphTest(unittest.TestCase):
                 "import com.singularity.todo.feature.tasks.domain.model.Task\n",
             )
             self.write(
-                root / "shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/domain/model/Task.kt",
+                root
+                / "shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/domain/model/Task.kt",
                 "package com.singularity.todo.feature.tasks.domain.model\nclass Task\n",
             )
 
@@ -242,8 +258,13 @@ class PackageDependencyGraphTest(unittest.TestCase):
 
             generated, counts = self.render(root)
 
-            self.assertIn("| `:pro` | conditional app production (-PwithPro=true) |", generated["report.md"])
-            self.assertIn("| `:detekt-rules` | auxiliary production (outside app graph) |", generated["report.md"])
+            self.assertIn(
+                "| `:pro` | conditional app production (-PwithPro=true) |", generated["report.md"]
+            )
+            self.assertIn(
+                "| `:detekt-rules` | auxiliary production (outside app graph) |",
+                generated["report.md"],
+            )
             self.assertIn("com.singularity.todo.feature.pro", generated["package-fan.tsv"])
             self.assertNotIn("com.example", generated["package-fan.tsv"])
             self.assertGreaterEqual(counts["auxiliary_roots"], 1)

@@ -141,6 +141,7 @@ Regenerate the baseline whenever tests are *added* (counts go up, which is
 fine). Investigate before regenerating whenever they go *down* — a drop means a
 class stopped being selected, which is the defect.
 """
+
 from __future__ import annotations
 
 import pathlib
@@ -199,7 +200,9 @@ _TASK_PATH_TO_LABEL: dict[str, str] = {
 #: Pattern matching a Gradle task outcome line in the build log.
 #: "> Task :shared:jvmTest UP-TO-DATE"
 #: "> Task :desktopApp:test FROM-CACHE"
-TASK_OUTCOME_RE = re.compile(r"^> Task (?P<path>:[\w:.-]+)\s+(?P<outcome>UP-TO-DATE|FROM-CACHE)\s*$")
+TASK_OUTCOME_RE = re.compile(
+    r"^> Task (?P<path>:[\w:.-]+)\s+(?P<outcome>UP-TO-DATE|FROM-CACHE)\s*$"
+)
 
 NOT_EXECUTED = {"UP-TO-DATE", "FROM-CACHE"}
 
@@ -269,7 +272,7 @@ def prose_outside_block(text: str) -> list[str]:
         end = next(i for i, line in enumerate(lines) if line.startswith(GENERATED_END))
     except StopIteration:
         end = len(lines)
-    return _trim_blank_edges(lines[:start]) + _trim_blank_edges(lines[end + 1:])
+    return _trim_blank_edges(lines[:start]) + _trim_blank_edges(lines[end + 1 :])
 
 
 def _trim_blank_edges(lines: list[str]) -> list[str]:
@@ -280,6 +283,7 @@ def _trim_blank_edges(lines: list[str]) -> list[str]:
     while end > start and not lines[end - 1].strip():
         end -= 1
     return lines[start:end]
+
 
 #: source set label -> source roots whose *fast* classes it must have executed.
 #:
@@ -299,9 +303,7 @@ EXPECTED_CLASS_SOURCES = {
         "shared/src/commonTest/kotlin",
         "shared/src/jvmTest/kotlin",
     ),
-    "shared:archTest": (
-        "shared/src/jvmTest/kotlin",
-    ),
+    "shared:archTest": ("shared/src/jvmTest/kotlin",),
     "core-domain:jvmTest": ("core-domain/src/commonTest/kotlin",),
     "desktopApp:test": ("desktopApp/src/jvmTest/kotlin",),
     "androidApp:test": ("androidApp/src/test/kotlin",),
@@ -415,9 +417,7 @@ def expected_classes_with_tag(label: str, tag: str):
         for kt in root.rglob("*Test.kt"):
             if any(fragment in kt.as_posix() for fragment in excluded):
                 continue
-            if included is not None and not any(
-                fragment in kt.as_posix() for fragment in included
-            ):
+            if included is not None and not any(fragment in kt.as_posix() for fragment in included):
                 continue
             source = kt.read_text(encoding="utf-8", errors="replace")
             for name in sync.test_classes_in(source):
@@ -629,7 +629,7 @@ EXIT_NO_RUN = 3
     default=None,
     metavar="EPOCH",
     help="strict freshness: fail a source set whose newest JUnit report predates "
-         "this epoch-seconds stamp",
+    "this epoch-seconds stamp",
 )
 @click.option(
     "--max-age",
@@ -637,22 +637,22 @@ EXIT_NO_RUN = 3
     default=None,
     metavar="SECONDS",
     help="tolerant freshness: fail a source set whose newest report is older than "
-         "this many seconds. Use this rather than --since wherever a Gradle test "
-         "task may be UP-TO-DATE and therefore not rewrite its results",
+    "this many seconds. Use this rather than --since wherever a Gradle test "
+    "task may be UP-TO-DATE and therefore not rewrite its results",
 )
 @click.option("--update-baseline", is_flag=True, help="rewrite the baseline")
 @click.option(
     "--allow-drop",
     is_flag=True,
     help="permit --update-baseline to record a LOWER count than the current "
-         "floor. Off by default: a drop means tests stopped being selected, "
-         "which is a defect to investigate, not a floor to regenerate.",
+    "floor. Off by default: a drop means tests stopped being selected, "
+    "which is a defect to investigate, not a floor to regenerate.",
 )
 @click.option(
     "--require",
     default="",
     help="comma-separated source sets that MUST have produced results in this job "
-         "(e.g. shared:jvmTest,desktopApp:test); others are skipped when absent",
+    "(e.g. shared:jvmTest,desktopApp:test); others are skipped when absent",
 )
 @click.option(
     "--gradle-log",
@@ -660,9 +660,9 @@ EXIT_NO_RUN = 3
     default=None,
     metavar="PATH",
     help="path to the Gradle build log. When a source set's test task appears here "
-         "with UP-TO-DATE or FROM-CACHE, its JUnit XML is not rewritten and the "
-         "--since freshness check is skipped for that set. This prevents a cached "
-         "task from being incorrectly flagged as stale.",
+    "with UP-TO-DATE or FROM-CACHE, its JUnit XML is not rewritten and the "
+    "--since freshness check is skipped for that set. This prevents a cached "
+    "task from being incorrectly flagged as stale.",
 )
 @click.pass_context
 def cli(
@@ -687,7 +687,9 @@ def cli(
     if gradle_log:
         up_to_date = parse_gradle_log_up_to_date(gradle_log)
         if up_to_date:
-            print(f"  note: UP-TO-DATE in log: {', '.join(sorted(up_to_date))} — freshness check skipped for these")
+            print(
+                f"  note: UP-TO-DATE in log: {', '.join(sorted(up_to_date))} — freshness check skipped for these"
+            )
 
     observed = {}
     stale = []
@@ -731,8 +733,8 @@ def cli(
             "# class column would have, and the class column never fired on its own.",
             "#",
             "# Record the SMALLEST count any legitimate run produces. The default local",
-            "# run (no -Ptest.tags) excludes @Tag(\"slow\") and therefore runs every",
-            "# @Tag(\"fast\") class PLUS any untagged one — which is why it, and not the",
+            '# run (no -Ptest.tags) excludes @Tag("slow") and therefore runs every',
+            '# @Tag("fast") class PLUS any untagged one — which is why it, and not the',
             "# nightly, is the run to record. CI names a population rather than a tag",
             "# list: `fast` on a pull request, which selects tagged classes only, and",
             "# `full` on the nightly, which selects the slow ones too.",
@@ -790,8 +792,7 @@ def cli(
             )
             for label, before, after in drops:
                 print(
-                    f"  {label}: {before} -> {after} tests "
-                    f"(-{before - after})",
+                    f"  {label}: {before} -> {after} tests (-{before - after})",
                     file=sys.stderr,
                 )
             print(
@@ -848,7 +849,7 @@ def cli(
             # any real run, and it failed a CI job on its first use.
             print(
                 "\nWARNING: these counts ROSE. Confirm the run that produced them was the\n"
-                "floor-producing one (no -Ptest.tags, which excludes @Tag(\"slow\")),\n"
+                'floor-producing one (no -Ptest.tags, which excludes @Tag("slow")),\n'
                 "not a wider selection such as `-Ptest.tags=fast,slow`. A floor recorded\n"
                 "from a wider run makes every plain local run look like a regression:",
                 file=sys.stderr,
@@ -862,7 +863,9 @@ def cli(
 
     baseline = load_baseline(BASELINE)
     if not baseline:
-        print(f"no baseline at {BASELINE.relative_to(ROOT)} — run --update-baseline", file=sys.stderr)
+        print(
+            f"no baseline at {BASELINE.relative_to(ROOT)} — run --update-baseline", file=sys.stderr
+        )
         raise ctx.exit(1)
 
     regressions = []
@@ -886,8 +889,7 @@ def cli(
                     )
                 else:
                     nothing_ran.append(
-                        f"{label}: no JUnit report on disk — the source set produced "
-                        f"no report"
+                        f"{label}: no JUnit report on disk — the source set produced no report"
                     )
                     empty_results.add(label)
             continue
@@ -970,7 +972,7 @@ def cli(
         missing = missing_classes(expected, executed)
         if missing:
             regressions.append(
-                f"{label}: {len(missing)} @Tag(\"fast\") class(es) declared in the "
+                f'{label}: {len(missing)} @Tag("fast") class(es) declared in the '
                 f"sources produced no JUnit report: {', '.join(missing)}"
             )
 
@@ -996,7 +998,7 @@ def cli(
         missing_slow = missing_classes(slow_expected, executed)
         if missing_slow:
             regressions.append(
-                f"{label}: {len(missing_slow)} @Tag(\"slow\") class(es) declared in the "
+                f'{label}: {len(missing_slow)} @Tag("slow") class(es) declared in the '
                 f"sources produced no JUnit report, although this run selected the "
                 f"slow population: {', '.join(missing_slow)}"
             )
@@ -1047,8 +1049,7 @@ def cli(
             # So: the counts were never evidence, and the fix is to re-run, not to
             # investigate a regression that does not exist.
             print(
-                "\nThese runs were FILTERED, so their counts are not evidence about the "
-                "suite:",
+                "\nThese runs were FILTERED, so their counts are not evidence about the suite:",
                 file=sys.stderr,
             )
             for label, manifest in partial:
@@ -1071,7 +1072,7 @@ def cli(
             "config/docs/test-runs-baseline.txt before regenerating.\n\n"
             "A class that is in the sources and absent from the XML was never\n"
             "selected — no count floor can see that when the class is newer than\n"
-            "the baseline. Tag it (@Tag(\"fast\")) or find out why JUnit skipped it.",
+            'the baseline. Tag it (@Tag("fast")) or find out why JUnit skipped it.',
             file=sys.stderr,
         )
         raise ctx.exit(1)

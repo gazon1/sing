@@ -7,6 +7,7 @@ Runs a task N times per branch; records stale detection, invariants, sources.
 This script only scaffolds runs and aggregates results; the actual agent invocation
 is performed by the operator (model + commit pinned). Output: CSV rows.
 """
+
 from __future__ import annotations
 
 import argparse

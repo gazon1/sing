@@ -50,6 +50,7 @@ Usage:
     python3 scripts/check-maestro-seeded-titles.py --json
     python3 scripts/check-maestro-seeded-titles.py --flows DIR
 """
+
 from __future__ import annotations
 
 import json

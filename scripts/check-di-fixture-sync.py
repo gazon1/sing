@@ -51,6 +51,7 @@ Usage:
 
 Exit code is 0 by default and 1 under `--check` when anything is found.
 """
+
 from __future__ import annotations
 
 import pathlib
@@ -215,35 +216,43 @@ def mismatches(root: Path) -> list[Finding]:
         seen.add(view_model)
         if view_model not in rows:
             findings.append(
-                Finding(BLOCKING,
-                        f"{module}: `{view_model}` takes {len(params)} runtime parameter(s) "
-                        f"({', '.join(params)}) but the fixture table in "
-                        f"{fixture_relative} has no row for it"),
+                Finding(
+                    BLOCKING,
+                    f"{module}: `{view_model}` takes {len(params)} runtime parameter(s) "
+                    f"({', '.join(params)}) but the fixture table in "
+                    f"{fixture_relative} has no row for it",
+                ),
             )
             continue
         values = rows[view_model]
         if len(values) != len(params):
             findings.append(
-                Finding(BLOCKING,
-                        f"{module}: `{view_model}` takes {len(params)} parameter(s) "
-                        f"({', '.join(params)}) but the fixture table supplies {len(values)} "
-                        f"value(s) ({', '.join(values)})"),
+                Finding(
+                    BLOCKING,
+                    f"{module}: `{view_model}` takes {len(params)} parameter(s) "
+                    f"({', '.join(params)}) but the fixture table supplies {len(values)} "
+                    f"value(s) ({', '.join(values)})",
+                ),
             )
             continue
         for value, expected in zip(values, params):
             verdict = value_can_satisfy(value, expected)
             if verdict is False:
                 findings.append(
-                    Finding(BLOCKING,
-                            f"{module}: `{view_model}` takes a `{expected}` but the fixture "
-                            f"table supplies `{value}`, which is not one"),
+                    Finding(
+                        BLOCKING,
+                        f"{module}: `{view_model}` takes a `{expected}` but the fixture "
+                        f"table supplies `{value}`, which is not one",
+                    ),
                 )
 
     for view_model in sorted(set(rows) - seen):
         findings.append(
-            Finding(BLOCKING,
-                    f"{fixture_relative}: the fixture table has a row "
-                    f"for `{view_model}`, which no Koin definition gives runtime parameters"),
+            Finding(
+                BLOCKING,
+                f"{fixture_relative}: the fixture table has a row "
+                f"for `{view_model}`, which no Koin definition gives runtime parameters",
+            ),
         )
 
     return findings

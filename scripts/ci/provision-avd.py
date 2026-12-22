@@ -53,13 +53,13 @@ from collections.abc import Callable, Mapping, Sequence
 
 #: How a command is run: the command and its arguments in, the finished process
 #: out. It is a seam, so the decision logic can be tested without an Android SDK.
-Runner = Callable[..., 'subprocess.CompletedProcess[str]']
+Runner = Callable[..., "subprocess.CompletedProcess[str]"]
 
 #: The avdmanager hardware profile used when the caller names none.
-DEFAULT_DEVICE = 'pixel_6'
+DEFAULT_DEVICE = "pixel_6"
 
 #: The packages sdkmanager installs before the system image.
-BASE_PACKAGES = ('emulator', 'platform-tools')
+BASE_PACKAGES = ("emulator", "platform-tools")
 
 #: The exit codes the script ends with.
 EXIT_OK = 0
@@ -67,8 +67,8 @@ EXIT_FAILED = 1
 EXIT_USAGE = 2
 
 #: The answers given to a tool that asks a question it has no answer for.
-LICENSE_ANSWER = 'y\n' * 64
-AVD_ANSWER = 'no\n'
+LICENSE_ANSWER = "y\n" * 64
+AVD_ANSWER = "no\n"
 
 
 class ProvisionError(Exception):
@@ -121,7 +121,7 @@ class Settings:
     @property
     def emulator_bin(self) -> pathlib.Path:
         """The emulator binary inside the SDK root."""
-        return self.sdk_root / 'emulator' / 'emulator'
+        return self.sdk_root / "emulator" / "emulator"
 
     @property
     def image_dir(self) -> pathlib.Path:
@@ -131,17 +131,17 @@ class Settings:
         id; it unpacks into the same path with slashes, directly under the SDK
         root.
         """
-        return self.sdk_root.joinpath(*self.system_image.split(';'))
+        return self.sdk_root.joinpath(*self.system_image.split(";"))
 
     @property
     def avd_dir(self) -> pathlib.Path:
         """The directory of the AVD itself."""
-        return self.avd_home / f'{self.avd_name}.avd'
+        return self.avd_home / f"{self.avd_name}.avd"
 
     @property
     def userdata(self) -> pathlib.Path:
         """The file that says the AVD exists."""
-        return self.avd_dir / 'userdata.img'
+        return self.avd_dir / "userdata.img"
 
 
 def run(
@@ -180,35 +180,35 @@ def resolve_settings(env: Mapping[str, str]) -> Settings:
     @return the resolved inputs.
     @raise ProvisionError when an input is missing or unusable.
     """
-    avd_name = (env.get('AVD_NAME') or '').strip()
+    avd_name = (env.get("AVD_NAME") or "").strip()
     if not avd_name:
-        raise ProvisionError('AVD_NAME is not set', EXIT_USAGE)
+        raise ProvisionError("AVD_NAME is not set", EXIT_USAGE)
 
-    system_image = (env.get('SYSTEM_IMAGE') or '').strip()
+    system_image = (env.get("SYSTEM_IMAGE") or "").strip()
     if not system_image:
-        raise ProvisionError('SYSTEM_IMAGE is not set', EXIT_USAGE)
+        raise ProvisionError("SYSTEM_IMAGE is not set", EXIT_USAGE)
 
     sdk_root_text = (
-        (env.get('SDK_ROOT') or '').strip()
-        or (env.get('ANDROID_SDK_ROOT') or '').strip()
-        or (env.get('ANDROID_HOME') or '').strip()
+        (env.get("SDK_ROOT") or "").strip()
+        or (env.get("ANDROID_SDK_ROOT") or "").strip()
+        or (env.get("ANDROID_HOME") or "").strip()
     )
     if not sdk_root_text:
         raise ProvisionError(
-            'SDK_ROOT is not set and neither ANDROID_SDK_ROOT nor ANDROID_HOME is',
+            "SDK_ROOT is not set and neither ANDROID_SDK_ROOT nor ANDROID_HOME is",
             EXIT_USAGE,
         )
     sdk_root = pathlib.Path(sdk_root_text)
     if not sdk_root.is_dir():
-        raise ProvisionError(f'no Android SDK at {sdk_root}', EXIT_FAILED)
+        raise ProvisionError(f"no Android SDK at {sdk_root}", EXIT_FAILED)
 
-    device = (env.get('DEVICE') or '').strip() or DEFAULT_DEVICE
-    gpu_mode = (env.get('GPU_MODE') or '').strip()
+    device = (env.get("DEVICE") or "").strip() or DEFAULT_DEVICE
+    gpu_mode = (env.get("GPU_MODE") or "").strip()
 
-    avd_home_text = (env.get('ANDROID_AVD_HOME') or '').strip()
+    avd_home_text = (env.get("ANDROID_AVD_HOME") or "").strip()
     if not avd_home_text:
-        home = (env.get('HOME') or '').strip() or os.path.expanduser('~')
-        avd_home_text = os.path.join(home, '.android', 'avd')
+        home = (env.get("HOME") or "").strip() or os.path.expanduser("~")
+        avd_home_text = os.path.join(home, ".android", "avd")
 
     return Settings(
         avd_name=avd_name,
@@ -230,8 +230,8 @@ def report_failure(error: ProvisionError) -> int:
     @param error the failure to report.
     @return the exit code the script ends with.
     """
-    print(f'::error::provision-avd: {error.message}')
-    print(f'provision-avd: {error.message}', file=sys.stderr)
+    print(f"::error::provision-avd: {error.message}")
+    print(f"provision-avd: {error.message}", file=sys.stderr)
     return error.code
 
 
@@ -245,11 +245,11 @@ def find_sdkmanager(sdk_root: pathlib.Path) -> pathlib.Path | None:
     @param sdk_root the Android SDK root to search.
     @return the sdkmanager, or None when there is none.
     """
-    cmdline_root = sdk_root / 'cmdline-tools'
+    cmdline_root = sdk_root / "cmdline-tools"
     if not cmdline_root.is_dir():
         return None
     found = sorted(
-        (path for path in cmdline_root.rglob('sdkmanager') if path.is_file()),
+        (path for path in cmdline_root.rglob("sdkmanager") if path.is_file()),
         key=lambda path: str(path),
     )
     return found[-1] if found else None
@@ -268,14 +268,14 @@ def set_ini_value(config: pathlib.Path, key: str, value: str) -> None:
     @param value the value to give it.
     """
     lines = config.read_text().splitlines()
-    prefix = f'{key}='
+    prefix = f"{key}="
     for index, line in enumerate(lines):
         if line.startswith(prefix):
-            lines[index] = f'{prefix}{value}'
+            lines[index] = f"{prefix}{value}"
             break
     else:
-        lines.append(f'{prefix}{value}')
-    config.write_text('\n'.join(lines) + '\n')
+        lines.append(f"{prefix}{value}")
+    config.write_text("\n".join(lines) + "\n")
 
 
 def dir_size_bytes(path: pathlib.Path) -> int:
@@ -304,9 +304,9 @@ def append_lines(path: pathlib.Path, lines: Sequence[str]) -> None:
     @param path the file to add to.
     @param lines the lines to add.
     """
-    with path.open('a', encoding='utf-8') as handle:
+    with path.open("a", encoding="utf-8") as handle:
         for line in lines:
-            handle.write(f'{line}\n')
+            handle.write(f"{line}\n")
 
 
 def report_cache_payload(settings: Settings, env: Mapping[str, str]) -> None:
@@ -328,27 +328,27 @@ def report_cache_payload(settings: Settings, env: Mapping[str, str]) -> None:
     @param settings the inputs the script works from.
     @param env the environment, which may name a step summary to write to.
     """
-    paths = (settings.sdk_root / 'system-images', settings.sdk_root / 'emulator')
-    lines = ['cache payload — the paths _setup-avd.yml caches:']
+    paths = (settings.sdk_root / "system-images", settings.sdk_root / "emulator")
+    lines = ["cache payload — the paths _setup-avd.yml caches:"]
     total = 0
     for path in paths:
         size = dir_size_bytes(path)
-        lines.append(f'  {path} = {size} bytes')
+        lines.append(f"  {path} = {size} bytes")
         total += size
-    lines.append(f'  total = {total} bytes')
+    lines.append(f"  total = {total} bytes")
     lines.append(
-        f'  not cached: {settings.avd_dir} = {dir_size_bytes(settings.avd_dir)} bytes'
-        ' (the AVD is created here, it never travels)'
+        f"  not cached: {settings.avd_dir} = {dir_size_bytes(settings.avd_dir)} bytes"
+        " (the AVD is created here, it never travels)"
     )
 
     for line in lines:
-        print(f'provision-avd: {line}')
+        print(f"provision-avd: {line}")
 
-    summary = (env.get('GITHUB_STEP_SUMMARY') or '').strip()
+    summary = (env.get("GITHUB_STEP_SUMMARY") or "").strip()
     if summary:
         append_lines(
             pathlib.Path(summary),
-            ['### Android SDK cache payload', '', '```', *lines, '```'],
+            ["### Android SDK cache payload", "", "```", *lines, "```"],
         )
 
 
@@ -366,7 +366,7 @@ def provision(
     """
     settings.avd_home.mkdir(parents=True, exist_ok=True)
     child_env = dict(env)
-    child_env['ANDROID_AVD_HOME'] = str(settings.avd_home)
+    child_env["ANDROID_AVD_HOME"] = str(settings.avd_home)
 
     if (
         settings.emulator_bin.is_file()
@@ -375,13 +375,12 @@ def provision(
         and settings.userdata.is_file()
     ):
         print(
-            f'provision-avd: emulator, system image and AVD {settings.avd_name}'
-            ' are already present'
+            f"provision-avd: emulator, system image and AVD {settings.avd_name} are already present"
         )
     else:
         sdkmanager = find_sdkmanager(settings.sdk_root)
         if sdkmanager is None:
-            raise ProvisionError(f'no sdkmanager under {settings.sdk_root}/cmdline-tools')
+            raise ProvisionError(f"no sdkmanager under {settings.sdk_root}/cmdline-tools")
         cmdline = sdkmanager.parent
 
         # "emulator" and "platform-tools" are named explicitly. Relying on the
@@ -389,36 +388,32 @@ def provision(
         # requirement that depends on somebody else's side effect: it happened
         # to work, and the only place it showed up was a different job with no
         # emulator binary.
-        runner([str(sdkmanager), '--licenses'], env=child_env, stdin=LICENSE_ANSWER)
+        runner([str(sdkmanager), "--licenses"], env=child_env, stdin=LICENSE_ANSWER)
         result = runner(
             [str(sdkmanager), *BASE_PACKAGES, settings.system_image],
             env=child_env,
         )
         if result.returncode != 0:
             raise ProvisionError(
-                f'sdkmanager failed to install {settings.system_image}'
-                f' (exit {result.returncode})'
+                f"sdkmanager failed to install {settings.system_image} (exit {result.returncode})"
             )
 
         if not settings.userdata.is_file():
-            print(
-                f'provision-avd: creating AVD {settings.avd_name}'
-                f' (device {settings.device})'
-            )
-            avdmanager = cmdline / 'avdmanager'
+            print(f"provision-avd: creating AVD {settings.avd_name} (device {settings.device})")
+            avdmanager = cmdline / "avdmanager"
             if not avdmanager.is_file():
-                raise ProvisionError(f'no avdmanager in {cmdline}')
+                raise ProvisionError(f"no avdmanager in {cmdline}")
             result = runner(
                 [
                     str(avdmanager),
-                    'create',
-                    'avd',
-                    '--force',
-                    '--name',
+                    "create",
+                    "avd",
+                    "--force",
+                    "--name",
                     settings.avd_name,
-                    '--package',
+                    "--package",
                     settings.system_image,
-                    '--device',
+                    "--device",
                     settings.device,
                 ],
                 env=child_env,
@@ -426,30 +421,30 @@ def provision(
             )
             if result.returncode != 0:
                 raise ProvisionError(
-                    f'avdmanager failed to create AVD {settings.avd_name}'
-                    f' (exit {result.returncode})'
+                    f"avdmanager failed to create AVD {settings.avd_name}"
+                    f" (exit {result.returncode})"
                 )
         else:
-            print(f'provision-avd: AVD {settings.avd_name} already exists')
+            print(f"provision-avd: AVD {settings.avd_name} already exists")
 
     if not (settings.emulator_bin.is_file() and os.access(settings.emulator_bin, os.X_OK)):
-        raise ProvisionError(f'no emulator binary at {settings.emulator_bin}')
+        raise ProvisionError(f"no emulator binary at {settings.emulator_bin}")
 
-    listed = runner([str(settings.emulator_bin), '-list-avds'], env=child_env)
+    listed = runner([str(settings.emulator_bin), "-list-avds"], env=child_env)
     names = {line.strip() for line in listed.stdout.splitlines()}
     if settings.avd_name not in names:
-        raise ProvisionError(f'emulator -list-avds does not list {settings.avd_name}')
+        raise ProvisionError(f"emulator -list-avds does not list {settings.avd_name}")
 
     apply_gpu_mode(settings)
 
     # Put the tools on PATH for the steps that follow. The workflows also do
     # this, but a script that leaves the machine half-provisioned is how the
     # binary went missing in the first place.
-    github_path = (env.get('GITHUB_PATH') or '').strip()
+    github_path = (env.get("GITHUB_PATH") or "").strip()
     if github_path:
         append_lines(
             pathlib.Path(github_path),
-            [str(settings.sdk_root / 'emulator'), str(settings.sdk_root / 'platform-tools')],
+            [str(settings.sdk_root / "emulator"), str(settings.sdk_root / "platform-tools")],
         )
 
 
@@ -477,19 +472,17 @@ def apply_gpu_mode(settings: Settings) -> None:
     @raise ProvisionError when the GPU mode is unknown, or when there is no
         profile to write it into.
     """
-    if settings.gpu_mode == '':
+    if settings.gpu_mode == "":
         return
-    if settings.gpu_mode != 'host':
-        raise ProvisionError(
-            f"unknown GPU_MODE '{settings.gpu_mode}'; expected 'host' or nothing"
-        )
+    if settings.gpu_mode != "host":
+        raise ProvisionError(f"unknown GPU_MODE '{settings.gpu_mode}'; expected 'host' or nothing")
 
-    config = settings.avd_dir / 'config.ini'
+    config = settings.avd_dir / "config.ini"
     if not config.is_file():
-        raise ProvisionError(f'no AVD config at {config} to set the GPU mode on')
-    set_ini_value(config, 'hw.gpu.enabled', 'yes')
-    set_ini_value(config, 'hw.gpu.mode', 'host')
-    print(f'provision-avd: AVD {settings.avd_name} renders through the host GPU')
+        raise ProvisionError(f"no AVD config at {config} to set the GPU mode on")
+    set_ini_value(config, "hw.gpu.enabled", "yes")
+    set_ini_value(config, "hw.gpu.mode", "host")
+    print(f"provision-avd: AVD {settings.avd_name} renders through the host GPU")
 
 
 def main(
@@ -514,11 +507,11 @@ def main(
         return report_failure(error)
 
     print(
-        f'provision-avd: emulator {settings.emulator_bin},'
-        f' AVD {settings.avd_name} in {settings.avd_home}'
+        f"provision-avd: emulator {settings.emulator_bin},"
+        f" AVD {settings.avd_name} in {settings.avd_home}"
     )
     return EXIT_OK
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))

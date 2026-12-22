@@ -113,7 +113,9 @@ class WaitForTest(unittest.TestCase):
         self.assertIn("one", result.stdout)
 
     def test_the_tail_is_bounded_by_the_lines_option(self) -> None:
-        self.log.write_text("\n".join(f"line {index}" for index in range(50)) + "\n", encoding="utf-8")
+        self.log.write_text(
+            "\n".join(f"line {index}" for index in range(50)) + "\n", encoding="utf-8"
+        )
 
         result = _run(str(self.log), "line 49", "--timeout", "5", "--interval", "1", "--lines", "5")
 
@@ -213,7 +215,9 @@ class ReportShapeTest(unittest.TestCase):
         self.assertIn("3:BUILD SUCCESSFUL", result.stdout)
 
     def test_only_the_last_twenty_matching_lines_are_printed(self) -> None:
-        self.log.write_text("\n".join(f"hit {index}" for index in range(40)) + "\n", encoding="utf-8")
+        self.log.write_text(
+            "\n".join(f"hit {index}" for index in range(40)) + "\n", encoding="utf-8"
+        )
 
         result = _run(str(self.log), "hit", "--timeout", "5", "--interval", "1")
 
@@ -265,7 +269,9 @@ class OptionsTest(unittest.TestCase):
         self.directory.cleanup()
 
     def test_the_lines_option_counts_the_tail(self) -> None:
-        self.log.write_text("\n".join(f"line {index}" for index in range(30)) + "\n", encoding="utf-8")
+        self.log.write_text(
+            "\n".join(f"line {index}" for index in range(30)) + "\n", encoding="utf-8"
+        )
 
         result = _run(str(self.log), "line 29", "--timeout", "5", "--interval", "1", "--lines", "3")
 
@@ -290,8 +296,13 @@ class OptionsTest(unittest.TestCase):
         self.assertIn("interval", result.stderr)
 
     def test_the_numbers_have_to_be_whole_and_non_negative(self) -> None:
-        for option, value in (("--timeout", "-1"), ("--timeout", "1.5"), ("--interval", "x"),
-                               ("--lines", "-3"), ("--lines", "2.5")):
+        for option, value in (
+            ("--timeout", "-1"),
+            ("--timeout", "1.5"),
+            ("--interval", "x"),
+            ("--lines", "-3"),
+            ("--lines", "2.5"),
+        ):
             with self.subTest(option=option, value=value):
                 result = _run(str(self.log), "one", option, value)
 

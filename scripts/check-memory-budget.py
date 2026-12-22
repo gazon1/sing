@@ -319,7 +319,7 @@ def _val_statements(text: str) -> dict[str, tuple[str, int]]:
         if match is None:
             continue
         parts = [match.group(2)]
-        for continuation in lines[index + 1:]:
+        for continuation in lines[index + 1 :]:
             if not continuation.strip() or not continuation[:1].isspace():
                 break
             parts.append(continuation)
@@ -351,9 +351,7 @@ def _budget_reads(text: str) -> dict[str, str]:
     return reads
 
 
-def _budget_findings(
-    tree: pathlib.Path, record: dict[str, tuple[str, int]]
-) -> list[str]:
+def _budget_findings(tree: pathlib.Path, record: dict[str, tuple[str, int]]) -> list[str]:
     """The findings about the test tasks' heaps and the daemon's heap."""
     findings: list[str] = []
     default = record.get(DEFAULT_KEY)
@@ -396,10 +394,10 @@ def _budget_findings(
 
     # ── The test tasks' heaps ────────────────────────────────────────────────
     root_script = tree / ROOT_BUILD_SCRIPT
-    root_text = _strip_comments(root_script.read_text(encoding="utf-8")) if root_script.is_file() else ""
-    root_applies_default = (
-        "maxHeapSize" in root_text and _reads_key(root_text, DEFAULT_KEY)
+    root_text = (
+        _strip_comments(root_script.read_text(encoding="utf-8")) if root_script.is_file() else ""
     )
+    root_applies_default = "maxHeapSize" in root_text and _reads_key(root_text, DEFAULT_KEY)
 
     for project, script in _modules(tree):
         declarations = _heap_declarations(script)
@@ -525,7 +523,7 @@ def _blocks(text: str, opener: re.Pattern[str]) -> list[tuple[str, int, int]]:
             elif char == "}":
                 depth -= 1
                 if depth == 0:
-                    bodies.append((text[match.end():index], match.end(), index))
+                    bodies.append((text[match.end() : index], match.end(), index))
                     break
             index += 1
     return bodies
@@ -558,7 +556,7 @@ def _verify_rules(text: str) -> dict[str, tuple[str, int]]:
                             break
                     index += 1
                 line = stripped.count("\n", 0, absolute + match.start()) + 1
-                rules[match.group("name")] = (verify_body[opening + 1:index], line)
+                rules[match.group("name")] = (verify_body[opening + 1 : index], line)
     return rules
 
 
@@ -647,9 +645,7 @@ def _floor_findings(tree: pathlib.Path) -> list[str]:
     return findings
 
 
-def _dead_record_findings(
-    tree: pathlib.Path, record: dict[str, tuple[str, int]]
-) -> list[str]:
+def _dead_record_findings(tree: pathlib.Path, record: dict[str, tuple[str, int]]) -> list[str]:
     """The findings about record lines that name a module the build does not have.
 
     The record is checked against the build in both directions. A module that

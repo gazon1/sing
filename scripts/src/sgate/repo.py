@@ -5,6 +5,7 @@ installed into a clean environment cannot, so imports must not assert that the
 package directory happens to sit under a repository. Installed entry points
 locate the checkout from the current working directory instead.
 """
+
 from __future__ import annotations
 
 import pathlib

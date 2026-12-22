@@ -70,24 +70,25 @@ class UnrepresentableValue(StructuralError):
     dropped on write, so the file is reported and left alone instead.
     """
 
+
 # Frontmatter key order — `title` first so the digest and listings read naturally.
 # From config/docs/adr-corpus.json, for the same reason as KNOWN_KEYS (#518).
 KEY_ORDER = list(CORPUS.frontmatter_key_order)
 
 # DATE_RE: anchors to line start; `\d{4}` is strict (no 3-digit year), so "2026-10-11"
 # in a code block or inline code is not matched — the leading `^` is load-bearing (#535).
-DATE_RE = re.compile(r'^(\d{4}-\d{2}-\d{2})-')
+DATE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})-")
 # H1_RE: multiline (`re.M`) so `^` matches after each newline, not just at the file start.
 # `.+?` is non-greedy; `\s+` after `#` consumes optional leading whitespace, and `\.+?` is
 # deliberately minimal so trailing `#` in a heading like "Architecture #1" is not consumed.
 # Constraint: the heading must be on its own line — a `#` mid-sentence is not captured.
-H1_RE = re.compile(r'^#\s+(.+?)\s*$', re.M)
+H1_RE = re.compile(r"^#\s+(.+?)\s*$", re.M)
 
 
 def slug_to_title(slug: str) -> str:
     """`2026-09-27-some-slug` -> `Some slug`."""
-    stem = DATE_RE.sub('', slug)
-    return stem.replace('-', ' ').strip().capitalize()
+    stem = DATE_RE.sub("", slug)
+    return stem.replace("-", " ").strip().capitalize()
 
 
 def parse_frontmatter(lines: list[str]) -> tuple[dict[str, str], list[str], int | None]:
@@ -97,8 +98,8 @@ def parse_frontmatter(lines: list[str]) -> tuple[dict[str, str], list[str], int 
     KNOWN_KEYS. Both mean the 'frontmatter' is really body text, and re-emitting it
     would duplicate the body and promote prose to metadata.
     """
-    if not lines or lines[0].strip() != '---':
-        raise StructuralError('file does not start with a frontmatter delimiter')
+    if not lines or lines[0].strip() != "---":
+        raise StructuralError("file does not start with a frontmatter delimiter")
 
     fm: dict[str, str] = {}
     body_start: int | None = None
@@ -106,103 +107,105 @@ def parse_frontmatter(lines: list[str]) -> tuple[dict[str, str], list[str], int 
 
     for i, line in enumerate(lines[1:], start=1):
         stripped = line.strip()
-        if stripped == '---':
+        if stripped == "---":
             body_start = i + 1
             break
-        if not stripped or stripped.startswith('#'):
+        if not stripped or stripped.startswith("#"):
             continue
         # A key with no inline value opens a list or block scalar. This script models
         # frontmatter as flat str->str, so those cannot be re-emitted without losing
         # their items — record the key and refuse to rewrite the file.
-        if line.startswith((' ', '\t', '-')) or stripped in ('|', '>', '|-', '>-'):
-            if line.startswith((' ', '\t', '-')) and fm and not multiline:
+        if line.startswith((" ", "\t", "-")) or stripped in ("|", ">", "|-", ">-"):
+            if line.startswith((" ", "\t", "-")) and fm and not multiline:
                 multiline.add(next(reversed(fm)))
             continue
-        if ':' in stripped:
-            key, _, val = stripped.partition(':')
+        if ":" in stripped:
+            key, _, val = stripped.partition(":")
             key = key.strip()
             if key in SECTION_KEYS:
                 raise StructuralError(
-                    f'section key {key!r} at line {i + 1} — the body is written inside '
-                    'the frontmatter block, so the file has no real body'
+                    f"section key {key!r} at line {i + 1} — the body is written inside "
+                    "the frontmatter block, so the file has no real body"
                 )
             if key not in KNOWN_KEYS:
                 raise StructuralError(
-                    f'unknown frontmatter key {key!r} at line {i + 1} — '
-                    'the frontmatter block is probably unterminated body text'
+                    f"unknown frontmatter key {key!r} at line {i + 1} — "
+                    "the frontmatter block is probably unterminated body text"
                 )
             fm[key] = val.strip()
-            if val.strip() in ('|', '>', '|-', '>-'):
+            if val.strip() in ("|", ">", "|-", ">-"):
                 multiline.add(key)
 
     if body_start is None:
-        raise StructuralError('frontmatter block is never closed with ---')
+        raise StructuralError("frontmatter block is never closed with ---")
 
     if multiline:
         raise UnrepresentableValue(
-            f'key(s) {sorted(multiline)} have list or block-scalar values, which this '
-            'normalizer cannot round-trip without dropping items'
+            f"key(s) {sorted(multiline)} have list or block-scalar values, which this "
+            "normalizer cannot round-trip without dropping items"
         )
 
     return fm, lines[body_start:], body_start
 
 
-def normalize_frontmatter(fm: dict[str, str], body_text: str = '', path: Path | None = None) -> dict[str, str]:
+def normalize_frontmatter(
+    fm: dict[str, str], body_text: str = "", path: Path | None = None
+) -> dict[str, str]:
     """Apply normalization rules to frontmatter dict."""
     result = dict(fm)
 
     # created: -> date:
-    if 'created' in result and 'date' not in result:
-        result['date'] = result.pop('created')
+    if "created" in result and "date" not in result:
+        result["date"] = result.pop("created")
 
     # Add status: accepted if missing
-    if 'status' not in result:
-        result['status'] = 'accepted'
+    if "status" not in result:
+        result["status"] = "accepted"
 
     # Backfill date from the filename
-    if 'date' not in result and path is not None:
+    if "date" not in result and path is not None:
         m = DATE_RE.match(path.stem)
         if m:
-            result['date'] = m.group(1)
+            result["date"] = m.group(1)
 
     # Backfill title from the first H1, else from the filename slug
-    if 'title' not in result and not result.get('title'):
-        title = ''
+    if "title" not in result and not result.get("title"):
+        title = ""
         m = H1_RE.search(body_text)
         if m:
             title = m.group(1).strip()
         elif path is not None:
             title = slug_to_title(path.stem)
         if title:
-            result['title'] = title
+            result["title"] = title
 
     # Normalize tags: strip quotes, lowercase, deduplicate
-    if 'tags' in result:
-        raw = result['tags'].strip()
+    if "tags" in result:
+        raw = result["tags"].strip()
         # Remove surrounding [] if present
-        raw = raw.strip('[]')
+        raw = raw.strip("[]")
         tags = []
-        for t in raw.split(','):
-            t = t.strip().strip('"\'').lower()
+        for t in raw.split(","):
+            t = t.strip().strip("\"'").lower()
             if t and t not in tags:
                 tags.append(t)
-        result['tags'] = '[' + ', '.join(tags) + ']'
+        result["tags"] = "[" + ", ".join(tags) + "]"
 
     return result
 
 
 def format_frontmatter(fm: dict[str, str]) -> list[str]:
     """Format frontmatter dict as YAML lines, in a stable key order."""
-    lines = ['---']
+    lines = ["---"]
     seen: set[str] = set()
     for key in KEY_ORDER:
         if key in fm:
-            lines.append(f'{key}: {fm[key]}')
+            lines.append(f"{key}: {fm[key]}")
             seen.add(key)
     for key, val in fm.items():
         if key not in seen:
-            lines.append(f'{key}: {val}')
-    lines.append('---')
+            lines.append(f"{key}: {val}")
+    lines.append("---")
     return lines
 
 
@@ -219,16 +222,16 @@ def process_file(path: Path, dry_run: bool = True) -> tuple[bool, str]:
     except StructuralError as exc:
         # Preserve the specific subclass so callers/tests can distinguish an
         # untrusted block from a value this normalizer simply cannot round-trip.
-        raise type(exc)(f'{path.name}: {exc}') from exc
+        raise type(exc)(f"{path.name}: {exc}") from exc
     original_fm = dict(fm)
-    fm = normalize_frontmatter(fm, body_text='\n'.join(body), path=path)
+    fm = normalize_frontmatter(fm, body_text="\n".join(body), path=path)
 
     # Check if anything changed
     if fm == original_fm:
-        return False, 'no changes'
+        return False, "no changes"
 
     new_lines = format_frontmatter(fm) + body
-    new_text = '\n'.join(new_lines) + '\n'
+    new_text = "\n".join(new_lines) + "\n"
 
     if not dry_run:
         path.write_text(new_text)
@@ -236,12 +239,12 @@ def process_file(path: Path, dry_run: bool = True) -> tuple[bool, str]:
     # Show diff summary
     changes = []
     for k in set(list(original_fm.keys()) + list(fm.keys())):
-        old = original_fm.get(k, '<missing>')
-        new = fm.get(k, '<missing>')
+        old = original_fm.get(k, "<missing>")
+        new = fm.get(k, "<missing>")
         if old != new:
-            changes.append(f'{k}: {old!r} -> {new!r}')
+            changes.append(f"{k}: {old!r} -> {new!r}")
 
-    return True, '; '.join(changes)
+    return True, "; ".join(changes)
 
 
 def parse_argv(argv: list[str]) -> bool:
@@ -255,15 +258,18 @@ def parse_argv(argv: list[str]) -> bool:
     same contract `singularity-adr` gives for a mistyped subcommand.
     """
     for arg in argv:
-        if arg == '--apply':
+        if arg == "--apply":
             continue
-        if arg in ('-h', '--help'):
+        if arg in ("-h", "--help"):
             print(__doc__)
             sys.exit(0)
-        print(f"normalize-adr-frontmatter: unknown argument {arg!r}\n"
-              "usage: normalize-adr-frontmatter.py [--apply]", file=sys.stderr)
+        print(
+            f"normalize-adr-frontmatter: unknown argument {arg!r}\n"
+            "usage: normalize-adr-frontmatter.py [--apply]",
+            file=sys.stderr,
+        )
         sys.exit(2)
-    return '--apply' in argv
+    return "--apply" in argv
 
 
 def main() -> None:
@@ -298,9 +304,11 @@ def main() -> None:
         else:
             unchanged += 1
 
-    label = f'{len(changed)} files need changes' if dry_run else f'{len(changed)} files changed'
-    print(f"[{'DRY RUN' if dry_run else 'APPLIED'}] {label}, {unchanged} unchanged, "
-          f"{len(errors)} structurally broken, {len(unrepresentable)} not normalizable")
+    label = f"{len(changed)} files need changes" if dry_run else f"{len(changed)} files changed"
+    print(
+        f"[{'DRY RUN' if dry_run else 'APPLIED'}] {label}, {unchanged} unchanged, "
+        f"{len(errors)} structurally broken, {len(unrepresentable)} not normalizable"
+    )
     for err in errors:
         print(f"  SKIPPED (not written): {err}")
     for msg in unrepresentable:
@@ -321,5 +329,5 @@ def main() -> None:
         sys.exit(2)  # indicate changes needed
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

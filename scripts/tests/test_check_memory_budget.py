@@ -34,10 +34,10 @@ import unittest
 
 from click.testing import CliRunner
 
-MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / 'check-memory-budget.py'
-spec = importlib.util.spec_from_file_location('check_memory_budget', MODULE_PATH)
+MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / "check-memory-budget.py"
+spec = importlib.util.spec_from_file_location("check_memory_budget", MODULE_PATH)
 mod = importlib.util.module_from_spec(spec)
-sys.modules['check_memory_budget'] = mod  # must precede exec_module
+sys.modules["check_memory_budget"] = mod  # must precede exec_module
 spec.loader.exec_module(mod)
 
 
@@ -162,14 +162,14 @@ class MemoryBudgetTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self._tmp.name)
-        self.write('settings.gradle.kts', SETTINGS)
-        self.write('build.gradle.kts', ROOT_BUILD)
-        self.write('shared/build.gradle.kts', SHARED_BUILD)
-        self.write('desktopApp/build.gradle.kts', DESKTOP_BUILD)
-        self.write('adr-core/build.gradle.kts', ADR_CORE_BUILD)
-        self.write('detekt-rules/build.gradle.kts', DETEKT_RULES_BUILD)
-        self.write('config/docs/gradle-memory-budget.properties', RECORD)
-        self.write('gradle.properties', GRADLE_PROPERTIES)
+        self.write("settings.gradle.kts", SETTINGS)
+        self.write("build.gradle.kts", ROOT_BUILD)
+        self.write("shared/build.gradle.kts", SHARED_BUILD)
+        self.write("desktopApp/build.gradle.kts", DESKTOP_BUILD)
+        self.write("adr-core/build.gradle.kts", ADR_CORE_BUILD)
+        self.write("detekt-rules/build.gradle.kts", DETEKT_RULES_BUILD)
+        self.write("config/docs/gradle-memory-budget.properties", RECORD)
+        self.write("gradle.properties", GRADLE_PROPERTIES)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -177,7 +177,7 @@ class MemoryBudgetTest(unittest.TestCase):
     def write(self, relative: str, text: str) -> None:
         path = self.root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding='utf-8')
+        path.write_text(text, encoding="utf-8")
 
     def findings(self) -> list[str]:
         return mod.check(self.root)
@@ -193,7 +193,7 @@ class MemoryBudgetTest(unittest.TestCase):
         The alternative is a module that runs with Gradle's own default heap,
         which is not a budget at all, and nobody would notice.
         """
-        self.assertNotIn('maxHeapSize', (self.root / 'adr-core/build.gradle.kts').read_text())
+        self.assertNotIn("maxHeapSize", (self.root / "adr-core/build.gradle.kts").read_text())
         self.assertEqual(self.findings(), [])
 
     # ── the heap of a test task ─────────────────────────────────────────────
@@ -205,16 +205,16 @@ class MemoryBudgetTest(unittest.TestCase):
         the module runs with and the one the record declares.
         """
         self.write(
-            'shared/build.gradle.kts',
-            SHARED_BUILD.replace('maxHeapSize = testTaskHeap', 'maxHeapSize = "2g"'),
+            "shared/build.gradle.kts",
+            SHARED_BUILD.replace("maxHeapSize = testTaskHeap", 'maxHeapSize = "2g"'),
         )
         findings = self.findings()
         self.assertEqual(len(findings), 1, findings)
         finding = findings[0]
-        self.assertIn('shared/build.gradle.kts:', finding)
-        self.assertIn('2g', finding)
-        self.assertIn('1536m', finding)
-        self.assertIn('test.heap.module.shared', finding)
+        self.assertIn("shared/build.gradle.kts:", finding)
+        self.assertIn("2g", finding)
+        self.assertIn("1536m", finding)
+        self.assertIn("test.heap.module.shared", finding)
 
     def test_a_module_with_no_budget_in_the_record_is_a_finding(self) -> None:
         """POSITIVE CONTROL: the module runs tests and the record says nothing.
@@ -223,35 +223,35 @@ class MemoryBudgetTest(unittest.TestCase):
         all" case: the budget is not wrong, it is absent.
         """
         self.write(
-            'config/docs/gradle-memory-budget.properties',
-            RECORD.replace('test.heap.module.adr-core=1536m\n', ''),
+            "config/docs/gradle-memory-budget.properties",
+            RECORD.replace("test.heap.module.adr-core=1536m\n", ""),
         )
         findings = self.findings()
         self.assertEqual(len(findings), 1, findings)
-        self.assertIn('adr-core/build.gradle.kts', findings[0])
-        self.assertIn('no budget for it', findings[0])
-        self.assertIn('test.heap.module.adr-core', findings[0])
+        self.assertIn("adr-core/build.gradle.kts", findings[0])
+        self.assertIn("no budget for it", findings[0])
+        self.assertIn("test.heap.module.adr-core", findings[0])
 
     def test_a_module_that_reads_another_modules_budget_is_a_finding(self) -> None:
         """POSITIVE CONTROL: the module reads the wrong line of the record."""
         self.write(
-            'shared/build.gradle.kts',
-            SHARED_BUILD.replace('test.heap.module.shared', 'test.heap.module.desktopApp'),
+            "shared/build.gradle.kts",
+            SHARED_BUILD.replace("test.heap.module.shared", "test.heap.module.desktopApp"),
         )
         findings = self.findings()
         self.assertEqual(len(findings), 1, findings)
-        self.assertIn('test.heap.module.desktopApp', findings[0])
-        self.assertIn('test.heap.module.shared', findings[0])
+        self.assertIn("test.heap.module.desktopApp", findings[0])
+        self.assertIn("test.heap.module.shared", findings[0])
 
     def test_a_module_that_writes_its_heap_outside_the_record_is_a_finding(self) -> None:
         """POSITIVE CONTROL: the heap is read from somewhere that is not the record."""
         self.write(
-            'shared/build.gradle.kts',
-            SHARED_BUILD.replace('maxHeapSize = testTaskHeap', 'maxHeapSize = "1536m" * 2'),
+            "shared/build.gradle.kts",
+            SHARED_BUILD.replace("maxHeapSize = testTaskHeap", 'maxHeapSize = "1536m" * 2'),
         )
         findings = self.findings()
         self.assertEqual(len(findings), 1, findings)
-        self.assertIn('not from the record', findings[0])
+        self.assertIn("not from the record", findings[0])
 
     def test_a_module_that_names_a_heap_without_declaring_a_test_task_is_a_finding(self) -> None:
         """A module's heap is checked whatever wording its script uses.
@@ -265,11 +265,11 @@ class MemoryBudgetTest(unittest.TestCase):
         check, and the wording of the script is not the fact.
         """
         self.write(
-            'settings.gradle.kts',
+            "settings.gradle.kts",
             SETTINGS + 'include(":androidApp")\n',
         )
         self.write(
-            'androidApp/build.gradle.kts',
+            "androidApp/build.gradle.kts",
             """\
 tasks.named("testDebugUnitTest", Test::class) {
     maxHeapSize = "8g"
@@ -278,9 +278,9 @@ tasks.named("testDebugUnitTest", Test::class) {
         )
         findings = self.findings()
         self.assertEqual(len(findings), 1, findings)
-        self.assertIn('androidApp/build.gradle.kts', findings[0])
-        self.assertIn('names a heap of its own', findings[0])
-        self.assertIn('test.heap.module.androidApp', findings[0])
+        self.assertIn("androidApp/build.gradle.kts", findings[0])
+        self.assertIn("names a heap of its own", findings[0])
+        self.assertIn("test.heap.module.androidApp", findings[0])
 
     def test_a_record_line_for_a_module_the_build_does_not_have_is_a_finding(self) -> None:
         """The record is checked against the build in both directions.
@@ -290,24 +290,24 @@ tasks.named("testDebugUnitTest", Test::class) {
         one level down.
         """
         self.write(
-            'config/docs/gradle-memory-budget.properties',
-            RECORD + 'test.heap.module.ghost-module=1g\n',
+            "config/docs/gradle-memory-budget.properties",
+            RECORD + "test.heap.module.ghost-module=1g\n",
         )
         findings = self.findings()
         self.assertEqual(len(findings), 1, findings)
-        self.assertIn('test.heap.module.ghost-module', findings[0])
-        self.assertIn('no such module', findings[0])
+        self.assertIn("test.heap.module.ghost-module", findings[0])
+        self.assertIn("no such module", findings[0])
 
     def test_a_record_line_for_a_removed_module_is_a_finding(self) -> None:
         """The same defect from the other side: the module is gone, the line is not."""
         self.write(
-            'settings.gradle.kts',
-            SETTINGS.replace('include(":adr-core")\n', ''),
+            "settings.gradle.kts",
+            SETTINGS.replace('include(":adr-core")\n', ""),
         )
         findings = self.findings()
         self.assertEqual(len(findings), 1, findings)
-        self.assertIn('test.heap.module.adr-core', findings[0])
-        self.assertIn('no such module', findings[0])
+        self.assertIn("test.heap.module.adr-core", findings[0])
+        self.assertIn("no such module", findings[0])
 
     def test_a_root_that_does_not_apply_the_default_is_a_finding(self) -> None:
         """POSITIVE CONTROL: a module with no heap of its own has no budget.
@@ -317,14 +317,15 @@ tasks.named("testDebugUnitTest", Test::class) {
         with Gradle's own default heap.
         """
         self.write(
-            'build.gradle.kts',
-            ROOT_BUILD.replace('    val defaultTestHeap = memoryBudget.getProperty("test.heap.default")\n', '')
-            .replace('        maxHeapSize = defaultTestHeap\n', ''),
+            "build.gradle.kts",
+            ROOT_BUILD.replace(
+                '    val defaultTestHeap = memoryBudget.getProperty("test.heap.default")\n', ""
+            ).replace("        maxHeapSize = defaultTestHeap\n", ""),
         )
         findings = self.findings()
         self.assertTrue(findings)
-        self.assertIn('does not apply the recorded default', findings[0])
-        self.assertIn('adr-core', findings[0])
+        self.assertIn("does not apply the recorded default", findings[0])
+        self.assertIn("adr-core", findings[0])
 
     # ── the daemon's heap ───────────────────────────────────────────────────
 
@@ -336,20 +337,20 @@ tasks.named("testDebugUnitTest", Test::class) {
         written there as well, and the gate is what keeps the copies in step.
         """
         self.write(
-            'gradle.properties',
-            GRADLE_PROPERTIES.replace('-Xmx6144M', '-Xmx4096M'),
+            "gradle.properties",
+            GRADLE_PROPERTIES.replace("-Xmx6144M", "-Xmx4096M"),
         )
         findings = self.findings()
         self.assertEqual(len(findings), 1, findings)
-        self.assertIn('gradle.properties:', findings[0])
-        self.assertIn('4096M', findings[0])
-        self.assertIn('6144M', findings[0])
+        self.assertIn("gradle.properties:", findings[0])
+        self.assertIn("4096M", findings[0])
+        self.assertIn("6144M", findings[0])
 
     def test_a_daemon_heap_that_is_missing_is_a_finding(self) -> None:
-        self.write('gradle.properties', 'org.gradle.daemon.idletimeout=600000\n')
+        self.write("gradle.properties", "org.gradle.daemon.idletimeout=600000\n")
         findings = self.findings()
         self.assertEqual(len(findings), 1, findings)
-        self.assertIn('no `org.gradle.jvmargs`', findings[0])
+        self.assertIn("no `org.gradle.jvmargs`", findings[0])
 
     # ── where the floors are declared ───────────────────────────────────────
 
@@ -362,34 +363,34 @@ tasks.named("testDebugUnitTest", Test::class) {
         own build script. A floor declared in the root build script is
         evaluated by no task.
         """
-        root = self.root / 'build.gradle.kts'
+        root = self.root / "build.gradle.kts"
         root.write_text(
-            ROOT_BUILD
-            + "\nval DETEKT_RULE_BRANCH_FLOOR = 60\n",
-            encoding='utf-8',
+            ROOT_BUILD + "\nval DETEKT_RULE_BRANCH_FLOOR = 60\n",
+            encoding="utf-8",
         )
         findings = self.findings()
         self.assertTrue(findings)
-        self.assertIn('build.gradle.kts:', findings[0])
-        self.assertIn('DETEKT_RULE_BRANCH_FLOOR', findings[0])
+        self.assertIn("build.gradle.kts:", findings[0])
+        self.assertIn("DETEKT_RULE_BRANCH_FLOOR", findings[0])
 
     def test_a_module_floor_bound_to_a_constant_of_another_file_is_a_finding(self) -> None:
         """POSITIVE CONTROL: the rule stays, the constant moves away."""
         self.write(
-            'detekt-rules/build.gradle.kts',
+            "detekt-rules/build.gradle.kts",
             DETEKT_RULES_BUILD.replace(
-                'val DETEKT_RULE_BRANCH_FLOOR = 60\n\n', '',
+                "val DETEKT_RULE_BRANCH_FLOOR = 60\n\n",
+                "",
             ),
         )
         findings = self.findings()
         self.assertTrue(findings)
-        self.assertIn('DETEKT_RULE_BRANCH_FLOOR', findings[0])
-        self.assertIn('detekt-rules/build.gradle.kts', findings[0])
+        self.assertIn("DETEKT_RULE_BRANCH_FLOOR", findings[0])
+        self.assertIn("detekt-rules/build.gradle.kts", findings[0])
 
     def test_a_module_floor_in_its_own_build_script_is_not_a_finding(self) -> None:
         """The floor that works: the module declares it where Kover reads it."""
         findings = self.findings()
-        self.assertEqual([f for f in findings if 'FLOOR' in f or 'floor' in f], [])
+        self.assertEqual([f for f in findings if "FLOOR" in f or "floor" in f], [])
 
     def test_a_module_floor_declared_in_another_module_is_a_finding(self) -> None:
         """POSITIVE CONTROL: the rule names one module and sits in another's script.
@@ -398,23 +399,23 @@ tasks.named("testDebugUnitTest", Test::class) {
         is declared in is what the build measures. A rule that names
         `:detekt-rules` inside `:shared`'s build script measures `:shared`.
         """
-        self.write('shared/build.gradle.kts', SHARED_BUILD + FOREIGN_FLOOR)
+        self.write("shared/build.gradle.kts", SHARED_BUILD + FOREIGN_FLOOR)
         findings = self.findings()
         self.assertTrue(findings)
-        self.assertIn('detekt-rules', findings[0])
-        self.assertIn('shared/build.gradle.kts', findings[0])
+        self.assertIn("detekt-rules", findings[0])
+        self.assertIn("shared/build.gradle.kts", findings[0])
 
     # ── the record itself ───────────────────────────────────────────────────
 
     def test_a_missing_record_is_a_configuration_error(self) -> None:
-        (self.root / 'config/docs/gradle-memory-budget.properties').unlink()
+        (self.root / "config/docs/gradle-memory-budget.properties").unlink()
         with self.assertRaises(FileNotFoundError):
             self.findings()
 
     def test_an_incomplete_record_is_a_configuration_error(self) -> None:
         self.write(
-            'config/docs/gradle-memory-budget.properties',
-            RECORD.replace('gradle.daemon.heap=6144M\n', ''),
+            "config/docs/gradle-memory-budget.properties",
+            RECORD.replace("gradle.daemon.heap=6144M\n", ""),
         )
         with self.assertRaises(FileNotFoundError):
             self.findings()
@@ -424,48 +425,48 @@ tasks.named("testDebugUnitTest", Test::class) {
     def test_the_root_option_points_the_gate_at_another_tree(self) -> None:
         """The `--root` flag is how the unit tests aim the gate at a tree."""
         runner = CliRunner()
-        result = runner.invoke(mod.cli, ['--root', str(self.root)])
+        result = runner.invoke(mod.cli, ["--root", str(self.root)])
         self.assertEqual(result.exit_code, 0, result.output)
-        self.assertIn('OK', result.output)
+        self.assertIn("OK", result.output)
 
         self.write(
-            'shared/build.gradle.kts',
-            SHARED_BUILD.replace('maxHeapSize = testTaskHeap', 'maxHeapSize = "2g"'),
+            "shared/build.gradle.kts",
+            SHARED_BUILD.replace("maxHeapSize = testTaskHeap", 'maxHeapSize = "2g"'),
         )
-        result = runner.invoke(mod.cli, ['--root', str(self.root)])
+        result = runner.invoke(mod.cli, ["--root", str(self.root)])
         self.assertEqual(result.exit_code, 1, result.output)
-        self.assertIn('2g', result.output)
+        self.assertIn("2g", result.output)
 
     def test_a_root_that_is_not_a_directory_is_a_configuration_error(self) -> None:
         runner = CliRunner()
-        result = runner.invoke(mod.cli, ['--root', str(self.root / 'nowhere')])
+        result = runner.invoke(mod.cli, ["--root", str(self.root / "nowhere")])
         self.assertEqual(result.exit_code, 3, result.output)
 
     def test_the_json_verdict_carries_the_contract(self) -> None:
         runner = CliRunner()
-        result = runner.invoke(mod.cli, ['--root', str(self.root), '--json'])
+        result = runner.invoke(mod.cli, ["--root", str(self.root), "--json"])
         self.assertEqual(result.exit_code, 0, result.output)
         verdict = json.loads(result.output)
-        self.assertTrue(verdict['passed'])
-        self.assertEqual(verdict['blocking_errors'], [])
-        self.assertEqual(verdict['warnings'], [])
+        self.assertTrue(verdict["passed"])
+        self.assertEqual(verdict["blocking_errors"], [])
+        self.assertEqual(verdict["warnings"], [])
 
         self.write(
-            'shared/build.gradle.kts',
-            SHARED_BUILD.replace('maxHeapSize = testTaskHeap', 'maxHeapSize = "2g"'),
+            "shared/build.gradle.kts",
+            SHARED_BUILD.replace("maxHeapSize = testTaskHeap", 'maxHeapSize = "2g"'),
         )
-        result = runner.invoke(mod.cli, ['--root', str(self.root), '--json'])
+        result = runner.invoke(mod.cli, ["--root", str(self.root), "--json"])
         self.assertEqual(result.exit_code, 1, result.output)
         verdict = json.loads(result.output)
-        self.assertFalse(verdict['passed'])
-        self.assertTrue(verdict['blocking_errors'])
+        self.assertFalse(verdict["passed"])
+        self.assertTrue(verdict["blocking_errors"])
 
     def test_the_quiet_flag_prints_nothing_on_a_clean_tree(self) -> None:
         runner = CliRunner()
-        result = runner.invoke(mod.cli, ['--root', str(self.root), '--quiet'])
+        result = runner.invoke(mod.cli, ["--root", str(self.root), "--quiet"])
         self.assertEqual(result.exit_code, 0, result.output)
-        self.assertEqual(result.output.strip(), '')
+        self.assertEqual(result.output.strip(), "")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

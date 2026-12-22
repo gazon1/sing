@@ -18,9 +18,7 @@ from pathlib import Path
 def summarize(paths: list[str]) -> dict[str, int]:
     roots = [ET.parse(path).getroot() for path in paths]
     tests = sum(int(root.get("tests", "0")) for root in roots)
-    failures = sum(
-        int(root.get("failures", "0")) + int(root.get("errors", "0")) for root in roots
-    )
+    failures = sum(int(root.get("failures", "0")) + int(root.get("errors", "0")) for root in roots)
     return {"files": len(roots), "tests": tests, "failures": failures}
 
 

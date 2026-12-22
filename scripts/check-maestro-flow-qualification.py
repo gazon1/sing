@@ -92,6 +92,7 @@ Exit codes:
     1 — an unqualified, flaky, stale or unexcepted flow is in a blocking scope
     2 — the catalogue, baseline, frozen set or evidence file could not be read
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -165,7 +166,9 @@ _REF_EXTENSIONS = (".yaml", ".yml", ".js", ".mjs", ".cjs")
 #: The fallback scan, for a document YAML cannot parse: the same references,
 #: found by line. It tolerates a trailing comment, because a comment is valid
 #: YAML and a reference behind one is a reference.
-_LINE_REF = re.compile(rf"(?m)^\s*(?:-\s*)?(?:file|runFlow|runScript):\s*['\"]?({_REF_PATTERN})['\"]?\s*(?:#.*)?$")
+_LINE_REF = re.compile(
+    rf"(?m)^\s*(?:-\s*)?(?:file|runFlow|runScript):\s*['\"]?({_REF_PATTERN})['\"]?\s*(?:#.*)?$"
+)
 
 #: The number of consecutive attempts a qualification takes.
 #:
@@ -210,13 +213,21 @@ def is_automated_blocking(flow_path: pathlib.Path) -> bool:
     return tags.isdisjoint(AUTOMATED_FULL_EXCLUDE_TAGS)
 
 
-def blocking_scope_flows(catalogue: list[str], root: pathlib.Path) -> tuple[list[str], list[Finding]]:
+def blocking_scope_flows(
+    catalogue: list[str], root: pathlib.Path
+) -> tuple[list[str], list[Finding]]:
     findings: list[Finding] = []
     flows: list[str] = []
     for flow in catalogue:
         path = root / flow
         if not path.is_file():
-            findings.append(Finding(flow, "flow file missing", f"{flow} — the catalogue names a flow that is not in the tree"))
+            findings.append(
+                Finding(
+                    flow,
+                    "flow file missing",
+                    f"{flow} — the catalogue names a flow that is not in the tree",
+                )
+            )
             continue
         if is_automated_blocking(path):
             flows.append(flow)
@@ -497,9 +508,7 @@ def baseline_digest(baseline: dict[str, str]) -> str:
     Sorted by flow name, so the digest does not depend on the order the map
     is written in.
     """
-    payload = "".join(
-        f"{flow}\0{fingerprint}\n" for flow, fingerprint in sorted(baseline.items())
-    )
+    payload = "".join(f"{flow}\0{fingerprint}\n" for flow, fingerprint in sorted(baseline.items()))
     return f"sha256:{hashlib.sha256(payload.encode('utf-8')).hexdigest()}"
 
 
@@ -655,8 +664,7 @@ def attempt_admission_issues(attempt: dict, index: int) -> list[str]:
         # applies before it writes one. Otherwise a record could name
         # "Maestro version unavailable" as the engine that ran the flow.
         issues.append(
-            f"attempt {index} records a Maestro version that is not a "
-            f"recognised version ({mv!r})"
+            f"attempt {index} records a Maestro version that is not a recognised version ({mv!r})"
         )
     return issues
 
@@ -698,7 +706,10 @@ def is_qualified(record: dict, current_fp: str, required: int) -> tuple[bool, st
         return False, "qualification record is not a mapping"
     if record.get("fingerprint") != current_fp:
         got = record.get("fingerprint", "<none>")
-        return False, f"qualification is for fingerprint {got}, current is {current_fp} (requalification required)"
+        return (
+            False,
+            f"qualification is for fingerprint {got}, current is {current_fp} (requalification required)",
+        )
     attempts = record.get("attempts")
     if not isinstance(attempts, list):
         return False, "qualification records no attempts"
@@ -720,9 +731,15 @@ def is_qualified(record: dict, current_fp: str, required: int) -> tuple[bool, st
             return False, f"attempt {i} does not have a valid sequential attempt number"
         outcome = attempt.get("outcome")
         if outcome == "test_failure":
-            return False, f"attempt {i} was a test failure (a flaky or failing flow is not qualified)"
+            return (
+                False,
+                f"attempt {i} was a test failure (a flaky or failing flow is not qualified)",
+            )
         if outcome == "infra_failure":
-            return False, f"attempt {i} was an infrastructure failure (not a successful test attempt)"
+            return (
+                False,
+                f"attempt {i} was an infrastructure failure (not a successful test attempt)",
+            )
         if outcome != "pass":
             return False, f"attempt {i} has outcome {outcome!r}, not a passing test attempt"
         issues = attempt_admission_issues(attempt, i)
@@ -741,7 +758,10 @@ def is_excepted(record: dict, current_fp: str) -> tuple[bool, str]:
     if not fp:
         return False, "exception has no fingerprint (must be tied to the current flow fingerprint)"
     if fp != current_fp:
-        return False, f"exception is for fingerprint {fp}, current is {current_fp} (reissue for the changed flow)"
+        return (
+            False,
+            f"exception is for fingerprint {fp}, current is {current_fp} (reissue for the changed flow)",
+        )
     reason = record.get("reason")
     evidence = record.get("evidence") or record.get("issue")
     if not reason or not str(reason).strip():
@@ -818,8 +838,7 @@ def scan(
                 Finding(
                     flow,
                     "untracked dependency",
-                    "; ".join(untracked)
-                    + f" — the flow reads content the qualification tree "
+                    "; ".join(untracked) + f" — the flow reads content the qualification tree "
                     f"({QUALIFICATION_TREE}/) does not cover; keep every reference inside it and requalify",
                 )
             )
@@ -841,7 +860,9 @@ def scan(
             ok, reason = is_qualified(qualifications[flow], fp, required)
             if ok:
                 counts["qualified"] += 1
-                stale = stale_exception_reason(exceptions.get(flow), fp) if flow in exceptions else None
+                stale = (
+                    stale_exception_reason(exceptions.get(flow), fp) if flow in exceptions else None
+                )
                 if stale is not None:
                     findings.append(Finding(flow, "stale exception", stale))
                 continue
@@ -909,7 +930,9 @@ def stale_exception_reason(record: dict, current_fp: str) -> str | None:
     )
 
 
-def build_baseline(root: pathlib.Path, catalogue_path: pathlib.Path, initial_names: list[str]) -> dict:
+def build_baseline(
+    root: pathlib.Path, catalogue_path: pathlib.Path, initial_names: list[str]
+) -> dict:
     """The baseline map for the frozen set.
 
     Only flows of the frozen set get a fingerprint: the baseline is what the
@@ -937,14 +960,44 @@ def build_baseline(root: pathlib.Path, catalogue_path: pathlib.Path, initial_nam
 @click.option("--root", type=click.Path(path_type=pathlib.Path), default=ROOT, show_default=False)
 @click.option("--catalogue", type=click.Path(path_type=pathlib.Path), default=DEFAULT_CATALOGUE)
 @click.option("--baseline", type=click.Path(path_type=pathlib.Path), default=DEFAULT_BASELINE)
-@click.option("--initial", type=click.Path(path_type=pathlib.Path), default=DEFAULT_INITIAL, help="The frozen set of flows that were in blocking scopes at rule introduction.")
+@click.option(
+    "--initial",
+    type=click.Path(path_type=pathlib.Path),
+    default=DEFAULT_INITIAL,
+    help="The frozen set of flows that were in blocking scopes at rule introduction.",
+)
 @click.option("--evidence", type=click.Path(path_type=pathlib.Path), default=DEFAULT_EVIDENCE)
-@click.option("--init-baseline", is_flag=True, help="Write the baseline for the frozen set and exit")
-@click.option("--init-evidence", is_flag=True, help="Write an empty evidence file if missing and exit")
-@click.option("--print-initial-digest", is_flag=True, help="Print the digest that pins the frozen set and exit")
-@click.option("--print-baseline-digest", is_flag=True, help="Print the digest that pins the baseline map and exit")
+@click.option(
+    "--init-baseline", is_flag=True, help="Write the baseline for the frozen set and exit"
+)
+@click.option(
+    "--init-evidence", is_flag=True, help="Write an empty evidence file if missing and exit"
+)
+@click.option(
+    "--print-initial-digest",
+    is_flag=True,
+    help="Print the digest that pins the frozen set and exit",
+)
+@click.option(
+    "--print-baseline-digest",
+    is_flag=True,
+    help="Print the digest that pins the baseline map and exit",
+)
 @click.pass_context
-def cli(ctx: click.Context, as_json: bool, check: bool, root: pathlib.Path, catalogue: pathlib.Path, baseline: pathlib.Path, initial: pathlib.Path, evidence: pathlib.Path, init_baseline: bool, init_evidence: bool, print_initial_digest: bool, print_baseline_digest: bool) -> None:
+def cli(
+    ctx: click.Context,
+    as_json: bool,
+    check: bool,
+    root: pathlib.Path,
+    catalogue: pathlib.Path,
+    baseline: pathlib.Path,
+    initial: pathlib.Path,
+    evidence: pathlib.Path,
+    init_baseline: bool,
+    init_evidence: bool,
+    print_initial_digest: bool,
+    print_baseline_digest: bool,
+) -> None:
     root = root.resolve()
     try:
         if print_initial_digest:
@@ -971,15 +1024,37 @@ def cli(ctx: click.Context, as_json: bool, check: bool, root: pathlib.Path, cata
                 )
             data = build_baseline(root, catalogue, names)
             baseline.parent.mkdir(parents=True, exist_ok=True)
-            baseline.write_text("# Maestro flow qualification baseline: fingerprints of the frozen set.\n# This map only shrinks; a changed flow must be qualified or excepted instead.\n" + yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
-            click.echo(f"check-maestro-flow-qualification: wrote baseline for {len(data['flows'])} flow(s) to {baseline}")
-            click.echo(f"check-maestro-flow-qualification: baseline digest {baseline_digest(data['flows'])}")
+            baseline.write_text(
+                "# Maestro flow qualification baseline: fingerprints of the frozen set.\n# This map only shrinks; a changed flow must be qualified or excepted instead.\n"
+                + yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
+                encoding="utf-8",
+            )
+            click.echo(
+                f"check-maestro-flow-qualification: wrote baseline for {len(data['flows'])} flow(s) to {baseline}"
+            )
+            click.echo(
+                f"check-maestro-flow-qualification: baseline digest {baseline_digest(data['flows'])}"
+            )
             raise ctx.exit(CLEAN)
         if init_evidence:
             if not evidence.exists():
                 evidence.parent.mkdir(parents=True, exist_ok=True)
-                evidence.write_text("# Maestro flow qualification evidence and exceptions.\n# A qualification requires required_attempts consecutive passing test attempts\n# in the same documented environment/build, with every attempt recorded.\n" + yaml.safe_dump({"schema": 1, "required_attempts": 3, "qualifications": {}, "exceptions": {}}, sort_keys=False), encoding="utf-8")
-                click.echo(f"check-maestro-flow-qualification: wrote empty evidence file to {evidence}")
+                evidence.write_text(
+                    "# Maestro flow qualification evidence and exceptions.\n# A qualification requires required_attempts consecutive passing test attempts\n# in the same documented environment/build, with every attempt recorded.\n"
+                    + yaml.safe_dump(
+                        {
+                            "schema": 1,
+                            "required_attempts": 3,
+                            "qualifications": {},
+                            "exceptions": {},
+                        },
+                        sort_keys=False,
+                    ),
+                    encoding="utf-8",
+                )
+                click.echo(
+                    f"check-maestro-flow-qualification: wrote empty evidence file to {evidence}"
+                )
             else:
                 click.echo(f"check-maestro-flow-qualification: evidence file exists: {evidence}")
             raise ctx.exit(CLEAN)
@@ -990,7 +1065,13 @@ def cli(ctx: click.Context, as_json: bool, check: bool, root: pathlib.Path, cata
         raise ctx.exit(IO_ERROR)
 
     if as_json:
-        click.echo(json.dumps({"counts": counts, "findings": [f.__dict__ for f in findings]}, indent=2, ensure_ascii=False))
+        click.echo(
+            json.dumps(
+                {"counts": counts, "findings": [f.__dict__ for f in findings]},
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
     elif not findings:
         click.echo(
             f"check-maestro-flow-qualification: OK — {counts['flows']} flow(s) in blocking scopes: "

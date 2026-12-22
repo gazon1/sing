@@ -184,9 +184,7 @@ class SchemaTest(unittest.TestCase):
                 shard=2,
                 shards=4,
             )
-            return json.loads(
-                (pathlib.Path(tmp) / "environment.json").read_text(encoding="utf-8")
-            )
+            return json.loads((pathlib.Path(tmp) / "environment.json").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

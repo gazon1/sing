@@ -52,14 +52,14 @@ from collections.abc import Callable, Mapping, Sequence
 #: The launcher the package is expected to install, and the only path this
 #: script asserts on: it is checked against the package database, never against
 #: `ls /opt`, because a file can be on disk without being owned by the package.
-LAUNCHER = '/opt/singularity-todo/bin/singularity-todo'
+LAUNCHER = "/opt/singularity-todo/bin/singularity-todo"
 
 #: The package name the package database knows the package by.
-PACKAGE_NAME = 'singularity-todo'
+PACKAGE_NAME = "singularity-todo"
 
 #: How a command is run: the command and its arguments in, the finished process
 #: out. The seam the tests inject.
-Runner = Callable[..., 'subprocess.CompletedProcess[str]']
+Runner = Callable[..., "subprocess.CompletedProcess[str]"]
 
 #: How the environment is read.
 Environment = Mapping[str, str]
@@ -68,17 +68,17 @@ Environment = Mapping[str, str]
 #: empty one is a hard failure — there is nothing sensible to default it to,
 #: and a default that guessed would be a check nobody wrote.
 REQUIRED_ENV: dict[str, str] = {
-    'INSTALL_CMD': 'the command that installs the package inside the container',
-    'PKG_FORMAT': 'deb or rpm',
-    'PACKAGE': 'the path to the built package inside the container',
-    'EXPECT_VERSION': 'the version the tag named',
+    "INSTALL_CMD": "the command that installs the package inside the container",
+    "PKG_FORMAT": "deb or rpm",
+    "PACKAGE": "the path to the built package inside the container",
+    "EXPECT_VERSION": "the version the tag named",
 }
 
 #: How the package database is asked for its file list, per format. `rpm -ql`
 #: is also what proves the rpm's own file list is intact.
 LISTING_COMMAND: dict[str, list[str]] = {
-    'deb': ['dpkg', '-L', PACKAGE_NAME],
-    'rpm': ['rpm', '-ql', PACKAGE_NAME],
+    "deb": ["dpkg", "-L", PACKAGE_NAME],
+    "rpm": ["rpm", "-ql", PACKAGE_NAME],
 }
 
 
@@ -149,7 +149,7 @@ def install_package(
     @param runner the command runner.
     @return the finished process.
     """
-    return runner(['bash', '-c', install_cmd])
+    return runner(["bash", "-c", install_cmd])
 
 
 def package_listing(
@@ -169,8 +169,7 @@ def package_listing(
     result = runner(command)
     if result.returncode != 0:
         return [], (
-            f"'{' '.join(command)}' exited {result.returncode}; "
-            'the package is not in the database'
+            f"'{' '.join(command)}' exited {result.returncode}; the package is not in the database"
         )
     return result.stdout.splitlines(), None
 
@@ -196,7 +195,7 @@ def launcher_bin_lines(listed: Sequence[str]) -> list[str]:
     @param listed the paths the package database reported.
     @return the paths that look like executables.
     """
-    return [line for line in listed if '/bin/' in line]
+    return [line for line in listed if "/bin/" in line]
 
 
 def main(
@@ -218,15 +217,15 @@ def main(
     missing = missing_variable(env)
     if missing is not None:
         print(
-            f'::error::{missing} is {REQUIRED_ENV[missing]}',
+            f"::error::{missing} is {REQUIRED_ENV[missing]}",
             file=sys.stderr,
         )
         return 1
 
-    install_cmd = env['INSTALL_CMD']
-    pkg_format = env['PKG_FORMAT']
-    package = env['PACKAGE']
-    expect_version = env['EXPECT_VERSION']
+    install_cmd = env["INSTALL_CMD"]
+    pkg_format = env["PKG_FORMAT"]
+    package = env["PACKAGE"]
+    expect_version = env["EXPECT_VERSION"]
 
     # The mount is the only thing carrying the artifact into the container, and
     # a `cp` that produced nothing leaves an empty directory that
@@ -234,7 +233,7 @@ def main(
     # filename, not about the copy.
     if not file_exists(package):
         print(
-            f'::error::{package} is not inside the container; the mount or the copy failed',
+            f"::error::{package} is not inside the container; the mount or the copy failed",
             file=sys.stderr,
         )
         return 1
@@ -244,22 +243,22 @@ def main(
     # install did, so it is replayed here.
     for stream in (installed.stdout, installed.stderr):
         if stream:
-            print(stream, end='' if stream.endswith('\n') else '\n')
+            print(stream, end="" if stream.endswith("\n") else "\n")
     if installed.returncode != 0:
         print(
-            f'::error::the install command exited {installed.returncode}: {install_cmd}',
+            f"::error::the install command exited {installed.returncode}: {install_cmd}",
             file=sys.stderr,
         )
         return 1
 
     listed, error = package_listing(pkg_format, runner)
     if error is not None:
-        print(f'::error::{error}', file=sys.stderr)
+        print(f"::error::{error}", file=sys.stderr)
         return 1
 
     if not lists_launcher(listed):
         print(
-            f'::error::{pkg_format} does not list {LAUNCHER}; it installs:',
+            f"::error::{pkg_format} does not list {LAUNCHER}; it installs:",
             file=sys.stderr,
         )
         for line in launcher_bin_lines(listed):
@@ -267,7 +266,7 @@ def main(
         return 1
 
     if not executable(LAUNCHER):
-        print(f'::error::{LAUNCHER} is not executable after install', file=sys.stderr)
+        print(f"::error::{LAUNCHER} is not executable after install", file=sys.stderr)
         return 1
 
     # Deliberately not asserted: that the launcher is on `PATH`. jpackage
@@ -276,36 +275,36 @@ def main(
     # reference a launcher path, `REMINDER_LAUNCHER_PATH`, is checked against a
     # real installed package by `JvmReminderSchedulerLauncherPathTest` and by
     # this script's path above.
-    reported = runner([LAUNCHER, '--version'])
+    reported = runner([LAUNCHER, "--version"])
     if reported.stderr:
         print(
             reported.stderr,
-            end='' if reported.stderr.endswith('\n') else '\n',
+            end="" if reported.stderr.endswith("\n") else "\n",
             file=sys.stderr,
         )
     if reported.returncode != 0:
         print(
-            f'::error::{LAUNCHER} --version exited {reported.returncode}; '
-            'the launcher or its bundled runtime is broken',
+            f"::error::{LAUNCHER} --version exited {reported.returncode}; "
+            "the launcher or its bundled runtime is broken",
             file=sys.stderr,
         )
         return 1
 
-    out = reported.stdout.rstrip('\n')
-    print(f'installed launcher reports: {out}')
+    out = reported.stdout.rstrip("\n")
+    print(f"installed launcher reports: {out}")
 
     if expect_version not in out:
         print(
             "::error::the installed launcher reports a version that is not the tag's",
             file=sys.stderr,
         )
-        print(f'  tag:      {expect_version}', file=sys.stderr)
-        print(f'  reported: {out}', file=sys.stderr)
+        print(f"  tag:      {expect_version}", file=sys.stderr)
+        print(f"  reported: {out}", file=sys.stderr)
         return 1
 
-    print(f'install-and-smoke OK ({pkg_format} {expect_version})')
+    print(f"install-and-smoke OK ({pkg_format} {expect_version})")
     return 0
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main())

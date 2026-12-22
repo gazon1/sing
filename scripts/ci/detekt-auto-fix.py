@@ -44,15 +44,15 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 #: worktree to damage, so the shared config of a throwaway runner clone is
 #: where this belongs.
 COMMIT_IDENTITY = {
-    'user.email': 'github-actions[bot]@users.noreply.github.com',
-    'user.name': 'github-actions[bot]',
+    "user.email": "github-actions[bot]@users.noreply.github.com",
+    "user.name": "github-actions[bot]",
 }
 
 #: How a command is run: the command and its arguments in, the finished process out.
-Runner = Callable[..., 'subprocess.CompletedProcess[str]']
+Runner = Callable[..., "subprocess.CompletedProcess[str]"]
 
 #: The subject of the commit the corrections go into.
-COMMIT_SUBJECT = 'style: apply detekt auto-correct'
+COMMIT_SUBJECT = "style: apply detekt auto-correct"
 
 
 def branch_name(job_name: str, run_id: str) -> str:
@@ -67,7 +67,7 @@ def branch_name(job_name: str, run_id: str) -> str:
     @return the branch name.
     """
     stamp = run_id or str(int(time.time()))
-    return f'detekt-auto-fix/{job_name or "unknown"}/{stamp}'
+    return f"detekt-auto-fix/{job_name or 'unknown'}/{stamp}"
 
 
 def run(
@@ -100,13 +100,13 @@ def detekt_tasks(root: pathlib.Path, runner: Runner = run) -> list[str]:
     @raise RuntimeError when the module graph names no detekt task.
     """
     result = runner(
-        ['python3', str(root / 'scripts' / 'changed-modules.py'), '--detekt-tasks'],
+        ["python3", str(root / "scripts" / "changed-modules.py"), "--detekt-tasks"],
         cwd=root,
     )
     tasks = [line.strip() for line in result.stdout.splitlines() if line.strip()]
     if not tasks:
         raise RuntimeError(
-            'detekt-auto-fix: the module graph names no detekt task — nothing to judge'
+            "detekt-auto-fix: the module graph names no detekt task — nothing to judge"
         )
     return tasks
 
@@ -140,12 +140,12 @@ def auto_correct(
     for task in tasks:
         result = runner(
             [
-                './gradlew',
+                "./gradlew",
                 task,
-                '-Pdetekt.autoCorrect=true',
-                '--continue',
-                '--no-build-cache',
-                '--console=plain',
+                "-Pdetekt.autoCorrect=true",
+                "--continue",
+                "--no-build-cache",
+                "--console=plain",
             ],
             cwd=root,
         )
@@ -153,7 +153,7 @@ def auto_correct(
         # correction did, so it is replayed here.
         for stream in (result.stdout, result.stderr):
             if stream:
-                print(stream, end='' if stream.endswith('\n') else '\n')
+                print(stream, end="" if stream.endswith("\n") else "\n")
 
 
 def has_changes(root: pathlib.Path, runner: Runner = run) -> bool:
@@ -162,7 +162,7 @@ def has_changes(root: pathlib.Path, runner: Runner = run) -> bool:
     @param root the checkout to ask.
     @return True when something changed.
     """
-    return runner(['git', 'diff', '--quiet'], cwd=root).returncode != 0
+    return runner(["git", "diff", "--quiet"], cwd=root).returncode != 0
 
 
 def commit(message: str, root: pathlib.Path, runner: Runner = run) -> None:
@@ -175,12 +175,12 @@ def commit(message: str, root: pathlib.Path, runner: Runner = run) -> None:
     # git-config-shared: the CI clone has one checkout and no worktree to damage;
     # the identity is the bot identity the commit needs, and the shared config of
     # a throwaway runner clone is where it belongs.
-    runner(['git', 'config', 'user.email', COMMIT_IDENTITY['user.email']], cwd=root)
+    runner(["git", "config", "user.email", COMMIT_IDENTITY["user.email"]], cwd=root)
     # git-config-shared: same clone, same reason — one marker per write, because a
     # marker is only read where it sits.
-    runner(['git', 'config', 'user.name', COMMIT_IDENTITY['user.name']], cwd=root)
-    runner(['git', 'add', '-A'], cwd=root)
-    runner(['git', 'commit', '-m', message, '--allow-empty'], cwd=root)
+    runner(["git", "config", "user.name", COMMIT_IDENTITY["user.name"]], cwd=root)
+    runner(["git", "add", "-A"], cwd=root)
+    runner(["git", "commit", "-m", message, "--allow-empty"], cwd=root)
 
 
 def push(
@@ -200,10 +200,10 @@ def push(
     """
     result = runner(
         [
-            'git',
-            'push',
-            f'https://x-access-token:{token}@github.com/{repository}.git',
-            f'HEAD:refs/heads/{branch}',
+            "git",
+            "push",
+            f"https://x-access-token:{token}@github.com/{repository}.git",
+            f"HEAD:refs/heads/{branch}",
         ],
         cwd=root,
     )
@@ -217,40 +217,40 @@ def main(argv: Sequence[str], runner: Runner = run) -> int:
     @param runner the command runner.
     @return the exit code: 0 in every case but a failed push.
     """
-    job_name = argv[0] if argv else ''
-    run_id = argv[1] if len(argv) > 1 else ''
+    job_name = argv[0] if argv else ""
+    run_id = argv[1] if len(argv) > 1 else ""
     branch = branch_name(job_name, run_id)
 
-    print(f'detekt-auto-fix: branch = {branch}')
+    print(f"detekt-auto-fix: branch = {branch}")
 
-    print('::group::Running detekt --auto-correct')
+    print("::group::Running detekt --auto-correct")
     try:
         tasks = detekt_tasks(ROOT, runner)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 1
     auto_correct(tasks, ROOT, runner)
-    print('::endgroup::')
+    print("::endgroup::")
 
     if not has_changes(ROOT, runner):
-        print('detekt-auto-fix: no files changed — nothing to commit.')
+        print("detekt-auto-fix: no files changed — nothing to commit.")
         return 0
 
-    print('detekt-auto-fix: changes detected — committing and pushing.')
+    print("detekt-auto-fix: changes detected — committing and pushing.")
 
-    footer = f'[detekt-auto-fix: job={job_name} run={run_id}]'
-    commit(f'{COMMIT_SUBJECT}\n\n{footer}', ROOT, runner)
+    footer = f"[detekt-auto-fix: job={job_name} run={run_id}]"
+    commit(f"{COMMIT_SUBJECT}\n\n{footer}", ROOT, runner)
 
-    token = os.environ.get('GITHUB_TOKEN', '')
-    repository = os.environ.get('GITHUB_REPOSITORY', '')
+    token = os.environ.get("GITHUB_TOKEN", "")
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
     if not push(branch, ROOT, token, repository, runner):
-        print(f'::error::Failed to push auto-fix branch {branch}')
-        print('The commit exists locally; the push can be retried or done manually.')
+        print(f"::error::Failed to push auto-fix branch {branch}")
+        print("The commit exists locally; the push can be retried or done manually.")
         return 1
 
-    print(f'detekt-auto-fix: pushed to {branch}')
+    print(f"detekt-auto-fix: pushed to {branch}")
     return 0
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))

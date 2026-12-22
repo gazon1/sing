@@ -14,6 +14,7 @@ The invariant that keeps the directory honest is here too: every flow under
 would drop out of the smoke suite silently — the directory would keep
 existing, the suite would keep running, and one flow would simply stop.
 """
+
 from __future__ import annotations
 
 import contextlib

@@ -25,6 +25,7 @@ where there are none gets ignored.
 
 ADR `docs/decisions/2026-10-22-the-gate-suite-runs-this-checkout.md`.
 """
+
 from __future__ import annotations
 
 import re
@@ -76,7 +77,7 @@ def _balanced(text: str, start: int) -> tuple[str, int]:
         elif char == ")":
             depth -= 1
             if depth == 0:
-                return text[start + 1:index], index + 1
+                return text[start + 1 : index], index + 1
     return "", len(text)
 
 
@@ -194,9 +195,7 @@ def _columns_of(
             nested = classes.get(embedded_type)
             if nested is None:
                 continue
-            inner, inner_embedded = _columns_of(
-                nested, classes, seen + (embedded_type,)
-            )
+            inner, inner_embedded = _columns_of(nested, classes, seen + (embedded_type,))
             columns.extend(inner)
             embedded.extend(inner_embedded)
             continue

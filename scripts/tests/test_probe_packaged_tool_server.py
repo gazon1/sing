@@ -31,14 +31,14 @@ import unittest
 from contextlib import redirect_stdout
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
-SCRIPT = REPO_ROOT / 'scripts' / 'probe-packaged-tool-server.py'
+SCRIPT = REPO_ROOT / "scripts" / "probe-packaged-tool-server.py"
 
-_spec = importlib.util.spec_from_file_location('probe_packaged_tool_server', SCRIPT)
+_spec = importlib.util.spec_from_file_location("probe_packaged_tool_server", SCRIPT)
 assert _spec is not None and _spec.loader is not None
 probe = importlib.util.module_from_spec(_spec)
 # The module is registered before it runs: a dataclass in it looks its own
 # module up in sys.modules while it is being defined.
-sys.modules['probe_packaged_tool_server'] = probe
+sys.modules["probe_packaged_tool_server"] = probe
 _spec.loader.exec_module(probe)
 
 
@@ -62,24 +62,23 @@ class FakeRunner:
         @return the finished process.
         """
         self.calls.append(list(args))
-        answer = self.answers.get(' '.join(args))
+        answer = self.answers.get(" ".join(args))
         if answer is None:
             answer = self.answers.get(args[0])
         if answer is None and pathlib.PurePosixPath(args[0]).name in self.answers:
             answer = self.answers[pathlib.PurePosixPath(args[0]).name]
         if answer is None:
-            answer = self.answers.get(' '.join(args[:2]))
+            answer = self.answers.get(" ".join(args[:2]))
         if callable(answer):
             answer = answer(list(args))
         if isinstance(answer, tuple):
-            return subprocess.CompletedProcess(args, answer[0], answer[1], '')
+            return subprocess.CompletedProcess(args, answer[0], answer[1], "")
         if isinstance(answer, int):
-            return subprocess.CompletedProcess(args, answer, '', '')
-        return subprocess.CompletedProcess(args, 0, answer or '', '')
+            return subprocess.CompletedProcess(args, answer, "", "")
+        return subprocess.CompletedProcess(args, 0, answer or "", "")
 
 
-def make_image(root, name='singularity-todo', jars=('app.jar',), launcher=None,
-               runtime=True):
+def make_image(root, name="singularity-todo", jars=("app.jar",), launcher=None, runtime=True):
     """Build a packaged application image below a root.
 
     @param root the directory the image is built in.
@@ -90,21 +89,21 @@ def make_image(root, name='singularity-todo', jars=('app.jar',), launcher=None,
     @return the path of the image.
     """
     image = root / name
-    (image / 'lib' / 'app').mkdir(parents=True, exist_ok=True)
+    (image / "lib" / "app").mkdir(parents=True, exist_ok=True)
     for jar in jars:
-        (image / 'lib' / 'app' / jar).write_text('', encoding='utf-8')
+        (image / "lib" / "app" / jar).write_text("", encoding="utf-8")
     if launcher is not None:
-        (image / 'bin').mkdir(parents=True, exist_ok=True)
-        launcher_path = image / 'bin' / launcher
+        (image / "bin").mkdir(parents=True, exist_ok=True)
+        launcher_path = image / "bin" / launcher
         launcher_path.write_text(
             '#!/bin/sh\nCLASSPATH=$APPDIR/lib/app/app.jar\nexec $APPDIR/lib/runtime/bin/java $CLASSPATH "$@"\n',
-            encoding='utf-8',
+            encoding="utf-8",
         )
         launcher_path.chmod(0o755)
     if runtime:
-        java = image / 'lib' / 'runtime' / 'bin' / 'java'
+        java = image / "lib" / "runtime" / "bin" / "java"
         java.parent.mkdir(parents=True, exist_ok=True)
-        java.write_text('', encoding='utf-8')
+        java.write_text("", encoding="utf-8")
         java.chmod(0o755)
     return image
 
@@ -118,24 +117,24 @@ class ArgumentsTest(unittest.TestCase):
         self.assertFalse(args.build)
 
     def test_an_app_image_is_taken_as_given(self):
-        args = probe.parse_args(['--app-image', '/opt/singularity-todo'])
-        self.assertEqual('/opt/singularity-todo', args.app_image)
+        args = probe.parse_args(["--app-image", "/opt/singularity-todo"])
+        self.assertEqual("/opt/singularity-todo", args.app_image)
 
     def test_build_is_a_flag(self):
-        self.assertTrue(probe.parse_args(['--build']).build)
+        self.assertTrue(probe.parse_args(["--build"]).build)
 
     def test_an_unknown_argument_ends_the_run_with_two(self):
         with self.assertRaises(SystemExit) as caught:
-            probe.parse_args(['--nope'])
+            probe.parse_args(["--nope"])
         self.assertEqual(2, caught.exception.code)
 
     def test_help_prints_the_header_and_ends_with_zero(self):
         out = io.StringIO()
         with redirect_stdout(out):
-            code = probe.main(['--help'])
+            code = probe.main(["--help"])
         self.assertEqual(0, code)
-        self.assertIn('probe-packaged-tool-server.py', out.getvalue())
-        self.assertIn('--app-image DIR', out.getvalue())
+        self.assertIn("probe-packaged-tool-server.py", out.getvalue())
+        self.assertIn("--app-image DIR", out.getvalue())
 
 
 class ImageSearchTest(unittest.TestCase):
@@ -144,11 +143,10 @@ class ImageSearchTest(unittest.TestCase):
     def test_an_image_below_the_usual_roots_is_found(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            make_image(root / 'desktopApp/build/compose/binaries/main/deb',
-                       'singularity-todo')
+            make_image(root / "desktopApp/build/compose/binaries/main/deb", "singularity-todo")
             found = probe.find_app_image(root)
             self.assertIsNotNone(found)
-            self.assertEqual('singularity-todo', found.name)
+            self.assertEqual("singularity-todo", found.name)
 
     def test_no_image_means_no_image(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -157,11 +155,10 @@ class ImageSearchTest(unittest.TestCase):
     def test_the_deb_package_is_found(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            deb_root = root / 'desktopApp/build/compose/binaries/main/deb'
+            deb_root = root / "desktopApp/build/compose/binaries/main/deb"
             deb_root.mkdir(parents=True)
-            (deb_root / 'singularity-todo_1.0_amd64.deb').write_text('', encoding='utf-8')
-            self.assertEqual('singularity-todo_1.0_amd64.deb',
-                             probe.find_deb(root).name)
+            (deb_root / "singularity-todo_1.0_amd64.deb").write_text("", encoding="utf-8")
+            self.assertEqual("singularity-todo_1.0_amd64.deb", probe.find_deb(root).name)
 
     def test_no_package_means_no_package(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -173,8 +170,8 @@ class LayoutTest(unittest.TestCase):
 
     def test_the_launcher_is_the_image_own_executable(self):
         with tempfile.TemporaryDirectory() as tmp:
-            image = make_image(pathlib.Path(tmp), launcher='singularity-todo')
-            self.assertEqual('singularity-todo', probe.launcher_path(image).name)
+            image = make_image(pathlib.Path(tmp), launcher="singularity-todo")
+            self.assertEqual("singularity-todo", probe.launcher_path(image).name)
 
     def test_an_image_without_a_bin_directory_has_no_launcher(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -183,30 +180,29 @@ class LayoutTest(unittest.TestCase):
 
     def test_the_classpath_the_launcher_assembles_is_quoted(self):
         with tempfile.TemporaryDirectory() as tmp:
-            image = make_image(pathlib.Path(tmp), launcher='singularity-todo')
-            lines = probe.launcher_classpath_lines(image / 'bin' / 'singularity-todo')
-            self.assertTrue(any('CLASSPATH=' in line for line in lines))
-            self.assertTrue(lines[0].startswith('2:'))
+            image = make_image(pathlib.Path(tmp), launcher="singularity-todo")
+            lines = probe.launcher_classpath_lines(image / "bin" / "singularity-todo")
+            self.assertTrue(any("CLASSPATH=" in line for line in lines))
+            self.assertTrue(lines[0].startswith("2:"))
 
     def test_the_classpath_is_the_jars_of_the_image(self):
         with tempfile.TemporaryDirectory() as tmp:
-            image = make_image(pathlib.Path(tmp), jars=('app.jar', 'extra.jar'))
-            self.assertEqual(['app.jar', 'extra.jar'],
-                             [jar.name for jar in probe.app_jars(image)])
+            image = make_image(pathlib.Path(tmp), jars=("app.jar", "extra.jar"))
+            self.assertEqual(["app.jar", "extra.jar"], [jar.name for jar in probe.app_jars(image)])
 
     def test_the_reconstructed_classpath_is_colon_separated(self):
         with tempfile.TemporaryDirectory() as tmp:
-            image = make_image(pathlib.Path(tmp), jars=('app.jar', 'extra.jar'))
+            image = make_image(pathlib.Path(tmp), jars=("app.jar", "extra.jar"))
             cp = probe.reconstructed_classpath(probe.app_jars(image), image.parent.parent)
-            self.assertTrue(cp.endswith(':'))
-            self.assertIn('app.jar:', cp)
+            self.assertTrue(cp.endswith(":"))
+            self.assertIn("app.jar:", cp)
 
     def test_the_bundled_jre_is_found_in_the_image(self):
         with tempfile.TemporaryDirectory() as tmp:
             image = make_image(pathlib.Path(tmp))
             java = probe.bundled_java(image)
             self.assertIsNotNone(java)
-            self.assertEqual('java', java.name)
+            self.assertEqual("java", java.name)
 
     def test_an_image_without_a_runtime_has_no_bundled_jre(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -218,82 +214,87 @@ class JarContentTest(unittest.TestCase):
     """The classes the classpath carries are read out of the jars."""
 
     def test_a_jar_that_carries_the_class_says_so(self):
-        runner = FakeRunner({'unzip': 'app.jar  com/singularity/todo/mcp/MainKt.class\n'})
-        self.assertTrue(probe.jar_has_class(pathlib.Path('app.jar'),
-                                            'com/singularity/todo/mcp/MainKt.class',
-                                            runner=runner))
+        runner = FakeRunner({"unzip": "app.jar  com/singularity/todo/mcp/MainKt.class\n"})
+        self.assertTrue(
+            probe.jar_has_class(
+                pathlib.Path("app.jar"), "com/singularity/todo/mcp/MainKt.class", runner=runner
+            )
+        )
 
     def test_a_jar_that_does_not_carry_the_class_says_nothing(self):
-        runner = FakeRunner({'unzip': ''})
-        self.assertFalse(probe.jar_has_class(pathlib.Path('app.jar'),
-                                             'com/singularity/todo/mcp/MainKt.class',
-                                             runner=runner))
+        runner = FakeRunner({"unzip": ""})
+        self.assertFalse(
+            probe.jar_has_class(
+                pathlib.Path("app.jar"), "com/singularity/todo/mcp/MainKt.class", runner=runner
+            )
+        )
 
     def test_a_present_class_is_named_with_its_jar(self):
-        runner = FakeRunner({'unzip': 'com/singularity/todo/mcp/MainKt.class\n'})
-        line = probe.report_class('tool server main',
-                                  'com/singularity/todo/mcp/MainKt.class',
-                                  [pathlib.Path('app.jar')],
-                                  runner=runner)
-        self.assertIn('PRESENT in app.jar', line)
+        runner = FakeRunner({"unzip": "com/singularity/todo/mcp/MainKt.class\n"})
+        line = probe.report_class(
+            "tool server main",
+            "com/singularity/todo/mcp/MainKt.class",
+            [pathlib.Path("app.jar")],
+            runner=runner,
+        )
+        self.assertIn("PRESENT in app.jar", line)
 
     def test_an_absent_class_is_reported_absent(self):
-        runner = FakeRunner({'unzip': ''})
-        line = probe.report_class('tool server main',
-                                  'com/singularity/todo/mcp/MainKt.class',
-                                  [pathlib.Path('app.jar')],
-                                  runner=runner)
-        self.assertIn('ABSENT', line)
-        self.assertNotIn('PRESENT', line)
+        runner = FakeRunner({"unzip": ""})
+        line = probe.report_class(
+            "tool server main",
+            "com/singularity/todo/mcp/MainKt.class",
+            [pathlib.Path("app.jar")],
+            runner=runner,
+        )
+        self.assertIn("ABSENT", line)
+        self.assertNotIn("PRESENT", line)
 
 
 class SizeTest(unittest.TestCase):
     """The fat jar's size is printed the way `du -h` prints it."""
 
     def test_a_size_is_printed_in_1024_based_units(self):
-        self.assertEqual('1.3M', probe.human_size(1300000))
+        self.assertEqual("1.3M", probe.human_size(1300000))
 
     def test_a_size_is_rounded_up_and_never_understated(self):
-        self.assertEqual('1.0K', probe.human_size(1024))
-        self.assertEqual('4.0K', probe.human_size(4096))
+        self.assertEqual("1.0K", probe.human_size(1024))
+        self.assertEqual("4.0K", probe.human_size(4096))
 
     def test_the_size_of_a_file_is_the_space_it_occupies(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / 'blob'
-            path.write_bytes(b'x' * 5000)
+            path = pathlib.Path(tmp) / "blob"
+            path.write_bytes(b"x" * 5000)
             self.assertGreater(probe.allocated_size(path), 0)
             self.assertLessEqual(probe.allocated_size(path), 8192)
 
+
 class StartProbeTest(unittest.TestCase):
-    """"The class started" and "the class is not there" are different answers."""
+    """ "The class started" and "the class is not there" are different answers."""
 
     def test_a_class_that_starts_is_started(self):
-        runner = FakeRunner({'java': (0, 'listening on stdio\n')})
-        outcome = probe.probe_class('com.singularity.todo.mcp.MainKt',
-                                    'java', 'cp', runner=runner)
+        runner = FakeRunner({"java": (0, "listening on stdio\n")})
+        outcome = probe.probe_class("com.singularity.todo.mcp.MainKt", "java", "cp", runner=runner)
         self.assertTrue(outcome.started)
         self.assertEqual(0, outcome.code)
 
     def test_a_missing_class_is_not_on_the_classpath(self):
-        runner = FakeRunner({'java': (1, 'Error: Could not find or load main class X\n')})
-        outcome = probe.probe_class('com.singularity.todo.mcp.MainKt',
-                                    'java', 'cp', runner=runner)
+        runner = FakeRunner({"java": (1, "Error: Could not find or load main class X\n")})
+        outcome = probe.probe_class("com.singularity.todo.mcp.MainKt", "java", "cp", runner=runner)
         self.assertFalse(outcome.started)
         self.assertEqual(1, outcome.code)
 
     def test_a_class_not_found_exception_is_the_same_answer(self):
-        runner = FakeRunner({'java': (1, 'java.lang.ClassNotFoundException: X\n')})
-        outcome = probe.probe_class('com.singularity.todo.mcp.MainKt',
-                                    'java', 'cp', runner=runner)
+        runner = FakeRunner({"java": (1, "java.lang.ClassNotFoundException: X\n")})
+        outcome = probe.probe_class("com.singularity.todo.mcp.MainKt", "java", "cp", runner=runner)
         self.assertFalse(outcome.started)
 
     def test_the_probe_closes_stdin_and_passes_the_probe_flag(self):
-        runner = FakeRunner({'java': (0, '')})
-        probe.probe_class('com.singularity.todo.mcp.MainKt', 'java', 'cp',
-                          runner=runner)
-        call = [call for call in runner.calls if call[0] == 'java'][0]
-        self.assertIn('-cp', call)
-        self.assertIn('--probe', call)
+        runner = FakeRunner({"java": (0, "")})
+        probe.probe_class("com.singularity.todo.mcp.MainKt", "java", "cp", runner=runner)
+        call = [call for call in runner.calls if call[0] == "java"][0]
+        self.assertIn("-cp", call)
+        self.assertIn("--probe", call)
 
 
 class ReportTest(unittest.TestCase):
@@ -315,69 +316,75 @@ class ReportTest(unittest.TestCase):
                 runner=runner or FakeRunner(),
                 which=which if which is not None else (lambda name: None),
                 root=root,
-                tmp_dir=root / 'tmp',
+                tmp_dir=root / "tmp",
             )
         return code, out.getvalue()
 
     def test_a_probe_of_an_image_reports_every_section(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            make_image(root, 'image', jars=('app.jar',), launcher='singularity-todo')
-            runner = FakeRunner({
-                'unzip': 'com/singularity/todo/mcp/MainKt.class\n',
-                'java': (0, 'ready\n'),
-            })
-            code, report = self._run(root, ['--app-image', 'image'], runner=runner)
+            make_image(root, "image", jars=("app.jar",), launcher="singularity-todo")
+            runner = FakeRunner(
+                {
+                    "unzip": "com/singularity/todo/mcp/MainKt.class\n",
+                    "java": (0, "ready\n"),
+                }
+            )
+            code, report = self._run(root, ["--app-image", "image"], runner=runner)
             self.assertEqual(0, code)
             for section in (
-                '=== Application image ===',
-                '=== Classpath as the packaged launcher assembles it ===',
-                '=== Bundled JRE ===',
-                '=== Application jars in the image ===',
-                '=== Classes carried by the packaged classpath ===',
+                "=== Application image ===",
+                "=== Classpath as the packaged launcher assembles it ===",
+                "=== Bundled JRE ===",
+                "=== Application jars in the image ===",
+                "=== Classes carried by the packaged classpath ===",
                 "=== Can the tool server's main class start from the packaged classpath? ===",
                 "=== Can the desktop app's own main class start from the packaged classpath? ===",
                 "=== The tool server's own artifact ===",
-                '=== Verdict ===',
+                "=== Verdict ===",
             ):
                 self.assertIn(section, report)
 
     def test_the_report_names_the_application_jar(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            make_image(root, 'image', jars=('app.jar',))
-            code, report = self._run(root, ['--app-image', 'image'],
-                                     runner=FakeRunner({'java': (0, '')}))
+            make_image(root, "image", jars=("app.jar",))
+            code, report = self._run(
+                root, ["--app-image", "image"], runner=FakeRunner({"java": (0, "")})
+            )
             self.assertEqual(0, code)
-            self.assertIn('app jar:', report)
-            self.assertIn('app.jar', report)
+            self.assertIn("app jar:", report)
+            self.assertIn("app.jar", report)
 
     def test_the_report_says_the_tool_server_is_not_on_the_classpath(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            make_image(root, 'image')
-            runner = FakeRunner({
-                'unzip': '',
-                'java': (1, 'Error: Could not find or load main class X\n'),
-            })
-            code, report = self._run(root, ['--app-image', 'image'], runner=runner)
+            make_image(root, "image")
+            runner = FakeRunner(
+                {
+                    "unzip": "",
+                    "java": (1, "Error: Could not find or load main class X\n"),
+                }
+            )
+            code, report = self._run(root, ["--app-image", "image"], runner=runner)
             self.assertEqual(0, code)
-            self.assertIn('NOT ON THE CLASSPATH', report)
+            self.assertIn("NOT ON THE CLASSPATH", report)
 
     def test_an_unbuilt_fat_jar_is_named_as_such(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            make_image(root, 'image')
-            code, report = self._run(root, ['--app-image', 'image'],
-                                     runner=FakeRunner({'java': (0, '')}))
-            self.assertIn('NOT BUILT', report)
+            make_image(root, "image")
+            code, report = self._run(
+                root, ["--app-image", "image"], runner=FakeRunner({"java": (0, "")})
+            )
+            self.assertIn("NOT BUILT", report)
 
     def test_a_package_is_unpacked_and_its_image_probed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            deb_root = root / 'desktopApp/build/compose/binaries/main/deb'
+            deb_root = root / "desktopApp/build/compose/binaries/main/deb"
             deb_root.mkdir(parents=True)
-            (deb_root / 'singularity-todo_1.0_amd64.deb').write_text('', encoding='utf-8')
+            (deb_root / "singularity-todo_1.0_amd64.deb").write_text("", encoding="utf-8")
 
             def unpack(args):
                 """Answer dpkg-deb by unpacking an image into the target.
@@ -386,27 +393,24 @@ class ReportTest(unittest.TestCase):
                 @return the finished process.
                 """
                 target = pathlib.Path(args[3])
-                make_image(target, 'singularity-todo', jars=('app.jar',),
-                           runtime=False)
-                return subprocess.CompletedProcess(args, 0, '', '')
+                make_image(target, "singularity-todo", jars=("app.jar",), runtime=False)
+                return subprocess.CompletedProcess(args, 0, "", "")
 
-            runner = FakeRunner({'dpkg-deb': unpack, 'java': (0, '')})
-            code, report = self._run(root, [], runner=runner,
-                                     which=lambda name: '/usr/bin/java')
+            runner = FakeRunner({"dpkg-deb": unpack, "java": (0, "")})
+            code, report = self._run(root, [], runner=runner, which=lambda name: "/usr/bin/java")
             self.assertEqual(0, code)
-            self.assertIn('unpacking it', report)
-            self.assertIn('unpacked to:', report)
-            self.assertIn('=== Application image ===', report)
+            self.assertIn("unpacking it", report)
+            self.assertIn("unpacked to:", report)
+            self.assertIn("=== Application image ===", report)
 
     def test_a_package_without_an_image_ends_the_run_with_one(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            deb_root = root / 'desktopApp/build/compose/binaries/main/deb'
+            deb_root = root / "desktopApp/build/compose/binaries/main/deb"
             deb_root.mkdir(parents=True)
-            (deb_root / 'singularity-todo_1.0_amd64.deb').write_text('', encoding='utf-8')
-            runner = FakeRunner({'dpkg-deb': (0, ''), 'java': (0, '')})
-            code, _ = self._run(root, [], runner=runner,
-                                which=lambda name: '/usr/bin/java')
+            (deb_root / "singularity-todo_1.0_amd64.deb").write_text("", encoding="utf-8")
+            runner = FakeRunner({"dpkg-deb": (0, ""), "java": (0, "")})
+            code, _ = self._run(root, [], runner=runner, which=lambda name: "/usr/bin/java")
             self.assertEqual(1, code)
 
     def test_no_image_ends_the_run_with_one(self):
@@ -418,40 +422,45 @@ class ReportTest(unittest.TestCase):
     def test_a_failed_build_ends_the_run_with_one(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            runner = FakeRunner({'./gw': (1, 'build failed\n')})
-            code, _ = self._run(root, ['--build'], runner=runner)
+            runner = FakeRunner({"./gw": (1, "build failed\n")})
+            code, _ = self._run(root, ["--build"], runner=runner)
             self.assertEqual(1, code)
-            self.assertIn(['./gw', ':desktopApp:packageDeb'], runner.calls)
+            self.assertIn(["./gw", ":desktopApp:packageDeb"], runner.calls)
 
     def test_a_build_runs_before_the_image_is_looked_for(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            make_image(root / 'desktopApp/build/compose/binaries/main/deb',
-                       'singularity-todo')
-            runner = FakeRunner({'java': (0, '')})
-            code, _ = self._run(root, ['--build'], runner=runner)
+            make_image(root / "desktopApp/build/compose/binaries/main/deb", "singularity-todo")
+            runner = FakeRunner({"java": (0, "")})
+            code, _ = self._run(root, ["--build"], runner=runner)
             self.assertEqual(0, code)
-            self.assertEqual(['./gw', ':desktopApp:packageDeb'], runner.calls[0])
+            self.assertEqual(["./gw", ":desktopApp:packageDeb"], runner.calls[0])
 
     def test_no_java_at_all_ends_the_run_with_one(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            make_image(root, 'image', runtime=False)
-            code, _ = self._run(root, ['--app-image', 'image'],
-                                runner=FakeRunner({'java': (0, '')}),
-                                which=lambda name: None)
+            make_image(root, "image", runtime=False)
+            code, _ = self._run(
+                root,
+                ["--app-image", "image"],
+                runner=FakeRunner({"java": (0, "")}),
+                which=lambda name: None,
+            )
             self.assertEqual(1, code)
 
     def test_a_missing_java_falls_back_to_the_one_on_the_path(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            make_image(root, 'image', runtime=False)
-            code, report = self._run(root, ['--app-image', 'image'],
-                                     runner=FakeRunner({'java': (0, '')}),
-                                     which=lambda name: '/usr/bin/java')
+            make_image(root, "image", runtime=False)
+            code, report = self._run(
+                root,
+                ["--app-image", "image"],
+                runner=FakeRunner({"java": (0, "")}),
+                which=lambda name: "/usr/bin/java",
+            )
             self.assertEqual(0, code)
-            self.assertIn('no bundled JRE found; falling back to: /usr/bin/java', report)
+            self.assertIn("no bundled JRE found; falling back to: /usr/bin/java", report)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,7 @@ installed that exact binary ninety seconds earlier.
 These tests read the workflow files and assert the contract, so the same class
 of drift fails here instead of in a nightly run.
 """
+
 from __future__ import annotations
 
 import os
@@ -141,11 +142,7 @@ class CachePathsAgreeTest(unittest.TestCase):
         for path in (PRODUCER, *CONSUMERS):
             with self.subTest(path=path.name):
                 workflow = _load(path)
-                job = (
-                    "setup-avd"
-                    if path == PRODUCER
-                    else _consumer_job(workflow)
-                )
+                job = "setup-avd" if path == PRODUCER else _consumer_job(workflow)
                 for cached in _paths(_cache_step(_steps(workflow, job))):
                     self.assertNotIn("env.ANDROID_HOME", cached)
 
@@ -178,9 +175,7 @@ class CacheKeyIsSingleSourcedTest(unittest.TestCase):
                 workflow = _load(consumer)
                 job = _consumer_job(workflow)
                 with_ = _cache_step(_steps(workflow, job))["with"]
-                self.assertEqual(
-                    "${{ needs.setup-avd.outputs.cache_key }}", with_["key"]
-                )
+                self.assertEqual("${{ needs.setup-avd.outputs.cache_key }}", with_["key"])
                 self.assertIn(
                     "${{ needs.setup-avd.outputs.cache_key_prefix }}",
                     with_["restore-keys"],
@@ -189,10 +184,7 @@ class CacheKeyIsSingleSourcedTest(unittest.TestCase):
     def test_the_key_carries_a_version(self):
         """A version suffix is how a stale, wrongly-shaped entry gets retired."""
         producer = _load(PRODUCER)
-        ctx = next(
-            s for s in _steps(producer, "setup-avd")
-            if s.get("id") == "ctx"
-        )
+        ctx = next(s for s in _steps(producer, "setup-avd") if s.get("id") == "ctx")
         self.assertRegex(self._key(ctx), r"^avd-.+-v\d+$")
 
     def test_the_restore_prefix_carries_the_version_too(self):
@@ -205,10 +197,7 @@ class CacheKeyIsSingleSourcedTest(unittest.TestCase):
         separator.
         """
         producer = _load(PRODUCER)
-        ctx = next(
-            s for s in _steps(producer, "setup-avd")
-            if s.get("id") == "ctx"
-        )
+        ctx = next(s for s in _steps(producer, "setup-avd") if s.get("id") == "ctx")
         key = self._key(ctx)
         prefix = self._prefix(ctx)
         self.assertEqual(key + "-", prefix)
@@ -229,7 +218,7 @@ class CacheKeyIsSingleSourcedTest(unittest.TestCase):
                 for job, spec in workflow["jobs"].items():
                     if not isinstance(spec, dict) or "uses" not in spec:
                         continue
-                    for name in (spec.get("with") or {}):
+                    for name in spec.get("with") or {}:
                         self.assertIn(
                             name,
                             inputs,
@@ -247,9 +236,7 @@ class SdkRootIsNotReDerivedTest(unittest.TestCase):
                 job = _consumer_job(workflow)
                 for path in _paths(_cache_step(_steps(workflow, job))):
                     if path.endswith(("system-images", "emulator", "platform-tools")):
-                        self.assertIn(
-                            "${{ needs.setup-avd.outputs.sdk_root }}", path
-                        )
+                        self.assertIn("${{ needs.setup-avd.outputs.sdk_root }}", path)
 
 
 class ProvisioningIsAvailableTest(unittest.TestCase):
@@ -288,10 +275,7 @@ class AvdNameReachesTheEmulatorTest(unittest.TestCase):
                 # only at the steps would report a workflow that names the AVD
                 # correctly as one that never names it.
                 job_env = workflow["jobs"][job].get("env") or {}
-                found = [
-                    s for s in _steps(workflow, job)
-                    if "AVD" in (s.get("env") or {})
-                ]
+                found = [s for s in _steps(workflow, job) if "AVD" in (s.get("env") or {})]
                 if "AVD" in job_env:
                     self.assertEqual(
                         "${{ needs.setup-avd.outputs.avd_name }}",

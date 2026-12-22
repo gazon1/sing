@@ -13,7 +13,9 @@
 `scripts/check-gate-liveness.py` ("gates are alive") verifies that every gate in the registry can actually run, by running each one. Expensive gates were exempted by comparing the registry **command text** against a prefix list:
 
 ```python
-SLOW_PREFIXES = ('./gradlew', 'gradlew', './just', 'just ', 'bash scripts/ci/', ...)
+SLOW_PREFIXES = ("./gradlew", "gradlew", "./just", "just ", "bash scripts/ci/", ...)
+
+
 def is_slow(name, cmd):
     return any(cmd.startswith(p) for p in SLOW_PREFIXES)
 ```

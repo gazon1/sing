@@ -40,6 +40,7 @@ Usage:
 Exit codes:
   0 — a verdict was written (whatever the verdict was)
 """
+
 from __future__ import annotations
 
 import json
@@ -141,9 +142,7 @@ def render(measured: dict, tier: str, has_report: bool) -> str:
         f"failed: {len(measured['failures'])}, skipped: {len(measured['skipped'])}"
     )
     if measured["unreadable_files"]:
-        lines.append(
-            f"- {measured['unreadable_files']} report file(s) could not be parsed"
-        )
+        lines.append(f"- {measured['unreadable_files']} report file(s) could not be parsed")
     if measured["failures"]:
         lines.append("")
         lines.append("Failed tests:")

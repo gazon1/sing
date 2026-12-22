@@ -16,6 +16,7 @@ nothing to say — the command was well-formed and wrong.
 So the rule under test is the *shape* of the command: an `inputText` that
 carries a selector is a flow that cannot work, whatever the id is.
 """
+
 from __future__ import annotations
 
 import importlib.util

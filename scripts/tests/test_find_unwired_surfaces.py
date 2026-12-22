@@ -71,9 +71,7 @@ class TestDeadSymbolClassifiesBySourceSet(unittest.TestCase):
         # stay production. A substring rule would get this backwards.
         for name in ("Foo.kt", "Contest.kt", "Protests.kt", "Latest.kt"):
             self.assertFalse(
-                fus._is_test_source(
-                    pathlib.Path(f"shared/src/commonMain/kotlin/com/x/{name}")
-                ),
+                fus._is_test_source(pathlib.Path(f"shared/src/commonMain/kotlin/com/x/{name}")),
                 f"{name} is production and merely contains 'test'",
             )
 
@@ -148,11 +146,7 @@ class TestDetectorTable(unittest.TestCase):
                               a list of (filename, content) tuples.
         """
         result = {}
-        items = (
-            paths_to_content.items()
-            if isinstance(paths_to_content, dict)
-            else paths_to_content
-        )
+        items = paths_to_content.items() if isinstance(paths_to_content, dict) else paths_to_content
         for name, content in items:
             p = self.tmp / name
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -225,9 +219,7 @@ class TestDetectorTable(unittest.TestCase):
         code = self._fake_code(
             {
                 "LinkPreviewCard.kt": "@Composable\nfun LinkPreviewCard() = Unit\n",
-                "LinkPreview.kt": (
-                    "@Composable\nfun LinkPreview() { LinkPreviewCard() }\n"
-                ),
+                "LinkPreview.kt": ("@Composable\nfun LinkPreview() { LinkPreviewCard() }\n"),
             }
         )
         findings = fus._check_composable(code, self._corpus(code))
@@ -243,8 +235,7 @@ class TestDetectorTable(unittest.TestCase):
         code = self._fake_code(
             {
                 "TagsScreen.kt": (
-                    "@Composable\nfun TagList() { TagCard() }\n"
-                    "@Composable\nfun TagCard() = Unit\n"
+                    "@Composable\nfun TagList() { TagCard() }\n@Composable\nfun TagCard() = Unit\n"
                 ),
             }
         )
@@ -296,9 +287,7 @@ class TestDetectorTable(unittest.TestCase):
         code = self._fake_code(
             {
                 "ReminderTile.kt": "@Composable\nfun ReminderTile() = Unit\n",
-                "ReminderScreen.kt": (
-                    "@Composable\nfun ReminderScreen() { ReminderTile() }\n"
-                ),
+                "ReminderScreen.kt": ("@Composable\nfun ReminderScreen() { ReminderTile() }\n"),
             }
         )
         findings = fus._check_composable(code, self._corpus(code))
@@ -359,37 +348,47 @@ class TestDetectorTable(unittest.TestCase):
     def test_screen_multi_suffix(self):
         for suffix in ("Screen", "Card", "Section", "Sheet"):
             name = "Foo" + suffix
-            code = self._fake_code({"x.kt": "fun " + name + "() = Unit", "y.kt": "fun other() = Unit"})
+            code = self._fake_code(
+                {"x.kt": "fun " + name + "() = Unit", "y.kt": "fun other() = Unit"}
+            )
             findings = fus._check_composable(code, self._corpus(code))
             self.assertTrue(any(name in f for _, f in findings), suffix)
 
     def test_default_noop_positive(self):
         # The noop param name must also appear as a fallback consumer elsewhere in the corpus.
-        code = self._fake_code({"x.kt": "val onClick: () -> Unit = {}", "y.kt": "onClick ?: defaultCallback"})
+        code = self._fake_code(
+            {"x.kt": "val onClick: () -> Unit = {}", "y.kt": "onClick ?: defaultCallback"}
+        )
         findings = fus._check_default_noop(code, self._corpus(code))
         self.assertTrue(any("onClick" in f for _, f in findings), findings)
 
     def test_default_noop_negative_no_fallback(self):
-        code = self._fake_code({"x.kt": "val onClick: () -> Unit = {}", "y.kt": "fun other() = Unit"})
+        code = self._fake_code(
+            {"x.kt": "val onClick: () -> Unit = {}", "y.kt": "fun other() = Unit"}
+        )
         findings = fus._check_default_noop(code, self._corpus(code))
         self.assertFalse(findings, findings)
 
     def test_di_binding_positive(self):
-        code = self._fake_code({
-            "AppDatabase.kt": "abstract fun foo(): FooDao",
-            "JvmPlatformModule.kt": "get<AppDatabase>().bar()",
-            "AndroidPlatformModule.kt": "get<AppDatabase>().baz()",
-        })
+        code = self._fake_code(
+            {
+                "AppDatabase.kt": "abstract fun foo(): FooDao",
+                "JvmPlatformModule.kt": "get<AppDatabase>().bar()",
+                "AndroidPlatformModule.kt": "get<AppDatabase>().baz()",
+            }
+        )
         pre = fus._precompute_di_binding(code)
         findings = fus._check_di_binding(code, self._corpus(code), pre)
         self.assertTrue(any("foo" in f for _, f in findings), findings)
 
     def test_di_binding_negative(self):
-        code = self._fake_code({
-            "AppDatabase.kt": "abstract fun foo(): FooDao",
-            "JvmPlatformModule.kt": "get<AppDatabase>().foo()",
-            "AndroidPlatformModule.kt": "get<AppDatabase>().foo()",
-        })
+        code = self._fake_code(
+            {
+                "AppDatabase.kt": "abstract fun foo(): FooDao",
+                "JvmPlatformModule.kt": "get<AppDatabase>().foo()",
+                "AndroidPlatformModule.kt": "get<AppDatabase>().foo()",
+            }
+        )
         pre = fus._precompute_di_binding(code)
         findings = fus._check_di_binding(code, self._corpus(code), pre)
         self.assertFalse(any("foo" in f for _, f in findings), findings)
@@ -398,13 +397,14 @@ class TestDetectorTable(unittest.TestCase):
         # Injecting the database is a second route to a DAO: the resolver is handed the
         # database and asks it for the DAO itself. No `single { … }` binding is needed,
         # so flagging this would report a DAO the app uses on every account switch.
-        code = self._fake_code({
-            "AppDatabase.kt": "abstract fun foo(): FooDao",
-            "OwnerScopedEraser.kt": (
-                "class E(private val database: AppDatabase) { "
-                "fun go() = database.foo() }"
-            ),
-        })
+        code = self._fake_code(
+            {
+                "AppDatabase.kt": "abstract fun foo(): FooDao",
+                "OwnerScopedEraser.kt": (
+                    "class E(private val database: AppDatabase) { fun go() = database.foo() }"
+                ),
+            }
+        )
         pre = fus._precompute_di_binding(code)
         findings = fus._check_di_binding(code, self._corpus(code), pre)
         self.assertFalse(any("foo" in f for _, f in findings), findings)
@@ -412,28 +412,45 @@ class TestDetectorTable(unittest.TestCase):
     def test_di_binding_reachable_only_from_a_test_is_still_flagged(self):
         # A test calling the DAO says nothing about whether the app can. That is the
         # whole defect the detector names, so the test source set is excluded.
-        code = self._fake_code({
-            "AppDatabase.kt": "abstract fun foo(): FooDao",
-            "shared/src/jvmTest/kotlin/SomeTest.kt": "val dao = db.foo()",
-        })
+        code = self._fake_code(
+            {
+                "AppDatabase.kt": "abstract fun foo(): FooDao",
+                "shared/src/jvmTest/kotlin/SomeTest.kt": "val dao = db.foo()",
+            }
+        )
         pre = fus._precompute_di_binding(code)
         findings = fus._check_di_binding(code, self._corpus(code), pre)
         self.assertTrue(any("foo" in f for _, f in findings), findings)
 
     def test_log_writer_positive(self):
-        code = self._fake_code({"x.kt": "class MyWriter : LogWriter()", "Bootstrap.kt": "Logger.setLogWriters(ColorizedWriter())"})
+        code = self._fake_code(
+            {
+                "x.kt": "class MyWriter : LogWriter()",
+                "Bootstrap.kt": "Logger.setLogWriters(ColorizedWriter())",
+            }
+        )
         registered, _ = fus._precompute_log_writer(code)
         findings = fus._check_log_writer(code, self._corpus(code), (registered, {}))
         self.assertTrue(any("MyWriter" in f for _, f in findings), findings)
 
     def test_log_writer_negative(self):
-        code = self._fake_code({"x.kt": "class MyWriter : LogWriter()", "Bootstrap.kt": "Logger.setLogWriters(MyWriter(dir))"})
+        code = self._fake_code(
+            {
+                "x.kt": "class MyWriter : LogWriter()",
+                "Bootstrap.kt": "Logger.setLogWriters(MyWriter(dir))",
+            }
+        )
         registered, _ = fus._precompute_log_writer(code)
         findings = fus._check_log_writer(code, self._corpus(code), (registered, {}))
         self.assertFalse(any("MyWriter" in f for _, f in findings), findings)
 
     def test_log_writer_alias(self):
-        code = self._fake_code({"x.kt": "class MyWriter : LogWriter()", "Bootstrap.kt": "val w = MyWriter(dir)\nLogger.setLogWriters(w)"})
+        code = self._fake_code(
+            {
+                "x.kt": "class MyWriter : LogWriter()",
+                "Bootstrap.kt": "val w = MyWriter(dir)\nLogger.setLogWriters(w)",
+            }
+        )
         registered, _ = fus._precompute_log_writer(code)
         findings = fus._check_log_writer(code, self._corpus(code), (registered, {}))
         self.assertFalse(any("MyWriter" in f for _, f in findings), findings)
@@ -445,13 +462,17 @@ class TestDetectorTable(unittest.TestCase):
         self.assertFalse(findings, findings)
 
     def test_expect_no_actual_flagged(self):
-        code = self._fake_code({"common.kt": "expect fun rememberX()", "jvm.kt": "actual class Foo"})
+        code = self._fake_code(
+            {"common.kt": "expect fun rememberX()", "jvm.kt": "actual class Foo"}
+        )
         pre = fus._precompute_expect_unwired(code)
         findings = fus._check_expect_unwired(code, self._corpus(code), pre)
         self.assertTrue(any("rememberX" in f for _, f in findings), findings)
 
     def test_expect_with_actual_not_flagged(self):
-        code = self._fake_code({"common.kt": "expect fun rememberX()", "jvm.kt": "actual fun rememberX() {}"})
+        code = self._fake_code(
+            {"common.kt": "expect fun rememberX()", "jvm.kt": "actual fun rememberX() {}"}
+        )
         pre = fus._precompute_expect_unwired(code)
         findings = fus._check_expect_unwired(code, self._corpus(code), pre)
         self.assertFalse(any("rememberX" in f for _, f in findings), findings)
@@ -460,7 +481,12 @@ class TestDetectorTable(unittest.TestCase):
         # single<UnusedStubService> is bound but nothing injects it.
         # "Analytics" is in DECLARED_INTENT so cannot be used here.
         # The orphan-binding detector only scans CoreDiModule.kt, so use that filename.
-        code = self._fake_code({"CoreDiModule.kt": "single<UnusedStubService> { Noop() }", "y.kt": "fun other() = Unit"})
+        code = self._fake_code(
+            {
+                "CoreDiModule.kt": "single<UnusedStubService> { Noop() }",
+                "y.kt": "fun other() = Unit",
+            }
+        )
         pre = fus._precompute_orphan_binding(code)
         findings = fus._check_orphan_binding(code, self._corpus(code), pre)
         self.assertTrue(any("UnusedStubService" in f for _, f in findings), findings)
@@ -468,7 +494,12 @@ class TestDetectorTable(unittest.TestCase):
     def test_orphan_binding_consumed(self):
         # Analytics is in DECLARED_INTENT so would be suppressed anyway, but the
         # binding must be in CoreDiModule.kt to be scanned.
-        code = self._fake_code({"CoreDiModule.kt": "single<Analytics> { NoopAnalytics() }", "y.kt": "val analytics: Analytics = get()"})
+        code = self._fake_code(
+            {
+                "CoreDiModule.kt": "single<Analytics> { NoopAnalytics() }",
+                "y.kt": "val analytics: Analytics = get()",
+            }
+        )
         pre = fus._precompute_orphan_binding(code)
         findings = fus._check_orphan_binding(code, self._corpus(code), pre)
         self.assertFalse(any("Analytics" in f for _, f in findings), findings)
@@ -487,7 +518,7 @@ class TestDetectorTable(unittest.TestCase):
                 "CoreDiModule.kt": (
                     "single<AuthRepository> {\n"
                     "    SupabaseAuthRepository(\n"
-                    "        log = Logger.withTag(\"AuthRepository\"),\n"
+                    '        log = Logger.withTag("AuthRepository"),\n'
                     "        gateway = get(),\n"
                     "    )\n"
                     "}\n"
@@ -527,9 +558,7 @@ class TestDetectorTable(unittest.TestCase):
         # `get()` fills is still an orphan.
         code = self._fake_code(
             {
-                "CoreDiModule.kt": (
-                    "single<NeverInjected> { NeverInjected(get()) }\n"
-                ),
+                "CoreDiModule.kt": ("single<NeverInjected> { NeverInjected(get()) }\n"),
                 "NeverInjected.kt": "class NeverInjected(private val log: Logger)\n",
             }
         )
@@ -613,14 +642,15 @@ class TestSourceRootsCoverProduction(unittest.TestCase):
         # is checked against `settings.gradle.kts` instead — which is the file a new
         # module is added to.
         settings = (fus.ROOT / "settings.gradle.kts").read_text(encoding="utf-8")
-        listed = {line.split('"')[1] for line in settings.splitlines() if line.startswith("include(") and '"' in line}
+        listed = {
+            line.split('"')[1]
+            for line in settings.splitlines()
+            if line.startswith("include(") and '"' in line
+        }
         # A Gradle module `:tools:unwritten-properties` and a root
         # `tools/unwritten-properties/src` name the same tree; the suffix is not a
         # difference in coverage, so it is stripped before comparing.
-        covered = {
-            r[: -len("/src")] if r.endswith("/src") else r
-            for r in fus.SOURCE_ROOTS
-        }
+        covered = {r[: -len("/src")] if r.endswith("/src") else r for r in fus.SOURCE_ROOTS}
 
         # `:detekt-rules` is deliberately not covered: it is a Gradle plugin whose
         # rules are instantiated through `RuleSetProvider`, which a call-site scan
@@ -646,7 +676,8 @@ class TestSourceRootsCoverProduction(unittest.TestCase):
             "spike:protobuf",
         }
         missing = sorted(
-            name for name in listed
+            name
+            for name in listed
             if name.lstrip(":").replace(":", "/") not in covered
             and name.lstrip(":").split("/")[0] not in excluded
         )
@@ -660,9 +691,9 @@ class TestSourceRootsCoverProduction(unittest.TestCase):
         for root in fus.SOURCE_ROOTS:
             with self.subTest(root=root):
                 src = fus.ROOT / root
-                probe_dir = next(
-                    (d for d in src.rglob("main") if d.is_dir()), None
-                ) or next((d for d in src.rglob("kotlin") if d.is_dir()), None)
+                probe_dir = next((d for d in src.rglob("main") if d.is_dir()), None) or next(
+                    (d for d in src.rglob("kotlin") if d.is_dir()), None
+                )
                 self.assertIsNotNone(probe_dir, f"{root} has no main/kotlin source dir")
                 probe = probe_dir / "ZzProbeCoverage.kt"
                 probe.write_text(
@@ -678,7 +709,6 @@ class TestSourceRootsCoverProduction(unittest.TestCase):
                     )
                 finally:
                     probe.unlink()
-
 
 
 if __name__ == "__main__":
@@ -705,15 +735,15 @@ class TestBaselineExemptionIsScopedToItsFile(unittest.TestCase):
     FIXTURE_TEST = (
         "mvi-consumer/src/commonTest/kotlin/com/singularity/mvi/consumer/CounterViewModelTest.kt"
     )
-    OTHER_FILE = "shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/CounterViewModel.kt"
+    OTHER_FILE = (
+        "shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/CounterViewModel.kt"
+    )
 
     def _findings(self, prod_file):
         code = {
             pathlib.Path(prod_file): "class CounterViewModel\n",
             pathlib.Path(self.FIXTURE_TEST): (
-                "class CounterViewModelTest {\n"
-                "    private val viewModel = CounterViewModel()\n"
-                "}\n"
+                "class CounterViewModelTest {\n    private val viewModel = CounterViewModel()\n}\n"
             ),
         }
         pre = fus._precompute_dead_symbol(code)
@@ -765,56 +795,68 @@ class TestStartupUnwiredDetector(unittest.TestCase):
         return fus._check_startup_unwired(code, "\n".join(code.values()), pre)
 
     def test_a_called_startup_function_is_not_reported(self):
-        findings = self._run({
-            "shared/src/commonMain/A.kt": "fun installThing() = Unit\n",
-            "androidApp/src/main/B.kt": "fun app() { installThing() }\n",
-        })
+        findings = self._run(
+            {
+                "shared/src/commonMain/A.kt": "fun installThing() = Unit\n",
+                "androidApp/src/main/B.kt": "fun app() { installThing() }\n",
+            }
+        )
         self.assertEqual([], findings)
 
     def test_an_uncalled_startup_function_is_reported(self):
-        findings = self._run({
-            "shared/src/commonMain/A.kt": "fun installThing() = Unit\n",
-        })
+        findings = self._run(
+            {
+                "shared/src/commonMain/A.kt": "fun installThing() = Unit\n",
+            }
+        )
         self.assertEqual(1, len(findings), findings)
         self.assertIn("installThing", findings[0][1])
 
     def test_the_declaration_alone_never_counts_as_a_call(self):
         # The exact defect: a name in the corpus from its own declaration.
-        findings = self._run({
-            "shared/src/commonMain/A.kt": "fun installThing() = Unit\n",
-            "shared/src/commonMain/B.kt": "// installThing is documented here\n",
-        })
+        findings = self._run(
+            {
+                "shared/src/commonMain/A.kt": "fun installThing() = Unit\n",
+                "shared/src/commonMain/B.kt": "// installThing is documented here\n",
+            }
+        )
         self.assertEqual(1, len(findings), findings)
 
     def test_an_import_alone_never_counts_as_a_call(self):
         # A half-reverted wiring: the import survives, the call does not.
-        findings = self._run({
-            "shared/src/commonMain/A.kt": "fun installThing() = Unit\n",
-            "androidApp/src/main/B.kt": "import com.x.installThing\n",
-        })
+        findings = self._run(
+            {
+                "shared/src/commonMain/A.kt": "fun installThing() = Unit\n",
+                "androidApp/src/main/B.kt": "import com.x.installThing\n",
+            }
+        )
         self.assertEqual(1, len(findings), findings)
 
     def test_a_test_only_call_is_reported(self):
         # Wired by its own test and nothing else — the `debugInfo` shape.
-        findings = self._run({
-            "shared/src/commonMain/A.kt": "fun installThing() = Unit\n",
-            "shared/src/commonTest/ATest.kt": "fun t() { installThing() }\n",
-        })
+        findings = self._run(
+            {
+                "shared/src/commonMain/A.kt": "fun installThing() = Unit\n",
+                "shared/src/commonTest/ATest.kt": "fun t() { installThing() }\n",
+            }
+        )
         self.assertEqual(1, len(findings), findings)
         self.assertIn("only from tests", findings[0][1])
 
     def test_a_composable_is_not_a_startup_entry_point(self):
-        findings = self._run({
-            "shared/src/commonMain/A.kt": (
-                "@Composable\nfun StartDateRow() = Unit\n"
-            ),
-        })
+        findings = self._run(
+            {
+                "shared/src/commonMain/A.kt": ("@Composable\nfun StartDateRow() = Unit\n"),
+            }
+        )
         self.assertEqual([], findings)
 
     def test_a_declared_startup_point_with_no_call_is_reported(self):
-        findings = self._run({
-            "shared/src/commonMain/A.kt": "fun flushLogs() = Unit\n",
-        })
+        findings = self._run(
+            {
+                "shared/src/commonMain/A.kt": "fun flushLogs() = Unit\n",
+            }
+        )
         self.assertEqual(1, len(findings), findings)
 
 
@@ -848,18 +890,26 @@ class TestFloor(unittest.TestCase):
     def test_update_floor_writes_the_blocking_count_and_not_the_exempt_rows(self):
         # The repository currently reports 4 blocking rows and 2 exempted ones. Writing
         # 6 would make the floor a function of how loudly exemptions are phrased.
-        with mock.patch.object(fus, "kotlin_files", lambda: []), \
-             mock.patch.object(fus, "DETECTORS", []):
+        with (
+            mock.patch.object(fus, "kotlin_files", lambda: []),
+            mock.patch.object(fus, "DETECTORS", []),
+        ):
             self.assertEqual(0, self._run(["--update-floor"]))
-        self.assertEqual("0", [l for l in self.floor.read_text().splitlines()
-                               if l.strip() and not l.startswith("#")][0])
+        self.assertEqual(
+            "0",
+            [l for l in self.floor.read_text().splitlines() if l.strip() and not l.startswith("#")][
+                0
+            ],
+        )
 
     def test_a_missing_floor_is_an_error_rather_than_zero(self):
         # Zero would be the friendliest default and the wrong one: it silently makes
         # every existing finding a regression and turns a bookkeeping omission into
         # a wall of red that gets "fixed" by raising the floor to whatever is there.
-        with mock.patch.object(fus, "kotlin_files", lambda: []), \
-             mock.patch.object(fus, "DETECTORS", []):
+        with (
+            mock.patch.object(fus, "kotlin_files", lambda: []),
+            mock.patch.object(fus, "DETECTORS", []),
+        ):
             with mock.patch.object(sys, "argv", ["x"]):
                 with self.assertRaises(SystemExit) as ctx:
                     fus.main()
@@ -869,8 +919,10 @@ class TestFloor(unittest.TestCase):
         for text in ("", "x", "1 2", "# only a comment\n"):
             with self.subTest(text=text):
                 self._write(text)
-                with mock.patch.object(fus, "kotlin_files", lambda: []), \
-                     mock.patch.object(fus, "DETECTORS", []):
+                with (
+                    mock.patch.object(fus, "kotlin_files", lambda: []),
+                    mock.patch.object(fus, "DETECTORS", []),
+                ):
                     with mock.patch.object(sys, "argv", ["x"]):
                         with self.assertRaises(SystemExit) as ctx:
                             fus.main()
@@ -878,8 +930,10 @@ class TestFloor(unittest.TestCase):
 
     def test_rising_above_the_floor_fails(self):
         self._write("# floor\n0\n")
-        with mock.patch.object(fus, "kotlin_files", lambda: []), \
-             mock.patch.object(fus, "DETECTORS", []):
+        with (
+            mock.patch.object(fus, "kotlin_files", lambda: []),
+            mock.patch.object(fus, "DETECTORS", []),
+        ):
             with mock.patch.object(sys, "argv", ["x"]):
                 with mock.patch.object(fus, "DETECTORS", [_one_finding("boom")]):
                     self.assertEqual(1, fus.main())
@@ -895,8 +949,10 @@ class TestFloor(unittest.TestCase):
         # Silently passing is how a stale floor becomes permission to rise back to the
         # old number. The count dropping is news; it is printed.
         self._write("7\n")
-        with mock.patch.object(fus, "kotlin_files", lambda: []), \
-             mock.patch.object(fus, "DETECTORS", []):
+        with (
+            mock.patch.object(fus, "kotlin_files", lambda: []),
+            mock.patch.object(fus, "DETECTORS", []),
+        ):
             with mock.patch.object(sys, "argv", ["x"]):
                 self.assertEqual(0, fus.main())
 

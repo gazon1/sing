@@ -133,9 +133,7 @@ class GeneratedConfigMirrorsTheSourceTest(unittest.TestCase):
         source_style.pop("ReturnCount")
         generated_style.pop("ReturnCount")
         self.assertEqual(source_style, generated_style)
-        self.assertEqual(
-            {"active": True, "max": 16}, self.generated["style"]["ReturnCount"]
-        )
+        self.assertEqual({"active": True, "max": 16}, self.generated["style"]["ReturnCount"])
 
 
 if __name__ == "__main__":

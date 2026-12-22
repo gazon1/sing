@@ -75,7 +75,17 @@ def kotlin_files(root: pathlib.Path) -> list[pathlib.Path]:
     in — not necessarily the tree this script was asked about.
     """
     process = subprocess.run(
-        ['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.kt', '*.kts'],
+        [
+            "git",
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            "*.kt",
+            "*.kts",
+        ],
         cwd=root,
         capture_output=True,
         text=True,
@@ -84,14 +94,13 @@ def kotlin_files(root: pathlib.Path) -> list[pathlib.Path]:
     )
     if process.returncode != 0:
         print(
-            'ktlint-lint: git could not list the sources — '
-            'is this a git checkout?',
+            "ktlint-lint: git could not list the sources — is this a git checkout?",
             file=sys.stderr,
         )
         return []
 
     files: list[pathlib.Path] = []
-    for part in process.stdout.split('\0'):
+    for part in process.stdout.split("\0"):
         if not part:
             continue
         path = root / part
@@ -101,15 +110,21 @@ def kotlin_files(root: pathlib.Path) -> list[pathlib.Path]:
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('--root', default=str(ROOT), help='The tree to lint (default: this checkout).')
-    parser.add_argument('--format', action='store_true', help='Rewrite the files instead of reporting.')
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
-        '--require',
-        action='store_true',
-        help='Fail when ktlint is not installed, instead of skipping.',
+        "--root", default=str(ROOT), help="The tree to lint (default: this checkout)."
     )
-    parser.add_argument('files', nargs='*', help='The files to lint (default: every Kotlin source).')
+    parser.add_argument(
+        "--format", action="store_true", help="Rewrite the files instead of reporting."
+    )
+    parser.add_argument(
+        "--require",
+        action="store_true",
+        help="Fail when ktlint is not installed, instead of skipping.",
+    )
+    parser.add_argument(
+        "files", nargs="*", help="The files to lint (default: every Kotlin source)."
+    )
     args = parser.parse_args(argv)
 
     root = pathlib.Path(args.root).resolve()
@@ -117,8 +132,8 @@ def main(argv: list[str]) -> int:
     binary = find_binary()
     if binary is None:
         message = (
-            'ktlint is not installed — the formatting check did not run.\n'
-            'Install the pinned external tools with: mise install'
+            "ktlint is not installed — the formatting check did not run.\n"
+            "Install the pinned external tools with: mise install"
         )
         if args.require:
             print(message, file=sys.stderr)
@@ -133,28 +148,28 @@ def main(argv: list[str]) -> int:
         files = kotlin_files(root)
 
     if not files:
-        print('ktlint-lint: no Kotlin files to check.')
+        print("ktlint-lint: no Kotlin files to check.")
         return 0
 
-    command = [binary, '--reporter', 'plain']
+    command = [binary, "--reporter", "plain"]
     if args.format:
-        command.append('--format')
+        command.append("--format")
     command += [str(path) for path in files]
 
-    verb = 'formatting' if args.format else 'checking'
-    print(f'ktlint-lint: {verb} {len(files)} file(s) with {binary}…')
+    verb = "formatting" if args.format else "checking"
+    print(f"ktlint-lint: {verb} {len(files)} file(s) with {binary}…")
     process = subprocess.run(command, cwd=root, check=False)
 
     if process.returncode == 0:
-        print('ktlint-lint: nothing to report.')
+        print("ktlint-lint: nothing to report.")
         return 0
     print(
-        'ktlint-lint: ktlint reported findings.\n'
-        'Fix them with: just ktlint-fix (or: python3 scripts/ktlint-lint.py --format)',
+        "ktlint-lint: ktlint reported findings.\n"
+        "Fix them with: just ktlint-fix (or: python3 scripts/ktlint-lint.py --format)",
         file=sys.stderr,
     )
     return 1
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))

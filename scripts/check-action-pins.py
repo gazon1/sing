@@ -225,8 +225,7 @@ def main(argv: list[str]) -> int:
                 continue
             if base not in locked:
                 failures.append(
-                    f"{name}: '{base}' is not in the lock file "
-                    f"({LOCK_FILE.relative_to(REPO_ROOT)})"
+                    f"{name}: '{base}' is not in the lock file ({LOCK_FILE.relative_to(REPO_ROOT)})"
                 )
                 continue
             if locked[base] != reference:

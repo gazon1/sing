@@ -74,14 +74,14 @@ import click
 
 #: The workflow that decides whether a change is good. The others — the cache
 #: cleanup, CodeQL, the nightly alert — report on other things.
-DEFAULT_WORKFLOW = 'ci.yml'
+DEFAULT_WORKFLOW = "ci.yml"
 
 #: The repository the tool reads by default. Overridable, because a worktree
 #: of a fork is a different repository.
-DEFAULT_REPO = 'gazon1/sing'
+DEFAULT_REPO = "gazon1/sing"
 
 #: The conclusions that are not a verdict yet.
-UNFINISHED = frozenset({'', 'skipped', 'in_progress', 'queued', 'waiting', 'pending', 'requested'})
+UNFINISHED = frozenset({"", "skipped", "in_progress", "queued", "waiting", "pending", "requested"})
 
 CLEAN = 0
 NOT_SUCCESS = 1
@@ -102,11 +102,11 @@ def _is_the_workflow(run: dict, workflow: str) -> bool:
     often and says nothing about the build, must never be read as the build.
     A run that cannot be attributed is not attributed.
     """
-    name = (run.get('workflowName') or '').strip()
+    name = (run.get("workflowName") or "").strip()
     if not name:
         return False
-    stem = workflow.rsplit('.', 1)[0].strip().lower()
-    folded = name.lower().replace(' ', '-')
+    stem = workflow.rsplit(".", 1)[0].strip().lower()
+    folded = name.lower().replace(" ", "-")
     return name == workflow or folded == stem
 
 
@@ -122,23 +122,23 @@ def verdict_from_runs(runs: list[dict], workflow: str) -> tuple[str, int]:
     if not mine:
         if runs:
             return (
-                f'no run of the {workflow} workflow — none of the listed runs names it',
+                f"no run of the {workflow} workflow — none of the listed runs names it",
                 NO_RUN,
             )
-        return f'no run of the {workflow} workflow', NO_RUN
+        return f"no run of the {workflow} workflow", NO_RUN
 
     # `gh run list` returns newest first, but a captured list may not be
     # sorted, and the newest run is the one that answers.
-    chosen = max(mine, key=lambda run: int(run.get('databaseId') or 0))
-    run_id = chosen.get('databaseId')
-    conclusion = (chosen.get('conclusion') or chosen.get('status') or '').strip()
-    url = chosen.get('url') or ''
-    line = f'{workflow}  run {run_id}  {conclusion}  {url}'.rstrip()
+    chosen = max(mine, key=lambda run: int(run.get("databaseId") or 0))
+    run_id = chosen.get("databaseId")
+    conclusion = (chosen.get("conclusion") or chosen.get("status") or "").strip()
+    url = chosen.get("url") or ""
+    line = f"{workflow}  run {run_id}  {conclusion}  {url}".rstrip()
 
-    if conclusion == 'success':
+    if conclusion == "success":
         return line, CLEAN
     if conclusion in UNFINISHED:
-        return f'{line}  (the run has not concluded)', NOT_SUCCESS
+        return f"{line}  (the run has not concluded)", NOT_SUCCESS
     return line, NOT_SUCCESS
 
 
@@ -154,7 +154,7 @@ def _gh(args: list[str], repo: str) -> str:
     """Run `gh` and return its output, or raise."""
     try:
         result = subprocess.run(  # noqa: S603 — a fixed argv, no shell
-            ['gh', *args, '--repo', repo],
+            ["gh", *args, "--repo", repo],
             capture_output=True,
             text=True,
             check=False,
@@ -162,25 +162,25 @@ def _gh(args: list[str], repo: str) -> str:
         )
     except subprocess.TimeoutExpired:
         raise RuntimeError(
-            f'gh did not answer in {GH_TIMEOUT_SECONDS} seconds — the verdict is not known'
+            f"gh did not answer in {GH_TIMEOUT_SECONDS} seconds — the verdict is not known"
         ) from None
     if result.returncode != 0:
-        message = (result.stderr or result.stdout or 'gh failed').strip()
-        raise RuntimeError(message.splitlines()[0] if message else 'gh failed')
+        message = (result.stderr or result.stdout or "gh failed").strip()
+        raise RuntimeError(message.splitlines()[0] if message else "gh failed")
     return result.stdout
 
 
 def _git(args: list[str]) -> str:
     """Run `git` in this checkout and return its output, or raise."""
     result = subprocess.run(  # noqa: S603 — a fixed argv, no shell
-        ['git', *args],
+        ["git", *args],
         capture_output=True,
         text=True,
         check=False,
     )
     if result.returncode != 0:
-        message = (result.stderr or result.stdout or 'git failed').strip()
-        raise RuntimeError(message.splitlines()[0] if message else 'git failed')
+        message = (result.stderr or result.stdout or "git failed").strip()
+        raise RuntimeError(message.splitlines()[0] if message else "git failed")
     return result.stdout
 
 
@@ -192,52 +192,65 @@ def resolve_commit(ref: str, repo: str) -> str:
     a number is read as a revision of this checkout.
     """
     if ref.isdigit():
-        payload = json.loads(_gh(['pr', 'view', ref, '--json', 'headRefOid'], repo))
-        return str(payload['headRefOid'])
-    return _git(['rev-parse', ref]).strip()
+        payload = json.loads(_gh(["pr", "view", ref, "--json", "headRefOid"], repo))
+        return str(payload["headRefOid"])
+    return _git(["rev-parse", ref]).strip()
 
 
 def fetch_runs(commit: str, workflow: str, repo: str) -> list[dict]:
     """The runs of one workflow for one commit."""
     output = _gh(
         [
-            'run', 'list',
-            '--commit', commit,
-            '--workflow', workflow,
-            '--limit', '20',
-            '--json', 'databaseId,conclusion,status,url,workflowName,createdAt',
+            "run",
+            "list",
+            "--commit",
+            commit,
+            "--workflow",
+            workflow,
+            "--limit",
+            "20",
+            "--json",
+            "databaseId,conclusion,status,url,workflowName,createdAt",
         ],
         repo,
     )
-    return json.loads(output or '[]')
+    return json.loads(output or "[]")
 
 
 @click.command()
-@click.argument('ref', default='HEAD')
-@click.option('--workflow', default=DEFAULT_WORKFLOW, help='the workflow that decides (default: ci.yml)')
-@click.option('--repo', default=DEFAULT_REPO, help='the repository to read (default: gazon1/sing)')
-@click.option('--runs', 'runs_file', default=None, help='judge a captured run list instead of asking GitHub')
-@click.option('--json', 'as_json', is_flag=True, help='machine-readable output')
+@click.argument("ref", default="HEAD")
+@click.option(
+    "--workflow", default=DEFAULT_WORKFLOW, help="the workflow that decides (default: ci.yml)"
+)
+@click.option("--repo", default=DEFAULT_REPO, help="the repository to read (default: gazon1/sing)")
+@click.option(
+    "--runs", "runs_file", default=None, help="judge a captured run list instead of asking GitHub"
+)
+@click.option("--json", "as_json", is_flag=True, help="machine-readable output")
 @click.pass_context
-def cli(ctx: click.Context, ref: str, workflow: str, repo: str, runs_file: str | None, as_json: bool) -> None:
+def cli(
+    ctx: click.Context, ref: str, workflow: str, repo: str, runs_file: str | None, as_json: bool
+) -> None:
     """Print the CI verdict of a commit, a branch or a pull request."""
     try:
         if runs_file:
-            runs = json.loads(pathlib.Path(runs_file).read_text(encoding='utf-8'))
+            runs = json.loads(pathlib.Path(runs_file).read_text(encoding="utf-8"))
         else:
             commit = resolve_commit(ref, repo)
             runs = fetch_runs(commit, workflow, repo)
     except (OSError, ValueError, RuntimeError, KeyError) as exc:
-        click.echo(f'ci-verdict: could not read the runs of the {workflow} workflow: {exc}')
+        click.echo(f"ci-verdict: could not read the runs of the {workflow} workflow: {exc}")
         raise ctx.exit(IO_ERROR)
 
     line, code = verdict_from_runs(runs, workflow)
     if as_json:
-        click.echo(json.dumps({'workflow': workflow, 'verdict': line, 'exit': code}, ensure_ascii=False))
+        click.echo(
+            json.dumps({"workflow": workflow, "verdict": line, "exit": code}, ensure_ascii=False)
+        )
     else:
         click.echo(line)
     raise ctx.exit(code)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(cli.main(standalone_mode=False))

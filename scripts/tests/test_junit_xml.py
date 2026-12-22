@@ -20,6 +20,7 @@ This file covers the parser's own contracts directly, and covers the two paths t
   ``_FLOW_ROOTS`` joining depend on.
 * message truncation and non-numeric ``time`` were unpinned.
 """
+
 from __future__ import annotations
 
 import pathlib
@@ -43,8 +44,7 @@ from traceability.junit_xml import (  # noqa: E402
 def _write(directory: pathlib.Path, body: str, name: str = "TEST-x.xml") -> pathlib.Path:
     path = pathlib.Path(directory) / name
     path.write_text(
-        '<?xml version="1.0" encoding="UTF-8"?>'
-        + body,
+        '<?xml version="1.0" encoding="UTF-8"?>' + body,
         encoding="utf-8",
     )
     return path
@@ -61,13 +61,17 @@ class RootShapeTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_bare_testsuite_root(self):
-        path = _write(self.dir, '<testsuite name="s"><testcase classname="C" name="a()"/></testsuite>')
+        path = _write(
+            self.dir, '<testsuite name="s"><testcase classname="C" name="a()"/></testsuite>'
+        )
         results = parse_junit_file(path)
         self.assertEqual([r.name for r in results], ["a()"])
 
     def test_testsuites_container_collects_every_suite(self):
         """The shape Maestro writes: one <testsuite> per flow inside a container."""
-        path = _write(self.dir, """
+        path = _write(
+            self.dir,
+            """
         <testsuites>
           <testsuite name="flow A">
             <testcase classname="dev.mobile.maestro" name="launch"
@@ -78,12 +82,12 @@ class RootShapeTest(unittest.TestCase):
                       file="Maestro/flows/tasks/17-create.yaml"/>
           </testsuite>
         </testsuites>
-        """)
+        """,
+        )
         results = parse_junit_file(path)
         self.assertEqual(
             sorted(r.file for r in results),
-            ["Maestro/flows/smoke/01-launch.yaml",
-             "Maestro/flows/tasks/17-create.yaml"],
+            ["Maestro/flows/smoke/01-launch.yaml", "Maestro/flows/tasks/17-create.yaml"],
             "the <testsuites> container must yield every suite's cases",
         )
 
@@ -93,12 +97,13 @@ class RootShapeTest(unittest.TestCase):
         That value matches no FQN in the repository, so taking the class from the
         suite instead of the case silently breaks the join.
         """
-        path = _write(self.dir,
-                      '<testsuite name="AgendaDslTest[jvm]">'
-                      '<testcase classname="com.singularity.todo.X" name="a()"/>'
-                      "</testsuite>")
-        self.assertEqual(parse_junit_file(path)[0].classname,
-                         "com.singularity.todo.X")
+        path = _write(
+            self.dir,
+            '<testsuite name="AgendaDslTest[jvm]">'
+            '<testcase classname="com.singularity.todo.X" name="a()"/>'
+            "</testsuite>",
+        )
+        self.assertEqual(parse_junit_file(path)[0].classname, "com.singularity.todo.X")
 
 
 class PrecedenceTest(unittest.TestCase):
@@ -112,13 +117,19 @@ class PrecedenceTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_failure_beats_skipped(self):
-        path = _write(self.dir, '<testsuite><testcase classname="C" name="a()">'
-                                 '<skipped/><failure message="boom"/></testcase></testsuite>')
+        path = _write(
+            self.dir,
+            '<testsuite><testcase classname="C" name="a()">'
+            '<skipped/><failure message="boom"/></testcase></testsuite>',
+        )
         self.assertEqual(parse_junit_file(path)[0].status, "failed")
 
     def test_error_beats_skipped(self):
-        path = _write(self.dir, '<testsuite><testcase classname="C" name="a()">'
-                                 '<skipped/><error message="infra"/></testcase></testsuite>')
+        path = _write(
+            self.dir,
+            '<testsuite><testcase classname="C" name="a()">'
+            '<skipped/><error message="infra"/></testcase></testsuite>',
+        )
         self.assertEqual(parse_junit_file(path)[0].status, "error")
 
     def test_no_child_is_passed(self):
@@ -127,13 +138,15 @@ class PrecedenceTest(unittest.TestCase):
 
     def test_error_is_a_failing_outcome(self):
         """`error` is distinct from `failed` but must not read as success."""
-        path = _write(self.dir, '<testsuite><testcase classname="C" name="a()">'
-                                 '<error message="x"/></testcase></testsuite>')
+        path = _write(
+            self.dir,
+            '<testsuite><testcase classname="C" name="a()">'
+            '<error message="x"/></testcase></testsuite>',
+        )
         self.assertTrue(parse_junit_file(path)[0].failed_like)
 
 
 class MessageAndTimeTest(unittest.TestCase):
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = pathlib.Path(self.tmp.name)
@@ -144,29 +157,37 @@ class MessageAndTimeTest(unittest.TestCase):
     def test_message_is_truncated_to_the_limit(self):
         """The summary line is bounded; the trace beside it is not."""
         long = "E" * (MESSAGE_LIMIT + 500)
-        path = _write(self.dir, f'<testsuite><testcase classname="C" name="a()">'
-                                f'<failure message="{long}"/></testcase></testsuite>')
+        path = _write(
+            self.dir,
+            f'<testsuite><testcase classname="C" name="a()">'
+            f'<failure message="{long}"/></testcase></testsuite>',
+        )
         self.assertEqual(len(parse_junit_file(path)[0].message), MESSAGE_LIMIT)
 
     def test_truncation_does_not_touch_the_stacktrace(self):
         """A long message may be cut; the trace is the evidence and stays whole."""
         long = "E" * (MESSAGE_LIMIT + 500)
         trace = "T" * (MESSAGE_LIMIT * 2)
-        path = _write(self.dir, f'<testsuite><testcase classname="C" name="a()">'
-                                f'<failure message="{long}">{trace}</failure></testcase></testsuite>')
+        path = _write(
+            self.dir,
+            f'<testsuite><testcase classname="C" name="a()">'
+            f'<failure message="{long}">{trace}</failure></testcase></testsuite>',
+        )
         result = parse_junit_file(path)[0]
         self.assertEqual(len(result.message), MESSAGE_LIMIT)
         self.assertEqual(result.stacktrace, trace)
 
     def test_elapsed_time_is_parsed(self):
-        path = _write(self.dir,
-                      '<testsuite><testcase classname="C" name="a()" time="1.5"/></testsuite>')
+        path = _write(
+            self.dir, '<testsuite><testcase classname="C" name="a()" time="1.5"/></testsuite>'
+        )
         self.assertEqual(parse_junit_file(path)[0].time, 1.5)
 
     def test_non_numeric_time_becomes_zero(self):
         """A malformed duration must not lose the whole result."""
-        path = _write(self.dir,
-                      '<testsuite><testcase classname="C" name="a()" time="n/a"/></testsuite>')
+        path = _write(
+            self.dir, '<testsuite><testcase classname="C" name="a()" time="n/a"/></testsuite>'
+        )
         self.assertEqual(parse_junit_file(path)[0].time, 0.0)
 
     def test_missing_attributes_default_to_empty(self):
@@ -179,13 +200,15 @@ class MessageAndTimeTest(unittest.TestCase):
 
     def test_testcase_timestamp_is_carried_raw(self):
         """Maestro writes when the flow started; a downloaded file cannot say that."""
-        path = _write(self.dir, '<testsuite><testcase classname="C" name="a()" '
-                                'timestamp="2026-11-10T09:10:56"/></testsuite>')
+        path = _write(
+            self.dir,
+            '<testsuite><testcase classname="C" name="a()" '
+            'timestamp="2026-11-10T09:10:56"/></testsuite>',
+        )
         self.assertEqual(parse_junit_file(path)[0].timestamp, "2026-11-10T09:10:56")
 
 
 class MalformedInputTest(unittest.TestCase):
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = pathlib.Path(self.tmp.name)
@@ -200,8 +223,11 @@ class MalformedInputTest(unittest.TestCase):
 
     def test_one_bad_file_does_not_lose_the_good_ones(self):
         _write(self.dir, "<testsuite><testcase></testsuite>", name="TEST-bad.xml")
-        _write(self.dir, '<testsuite><testcase classname="C" name="good()"/></testsuite>',
-               name="TEST-good.xml")
+        _write(
+            self.dir,
+            '<testsuite><testcase classname="C" name="good()"/></testsuite>',
+            name="TEST-good.xml",
+        )
         self.assertEqual([r.name for r in parse_junit([self.dir])], ["good()"])
 
     def test_missing_file_is_skipped_not_raised_by_tolerant_reader(self):
@@ -227,7 +253,6 @@ class MalformedInputTest(unittest.TestCase):
 
 
 class ResultFileSelectionTest(unittest.TestCase):
-
     def test_missing_directory_yields_empty(self):
         self.assertEqual(parse_junit([pathlib.Path("/nonexistent-xyz")]), [])
         self.assertEqual(iter_result_files(pathlib.Path("/nonexistent-xyz")), [])
@@ -235,10 +260,15 @@ class ResultFileSelectionTest(unittest.TestCase):
     def test_files_are_sorted_for_a_byte_identical_rebuild(self):
         with tempfile.TemporaryDirectory() as tmp:
             for name in ("TEST-b.xml", "TEST-a.xml", "TEST-c.xml"):
-                _write(pathlib.Path(tmp), f'<testsuite><testcase name="{name}"/></testsuite>',
-                       name=name)
-            self.assertEqual([p.name for p in iter_result_files(pathlib.Path(tmp))],
-                             ["TEST-a.xml", "TEST-b.xml", "TEST-c.xml"])
+                _write(
+                    pathlib.Path(tmp),
+                    f'<testsuite><testcase name="{name}"/></testsuite>',
+                    name=name,
+                )
+            self.assertEqual(
+                [p.name for p in iter_result_files(pathlib.Path(tmp))],
+                ["TEST-a.xml", "TEST-b.xml", "TEST-c.xml"],
+            )
 
     def test_a_flow_named_report_is_selected(self):
         """Maestro names its reports after the flow, not after a test class.
@@ -248,10 +278,14 @@ class ResultFileSelectionTest(unittest.TestCase):
         a suite that ran everything and reported nothing.
         """
         with tempfile.TemporaryDirectory() as tmp:
-            _write(pathlib.Path(tmp), '<testsuite><testcase name="flow"/></testsuite>',
-                   name="agenda-login.xml")
-            self.assertEqual([p.name for p in iter_result_files(pathlib.Path(tmp))],
-                             ["agenda-login.xml"])
+            _write(
+                pathlib.Path(tmp),
+                '<testsuite><testcase name="flow"/></testsuite>',
+                name="agenda-login.xml",
+            )
+            self.assertEqual(
+                [p.name for p in iter_result_files(pathlib.Path(tmp))], ["agenda-login.xml"]
+            )
 
     def test_non_xml_files_are_ignored(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -260,7 +294,6 @@ class ResultFileSelectionTest(unittest.TestCase):
 
 
 class DtoTest(unittest.TestCase):
-
     def test_result_is_immutable_and_comparable(self):
         """Frozen so a projection step cannot mutate another caller's view."""
         r = TestCaseResult(classname="C", name="n", status="passed")
@@ -284,8 +317,9 @@ class SuiteAndRawStatusTest(unittest.TestCase):
 
     def test_raw_status_is_carried(self):
         """Some reporters say FAILED in the attribute and put no child element."""
-        path = _write(self.dir, '<testsuite><testcase classname="C" name="a()" '
-                                'status="FAILED"/></testsuite>')
+        path = _write(
+            self.dir, '<testsuite><testcase classname="C" name="a()" status="FAILED"/></testsuite>'
+        )
         self.assertEqual(parse_junit_file(path)[0].raw_status, "FAILED")
 
     def test_class_attribute_is_a_classname_fallback(self):
@@ -294,27 +328,35 @@ class SuiteAndRawStatusTest(unittest.TestCase):
 
     def test_raw_reader_returns_the_root_and_keeps_suite_attributes(self):
         from traceability.junit_xml import parse_junit_file_raw
+
         path = _write(self.dir, '<testsuite name="S" tests="3" skipped="1"/>')
         root = parse_junit_file_raw(path)
-        self.assertEqual((root.tag, root.get("tests"), root.get("skipped")),
-                         ("testsuite", "3", "1"))
+        self.assertEqual(
+            (root.tag, root.get("tests"), root.get("skipped")), ("testsuite", "3", "1")
+        )
 
     def test_raw_reader_raises_on_malformed_input(self):
         from traceability.junit_xml import parse_junit_file_raw
+
         path = _write(self.dir, "<testsuite><testcase></testsuite>")
         with self.assertRaises(ET.ParseError):
             parse_junit_file_raw(path)
 
     def test_raw_reader_raises_on_a_missing_file(self):
         from traceability.junit_xml import parse_junit_file_raw
+
         with self.assertRaises(FileNotFoundError):
             parse_junit_file_raw(self.dir / "absent.xml")
 
     def test_the_three_readers_differ_only_in_their_failure_contract(self):
         """Tolerant skips, strict and raw raise, raw keeps the document."""
         from traceability.junit_xml import parse_junit_file_raw
-        good = _write(self.dir, '<testsuite name="S"><testcase classname="C" name="a()"/></testsuite>',
-                      name="TEST-good.xml")
+
+        good = _write(
+            self.dir,
+            '<testsuite name="S"><testcase classname="C" name="a()"/></testsuite>',
+            name="TEST-good.xml",
+        )
         bad = _write(self.dir, "<testsuite><testcase></testsuite>", name="TEST-bad.xml")
         self.assertEqual([r.name for r in parse_junit_file(good)], ["a()"])
         self.assertEqual([r.name for r in parse_junit_file_strict(good)], ["a()"])
@@ -327,14 +369,17 @@ class SuiteAndRawStatusTest(unittest.TestCase):
 
     def test_a_nested_testsuite_is_read_recursively(self):
         """A suite may nest; the migrated gates used to walk the whole tree."""
-        path = _write(self.dir, """
+        path = _write(
+            self.dir,
+            """
         <testsuites>
           <testsuite name="outer">
             <testcase classname="A" name="x"/>
             <testsuite name="inner"><testcase classname="B" name="y"/></testsuite>
           </testsuite>
         </testsuites>
-        """)
+        """,
+        )
         self.assertEqual(sorted(r.name for r in parse_junit_file(path)), ["x", "y"])
 
     def test_document_order_survives_a_nested_suite_between_direct_cases(self):
@@ -343,18 +388,22 @@ class SuiteAndRawStatusTest(unittest.TestCase):
         ``maestro-qualify-flows.py`` judges the FIRST failing case, so the
         order of the results is part of the reader's contract, not a detail.
         """
-        path = _write(self.dir, """
+        path = _write(
+            self.dir,
+            """
         <testsuite name="outer">
           <testcase name="first"/>
           <testsuite name="inner"><testcase name="second"/></testsuite>
           <testcase name="third"/>
         </testsuite>
-        """)
-        self.assertEqual([r.name for r in parse_junit_file(path)],
-                         ["first", "second", "third"])
+        """,
+        )
+        self.assertEqual([r.name for r in parse_junit_file(path)], ["first", "second", "third"])
 
     def test_document_order_survives_several_levels_of_nesting(self):
-        path = _write(self.dir, """
+        path = _write(
+            self.dir,
+            """
         <testsuites>
           <testsuite name="l1">
             <testcase name="a"/>
@@ -368,33 +417,42 @@ class SuiteAndRawStatusTest(unittest.TestCase):
             <testcase name="e"/>
           </testsuite>
         </testsuites>
-        """)
-        self.assertEqual([r.name for r in parse_junit_file(path)],
-                         ["a", "b", "c", "d", "e"])
+        """,
+        )
+        self.assertEqual([r.name for r in parse_junit_file(path)], ["a", "b", "c", "d", "e"])
 
     def test_a_testcase_under_an_arbitrary_wrapper_is_not_a_testcase(self):
-        path = _write(self.dir, '<testsuite name="S"><wrapper>'
-                                '<testcase name="hidden"/></wrapper>'
-                                '<testcase name="visible"/></testsuite>')
+        path = _write(
+            self.dir,
+            '<testsuite name="S"><wrapper>'
+            '<testcase name="hidden"/></wrapper>'
+            '<testcase name="visible"/></testsuite>',
+        )
         self.assertEqual([r.name for r in parse_junit_file(path)], ["visible"])
 
     def test_every_testcase_is_returned_exactly_once(self):
-        path = _write(self.dir, """
+        path = _write(
+            self.dir,
+            """
         <testsuite name="outer">
           <testcase name="first"/>
           <testsuite name="inner"><testcase name="second"/></testsuite>
           <testcase name="third"/>
         </testsuite>
-        """)
+        """,
+        )
         names = [r.name for r in parse_junit_file(path)]
         self.assertEqual(len(names), len(set(names)), names)
         self.assertEqual(sorted(names), ["first", "second", "third"])
 
     def test_empty_suites_are_handled(self):
-        path = _write(self.dir, '<testsuites><testsuite name="empty">'
-                                '<testsuite name="also-empty"/></testsuite>'
-                                '<testsuite name="with-one"><testcase name="a"/></testsuite>'
-                                '</testsuites>')
+        path = _write(
+            self.dir,
+            '<testsuites><testsuite name="empty">'
+            '<testsuite name="also-empty"/></testsuite>'
+            '<testsuite name="with-one"><testcase name="a"/></testsuite>'
+            "</testsuites>",
+        )
         self.assertEqual([r.name for r in parse_junit_file(path)], ["a"])
 
     def test_file_and_text_readers_agree_on_nested_suites(self):
@@ -406,12 +464,15 @@ class SuiteAndRawStatusTest(unittest.TestCase):
         </testsuite>
         """
         from traceability.junit_xml import parse_junit_text
+
         path = _write(self.dir, document)
         self.assertEqual(parse_junit_file(path), parse_junit_text(document))
 
     def test_the_first_failing_case_is_the_first_in_document_order(self):
         """The reader is what maestro-qualify-flows.py asks for the first failure."""
-        path = _write(self.dir, """
+        path = _write(
+            self.dir,
+            """
         <testsuite name="outer">
           <testcase name="passes"/>
           <testsuite name="inner">
@@ -419,7 +480,8 @@ class SuiteAndRawStatusTest(unittest.TestCase):
           </testsuite>
           <testcase name="outer-fails"><failure message="outer"/></testcase>
         </testsuite>
-        """)
+        """,
+        )
         failing = [r.name for r in parse_junit_file(path) if r.failed_like]
         self.assertEqual(failing, ["inner-fails", "outer-fails"])
 
@@ -431,6 +493,7 @@ class SuiteAndRawStatusTest(unittest.TestCase):
         its callers inspect the root tag themselves.
         """
         from traceability.junit_xml import parse_junit_file_raw
+
         path = _write(self.dir, "<report><testcase name='not junit'/></report>")
         self.assertEqual(parse_junit_file(path), [])
         with self.assertRaises(ET.ParseError):
@@ -438,9 +501,12 @@ class SuiteAndRawStatusTest(unittest.TestCase):
         self.assertEqual(parse_junit_file_raw(path).tag, "report")
 
     def test_the_in_memory_reader_matches_the_strict_file_reader(self):
-        document = ('<testsuite name="S"><testcase classname="C" name="a()" time="1.5">'
-                    '<failure message="boom">trace</failure></testcase></testsuite>')
+        document = (
+            '<testsuite name="S"><testcase classname="C" name="a()" time="1.5">'
+            '<failure message="boom">trace</failure></testcase></testsuite>'
+        )
         from traceability.junit_xml import parse_junit_text
+
         expected = parse_junit_file_strict(_write(self.dir, document))
         self.assertEqual(parse_junit_text(document), expected)
         with self.assertRaises(ET.ParseError):

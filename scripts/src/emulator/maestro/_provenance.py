@@ -1,4 +1,5 @@
 """maestro._provenance — APK SHA tracking and git SHA helpers."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING

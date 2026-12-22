@@ -202,7 +202,9 @@ def install_allure(
                         safe_extract(archive, staging)
                         unpacked = staging / f"allure-{version}"
                         if not (unpacked / "bin" / "allure").is_file():
-                            problems.append(f"{url}: the archive holds no allure-{version}/bin/allure")
+                            problems.append(
+                                f"{url}: the archive holds no allure-{version}/bin/allure"
+                            )
                         else:
                             dest_dir.mkdir(parents=True, exist_ok=True)
                             if target.exists():
@@ -212,9 +214,7 @@ def install_allure(
                             return executable
                 if attempt < max(1, attempts):
                     sleeper(RETRY_DELAY)
-    raise BuildError(
-        "the Allure CLI could not be installed: " + "; ".join(problems)
-    )
+    raise BuildError("the Allure CLI could not be installed: " + "; ".join(problems))
 
 
 # ── Building the report ───────────────────────────────────────────────────────
@@ -404,8 +404,10 @@ def cmd_install(args: argparse.Namespace) -> int:
 
 def cmd_build(args: argparse.Namespace) -> int:
     version = args.version
-    executable = Path(args.allure_bin) if args.allure_bin else (
-        Path(args.allure_dir) / f"allure-{version}" / "bin" / "allure"
+    executable = (
+        Path(args.allure_bin)
+        if args.allure_bin
+        else (Path(args.allure_dir) / f"allure-{version}" / "bin" / "allure")
     )
     if not executable.is_file():
         raise BuildError(

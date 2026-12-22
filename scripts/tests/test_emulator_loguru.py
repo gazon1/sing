@@ -1,4 +1,5 @@
 """Unit tests for emulator._loguru — idempotency and handler count."""
+
 from __future__ import annotations
 
 import unittest

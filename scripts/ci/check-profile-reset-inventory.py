@@ -272,9 +272,7 @@ def collect(root: Path) -> Inventory:
     inv.consequence = _kotlin_map_entries(plan_text, "EMPTIED_BY_CONSEQUENCE")
 
     impl_text = _read(WIPE_IMPL, root)
-    inv.calls_in_impl = {
-        f"{owner}.{method}" for owner, method in _WIPE_CALL_RE.findall(impl_text)
-    }
+    inv.calls_in_impl = {f"{owner}.{method}" for owner, method in _WIPE_CALL_RE.findall(impl_text)}
 
     doc_text = _read(INVENTORY, root)
     for table, verdict in _INVENTORY_ROW_RE.findall(doc_text):
@@ -378,8 +376,7 @@ def check(inv: Inventory) -> list[Finding]:
                 kind="wipes-an-unresolved-table",
                 table=table,
                 detail=(
-                    "the inventory leaves this table unresolved, so the reset must "
-                    "not delete it."
+                    "the inventory leaves this table unresolved, so the reset must not delete it."
                 ),
                 where=str(WIPE_PLAN),
             )

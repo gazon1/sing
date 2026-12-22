@@ -71,9 +71,7 @@ def facts(*args: str, cwd: pathlib.Path | None = None) -> dict[str, str]:
     """The facts the script prints, as a dictionary."""
     result = run_script(*args, cwd=cwd)
     assert result.returncode == 0, result.stderr
-    return dict(
-        line.split("=", 1) for line in result.stdout.strip().splitlines() if "=" in line
-    )
+    return dict(line.split("=", 1) for line in result.stdout.strip().splitlines() if "=" in line)
 
 
 def guard_script() -> str:
@@ -162,7 +160,9 @@ class VersionCodeTest(unittest.TestCase):
         code = self.code_of(first)
         self.assertEqual(code, self.code_of(first))
         self.commit("fix: two")
-        self.assertEqual(code, self.code_of(first), "a later commit must not change an earlier code")
+        self.assertEqual(
+            code, self.code_of(first), "a later commit must not change an earlier code"
+        )
 
     def test_a_later_commit_gets_a_higher_code(self):
         first = self.commit("feat: one")
@@ -185,14 +185,14 @@ class WorkflowWiringTest(unittest.TestCase):
     """The release workflow reads the version facts from the script."""
 
     def setUp(self):
-        self.workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(
-            encoding="utf-8"
-        )
+        self.workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
 
     def test_the_removed_python_module_is_gone(self):
         self.assertFalse((ROOT / "scripts" / "release_version.py").exists())
         self.assertFalse((ROOT / "config" / "release" / "version-code.txt").exists())
-        self.assertNotIn("release_version.py", self.workflow, "the workflow still calls the removed module")
+        self.assertNotIn(
+            "release_version.py", self.workflow, "the workflow still calls the removed module"
+        )
 
     def test_the_workflow_asks_the_script_for_the_version_facts(self):
         self.assertIn("scripts/release/release-versions.sh", self.workflow)
@@ -270,8 +270,17 @@ class VersionCodeGuardTest(unittest.TestCase):
 
     def merged_tags(self) -> list[str]:
         """The tags `git tag --merged origin/main` reports, as the workflow sees them."""
-        git("fetch", "-q", "--prune", "--tags", "--force", "origin",
-            "+refs/heads/main:refs/remotes/origin/main", cwd=self.repo, env=self.env)
+        git(
+            "fetch",
+            "-q",
+            "--prune",
+            "--tags",
+            "--force",
+            "origin",
+            "+refs/heads/main:refs/remotes/origin/main",
+            cwd=self.repo,
+            env=self.env,
+        )
         raw = git_output("tag", "--merged", "origin/main", "v[0-9]*", cwd=self.repo, env=self.env)
         return raw.split()
 
@@ -410,7 +419,9 @@ class VersionCodeGuardTest(unittest.TestCase):
         self.push_to_origin()
 
         result = self.run_guard("v1.2.3")
-        self.assertNotEqual(0, result.returncode, "a prerelease of another version may not share the code")
+        self.assertNotEqual(
+            0, result.returncode, "a prerelease of another version may not share the code"
+        )
         self.assertIn("v2.0.0-rc.1", result.stdout + result.stderr)
 
     def test_a_prerelease_of_another_series_with_an_equal_code_blocks_the_release(self):
@@ -433,8 +444,13 @@ class VersionCodeGuardTest(unittest.TestCase):
 
         code = self.code_of("v1.2.3-rc.1")
         result = run_script(
-            "--check-version-code", str(code), "origin/main",
-            "--exclude-tag", "v1.2.3", cwd=self.repo, env=self.env,
+            "--check-version-code",
+            str(code),
+            "origin/main",
+            "--exclude-tag",
+            "v1.2.3",
+            cwd=self.repo,
+            env=self.env,
         )
         self.assertNotEqual(0, result.returncode, "an unresolvable tag must stop the release")
         self.assertIn("::error::", result.stdout + result.stderr)
@@ -477,11 +493,11 @@ class StrictSemVerTest(unittest.TestCase):
         # them: the check that refused them read the whole prerelease as one
         # string and refused a version that every SemVer tool accepts.
         for tag in (
-            "v1.2.3-01a",       # alphanumeric, with a leading zero
-            "v1.2.3-01-alpha",   # alphanumeric, with a leading zero
-            "v1.2.3-0",          # the one numeric identifier with no digits before it
-            "v1.2.3-rc.1",       # the version this pipeline publishes
-            "v1.2.3-rc.1.01a",   # an alphanumeric identifier after a numeric one
+            "v1.2.3-01a",  # alphanumeric, with a leading zero
+            "v1.2.3-01-alpha",  # alphanumeric, with a leading zero
+            "v1.2.3-0",  # the one numeric identifier with no digits before it
+            "v1.2.3-rc.1",  # the version this pipeline publishes
+            "v1.2.3-rc.1.01a",  # an alphanumeric identifier after a numeric one
         ):
             with self.subTest(tag=tag):
                 result = run_script(tag, cwd=ROOT)
@@ -492,9 +508,9 @@ class StrictSemVerTest(unittest.TestCase):
         # The rule that was right: an identifier of digits only carries no
         # leading zero, and `0` itself is the one that may be zero.
         for tag in (
-            "v1.2.3-rc.01",     # a numeric identifier with a leading zero
-            "v1.2.3-01",        # a numeric identifier with a leading zero
-            "v1.2.3-0.01",      # a numeric identifier with a leading zero
+            "v1.2.3-rc.01",  # a numeric identifier with a leading zero
+            "v1.2.3-01",  # a numeric identifier with a leading zero
+            "v1.2.3-0.01",  # a numeric identifier with a leading zero
         ):
             with self.subTest(tag=tag):
                 result = run_script(tag, cwd=ROOT)
@@ -504,19 +520,19 @@ class StrictSemVerTest(unittest.TestCase):
 
     def test_a_version_that_is_not_strict_semver_is_refused(self) -> None:
         for tag in (
-            "v1.2.3-",          # an empty prerelease
-            "v1.2.3-.",         # a trailing dot
-            "v1.2.3-rc..1",     # an empty identifier between two dots
-            "v1.2.3-rc.",       # a trailing dot after an identifier
-            "v1.2.3-rc.01",     # a numeric identifier with a leading zero
-            "v1.2.3-01",        # a numeric identifier with a leading zero
-            "v01.2.3",          # a core with a leading zero
-            "v1.02.3",          # a core with a leading zero
-            "v1.2.03",          # a core with a leading zero
-            "v1.2.3-rc_1",      # an underscore is not a SemVer character
-            "v1.2.3 rc.1",      # a space is not a SemVer character
-            "v1.2",             # not a core
-            "v1.2.3.4",         # not a core
+            "v1.2.3-",  # an empty prerelease
+            "v1.2.3-.",  # a trailing dot
+            "v1.2.3-rc..1",  # an empty identifier between two dots
+            "v1.2.3-rc.",  # a trailing dot after an identifier
+            "v1.2.3-rc.01",  # a numeric identifier with a leading zero
+            "v1.2.3-01",  # a numeric identifier with a leading zero
+            "v01.2.3",  # a core with a leading zero
+            "v1.02.3",  # a core with a leading zero
+            "v1.2.03",  # a core with a leading zero
+            "v1.2.3-rc_1",  # an underscore is not a SemVer character
+            "v1.2.3 rc.1",  # a space is not a SemVer character
+            "v1.2",  # not a core
+            "v1.2.3.4",  # not a core
         ):
             with self.subTest(tag=tag):
                 result = run_script(tag, cwd=ROOT)

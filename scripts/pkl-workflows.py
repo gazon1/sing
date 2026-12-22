@@ -89,16 +89,11 @@ def pkl_binary() -> tuple[str, str]:
         mise = shutil.which("mise")
         if mise is None:
             raise GeneratorError(
-                "The Pkl CLI is not on PATH. Install it with 'mise install pkl' "
-                "or 'just setup'."
+                "The Pkl CLI is not on PATH. Install it with 'mise install pkl' or 'just setup'."
             )
-        found = subprocess.run(
-            [mise, "which", "pkl"], capture_output=True, text=True, check=False
-        )
+        found = subprocess.run([mise, "which", "pkl"], capture_output=True, text=True, check=False)
         if found.returncode != 0:
-            raise GeneratorError(
-                "The Pkl CLI is not installed. Run 'mise install pkl'."
-            )
+            raise GeneratorError("The Pkl CLI is not installed. Run 'mise install pkl'.")
         binary = found.stdout.strip()
 
     reported = subprocess.run(
@@ -173,8 +168,7 @@ def committed_workflows() -> dict[str, str]:
     if not WORKFLOWS_DIR.is_dir():
         return {}
     return {
-        path.name: path.read_text(encoding="utf-8")
-        for path in sorted(WORKFLOWS_DIR.glob("*.yml"))
+        path.name: path.read_text(encoding="utf-8") for path in sorted(WORKFLOWS_DIR.glob("*.yml"))
     }
 
 
@@ -291,9 +285,7 @@ def publish(generated: Path) -> list[str]:
                 f"The original content is kept at: "
                 f"{', '.join(str(backup) for backup in kept)}"
             ) from error
-        raise GeneratorError(
-            f"The publication failed and was rolled back: {error}"
-        ) from error
+        raise GeneratorError(f"The publication failed and was rolled back: {error}") from error
     finally:
         # --- the temporaries of this run never outlive it. Only the files
         # this run created are removed: a file that belongs to another run
@@ -403,8 +395,7 @@ def restore(undo: list[tuple]) -> list[tuple[Path, Path | None, OSError]]:
 def check(generated: Path) -> int:
     """Compare the generated workflows with the committed ones. Writes nothing."""
     expected = {
-        path.name: path.read_text(encoding="utf-8")
-        for path in sorted(generated.glob("*.yml"))
+        path.name: path.read_text(encoding="utf-8") for path in sorted(generated.glob("*.yml"))
     }
     actual = committed_workflows()
     problems: list[str] = []
@@ -413,9 +404,7 @@ def check(generated: Path) -> int:
         problems.append(f"{name} is declared but not committed.")
     for name in sorted(set(actual) - set(expected)):
         if is_generated(actual[name]):
-            problems.append(
-                f"{name} is committed but no longer declared. Run 'just workflows'."
-            )
+            problems.append(f"{name} is committed but no longer declared. Run 'just workflows'.")
     for name in sorted(set(expected) & set(actual)):
         if expected[name] != actual[name]:
             problems.append(f"{name} is stale.")

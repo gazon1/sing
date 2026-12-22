@@ -26,9 +26,7 @@ import tempfile
 import types
 import unittest
 
-MODULE_PATH = (
-    pathlib.Path(__file__).resolve().parent.parent / "check-maestro-smoke-suite.py"
-)
+MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / "check-maestro-smoke-suite.py"
 spec = importlib.util.spec_from_file_location("check_maestro_smoke_suite", MODULE_PATH)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
@@ -159,9 +157,7 @@ class CostMetricTest(unittest.TestCase):
     """
 
     def test_the_metric_is_seconds_when_the_floors_exist(self):
-        self.assertEqual(
-            mod.cost_metric({"Maestro/flows/a.yaml": 12.0}), "seconds"
-        )
+        self.assertEqual(mod.cost_metric({"Maestro/flows/a.yaml": 12.0}), "seconds")
 
     def test_the_metric_is_a_count_when_no_floor_exists(self):
         self.assertEqual(mod.cost_metric({}), "flow count")

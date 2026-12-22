@@ -62,19 +62,27 @@ def write_flow(root: pathlib.Path, flow: str, name: str, tags: list[str]) -> Non
     path.write_text(FLOW.format(name=name, tags=body), encoding="utf-8")
 
 
-def write_report(shard: pathlib.Path, flow: str, name: str, status: str = "SUCCESS",
-                 failure: str = "", time: float = 1.0) -> None:
+def write_report(
+    shard: pathlib.Path,
+    flow: str,
+    name: str,
+    status: str = "SUCCESS",
+    failure: str = "",
+    time: float = 1.0,
+) -> None:
     body = f"<failure>{failure}</failure>" if failure else ""
     shard.mkdir(parents=True, exist_ok=True)
     (shard / f"{pathlib.PurePosixPath(flow).stem}.xml").write_text(
-        REPORT.format(name=name, file=flow, status=status, time=time, body=body,
-                      failures=1 if failure else 0),
+        REPORT.format(
+            name=name, file=flow, status=status, time=time, body=body, failures=1 if failure else 0
+        ),
         encoding="utf-8",
     )
 
 
-def write_shard(root: pathlib.Path, name: str, environment: dict | None = None,
-                summary: dict | None = None) -> pathlib.Path:
+def write_shard(
+    root: pathlib.Path, name: str, environment: dict | None = None, summary: dict | None = None
+) -> pathlib.Path:
     shard = root / name
     shard.mkdir(parents=True, exist_ok=True)
     (shard / "environment.json").write_text(
@@ -87,8 +95,9 @@ def write_shard(root: pathlib.Path, name: str, environment: dict | None = None,
     return shard
 
 
-def write_evidence(shard: pathlib.Path, flow: str, screen: bytes = b"\x89PNG\r\n\x1a\n",
-                   logcat: str = "log line\n") -> pathlib.Path:
+def write_evidence(
+    shard: pathlib.Path, flow: str, screen: bytes = b"\x89PNG\r\n\x1a\n", logcat: str = "log line\n"
+) -> pathlib.Path:
     """The evidence directory the runner writes next to the report: `<stem>/`."""
     stem = pathlib.PurePosixPath(flow).stem
     directory = shard / stem
@@ -194,18 +203,30 @@ class ScopeTest(unittest.TestCase):
             out = root / "out"
             code, err = run(
                 [
-                    "--results", str(shard),
-                    "--scope", "full",
-                    "--root", str(root),
-                    "--catalogue", str(root / "catalogue.txt"),
-                    "--out", str(out),
-                    "--run-id", "1",
-                    "--run-number", "1",
-                    "--run-attempt", "1",
-                    "--commit", "abcdef1234567",
-                    "--maestro-version", "2.10.0",
-                    "--apk-sha256", "deadbeef",
-                    "--task-outcome", "passed",
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                    "--run-id",
+                    "1",
+                    "--run-number",
+                    "1",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abcdef1234567",
+                    "--maestro-version",
+                    "2.10.0",
+                    "--apk-sha256",
+                    "deadbeef",
+                    "--task-outcome",
+                    "passed",
                 ]
             )
             self.assertEqual(code, 0, err)
@@ -222,13 +243,25 @@ class IdentityTest(unittest.TestCase):
             shard = write_shard(root, "s1")
             write_report(shard, "Maestro/flows/tasks/01-create.yaml", "tasks-create")
             (root / "catalogue.txt").write_text("Maestro/flows/tasks/01-create.yaml\n")
-            args = ["--results", str(shard), "--scope", "full", "--root", str(root),
-                    "--catalogue", str(root / "catalogue.txt"), "--now", "2026-11-10T00:00:00Z"]
+            args = [
+                "--results",
+                str(shard),
+                "--scope",
+                "full",
+                "--root",
+                str(root),
+                "--catalogue",
+                str(root / "catalogue.txt"),
+                "--now",
+                "2026-11-10T00:00:00Z",
+            ]
             first, second = root / "a", root / "b"
             self.assertEqual(run(args + ["--out", str(first)])[0], 0)
             self.assertEqual(run(args + ["--out", str(second)])[0], 0)
-            self.assertEqual(sorted(p.name for p in first.glob("*-result.json")),
-                             sorted(p.name for p in second.glob("*-result.json")))
+            self.assertEqual(
+                sorted(p.name for p in first.glob("*-result.json")),
+                sorted(p.name for p in second.glob("*-result.json")),
+            )
             one, two = results(first), results(second)
             self.assertEqual(one.keys(), two.keys())
             for key in one:
@@ -242,27 +275,63 @@ class IdentityTest(unittest.TestCase):
             shard = write_shard(root, "s1")
             write_report(shard, "Maestro/flows/tasks/01-create.yaml", "tasks-create")
             # An absolute path inside the checkout is the same flow.
-            xml = (shard / "01-create.xml").read_text().replace(
-                'file="Maestro/flows/tasks/01-create.yaml"',
-                f'file="{root / "Maestro/flows/tasks/01-create.yaml"}"',
+            xml = (
+                (shard / "01-create.xml")
+                .read_text()
+                .replace(
+                    'file="Maestro/flows/tasks/01-create.yaml"',
+                    f'file="{root / "Maestro/flows/tasks/01-create.yaml"}"',
+                )
             )
             (shard / "01-create.xml").write_text(xml)
             (root / "catalogue.txt").write_text("Maestro/flows/tasks/01-create.yaml\n")
             out = root / "out"
-            code, _ = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                           "--catalogue", str(root / "catalogue.txt"), "--out", str(out)])
+            code, _ = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             self.assertIn("Maestro/flows/tasks/01-create.yaml", results(out))
 
-            (shard / "01-create.xml").write_text(
-                xml.replace(str(root), "/somewhere/else")
+            (shard / "01-create.xml").write_text(xml.replace(str(root), "/somewhere/else"))
+            code, err = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "1",
+                    "--run-number",
+                    "1",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--maestro-version",
+                    "2.10.0",
+                    "--apk-sha256",
+                    "f" * 64,
+                    "--task-outcome",
+                    "passed",
+                    "--out",
+                    str(out),
+                ]
             )
-            code, err = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                             "--catalogue", str(root / "catalogue.txt"),
-                             "--run-id", "1", "--run-number", "1", "--run-attempt", "1",
-                             "--commit", "abc", "--maestro-version", "2.10.0",
-                             "--apk-sha256", "f" * 64, "--task-outcome", "passed",
-                             "--out", str(out)])
             self.assertEqual(code, 0)
             self.assertEqual(results(out), {})
             self.assertIn("unknown flow", err)
@@ -276,22 +345,43 @@ class StatusTest(unittest.TestCase):
             flow = "Maestro/flows/tasks/01-create.yaml"
             write_flow(root, flow, "tasks-create", ["smoke", "scenario:TASK-CREATE-01"])
             shard = write_shard(root, "s1")
-            write_report(shard, flow, "tasks-create", status="ERROR",
-                         failure="Assertion is false: id: task_item buy milk is visible")
+            write_report(
+                shard,
+                flow,
+                "tasks-create",
+                status="ERROR",
+                failure="Assertion is false: id: task_item buy milk is visible",
+            )
             write_report(shard, "Maestro/flows/tasks/02-pass.yaml", "tasks-pass")
             write_flow(root, "Maestro/flows/tasks/02-pass.yaml", "tasks-pass", ["smoke"])
             (root / "catalogue.txt").write_text(f"{flow}\nMaestro/flows/tasks/02-pass.yaml\n")
             out = root / "out"
-            run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                 "--catalogue", str(root / "catalogue.txt"), "--out", str(out)])
+            run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                ]
+            )
             failed = results(out)[flow]
             self.assertEqual(failed["status"], "failed")
-            self.assertEqual(failed["statusDetails"]["message"],
-                             "Assertion is false: id: task_item buy milk is visible")
+            self.assertEqual(
+                failed["statusDetails"]["message"],
+                "Assertion is false: id: task_item buy milk is visible",
+            )
             # The element text is the run's own words: carried through as the
             # trace, never replaced by an invented stack.
-            self.assertEqual(failed["statusDetails"]["trace"],
-                             "Assertion is false: id: task_item buy milk is visible")
+            self.assertEqual(
+                failed["statusDetails"]["trace"],
+                "Assertion is false: id: task_item buy milk is visible",
+            )
             tags = {label["value"] for label in failed["labels"] if label["name"] == "tag"}
             self.assertEqual(tags, {"smoke", "scenario:TASK-CREATE-01"})
             passed = results(out)["Maestro/flows/tasks/02-pass.yaml"]
@@ -311,8 +401,20 @@ class StatusTest(unittest.TestCase):
             (shard / "01-add-url.xml").write_text(xml)
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            code, _ = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                           "--catalogue", str(root / "catalogue.txt"), "--out", str(out)])
+            code, _ = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             self.assertEqual(list(results(out)), [flow])
 
@@ -326,13 +428,26 @@ class StatusTest(unittest.TestCase):
             ):
                 shard.mkdir(parents=True, exist_ok=True)
                 (shard / f"{name}.xml").write_text(
-                    REPORT.format(name=name, file=flow, status=status, time=1.0, body=body,
-                                  failures=0)
+                    REPORT.format(
+                        name=name, file=flow, status=status, time=1.0, body=body, failures=0
+                    )
                 )
             (root / "catalogue.txt").write_text("Maestro/flows/a.yaml\nMaestro/flows/b.yaml\n")
             out = root / "out"
-            run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                 "--catalogue", str(root / "catalogue.txt"), "--out", str(out)])
+            run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(results(out)["Maestro/flows/a.yaml"]["status"], "broken")
             self.assertEqual(results(out)["Maestro/flows/b.yaml"]["status"], "skipped")
 
@@ -349,10 +464,32 @@ class DuplicateAndMissingTest(unittest.TestCase):
             write_report(two, flow, "tasks-create", status="ERROR", failure="it broke")
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            code, _ = run(["--results", str(one), "--results", str(two), "--scope", "full",
-                           "--root", str(root), "--catalogue", str(root / "catalogue.txt"),
-                           "--run-id", "1", "--run-number", "1", "--run-attempt", "1",
-                           "--commit", "abc", "--task-outcome", "passed", "--out", str(out)])
+            code, _ = run(
+                [
+                    "--results",
+                    str(one),
+                    "--results",
+                    str(two),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "1",
+                    "--run-number",
+                    "1",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--task-outcome",
+                    "passed",
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             self.assertEqual(results(out)[flow]["status"], "failed")
             data = manifest(out)
@@ -370,11 +507,36 @@ class DuplicateAndMissingTest(unittest.TestCase):
             write_report(two, flow, "tasks-create")
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            run(["--results", str(one), "--results", str(two), "--scope", "full",
-                 "--root", str(root), "--catalogue", str(root / "catalogue.txt"),
-                 "--run-id", "1", "--run-number", "1", "--run-attempt", "1",
-                 "--commit", "abc", "--maestro-version", "2.10.0",
-                 "--apk-sha256", "f" * 64, "--task-outcome", "passed", "--out", str(out)])
+            run(
+                [
+                    "--results",
+                    str(one),
+                    "--results",
+                    str(two),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "1",
+                    "--run-number",
+                    "1",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--maestro-version",
+                    "2.10.0",
+                    "--apk-sha256",
+                    "f" * 64,
+                    "--task-outcome",
+                    "passed",
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(len(results(out)), 1)
             data = manifest(out)
             kinds = [f["kind"] for f in data["findings"]]
@@ -391,8 +553,20 @@ class DuplicateAndMissingTest(unittest.TestCase):
             write_report(shard, "Maestro/flows/a.yaml", "a")
             (root / "catalogue.txt").write_text("Maestro/flows/a.yaml\nMaestro/flows/b.yaml\n")
             out = root / "out"
-            run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                 "--catalogue", str(root / "catalogue.txt"), "--out", str(out)])
+            run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                ]
+            )
             data = manifest(out)
             self.assertEqual(data["missing"], ["Maestro/flows/b.yaml"])
             self.assertNotIn("Maestro/flows/b.yaml", results(out))
@@ -407,8 +581,20 @@ class DuplicateAndMissingTest(unittest.TestCase):
             )
             (root / "catalogue.txt").write_text("Maestro/flows/a.yaml\n")
             out = root / "out"
-            code, err = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                             "--catalogue", str(root / "catalogue.txt"), "--out", str(out)])
+            code, err = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             self.assertIn("empty report", err)
             self.assertTrue(any(f["kind"] == "empty report" for f in manifest(out)["findings"]))
@@ -423,8 +609,20 @@ class DuplicateAndMissingTest(unittest.TestCase):
             write_report(shard, flow, "a")
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            code, err = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                             "--catalogue", str(root / "catalogue.txt"), "--out", str(out)])
+            code, err = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             self.assertIn("environment.json unreadable", err)
             self.assertEqual(list(results(out)), [flow])
@@ -442,8 +640,20 @@ class DuplicateAndMissingTest(unittest.TestCase):
             out.mkdir()
             foreign = out / "jvm-result.json"
             foreign.write_text('{"name": "a JVM test"}')
-            code, err = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                             "--catalogue", str(root / "catalogue.txt"), "--out", str(out)])
+            code, err = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 1)
             self.assertIn("refusing to clean", err)
             self.assertTrue(foreign.is_file())
@@ -455,8 +665,20 @@ class DuplicateAndMissingTest(unittest.TestCase):
             (shard / "broken.xml").write_text("<not xml")
             (root / "catalogue.txt").write_text("")
             out = root / "out"
-            code, err = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                             "--catalogue", str(root / "catalogue.txt"), "--out", str(out)])
+            code, err = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             self.assertEqual(results(out), {})
             self.assertIn("unreadable report", err)
@@ -468,18 +690,39 @@ class RetryAndIdentityTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             for name in ("a", "b"):
                 write_flow(root, f"Maestro/flows/{name}.yaml", name, [])
-            shard = write_shard(root, "s1", summary={
-                "passed": ["a", "b"], "failed": [], "not_measured": [], "retried": ["b"],
-            })
+            shard = write_shard(
+                root,
+                "s1",
+                summary={
+                    "passed": ["a", "b"],
+                    "failed": [],
+                    "not_measured": [],
+                    "retried": ["b"],
+                },
+            )
             write_report(shard, "Maestro/flows/a.yaml", "a")
             write_report(shard, "Maestro/flows/b.yaml", "b")
             (root / "catalogue.txt").write_text("Maestro/flows/a.yaml\nMaestro/flows/b.yaml\n")
             out = root / "out"
-            run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                 "--catalogue", str(root / "catalogue.txt"), "--out", str(out)])
+            run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                ]
+            )
             by_flow = results(out)
             a = {label["name"] for label in by_flow["Maestro/flows/a.yaml"]["labels"]}
-            b = {label["name"]: label["value"] for label in by_flow["Maestro/flows/b.yaml"]["labels"]}
+            b = {
+                label["name"]: label["value"] for label in by_flow["Maestro/flows/b.yaml"]["labels"]
+            }
             self.assertNotIn("retried", a)
             self.assertEqual(b.get("retried"), "true")
 
@@ -493,9 +736,24 @@ class RetryAndIdentityTest(unittest.TestCase):
             write_report(one, flow, "a")
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            code, err = run(["--results", str(one), "--results", str(two), "--scope", "full",
-                             "--root", str(root), "--catalogue", str(root / "catalogue.txt"),
-                             "--commit", "abc", "--out", str(out)])
+            code, err = run(
+                [
+                    "--results",
+                    str(one),
+                    "--results",
+                    str(two),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--commit",
+                    "abc",
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 1)
             self.assertIn("identity disagreement", err)
             self.assertFalse(out.exists())
@@ -505,18 +763,43 @@ class RetryAndIdentityTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             flow = "Maestro/flows/a.yaml"
             write_flow(root, flow, "a", ["smoke"])
-            shards = [write_shard(root, f"s{n}", {"shard": n, "shards": 2, "commit": "abc"})
-                      for n in (1, 2)]
+            shards = [
+                write_shard(root, f"s{n}", {"shard": n, "shards": 2, "commit": "abc"})
+                for n in (1, 2)
+            ]
             write_report(shards[0], flow, "a")
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            code, _ = run(["--results", str(shards[0]), "--results", str(shards[1]),
-                           "--scope", "smoke", "--root", str(root),
-                           "--catalogue", str(root / "catalogue.txt"),
-                           "--run-id", "42", "--run-number", "7", "--run-attempt", "1",
-                           "--commit", "abc", "--maestro-version", "2.10.0",
-                           "--apk-sha256", "f" * 64, "--task-outcome", "passed",
-                           "--out", str(out)])
+            code, _ = run(
+                [
+                    "--results",
+                    str(shards[0]),
+                    "--results",
+                    str(shards[1]),
+                    "--scope",
+                    "smoke",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "42",
+                    "--run-number",
+                    "7",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--maestro-version",
+                    "2.10.0",
+                    "--apk-sha256",
+                    "f" * 64,
+                    "--task-outcome",
+                    "passed",
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             data = manifest(out)
             self.assertTrue(data["complete_shards"])
@@ -533,10 +816,30 @@ class RetryAndIdentityTest(unittest.TestCase):
             write_report(shard, flow, "a")
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                 "--catalogue", str(root / "catalogue.txt"),
-                 "--run-id", "42", "--run-number", "7", "--run-attempt", "1",
-                 "--commit", "abc", "--task-outcome", "passed", "--out", str(out)])
+            run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "42",
+                    "--run-number",
+                    "7",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--task-outcome",
+                    "passed",
+                    "--out",
+                    str(out),
+                ]
+            )
             data = manifest(out)
             self.assertTrue(data["complete_shards"])
             self.assertIsNone(data["identity"]["maestro_version"])
@@ -552,9 +855,22 @@ class RetryAndIdentityTest(unittest.TestCase):
             write_report(one, flow, "a")
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            code, err = run(["--results", str(one), "--results", str(two), "--scope", "full",
-                             "--root", str(root), "--catalogue", str(root / "catalogue.txt"),
-                             "--out", str(out)])
+            code, err = run(
+                [
+                    "--results",
+                    str(one),
+                    "--results",
+                    str(two),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 1)
             self.assertIn("identity disagreement", err)
 
@@ -568,8 +884,20 @@ class RetryAndIdentityTest(unittest.TestCase):
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
             os.symlink(root / "missing-target", out)
-            code, err = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                             "--catalogue", str(root / "catalogue.txt"), "--out", str(out)])
+            code, err = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 1)
             self.assertIn("is not a directory", err)
 
@@ -582,11 +910,34 @@ class RetryAndIdentityTest(unittest.TestCase):
             write_report(shard, flow, "a")
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                 "--catalogue", str(root / "catalogue.txt"), "--run-id", "1",
-                 "--run-number", "1", "--run-attempt", "1", "--commit", "abc",
-                 "--maestro-version", "2.10.0", "--apk-sha256", "f" * 64,
-                 "--task-outcome", "passed", "--out", str(out)])
+            run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "1",
+                    "--run-number",
+                    "1",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--maestro-version",
+                    "2.10.0",
+                    "--apk-sha256",
+                    "f" * 64,
+                    "--task-outcome",
+                    "passed",
+                    "--out",
+                    str(out),
+                ]
+            )
             data = manifest(out)
             self.assertEqual(data["shards"], [])
             self.assertIsNone(data["shards_expected"])
@@ -599,9 +950,22 @@ class RetryAndIdentityTest(unittest.TestCase):
             shard = write_shard(root, "s1")
             (root / "catalogue.txt").write_text("")
             out = root / "out"
-            code, err = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                             "--catalogue", str(root / "catalogue.txt"),
-                             "--now", "", "--out", str(out)])
+            code, err = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--now",
+                    "",
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 1)
             self.assertIn("--now is empty", err)
 
@@ -611,9 +975,22 @@ class RetryAndIdentityTest(unittest.TestCase):
             shard = write_shard(root, "s1")
             (root / "catalogue.txt").write_text("")
             out = root / "out"
-            code, err = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                             "--catalogue", str(root / "catalogue.txt"),
-                             "--now", "yesterday", "--out", str(out)])
+            code, err = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--now",
+                    "yesterday",
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 1)
             self.assertIn("--now is not an ISO8601 instant", err)
 
@@ -628,12 +1005,34 @@ class RetryAndIdentityTest(unittest.TestCase):
             write_report(shard, flow, "a")
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            code, _ = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                           "--catalogue", str(root / "catalogue.txt"),
-                           "--run-id", "42", "--run-number", "7", "--run-attempt", "1",
-                           "--commit", full, "--maestro-version", "2.10.0",
-                           "--apk-sha256", "f" * 64, "--task-outcome", "passed",
-                           "--out", str(out)])
+            code, _ = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "42",
+                    "--run-number",
+                    "7",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    full,
+                    "--maestro-version",
+                    "2.10.0",
+                    "--apk-sha256",
+                    "f" * 64,
+                    "--task-outcome",
+                    "passed",
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             data = manifest(out)
             self.assertEqual(data["identity"]["commit_sha"], full)
@@ -647,9 +1046,21 @@ class RetryAndIdentityTest(unittest.TestCase):
             shard = write_shard(root, "s1", {"shard": 1, "shards": 1, "commit": "abc"})
             write_report(shard, flow, "a")
             (root / "catalogue.txt").write_text(f"{flow}\n")
-            base = ["--results", str(shard), "--scope", "full", "--root", str(root),
-                    "--catalogue", str(root / "catalogue.txt"), "--run-id", "42",
-                    "--run-number", "7", "--run-attempt"]
+            base = [
+                "--results",
+                str(shard),
+                "--scope",
+                "full",
+                "--root",
+                str(root),
+                "--catalogue",
+                str(root / "catalogue.txt"),
+                "--run-id",
+                "42",
+                "--run-number",
+                "7",
+                "--run-attempt",
+            ]
             first_out, second_out = root / "one", root / "two"
             self.assertEqual(run(base + ["1", "--out", str(first_out)])[0], 0)
             self.assertEqual(run(base + ["2", "--out", str(second_out)])[0], 0)
@@ -668,15 +1079,39 @@ class RetryAndIdentityTest(unittest.TestCase):
             write_report(shard, flow, "a")
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            code, _ = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                           "--catalogue", str(root / "catalogue.txt"),
-                           "--run-id", "1", "--run-number", "1", "--run-attempt", "1",
-                           "--commit", "abc123def456" + "0" * 28,
-                           "--maestro-version", "2.10.0", "--apk-sha256", "f" * 64,
-                           "--task-outcome", "passed", "--out", str(out)])
+            code, _ = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "1",
+                    "--run-number",
+                    "1",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc123def456" + "0" * 28,
+                    "--maestro-version",
+                    "2.10.0",
+                    "--apk-sha256",
+                    "f" * 64,
+                    "--task-outcome",
+                    "passed",
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             data = manifest(out)
-            self.assertTrue(any(f["kind"] == "environment.json incomplete" for f in data["findings"]))
+            self.assertTrue(
+                any(f["kind"] == "environment.json incomplete" for f in data["findings"])
+            )
             self.assertFalse(data["publishable"])
             self.assertEqual(list(results(out)), [flow])
 
@@ -688,11 +1123,30 @@ class RetryAndIdentityTest(unittest.TestCase):
             shard = write_shard(root, "s1", {"shard": 1, "shards": 1, "commit": "abc"})
             write_report(shard, flow, "a")
             (root / "catalogue.txt").write_text(f"{flow}\n")
-            base = ["--results", str(shard), "--scope", "full", "--root", str(root),
-                    "--catalogue", str(root / "catalogue.txt"), "--run-id", "1",
-                    "--run-number", "1", "--run-attempt", "1", "--commit", "abc",
-                    "--maestro-version", "2.10.0", "--apk-sha256", "f" * 64,
-                    "--task-outcome", "auto"]
+            base = [
+                "--results",
+                str(shard),
+                "--scope",
+                "full",
+                "--root",
+                str(root),
+                "--catalogue",
+                str(root / "catalogue.txt"),
+                "--run-id",
+                "1",
+                "--run-number",
+                "1",
+                "--run-attempt",
+                "1",
+                "--commit",
+                "abc",
+                "--maestro-version",
+                "2.10.0",
+                "--apk-sha256",
+                "f" * 64,
+                "--task-outcome",
+                "auto",
+            ]
             passing = root / "passing"
             self.assertEqual(run(base + ["--out", str(passing)])[0], 0)
             self.assertEqual(manifest(passing)["task_outcome"], "passed")
@@ -711,11 +1165,34 @@ class RetryAndIdentityTest(unittest.TestCase):
             write_report(shard, flow, "a")
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            code, _ = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                           "--catalogue", str(root / "catalogue.txt"), "--run-id", "1",
-                           "--run-number", "1", "--run-attempt", "1", "--commit", "abc",
-                           "--maestro-version", "", "--apk-sha256", "",
-                           "--task-outcome", "passed", "--out", str(out)])
+            code, _ = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "1",
+                    "--run-number",
+                    "1",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--maestro-version",
+                    "",
+                    "--apk-sha256",
+                    "",
+                    "--task-outcome",
+                    "passed",
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             data = manifest(out)
             self.assertIsNone(data["identity"]["maestro_version"])
@@ -730,8 +1207,16 @@ class RetryAndIdentityTest(unittest.TestCase):
                 for n, commit in enumerate(("abcdef0", "abcdef01", "abcdef02"), start=1)
             ]
             (root / "catalogue.txt").write_text("")
-            args = ["--scope", "full", "--root", str(root),
-                    "--catalogue", str(root / "catalogue.txt"), "--out", str(root / "out")]
+            args = [
+                "--scope",
+                "full",
+                "--root",
+                str(root),
+                "--catalogue",
+                str(root / "catalogue.txt"),
+                "--out",
+                str(root / "out"),
+            ]
             # In shard order: the first abbreviation must reach the check first,
             # or an anchored implementation would catch the split by accident.
             args = [token for shard in shards for token in ("--results", str(shard))] + args
@@ -755,11 +1240,34 @@ class RetryAndIdentityTest(unittest.TestCase):
             write_report(shard, measured, "a")
             (root / "catalogue.txt").write_text(f"{measured}\n{unmeasured}\n")
             out = root / "out"
-            code, _ = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                           "--catalogue", str(root / "catalogue.txt"), "--run-id", "1",
-                           "--run-number", "1", "--run-attempt", "1", "--commit", "abc",
-                           "--maestro-version", "2.10.0", "--apk-sha256", "f" * 64,
-                           "--task-outcome", "auto", "--out", str(out)])
+            code, _ = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "1",
+                    "--run-number",
+                    "1",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--maestro-version",
+                    "2.10.0",
+                    "--apk-sha256",
+                    "f" * 64,
+                    "--task-outcome",
+                    "auto",
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             data = manifest(out)
             self.assertEqual(data["missing"], [unmeasured])
@@ -775,7 +1283,9 @@ class RetryAndIdentityTest(unittest.TestCase):
             for flow in (first, second):
                 write_flow(root, flow, pathlib.PurePosixPath(flow).stem, [])
             shard = write_shard(
-                root, "s1", {"shard": 1, "shards": 1, "commit": "abc"},
+                root,
+                "s1",
+                {"shard": 1, "shards": 1, "commit": "abc"},
                 summary={"passed": ["a"], "failed": [], "not_measured": ["b"], "retried": []},
             )
             # Both have a report; only the summary says the second went unmeasured.
@@ -783,11 +1293,34 @@ class RetryAndIdentityTest(unittest.TestCase):
             write_report(shard, second, "b")
             (root / "catalogue.txt").write_text(f"{first}\n{second}\n")
             out = root / "out"
-            code, _ = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                           "--catalogue", str(root / "catalogue.txt"), "--run-id", "1",
-                           "--run-number", "1", "--run-attempt", "1", "--commit", "abc",
-                           "--maestro-version", "2.10.0", "--apk-sha256", "f" * 64,
-                           "--task-outcome", "auto", "--out", str(out)])
+            code, _ = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "1",
+                    "--run-number",
+                    "1",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--maestro-version",
+                    "2.10.0",
+                    "--apk-sha256",
+                    "f" * 64,
+                    "--task-outcome",
+                    "auto",
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             self.assertEqual(manifest(out)["not_measured"], [second])
             self.assertEqual(manifest(out)["task_outcome"], "failed")
@@ -806,12 +1339,36 @@ class RetryAndIdentityTest(unittest.TestCase):
             write_report(two, second, "b", status="ERROR", failure="it broke")
             (root / "catalogue.txt").write_text(f"{first}\n{second}\n")
             out = root / "out"
-            code, _ = run(["--results", str(one), "--results", str(two), "--scope", "full",
-                           "--root", str(root), "--catalogue", str(root / "catalogue.txt"),
-                           "--run-id", "1", "--run-number", "1", "--run-attempt", "1",
-                           "--commit", "abc", "--maestro-version", "2.10.0",
-                           "--apk-sha256", "f" * 64, "--task-outcome", "auto",
-                           "--out", str(out)])
+            code, _ = run(
+                [
+                    "--results",
+                    str(one),
+                    "--results",
+                    str(two),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "1",
+                    "--run-number",
+                    "1",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--maestro-version",
+                    "2.10.0",
+                    "--apk-sha256",
+                    "f" * 64,
+                    "--task-outcome",
+                    "auto",
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             data = manifest(out)
             self.assertEqual(data["task_outcome"], "failed")
@@ -829,15 +1386,39 @@ class RetryAndIdentityTest(unittest.TestCase):
             write_report(shard, flow, "a")
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            code, _ = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                           "--catalogue", str(root / "catalogue.txt"),
-                           "--run-id", "1", "--run-number", "1", "--run-attempt", "1",
-                           "--commit", "abc", "--maestro-version", "2.10.0",
-                           "--apk-sha256", "f" * 64, "--task-outcome", "passed",
-                           "--out", str(out)])
+            code, _ = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "1",
+                    "--run-number",
+                    "1",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--maestro-version",
+                    "2.10.0",
+                    "--apk-sha256",
+                    "f" * 64,
+                    "--task-outcome",
+                    "passed",
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             data = manifest(out)
-            self.assertTrue(any(f["kind"] == "environment.json incomplete" for f in data["findings"]))
+            self.assertTrue(
+                any(f["kind"] == "environment.json incomplete" for f in data["findings"])
+            )
             self.assertFalse(data["publishable"])
 
     def test_a_missing_run_summary_blocks_publication(self) -> None:
@@ -850,10 +1431,30 @@ class RetryAndIdentityTest(unittest.TestCase):
             write_report(shard, flow, "a")
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            code, _ = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                           "--catalogue", str(root / "catalogue.txt"),
-                           "--run-id", "42", "--run-number", "7", "--run-attempt", "1",
-                           "--commit", "abc", "--task-outcome", "passed", "--out", str(out)])
+            code, _ = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "42",
+                    "--run-number",
+                    "7",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--task-outcome",
+                    "passed",
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             data = manifest(out)
             self.assertTrue(data["complete_shards"])
@@ -898,9 +1499,22 @@ class RobustnessTest(unittest.TestCase):
             write_report(shard, flow, "a", time="NaN")
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            code, _ = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                           "--catalogue", str(root / "catalogue.txt"),
-                           "--now", "2026-11-10T00:00:00Z", "--out", str(out)])
+            code, _ = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--now",
+                    "2026-11-10T00:00:00Z",
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             result = results(out)[flow]
             self.assertEqual(result["start"], result["stop"])
@@ -912,12 +1526,34 @@ class RobustnessTest(unittest.TestCase):
             write_report(shard, "../../etc/passwd", "x")
             (root / "catalogue.txt").write_text("")
             out = root / "out"
-            code, err = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                             "--catalogue", str(root / "catalogue.txt"),
-                             "--run-id", "1", "--run-number", "1", "--run-attempt", "1",
-                             "--commit", "abc", "--maestro-version", "2.10.0",
-                             "--apk-sha256", "f" * 64, "--task-outcome", "passed",
-                             "--out", str(out)])
+            code, err = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "1",
+                    "--run-number",
+                    "1",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--maestro-version",
+                    "2.10.0",
+                    "--apk-sha256",
+                    "f" * 64,
+                    "--task-outcome",
+                    "passed",
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             self.assertEqual(results(out), {})
             self.assertIn("unknown flow", err)
@@ -934,8 +1570,20 @@ class RobustnessTest(unittest.TestCase):
             write_report(shard, flow, "a")
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            code, err = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                             "--catalogue", str(root / "catalogue.txt"), "--out", str(out)])
+            code, err = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             self.assertIn("flow unreadable", err)
             self.assertEqual(list(results(out)), [flow])
@@ -952,8 +1600,20 @@ class RobustnessTest(unittest.TestCase):
             out.mkdir()
             # A conversion that wrote results and then died before the manifest.
             (out / "x-result.json").write_text(json.dumps({"testCaseId": "maestro:" + flow}))
-            code, _ = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                           "--catalogue", str(root / "catalogue.txt"), "--out", str(out)])
+            code, _ = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             self.assertTrue((out / mod.MANIFEST_NAME).is_file())
             self.assertFalse((out / "x-result.json").exists())
@@ -968,15 +1628,32 @@ class RobustnessTest(unittest.TestCase):
                 write_flow(root, flow, name, [])
             shards = {}
             for name, shard_name in (("a", "s1"), ("b", "s2")):
-                shards[name] = write_shard(root, shard_name, {"shard": 1 if name == "a" else 2,
-                                                              "shards": 2, "commit": "abc"})
+                shards[name] = write_shard(
+                    root,
+                    shard_name,
+                    {"shard": 1 if name == "a" else 2, "shards": 2, "commit": "abc"},
+                )
                 write_report(shards[name], flows[name], name)
             os.utime(shards["a"] / "a.xml", (1_700_000_000, 1_700_000_000))
             os.utime(shards["b"] / "b.xml", (1_800_000_000, 1_800_000_000))
             (root / "catalogue.txt").write_text(f"{flows['a']}\n{flows['b']}\n")
             out = root / "out"
-            run(["--results", str(shards["a"]), "--results", str(shards["b"]), "--scope", "full",
-                 "--root", str(root), "--catalogue", str(root / "catalogue.txt"), "--out", str(out)])
+            run(
+                [
+                    "--results",
+                    str(shards["a"]),
+                    "--results",
+                    str(shards["b"]),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                ]
+            )
             a = results(out)[flows["a"]]
             b = results(out)[flows["b"]]
             self.assertNotEqual(a["stop"], b["stop"])
@@ -991,8 +1668,22 @@ class RobustnessTest(unittest.TestCase):
             write_report(one, flow, "a")
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            run(["--results", str(one), "--results", str(two), "--scope", "full",
-                 "--root", str(root), "--catalogue", str(root / "catalogue.txt"), "--out", str(out)])
+            run(
+                [
+                    "--results",
+                    str(one),
+                    "--results",
+                    str(two),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                ]
+            )
             kinds = [f["kind"] for f in manifest(out)["findings"]]
             self.assertIn("shard count disagreement", kinds)
             self.assertFalse(manifest(out)["publishable"])
@@ -1007,10 +1698,30 @@ class RobustnessTest(unittest.TestCase):
             shard = write_shard(root, "s1", {"shard": 1, "shards": 1, "commit": "abc"})
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            code, _ = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                           "--catalogue", str(root / "catalogue.txt"),
-                           "--run-id", "1", "--run-number", "1", "--run-attempt", "1",
-                           "--commit", "abc", "--task-outcome", "passed", "--out", str(out)])
+            code, _ = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "1",
+                    "--run-number",
+                    "1",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--task-outcome",
+                    "passed",
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             data = manifest(out)
             self.assertEqual(results(out), {})
@@ -1027,10 +1738,30 @@ class RobustnessTest(unittest.TestCase):
             write_report(shard, flow, "a")
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                 "--catalogue", str(root / "catalogue.txt"), "--run-id", "1",
-                 "--run-number", "1", "--run-attempt", "1", "--commit", "abc",
-                 "--task-outcome", "passed", "--out", str(out)])
+            run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "1",
+                    "--run-number",
+                    "1",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--task-outcome",
+                    "passed",
+                    "--out",
+                    str(out),
+                ]
+            )
             data = manifest(out)
             self.assertTrue(any(f["kind"] == "shard count invalid" for f in data["findings"]))
             self.assertFalse(data["complete_shards"])
@@ -1041,16 +1772,43 @@ class RobustnessTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             flow = "Maestro/flows/a.yaml"
             write_flow(root, flow, "a", [])
-            shard = write_shard(root, "s1", {"shard": 1, "shards": 1, "commit": "abc"},
-                                summary={"passed": [], "failed": [], "not_measured": 5, "retried": 5})
+            shard = write_shard(
+                root,
+                "s1",
+                {"shard": 1, "shards": 1, "commit": "abc"},
+                summary={"passed": [], "failed": [], "not_measured": 5, "retried": 5},
+            )
             write_report(shard, flow, "a")
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            code, _ = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                           "--catalogue", str(root / "catalogue.txt"),
-                           "--run-id", "1", "--run-number", "1", "--run-attempt", "1",
-                           "--commit", "abc", "--maestro-version", "2.10.0",
-                           "--apk-sha256", "f" * 64, "--task-outcome", "passed", "--out", str(out)])
+            code, _ = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "1",
+                    "--run-number",
+                    "1",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--maestro-version",
+                    "2.10.0",
+                    "--apk-sha256",
+                    "f" * 64,
+                    "--task-outcome",
+                    "passed",
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             self.assertEqual(list(results(out)), [flow])
             data = manifest(out)
@@ -1060,23 +1818,58 @@ class RobustnessTest(unittest.TestCase):
     def test_ambiguous_retry_stem_blocks_publication(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            first, second = ("Maestro/flows/tasks/01-create.yaml",
-                             "Maestro/flows/projects/01-create.yaml")
+            first, second = (
+                "Maestro/flows/tasks/01-create.yaml",
+                "Maestro/flows/projects/01-create.yaml",
+            )
             write_flow(root, first, "tasks-create", [])
             write_flow(root, second, "projects-create", [])
-            one = write_shard(root, "s1", {"shard": 1, "shards": 2, "commit": "abc"},
-                              summary={"passed": ["01-create"], "failed": [],
-                                       "not_measured": [], "retried": ["01-create"]})
+            one = write_shard(
+                root,
+                "s1",
+                {"shard": 1, "shards": 2, "commit": "abc"},
+                summary={
+                    "passed": ["01-create"],
+                    "failed": [],
+                    "not_measured": [],
+                    "retried": ["01-create"],
+                },
+            )
             two = write_shard(root, "s2", {"shard": 2, "shards": 2, "commit": "abc"})
             write_report(one, first, "tasks-create")
             write_report(two, second, "projects-create")
             (root / "catalogue.txt").write_text(f"{first}\n{second}\n")
             out = root / "out"
-            run(["--results", str(one), "--results", str(two), "--scope", "full", "--root", str(root),
-                 "--catalogue", str(root / "catalogue.txt"), "--run-id", "1",
-                 "--run-number", "1", "--run-attempt", "1", "--commit", "abc",
-                 "--maestro-version", "2.10.0", "--apk-sha256", "f" * 64,
-                 "--task-outcome", "passed", "--out", str(out)])
+            run(
+                [
+                    "--results",
+                    str(one),
+                    "--results",
+                    str(two),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "1",
+                    "--run-number",
+                    "1",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--maestro-version",
+                    "2.10.0",
+                    "--apk-sha256",
+                    "f" * 64,
+                    "--task-outcome",
+                    "passed",
+                    "--out",
+                    str(out),
+                ]
+            )
             data = manifest(out)
             self.assertTrue(any(f["kind"] == "summary flow ambiguous" for f in data["findings"]))
             self.assertFalse(data["publishable"])
@@ -1089,17 +1882,43 @@ class RobustnessTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             flow = "Maestro/flows/a.yaml"
             write_flow(root, flow, "a", [])
-            shard = write_shard(root, "s1", {"shard": 1, "shards": 1, "commit": "abc"},
-                                summary={"passed": [], "failed": [], "not_measured": [],
-                                         "retried": ["gone"]})
+            shard = write_shard(
+                root,
+                "s1",
+                {"shard": 1, "shards": 1, "commit": "abc"},
+                summary={"passed": [], "failed": [], "not_measured": [], "retried": ["gone"]},
+            )
             write_report(shard, flow, "a")
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                 "--catalogue", str(root / "catalogue.txt"), "--run-id", "1",
-                 "--run-number", "1", "--run-attempt", "1", "--commit", "abc",
-                 "--maestro-version", "2.10.0", "--apk-sha256", "f" * 64,
-                 "--task-outcome", "passed", "--out", str(out)])
+            run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "1",
+                    "--run-number",
+                    "1",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--maestro-version",
+                    "2.10.0",
+                    "--apk-sha256",
+                    "f" * 64,
+                    "--task-outcome",
+                    "passed",
+                    "--out",
+                    str(out),
+                ]
+            )
             data = manifest(out)
             self.assertTrue(any(f["kind"] == "summary flow unknown" for f in data["findings"]))
             self.assertFalse(data["publishable"])
@@ -1113,13 +1932,38 @@ class RobustnessTest(unittest.TestCase):
             write_report(shard, flow, "a")
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                 "--catalogue", str(root / "catalogue.txt"), "--run-id", "1",
-                 "--run-number", "1", "--run-attempt", "1", "--commit", "abc",
-                 "--maestro-version", "2.10.0", "--apk-sha256", "f" * 64,
-                 "--task-outcome", "passed", "--out", str(out)])
+            run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "1",
+                    "--run-number",
+                    "1",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--maestro-version",
+                    "2.10.0",
+                    "--apk-sha256",
+                    "f" * 64,
+                    "--task-outcome",
+                    "passed",
+                    "--out",
+                    str(out),
+                ]
+            )
             data = manifest(out)
-            self.assertTrue(any(f["kind"] == "environment.json incomplete" for f in data["findings"]))
+            self.assertTrue(
+                any(f["kind"] == "environment.json incomplete" for f in data["findings"])
+            )
             self.assertFalse(data["publishable"])
 
     def test_unsupported_status_is_a_finding_not_a_result(self) -> None:
@@ -1135,15 +1979,29 @@ class RobustnessTest(unittest.TestCase):
             write_flow(root, flow, "a", [])
             shard = write_shard(root, "s1")
             write_report(shard, flow, "a")
-            xml = (shard / "a.xml").read_text().replace(
-                'time="1.0"', 'time="1.0" timestamp="2020-01-01T00:00:00"'
+            xml = (
+                (shard / "a.xml")
+                .read_text()
+                .replace('time="1.0"', 'time="1.0" timestamp="2020-01-01T00:00:00"')
             )
             (shard / "a.xml").write_text(xml)
             os.utime(shard / "a.xml", (1_800_000_000, 1_800_000_000))
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
-            run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                 "--catalogue", str(root / "catalogue.txt"), "--out", str(out)])
+            run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(results(out)[flow]["stop"], 1_577_836_800_000)
 
     def test_foreign_executor_without_results_is_refused(self) -> None:
@@ -1157,8 +2015,20 @@ class RobustnessTest(unittest.TestCase):
             out = root / "out"
             out.mkdir()
             (out / "executor.json").write_text('{"name": "another producer"}')
-            code, err = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                             "--catalogue", str(root / "catalogue.txt"), "--out", str(out)])
+            code, err = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 1)
             self.assertIn("refusing to clean", err)
             self.assertTrue((out / "executor.json").is_file())
@@ -1175,11 +2045,36 @@ class RobustnessTest(unittest.TestCase):
             write_report(two, flows["b"], "b")
             (root / "catalogue.txt").write_text(f"{flows['a']}\n{flows['b']}\n")
             out = root / "out"
-            run(["--results", str(one), "--results", str(two), "--scope", "full", "--root", str(root),
-                 "--catalogue", str(root / "catalogue.txt"), "--run-id", "1",
-                 "--run-number", "1", "--run-attempt", "1", "--commit", "abc",
-                 "--maestro-version", "2.10.0", "--apk-sha256", "f" * 64,
-                 "--task-outcome", "passed", "--out", str(out)])
+            run(
+                [
+                    "--results",
+                    str(one),
+                    "--results",
+                    str(two),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "1",
+                    "--run-number",
+                    "1",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--maestro-version",
+                    "2.10.0",
+                    "--apk-sha256",
+                    "f" * 64,
+                    "--task-outcome",
+                    "passed",
+                    "--out",
+                    str(out),
+                ]
+            )
             data = manifest(out)
             self.assertTrue(any(f["kind"] == "incomplete shard set" for f in data["findings"]))
             self.assertFalse(data["publishable"])
@@ -1194,8 +2089,20 @@ class RobustnessTest(unittest.TestCase):
             (root / "catalogue.txt").write_text(f"{flow}\n")
             out = root / "out"
             out.write_text("not a directory")
-            code, err = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                             "--catalogue", str(root / "catalogue.txt"), "--out", str(out)])
+            code, err = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 1)
             self.assertIn("is not a directory", err)
 
@@ -1206,8 +2113,20 @@ class RobustnessTest(unittest.TestCase):
             catalogue = root / "catalogue.txt"
             catalogue.write_bytes(b"\xff\xfe\x00bad")
             out = root / "out"
-            code, err = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                             "--catalogue", str(catalogue), "--out", str(out)])
+            code, err = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(catalogue),
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 1)
             self.assertIn("cannot read the catalogue", err)
 
@@ -1217,8 +2136,20 @@ class EvidenceTest(unittest.TestCase):
 
     def convert(self, root: pathlib.Path, shard: pathlib.Path, flow: str, out: pathlib.Path) -> str:
         (root / "catalogue.txt").write_text(f"{flow}\n")
-        code, _ = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                       "--catalogue", str(root / "catalogue.txt"), "--out", str(out)])
+        code, _ = run(
+            [
+                "--results",
+                str(shard),
+                "--scope",
+                "full",
+                "--root",
+                str(root),
+                "--catalogue",
+                str(root / "catalogue.txt"),
+                "--out",
+                str(out),
+            ]
+        )
         self.assertEqual(code, 0)
         return code
 
@@ -1264,12 +2195,34 @@ class EvidenceTest(unittest.TestCase):
             write_report(shard, flow, "tasks-create", status="ERROR", failure="Assertion is false")
             out = root / "out"
             (root / "catalogue.txt").write_text(f"{flow}\n")
-            code, _ = run(["--results", str(shard), "--scope", "full", "--root", str(root),
-                           "--catalogue", str(root / "catalogue.txt"),
-                           "--run-id", "42", "--run-number", "7", "--run-attempt", "1",
-                           "--commit", "abc", "--maestro-version", "2.10.0",
-                           "--apk-sha256", "f" * 64, "--task-outcome", "failed",
-                           "--out", str(out)])
+            code, _ = run(
+                [
+                    "--results",
+                    str(shard),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--run-id",
+                    "42",
+                    "--run-number",
+                    "7",
+                    "--run-attempt",
+                    "1",
+                    "--commit",
+                    "abc",
+                    "--maestro-version",
+                    "2.10.0",
+                    "--apk-sha256",
+                    "f" * 64,
+                    "--task-outcome",
+                    "failed",
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             result = results(out)["Maestro/flows/tasks/01-create.yaml"]
             self.assertEqual(result["status"], "failed")
@@ -1292,7 +2245,9 @@ class EvidenceTest(unittest.TestCase):
             self.convert(root, shard, flow, out)
             result = results(out)["Maestro/flows/tasks/01-create.yaml"]
             self.assertEqual([a["type"] for a in result["attachments"]], ["text/plain"])
-            self.assertTrue(any(f["kind"] == "evidence oversized" for f in manifest(out)["findings"]))
+            self.assertTrue(
+                any(f["kind"] == "evidence oversized" for f in manifest(out)["findings"])
+            )
 
     def test_the_logcat_is_the_tail_and_is_bounded(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1321,7 +2276,9 @@ class EvidenceTest(unittest.TestCase):
             write_report(shard, flow, "tasks-create", status="ERROR", failure="Assertion is false")
             write_evidence(shard, flow)
             stem = pathlib.PurePosixPath(flow).stem
-            (shard / stem / f"{stem}_logcat.txt").write_bytes(b"\xff\xfe" * (mod.MAX_LOGCAT_BYTES // 2))
+            (shard / stem / f"{stem}_logcat.txt").write_bytes(
+                b"\xff\xfe" * (mod.MAX_LOGCAT_BYTES // 2)
+            )
             out = root / "out"
             self.convert(root, shard, flow, out)
             result = results(out)["Maestro/flows/tasks/01-create.yaml"]
@@ -1339,17 +2296,34 @@ class EvidenceTest(unittest.TestCase):
             passing = write_shard(root, "s1", {"shard": 1, "shards": 2, "commit": "abc"})
             failing = write_shard(root, "s2", {"shard": 2, "shards": 2, "commit": "abc"})
             write_report(passing, flow, "tasks-create")
-            write_report(failing, flow, "tasks-create", status="ERROR", failure="Assertion is false")
+            write_report(
+                failing, flow, "tasks-create", status="ERROR", failure="Assertion is false"
+            )
             write_evidence(failing, flow, screen=b"\x89PNG-pixels")
             out = root / "out"
             (root / "catalogue.txt").write_text(f"{flow}\n")
-            code, _ = run(["--results", str(passing), "--results", str(failing), "--scope", "full",
-                           "--root", str(root), "--catalogue", str(root / "catalogue.txt"),
-                           "--out", str(out)])
+            code, _ = run(
+                [
+                    "--results",
+                    str(passing),
+                    "--results",
+                    str(failing),
+                    "--scope",
+                    "full",
+                    "--root",
+                    str(root),
+                    "--catalogue",
+                    str(root / "catalogue.txt"),
+                    "--out",
+                    str(out),
+                ]
+            )
             self.assertEqual(code, 0)
             result = results(out)["Maestro/flows/tasks/01-create.yaml"]
             self.assertEqual(result["status"], "failed")
-            self.assertEqual([a["type"] for a in result["attachments"]], ["image/png", "text/plain"])
+            self.assertEqual(
+                [a["type"] for a in result["attachments"]], ["image/png", "text/plain"]
+            )
             self.assertEqual(len(list(out.glob("*-attachment.png"))), 1)
 
 
@@ -1363,22 +2337,37 @@ class FixtureShapeTest(unittest.TestCase):
             for case in ET.parse(report).getroot().iter("testcase"):
                 children = [child.tag for child in case]
                 self.assertIn(
-                    case.get("status"), ("SUCCESS", "ERROR"),
+                    case.get("status"),
+                    ("SUCCESS", "ERROR"),
                     f"{report}: an unexpected status means the mapping table must be revisited",
                 )
                 if case.get("status") != "SUCCESS":
-                    self.assertIn("failure", children, f"{report}: a failure without a failure element")
-                self.assertFalse(case.get("file", "").startswith("/"), f"{report}: absolute flow path")
+                    self.assertIn(
+                        "failure", children, f"{report}: a failure without a failure element"
+                    )
+                self.assertFalse(
+                    case.get("file", "").startswith("/"), f"{report}: absolute flow path"
+                )
 
     def test_fixtures_convert_to_the_measured_counts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out = pathlib.Path(tmp) / "out"
-            code, _ = run([
-                "--results", str(FIXTURES / "full-shard1"),
-                "--results", str(FIXTURES / "full-shard2"),
-                "--scope", "full", "--out", str(out), "--commit", "deadbeef",
-                "--now", "2026-11-10T00:00:00Z",
-            ])
+            code, _ = run(
+                [
+                    "--results",
+                    str(FIXTURES / "full-shard1"),
+                    "--results",
+                    str(FIXTURES / "full-shard2"),
+                    "--scope",
+                    "full",
+                    "--out",
+                    str(out),
+                    "--commit",
+                    "deadbeef",
+                    "--now",
+                    "2026-11-10T00:00:00Z",
+                ]
+            )
             self.assertEqual(code, 0)
             counts: dict[str, int] = {}
             for result in results(out).values():

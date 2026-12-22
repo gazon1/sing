@@ -3,6 +3,7 @@
 Custom logic lives here; trivial re-wraps of emulator._device are inlined at
 the call site (see emulator.maestro._types._default_device_deps).
 """
+
 from __future__ import annotations
 
 import re
@@ -131,7 +132,8 @@ def gradle_install_debug(serial: str) -> subprocess.CompletedProcess:
     """
     return _subprocess_run(
         [
-            str(GW), ":androidApp:installDebug",
+            str(GW),
+            ":androidApp:installDebug",
             f"-Pandroid.device={serial}",
             "-PTEST_AUTH_BYPASS=true",
             "--quiet",

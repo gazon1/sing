@@ -52,7 +52,9 @@ masking deliberate exits.
 When a gate runs in `--json` mode and fails, the error message is written to **stderr**:
 
 ```python
-gate_fail(gate_name, None, None, None, None, f"exit {result.returncode}", to_stderr=True)
+gate_fail(
+    gate_name, None, None, None, None, f"exit {result.returncode}", to_stderr=True
+)
 ```
 
 Rationale: the JSON object is written to **stdout** via `print(json.dumps(data))`. If the
@@ -97,7 +99,7 @@ when `FileNotFoundError` is caught. Callers use this to distinguish:
 
 ```python
 result = run_capture([...], gate_name)
-if getattr(result, '_cmd_not_found', False):
+if getattr(result, "_cmd_not_found", False):
     # kiwi/traceability not installed — skip expected
     raise SystemExit(KIWI_UNAVAILABLE)
 ```
