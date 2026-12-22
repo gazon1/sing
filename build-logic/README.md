@@ -40,9 +40,39 @@ TEST_INFRA_GRADLE=1 python3 -m unittest discover -s scripts/tests -p test_gradle
 COVERAGE_MODEL_GRADLE=1 python3 -m unittest discover -s scripts/tests -p test_check_coverage_task_list.py -v
 ```
 
-`./gw` uses the repository wrapper and worktree-local Gradle settings. The
-included build inherits the top-level build cache configuration
-([Gradle documentation](https://docs.gradle.org/9.9.4/userguide/build_cache.html)).
+`./gw` uses the repository wrapper and worktree-local Gradle settings.
+
+### Build cache boundary
+
+The root build pins its task-output cache to `rootDir/build-cache` (see
+`settings.gradle.kts`). Ordinary included builds inherit that configuration,
+but the two builds here are loaded through `pluginManagement.includeBuild(...)`,
+which configures them **before** the main build's settings are evaluated, so
+they do NOT inherit it. Each therefore declares its own `buildCache { local {
+directory = ... } }` block, resolving to the **same** `build-cache/` directory
+of this checkout:
+
+- root build: `rootDir/build-cache`
+- `build-logic`: `rootDir.parentFile/build-cache`
+- `build-logic/pkl`: `rootDir.parentFile.parentFile/build-cache`
+
+All three resolve to one physical directory inside the current worktree, so
+`FROM-CACHE` reuse works within a checkout and no task output leaks into the
+shared `GRADLE_USER_HOME` (or into another worktree).
+
+What is shared on purpose, and stays shared:
+
+- the Gradle dependency cache and wrapper distributions (read-mostly, safe
+  to share across worktrees — see `scripts/setup-gradle-home.py`);
+- the project-local Configuration Cache (`org.gradle.configuration-cache=true`,
+  `problems=fail`), which lives in the project's own `.gradle/`.
+
+What stays private per worktree:
+
+- the daemon registry, native and notification state (`.gradle-user-home/`);
+- the Configuration Cache keystore (`cc-keystore/`);
+- the task-output Build Cache (`build-cache/`).
+
 Running the same verification invocation twice checks Configuration Cache reuse.
 
 The current wrapper (Gradle 9.9.4) compiled and executed this precompiled
