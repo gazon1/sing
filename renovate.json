@@ -21,7 +21,25 @@
     "pep621",
     "mise"
   ],
+  "ignorePaths": [
+    ".github/workflows/*.yml"
+  ],
+  "github-actions": {
+    "managerFilePatterns": [
+      "/^\\.github\\/pkl\\/actions\\.lock\\.yml$/"
+    ]
+  },
   "packageRules": [
+    {
+      "description": "The GitHub Actions the workflows run are pinned in the lock file. The generated workflows are a projection of it, so Renovate edits the lock file and the generator does the rest.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchFileNames": [
+        "/^\\.github\\/pkl\\/actions\\.lock\\.yml$/"
+      ],
+      "groupName": "github actions"
+    },
     {
       "description": "Keep the Kotlin/Compose/Detekt/Gradle-wrapper toolchain moving as one reviewed change.",
       "matchManagers": [
@@ -104,7 +122,7 @@
       "groupName": "python scripts dependencies (major)"
     },
     {
-      "description": "Only Node.js/Python runtime tools are managed from mise.toml; other tool pins are handled by repo tooling policy.",
+      "description": "Only the Node.js runtime and the Pkl CLI are managed from mise.toml; other tool pins are handled by repo tooling policy.",
       "matchManagers": [
         "mise"
       ],
@@ -120,6 +138,17 @@
       ],
       "enabled": true,
       "groupName": "node runtime"
+    },
+    {
+      "description": "The Pkl CLI in mise.toml is tracked: it generates the workflows, so a new version has to arrive with the regenerated YAML in the same change.",
+      "matchManagers": [
+        "mise"
+      ],
+      "matchDepNames": [
+        "pkl"
+      ],
+      "enabled": true,
+      "groupName": "pkl cli"
     },
     {
       "description": "Node runtime is pinned in mise.toml (mise manager); disable duplicate npm engines node update.",

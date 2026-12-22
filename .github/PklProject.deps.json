@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "resolvedDependencies": {
+    "package://pkg.pkl-lang.org/pkl-pantry/com.github.actions@1": {
+      "type": "remote",
+      "uri": "projectpackage://pkg.pkl-lang.org/pkl-pantry/com.github.actions@1.10.0",
+      "checksums": {
+        "sha256": "1bf9218282c5d3c6d7d053e523f202cfcc890a05105c7c785f8bd79fca87c962"
+      }
+    },
+    "package://pkg.pkl-lang.org/pkl-pantry/pkl.pipe@1": {
+      "type": "remote",
+      "uri": "projectpackage://pkg.pkl-lang.org/pkl-pantry/pkl.pipe@1.0.5",
+      "checksums": {
+        "sha256": "7750392cb2935645ad701effe6f5a2c71ff17014d4161171d885f73b000fe272"
+      }
+    },
+    "package://pkg.pkl-lang.org/pkl-pantry/k8s.contrib@2": {
+      "type": "remote",
+      "uri": "projectpackage://pkg.pkl-lang.org/pkl-pantry/k8s.contrib@2.0.1",
+      "checksums": {
+        "sha256": "3ffd1c3900a2827fc20d3582081aff9aea8f4882e62ac9da67e40bbc09f42e60"
+      }
+    },
+    "package://pkg.pkl-lang.org/pkl-k8s/k8s@1": {
+      "type": "remote",
+      "uri": "projectpackage://pkg.pkl-lang.org/pkl-k8s/k8s@1.0.1",
+      "checksums": {
+        "sha256": "75c6d66d94c335417a3c502e107aaeadf7a60b4e1d34b2c979afe11193205a1a"
+      }
+    }
+  }
+}

@@ -1,0 +1,270 @@
+//===----------------------------------------------------------------------===//
+// The workflow model of this repository.
+//
+// The step model comes from the `com.github.actions` pantry package, so a
+// step, its `with:` inputs and its `run:` script are typed by the package.
+// The workflow envelope and the job around the steps are project-owned,
+// because the pantry model is stricter than the platform it models in four
+// places: an expression for `concurrency.cancel-in-progress`, a boolean or a
+// number as the default of a workflow input, `concurrency.queue`, and a
+// matrix value that is a single value or a list of objects rather than a
+// list of strings.
+//
+// The decision that documents the split is
+// `docs/decisions/2026-12-21-the-workflow-model-is-project-owned.md`.
+//===----------------------------------------------------------------------===//
+module sing.workflows.Workflow
+
+import "pkl:yaml"
+
+import "@com.github.actions/Workflow.pkl" as PantryWorkflow
+
+import "ActionsLock.pkl" as ActionsLock
+
+/// The name of the workflow, as GitHub shows it in the Actions tab.
+name: String?
+
+/// The name of a single workflow run, as GitHub shows it in the run list.
+`run-name`: String?
+
+/// The events that trigger the workflow.
+on: On
+
+/// Variables available to every step of every job.
+env: Mapping<String, Any>?
+
+/// The concurrency group of the workflow. At most one run of a group is
+/// active; `cancel-in-progress` may be an expression, as GitHub allows.
+concurrency: Concurrency?
+
+/// The permissions granted to `GITHUB_TOKEN`.
+permissions: (*PantryWorkflow.Permissions | "read-all" | "write-all")?
+
+/// The jobs of the workflow, keyed by job id.
+jobs: Mapping<String, Job>
+
+/// A job of the workflow.
+///
+/// The step model is the pantry package's; the job around it is project-owned
+/// because the pantry job model is stricter than GitHub in three places: the
+/// `concurrency` group accepts an expression for `cancel-in-progress` and a
+/// `queue`, and a matrix value may be a single value or a list of objects
+/// rather than a list of strings.
+class Job {
+  /// The name of the job, as GitHub shows it in the run list.
+  name: String?
+
+  /// The condition under which the job runs.
+  `if`: String?
+
+  /// The jobs this job waits for.
+  needs: (String | *Listing<String>)?
+
+  /// The runner the job runs on.
+  `runs-on`: (String | *Listing<String>)?
+
+  /// How long the job may run, in minutes.
+  `timeout-minutes`: Int?
+
+  /// The permissions granted to `GITHUB_TOKEN` inside this job.
+  permissions: (*PantryWorkflow.Permissions | "read-all" | "write-all")?
+
+  /// The matrix the job runs over.
+  strategy: Strategy?
+
+  /// The concurrency group of the job.
+  concurrency: Concurrency?
+
+  /// The variables available to the steps of this job.
+  env: Mapping<String, Any>?
+
+  /// The outputs the job publishes to the jobs that need it.
+  outputs: Mapping<String, Any>?
+
+  /// The deployment environment the job runs in.
+  environment: (String | Environment)?
+
+  /// The defaults of the job's run steps.
+  defaults: Defaults?
+
+  /// The steps of the job, in order.
+  ///
+  /// A job that calls a reusable workflow has no steps, and says so by
+  /// leaving this out rather than by declaring an empty list.
+  steps: Listing<PantryWorkflow.Step>?
+
+  /// The reusable workflow this job calls, instead of running steps.
+  uses: String?
+
+  /// The inputs the called reusable workflow receives.
+  with: (String | *Mapping<String, Any>)?
+
+  /// The secrets the called reusable workflow receives.
+  secrets: (String | *Mapping<String, Any>)?
+
+  /// Whether a failure of the job fails the workflow.
+  `continue-on-error`: (Boolean | String)?
+}
+
+/// The matrix a job runs over.
+class Strategy {
+  matrix: Mapping<String, Any>
+  `fail-fast`: (Boolean | String)?
+  `max-parallel`: (Number | String)?
+}
+
+/// The concurrency group of a workflow or a job.
+class Concurrency {
+  group: String
+  `cancel-in-progress`: (Boolean | String)?
+  queue: String?
+}
+
+/// The deployment environment a job runs in.
+class Environment {
+  name: String
+  url: String?
+}
+
+/// The defaults of a job's run steps.
+class Defaults {
+  run: DefaultsRun?
+}
+
+/// The shell and working directory a job's run steps use by default.
+class DefaultsRun {
+  shell: String?
+  `working-directory`: String?
+}
+
+/// The events that trigger a workflow.
+///
+/// Every event GitHub offers is listed here, so that a workflow that grows a
+/// new trigger fails to compile until the event is typed, rather than
+/// rendering an event GitHub does not know.
+class On {
+  push: (*Push | RenderDirective)?
+  pull_request: (*PullRequest | RenderDirective)?
+  pull_request_target: (*PullRequest | RenderDirective)?
+  schedule: Listing<Schedule>?
+  workflow_dispatch: (*WorkflowDispatch | RenderDirective)?
+  workflow_call: (*WorkflowCall | RenderDirective)?
+  issues: (*Issues | RenderDirective)?
+  issue_comment: (*IssueComment | RenderDirective)?
+  workflow_run: (*WorkflowRun | RenderDirective)?
+  release: (*Release | RenderDirective)?
+  repository_dispatch: (*RepositoryDispatch | RenderDirective)?
+  create: (*BaseTrigger | RenderDirective)?
+  `delete`: (*BaseTrigger | RenderDirective)?
+}
+
+/// A trigger that is enabled without a single filter.
+///
+/// GitHub accepts a trigger written as a bare key (`workflow_dispatch:`) and
+/// one written as an empty mapping (`workflow_dispatch: {}`); the first is
+/// what a handwritten workflow looks like, so it is what this model writes.
+function bareTrigger(): RenderDirective = new RenderDirective { text = "" }
+
+/// A trigger that only filters on the activity type.
+class BaseTrigger {
+  types: Listing<String>?
+}
+
+/// The `push` trigger.
+class Push {
+  branches: Listing<String>?
+  `branches-ignore`: Listing<String>?
+  tags: Listing<String>?
+  `tags-ignore`: Listing<String>?
+  paths: Listing<String>?
+  `paths-ignore`: Listing<String>?
+}
+
+/// The `pull_request` and `pull_request_target` triggers.
+class PullRequest {
+  types: Listing<String>?
+  branches: Listing<String>?
+  `branches-ignore`: Listing<String>?
+  paths: Listing<String>?
+  `paths-ignore`: Listing<String>?
+}
+
+/// One entry of the `schedule` trigger.
+class Schedule {
+  cron: String
+}
+
+/// The `workflow_dispatch` trigger and the inputs it accepts.
+class WorkflowDispatch {
+  inputs: Mapping<String, WorkflowInput>?
+}
+
+/// The `workflow_call` trigger and the interface it exposes to its caller.
+class WorkflowCall {
+  inputs: Mapping<String, WorkflowInput>?
+  outputs: Mapping<String, WorkflowCallOutput>?
+  secrets: Mapping<String, WorkflowCallSecret>?
+}
+
+/// One input of a reusable workflow.
+class WorkflowInput {
+  description: String?
+  required: Boolean?
+  `default`: (String | Boolean | Number)?
+  type: String?
+  options: Listing<String>?
+}
+
+/// One output of a reusable workflow.
+class WorkflowCallOutput {
+  description: String?
+  value: Any
+}
+
+/// One secret a reusable workflow accepts.
+class WorkflowCallSecret {
+  description: String?
+  required: Boolean?
+}
+
+/// The `issues` trigger.
+class Issues {
+  types: Listing<String>?
+}
+
+/// The `issue_comment` trigger.
+class IssueComment {
+  types: Listing<String>?
+}
+
+/// The `workflow_run` trigger.
+class WorkflowRun {
+  workflows: Listing<String>
+  types: Listing<String>?
+  branches: Listing<String>?
+  `branches-ignore`: Listing<String>?
+}
+
+/// The `release` trigger.
+class Release {
+  types: Listing<String>?
+}
+
+/// The `repository_dispatch` trigger.
+class RepositoryDispatch {
+  types: Listing<String>?
+}
+
+output {
+  renderer = new YamlRenderer {
+    converters {
+      ["jobs[*].steps[*].uses"] = (it) -> ActionsLock.renderUses(it)
+      ["jobs[*].uses"] = (it) -> ActionsLock.renderUses(it)
+    }
+  }
+  text =
+    """
+    # Generated from Pkl. DO NOT EDIT.
+    \(super.text)
+    """
+}

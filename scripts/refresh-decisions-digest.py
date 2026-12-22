@@ -51,15 +51,15 @@ MAX_ORIENTATION_LINES = 120
 # measured digest, not tuned: each entry is one `- \`slug\` — title` line, so 20 entries
 # cost ~22 of the 120-line budget and leave the rest for the tree and the pointers.
 #
-# It is 13 now, and the four lines are the price of four new architecture
+# It is 12 now, and the five lines are the price of five new architecture
 # documents (the sync module boundary, #3747, the Protobuf toolchain spike,
 # #3753, the Protobuf contract gate, #3754, and the Protobuf backup audit,
-# #3779). The layer's ceiling is 120 and it was already at 120, so a document
-# that the tree names by name has nowhere to go: the ADR of 2026-10-15 chose
-# to trim the generator rather than raise the ceiling, and this is that trade.
-# The oldest of the recent decisions are still in `DIGEST-full.md` — the layer
-# names fewer of them, not none of them.
-ORIENTATION_RECENT = 13
+# #3779, and the workflow sources, #3881). The layer's ceiling is 120 and it
+# was already at 120, so a document that the tree names by name has nowhere to
+# go: the ADR of 2026-10-15 chose to trim the generator rather than raise the
+# ceiling, and this is that trade. The oldest of the recent decisions are
+# still in `DIGEST-full.md` — the layer names fewer of them, not none of them.
+ORIENTATION_RECENT = 12
 
 # How many tags the always-loaded layer names. The corpus carries 421 of them, and
 # the layer is read in every session — so it names the most-used ones and points at

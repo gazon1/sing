@@ -1,0 +1,412 @@
+//===----------------------------------------------------------------------===//
+// The shared workflow policy of this repository.
+//
+// Every workflow in this repository starts with a checkout, calls the same
+// three local Composite Actions, uploads artifacts and declares permissions
+// and concurrency. Those four things are what this module owns: the shape
+// every workflow shares, in one place, with the safe reading of it.
+//
+// The rule of the module is that the safe reading is the default and every
+// exception is a named function. A checkout does not leave a credential
+// behind; the workflows that fetch from or push to the private repository
+// ask for the credential explicitly. An artifact upload warns about a
+// missing file; the workflows that treat a missing file as a failure ask for
+// that explicitly too.
+//
+// The module owns no behavior of its own: it describes steps and job
+// settings, and the workflows say which ones they use.
+//
+// The tests of this module live in `.github/pkl/tests/Policy.test.pkl`.
+//===----------------------------------------------------------------------===//
+module sing.workflows.Policy
+
+import "@com.github.actions/Workflow.pkl" as PantryWorkflow
+
+import "Workflow.pkl" as WorkflowModel
+
+// ---------------------------------------------------------------------------
+// Checkout
+// ---------------------------------------------------------------------------
+
+/// A checkout of the repository that leaves no credential behind.
+///
+/// The credential `actions/checkout` writes into the local git config is the
+/// token of the run, and a step that runs code from the repository can read
+/// it. A workflow that does not fetch from or push to the repository does
+/// not need it, so it does not get it.
+function checkout(): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    uses = "actions/checkout"
+    with {
+      ["persist-credentials"] = false
+    }
+  }
+
+/// A checkout that leaves no credential behind and that the job addresses by
+/// name.
+///
+/// The name is what a later step refers to, so it is part of the step and not
+/// of the policy.
+function checkoutWithId(stepId: String(!isEmpty)): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    uses = "actions/checkout"
+    id = stepId
+    with {
+      ["persist-credentials"] = false
+    }
+  }
+
+/// A checkout that leaves no credential behind and that carries a display
+/// name.
+function checkoutWithName(stepName: String(!isEmpty)): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    name = stepName
+    uses = "actions/checkout"
+    with {
+      ["persist-credentials"] = false
+    }
+  }
+
+/// A checkout that leaves no credential behind and that runs only under a
+/// condition.
+function checkoutWithCondition(condition: String(!isEmpty)): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    uses = "actions/checkout"
+    `if` = condition
+    with {
+      ["persist-credentials"] = false
+    }
+  }
+
+/// A checkout of the repository that leaves no credential behind and carries
+/// the whole history.
+///
+/// The history is what a step that asks GitHub about an earlier commit needs
+/// (`git merge-base`, `git rev-list`), and it is what the ancestry guards of
+/// the release workflows read.
+function checkoutWithFullHistory(): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    uses = "actions/checkout"
+    with {
+      ["persist-credentials"] = false
+      ["fetch-depth"] = 0
+    }
+  }
+
+/// A checkout of the whole history that leaves no credential behind and that
+/// the job addresses by name.
+function checkoutWithFullHistoryAndId(stepId: String(!isEmpty)): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    uses = "actions/checkout"
+    id = stepId
+    with {
+      ["persist-credentials"] = false
+      ["fetch-depth"] = 0
+    }
+  }
+
+/// A checkout of the last commit only, that leaves no credential behind.
+///
+/// The shallow history is what a job that reads the current tree of another
+/// branch needs; it does not read the history of that branch.
+function checkoutWithShallowHistory(): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    uses = "actions/checkout"
+    with {
+      ["persist-credentials"] = false
+      ["fetch-depth"] = 1
+    }
+  }
+
+/// A checkout of a few paths only.
+///
+/// The paths are the ones the job reads; the rest of the repository is not
+/// fetched, and the sparse checkout is not in cone mode because the paths
+/// are files.
+function checkoutWithSparseCheckout(paths: String): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    uses = "actions/checkout"
+    with {
+      ["persist-credentials"] = false
+      ["sparse-checkout"] = paths
+      ["sparse-checkout-cone-mode"] = false
+    }
+  }
+
+/// A checkout of another ref, into another directory of the workspace.
+///
+/// The Pages publication reads the `gh-pages` branch next to the checkout
+/// of the source branch, so the two live side by side.
+function checkoutOfRef(ref: String(!isEmpty), path: String(!isEmpty)): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    uses = "actions/checkout"
+    with {
+      ["persist-credentials"] = false
+      ["ref"] = ref
+      ["path"] = path
+      ["fetch-depth"] = 1
+    }
+  }
+
+/// A checkout of another ref that keeps the credential.
+///
+/// The same narrow exception as `checkoutWithCredentials`, for the job that
+/// fetches from the repository after the checkout.
+function checkoutOfRefWithCredentials(ref: String(!isEmpty), path: String(!isEmpty)): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    uses = "actions/checkout"
+    with {
+      ["ref"] = ref
+      ["path"] = path
+      ["fetch-depth"] = 1
+    }
+  }
+
+/// A checkout that keeps the credential.
+///
+/// This is the narrow exception, and it exists for one reason: the job
+/// fetches from or pushes to the private repository, and `git` cannot do
+/// that without the credential. Every other workflow uses `checkout`.
+function checkoutWithCredentials(): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    uses = "actions/checkout"
+  }
+
+/// A checkout that keeps the credential and carries the whole history.
+///
+/// The same narrow exception as `checkoutWithCredentials`, for the jobs that
+/// fetch the history of the repository to read an earlier commit.
+function checkoutWithCredentialsAndFullHistory(): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    uses = "actions/checkout"
+    with {
+      ["fetch-depth"] = 0
+    }
+  }
+
+/// A checkout that keeps the credential and reads it from a token.
+///
+/// The narrow exception again: the job pushes a tag with an app token, and
+/// the checkout has to authenticate with that token rather than with the
+/// token of the run.
+function checkoutWithToken(token: String(!isEmpty)): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    uses = "actions/checkout"
+    with {
+      ["fetch-depth"] = 0
+      ["token"] = token
+    }
+  }
+
+// ---------------------------------------------------------------------------
+// The local Composite Actions
+// ---------------------------------------------------------------------------
+
+/// The Composite Action that installs the JDK and the Gradle cache policy.
+///
+/// The action owns the setup procedure; this is the call. The variant
+/// without a key is for the workflows that do not write the cache.
+function setupJvmGradle(): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    uses = "./.github/actions/setup-jvm-gradle"
+  }
+
+/// The Composite Action that installs the JDK and the Gradle cache policy,
+/// with the key that encrypts the configuration cache.
+function setupJvmGradleWithKey(cacheEncryptionKey: String(!isEmpty)): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    uses = "./.github/actions/setup-jvm-gradle"
+    with {
+      ["cache-encryption-key"] = cacheEncryptionKey
+    }
+  }
+
+/// The Composite Action that installs the JDK and the Gradle cache policy,
+/// with the key that encrypts the configuration cache and with the switch
+/// that turns both caches off.
+///
+/// The cold run is the one that proves the tree resolves from a fresh home,
+/// so the switch is an expression and not a constant here.
+function setupJvmGradleWithKeyAndColdCache(cacheEncryptionKey: String(!isEmpty), coldCache: String(!isEmpty)): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    uses = "./.github/actions/setup-jvm-gradle"
+    with {
+      ["cache-encryption-key"] = cacheEncryptionKey
+      ["cache-disabled"] = coldCache
+    }
+  }
+
+/// The Composite Action that installs the JDK and the Gradle cache policy,
+/// with the key that encrypts the configuration cache, with the switch that
+/// turns both caches off and under a condition.
+///
+/// The condition and the key belong to the same job: a job that skips the
+/// setup for one leg of its matrix still asks for the key on the legs that
+/// run.
+function setupJvmGradleWithKeyAndColdCacheIf(cacheEncryptionKey: String(!isEmpty), coldCache: String(!isEmpty), condition: String(!isEmpty)): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    uses = "./.github/actions/setup-jvm-gradle"
+    `if` = condition
+    with {
+      ["cache-encryption-key"] = cacheEncryptionKey
+      ["cache-disabled"] = coldCache
+    }
+  }
+
+/// The Composite Action that installs the JDK and the Gradle cache policy,
+/// with the key that encrypts the configuration cache and with the name the
+/// job shows in the log.
+function setupJvmGradleWithKeyAndName(stepName: String(!isEmpty), cacheEncryptionKey: String(!isEmpty)): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    name = stepName
+    uses = "./.github/actions/setup-jvm-gradle"
+    with {
+      ["cache-encryption-key"] = cacheEncryptionKey
+    }
+  }
+
+/// The Composite Action that installs the JDK and the Gradle cache policy,
+/// under a condition.
+///
+/// The condition is a fact of the job, not of the policy: the job that asks
+/// for a warm cache only when the run is not a cold one says so here.
+function setupJvmGradleIf(condition: String(!isEmpty)): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    uses = "./.github/actions/setup-jvm-gradle"
+    `if` = condition
+  }
+
+/// The Composite Action that installs the Android platform the build asks
+/// for.
+function setupAndroidSdk(): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    uses = "./.github/actions/setup-android-sdk"
+  }
+
+/// The Composite Action that installs the Android platform the build asks
+/// for, under a condition.
+function setupAndroidSdkIf(condition: String(!isEmpty)): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    uses = "./.github/actions/setup-android-sdk"
+    `if` = condition
+  }
+
+/// The Composite Action that installs the tooling the gates run with.
+function setupPythonTools(): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    uses = "./.github/actions/setup-python-tools"
+  }
+
+/// The Composite Action that installs the tooling the gates run with, with
+/// the name the job shows in the log.
+function setupPythonToolsWithName(stepName: String(!isEmpty)): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    name = stepName
+    uses = "./.github/actions/setup-python-tools"
+  }
+
+// ---------------------------------------------------------------------------
+// Artifacts
+// ---------------------------------------------------------------------------
+
+/// The upload of one artifact.
+///
+/// The description of the upload: what it is called, what it holds, how long
+/// it is kept and what a missing file means. The name of the step and the
+/// condition under which it runs belong to the job and are stated here too,
+/// because a step that the policy builds cannot be amended afterwards.
+class ArtifactUpload {
+  /// The name of the artifact, as GitHub shows it in the run.
+  artifactName: String(!isEmpty)
+
+  /// The paths of the files the artifact holds.
+  path: String(!isEmpty)
+
+  /// How long GitHub keeps the artifact, in days.
+  ///
+  /// Without it the retention of the repository applies, and the artifact is
+  /// kept as long as the repository says.
+  retentionDays: Int?
+
+  /// What a missing file means for the job.
+  ///
+  /// The default is a warning: an artifact that no step produced is a fact
+  /// about the run, and a gate that needs the file says so itself. The
+  /// exceptions are explicit: a job that treats the artifact as the evidence
+  /// of the run says `error`, and a job for which the artifact is a
+  /// convenience says `ignore`.
+  missing: "warn" | "error" | "ignore" = "warn"
+
+  /// The name of the step, as GitHub shows it in the log.
+  stepName: String?
+
+  /// The condition under which the step runs.
+  condition: String?
+}
+
+/// The upload of one artifact.
+function uploadArtifact(upload: ArtifactUpload): PantryWorkflow.Step =
+  new PantryWorkflow.Step {
+    name = upload.stepName
+    `if` = upload.condition
+    uses = "actions/upload-artifact"
+    with = uploadInputs(upload)
+  }
+
+/// The inputs of the upload, with the retention only when it is stated.
+local function uploadInputs(upload: ArtifactUpload): Mapping<String, String | Number | Boolean> =
+  if (upload.retentionDays == null)
+    new {
+      ["name"] = upload.artifactName
+      ["path"] = upload.path
+      ["if-no-files-found"] = upload.missing
+    }
+  else
+    new {
+      ["name"] = upload.artifactName
+      ["path"] = upload.path
+      ["if-no-files-found"] = upload.missing
+      ["retention-days"] = checkedRetention(upload.artifactName, upload.retentionDays)
+    }
+
+/// The retention of an artifact, checked.
+///
+/// A retention of zero days would delete the artifact before anything could
+/// read it, and a negative one is not a duration at all. The caller asks for
+/// the retention only when the artifact states one.
+local function checkedRetention(name: String, days: Int?): Int =
+  if (days == null)
+    throw("The artifact '\(name)' has no retention to check.")
+  else if (days < 1)
+    throw("The artifact '\(name)' needs a retention of at least one day, got \(days).")
+  else
+    days
+
+// ---------------------------------------------------------------------------
+// Permissions and concurrency
+// ---------------------------------------------------------------------------
+
+/// The permissions of a workflow that reads the repository and nothing else.
+///
+/// The default of a workflow is the token of the run with every scope that
+/// the repository grants it, so a workflow that says nothing says too much.
+/// This is the least privilege the repository can read under, and a job that
+/// needs more says so.
+function readOnlyPermissions(): PantryWorkflow.Permissions =
+  new PantryWorkflow.Permissions {
+    contents = "read"
+  }
+
+/// The concurrency of a workflow that runs once per ref.
+///
+/// The group is the prefix and the ref, so two runs of the same workflow on
+/// the same ref are the same group and cannot overlap. Whether a new run
+/// cancels the one in progress is the caller's decision: a workflow that
+/// publishes something does not cancel it, a workflow that only reports
+/// does.
+function perRefConcurrency(prefix: String(!isEmpty), cancelInProgress: Boolean): WorkflowModel.Concurrency =
+  new WorkflowModel.Concurrency {
+    group = "\(prefix)-${{ github.ref }}"
+    `cancel-in-progress` = cancelInProgress
+  }
+

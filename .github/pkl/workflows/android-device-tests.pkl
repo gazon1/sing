@@ -1,0 +1,628 @@
+amends "../lib/Workflow.pkl"
+
+import "../lib/Policy.pkl" as Policy
+
+name = "Android device tests"
+
+// The instrumentation tier — `:androidApp:connectedDebugAndroidTest` — is the one
+// verification surface that no CI job ran at all before this file. `docs/testing/android-tier-runbook.md`
+// recorded the consequence: 16 of 32 scenario-matrix cells are holes, and the android column
+// is `not-run` by normalisation rather than by measurement.
+//
+// Two tiers, because "the emulator adds roughly ten minutes" and "the tier never runs
+// between two nightlies" are both true, and only the second one is a defect.
+//
+// The cheap surfaces (static, JVM tests, both android compile legs) gate every PR and run
+// in minutes. The device tier stays out of the gate — an emulator is the flakiest part of
+// any Android CI — but it now answers one question on every pull request, for free of
+// the merge decision: does the app still start on a device?
+//
+// push to main   -> full instrumented suite
+// nightly cron   -> full instrumented suite
+// push v*        -> full instrumented suite
+// manual         -> full instrumented suite
+// PR labelled `run-device-tests` -> full instrumented suite
+// PR opened / updated        -> smoke tier: two classes, one of them advisory
+//
+// The smoke tier is two classes: `AppStartupTest`, which asserts the bypass reached the
+// build, that the app is not on the sign-in screen, and that the shell's tags reach the
+// accessibility tree, and `AndroidLocaleResourceTest`, which asserts the phone resolves
+// the app's bundle in the language the phone is set to. Six tests between them, one
+// activity launch each — cheap *after* the emulator is up, and the emulator is the cost
+// either way, which is why the smoke tier is advisory and the full tier is the one a
+// human asks for by adding a label.
+//
+// The two classes are not verdiced alike. The smoke is advisory and never blocks a
+// merge, because its question is about the machine; the locale class is blocking,
+// because its question is about the app — a phone that reads the bundle in the wrong
+// language is a defect, and a defect must not merge. The verdict comes from
+// `scripts/check-instrumented-class.py`.
+//
+// That verdict is not "the class ran": it is the class and the run read together.
+// A class that is missing from the report of a run that succeeded is a failure too
+// — the run was green and the check did not happen — and a device that never
+// finished the run is inconclusive, which is a warning about the machine and not
+// about the app.
+//
+// ADR `2026-10-20-android-instrumented-smoke-on-every-pr.md` records the trade-off.
+//
+// Maestro flows live in e2e.yml and are deliberately not merged in here: they need a
+// separate APK and a CLI install, and #150 settled that a failed nightly opens an issue
+// rather than blocking a merge. This file answers the narrower question — does the app
+// start, and do the Espresso assertions hold on a real device.
+on {
+  schedule {
+    // 03:00 UTC. Different hour from e2e.yml's 02:00 so the two emulator fleets do not
+    // compete for GitHub's concurrent-job budget on the same runner pool.
+    new {
+      cron = "0 3 * * *"
+    }
+  }
+  push {
+    branches {
+      "main"
+    }
+    tags {
+      "v*"
+    }
+  }
+  // Run on every push to main (smoke), full on tags
+  pull_request {
+    // `opened` and `synchronize` are the smoke tier; `labeled` is the full tier and
+    // only when the label is the one this workflow answers to. A PR that gets some
+    // other label must not start a second emulator fleet.
+    types {
+      "opened"
+      "synchronize"
+      "ready_for_review"
+      "labeled"
+    }
+    branches {
+      "main"
+    }
+  }
+  workflow_dispatch = module.bareTrigger()
+}
+
+permissions = Policy.readOnlyPermissions()
+
+concurrency {
+  // `github.workflow` is load-bearing, not decoration. This workflow and e2e.yml are
+  // two separate emulator fleets, but both used to land in one group —
+  // `emulator-<pr number>` on a pull_request, `emulator-<ref>` otherwise — and with
+  // `cancel-in-progress: true` for pull_request they cancelled each other rather
+  // than queueing. On PR 740 this workflow started, skipped its `plan` job for
+  // lacking the `run-device-tests` label, and cancelled the in-progress Maestro run:
+  // neither emulator workflow ran. Naming the workflow keeps each fleet its own
+  // group while still replacing a superseded run of itself on the same PR.
+  //
+  // `github.event.label.name` splits the two pull-request tiers apart. Without it a
+  // new push would land in the same group as the labelled run and cancel it — the
+  // authoritative run would die in favour of the advisory one, which is exactly the
+  // wrong way round. A labelled run and an automatic smoke run are different
+  // measurements, so they are different groups: each replaces only its own
+  // predecessor.
+  group = "emulator-${{ github.workflow }}-${{ github.event.label.name || 'auto' }}-${{ github.event.pull_request.number || github.ref }}"
+  `cancel-in-progress` = "${{ github.event_name == 'pull_request' }}"
+}
+
+jobs {
+  // Emits the build matrix in one place. Currently a single "free" APK, but when
+  // Free/Pro product flavors exist this is where the matrix is expanded — a PR
+  // gets Free only (fast), main/nightly gets both.
+  ["plan"] {
+    `if` = "github.event_name != 'pull_request' || (github.event.pull_request.base.ref == 'main' &&\n (github.event.label.name == null || github.event.label.name == 'run-device-tests'))"
+    `runs-on` = "ubuntu-24.04"
+    `timeout-minutes` = 5
+    outputs = new {
+      ["flavors"] = "${{ steps.p.outputs.flavors }}"
+      ["tier"] = "${{ steps.p.outputs.tier }}"
+      ["smoke_class"] = "${{ steps.p.outputs.smoke_class }}"
+      ["locale_class"] = "${{ steps.p.outputs.locale_class }}"
+    }
+    steps {
+      // The classes the smoke tier runs, named here so that the definition of
+      // the smoke lives in one place. A second copy of a class name in the
+      // step below would be a second place to change it, and the two would
+      // disagree the first time somebody widened the smoke.
+      //
+      // The first is the app-start smoke: advisory, and it never blocks a
+      // merge. The second reads the app's words on the device. It runs in the
+      // same emulator session as the smoke — the device is the cost, and
+      // the second class is free once it is up — and it is given a verdict
+      // of its own below, because the smoke is advisory and this one is
+      // not: a bundle the phone reads in the wrong language is a defect in
+      // the app, and a flaky emulator must not be the reason it merges.
+      // The tier, decided here and nowhere else.
+      //
+      // The label is read from the pull request's own payload rather than from
+      // `github.event.label.name`: the event that *adds* the label carries it,
+      // but a push to an already-labelled pull request carries the label in the
+      // pull request payload and not in the event's own `label` key. The
+      // question is "does this pull request ask for the full suite", and the
+      // pull request's labels are the answer to that question.
+      // PRs get free only (fast).  main/nightly/tags get both flavors when the
+      // pro variant is available — this job matrix is the single control point.
+      new {
+        id = "p"
+        run =
+"""
+          # PRs get free only (fast).  main/nightly/tags get both flavors when the
+          # pro variant is available — this job matrix is the single control point.
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/tags/v*)
+              flavors='["free","pro"]' ;;
+            *)
+              flavors='["free"]' ;;
+          esac
+          echo "flavors=$flavors" >> "$GITHUB_OUTPUT"
+
+          # The tier, decided here and nowhere else.
+          #
+          # The label is read from the pull request's own payload rather than from
+          # `github.event.label.name`: the event that *adds* the label carries it,
+          # but a push to an already-labelled pull request carries the label in the
+          # pull request payload and not in the event's own `label` key. The
+          # question is "does this pull request ask for the full suite", and the
+          # pull request's labels are the answer to that question.
+          tier=full
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            tier=smoke
+            if jq -e 'any(.pull_request.labels[]?; .name == "run-device-tests")' \\
+                 "$GITHUB_EVENT_PATH" >/dev/null; then
+              tier=full
+            fi
+          fi
+          echo "tier=$tier" >> "$GITHUB_OUTPUT"
+
+          # The classes the smoke tier runs, named here so that the definition of
+          # the smoke lives in one place. A second copy of a class name in the
+          # step below would be a second place to change it, and the two would
+          # disagree the first time somebody widened the smoke.
+          #
+          # The first is the app-start smoke: advisory, and it never blocks a
+          # merge. The second reads the app's words on the device. It runs in the
+          # same emulator session as the smoke — the device is the cost, and
+          # the second class is free once it is up — and it is given a verdict
+          # of its own below, because the smoke is advisory and this one is
+          # not: a bundle the phone reads in the wrong language is a defect in
+          # the app, and a flaky emulator must not be the reason it merges.
+          {
+            echo "smoke_class=com.singularity.todo.ui.AppStartupTest"
+            echo "locale_class=com.singularity.todo.i18n.AndroidLocaleResourceTest"
+          } >> "$GITHUB_OUTPUT"
+
+          """
+      }
+    }
+  }
+  // Job-level `uses:`, not a step: a reusable workflow is invoked from
+  // `jobs.<id>.uses`, and a step-level one is resolved as a local action and
+  // fails with "Can't find 'action.yml'". Results come back through
+  // `needs.setup-avd.outputs.*`, declared by the called workflow.
+  ["setup-avd"] {
+    needs {
+      "plan"
+    }
+    uses = "./.github/workflows/_setup-avd.yml"
+    with {
+      ["avd_name"] = "singularity-api36"
+      ["system_image"] = "system-images;android-36;google_apis;x86_64"
+      ["device"] = "pixel_6"
+    }
+  }
+  ["instrumented"] {
+    needs {
+      "plan"
+      "setup-avd"
+    }
+    `runs-on` = "ubuntu-24.04"
+    `timeout-minutes` = 60
+    // The device settings both tiers share. They are job-level because the two
+    // tiers are two steps that must not drift apart: a smoke that booted a
+    // different AVD or a different GPU mode would be answering a different
+    // question from the full run, and the difference would be invisible.
+    //
+    // `vars` rather than `env` for the GPU mode: the env context is not
+    // available to a job-level `env` block, so `env.EMULATOR_GPU_MODE` would
+    // have expanded to an empty string and left the emulator with `-gpu` and no
+    // argument. The repository variable is the same value without the question.
+    env {
+      // The AVD the emulator module boots. It defaults to "Medium_Phone",
+      // an AVD this workflow never creates — so without this the module
+      // would have booted the right binary against the wrong AVD, and the
+      // failure would have looked like a boot problem rather than a
+      // misnamed one.
+      ["AVD"] = "${{ needs.setup-avd.outputs.avd_name }}"
+      // Both workflows share EMULATOR_GPU_MODE via repo variable
+      // (default: swiftshader_indirect for instrumentation tests).
+      // ADR 2026-09-28-emulator-gfxstream-colorbuffer-segv records the crash
+      // that pinning `-gpu` invites; software rendering is the supported answer.
+      ["EMULATOR_EXTRA_FLAGS"] = "-no-window -gpu ${{ vars.EMULATOR_GPU_MODE || 'swiftshader_indirect' }} -no-audio -prop persist.sys.locale=ru-RU"
+      // The AVD was cold-created in the step above, so its boot budget is the
+      // image download's absence, not a warm snapshot's presence. 600s is the
+      // ceiling; `start_avd` returns EXIT_TIMEOUT the moment it is reached,
+      // rather than letting the job's own timeout kill the runner mid-boot and
+      // lose the emulator log.
+      ["EMULATOR_TIMEOUT"] = 600
+    }
+    steps {
+      // The id is what lets the steps below say "the checkout succeeded" —
+      // they run after a cancellation, and a runner with no checkout has no
+      // reports to index.
+      Policy.checkoutWithId("checkout")
+      // KVM has to be enabled on *this* runner, not on the runner that produced
+      // the AVD. The setup job enables it for itself; that enabling does not
+      // travel with a cache, and the two jobs run on different machines.
+      //
+      // Without this the emulator binary is found, the AVD is created, and the
+      // emulator then dies with "x86_64 emulation currently requires hardware
+      // acceleration! … This user doesn't have permissions to use KVM
+      // (/dev/kvm)" — a failure that reads like a missing emulator and is
+      // neither.
+      new {
+        name = "Enable KVM"
+        run =
+"""
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \\
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+          """
+      }
+      // Runners do not share a filesystem, so what `setup-avd` installed and created
+      // died with that job. These four paths and this key are the transport.
+      //
+      // The key and the SDK root are the producer's own outputs, read verbatim.
+      // They used to be re-assembled here out of `${{ env.ANDROID_HOME }}` and a
+      // hand-written key — and the `env` context does not carry the runner's own
+      // environment variables, so the paths expanded to `/system-images`,
+      // `/emulator` and `/platform-tools` at the filesystem root. The cache
+      // therefore restored nothing, and the job that depends on it finds no
+      // emulator binary. The provisioning step below covers that case.
+      new {
+        name = "Restore AVD and SDK cache"
+        uses = "actions/cache/restore"
+        with {
+          ["path"] = "${{ needs.setup-avd.outputs.sdk_root }}/system-images\n${{ needs.setup-avd.outputs.sdk_root }}/emulator\n"
+          ["key"] = "${{ needs.setup-avd.outputs.cache_key }}"
+          ["restore-keys"] = "${{ needs.setup-avd.outputs.cache_key_prefix }}\n"
+        }
+      }
+      // Matches every other workflow in this repository, so the JDK the DI graph is
+      // validated against is the same one here. `cache-read-only` outside main: a PR must
+      // not evict or poison the Gradle cache main depends on.
+      Policy.setupJvmGradleWithKey("${{ secrets.GRADLE_ENCRYPTION_KEY }}")
+      // The instrumented suite compiles the Android target, so the declared
+      // platform must exist before the first Gradle invocation.
+      Policy.setupAndroidSdk()
+      // One grouped redirect per file (SC2129). ANDROID_AVD_HOME is an
+      // environment variable, not an executable path, so it goes to
+      // GITHUB_ENV; the three tool directories go to GITHUB_PATH.
+      // ANDROID_AVD_HOME and SDK paths from setup-avd job output.
+      new {
+        name = "Set AVD environment"
+        run =
+"""
+          # One grouped redirect per file (SC2129). ANDROID_AVD_HOME is an
+          # environment variable, not an executable path, so it goes to
+          # GITHUB_ENV; the three tool directories go to GITHUB_PATH.
+          sdk_root="${{ needs.setup-avd.outputs.sdk_root }}"
+          echo "ANDROID_AVD_HOME=${{ needs.setup-avd.outputs.android_avd_home }}" >> "$GITHUB_ENV"
+          {
+            echo "$sdk_root/emulator"
+            echo "$sdk_root/platform-tools"
+            echo "$sdk_root/build-tools/37.0.0"
+          } >> "$GITHUB_PATH"
+
+          """
+      }
+      // The cache above is an optimisation, not a guarantee: an entry can be
+      // evicted, and the entry written before the paths were fixed holds nothing.
+      // This step is the guarantee — a no-op when the cache did its job, and a
+      // provisioning run when it did not. The producer runs the same script, so
+      // both sides agree on what "provisioned" means.
+      new {
+        name = "Ensure the emulator and the AVD are present"
+        env {
+          ["AVD_NAME"] = "${{ needs.setup-avd.outputs.avd_name }}"
+          ["SYSTEM_IMAGE"] = "${{ needs.setup-avd.outputs.system_image }}"
+          ["DEVICE"] = "${{ needs.setup-avd.outputs.device }}"
+          ["SDK_ROOT"] = "${{ needs.setup-avd.outputs.sdk_root }}"
+          ["ANDROID_AVD_HOME"] = "${{ needs.setup-avd.outputs.android_avd_home }}"
+        }
+        run = "python3 scripts/ci/provision-avd.py"
+      }
+      Policy.setupPythonToolsWithName("Set up the Python tooling")
+      // loguru, pydantic and click — the emulator module's own dependencies. The
+      // same action the static job uses, with the two linters it installs turned
+      // off: they are this repository's gates, not the emulator's, and this job
+      // runs none of them.
+      new {
+        name = "Create local.properties with Supabase credentials"
+        run =
+"""
+          cat > local.properties << 'EOF'
+          supabase.url=https://placeholder.supabase.co
+          supabase.anonKey=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBsYWNlaG9sZGVyIiwicm9sZSI6ImFub24iLCJpYXQiOjE2NDAxMDEwMDAwLCJleHAiOjE5NTU2NzUwMDAwfQ.placeholder
+          EOF
+
+          """
+      }
+      // `buildTimeSupabaseConfig()` reads BuildConfig.SUPABASE_URL / ANON_KEY via
+      // reflection and returns non-null only when both are set; without them the app
+      // opens on an auth screen that cannot initialise an anonymous session, and no
+      // UI assertion below can reach the shell it is about. Same placeholder block
+      // e2e.yml writes — these values are not credentials, and anonymous sign-in
+      // works offline without a server.
+      new {
+        name = "Instrumented smoke (advisory — never blocks a merge)"
+        id = "smoke"
+        `if` = "needs.plan.outputs.tier == 'smoke'"
+        `continue-on-error` = true
+        env {
+          ["GRADLE_ARGS"] = "-PTEST_AUTH_BYPASS=true -Pandroid.testInstrumentationRunnerArguments.class=${{ needs.plan.outputs.smoke_class }},${{ needs.plan.outputs.locale_class }}"
+        }
+        run = "python3 scripts/run-android-ui-tests.py"
+      }
+      // The whole device lifecycle is inside one command: acquire (booting the AVD
+      // if nothing is ready), build, verify the APK is this checkout's, run
+      // `:androidApp:connectedDebugAndroidTest`, and refuse to call it a pass if
+      // zero tests executed.
+      //
+      // `GRADLE_ARGS=-PTEST_AUTH_BYPASS=true` is not an optimisation. Without it
+      // `SingularityApp` installs the real auth repository, MainActivity lands on
+      // the sign-in screen, and `NavigationSmokeTest.app_launches_and_all_tabs_are_reachable`
+      // fails with "Today tab should be visible after cold start" — a message about
+      // the shell, caused by a screen in front of it. Measured locally on
+      // 2026-10-16: 3 of the 3 UI classes fail that way.
+      //
+      // The two steps below are the two tiers, and they are separate steps rather
+      // than one step with a conditional argument: the smoke is advisory and the
+      // full run is not, and that difference has to be visible in the step itself
+      // — in its name, and in whether it can fail the job.
+      // The smoke tier: the app-start class and the locale class, and it never
+      // blocks a merge — the locale class gets a verdict of its own, below.
+      //
+      // `continue-on-error: true` is what makes it advisory, and the name says so
+      // where a reader looks.
+      //
+      // The class filter is the standard instrumentation-runner argument, so the
+      // same Gradle task runs and only the named class is instrumented. If a
+      // future AGP stopped honouring it, the smoke would quietly become the full
+      // suite: slower, still correct, and the floor check below would still
+      // notice that the tier grew.
+      new {
+        name = "Instrumented tests"
+        id = "instrumented"
+        `if` = "needs.plan.outputs.tier == 'full'"
+        env {
+          ["GRADLE_ARGS"] = "-PTEST_AUTH_BYPASS=true"
+        }
+        run = "python3 scripts/run-android-ui-tests.py"
+      }
+      // The full tier: the whole instrumented suite, and it fails the job.
+      //
+      // It is declared before the verdict below because the verdict reads the
+      // outcome of the step that ran the tests, and the tier decides which of
+      // the two that is.
+      new {
+        name = "The locale class passed (blocking)"
+        `if` = "${{ always() && steps.checkout.outcome == 'success' }}"
+        run =
+"""
+          # The tier decides which step ran the tests: the smoke tier runs the
+          # smoke step and the full tier runs the instrumented one. The smoke
+          # step is soft (`continue-on-error`), so its OUTCOME is the honest
+          # one — a smoke that failed did fail, even though it does not block
+          # the merge.
+          ran="${{ steps.instrumented.outcome }}"
+          if [ "$ran" = "skipped" ]; then
+            ran="${{ steps.smoke.outcome }}"
+          fi
+          case "$ran" in
+            success) outcome=success ;;
+            failure) outcome=failed ;;
+            cancelled) outcome=cancelled ;;
+            skipped) outcome=not_run ;;
+            *) outcome=unknown ;;
+          esac
+
+          verdict=0
+          python3 scripts/check-instrumented-class.py check \\
+            --class "${{ needs.plan.outputs.locale_class }}" \\
+            --run-outcome "$outcome" || verdict=$?
+
+          case "$verdict" in
+            0)
+              echo "the locale class ran and passed"
+              ;;
+            2)
+              echo "::warning::the locale class did not run — the device did not finish the run ($outcome)"
+              ;;
+            *)
+              echo "::error::the locale class did not pass ($outcome)"
+              exit 1
+              ;;
+          esac
+
+          """
+      }
+      // The tier decides which step ran the tests: the smoke tier runs the
+      // smoke step and the full tier runs the instrumented one. The smoke
+      // step is soft (`continue-on-error`), so its OUTCOME is the honest
+      // one — a smoke that failed did fail, even though it does not block
+      // the merge.
+      // The verdict on the one class that reads the app's words on the device.
+      //
+      // The smoke above is advisory because its question is about the machine:
+      // "does the app still start on a device?" An emulator that answers badly
+      // is a flake, and a flake must not hold a merge. The locale class asks a
+      // different question — "does the phone resolve the bundle in the language
+      // the phone is set to?" — and a phone that resolves it in the wrong
+      // language is a defect in the app. A defect in the app must hold a merge.
+      //
+      // So the class runs in the same emulator session as the smoke (the device
+      // is the cost, the second class is free) and gets a verdict of its own.
+      // The verdict is read from the report the run left on disk, which is why
+      // this step runs even when the smoke step failed: a failing assertion is
+      // exactly the case this gate exists for, and the smoke's
+      // `continue-on-error` is what hid it from the job's own verdict.
+      //
+      // The verdict is about the class *and* about the run, and it needs both:
+      // a class that is absent from a green report is a check that did not
+      // happen, and a class that is absent from a report the device never
+      // finished writing is a device that said nothing. The run's outcome is
+      // what tells the two apart, so it is passed to the checker rather than
+      // left to be guessed from the report alone.
+      //
+      // Three verdicts, and they are not the same thing:
+      //
+      // 0 — the class ran and every test in it passed. The check passed.
+      // 1 — the class ran with a failed, errored or skipped test, or the
+      // class did not run and no device failure explains it. The check
+      // failed, and the pull request does not merge.
+      // 2 — the class did not run and the device did not finish the run. The
+      // check is inconclusive: the machine said nothing about the app, and
+      // a flaky emulator must not hold a merge hostage (ADR
+      // `2026-10-20-android-instrumented-smoke-on-every-pr.md`). It is a
+      // warning, and it is not a pass either — the floor check
+      // (`scripts/check-instrumented-test-floor.py`) is what catches a
+      // class that stopped running for good.
+      //
+      // A green X that means "nothing happened" is the failure this step
+      // exists to prevent: the check that guarantees the locale test ran must
+      // not be green when the locale test did not run.
+      new {
+        name = "Index the evidence of this run"
+        `if` = "${{ always() && steps.checkout.outcome == 'success' }}"
+        run =
+"""
+          # The tier decides which step ran the tests: the smoke tier runs
+          # the smoke step and the full tier runs the instrumented one, and
+          # the step that did not run is `skipped`. The smoke step is soft
+          # (`continue-on-error`), so its OUTCOME is the honest one — a smoke
+          # that failed did fail, even though it does not block the merge.
+          ran="${{ steps.instrumented.outcome }}"
+          if [ "$ran" = "skipped" ]; then
+            ran="${{ steps.smoke.outcome }}"
+          fi
+          case "$ran" in
+            success) outcome=passed ;;
+            failure) outcome=failed ;;
+            cancelled) outcome=cancelled ;;
+            skipped) outcome=not_run ;;
+            *) outcome=unknown ;;
+          esac
+          python3 scripts/test-evidence.py \\
+            --root . \\
+            --profile device \\
+            --task-outcome "$outcome" \\
+            --commit "${{ github.sha }}" \\
+            --run-id "${{ github.run_id }}" \\
+            --metadata "run_attempt=${{ github.run_attempt }}" \\
+            --metadata-file build/android-ui-results/environment.json \\
+            --summary \\
+            --out-dir build/android-ui-results/evidence
+
+          """
+      }
+      // The tier decides which step ran the tests: the smoke tier runs
+      // the smoke step and the full tier runs the instrumented one, and
+      // the step that did not run is `skipped`. The smoke step is soft
+      // (`continue-on-error`), so its OUTCOME is the honest one — a smoke
+      // that failed did fail, even though it does not block the merge.
+      // `always()` and not `!cancelled()`: the evidence of a cancelled run
+      // is part of what a reader needs, and the reporter has a `cancelled`
+      // outcome for precisely that. The guard is the checkout: a runner
+      // with no checkout has no reports to index.
+      // The index of what this run produced: the failing testcases, the
+      // diagnostics bundle of each one, and the environment they ran in.
+      //
+      // The environment is a file the runner writes (`environment.json`): the
+      // device, its API level, the APK and the commit. The workflow passes it
+      // on instead of retyping what the runner already knows, and the index
+      // prints it — a failure on an emulator and a failure on a phone are
+      // two different things, and a report that does not say which one it is
+      // describes nothing.
+      //
+      // The task outcome comes from the step that ran the tests: a run that
+      // failed is a failed task, and a failed task is not a set of failed
+      // testcases. The index keeps the two apart.
+      new {
+        name = "Check the instrumented suite's floor"
+        `if` = "${{ needs.plan.outputs.tier == 'full' && !cancelled() }}"
+        run = "python3 scripts/check-instrumented-test-floor.py"
+      }
+      // The floor of the instrumented suite.
+      //
+      // This tier runs on a schedule, on pushes to main and on demand — and a
+      // suite that runs on a schedule is a suite whose size nobody watches. A
+      // deleted test class leaves the run green, because the report lists the
+      // tests that are left. The floor is the record of what the tier used to
+      // be: five classes, nineteen tests, none skipped.
+      //
+      // It runs after the tests because it reads their report, and it runs even
+      // when the tests failed, because a failed run is exactly the run whose
+      // size is worth checking.
+      //
+      // Only in the full tier. The smoke tier ran two classes on purpose, so
+      // its report is below the floor by construction, and asking the floor about
+      // it would report the smoke as a regression of the suite.
+      new {
+        name = "Summarise the instrumented run (advisory)"
+        `if` = "${{ always() && steps.checkout.outcome == 'success' }}"
+        run =
+"""
+          python3 scripts/instrumented-run-summary.py \\
+            --tier "${{ needs.plan.outputs.tier }}" >> "$GITHUB_STEP_SUMMARY"
+
+          """
+      }
+      Policy.uploadArtifact(new Policy.ArtifactUpload {
+  artifactName = "android-instrumentation-reports-${{ github.run_id }}-${{ github.run_attempt }}"
+  path = "androidApp/build/reports/androidTests/\nandroidApp/build/outputs/androidTest-results/\nbuild/android-ui-results/environment.json\n"
+  retentionDays = 14
+  stepName = "Upload instrumentation reports"
+  condition = "${{ always() && steps.checkout.outcome == 'success' }}"
+})
+      Policy.uploadArtifact(new Policy.ArtifactUpload {
+  artifactName = "android-evidence-${{ github.run_id }}-${{ github.run_attempt }}"
+  path = "build/android-ui-results/evidence/"
+  retentionDays = 14
+  stepName = "Upload the evidence index"
+  condition = "${{ always() && steps.checkout.outcome == 'success' }}"
+})
+      Policy.uploadArtifact(new Policy.ArtifactUpload {
+  artifactName = "android-failure-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}"
+  path = "androidApp/build/diagnostics/"
+  retentionDays = 14
+  stepName = "Upload failure diagnostics"
+  condition = "${{ always() && steps.checkout.outcome == 'success' }}"
+})
+      Policy.uploadArtifact(new Policy.ArtifactUpload {
+  artifactName = "android-failure-logcat-${{ github.run_id }}-${{ github.run_attempt }}"
+  path = "build/android-ui-results/logcat.txt"
+  retentionDays = 14
+  stepName = "Upload failure logcat"
+  condition = "${{ always() && steps.checkout.outcome == 'success' }}"
+})
+      new {
+        name = "Open an issue when a nightly fails"
+        `if` = "failure() && github.event_name == 'schedule'"
+        env {
+          ["GH_TOKEN"] = "${{ github.token }}"
+          ["GH_REPO"] = "${{ github.repository }}"
+        }
+        run =
+"""
+          gh issue create \\
+            --title "Nightly Android instrumentation failed ($(date -u +%F))" \\
+            --body "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+          """
+      }
+    }
+  }
+}
