@@ -201,20 +201,6 @@ class PklCodegenPlugin : Plugin<Project> {
     }
 
     /**
-     * The identity of a JVM: its vendor and its version.
-     *
-     * The path of the installation is NOT part of it: a path is a property of
-     * the machine, and a build cache entry that carries it does not travel to
-     * the next machine. The identity travels, and it is what says whether the
-     * result of a build can be reused — two JVMs of the same vendor and the
-     * same version are treated as the same tool, and the ADR says so.
-     */
-    private fun identity(launcher: JavaLauncher): String {
-        val metadata = launcher.metadata
-        return "${metadata.vendor}:${metadata.languageVersion.asInt()}:${metadata.javaRuntimeVersion}"
-    }
-
-    /**
      * The generated Kotlin is registered as a source set of the consuming
      * module, and every Kotlin compilation of that module depends on the
      * generation.
@@ -278,7 +264,7 @@ class PklCodegenPlugin : Plugin<Project> {
         configuration: Action<T>,
     ): TaskProvider<T> = project.tasks.register(name, type, configuration)
 
-    private companion object {
+    internal companion object {
         const val EXTENSION_NAME = "pklCodegen"
         const val TOOLS_CONFIGURATION = "pklTools"
         const val TYPES_DIRECTORY = "types"
@@ -294,5 +280,19 @@ class PklCodegenPlugin : Plugin<Project> {
          * newer JVM runs them.
          */
         const val JAVA_VERSION = 21
+
+        /**
+         * The identity of a JVM: its vendor and its version.
+         *
+         * The path of the installation is NOT part of it: a path is a property of
+         * the machine, and a build cache entry that carries it does not travel to
+         * the next machine. The identity travels, and it is what says whether the
+         * result of a build can be reused — two JVMs of the same vendor and the
+         * same version are treated as the same tool, and the ADR says so.
+         */
+        internal fun identity(launcher: JavaLauncher): String {
+            val metadata = launcher.metadata
+            return "${metadata.vendor}:${metadata.languageVersion.asInt()}:${metadata.javaRuntimeVersion}"
+        }
     }
 }
