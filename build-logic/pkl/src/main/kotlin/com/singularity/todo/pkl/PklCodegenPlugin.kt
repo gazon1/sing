@@ -296,6 +296,3 @@ class PklCodegenPlugin : Plugin<Project> {
         }
     }
 }
-
-/** The identity of a JVM, exposed for build logic and tests without widening the plugin internals. */
-internal fun pklJvmIdentity(launcher: JavaLauncher): String = PklCodegenPlugin.identity(launcher)

@@ -385,6 +385,14 @@ internal object PklValues {
                             builder.append("\\$")
                         }
 
+                        '\u2028' -> {
+                            builder.append("\\u2028")
+                        }
+
+                        '\u2029' -> {
+                            builder.append("\\u2029")
+                        }
+
                         else -> {
                             val code = char.code
                             if (code < 0x20 || (code in 0x7F..0x9F)) {
