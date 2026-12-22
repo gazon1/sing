@@ -19,7 +19,26 @@ package com.singularity.todo.feature.agenda.domain.model
 fun Selector.heldBuckets(): Set<RelativeBucket> =
     when (this) {
         is Selector.DateBucket -> setOf(bucket)
+
         is Selector.AllOf -> children.flatMapTo(mutableSetOf()) { it.heldBuckets() }
+
         is Selector.AnyOf -> children.flatMapTo(mutableSetOf()) { it.heldBuckets() }
-        else -> emptySet()
+
+        is Selector.DateRange,
+        is Selector.Statuses,
+        is Selector.Priorities,
+        is Selector.Tags,
+        is Selector.Projects,
+        is Selector.Pinned,
+        is Selector.Completed,
+        is Selector.Overdue,
+        is Selector.Blocked,
+        is Selector.WorkflowState,
+        is Selector.FollowUp,
+        is Selector.Stagnant,
+        is Selector.Regexp,
+        is Selector.Not,
+        is Selector.Anything,
+        is Selector.TimeOfDay,
+        -> emptySet()
     }

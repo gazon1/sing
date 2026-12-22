@@ -172,8 +172,29 @@ sealed interface ProposalItemKind {
         get() =
             when (this) {
                 is AddTags -> names.toSet()
+
                 is SetTaskTags -> tagIds.toSet()
-                else -> emptySet()
+
+                is SetTaskField,
+                is RemoveTags,
+                is AddChecklistItems,
+                is AddSubtasks,
+                is AddTimeEntries,
+                is SetNoteField,
+                is SetNoteFields,
+                is SetProjectField,
+                is SetTagField,
+                is CreateTag,
+                is CreateTask,
+                is CreateProject,
+                is CreateNote,
+                is DeleteNote,
+                is ExtractActions,
+                is DeleteTask,
+                is DeleteProject,
+                is DeleteTag,
+                is Unknown,
+                -> emptySet()
             }
 
     /**
