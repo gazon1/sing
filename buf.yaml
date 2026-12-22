@@ -2,13 +2,13 @@
 #
 # ONE workspace, at the root of the repository, over ONE module: `proto`.
 # The module is the versioned schema directory the contract lives in —
-# `proto/sync/v1/` today, `proto/sync/v2/` when the contract grows a version.
+# `proto/sync/v1/` and `proto/backup/v1/`, with independently versioned packages.
 # The directory is versioned in the PATH, not in a file name, because a file
 # name cannot be changed without the change looking like a deletion.
 #
 # The source of truth is Git, not a registry: the breaking-change gate
-# compares this workspace against the merge-base of the default branch. No BSR
-# account, no service, no second copy of the schema anywhere.
+# compares this workspace against the merge-base of the default branch and
+# every distinct schema in the supported release window. No BSR account or service.
 #
 # The CLI version is pinned in `mise.toml`, so the local run and the CI run of
 # the same command use the same bytes.
@@ -42,3 +42,11 @@ breaking:
     - WIRE
     - FIELD_NO_DELETE_UNLESS_NAME_RESERVED
     - ENUM_VALUE_NO_DELETE_UNLESS_NAME_RESERVED
+    # Backup's strict reader refuses unknown fields, so archived fields must
+    # remain readable even when a field number and name would be reserved.
+    - FIELD_NO_DELETE
+  ignore_only:
+    FIELD_NO_DELETE:
+      - proto/sync
+      # The general WIRE fixture matrix exercises Sync's reservation policy.
+      - buf/fixture/v1

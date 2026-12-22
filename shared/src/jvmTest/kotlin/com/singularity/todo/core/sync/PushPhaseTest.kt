@@ -395,6 +395,141 @@ class PushPhaseTest {
 
     // ─── deferOrDeadLetter ───────────────────────────────────────────────────
 
+    // ─── The server refuses to resurrect a deleted profile ──────────────────
+
+    /**
+     * A patch the server refused because its profile is gone is **shelved**, not
+     * retried.
+     *
+     * `profile_deleted` is terminal: the profile id is never given back, so the
+     * patch can never be delivered. The branch that reads the code sits before the
+     * retriable one, so a patch that has never failed before is shelved on the
+     * first refusal — it is not deferred with a backoff and it is not left to
+     * spend the retry budget.
+     *
+     * The row is a **profile document**, so it lives in the account scope: its
+     * scope is not the plan's scope, and the shelf must still file it under the
+     * row's own owner and profile. A shelf that filed it under the plan's scope
+     * would file an account's work under one of its profiles.
+     */
+    @Test
+    fun `a patch refused with profile_deleted is shelved and not retried`() =
+        runTest {
+            val api = FakeSyncApiClient()
+            val outbox = FakeSyncOutboxDao()
+            val dead = FakeSyncDeadLetterDao()
+            val shadow = FakeSyncShadowDao()
+            val (p, phaseScope) = phase(api, outbox = outbox, deadLetter = dead, shadow = shadow)
+
+            val row =
+                SyncOutboxEntity(
+                    patchId = "p1",
+                    ownerId = "owner-push",
+                    profileId = "",
+                    entityId = "profile-1",
+                    entityType = DocType.Profile.key,
+                    payload =
+                        StableJson.encodeToString(
+                            DeltaPatch(
+                                patchId = "p1",
+                                entityId = "profile-1",
+                                entityType = DocType.Profile,
+                                baseVersion = 0,
+                            ),
+                        ),
+                    createdAt = 1L,
+                    attempts = 0,
+                )
+            outbox.insert(row)
+
+            // The shadow of the queued patch, in the row's own scope.
+            shadow.upsert(
+                SyncShadowEntity(
+                    ownerId = "owner-push",
+                    profileId = "",
+                    entityType = DocType.Profile.key,
+                    entityId = "profile-1",
+                    confirmedJson = "{}",
+                    inFlightJson = "{\"name\":\"home\"}",
+                    inFlightPatchId = "p1",
+                ),
+            )
+
+            api.pushResponses.addLast(
+                BatchPushResponse(
+                    listOf(
+                        PatchResult(
+                            "p1",
+                            ok = false,
+                            conflict = true,
+                            error = SyncProtocol.PROFILE_DELETED,
+                        ),
+                    ),
+                ),
+            )
+
+            val result = p.push()
+            advanceUntilIdle()
+            phaseScope.close()
+
+            val ok = assertIs<PhaseResult.Ok<PushSummary>>(result)
+            assertEquals(1, ok.value.failed)
+            assertEquals(0, ok.value.succeeded)
+
+            // Shelved, under the row's own scope.
+            assertEquals(1, dead.rows.size)
+            assertEquals(SyncProtocol.PROFILE_DELETED, dead.rows.first().lastError)
+            assertEquals("owner-push", dead.rows.first().ownerId)
+
+            // The outbox row is gone: the patch is not offered again.
+            assertEquals(0, outbox.rows.size, "a refused-forever patch must not stay on the queue")
+
+            // The in-flight marker is released under the row's scope, and the
+            // confirmed state — what the server really holds — is kept.
+            val shadowRow = shadow.state("owner-push", "", DocType.Profile.key, "profile-1")
+            assertNull(shadowRow?.inFlightPatchId, "the in-flight marker must be released")
+            assertEquals("{}", shadowRow?.confirmedJson, "the confirmed state must survive")
+        }
+
+    /**
+     * A refusal that is *not* `profile_deleted` and is not retriable keeps its own
+     * meaning: it is shelved as a terminal rejection too, under its own reason.
+     *
+     * The branch that reads the code must not swallow the other terminal errors —
+     * the codes the server already refused with keep their own meaning, and the
+     * shelf says which one it was.
+     */
+    @Test
+    fun `another terminal error is shelved under its own reason`() =
+        runTest {
+            val api = FakeSyncApiClient()
+            val outbox = FakeSyncOutboxDao()
+            val dead = FakeSyncDeadLetterDao()
+            val shadow = FakeSyncShadowDao()
+            val (p, phaseScope) = phase(api, outbox = outbox, deadLetter = dead, shadow = shadow)
+
+            outbox.insert(outboxRow("p1"))
+            api.pushResponses.addLast(
+                BatchPushResponse(
+                    listOf(PatchResult("p1", ok = false, error = SyncProtocol.NOT_FOUND)),
+                ),
+            )
+
+            val result = p.push()
+            advanceUntilIdle()
+            phaseScope.close()
+
+            val ok = assertIs<PhaseResult.Ok<PushSummary>>(result)
+            assertEquals(1, ok.value.failed)
+            assertEquals(1, dead.rows.size, "a terminal refusal is shelved")
+            assertEquals(
+                SyncProtocol.NOT_FOUND,
+                dead.rows.first().lastError,
+                "the shelf says which refusal it was",
+            )
+            assertEquals(0, outbox.rows.size)
+        }
+
     /**
      * Exhausted patches are moved to the dead-letter store, not deleted.
      * The in-flight shadow marker is released so the confirmed state is preserved.

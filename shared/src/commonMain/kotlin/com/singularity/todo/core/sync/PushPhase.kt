@@ -326,6 +326,28 @@ internal class PushPhase(
                     succeeded++
                 }
 
+                // The profile this patch belongs to is gone on the server, and the
+                // server's tombstone is final: the id is never given back, so the
+                // patch can never be delivered. Retrying it would ask the same
+                // question and get the same answer, so the patch is set aside in the
+                // dead letter store — visible to a human, not destroyed — instead of
+                // being retried until the budget runs out.
+                //
+                // The change itself is the user's, and the profile it belongs to is
+                // not there any more. What the device does with that is the product
+                // question of #3550; what this does is stop the patch from haunting
+                // the outbox forever.
+                result.error == SyncProtocol.PROFILE_DELETED -> {
+                    // A terminal refusal, filed the way every terminal refusal is
+                    // filed: under the `reject:` key, in one transaction with the
+                    // queue, and never offered to the server again. A plain-keyed
+                    // shelf row would be **returnable** — the next reachable cycle
+                    // would put it back on the queue and the server would refuse it
+                    // again, for as long as the profile stays gone.
+                    shelveTerminalRejection(result, patch, pending, activeScope, claimToken)
+                    failed++
+                }
+
                 result.isRetriable -> {
                     // The row is NOT deleted here. A retriable failure defers the
                     // patch: `deferOrDeadLetter` updates it in place (attempts + 1,
@@ -362,7 +384,7 @@ internal class PushPhase(
      *
      * A terminal rejection: the server said this change will not be accepted as it
      * stands (`too_old`, `not_found`, `shadow_mismatch`, `too_large`,
-     * `field_not_writable`, `row_unavailable`). It is not retried — the same bytes
+     * `field_not_writable`, `row_unavailable`, `profile_deleted`). It is not retried — the same bytes
      * would be refused again — and it is not thrown away either: the payload, the
      * owner, the profile and the reason are filed on the shelf, where the user can
      * find the change and decide what to do with it. The row is not returned to the

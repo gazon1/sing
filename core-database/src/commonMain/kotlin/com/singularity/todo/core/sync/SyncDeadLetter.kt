@@ -634,7 +634,14 @@ interface SyncDeadLetterDao : SyncLifetimeQueries {
         }
     }
 
-    /** A retry-budget exhaustion transfers the claimed patch atomically in the other direction. */
+    /**
+     * A retry-budget exhaustion transfers the claimed patch atomically in the other direction.
+     *
+     * The transfer is one transaction, so the three stores cannot end up half moved. The
+     * order of the statements is the shelf, then the marker, then the queue: the shelf is
+     * where the patch becomes durable, the marker says that nothing is in flight, and the
+     * queue is the last copy of the user's work until the shelf holds it.
+     */
     @Transaction
     suspend fun shelveOutbound(
         failed: SyncDeadLetterEntity,
@@ -650,8 +657,8 @@ interface SyncDeadLetterDao : SyncLifetimeQueries {
             failed.matches(queued) && queued.claimToken == claimToken && acceptsOutboundScope(scope) &&
                 (existing == null || existing.matches(queued))
         if (canMove) {
-            shadowDao.release(failed.ownerId, failed.profileId, failed.entityType, failed.entityId, failed.patchId)
             insert(failed)
+            shadowDao.release(failed.ownerId, failed.profileId, failed.entityType, failed.entityId, failed.patchId)
             outboxDao.delete(failed.patchId)
         }
         return canMove
@@ -717,6 +724,7 @@ interface SyncDeadLetterDao : SyncLifetimeQueries {
             failed.entityType,
             failed.entityId,
         )
+        insert(failed.copy(patchId = key))
         shadowDao.release(
             failed.ownerId,
             failed.profileId,
@@ -724,7 +732,6 @@ interface SyncDeadLetterDao : SyncLifetimeQueries {
             failed.entityId,
             failed.patchId,
         )
-        insert(failed.copy(patchId = key))
         outboxDao.delete(failed.patchId)
         return true
     }

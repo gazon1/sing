@@ -122,8 +122,6 @@ class BackupImporter(
      */
     private val unitOfWork: UnitOfWork,
 ) : ArchiveImporter {
-    private val json = StableJson
-
     /**
      * Restores the archive, and the changes that follow it.
      *
@@ -158,12 +156,14 @@ class BackupImporter(
             BackupDomain.validateManifest(manifest, payloadBytes).getOrThrow()
 
             // 4. Decode payload — route by explicit manifest metadata, never guess.
-            val payload: BackupPayload = BackupPayloadReader.decode(manifest, payloadBytes)
+            //
+            // The reader hands back a payload that is already migrated: the
+            // migration belongs to the reader, which knows the encoding the
+            // payload was in and what the chain makes of its rows. The
+            // importer applies rows; it does not decide what shape they are.
+            val migrated: BackupPayload = BackupPayloadReader.decode(manifest, payloadBytes)
 
-            // 5. Apply migrations if needed
-            val migrated = migratePayload(payload, payloadBytes)
-
-            // 6. The manifest's counts against the payload's own rows.
+            // 5. The manifest's counts against the payload's own rows.
             //
             // The manifest says how many rows of each kind the archive
             // carries, and the payload is the rows. The two have to agree: an
@@ -172,7 +172,7 @@ class BackupImporter(
             // it was found.
             BackupDomain.validateCounts(manifest, migrated)
 
-            // 7. Fail-closed validation of the whole chain BEFORE any write.
+            // 6. Fail-closed validation of the whole chain BEFORE any write.
             //
             // The base is already decoded and migrated above. The changes are
             // decoded and migrated here, outside the transaction, so a corrupt
@@ -181,13 +181,9 @@ class BackupImporter(
             // shortcut: validation is structural/decode only; per-row constraints
             // are still enforced at apply time, upgrade when per-row pre-checks
             // become a requirement.
-            val decodedChanges =
-                options.entries.map { entry ->
-                    val delta = json.decodeFromString(BackupDelta.serializer(), entry.decodeToString())
-                    migratePayload(delta.payload, json.encodeToString(delta.payload).encodeToByteArray())
-                }
+            val decodedChanges = options.entries.map { BackupPayloadReader.decodeDelta(manifest, it) }
 
-            // 8. The base, and the changes that follow it.
+            // 7. The base, and the changes that follow it.
             //
             // The base goes in first and the changes go in after it, in order.
             // Both go in through the same path: a change carries whole rows, and
