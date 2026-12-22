@@ -321,6 +321,16 @@ object SyncProtocol {
     const val ROW_UNAVAILABLE = "row_unavailable"
 
     /**
+     * The profile this patch belongs to has been deleted on the server.
+     *
+     * The server holds the tombstone, and a tombstone is final: the profile id is
+     * never given back, so a patch that targets it can never be delivered. The
+     * client shelves the patch in the dead letter store instead of retrying it —
+     * a retry would ask the same question and get the same answer.
+     */
+    const val PROFILE_DELETED = "profile_deleted"
+
+    /**
      * The server refused the whole batch because its protocol version is not one the
      * server accepts.
      *
@@ -365,6 +375,7 @@ object SyncProtocol {
             TOO_LARGE,
             FIELD_NOT_WRITABLE,
             ROW_UNAVAILABLE,
+            PROFILE_DELETED,
         )
 }
 

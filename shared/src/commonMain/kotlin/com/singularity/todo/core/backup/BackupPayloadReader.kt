@@ -37,14 +37,120 @@ internal object BackupPayloadReader {
         manifest: BackupManifest,
         payloadBytes: ByteArray,
     ): BackupPayload {
+        if (manifest.payloadKind != "full") {
+            throw BackupPayloadError.MalformedManifest("the archive does not contain a full snapshot")
+        }
         val payload =
             when (manifest.payloadEncoding) {
                 BackupPayloadEncoding.JSON -> decodeJsonPayload(manifest, payloadBytes)
                 BackupPayloadEncoding.PROTOBUF -> decodeProtobufPayload(manifest, payloadBytes)
             }
         requireSameRowShape(manifest, payload)
-        return payload
+        return migrateBase(manifest, payload, payloadBytes)
     }
+
+    /** The authenticated base manifest determines the encoding of every frame in its chain. */
+    fun decodeDelta(
+        manifest: BackupManifest,
+        bytes: ByteArray,
+    ): BackupPayload {
+        val delta =
+            if (manifest.payloadEncoding == BackupPayloadEncoding.PROTOBUF &&
+                manifest.payloadSchemaVersion > BackupFormat.LEGACY_PROTOBUF_SCHEMA_VERSION
+            ) {
+                // The delta is a Protobuf payload, and it is migrated exactly
+                // like a Protobuf base is: the same chain, on the same
+                // content. A delta that was written by an older build carries
+                // rows of an older shape, and the chain is what takes them to
+                // this build's shape. Skipping it here is what left an old
+                // delta applied to a migrated base — rows of two shapes in one
+                // account.
+                BackupPayloadProtobuf.decodeDelta(bytes, manifest.payloadSchemaVersion)
+            } else {
+                decodeJsonDelta(bytes)
+            }
+        requireSameRowShape(manifest, delta)
+        return migratePayload(delta.payload, canonicalJson(delta.payload))
+    }
+
+    /**
+     * The chain is one shape.
+     *
+     * The manifest names the shape of the rows the archive carries, and every
+     * frame of the chain carries rows of that shape: the base, and every
+     * change that follows it. A change of another shape is a change of
+     * another archive — one that was written by another build, or one that
+     * was assembled by hand — and applying it to this archive is a restore
+     * that mixes two accounts: the rows of one shape on top of the rows of
+     * another.
+     *
+     * The version is not guessed and not fixed up. The reader cannot know
+     * which of the two numbers is the right one, and a reader that picked one
+     * would restore the rows of an archive it cannot describe. So the two
+     * numbers are compared, and an archive whose change disagrees with its
+     * manifest is refused — by the version it names, before the migration and
+     * before a single row of it is written.
+     *
+     * The change has to agree with itself as well: the shape it names and the
+     * shape its rows carry are one fact said twice, and a change whose two
+     * numbers differ does not hold together either.
+     */
+    private fun requireSameRowShape(
+        manifest: BackupManifest,
+        delta: BackupDelta,
+    ) {
+        if (manifest.schemaVersion != delta.schemaVersion) {
+            throw BackupPayloadError.SchemaVersionMismatch(manifest.schemaVersion, delta.schemaVersion)
+        }
+        if (delta.schemaVersion != delta.payload.schemaVersion) {
+            throw BackupPayloadError.SchemaVersionMismatch(delta.schemaVersion, delta.payload.schemaVersion)
+        }
+    }
+
+    /**
+     * The payload of a Protobuf archive, migrated like every other payload.
+     *
+     * The bytes of a Protobuf payload are not a document the migration chain
+     * can walk — the chain is a chain of changes to a JSON document — so the
+     * content the chain works on is the decoded payload, written as JSON. The
+     * rows are the rows the chain is about, and how they were written is not
+     * the chain's business: a JSON payload and a Protobuf payload that hold
+     * the same rows come out of the chain the same.
+     */
+    private fun migrateBase(
+        manifest: BackupManifest,
+        payload: BackupPayload,
+        payloadBytes: ByteArray,
+    ): BackupPayload =
+        migratePayload(
+            payload,
+            when (manifest.payloadEncoding) {
+                // A JSON payload is already the document the chain walks: the
+                // bytes it came in are the bytes the chain reads.
+                BackupPayloadEncoding.JSON -> payloadBytes
+
+                BackupPayloadEncoding.PROTOBUF -> canonicalJson(payload)
+            },
+        )
+
+    /**
+     * The payload's content, as the migration chain reads it.
+     *
+     * The content is the decoded payload — the rows — and not the bytes it
+     * arrived in: two archives that hold the same rows are the same payload,
+     * and a migration that depends on how they were written is a migration
+     * that says one thing about a JSON payload and another about a Protobuf
+     * one.
+     */
+    private fun canonicalJson(payload: BackupPayload): ByteArray =
+        json.encodeToString(BackupPayload.serializer(), payload).encodeToByteArray()
+
+    private fun decodeJsonDelta(bytes: ByteArray): BackupDelta =
+        try {
+            json.decodeFromString<BackupDelta>(bytes.decodeToString())
+        } catch (failure: IllegalArgumentException) {
+            throw BackupPayloadError.MalformedPayload("the delta is not a JSON payload", failure)
+        }
 
     /**
      * The manifest and the payload have to say the same thing about the rows.
@@ -149,12 +255,14 @@ internal object BackupPayloadReader {
         manifest: BackupManifest,
         payloadBytes: ByteArray,
     ): BackupPayload {
-        if (manifest.payloadSchemaVersion != BackupFormat.protobuf_schema_version) {
+        if (manifest.payloadSchemaVersion !in
+            BackupFormat.LEGACY_PROTOBUF_SCHEMA_VERSION..BackupFormat.protobuf_schema_version
+        ) {
             throw BackupPayloadError.UnsupportedPayloadSchemaVersion(
                 manifest.payloadSchemaVersion,
                 BackupFormat.protobuf_schema_version,
             )
         }
-        return BackupPayloadProtobuf.decode(payloadBytes)
+        return BackupPayloadProtobuf.decode(payloadBytes, manifest.payloadSchemaVersion)
     }
 }

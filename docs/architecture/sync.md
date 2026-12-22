@@ -549,6 +549,94 @@ mechanism worth building. A type added from now on brings its own recovery.
 
 See ADR `2026-12-18-the-pull-cursor-holds-at-an-event-this-build-cannot-read`.
 
+## The server refuses to resurrect a deleted profile
+
+A profile's deletion travels as a document in the **account scope** (ADR
+`2026-12-16-the-profile-deletion-travels-as-a-document-at-account-scope`), so the
+tombstone is the profile's own row in `sync_profiles` with `deleted_at` set, and a
+device working in another profile still learns about it.
+
+Recording the tombstone is not the same as honouring it. `sync_batch_apply` reads the
+tombstone **before it applies anything**: the profile a patch is about is the patch's
+entity for a `profile` patch and the patch's scope for every other type, and the row
+`(owner_id, id = that profile, profile_id = '')` is read from `sync_profiles`.
+
+- A patch that targets a deleted profile is **refused**: `ok: false`,
+  `conflict: true`, `error: 'profile_deleted'`, counted in `failed`. The refusal is
+  per patch, so one dead namespace does not hold up the patches for the namespaces
+  that are alive.
+- A patch whose every operation is a **real deletion** is still let through: the
+  rows of a deleted profile are cleaned up by their own deletions, and refusing
+  those would leave content under a namespace nobody can reach. A real deletion
+  names the field `deletedAt`, **sets a value**, and the value is **a date the
+  server can read**: the server turns the operation's value into the row's typed
+  `deleted_at`, and `sync_to_millis` returns NULL for a value it cannot read — an
+  operation with no value at all, an empty string, a string that is not a date. Such
+  an operation deletes nothing: an operation with no value writes an empty tombstone
+  over the one the server holds, and a value that is not a date leaves a row with no
+  tombstone at all — a **live row in a dead namespace**, which is the resurrection
+  itself. A patch with no operations at all is not a cleanup either — it deletes
+  nothing. The value is read with `sync_to_millis`, the same function that fills the
+  column, so one parser of a timestamp answers for both.
+- On the client `profile_deleted` is a **terminal error** — it is in
+  `SyncProtocol.TERMINAL_ERRORS`, so `PatchResult.isRetriable` is false for it.
+  `PushPhase` reads the code before the retriable branch and moves the patch to the
+  dead-letter store. The move is **ordered**: the dead-letter row is written first,
+  then the in-flight shadow is released under the **row's** scope, and only then is
+  the outbox row deleted. The three stores are not one transaction, so the order is
+  what makes the move safe — nothing is given up before the patch is in a durable
+  place. A shelf write that fails leaves the queue row and the in-flight marker
+  untouched, and the next cycle shelves the patch again (the shelf's insert is keyed
+  by the patch id, so the repeat lands on the same row rather than a second one).
+  A patch may therefore be on both sides for a while — the queue and the shelf hold
+  it at the same time. That duplication is acceptable: it is the price of not
+  throwing the work away, and the next cycle settles it. What is not acceptable is
+  the patch being lost, or one patch id holding two rows on the shelf — the shelf's
+  key is the patch id, so a patch has exactly one row there.
+  The work is visible to a human and is not retried until the retry budget runs out.
+  The shelf keeps what a recovery surface will need: the patch id, the owner, the
+  reason the server refused, and the payload — the patch itself, with the profile it
+  belongs to. No replay is implemented here; putting a shelved patch back is
+  follow-up work (#3550).
+- The shelved patch keeps the profile it was queued under. A patch that says nothing
+  about its scope — a patch queued before the scope was a field of the patch — gets
+  the scope of the outbox row it is shelved from, so the shelf never holds a patch
+  that has lost the profile it belongs to. A patch that names its own scope keeps
+  it.
+
+**The account's writes are serialized.** `sync_batch_apply` takes the owner advisory
+lock that `sync_profile_snapshot` takes, and holds it until its transaction ends.
+The refusal needs it: the tombstone read is an answer about the account's state,
+and an answer taken while another write of that account is still running is not an
+answer about the account. With the lock, a deletion of a profile and a write into
+its namespace are ordered against each other, and the snapshot's `boundaryLsn` stays
+a commit watermark. The lock is taken after the authentication and the format
+checks, which are about the request, and before the tombstone read, the idempotency
+read and the first write, which are about the account. It was given to the function
+by ADR `2026-12-18-the-owner-lock-serializes-sync-writes-and-the-profile-snapshot`
+and dropped again when the compatibility migration re-created the function; the
+tombstone migration restores it.
+
+The guarantee is server-side on purpose: a rule that depended on every device having
+already learned about the deletion would not be a guarantee at all.
+
+**The snapshot tells the truth about the tombstone.** The tombstone of a profile is
+the server's own column, `sync_profiles.deleted_at`. The document's own `deletedAt`
+is the client's statement about it, and the two can disagree — the document is
+merged per field, so a client that wrote an empty `deletedAt`, or one that is not a
+date at all, leaves the document saying something the column does not say. The
+snapshot answers from the column: when `deleted_at` is set, the snapshot says so, in
+the server's own rendering of the instant, whatever the document says. That
+rendering is a **UTC ISO-8601 instant** (`YYYY-MM-DDTHH:MM:SS.mmmZ`), and it is
+the contract: the snapshot does not echo the string the document happened to carry.
+The client reads `deletedAt` as an instant and asks only whether it is there, so
+the rendering is a representation and not a value — and the client must not come to
+depend on the shape of it. A live profile is unchanged — the snapshot adds nothing to
+it. Without this, a document that hid the tombstone made the snapshot hand the
+client a deleted profile as a live one, and the client writes such a profile back.
+
+See ADR `2026-12-21-the-server-refuses-to-resurrect-a-deleted-profile`.
+
 ## Sync columns as @Embedded (R6)
 
 Use the `@Embedded SyncColumns` pattern to avoid duplicating 6 fields across 4 entities:
@@ -608,6 +696,18 @@ protocol, so it is checked against a real PostgreSQL:
   commits, and the write that waits for the snapshot instead. The concurrency
   is real — independent connections and transactions through `dblink` — so the
   test fails without the lock.
+- `infra/supabase/tests/2026-12-21-profile-tombstone-refusal-regression.sql` —
+  the refusal itself, the cleanup rule (a cleanup is a `set` of `deletedAt` that
+  carries a date the server can read — an empty or an unreadable value is refused
+  and writes no row), the snapshot's own tombstone (a document that hides it does not
+  hide it), the owner lock and the ACL. It applies
+  the whole chain of the sync migrations — the compatibility migration included,
+  because the lock is proved against the chain as it stands — and it asserts the
+  state of the tables, not only the counters of the answer. Its concurrency
+  scenarios are real: independent connections and transactions through `dblink`,
+  and the waiting is read out of `pg_locks` and `pg_stat_activity` rather than
+  inferred from a delay. Without the lock the second write of an account answers
+  at once, and the file fails there.
 
 The cursor-hold test runs in one transaction and rolls it back; the boundary
 test applies the migrations committed (other connections must see the schema)
