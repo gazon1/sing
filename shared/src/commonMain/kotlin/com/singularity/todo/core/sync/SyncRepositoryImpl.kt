@@ -80,5 +80,12 @@ internal class SyncRepositoryImpl(
 
     override fun close() {
         runner.stopScheduledSync()
+        // The coordinator is the facade's own single owner of the cycle, and it has a
+        // lifecycle of its own: a trigger channel, a consumer coroutine, and a close
+        // sentinel that releases the requests waiting for a cycle that will not come.
+        // Stopping the periodic driver alone leaves that channel open, so a request
+        // that arrives after the close still runs a cycle through a closed facade, and
+        // the requests already waiting are never released.
+        coordinator.close()
     }
 }
