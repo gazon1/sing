@@ -70,6 +70,16 @@ internal class SyncRepositoryImpl(
      */
     override suspend fun syncOnce(): SyncOutcome = coordinator.request()
 
+    /**
+     * The cycle is the coordinator's, so the barrier is the coordinator's too.
+     *
+     * The facade adds nothing here: a gate around the facade would be a gate the
+     * coordinator's own entry points do not take, and the race this closes is
+     * between the coordinator's cycle and the account's erasure.
+     */
+    override suspend fun <T> withExclusiveCycle(block: suspend (delivery: SyncOutcome) -> T): T =
+        coordinator.withExclusiveCycle(block)
+
     override fun startScheduledSync(interval: Duration) {
         runner.startScheduledSync(interval)
     }

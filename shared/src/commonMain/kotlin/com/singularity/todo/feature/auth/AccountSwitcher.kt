@@ -34,6 +34,21 @@ import kotlinx.coroutines.flow.asStateFlow
  * departing account's own session, and only a delivery that did not fail is followed by
  * an erase.
  *
+ * ## The cycle is held still for the whole of it
+ *
+ * The delivery, the erase and the sign-in are one operation, and a sync cycle that
+ * runs in the middle of it undoes the erase. The cycle that was already running when
+ * the switch started is not the only one: a request that arrives during a cycle leaves
+ * a follow-up behind it, and that follow-up runs while — or after — the erase. A cycle
+ * that runs after the erase reads the incarnation the erase has just rotated, so the
+ * guard that rejects work captured before the erase does not reject it, and the
+ * departing account's documents come back.
+ *
+ * So the whole operation runs inside the sync layer's barrier, which holds the cycle
+ * still until the operation is over. The barrier is not a lock around this class: it is
+ * the gate the sync cycle itself goes through, so every other caller of the cycle — the
+ * periodic driver, the pull-to-refresh gesture, the background job — is held by it too.
+ *
  * ## Why a refused switch is the common case on a plane
  *
  * `authRepository.signIn` after the erase can still fail — a wrong password, a provider
@@ -79,16 +94,18 @@ class AccountSwitcher(
         // Each step is a separate function so that the sequence reads top to bottom and
         // the early return lives in one place per step rather than in the middle of the
         // one that follows it. The order is the design: credentials, then delivery, then
-        // the erase, then the new session.
-        // `mapCatching` twice over, and the nesting is the point: it short-circuits on
-        // failure, so a step that did not happen cannot have the next one run after it.
-        // `map` would have produced a `Result<Result<Unit>>` and run the whole sequence
-        // regardless — which is the exact ordering bug this class exists to prevent.
+        // the erase, then the new session — and the delivery, the erase and the sign-in
+        // happen with the sync cycle held still.
+        //
+        // `fold` rather than `mapCatching`: the chain has to short-circuit on failure,
+        // so a step that did not happen cannot have the next one run after it, and it has
+        // to let a cancellation travel on. `mapCatching` catches a cancellation and
+        // reports it as a refusal, which is a lie about why the switch did not happen.
         val outcome =
-            validateCredentials(email, password)
-                .mapCatching { deliver(departing).getOrThrow() }
-                .mapCatching { erase(departing).getOrThrow() }
-                .mapCatching { signIn(email, password).getOrThrow() }
+            validateCredentials(email, password).fold(
+                onSuccess = { runExclusiveSwitch(departing, email, password) },
+                onFailure = { Result.failure(it) },
+            )
 
         return outcome.fold(
             onSuccess = {
@@ -115,15 +132,30 @@ class AccountSwitcher(
     }
 
     /**
-     * Sends the departing account's queued work, under the session that owns it.
+     * The switch, with the sync cycle held still.
      *
-     * This is the step that cannot be reordered. Erasing first would destroy edits that
-     * exist nowhere but this device.
+     * The barrier delivers the departing account's queued work under the session that
+     * owns it, and then keeps the cycle still while the account is erased and the new
+     * one signed in. The delivery is the step that cannot be reordered — erasing first
+     * would destroy edits that exist nowhere but this device — and the barrier is what
+     * keeps a cycle from running between the delivery and the erase.
      */
-    private suspend fun deliver(departing: UserId): Result<Unit> {
+    private suspend fun runExclusiveSwitch(
+        departing: UserId,
+        email: String,
+        password: String,
+    ): Result<Unit> {
         _progress.value = SwitchStep.Delivering(departing)
-        return runCatchingResult {
-            switchDeliveryFailure(syncRepository.syncOnce())?.let { throw it }
+        return syncRepository.withExclusiveCycle { delivery ->
+            val failure = switchDeliveryFailure(delivery)
+            if (failure != null) {
+                Result.failure(failure)
+            } else {
+                erase(departing).fold(
+                    onSuccess = { signIn(email, password) },
+                    onFailure = { Result.failure(it) },
+                )
+            }
         }
     }
 

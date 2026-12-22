@@ -141,6 +141,15 @@ class FakeSyncRepository(var outcome: SyncOutcome = COMPLETED, private val log: 
         return outcome
     }
 
+    /**
+     * The barrier, answered with the scripted outcome.
+     *
+     * There is no cycle here to hold still, so the delivery is the one [syncOnce]
+     * would have produced — and it is recorded the same way, because a test that
+     * asks for the barrier is asking for a delivery.
+     */
+    override suspend fun <T> withExclusiveCycle(block: suspend (delivery: SyncOutcome) -> T): T = block(syncOnce())
+
     override fun startScheduledSync(interval: Duration) {
         scheduledIntervals += interval
     }
