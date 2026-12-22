@@ -101,6 +101,11 @@ class SyncProtocolTest {
                 "too_large",
                 "field_not_writable",
                 "row_unavailable",
+                // The profile this patch belongs to is gone on the server, and the
+                // tombstone is final: the id is never given back, so the patch can
+                // never be delivered. Retrying it asks the same question and gets
+                // the same answer.
+                "profile_deleted",
             )
         val transientOrUnknown =
             listOf(
@@ -148,6 +153,7 @@ class SyncProtocolTest {
                 "too_large",
                 "field_not_writable",
                 "row_unavailable",
+                "profile_deleted",
             )
 
         assertEquals(
@@ -156,6 +162,23 @@ class SyncProtocolTest {
             "the classifier and the documented vocabulary disagree about which codes " +
                 "are terminal; a permanent code missing from the set is retried for " +
                 "hours, and a transient one added to it is dropped",
+        )
+    }
+
+    @Test
+    fun `the profile refusal is terminal`() {
+        // The profile this patch belongs to is gone on the server, and the
+        // tombstone is final: the id is never given back, so the patch can never
+        // be delivered. A retry asks the same question and gets the same answer,
+        // so the client shelves the patch instead -- and the classification is
+        // what says so.
+        assertTrue(
+            SyncProtocol.PROFILE_DELETED in SyncProtocol.TERMINAL_ERRORS,
+            "the profile refusal is permanent, so it belongs to the terminal set",
+        )
+        assertFalse(
+            PatchResult("p1", ok = false, error = SyncProtocol.PROFILE_DELETED).isRetriable,
+            "the profile refusal must not spend the retry budget",
         )
     }
 
