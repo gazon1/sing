@@ -8,8 +8,8 @@ import pathlib
 import sys
 import tempfile
 import unittest
-from io import StringIO
 from contextlib import redirect_stdout
+from io import StringIO
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 SCRIPT = ROOT / "scripts" / "ci" / "flake_rate_verdict.py"

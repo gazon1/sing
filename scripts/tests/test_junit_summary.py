@@ -34,8 +34,8 @@ class JunitSummaryTest(unittest.TestCase):
         self.assertEqual({"files": 2, "tests": 5, "failures": 2}, summary)
 
     def test_main_reports_zero_when_no_files_match(self) -> None:
-        from io import StringIO
         from contextlib import redirect_stdout
+        from io import StringIO
 
         out = StringIO()
         with redirect_stdout(out):
@@ -50,8 +50,8 @@ class JunitSummaryTest(unittest.TestCase):
                 '<testsuite tests="4" failures="1" errors="1"></testsuite>',
                 encoding="utf-8",
             )
-            from io import StringIO
             from contextlib import redirect_stdout
+            from io import StringIO
 
             out = StringIO()
             with redirect_stdout(out):
