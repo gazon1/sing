@@ -62,3 +62,12 @@
       fails leaves the queue row and the in-flight marker alone and the next run
       shelves the patch, a marker release that fails keeps the patch on the queue,
       and a queue delete that fails does not lose the shelved patch.
+- [x] Add the client regression tests for the repeat after each of the three
+      failures: the next run shelves the patch after a failed shelf write, after a
+      failed marker release and after a failed queue delete, and the shelf holds one
+      row per patch id in every case.
+- [x] Say in the documentation what the move tolerates: the patch being on the queue
+      and on the shelf at the same time is a transient state that the next cycle
+      settles, while losing the patch and putting one patch id on two shelf rows are
+      not acceptable. Say that the shelf keeps the material the recovery surface
+      (#3550) needs, and that no replay is implemented here.

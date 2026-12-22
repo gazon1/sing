@@ -159,6 +159,22 @@ flight. A failure between any two of the three leaves the patch on both sides, a
 the next cycle shelves it again — the shelf's insert replaces the row of the same
 patch id, so the repeated move lands on the same row rather than a second one.
 
+**The duplication is acceptable; the loss and the second row are not.** A patch that
+is on the queue and on the shelf at the same time is a patch that has not finished
+moving, and the next cycle finishes the move. That is the price of not throwing the
+user's work away between stores that are not one transaction, and it is a transient
+state rather than a state the sync layer settles in. The two outcomes that are not
+acceptable are the patch being lost — the queue row gone and the shelf row never
+written — and one patch id holding two rows on the shelf; the shelf's key is the
+patch id, so the second shelving lands on the first one's row.
+
+**The shelf keeps what the recovery surface will need, and the recovery surface is
+not built here.** The dead-letter row carries the patch id, the owner, the reason
+the server refused, and the payload — the patch itself, with the profile it belongs
+to, so a shelved patch still says where it came from. Putting it back where it came
+from is follow-up work (#3550); this change only guarantees that the material for it
+is still there.
+
 **The check does not widen the RPC surface.** The refusal is part of the existing
 `sync_batch_apply` body, not a new RPC, and `sync_protocol_policy()` is revoked from
 `public`, `anon` and `authenticated` and granted to `service_role` only — the policy

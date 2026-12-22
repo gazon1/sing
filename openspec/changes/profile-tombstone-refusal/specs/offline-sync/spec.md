@@ -57,6 +57,17 @@ outbox row in place; and a failure to delete the outbox row SHALL leave the shel
 patch on the shelf. The move SHALL be repeatable: the shelf's insert is keyed by the
 patch id, so a repeated move lands on the same row rather than on a second one.
 
+The move SHALL NOT lose the patch, and one patch id SHALL NOT end up on two
+dead-letter rows. A patch that is on the outbox and on the shelf at the same time —
+a move that failed between two of the three stores — SHALL be accepted as a
+transient state and settled by the next cycle: the duplication between the queue and
+the shelf is allowed, the loss of the patch is not.
+
+The dead-letter row SHALL keep the material a recovery surface needs: the patch id,
+the owner, the reason the server refused, and the payload — the patch itself, with
+the profile it belongs to. The change SHALL NOT itself implement a replay or a
+recovery of shelved work; that is follow-up work (#3550).
+
 #### Scenario: A stale write into a deleted profile is refused
 
 - A device was offline when the account deleted a profile
@@ -138,3 +149,11 @@ patch id, so a repeated move lands on the same row rather than on a second one.
   only then does the queue row go
 - A failure at any one of the three steps leaves the patch on the shelf or in the
   queue, and never in neither of them
+
+#### Scenario: The move is repeated after a failure
+
+- The shelf cannot be written to, or the in-flight marker cannot be released, or the
+  queue row cannot be deleted
+- The next cycle runs the move again for the same patch
+- The shelf holds one row for that patch id, and the patch is on the shelf or in the
+  queue — never in neither of them

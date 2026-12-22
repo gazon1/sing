@@ -113,7 +113,9 @@ the user's work.
 
 A failure between any two of the three leaves the patch on both sides, and the next
 cycle shelves it again: the shelf's insert is keyed by the patch id, so the repeated
-move lands on the same row rather than on a second one.
+move lands on the same row rather than on a second one. The patch being on the queue
+and on the shelf at the same time is therefore a transient state, and it is accepted:
+losing the patch is not. A patch id has exactly one row on the shelf.
 
 No local table is added. The dead-letter shelf already exists, and it is where work
 that cannot be delivered belongs.
@@ -123,7 +125,10 @@ owner, and its payload is the patch itself; a patch that says nothing about its
 scope — a patch queued before the scope was a field of the patch — would therefore
 be shelved without saying which profile it belongs to. Such a patch takes the scope
 of the outbox row it is shelved from, and a patch that names its own scope keeps it.
-No schema change is needed for that: the scope is a field of the payload.
+No schema change is needed for that: the scope is a field of the payload. The row also
+carries the patch id, the owner and the reason the server refused, so the material a
+recovery surface needs is still there. The recovery surface itself is not built by
+this change — it is #3550.
 
 ## Rollback risk
 

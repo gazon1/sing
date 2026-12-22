@@ -587,9 +587,17 @@ entity for a `profile` patch and the patch's scope for every other type, and the
   what makes the move safe — nothing is given up before the patch is in a durable
   place. A shelf write that fails leaves the queue row and the in-flight marker
   untouched, and the next cycle shelves the patch again (the shelf's insert is keyed
-  by the patch id, so the repeat lands on the same row rather than a second one). The
-  work is visible to a human and is not retried until the retry budget runs out. A
-  recovery surface for it is follow-up work (#3550).
+  by the patch id, so the repeat lands on the same row rather than a second one).
+  A patch may therefore be on both sides for a while — the queue and the shelf hold
+  it at the same time. That duplication is acceptable: it is the price of not
+  throwing the work away, and the next cycle settles it. What is not acceptable is
+  the patch being lost, or one patch id holding two rows on the shelf — the shelf's
+  key is the patch id, so a patch has exactly one row there.
+  The work is visible to a human and is not retried until the retry budget runs out.
+  The shelf keeps what a recovery surface will need: the patch id, the owner, the
+  reason the server refused, and the payload — the patch itself, with the profile it
+  belongs to. No replay is implemented here; putting a shelved patch back is
+  follow-up work (#3550).
 - The shelved patch keeps the profile it was queued under. A patch that says nothing
   about its scope — a patch queued before the scope was a field of the patch — gets
   the scope of the outbox row it is shelved from, so the shelf never holds a patch
