@@ -117,6 +117,32 @@ class NoteProposalsViewModelTest {
             )
         }
 
+    /**
+     * The ViewModel under test, with a listener on its events.
+     *
+     * The listener is what the editor's notification stream is: the editor
+     * collects these events and shows them as a notification.
+     */
+    private fun TestScope.viewModel(
+        events: MutableList<NoteProposalsUiEvent>,
+    ): TestVmContext<NoteProposalsViewModel, NoteProposalsUiState> =
+        testVm(
+            stateAccessor = { vm: NoteProposalsViewModel -> vm.state },
+            vmScope = VmScope.Background,
+            afterInit = { vm, bgScope ->
+                bgScope.launch { vm.events.collect { events += it } }
+            },
+        ) { scope ->
+            NoteProposalsViewModel(
+                noteId = noteId,
+                proposals = proposals,
+                applyProposalItem = useCase,
+                editProposalItem = EditProposalItemUseCase(proposals),
+                currentUser = FakeProfileAwareCurrentUser(user),
+                scope = scope,
+            )
+        }
+
     @Test
     fun `the proposed changes are shown`() =
         runTest {
@@ -212,6 +238,30 @@ class NoteProposalsViewModelTest {
             assertTrue(
                 failure != null && failure.contains("whenever"),
                 "the reason sits next to the change: ${ctx.state.value.failures}",
+            )
+        }
+
+    @Test
+    fun `a refused change is announced`() =
+        runTest {
+            // The note is not seeded, so the change cannot be applied — and the
+            // failure is both kept next to the change and announced.
+            val itemId = seedProposal(seedNote = false)
+
+            val events = mutableListOf<NoteProposalsUiEvent>()
+            val ctx = viewModel(events)
+
+            ctx.act { onIntent(NoteProposalsIntent.Confirm(itemId)) }
+
+            val announced = events.filterIsInstance<NoteProposalsUiEvent.ShowError>()
+            assertTrue(
+                announced.isNotEmpty(),
+                "the failure is announced: $events",
+            )
+            assertEquals(
+                ctx.state.value.failures[itemId],
+                announced.first().message,
+                "the announcement says what the reason next to the change says",
             )
         }
 

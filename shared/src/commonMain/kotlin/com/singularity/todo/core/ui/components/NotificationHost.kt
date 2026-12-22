@@ -89,7 +89,16 @@ fun NotificationHost(
     val snackbarHostState = remember { SnackbarHostState() }
 
     CollectEvents(events) { event ->
-        notification = event
+        // [Notification.None] means "this event has no notification of its own" —
+        // it is not a request to take the one on screen away.
+        //
+        // The host holds a single notification, so an event that is assigned over
+        // it replaces what the user was reading. A screen that maps some of its
+        // events to None (the note editor maps its autosave pulse to None) would
+        // then close the open dialog on the next event of any kind: the AI result
+        // and the failure the user was reading would vanish before they had read
+        // them. Only [Notification.Dismiss] closes what is on screen.
+        notification = NotificationCenter.route(notification, event)
     }
 
     // Present the undo toast. `showSnackbar` suspends until the toast is
@@ -108,19 +117,19 @@ fun NotificationHost(
     // lives in this composition, so a navigation before the offer ends would
     // take the way back with it.
     LaunchedEffect(notification) {
-        when (val n = notification) {
+        when (val presentation = notification?.let(NotificationCenter::presentationOf)) {
             // A plain notice: no action, no answer expected. It shows in the
             // same snackbar host as the undo toast — one host, one queue, so a
             // notice cannot appear on top of an offer that is still running.
-            is Notification.Toast -> {
+            is NotificationCenter.Presentation.Toast -> {
                 snackbarHostState.showSnackbar(
-                    message = n.message,
+                    message = presentation.message,
                     duration = SnackbarDuration.Short,
                 )
                 notification = null
             }
 
-            is Notification.Undo -> {
+            is NotificationCenter.Presentation.UndoOffer -> {
                 // The undo offer is an answer the user has to give, not a notice
                 // they only read. Material 3's own guidance is the rule here: a
                 // snackbar that carries an action lives longer than one that does
@@ -133,11 +142,11 @@ fun NotificationHost(
                 // is the difference between an offer and a race.
                 val result =
                     snackbarHostState.showSnackbar(
-                        message = n.title,
-                        actionLabel = n.actionLabel,
+                        message = presentation.title,
+                        actionLabel = presentation.actionLabel,
                         duration = SnackbarDuration.Long,
                     )
-                if (result == SnackbarResult.ActionPerformed) n.onAction() else n.onDeclined()
+                if (result == SnackbarResult.ActionPerformed) presentation.onAction() else presentation.onDeclined()
                 notification = null
             }
 
@@ -180,44 +189,44 @@ fun NotificationHost(
         }
     }
 
-    when (val n = notification) {
-        is Notification.Text -> {
+    when (val presentation = notification?.let(NotificationCenter::presentationOf)) {
+        is NotificationCenter.Presentation.Dialog -> {
             ResultDialog(
-                title = n.title,
-                text = n.text,
+                title = presentation.title,
+                text = presentation.text,
                 onDismiss = { notification = null },
             )
         }
 
-        is Notification.Error -> {
+        is NotificationCenter.Presentation.ErrorDialog -> {
             ErrorResultDialog(
-                text = n.message,
+                text = presentation.message,
                 onDismiss = { notification = null },
             )
         }
 
         // The undo toast is presented by the LaunchedEffect above — that is where the
         // host state lives. This branch exists only to keep `when` exhaustive.
-        is Notification.Undo -> {
+        is NotificationCenter.Presentation.UndoOffer -> {
             Unit
         }
 
         // The plain notice is presented by the same effect and the same host
         // state, for the same reason.
-        is Notification.Toast -> {
+        is NotificationCenter.Presentation.Toast -> {
             Unit
         }
 
-        Notification.NavigateBack -> {
+        NotificationCenter.Presentation.NavigateBack -> {
             notification = null
             onNavigateBack?.invoke()
         }
 
-        Notification.Dismiss -> {
+        NotificationCenter.Presentation.Dismiss -> {
             notification = null
         }
 
-        Notification.None -> { /* handled via other UI (e.g. animation) */ }
+        NotificationCenter.Presentation.Nothing -> { /* handled via other UI (e.g. animation) */ }
 
         null -> { /* nothing to show */ }
     }
