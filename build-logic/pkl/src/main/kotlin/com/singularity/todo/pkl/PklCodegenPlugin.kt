@@ -265,11 +265,11 @@ class PklCodegenPlugin : Plugin<Project> {
     ): TaskProvider<T> = project.tasks.register(name, type, configuration)
 
     internal companion object {
-        const val EXTENSION_NAME = "pklCodegen"
-        const val TOOLS_CONFIGURATION = "pklTools"
-        const val TYPES_DIRECTORY = "types"
-        const val VALUES_DIRECTORY = "values"
-        const val KOTLIN_MULTIPLATFORM_PLUGIN = "org.jetbrains.kotlin.multiplatform"
+        private const val EXTENSION_NAME = "pklCodegen"
+        private const val TOOLS_CONFIGURATION = "pklTools"
+        private const val TYPES_DIRECTORY = "types"
+        private const val VALUES_DIRECTORY = "values"
+        private const val KOTLIN_MULTIPLATFORM_PLUGIN = "org.jetbrains.kotlin.multiplatform"
 
         /**
          * The JVM the Pkl tools run with.
@@ -296,3 +296,6 @@ class PklCodegenPlugin : Plugin<Project> {
         }
     }
 }
+
+/** The identity of a JVM, exposed for build logic and tests without widening the plugin internals. */
+internal fun pklJvmIdentity(launcher: JavaLauncher): String = PklCodegenPlugin.identity(launcher)

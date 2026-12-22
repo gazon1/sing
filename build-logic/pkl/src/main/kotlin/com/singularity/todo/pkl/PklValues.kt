@@ -330,7 +330,7 @@ internal object PklValues {
     }
 
     /** The Kotlin literal that carries [value]. */
-    internal fun literal(value: Any?): String =
+    private fun literal(value: Any?): String =
         when (value) {
             null -> {
                 "null"
