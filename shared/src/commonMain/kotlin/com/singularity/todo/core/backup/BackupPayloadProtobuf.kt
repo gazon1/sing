@@ -20,10 +20,12 @@ import okio.IOException
  *
  * ## What is not here
  *
- * The migration. The rows of a Protobuf payload are the rows of this build's
- * shape — the Protobuf schema moves with the row shape, and a payload of
- * another shape is refused by its version, not rewritten here. The JSON
- * payload's history is the JSON payload's business.
+ * The migration. The rows of a Protobuf payload are read as the rows of this
+ * build's shape, and a payload of an older shape is handed on as it is — the
+ * chain that takes it to this build's shape lives with the reader, which
+ * walks the content of the payload and not the bytes it arrived in. What is
+ * here is the reading of the rows, and a row shape this build does not know
+ * is refused here, before the rows become rows.
  *
  * ## The presence of a field
  *
@@ -123,19 +125,37 @@ internal object BackupPayloadProtobuf {
     /**
      * The shape of the rows the payload carries.
      *
-     * The shape of the rows travels with the payload, and the rows are read
-     * as the shape this build reads. A payload that claims another shape is
-     * an archive that does not hold together: the version of the wire format
-     * is what says which reader it needs.
+     * The shape of the rows travels with the payload, and it says how old the
+     * rows are. A payload of an older shape is a payload of an older build,
+     * and it is read as the rows this build reads — the fields the old build
+     * did not have come back as their defaults — and the reader migrates it,
+     * the same way it migrates an older JSON payload. Refusing it here would
+     * refuse the archive instead of reading it, and the archive is readable.
+     *
+     * A shape this build does not know is a different thing: a payload of a
+     * shape from the future says rows this build cannot name, and it is
+     * refused — as is a shape below the floor of the reader, which is not an
+     * older build's payload but a payload nobody can read.
      */
     private fun checkRowShape(proto: BackupPayloadProto) {
         val shape =
             proto.schema_version
                 ?: throw BackupPayloadError.MalformedPayload("the payload does not say the shape of its rows")
-        if (shape != BackupFormat.json_schema_version) {
-            throw BackupPayloadError.MalformedPayload(
-                "the payload carries rows of shape $shape, and this build reads shape " +
-                    BackupFormat.json_schema_version,
+        checkShapeIsReadable(shape)
+    }
+
+    /** The shape of the rows is one this build can read. */
+    private fun checkShapeIsReadable(shape: Int) {
+        if (shape > BackupFormat.json_schema_version) {
+            throw BackupPayloadError.UnsupportedSchemaVersion(
+                shape,
+                BackupFormat.json_schema_version,
+            )
+        }
+        if (shape < BackupFormat.MIN_SUPPORTED_SCHEMA_VERSION) {
+            throw BackupPayloadError.SchemaTooOld(
+                shape,
+                BackupFormat.MIN_SUPPORTED_SCHEMA_VERSION,
             )
         }
     }

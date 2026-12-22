@@ -27,6 +27,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 
@@ -557,6 +558,109 @@ class BackupChainTest {
             assertFalse(File("$backupDir/b.zip.delta").exists(), "there was nothing to change")
         }
 
+    /**
+     * A chain written by an older build restores.
+     *
+     * The base and the change both carry rows of an older shape — they were
+     * written by a build whose rows had another shape — and the restore walks
+     * both of them up to this build's shape before it writes a row. The
+     * account that comes back is the account the chain describes: the rows of
+     * the base and the rows of the change, in that order.
+     *
+     * The archive is written by hand because a real export of this build
+     * writes the rows of this build's shape: the case under test is the
+     * archive an older build left behind.
+     */
+    @Test
+    fun `a chain written by an older build restores`() =
+        runTest {
+            val olderShape = BackupFormat.json_schema_version - 1
+            val archive =
+                writeArchiveOfOlderShape(
+                    name = "old.zip",
+                    shape = olderShape,
+                    tasks = listOf(taskDto("t-1", "before")),
+                )
+            val change =
+                changeOfOlderShape(
+                    shape = olderShape,
+                    tasks = listOf(taskDto("t-2", "after")),
+                )
+
+            val restored =
+                importer().import(
+                    ImportOptions(
+                        sourcePath = archive,
+                        targetUserId = owner,
+                        entries = listOf(change),
+                    ),
+                )
+
+            assertTrue(restored.isSuccess, "the restore must succeed: ${restored.exceptionOrNull()}")
+            assertEquals(
+                listOf("t-1", "t-2"),
+                targetDb
+                    .taskDao()
+                    .listAllForUser(owner.value)
+                    .map { it.id }
+                    .sorted(),
+                "the base and the change must both be in the account",
+            )
+            assertEquals(
+                2,
+                restored.getOrThrow().entityCounts.tasks,
+                "the restore reports the merged account",
+            )
+        }
+
+    /**
+     * A chain whose change cannot be migrated fails the whole import.
+     *
+     * The change carries rows of a shape this build does not know, and there
+     * is no chain that walks it: the restore is refused, and it is refused
+     * before the first row of the base is written — the account keeps the rows
+     * it had, and the chain lands whole or not at all.
+     */
+    @Test
+    fun `a chain whose change cannot be migrated leaves the database untouched`() =
+        runTest {
+            seedTask("t-1", "before")
+            export("a.zip")
+
+            targetDb.taskDao().upsert(task("sentinel", "sentinel"))
+            val before = targetDb.taskDao().listAllForUser(owner.value).size
+
+            val future = BackupFormat.json_schema_version + 1
+            val restored =
+                importer().import(
+                    ImportOptions(
+                        sourcePath = "$backupDir/a.zip",
+                        targetUserId = owner,
+                        entries =
+                            listOf(
+                                BackupPayloadProtobuf.encodeDelta(
+                                    BackupDelta(
+                                        schemaVersion = future,
+                                        cursor = 2L,
+                                        payload = BackupPayload(schemaVersion = future),
+                                    ),
+                                ),
+                            ),
+                    ),
+                )
+
+            assertFalse(
+                restored.isSuccess,
+                "a change that cannot be migrated must fail the import: ${restored.exceptionOrNull()}",
+            )
+            assertIs<BackupPayloadError.UnsupportedSchemaVersion>(restored.exceptionOrNull())
+            assertEquals(
+                before,
+                targetDb.taskDao().listAllForUser(owner.value).size,
+                "no row may be written when the chain is invalid",
+            )
+        }
+
     /** Writes a task into the source database. */
     private suspend fun seedTask(
         id: String,
@@ -638,6 +742,62 @@ class BackupChainTest {
             )
         assertTrue(result.isSuccess, "the export must succeed: ${result.exceptionOrNull()}")
     }
+
+    /** A task, as a payload carries it. */
+    private fun taskDto(
+        id: String,
+        title: String,
+    ) = TaskDto(id = id, title = title, createdAt = 1L, updatedAt = 1L)
+
+    /**
+     * An archive whose payload carries rows of an older shape.
+     *
+     * The manifest is written by hand because the case under test is an
+     * archive a real export of this build would not write: an archive whose
+     * rows are of the shape an older build wrote.
+     */
+    private suspend fun writeArchiveOfOlderShape(
+        name: String,
+        shape: Int,
+        tasks: List<TaskDto>,
+    ): String {
+        val bytes =
+            BackupPayloadProtobuf.encode(
+                BackupPayload(schemaVersion = shape, tasks = tasks),
+            )
+        val manifest =
+            """
+            {"formatVersion":${BackupFormat.FORMAT_VERSION},"appName":"${BackupFormat.APP_NAME}",
+            "appVersion":"test","createdAtEpochMillis":1,"userIdHash":"hash","schemaVersion":$shape,
+            "entityCounts":{"tasks":${tasks.size}},"payloadChecksum":"${BackupDomain.sha256Hex(bytes)}",
+            "payloadEncoding":"${BackupPayloadEncoding.PROTOBUF.wireName}",
+            "payloadSchemaVersion":${BackupFormat.protobuf_schema_version}}
+            """.trimIndent()
+        val path = File(tempDir, name).absolutePath
+        JvmBackupCodec()
+            .export(
+                manifest.encodeToByteArray(),
+                bytes,
+                BackupFormat.ENTRY_PROTOBUF_PAYLOAD,
+                emptyList(),
+                path,
+                fs,
+            ).getOrThrow()
+        return path
+    }
+
+    /** A change that carries rows of an older shape. */
+    private fun changeOfOlderShape(
+        shape: Int,
+        tasks: List<TaskDto>,
+    ): ByteArray =
+        BackupPayloadProtobuf.encodeDelta(
+            BackupDelta(
+                schemaVersion = shape,
+                cursor = 2L,
+                payload = BackupPayload(schemaVersion = shape, tasks = tasks),
+            ),
+        )
 
     /** The change that was written beside the snapshot. */
     private suspend fun readChange(name: String): BackupDelta {

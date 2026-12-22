@@ -46,7 +46,7 @@ internal object BackupPayloadReader {
                 BackupPayloadEncoding.PROTOBUF -> decodeProtobufPayload(manifest, payloadBytes)
             }
         requireSameRowShape(manifest, payload)
-        return payload
+        return migrateBase(manifest, payload, payloadBytes)
     }
 
     /** The authenticated base manifest determines the encoding of every frame in its chain. */
@@ -57,14 +57,59 @@ internal object BackupPayloadReader {
         if (manifest.payloadEncoding == BackupPayloadEncoding.PROTOBUF &&
             manifest.payloadSchemaVersion > BackupFormat.LEGACY_PROTOBUF_SCHEMA_VERSION
         ) {
-            return BackupPayloadProtobuf.decodeDelta(bytes, manifest.payloadSchemaVersion).payload
+            // The delta is a Protobuf payload, and it is migrated exactly like
+            // a Protobuf base is: the same chain, on the same content. A delta
+            // that was written by an older build carries rows of an older
+            // shape, and the chain is what takes them to this build's shape.
+            // Skipping it here is what left an old delta applied to a
+            // migrated base — rows of two shapes in one account.
+            val delta = BackupPayloadProtobuf.decodeDelta(bytes, manifest.payloadSchemaVersion)
+            return migratePayload(delta.payload, canonicalJson(delta.payload))
         }
         val delta = decodeJsonDelta(bytes)
         if (delta.schemaVersion != delta.payload.schemaVersion) {
             throw BackupPayloadError.SchemaVersionMismatch(delta.schemaVersion, delta.payload.schemaVersion)
         }
-        return migratePayload(delta.payload, json.encodeToString(delta.payload).encodeToByteArray())
+        return migratePayload(delta.payload, canonicalJson(delta.payload))
     }
+
+    /**
+     * The payload of a Protobuf archive, migrated like every other payload.
+     *
+     * The bytes of a Protobuf payload are not a document the migration chain
+     * can walk — the chain is a chain of changes to a JSON document — so the
+     * content the chain works on is the decoded payload, written as JSON. The
+     * rows are the rows the chain is about, and how they were written is not
+     * the chain's business: a JSON payload and a Protobuf payload that hold
+     * the same rows come out of the chain the same.
+     */
+    private fun migrateBase(
+        manifest: BackupManifest,
+        payload: BackupPayload,
+        payloadBytes: ByteArray,
+    ): BackupPayload =
+        migratePayload(
+            payload,
+            when (manifest.payloadEncoding) {
+                // A JSON payload is already the document the chain walks: the
+                // bytes it came in are the bytes the chain reads.
+                BackupPayloadEncoding.JSON -> payloadBytes
+
+                BackupPayloadEncoding.PROTOBUF -> canonicalJson(payload)
+            },
+        )
+
+    /**
+     * The payload's content, as the migration chain reads it.
+     *
+     * The content is the decoded payload — the rows — and not the bytes it
+     * arrived in: two archives that hold the same rows are the same payload,
+     * and a migration that depends on how they were written is a migration
+     * that says one thing about a JSON payload and another about a Protobuf
+     * one.
+     */
+    private fun canonicalJson(payload: BackupPayload): ByteArray =
+        json.encodeToString(BackupPayload.serializer(), payload).encodeToByteArray()
 
     private fun decodeJsonDelta(bytes: ByteArray): BackupDelta =
         try {
