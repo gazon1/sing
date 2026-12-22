@@ -142,7 +142,7 @@ class EventBusAfterCloseTest {
             // race when it is actually a cancellation that failed to propagate.
             val bus = EventBus<TestEvent>()
             val emitted = mutableListOf<String>()
-            var propagated: CancellationException? = null
+            val propagated: CancellationException? = null
 
             val job =
                 launch {

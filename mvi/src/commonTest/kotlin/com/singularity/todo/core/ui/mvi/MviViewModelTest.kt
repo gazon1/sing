@@ -40,12 +40,12 @@ private const val LIFECYCLE_HARNESS_KEY = "mvi_lifecycle_harness"
  */
 private val CO_OPERATION_CANCELLED = kotlinx.coroutines.CancellationException("cancelled")
 
-sealed class TestState {
-    data object Idle : TestState()
+sealed interface TestState {
+    data object Idle : TestState
 
-    data class Working(val progress: Int) : TestState()
+    data class Working(val progress: Int) : TestState
 
-    data class Error(val message: String) : TestState()
+    data class Error(val message: String) : TestState
 }
 
 sealed interface TestIntent : MviIntent {
@@ -519,6 +519,8 @@ class MviViewModelTest {
     // ── Scope ownership ──────────────────────────────────────────────────────
 
     @Test
+    // The scope under test must carry a real dispatcher: the point is that it carries no Job.
+    @Suppress("InjectDispatcher")
     fun `a scope without a Job is rejected at construction`() =
         runTest {
             // A Job-less context would make teardown a silent no-op and leak every coroutine
@@ -536,7 +538,7 @@ class MviViewModelTest {
                     LifecycleHarness(TestState.Idle, scope = jobless, diagnostics = RecordingMviDiagnostics())
                 }
             assertTrue(
-                "Job" in (thrown.message ?: ""),
+                "Job" in thrown.message.orEmpty(),
                 "the message must say what is missing: ${thrown.message}",
             )
         }
