@@ -95,7 +95,8 @@ fun RichTextContent(
     style: TextStyle? = null,
     onTextLayout: (TextLayoutResult) -> Unit = {},
 ) {
-    val state = remember(html) { RichTextState().also { it.setHtml(html) } }
+    val state = remember(html) { RichTextEditorPolicy.createState(html) }
+    ApplyRichTextTheme(state)
     RichText(
         state = state,
         modifier = modifier,
@@ -122,6 +123,7 @@ internal fun RichTextEditorSurface(
     placeholder: @Composable () -> Unit = {},
     containerColor: Color = Color.Unspecified,
 ) {
+    ApplyRichTextTheme(state)
     MaterialRichTextEditor(
         state = state,
         modifier = modifier,
@@ -144,6 +146,7 @@ internal fun RichTextEditorFieldSurface(
     cursorBrush: Brush? = null,
     decorationBox: @Composable (innerTextField: @Composable () -> Unit) -> Unit,
 ) {
+    ApplyRichTextTheme(state)
     BasicRichTextEditor(
         state = state,
         modifier = modifier,

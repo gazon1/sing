@@ -122,6 +122,8 @@ class BackupImporter(
      */
     private val unitOfWork: UnitOfWork,
 ) : ArchiveImporter {
+    private val json = StableJson
+
     /**
      * Restores the archive, and the changes that follow it.
      *
@@ -179,7 +181,11 @@ class BackupImporter(
             // shortcut: validation is structural/decode only; per-row constraints
             // are still enforced at apply time, upgrade when per-row pre-checks
             // become a requirement.
-            val decodedChanges = options.entries.map { BackupPayloadReader.decodeDelta(manifest, it) }
+            val decodedChanges =
+                options.entries.map { entry ->
+                    val delta = json.decodeFromString(BackupDelta.serializer(), entry.decodeToString())
+                    migratePayload(delta.payload, json.encodeToString(delta.payload).encodeToByteArray())
+                }
 
             // 8. The base, and the changes that follow it.
             //

@@ -7,7 +7,6 @@ import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.backup.BackupId
 import com.singularity.todo.core.backup.BackupManifest
 import com.singularity.todo.core.backup.BackupMetadata
-import com.singularity.todo.core.backup.BackupPayloadError
 import com.singularity.todo.core.backup.BackupResult
 import com.singularity.todo.core.backup.DefaultBackupFileNamer
 import com.singularity.todo.core.backup.EntityCounts
@@ -224,55 +223,6 @@ class BackupViewModelTest {
             testScheduler.runCurrent()
 
             assertEquals("disk full", errorMessage)
-        }
-
-    @Test
-    fun restoreErrorsCarryTheStructuredFormatIncompatibility() =
-        runTest {
-            val repo = FakeBackupRepository()
-            val vm = createVm(repo, fakeAuth(), backgroundScope)
-            val events = mutableListOf<BackupUiEvent.Error>()
-            backgroundScope.launch { vm.events.collect { if (it is BackupUiEvent.Error) events += it } }
-            runCurrent()
-
-            repo.importResult = Result.failure(BackupPayloadError.UnsupportedPayloadSchemaVersion(3, 2))
-            vm.onIntent(BackupIntent.Restore("/backup.zip"))
-            advanceUntilIdle()
-            runCurrent()
-            assertEquals(UNSUPPORTED_PAYLOAD_SCHEMA_VERSION, events.single().code)
-            assertTrue(requiresBackupAppUpdate(events.single().code!!))
-
-            repo.importResult = Result.failure(BackupPayloadError.ChecksumMismatch("a", "b"))
-            vm.onIntent(BackupIntent.Restore("/backup.zip"))
-            advanceUntilIdle()
-            runCurrent()
-            assertEquals(CHECKSUM_MISMATCH, events.last().code)
-            assertFalse(requiresBackupAppUpdate(events.last().code!!))
-        }
-
-    @Test
-    fun cloudRestoreUsesTheSameStructuredFormatNotification() =
-        runTest {
-            val repo = FakeBackupRepository()
-            val vm = createVm(repo, fakeAuth(), backgroundScope)
-            val events = mutableListOf<BackupUiEvent>()
-            backgroundScope.launch { vm.events.collect { events += it } }
-            runCurrent()
-
-            repo.restoreFromCloudResult = Result.failure(BackupPayloadError.UnknownPayloadEncoding("future"))
-            vm.onIntent(BackupIntent.RestoreFromCloud("remote", "password".toCharArray()))
-            advanceUntilIdle()
-            runCurrent()
-            val failure = events.filterIsInstance<BackupUiEvent.Error>().single()
-            assertEquals(UNKNOWN_PAYLOAD_ENCODING, failure.code)
-            assertTrue(requiresBackupAppUpdate(failure.code!!))
-
-            repo.restoreFromCloudResult = Result.success(RestoreResult(testManifest, testEntityCounts, 0, emptyList()))
-            vm.onIntent(BackupIntent.RestoreFromCloud("remote", "password".toCharArray()))
-            advanceUntilIdle()
-            runCurrent()
-            assertEquals(1, events.filterIsInstance<BackupUiEvent.Error>().size)
-            assertEquals("Restore complete", events.filterIsInstance<BackupUiEvent.ShowSnackbar>().single().message)
         }
 
     // ─── import ───────────────────────────────────────────────────────────────

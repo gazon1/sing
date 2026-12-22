@@ -191,7 +191,7 @@ class BackupViewModel(
                 updateState { it.copy(isWorking = false) }
                 val failure = failure(e, BACKUP_RESTORE_FAILED, "Import failed")
                 crashReporter.report(e, failure.code)
-                emit(Error(failure.message, failure.code))
+                emit(Error(failure.message))
             }
     }
 
@@ -348,7 +348,7 @@ class BackupViewModel(
                 updateState { it.copy(isWorking = false) }
                 val failure = failure(e, BACKUP_RESTORE_FAILED, "Restore from the cloud failed")
                 crashReporter.report(e, failure.code)
-                emit(Error(failure.message, failure.code))
+                emit(Error(failure.message))
             }.onSuccess { result ->
                 val report = RestoreReport.of(RestoreMode.of(intent.keepExistingRows), result)
                 updateState { it.copy(isWorking = false, lastRestore = report) }

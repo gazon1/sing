@@ -189,6 +189,7 @@ class EditorActionsInitializationTest {
                 "Code",
                 "Bullet",
                 "Ordered",
+                "CodeBlock",
                 "AlignLeft",
                 "AlignCenter",
                 "AlignRight",

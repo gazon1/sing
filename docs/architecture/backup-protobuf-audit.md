@@ -20,13 +20,13 @@
 
 - 9 schema versions, migrations in `BackupMigrations.kt`.
 - Legacy readers retained; version routing by `schemaVersion` field in payload.
-- The payload format has a version of its own: `BackupFormat.protobuf_schema_version = 2`
+- The payload format has a version of its own: `BackupFormat.protobuf_schema_version = 1`
   is the version of the Protobuf wire format, and it moves for reasons of its own.
 - Four versions are independent of each other, and none of them is the version of the app:
   the container version (`BackupFormat.FORMAT_VERSION`), the row schema
   (`BackupFormat.json_schema_version`), the payload wire schema
   (`BackupFormat.protobuf_schema_version`) and the app version (`appVersion` in the manifest,
-  which never takes part in reading). Any change to `proto/backup/v1/backup.proto`
+  which never takes part in reading). Any change to `shared/src/commonMain/proto/backup.proto`
   raises `protobuf_schema_version` — the rule is written in the schema file itself.
 
 ## Unknown fields
@@ -42,9 +42,9 @@ Why the strategy is what it is, and what was checked before it was chosen:
   every field it does not know — so a reader can refuse there. What the library does not offer
   is a cheap path that carries such a field through a DTO and back out; there is nothing to
   build the "keep the unknown" path on, and nothing is built "just in case".
-- **Default Wire decoding drops an unknown field silently.** The strict production reader
-  refuses such a field; `BackupPayloadProtobufTest` checks the refusal. A silent loss is
-  exactly what the refusal prevents.
+- **Decoding drops an unknown field silently.** `BackupPayloadProtobufTest` carries a payload
+  with an extra field number the schema does not know: it decodes without an error and the
+  field is gone. A silent loss is exactly what a refusal has to prevent.
 - **The version is not a promise about the bytes.** A payload that says the current
   `payload_schema_version` and carries a field that is not in the current schema passes a
   version check: the version is a number inside the bytes, and the bytes may say anything. So
@@ -74,7 +74,7 @@ requirement. That would be a separate decision with an ADR, not a quiet extensio
 - The manifest says which one the payload is in (`payloadEncoding`, `payloadSchemaVersion`);
   the reader is routed by that name and never by what the bytes look like.
 - A manifest that names no encoding is a legacy manifest, and a legacy payload is JSON.
-- The Protobuf schema is `proto/backup/v1/backup.proto`, generated with Wire;
+- The Protobuf schema is `shared/src/commonMain/proto/backup.proto`, generated with Wire;
   the mirror of `BackupPayload` is `BackupPayloadProtobuf.kt` (`commonMain`, so Android and
   JVM write the same bytes).
 - The rollout has happened: a new export is written in Protobuf, and the JSON writer is
@@ -157,8 +157,7 @@ belongs to is still restored — on its own.
 - `BackupEveryKindRestoreTest` — a hand-written Protobuf archive restores a row of every
   kind, keeps the removed rows out and writes the attachment bytes as they were.
 
-## Follow-up
+## Omissions
 
-Since schema v2, new full snapshots and deltas share the typed Protobuf contract;
-legacy chains are still readable. The network protocol remains independent of
-backup payloads. See [backup.md](backup.md) and [protobuf-contract-gate.md](protobuf-contract-gate.md).
+- The deltas of a chain (`.delta`) stay JSON; the encoding switch moves the base payload.
+- The network protocol is independent of the backup payload.

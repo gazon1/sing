@@ -44,6 +44,7 @@ Paths are relative to `shared/src/commonMain/kotlin/com/singularity/todo/`.
 | `feature/checklist/components/ChecklistEditorSheet.kt` | local | the item's text |
 | `feature/genui/render/material3/input/TextFieldRenderer.kt` | bridged | the GenUI input — the server can rewrite it (see the owned source) |
 | `feature/notes/presentation/screen/NoteEditorScreen.kt` | bridged | the title — the AI rewrites it |
+| `feature/notes/presentation/screen/NoteFindState.kt` | local | the find query — the bar owns it, and the search never writes into the note |
 | `feature/notes/presentation/screen/NotesListScreen.kt` | local, bridged | the quick-add row (local) and the search query (bridged) |
 | `feature/profile/ProfileSwitcherScreen.kt` | local | the profile's name |
 | `feature/profile/presentation/ChangePasswordScreen.kt` | local | the password field |

@@ -22,6 +22,9 @@ sealed class NoteEditorSheet {
     data class InternalPicker(val query: String = "") : NoteEditorSheet()
 
     data object AiAction : NoteEditorSheet()
+
+    /** The dialog that asks which language a code block is written in. */
+    data object CodeBlock : NoteEditorSheet()
 }
 
 /**
@@ -49,6 +52,7 @@ internal object NoteEditorSheetCodec : OverlayCodec<NoteEditorSheet> {
 
             NoteEditorSheet.External,
             NoteEditorSheet.AiAction,
+            NoteEditorSheet.CodeBlock,
             -> {
                 OverlayEncoding.ClassName
             }
