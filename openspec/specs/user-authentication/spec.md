@@ -405,11 +405,11 @@ into offline mode, which removes the place where a different account can be chos
 If the offline data cannot be handed to the account, the system **SHALL** report the
 failure and return the device to the offline session it started from.
 
-**Rationale:** handing ownership is not atomic — there is no transaction seam in
-`commonMain` yet. A half-finished transfer leaves the user signed in to an account
-whose data is silently missing rows, which is a state they can neither detect nor
-recover from. Staying local keeps everything they had and closes the account they
-could not get into.
+**Rationale:** the transfer is one transaction, so a failure before the commit
+leaves every row where it was — but the account has already been signed in by then,
+and the device would be left holding credentials for an account it could not attach
+to. Staying local keeps everything they had and closes the account they could not get
+into.
 
 #### Scenario: A transfer fails part-way
 

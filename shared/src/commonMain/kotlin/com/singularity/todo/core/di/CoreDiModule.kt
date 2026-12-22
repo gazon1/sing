@@ -298,7 +298,13 @@ fun coreModule(): org.koin.core.module.Module =
         // The other half of the erase: re-filing rows from one owner onto another. The
         // offline → account path, where the alternative to moving the rows is throwing
         // away work the user did on this device and nobody else has ever seen.
-        single { OwnerScopedReassigner(database = get(), log = { Logger.withTag("LocalAccountClaimer").i(it) }) }
+        single {
+            OwnerScopedReassigner(
+                database = get(),
+                log = { Logger.withTag("LocalAccountClaimer").i(it) },
+                unitOfWork = get(),
+            )
+        }
         // Single-pass counter for both reassign and erase options, used by the attach screen.
         single { OwnerCountsCalculator(database = get()) }
         single {

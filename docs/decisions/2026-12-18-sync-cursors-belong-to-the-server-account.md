@@ -44,9 +44,11 @@ preserves the per-owner cursor contract.
 ## Consequences
 
 The owner erase and claim operations include the state deletion alongside their
-existing sync metadata operations. They retain their existing transaction
-boundaries. The separate erase/pull ordering and profile metadata cleanup
-decision is tracked in #3713.
+existing sync metadata operations. The claim runs the whole transfer — the data
+rows, the outbox, the shelf, the shadow, this deletion and the ownership — in one
+transaction, so a failure before the commit leaves the cursor where it was along
+with every other row of the transfer. The separate erase/pull ordering and profile
+metadata cleanup decision is tracked in #3713.
 
 ## Links
 
