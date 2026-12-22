@@ -557,4 +557,71 @@ class PushPhaseDeadLetterTest {
             assertEquals(1, dead.rows.size, "the shelf holds one row per patch")
             assertEquals(0, outbox.rows.size, "the row left the queue")
         }
+
+    /**
+     * The patch is shelved on the next run, after a marker release that failed.
+     *
+     * The shelf write came first, so the patch is already in a durable place and
+     * nothing was lost: the queue still holds the row and the marker still says
+     * the patch is in flight. The next cycle shelves the patch again -- onto the
+     * same row, because the shelf is keyed by the patch id -- and this time the
+     * marker is released and the queue lets the row go.
+     */
+    @Test
+    fun `the patch is shelved on the next run after a failed marker release`() =
+        runTest {
+            val api = FakeSyncApiClient()
+            val outbox = FakeSyncOutboxDao()
+            val dead = FakeSyncDeadLetterDao()
+            val shadow =
+                object : FakeSyncShadowDao() {
+                    var failNextRelease = true
+
+                    override suspend fun release(
+                        ownerId: String,
+                        profileId: String,
+                        entityType: String,
+                        entityId: String,
+                        patchId: String,
+                    ): Int {
+                        if (failNextRelease) {
+                            failNextRelease = false
+                            error("the shadow store is not available")
+                        }
+                        return super.release(ownerId, profileId, entityType, entityId, patchId)
+                    }
+                }
+            val (p, phaseScope) = phase(api, outbox = outbox, deadLetter = dead, shadow = shadow)
+
+            outbox.insert(outboxRow("p1"))
+            shadow.upsert(inFlightShadow("p1"))
+            api.pushResponses.addLast(refusal("p1"))
+
+            // The first run: the shelf takes the patch, the marker cannot let go.
+            val first = p.push()
+            advanceUntilIdle()
+
+            assertTrue(first.isFailure())
+            assertEquals(1, dead.rows.size, "the patch is on the shelf: the write came first")
+            assertEquals(1, outbox.rows.size, "the queue keeps the patch")
+            assertEquals(
+                "p1",
+                shadow.state("owner-push", "profile-1", DocType.Task.key, "entity-p1")?.inFlightPatchId,
+                "the marker survives a failed release",
+            )
+
+            // The second run: the marker lets go and the queue lets the row go.
+            api.pushResponses.addLast(refusal("p1"))
+            val second = p.push()
+            advanceUntilIdle()
+            phaseScope.close()
+
+            assertTrue(second.isSuccess())
+            assertEquals(1, dead.rows.size, "the shelf holds one row per patch")
+            assertEquals(0, outbox.rows.size, "the row left the queue")
+            assertNull(
+                shadow.state("owner-push", "profile-1", DocType.Task.key, "entity-p1")?.inFlightPatchId,
+                "the in-flight marker is released once the shelf holds the patch",
+            )
+        }
 }
