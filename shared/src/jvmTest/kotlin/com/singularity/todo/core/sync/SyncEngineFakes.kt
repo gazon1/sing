@@ -288,8 +288,11 @@ class SequentialIdGenerator(private val prefix: String = "id") : IdGenerator {
  * [SyncDaoGuardContractTest] runs the same scenarios against this fake, against the
  * fake inside `FakeAppDatabase` and against Room, so a fake that loses a guard fails
  * the contract rather than quietly passing a test written against it.
+ *
+ * Open so tests can create throwing subclasses for error-path coverage, the way
+ * [FakeSyncOutboxDao] is open.
  */
-class FakeSyncDeadLetterDao : SyncDeadLetterDao {
+open class FakeSyncDeadLetterDao : SyncDeadLetterDao {
     private val store = MutableStateFlow<List<SyncDeadLetterEntity>>(emptyList())
 
     /**

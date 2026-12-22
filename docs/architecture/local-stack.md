@@ -92,6 +92,9 @@ done
 | `2026-12-18-sync-profile-snapshot.sql` | server snapshot профильных документов (включая tombstones) для восстановления после обновления legacy-клиента |
 | `2026-12-18-sync-profile-snapshot2-boundary.sql` | тот же snapshot, но с `boundaryLsn` — границей, до которой snapshot перекрывает feed (имя `snapshot2` — чтобы файл применялся после `sync-profile-snapshot.sql`) |
 | `2026-12-18-sync-profile-snapshot3-owner-lock.sql` | advisory-lock по владельцу: `sync_batch_apply()` и `sync_profile_snapshot()` сериализуются, поэтому `boundaryLsn` — это commit watermark, а не `max(nextval)` (имя `snapshot3` — чтобы файл применялся после `sync-profile-snapshot2-boundary.sql`) |
+| `2026-12-18-sync-protocol-compatibility.sql` | `sync_protocol_policy()` — версии протокола, которые сервер принимает и которые он отдаёт; таблица политики наполняется значениями по умолчанию |
+| `2026-12-21-profile-tombstone-refusal.sql` | `sync_batch_apply()` читает tombstone профиля до применения: патч, адресованный удалённому профилю, отклоняется с `profile_deleted` вместо применения; «чисткой» считается только `set` поля `deletedAt` со значением, которое сервер читает как дату; `sync_profile_snapshot()` отвечает из серверной колонки `deleted_at`, поэтому документ не может спрятать tombstone (ADR `docs/decisions/2026-12-21-the-server-refuses-to-resurrect-a-deleted-profile.md`) |
+| `2026-12-21-sync-protocol-policy-acl.sql` | права на `sync_protocol_policy()`: `service_role` — читать, `public`/`anon`/`authenticated` — отозвать; политика протокола это серверная настройка, а не то, что читает клиент |
 
 `infra/supabase/sync_field_allowlist_seed.sql` — описание, а не миграция: он
 перечисляет имена полей, которые сервер принимает в патче, и лежит вне
@@ -209,6 +212,9 @@ docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
   -f infra/supabase/tests/2026-12-18-sync-cursor-hold-replay-regression.sql
 docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
   -f infra/supabase/tests/2026-12-18-sync-unknown-field-preserved.sql
+docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  -v dblink_connstr='host=/var/run/postgresql dbname=postgres user=supabase_admin password=postgres' \
+  -f infra/supabase/tests/2026-12-21-profile-tombstone-refusal-regression.sql
 ```
 
 Первый файл проверяет RPC синхронизации (включая capabilities и реестр устройств) на
@@ -225,6 +231,18 @@ docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
 клиента (он называет только известное ему поле) оставляет его на месте. Там же
 показано, что `unset` этого поля сервер принимает и значение удаляет — поэтому правило
 живёт на клиенте, а не на сервере.
+
+Шестой файл проверяет отказ сервера воскресить удалённый профиль: отказ по патчу
+(не по батчу), правило «чистка» (операция удаления должна быть `set` поля
+`deletedAt` со значением, которое сервер читает как дату — пустое или нечитаемое
+значение отклоняется и не оставляет строки; пустой набор операций чисткой не
+является), авторитетный tombstone в snapshot (документ не может его спрятать),
+owner-lock (запись и snapshot сериализованы) и права на `sync_protocol_policy()`. Он применяет **всю** цепочку миграций — включая
+миграцию совместимости протокола, которая когда-то сняла owner-lock с
+`sync_batch_apply`, — и поэтому проверяет восстановление блокировки на той цепочке,
+которая есть сейчас. Конкурентные сценарии настоящие: независимые соединения и
+транзакции через `dblink`, а ожидание читается из `pg_locks` и `pg_stat_activity`, а
+не выводится из задержки. Ему нужен `dblink_connstr` — как и файлу границы snapshot.
 
 Третий файл (граница snapshot) — исключение из правила выше: он применяет миграции
 **закоммиченными** (другие соединения должны видеть схему) и проверяет гонку
