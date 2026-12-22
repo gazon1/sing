@@ -213,9 +213,6 @@ interface SyncOutboxDao {
     @Query("DELETE FROM sync_outbox WHERE owner_id = :ownerId")
     suspend fun deleteForOwner(ownerId: String): Int
 
-    @Query("SELECT COUNT(*) FROM sync_outbox WHERE owner_id = :ownerId AND last_error IS NOT NULL")
-    suspend fun countRejectedForOwner(ownerId: String): Int
-
     /** Count rows owned by [ownerId], without deleting. For preview before erase. */
     @Query("SELECT COUNT(*) FROM sync_outbox WHERE owner_id = :ownerId")
     suspend fun countForOwner(ownerId: String): Int

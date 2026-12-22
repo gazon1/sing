@@ -632,7 +632,13 @@ internal class SyncEngine(
             }
         state.phases.recordPushResult(finalPush)
         val error = pull.exceptionOrNull() ?: finalPush.exceptionOrNull()
-        val rejected = (finalPush.getOrNull()?.failed ?: 0) > 0 || pending.getOrNull()?.hasRejected == true
+        // A rejection is what the server refused for good, and only the shelf knows
+        // that: the `reject:` prefix is the single source of truth about it. A failed
+        // push is not the same thing — a change that could not be sent yet stays
+        // queued, or on the shelf where a reachable cycle may return it, and it will
+        // be offered again. Reporting it as refused would tell the user that the
+        // server rejected a change it never refused.
+        val rejected = pending.getOrNull()?.hasRejected == true
         val status =
             when {
                 error != null -> error.toAppError().syncStatus()

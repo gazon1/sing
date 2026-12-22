@@ -585,7 +585,12 @@ interface SyncDeadLetterDao : SyncLifetimeQueries {
         val shelved = countOutboundForOwner(ownerId)
         return PendingSyncSummary(
             count = shelved + outboxDao.countForOwner(ownerId),
-            hasRejected = shelved > 0 || outboxDao.countRejectedForOwner(ownerId) > 0,
+            // A rejection is what the server refused for good, and the shelf is the
+            // only place that is recorded: the `reject:` prefix is the single source
+            // of truth about it. A queued patch with a `last_error` is not a
+            // rejection — it is a change that could not be sent yet and that will be
+            // offered again.
+            hasRejected = countRejectedForOwner(ownerId) > 0,
         )
     }
 

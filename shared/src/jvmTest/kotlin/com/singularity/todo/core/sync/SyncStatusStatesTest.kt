@@ -31,7 +31,7 @@ class SyncStatusStatesTest {
         }
 
     @Test
-    fun `a partial rejection leaves an observable unsent change`() =
+    fun `a change the server could not take yet leaves an observable unsent change`() =
         runTest {
             SyncReliabilityFixture().use { fixture ->
                 fixture.seed()
@@ -55,7 +55,11 @@ class SyncStatusStatesTest {
                 assertEquals(1, outcome.push.getOrThrow().failed)
                 assertEquals(1, fixture.db.syncOutboxDao().countForOwner(scope.ownerId))
                 assertFalse(engine.status.value.isSuccess())
-                assertEquals(SyncEngineStatus.ChangeRejected, engine.status.value)
+                assertEquals(
+                    SyncEngineStatus.Pending,
+                    engine.status.value,
+                    "a change that could not be sent yet is pending, not refused",
+                )
                 assertEquals(1, outcome.push.getOrThrow().pending)
                 assertNull(
                     fixture.db

@@ -2208,9 +2208,6 @@ private class FakeSyncOutboxDao(
                 nextAttemptAt == null || nextAttemptAt <= now
             }.sortedBy { it.createdAt }
 
-    override suspend fun countRejectedForOwner(ownerId: String): Int =
-        store.value.values.count { it.ownerId == ownerId && it.lastError != null }
-
     override suspend fun countPendingFor(ownerId: String): Int = store.value.values.count { it.ownerId == ownerId }
 
     override suspend fun getByPatchId(id: String): SyncOutboxEntity? = store.value[id]

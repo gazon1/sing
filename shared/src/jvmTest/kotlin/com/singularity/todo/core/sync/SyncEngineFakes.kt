@@ -136,9 +136,6 @@ open class FakeSyncOutboxDao(private val shelved: Flow<List<SyncDeadLetterEntity
         }
     }
 
-    override suspend fun countRejectedForOwner(ownerId: String): Int =
-        rows.count { it.ownerId == ownerId && it.lastError != null }
-
     override suspend fun countPendingFor(ownerId: String): Int = rows.count { it.ownerId == ownerId }
 
     override suspend fun getByPatchId(id: String): SyncOutboxEntity? = queue.value.firstOrNull { it.patchId == id }

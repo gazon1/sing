@@ -8,12 +8,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-/** A shelved rejection remains visible after the pull completes. */
+/** A shelved change remains visible after the pull completes. */
 @Tag("slow")
 @Tag("slow:data")
 class SyncShelfVisibilityTest {
     @Test
-    fun `a cycle with a newly shelved patch reports a rejected change`() =
+    fun `a cycle with a newly shelved patch reports pending work`() =
         runTest {
             SyncReliabilityFixture().use { fixture ->
                 fixture.seed()
@@ -31,7 +31,11 @@ class SyncShelfVisibilityTest {
                     val outcome = assertIs<SyncOutcome.Completed>(engine.syncOnce())
                     assertEquals(1, outcome.push.getOrThrow().failed)
                     assertTrue(outcome.pull.isSuccess)
-                    assertEquals(SyncEngineStatus.ChangeRejected, engine.status.value)
+                    assertEquals(
+                        SyncEngineStatus.Pending,
+                        engine.status.value,
+                        "a shelved change is waiting to be sent again, not refused",
+                    )
                     assertEquals(1, outcome.push.getOrThrow().pending)
                     assertTrue(engine.lastPush.value?.isSuccess == true)
                     assertTrue(engine.lastPull.value?.isSuccess == true)
