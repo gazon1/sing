@@ -106,6 +106,7 @@ class CleanInstallTest {
                 "sync_list_devices",
                 "sync_owner_lock_key",
                 "sync_profile_snapshot",
+                "sync_protocol_policy",
                 "sync_read_row",
                 "sync_register_device",
                 "sync_row_exists",
