@@ -143,8 +143,9 @@ class CleanCheckoutDistributionTest(unittest.TestCase):
 
     Everything above reads text. The claim that matters is a behaviour: a
     checkout with no distribution in it builds one with Gradle and the binary
-    that comes out validates the corpus. That is what `just adr` does for a
-    developer.
+    that comes out answers for that checkout: it matches the commit it was
+    built from, and it reads the corpus that commit carries. That is what
+    `just adr` does for a developer.
 
     Skipped unless ``ADR_CLI_DISTRIBUTION_GRADLE=1``; see the module
     docstring of `scripts/tests/test_inspector_release_boundary.py` for why,
@@ -155,7 +156,7 @@ class CleanCheckoutDistributionTest(unittest.TestCase):
         os.environ.get(GRADLE_ENV) == '1',
         f'set {GRADLE_ENV}=1 to run the Gradle-backed distribution control',
     )
-    def test_gradle_builds_the_distribution_and_it_validates_the_corpus(self):
+    def test_gradle_builds_the_distribution_and_it_answers_for_the_checkout(self):
         installed = ROOT / 'adr-cli' / 'build' / 'install'
         shutil.rmtree(installed, ignore_errors=True)
         self.assertFalse(
@@ -180,8 +181,15 @@ class CleanCheckoutDistributionTest(unittest.TestCase):
         binary = ROOT / DISTRIBUTION
         self.assertTrue(binary.is_file(), 'Gradle did not install the distribution')
 
-        validate = subprocess.run(
-            [str(binary), 'validate'],
+        # The binary has to be the one that answers: it is the build of the
+        # commit the checkout is at, and it reads the corpus of that commit.
+        # `version --check` is the binary's own statement of the first — it
+        # compares the commit it was built from with the commit the checkout is
+        # at — and `list` is the read of the second. The corpus itself is
+        # checked by the gates that own it; what this control says is that the
+        # distribution Gradle built out of a clean checkout works.
+        version = subprocess.run(
+            [str(binary), 'version', '--check'],
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -190,9 +198,29 @@ class CleanCheckoutDistributionTest(unittest.TestCase):
         )
         self.assertEqual(
             0,
-            validate.returncode,
-            'the distribution built from a clean checkout does not validate the corpus. '
-            f'Output:\n{(validate.stdout + validate.stderr)[-4000:]}',
+            version.returncode,
+            'the distribution built from a clean checkout does not match the checkout. '
+            f'Output:\n{(version.stdout + version.stderr)[-4000:]}',
+        )
+
+        listing = subprocess.run(
+            [str(binary), 'list', '--json'],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=600,
+            check=False,
+        )
+        self.assertEqual(
+            0,
+            listing.returncode,
+            'the distribution built from a clean checkout does not read the corpus. '
+            f'Output:\n{(listing.stdout + listing.stderr)[-4000:]}',
+        )
+        self.assertIn(
+            '"adrs"',
+            listing.stdout,
+            'the distribution read the corpus and reported no decision in it',
         )
 
 
