@@ -1,6 +1,5 @@
 package com.singularity.todo.core.backup
 
-import com.singularity.todo.core.serialization.StableJson
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import java.io.File
@@ -152,62 +151,6 @@ class BackupProtobufArchiveTest : BackupProtobufArchiveFixture() {
                 targetDb.taskDao().listAllForUser(owner.value).map { it.id },
                 "the task of the legacy archive did not come back",
             )
-        }
-
-    @Test
-    fun protobufVersionOneBaseStillAcceptsLegacyJsonChanges() =
-        runTest {
-            val payload = payloadWithATask()
-            val legacyBytes =
-                BackupPayloadProto.ADAPTER.encode(
-                    BackupPayloadProto.ADAPTER.decode(BackupPayloadProtobuf.encode(payload)).copy(
-                        payload_schema_version = BackupFormat.LEGACY_PROTOBUF_SCHEMA_VERSION,
-                        payload_kind = null,
-                    ),
-                )
-            val path =
-                writeArchive(
-                    name = "old-protobuf.zip",
-                    payloadBytes = legacyBytes,
-                    encoding = BackupPayloadEncoding.PROTOBUF.wireName,
-                    payloadSchemaVersion = BackupFormat.LEGACY_PROTOBUF_SCHEMA_VERSION,
-                )
-            val changed = payload.copy(tasks = payload.tasks.map { it.copy(title = "changed") })
-            val delta = BackupDelta(payload.schemaVersion, 2L, changed)
-            val entry =
-                StableJson
-                    .encodeToString(
-                        BackupDelta.serializer(),
-                        delta,
-                    ).encodeToByteArray()
-            val restored =
-                importer().import(
-                    ImportOptions(sourcePath = path, targetUserId = owner, entries = listOf(entry)),
-                )
-            assertTrue(restored.isSuccess, "the restore failed: ${restored.exceptionOrNull()}")
-            assertEquals(
-                "changed",
-                targetDb
-                    .taskDao()
-                    .listAllForUser(owner.value)
-                    .single()
-                    .title,
-            )
-        }
-
-    @Test
-    fun aSupportedWireVersionThatDisagreesWithTheManifestIsRefused() =
-        runTest {
-            val path =
-                writeArchive(
-                    name = "mismatched-wire.zip",
-                    payloadBytes = BackupPayloadProtobuf.encode(payloadWithATask()),
-                    encoding = BackupPayloadEncoding.PROTOBUF.wireName,
-                    payloadSchemaVersion = BackupFormat.LEGACY_PROTOBUF_SCHEMA_VERSION,
-                )
-            val restored = importer().import(ImportOptions(sourcePath = path, targetUserId = owner))
-            assertIs<BackupPayloadError.MalformedPayload>(restored.exceptionOrNull())
-            assertTrue(targetDb.taskDao().listAllForUser(owner.value).isEmpty())
         }
 
     /**

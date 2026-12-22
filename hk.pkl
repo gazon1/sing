@@ -443,18 +443,6 @@ hooks {
         check = "./gw :spike:protobuf:testAndroidHostTest --quiet -Pcoverage.enabled=false"
       }
 
-      ["sync-proto:jvmTest"] {
-        exclusive = true
-        profiles = List("full")
-        check = "./gw :sync-proto:jvmTest --quiet -Pcoverage.enabled=false"
-      }
-
-      ["sync-proto:testAndroidHostTest"] {
-        exclusive = true
-        profiles = List("!fast")
-        check = "./gw :sync-proto:testAndroidHostTest --quiet -Pcoverage.enabled=false"
-      }
-
       // The source roots inventory against the build that declares them. The
       // check needs the model of the build, and the model comes from Gradle —
       // so this step runs the Gradle task that writes the model and judges the

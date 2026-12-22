@@ -1,13 +1,24 @@
 package com.singularity.todo.feature.flows.notes
 
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.text.TextRange
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.feature.notes.domain.port.NotesRepository
 import com.singularity.todo.test.helpers.assertTagDisplayed
 import com.singularity.todo.test.helpers.assertTagNotExists
 import com.singularity.todo.test.helpers.awaitTag
 import com.singularity.todo.test.helpers.awaitTagGone
+import com.singularity.todo.test.helpers.clickContentDescriptionScrolled
 import com.singularity.todo.test.helpers.clickTag
+import com.singularity.todo.test.helpers.clickText
 import com.singularity.todo.test.helpers.runDesktopAppTest
 import com.singularity.todo.test.helpers.submitTag
 import com.singularity.todo.test.helpers.tapTab
@@ -20,6 +31,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -168,4 +180,123 @@ class NoteEditorBackPersistsFlowTest {
             assertTagNotExists(TestTags.Dialog.title("Discard changes?"))
             awaitTagGone(TestTags.NOTE_EDITOR_BODY)
         }
+
+    @Test
+    fun code_blocks_and_search_survive_saving_and_reopening() =
+        runDesktopAppTest { koin ->
+            val repository = koin.get<NotesRepository>()
+            tapTab("Notes")
+            typeIntoTag(TestTags.NOTES_QUICK_ADD_INPUT, "Code examples")
+            submitTag(TestTags.NOTES_QUICK_ADD_INPUT)
+
+            val body = awaitTag(TestTags.NOTE_EDITOR_BODY)
+            body.performTextInput("roadmap tail")
+            body.performTextInputSelection(TextRange(0, 7))
+            waitForIdle()
+            clickContentDescriptionScrolled("Bold")
+            body.performTextInputSelection(TextRange(0))
+            waitForIdle()
+
+            insertCodeBlock("kotlin", "roadmapOne")
+
+            val afterFirst = body.fetchSemanticsNode().config[SemanticsProperties.InputText].text
+            body.performTextInputSelection(TextRange(afterFirst.indexOf("tail")))
+            waitForIdle()
+            insertCodeBlock("java", "roadmapTwo")
+
+            // Include the following paragraph separator to delete the block itself.
+            // Recreate the code at the same position with a different language.
+            val withBoth = body.fetchSemanticsNode().config[SemanticsProperties.InputText].text
+            val secondStart = withBoth.indexOf("roadmapTwo")
+            assertTrue(secondStart >= 0)
+            body.performTextInputSelection(TextRange(secondStart, secondStart + "roadmapTwo".length + 1))
+            waitForIdle()
+            body.performKeyInput { pressKey(Key.Backspace) }
+            waitForIdle()
+            val afterDeletion = body.fetchSemanticsNode().config[SemanticsProperties.InputText].text
+            assertTrue("roadmapTwo" !in afterDeletion)
+            body.performTextInputSelection(TextRange(afterDeletion.indexOf("tail")))
+            waitForIdle()
+            insertCodeBlock("python", "roadmapTwo")
+
+            clickTag(TestTags.NOTE_EDITOR_SAVE)
+            awaitTag(TestTags.NOTE_EDITOR_SAVED_INDICATOR)
+            clickTag(TestTags.NOTE_EDITOR_BACK)
+            awaitTagGone(TestTags.NOTE_EDITOR_BODY)
+
+            val stored = repository.awaitBodyContaining("Code examples", "roadmapTwo")
+            assertEquals(
+                listOf("kotlin" to "roadmapOne", "python" to "roadmapTwo"),
+                codeBlocks(stored),
+            )
+            assertTrue(stored.contains("<b>roadmap</b>"))
+            assertTrue(stored.contains("tail"))
+
+            clickTag(TestTags.noteItemByTitle("Code examples"))
+            clickTag(TestTags.noteAction("edit"))
+            clickTag(TestTags.NOTE_EDITOR_FIND)
+            awaitTag(TestTags.NOTE_EDITOR_FIND_FIELD).performTextInput("roadmap")
+            awaitTag(TestTags.NOTE_EDITOR_FIND_COUNT).assertTextContains("1 of 3")
+            clickTag(TestTags.NOTE_EDITOR_FIND_NEXT)
+            awaitTag(TestTags.NOTE_EDITOR_FIND_COUNT).assertTextContains("2 of 3")
+            clickTag(TestTags.NOTE_EDITOR_FIND_PREVIOUS)
+            awaitTag(TestTags.NOTE_EDITOR_FIND_COUNT).assertTextContains("1 of 3")
+
+            val reopened = awaitTag(TestTags.NOTE_EDITOR_BODY)
+            val text = reopened.fetchSemanticsNode().config[SemanticsProperties.InputText].text
+            val start = text.indexOf("roadmapTwo")
+            reopened.performTextInputSelection(TextRange(start, start + "roadmap".length))
+            waitForIdle()
+            reopened.performTextInput("updated")
+            awaitTag(TestTags.NOTE_EDITOR_FIND_COUNT).assertTextContains("1 of 2")
+
+            clickTag(TestTags.NOTE_EDITOR_BACK)
+            awaitTagGone(TestTags.NOTE_EDITOR_BODY)
+            val edited = repository.awaitBodyContaining("Code examples", "updatedTwo")
+            assertEquals(
+                listOf("kotlin" to "roadmapOne", "python" to "updatedTwo"),
+                codeBlocks(edited),
+            )
+            assertTrue(edited.contains("<b>roadmap</b>"))
+            assertTrue(edited.contains("tail"))
+            assertTrue(!edited.contains("background-color"))
+
+            clickTag(TestTags.noteAction("edit"))
+            clickTag(TestTags.NOTE_EDITOR_FIND)
+            awaitTag(TestTags.NOTE_EDITOR_FIND_FIELD).performTextInput("updatedTwo")
+            awaitTag(TestTags.NOTE_EDITOR_FIND_COUNT).assertTextContains("1 of 1")
+        }
+
+    private fun DesktopComposeUiTest.insertCodeBlock(
+        language: String,
+        code: String,
+    ) {
+        clickContentDescriptionScrolled("More formatting options")
+        clickText("Code block")
+        clickText(language)
+        waitForIdle()
+        awaitTag(TestTags.NOTE_EDITOR_BODY).performTextInput(code)
+        waitForIdle()
+    }
+
+    private suspend fun NotesRepository.awaitBodyContaining(
+        title: String,
+        expected: String,
+    ): String =
+        assertNotNull(
+            withContext(Dispatchers.Default) {
+                withTimeoutOrNull(10.seconds) {
+                    watchRootNotes()
+                        .map { notes -> notes.firstOrNull { it.title == title }?.bodyHtml }
+                        .firstOrNull { it?.contains(expected) == true }
+                }
+            },
+            "The note $title did not save the expected content $expected",
+        )
+
+    private fun codeBlocks(html: String): List<Pair<String, String>> =
+        Regex("""<pre><code class="language-([^"]+)">(.*?)</code></pre>""", RegexOption.DOT_MATCHES_ALL)
+            .findAll(html)
+            .map { it.groupValues[1] to it.groupValues[2] }
+            .toList()
 }

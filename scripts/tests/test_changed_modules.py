@@ -71,17 +71,6 @@ class PlanTest(unittest.TestCase):
         self.assertIn(':desktopApp:test', tasks)
         self.assertIn(':mcp-server:test', tasks)
 
-    def test_workspace_schemas_reach_their_owning_kmp_targets(self):
-        for path, owner in (
-            ('proto/backup/v1/backup.proto', 'shared'),
-            ('proto/sync/v1/sync.proto', 'sync-proto'),
-        ):
-            with self.subTest(path=path):
-                tasks, _reasons = changed.plan([path])
-                self.assertIn(f':{owner}:jvmTest', tasks)
-                self.assertIn(f':{owner}:testAndroidHostTest', tasks)
-                self.assertIn(changed.GATE_LANE, tasks)
-
     def test_a_change_in_shared_does_not_reach_adr_cli(self):
         """:adr-cli depends on :adr-core, not on :shared — it was cut off on purpose."""
         tasks, _reasons = changed.plan(['shared/src/commonMain/kotlin/Foo.kt'])

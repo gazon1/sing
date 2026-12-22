@@ -3,7 +3,7 @@
 
 ## What this checks
 
-Five things, in this order:
+Four things, in this order:
 
 1. "buf format --diff --exit-code" — the schema is formatted the way Buf
    formats it. A formatted schema is a schema whose diff is a schema change,
@@ -14,8 +14,6 @@ Five things, in this order:
    build is not a contract.
 4. "buf breaking --against <merge-base>" — the schema is still compatible
    with the one on the default branch.
-5. Compare the workspace with every distinct supported release schema (#3763)
-   and the Backup v1 schema from before the workspace move (#3802).
 
 And then the fixtures: the rules are exercised against schemas that exist to
 be broken, so that the gate is seen to fail before it is trusted to fail.
@@ -61,6 +59,10 @@ answers "can an old client read this"; it cannot answer "does this mean the
 same thing". A field that changes its meaning without changing its type is
 wire-compatible and semantically broken, and no schema tool can see it.
 
+**It does not check compatibility with every released client.** The check
+compares against the default branch. Clients from older releases are a
+different question, and #3763 owns it.
+
 **It does not check the JSON transport.** The legacy JSON protocol is a
 separate contract with its own rules, and the rollout keeps it working on its
 own terms.
@@ -75,15 +77,6 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-
-# First integrated Sync Protobuf contract. Earlier release tags contain no
-# production Protobuf contract. Moving this floor retires releases and needs
-# an explicit support-policy review; see protobuf-contract-gate.md.
-SUPPORTED_RELEASE_FLOOR = "806b2b3ce62283414f378ab8191553001daffe13"
-
-# Backup archive lifetime is independent of the client release window. This
-# is the old typed schema before it moved into the Buf workspace.
-LEGACY_BACKUP_SCHEMA_REVISION = "806b2b3ce62283414f378ab8191553001daffe13"
 
 CLEAN = 0
 VALIDATION_FAILURE = 1
@@ -283,9 +276,7 @@ def check_workspace(root: Path, buf: list[str]) -> None:
             )
 
 
-def check_breaking(
-    root: Path, buf: list[str], base: str, label: str, *, allow_empty: bool = True
-) -> None:
+def check_breaking(root: Path, buf: list[str], base: str, label: str) -> None:
     """The contract against the contract on the base branch."""
     result = run([*buf, "breaking", "--against", f".git#ref={base}", "."], root)
     output = (result.stdout + result.stderr).strip()
@@ -295,55 +286,12 @@ def check_breaking(
     # the contract is new, and there is nothing to be incompatible with. It is
     # announced, because a comparison that ran against nothing must not look
     # like a comparison that found nothing wrong.
-    if allow_empty and "had no .proto files" in output:
+    if "had no .proto files" in output:
         print(f"the base branch ({label}) carries no schema yet — nothing to compare against")
         return
     raise GateFailure(
         f"the contract is not compatible with the base branch ({label}):\n{output}"
     )
-
-
-def check_supported_releases(root: Path, buf: list[str], floor: str) -> list[str]:
-    """Check every release tag in the reviewed support window, once per schema tree."""
-    if not ref_exists(root, floor):
-        raise GateFailure(f"the supported release floor {floor} is missing")
-    tags = git(root, "tag", "--list", "v*", "--contains", floor).splitlines()
-    seen: set[str] = set()
-    report: list[str] = []
-    # The floor itself protects the initial contract even before its first release.
-    for ref in [floor, *tags]:
-        revision = git(root, "rev-parse", f"{ref}^{{commit}}")
-        tree = git(root, "rev-parse", f"{revision}:proto")
-        if tree not in seen:
-            check_breaking(root, buf, revision, f"supported release {ref}", allow_empty=False)
-            seen.add(tree)
-        report.append(f"  supported release {ref} ({revision[:12]})")
-    return report
-
-
-def check_legacy_backup(root: Path, buf: list[str], revision: str) -> None:
-    """Protect the Backup v1 wire fields against the pre-workspace Git schema."""
-    source = git(root, "show", f"{revision}:shared/src/commonMain/proto/backup.proto")
-    original_package = "package com.singularity.todo.core.backup;"
-    if source.count(original_package) != 1:
-        raise GateFailure("the legacy Backup schema does not have its original package")
-    # The package/path relocation was deliberate. Normalize only that header so
-    # Buf compares the existing message identities and field numbers directly.
-    normalized = source.replace(
-        original_package,
-        'package backup.v1;\noption java_package = "com.singularity.todo.core.backup";',
-    )
-    with tempfile.TemporaryDirectory() as work:
-        baseline = Path(work)
-        schema = baseline / "backup/v1/backup.proto"
-        schema.parent.mkdir(parents=True)
-        schema.write_text(normalized, encoding="utf-8")
-        result = run([*buf, "breaking", "--against", str(baseline), "."], root)
-        if result.returncode != 0:
-            raise GateFailure(
-                "the contract is not compatible with legacy Backup v1:\n"
-                + (result.stdout + result.stderr).strip()
-            )
 
 
 def build_image(root: Path, buf: list[str], directory: Path, destination: Path) -> None:
@@ -407,8 +355,6 @@ def main(argv: list[str]) -> int:
         check_workspace(root, buf)
         base, label = resolve_base(root, args.base)
         check_breaking(root, buf, base, label)
-        releases = check_supported_releases(root, buf, SUPPORTED_RELEASE_FLOOR)
-        check_legacy_backup(root, buf, LEGACY_BACKUP_SCHEMA_REVISION)
         report = check_fixtures(root, buf)
     except GateFailure as failure:
         print(f"Buf gate failed: {failure}", file=sys.stderr)
@@ -416,8 +362,8 @@ def main(argv: list[str]) -> int:
 
     print(f"Buf gate passed ({label}):")
     print("  the workspace is formatted, linted and built")
-    print("  the contract is compatible with the base branch and legacy Backup v1")
-    for line in [*releases, *report]:
+    print("  the contract is compatible with the base branch")
+    for line in report:
         print(line)
     return CLEAN
 

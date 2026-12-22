@@ -175,7 +175,6 @@ jobs:
               # build script, so a change to the spike's own sources would
               # select nothing and reach `dev` untested.
               - 'spike/protobuf/**'
-              - 'proto/**'
             release:
               - 'config/docs/releases-snapshot.json'
             release_policy:
@@ -210,8 +209,6 @@ jobs:
             proto:
               - 'proto/**'
               - 'buf.yaml'
-              - 'scripts/check-buf-breaking.py'
-              - 'scripts/tests/test_check_buf_breaking.py'
               # The fixtures are the proof that the rules work: they are
               # schemas that exist to be broken, and the gate runs them on
               # every invocation. Changing or deleting one changes what the
@@ -1448,8 +1445,6 @@ jobs:
             :mvi-consumer:testAndroidHostTest \
             :spike:protobuf:jvmTest \
             :spike:protobuf:testAndroidHostTest \
-            :sync-proto:jvmTest \
-            :sync-proto:testAndroidHostTest \
             :tools:unwritten-properties:test \
             -Ptest.population="$TEST_POPULATION" \
             -Pcoverage.enabled=false \

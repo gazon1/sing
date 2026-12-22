@@ -46,6 +46,7 @@ class EditorActionGroupsTest {
                 listOf(EditorAction.H1, EditorAction.H2, EditorAction.H3),
                 listOf(EditorAction.Strike, EditorAction.Code),
                 listOf(EditorAction.Bullet, EditorAction.Ordered),
+                listOf(EditorAction.CodeBlock),
                 listOf(EditorAction.AlignLeft, EditorAction.AlignCenter, EditorAction.AlignRight),
                 listOf(EditorAction.ExternalLink, EditorAction.InternalLink, EditorAction.RemoveLink),
             )
@@ -100,6 +101,30 @@ class EditorActionGroupsTest {
         assertTrue(EditorAction.ExternalLink in onLink, "external link callback is available")
         assertTrue(EditorAction.InternalLink !in onLink, "internal link needs a callback")
         assertTrue(EditorAction.RemoveLink in onLink, "remove link is offered on a link")
+    }
+
+    @Test
+    fun `the code block action is hidden without a callback`() {
+        // The language of a code block is the caller's business, the way the
+        // address of a link is: a surface that cannot ask does not get the action,
+        // and the menu does not offer a row that does nothing.
+        val withoutCallback = visibleOverflowGroups(hasExternalLink = true, hasInternalLink = true, isLink = false)
+        assertTrue(
+            EditorAction.CodeBlock !in withoutCallback.flatten(),
+            "the code block action needs a callback",
+        )
+
+        val withCallback =
+            visibleOverflowGroups(
+                hasExternalLink = true,
+                hasInternalLink = true,
+                isLink = false,
+                hasCodeBlock = true,
+            )
+        assertTrue(
+            EditorAction.CodeBlock in withCallback.flatten(),
+            "the code block action is offered when the caller can ask",
+        )
     }
 
     @Test
