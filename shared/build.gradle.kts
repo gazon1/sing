@@ -873,7 +873,7 @@ kotlin {
 // ── Wire (Protobuf) codegen ──────────────────────────────────────────────────
 wire {
     sourcePath {
-        srcDir("src/commonMain/proto")
+        srcDir(rootProject.file("proto/backup"))
     }
     kotlin {}
 }
@@ -1688,6 +1688,7 @@ afterEvaluate {
             // says "the phone reads an archive under a budget" has to live here, and
             // this list is what makes the task run it.
             "com/singularity/todo/core/backup/AndroidBackupCodecBudgetTest.class",
+            "com/singularity/todo/core/backup/BackupProtobufDeterminismTest.class",
             // The phone's half of the rule that a name appears only once in an
             // archive. The decoder lives in androidMain and the JVM lane cannot
             // reach it, so the phone's own copy of the rule needs its own

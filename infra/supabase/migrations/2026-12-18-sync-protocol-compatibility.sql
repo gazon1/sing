@@ -64,6 +64,12 @@
 --
 --   63fbe16c6e53c12f6839700c3d18cb7d  sync_protocol_policy()
 --   2a8e5e78703017c79b0ab66cc496a4ce  sync_batch_apply(p_patches jsonb)
+--
+-- The fingerprint of `sync_batch_apply` above is the fingerprint of the body
+-- *this* file writes. A later migration --
+-- `2026-12-21-profile-tombstone-refusal.sql` -- re-creates the function with the
+-- tombstone check and the owner lock, so the body the server runs today is that
+-- file's, and its fingerprint is that file's.
 
 -- ── The policy ────────────────────────────────────────────────────────────────
 

@@ -306,6 +306,25 @@ internal class PushPhase(
                     succeeded++
                 }
 
+                // The profile this patch belongs to is gone on the server, and the
+                // server's tombstone is final: the id is never given back, so the
+                // patch can never be delivered. Retrying it would ask the same
+                // question and get the same answer, so the patch is set aside in the
+                // dead letter store — visible to a human, not destroyed — instead of
+                // being retried until the budget runs out.
+                //
+                // The change itself is the user's, and the profile it belongs to is
+                // not there any more. What the device does with that is the product
+                // question of #3550; what this does is stop the patch from haunting
+                // the outbox forever.
+                result.error == SyncProtocol.PROFILE_DELETED -> {
+                    val entity = pending.firstOrNull { row -> row.patchId == result.patchId }
+                    if (entity != null) {
+                        deadLetter(entity, reason = SyncProtocol.PROFILE_DELETED)
+                    }
+                    failed++
+                }
+
                 result.isRetriable -> {
                     // The row is NOT deleted here. A retriable failure defers the
                     // patch: `deferOrDeadLetter` updates it in place (attempts + 1,
@@ -459,44 +478,7 @@ internal class PushPhase(
         val reason = result.error ?: "Unknown error"
 
         if (retryPolicy.isExhausted(attempts)) {
-            // The patch is set aside, not destroyed. Its in-flight shadow marker is
-            // released so the confirmed state stays at what the server really has.
-            StableJson.decodeFromString<DeltaPatch>(entity.payload).let { patch ->
-                // The shadow is released under the **row's** scope, not under the
-                // plan's. One request carries two scopes — the active profile's rows
-                // and the account's — and the plan's scope names only the first. A
-                // profile document's shadow lives in the account scope, and releasing
-                // it under the profile would leave a marker nothing ever clears.
-                shadowDao.release(
-                    ownerId = entity.ownerId,
-                    profileId = entity.profileId,
-                    entityType = patch.entityType.key,
-                    entityId = patch.entityId,
-                    patchId = patch.patchId,
-                )
-            }
-            deadLetterDao.insert(
-                SyncDeadLetterEntity(
-                    patchId = entity.patchId,
-                    // Carried from the row being shelved, not re-read from scope:
-                    // the patch is set aside because of what happened to it, so it
-                    // stays that patch's. A profile that moved in between must not
-                    // file it under the wrong account.
-                    ownerId = entity.ownerId,
-                    entityId = entity.entityId,
-                    entityType = entity.entityType,
-                    payload = entity.payload,
-                    createdAt = entity.createdAt,
-                    failedAt = now(),
-                    attempts = attempts,
-                    lastError = reason,
-                ),
-            )
-            outboxDao.delete(entity.patchId)
-            log.e {
-                "Patch ${entity.patchId} failed $attempts times; moved to the dead letter " +
-                    "store [error=$reason]"
-            }
+            deadLetter(entity, reason = reason, attempts = attempts)
             return
         }
 
@@ -508,6 +490,109 @@ internal class PushPhase(
             claimToken = claimToken,
         )
         log.w { "Patch ${entity.patchId} failed (attempt $attempts); retrying in ${delay}ms" }
+    }
+
+    /**
+     * Sets a patch aside, without destroying it.
+     *
+     * The patch is moved to the dead letter store, where a human can see it, and
+     * its in-flight shadow marker is released so the confirmed state stays at what
+     * the server really has.
+     *
+     * The shadow is released under the **row's** scope, not under the plan's. One
+     * request carries two scopes — the active profile's rows and the account's — and
+     * the plan's scope names only the first. A profile document's shadow lives in the
+     * account scope, and releasing it under the profile would leave a marker nothing
+     * ever clears.
+     *
+     * ## The order of the move
+     *
+     * The shelf, then the marker, then the queue. The three stores are not one
+     * transaction, so the order is what makes the move safe: nothing is given
+     * up before the patch has been put somewhere durable. See the comment on
+     * the shelf's write below.
+     */
+    private suspend fun deadLetter(
+        entity: SyncOutboxEntity,
+        reason: String,
+        attempts: Int? = null,
+    ) {
+        // Read here rather than in the default value: a default argument may not
+        // call a suspend function, and the count is a read of the row's own state.
+        val shelvedAfter = attempts ?: (outboxDao.attemptsOf(entity.patchId) ?: entity.attempts) + 1
+        val patch = StableJson.decodeFromString<DeltaPatch>(entity.payload)
+
+        // The scope the patch belongs to.
+        //
+        // A patch that says nothing about its scope is a patch that was queued
+        // before the scope was a field of the patch, and the outbox row is the
+        // only thing left that says which profile it was queued under. The
+        // shelf keeps the payload as it is, so without this the profile would be
+        // lost with it -- and a shelved patch that no longer says which profile
+        // it belongs to cannot be put back where it came from.
+        //
+        // The row's own profile, not the profile that happens to be active: the
+        // patch is set aside because of what happened to it, so it stays that
+        // patch's.
+        val scoped = if (patch.profileId == null) patch.copy(profileId = entity.profileId) else patch
+
+        // The shelf first, the marker second, the queue third.
+        //
+        // The order is the whole guarantee. The move touches three stores, and
+        // they are not one transaction: what makes it safe is that nothing is
+        // given up before the patch has been put somewhere durable.
+        //
+        // The shelf is that durable place, so the write goes first. The marker
+        // is released after it, because a released marker says the confirmed
+        // state is what the server holds and nothing is queued -- and that is
+        // only true once the patch is on the shelf rather than in the queue. A
+        // marker released before the write leaves the local sync state half
+        // changed when the write fails: the queue still holds the patch, the
+        // shelf does not, and the marker says there is nothing in flight.
+        //
+        // The queue is given up last, for the same reason: until the shelf holds
+        // the patch, the queue is the only copy of the user's work, and it must
+        // not be emptied. A failure between the two leaves the patch on both
+        // sides, and the next cycle shelves it again -- the shelf's insert is
+        // keyed by the patch id, so the repeat lands on the same row rather than
+        // a second one.
+        deadLetterDao.insert(
+            SyncDeadLetterEntity(
+                patchId = entity.patchId,
+                // Carried from the row being shelved, not re-read from scope:
+                // the patch is set aside because of what happened to it, so it
+                // stays that patch's. A profile that moved in between must not
+                // file it under the wrong account.
+                ownerId = entity.ownerId,
+                entityId = entity.entityId,
+                entityType = entity.entityType,
+                // The payload as it was, unless the patch had no scope of its
+                // own: then it is the payload with the scope filled in, so the
+                // shelf keeps what the patch belonged to.
+                payload =
+                    if (scoped == patch) {
+                        entity.payload
+                    } else {
+                        StableJson.encodeToString(scoped)
+                    },
+                createdAt = entity.createdAt,
+                failedAt = now(),
+                attempts = shelvedAfter,
+                lastError = reason,
+            ),
+        )
+        shadowDao.release(
+            ownerId = entity.ownerId,
+            profileId = entity.profileId,
+            entityType = scoped.entityType.key,
+            entityId = scoped.entityId,
+            patchId = scoped.patchId,
+        )
+        outboxDao.delete(entity.patchId)
+        log.e {
+            "Patch ${entity.patchId} failed $shelvedAfter times; moved to the dead letter " +
+                "store [error=$reason]"
+        }
     }
 
     /**

@@ -120,6 +120,7 @@ import singularity_todo.shared.generated.resources.backup_restore_report_carried
 import singularity_todo.shared.generated.resources.backup_restore_report_kept
 import singularity_todo.shared.generated.resources.backup_restore_report_missing_attachments
 import singularity_todo.shared.generated.resources.backup_restore_report_title
+import singularity_todo.shared.generated.resources.backup_restore_update_app
 import singularity_todo.shared.generated.resources.backup_save_to_file
 import singularity_todo.shared.generated.resources.backup_settings_ready
 import singularity_todo.shared.generated.resources.backup_share
@@ -213,6 +214,7 @@ fun BackupScreen(
     // resource of its own.
     val settingsReadyMessage = stringResource(Res.string.backup_settings_ready)
     val shareLabel = stringResource(Res.string.backup_share)
+    val updateAppMessage = stringResource(Res.string.backup_restore_update_app)
 
     // Collect SettingsSnapshotExported events and show a snackbar with share action.
     LaunchedEffect(events) {
@@ -235,7 +237,15 @@ fun BackupScreen(
                 }
 
                 is BackupUiEvent.Error -> {
-                    notificationChannel.send(Notification.Error(event.message))
+                    val message =
+                        if (event.code?.let(::requiresBackupAppUpdate) ==
+                            true
+                        ) {
+                            updateAppMessage
+                        } else {
+                            event.message
+                        }
+                    notificationChannel.send(Notification.Error(message))
                 }
             }
         }

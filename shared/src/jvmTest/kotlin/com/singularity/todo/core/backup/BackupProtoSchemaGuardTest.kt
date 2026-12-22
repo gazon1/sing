@@ -154,8 +154,8 @@ class BackupProtoSchemaGuardTest {
         val schema = BackupProtoSchema.schemaFile()
 
         assertTrue(
-            schema.path.replace(File.separatorChar, '/').contains("/src/commonMain/proto/"),
-            "the schema is at ${schema.path}, and it has to be in commonMain: the payload is " +
+            schema.path.replace(File.separatorChar, '/').contains("/proto/backup/v1/"),
+            "the schema is at ${schema.path}, and it has to be in the shared Protobuf workspace: the payload is " +
                 "written in commonMain, so Android and JVM write the same bytes.",
         )
     }
@@ -489,10 +489,10 @@ class BackupProtoSchemaFingerprintTest {
 private object BackupProtoSchema {
     /** The schema file, read from the source tree of this module. */
     fun schemaFile(): File {
-        val commonMainRoot =
-            System.getProperty("commonMain.root")
-                ?: error("commonMain.root system property is not set — see the jvmTest task config")
-        val file = File(commonMainRoot).resolve("../proto/backup.proto").canonicalFile
+        val repositoryRoot =
+            System.getProperty("repo.root")
+                ?: error("repo.root system property is not set — see the jvmTest task config")
+        val file = File(repositoryRoot).resolve("proto/backup/v1/backup.proto").canonicalFile
         if (!file.isFile) {
             fail("the Protobuf schema is not at ${file.path} — the schema moved and the guard did not.")
         }
@@ -608,7 +608,7 @@ private object BackupProtoSchema {
      * — the fingerprint of a released version is what the archives of that
      * version were written against.
      */
-    fun expectedFingerprints(): Map<Int, String> = mapOf(1 to FINGERPRINT_OF_VERSION_1)
+    fun expectedFingerprints(): Map<Int, String> = mapOf(1 to FINGERPRINT_OF_VERSION_1, 2 to FINGERPRINT_OF_VERSION_2)
 
     /**
      * The verdict on a version and a fingerprint: null when they agree.
@@ -688,13 +688,10 @@ private object BackupProtoSchema {
     /** The digits of the hash. */
     private const val HEX = "0123456789abcdef"
 
-    /**
-     * The fingerprint of the schema of the version 1 of the payload schema.
-     *
-     * The schema of `shared/src/commonMain/proto/backup.proto` as it is in
-     * the version 1 of `BackupFormat.protobuf_schema_version`. A change of
-     * the schema moves this number — and the version with it.
-     */
+    /** The version 2 envelope adds kind and cursor; all version 1 row fields retain their numbers. */
+    private const val FINGERPRINT_OF_VERSION_2 = "ccb861511d53d255ef8cc32e5900014cc879586748295252fc3e1aa2735ac09d"
+
+    /** The fingerprint registered before Backup moved into the shared workspace. */
     private const val FINGERPRINT_OF_VERSION_1 = "5efb564e1609437405caf7ebbd9081b4a6371c5c103947e77feceee004f8d327"
 }
 
