@@ -10,6 +10,7 @@ import com.singularity.todo.core.sync.PullSummary
 import com.singularity.todo.core.sync.PushSummary
 import com.singularity.todo.core.sync.SyncOutcome
 import com.singularity.todo.test.fakes.FakeAppDatabase
+import com.singularity.todo.test.fakes.FakeUnitOfWork
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,19 +24,19 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
- * Replacing an account: the departing one is delivered, then erased, and nothing is
- * erased unless the delivery happened.
+ * Replacing an account: the departing one is delivered, the new one is signed in, and
+ * only then is the departing one erased.
  *
  * Notes are used as the fixture rather than profiles, because the erase deliberately
  * stops short of the profile rows themselves — a profile is ownable but is not yet
  * decided to be erased with the account. Asserting on a table the erase does not touch
  * would have passed whether or not anything ran.
  *
- * Each failure case asserts **both** that the data is still there and that nobody was
- * signed in. A switch that erased and then failed looks identical to one that worked,
- * from the data alone, and it is the one that costs the user everything.
+ * Each failure case asserts **both** that the data is still there and what the session
+ * ended up being. A switch that erased and then failed looks identical to one that
+ * worked, from the session alone, and it is the one that costs the user everything.
  *
- * @see AccountSwitcher for why the order is delivery, then erase.
+ * @see AccountSwitcher for why the order is delivery, then sign-in, then erase.
  */
 @Tag("fast")
 class AccountSwitcherTest {
@@ -78,7 +79,7 @@ class AccountSwitcherTest {
         authRepository = auth,
         syncRepository = sync,
         resolver = OwnerRowIdResolver(db),
-        eraser = OwnerScopedEraser(db),
+        eraser = OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()),
         calculator = OwnerCountsCalculator(db),
     )
 
@@ -96,6 +97,11 @@ class AccountSwitcherTest {
 
             assertTrue(result.isSuccess, "the switch failed: ${result.exceptionOrNull()}")
             assertEquals(1, auth.signInCalls, "the incoming account was not signed in")
+            assertEquals(
+                UserId("u2"),
+                auth.currentSession.value.ownerIdOrNull(),
+                "the new account is not the session the device ended up in",
+            )
             assertTrue(
                 db
                     .noteDao()
@@ -201,6 +207,27 @@ class AccountSwitcherTest {
         }
 
     @Test
+    fun `delivery with queued work still pending does not erase the account`() =
+        runTest {
+            val db = db()
+            val auth = auth()
+            val sync =
+                FakeSyncRepository().apply {
+                    syncOnceResult = Result.success(deliveredCycle(Result.success(PushSummary(0, 0, 0, pending = 1))))
+                }
+            val result = switcher(auth, sync, db).switchTo(email, password)
+            assertTrue(result.isFailure)
+            assertEquals(
+                1,
+                db
+                    .noteDao()
+                    .watchAll(outgoing.value)
+                    .first()
+                    .size,
+            )
+        }
+
+    @Test
     fun `a discarded push response erases nothing`() =
         runTest {
             val db = db()
@@ -238,14 +265,38 @@ class AccountSwitcherTest {
             val auth = auth(signInResult = Result.failure(AppError.Unauthorized("bad password")))
             val sync = FakeSyncRepository().apply { syncOnceResult = Result.success(deliveredCycle()) }
 
-            val result = switcher(auth, sync, db).switchTo(email, password)
+            val subject = switcher(auth, sync, db)
+            val result = subject.switchTo(email, password)
 
             assertTrue(result.isFailure)
+            assertEquals(1, auth.signInCalls, "the incoming account was not tried")
             assertEquals(
                 outgoing,
                 auth.currentSession.value.ownerIdOrNull(),
                 "a rejected sign-in left the device signed in to nobody",
             )
+            // The session is not the whole story: a switch that erased first and signed
+            // in afterwards leaves the user signed in to their old account with its
+            // data gone, and only the data says which of the two happened.
+            assertEquals(
+                listOf("mine"),
+                db
+                    .noteDao()
+                    .watchAll(outgoing.value)
+                    .first()
+                    .map { it.id },
+                "a refused sign-in erased the departing account's data",
+            )
+            assertEquals(
+                listOf("theirs"),
+                db
+                    .noteDao()
+                    .watchAll("u9")
+                    .first()
+                    .map { it.id },
+                "a refused sign-in changed another account's data",
+            )
+            assertIs<SwitchStep.Refused>(subject.progress.value, "the switch left its progress in the middle")
         }
 
     @Test

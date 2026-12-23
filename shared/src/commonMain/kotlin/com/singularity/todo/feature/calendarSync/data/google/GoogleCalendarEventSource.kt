@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.calendarSync.data.google
 
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.network.HttpRetryPolicy
 import com.singularity.todo.core.network.createHttpClient
 import com.singularity.todo.feature.calendarSync.auth.GoogleAccessTokenProvider
 import com.singularity.todo.feature.calendarSync.domain.model.ChangePage
@@ -51,9 +52,22 @@ import kotlin.time.Clock
  *
  * Each maps to a specific [CalendarSyncException] subtype, so the retry policy is a property
  * of the type rather than of the string that came back.
+ *
+ * ## Why this client retries and the other one does not
+ *
+ * The client of this class carries [HttpRetryPolicy.SafeRead]: a bounded
+ * retry that can only ever replay a `GET`. The reads of
+ * this class are exactly that - a listing, a page of changes, one event - and
+ * replaying one of them asks Google the same question twice.
+ *
+ * The writes of this class travel over the same client, and they are not
+ * replayed: the retry predicates look at the method first, so a `POST`, a
+ * `PATCH` and a `DELETE` are attempted once whatever they
+ * answer. A duplicated insert is a duplicated event in the user's calendar,
+ * and no amount of transient failure is worth that.
  */
 class GoogleCalendarEventSource(
-    private val httpClient: HttpClient = createHttpClient(),
+    private val httpClient: HttpClient = createHttpClient(HttpRetryPolicy.SafeRead),
     /**
      * The access token, renewed as needed.
      *

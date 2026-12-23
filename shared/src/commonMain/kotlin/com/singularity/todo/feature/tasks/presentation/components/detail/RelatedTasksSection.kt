@@ -24,7 +24,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.core.ui.components.PendingSyncMarker
 import com.singularity.todo.core.ui.components.sectionTitle
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.core.ui.touchTarget
@@ -168,6 +170,7 @@ private fun RelatedTaskRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        PendingSyncMarker(DocType.Task, item.id.value)
         IconButton(
             onClick = onRemove,
             modifier =

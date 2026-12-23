@@ -95,7 +95,7 @@ description: "Task list for the sync recovery protocol and consistent snapshot b
 **Цель**: событие, которое эта сборка прочитать не может, не потребляется и не
 теряется; pull останавливается на нём с отличимым кодом ошибки.
 
-- [X] T013 [US1] В `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/PullEventHandler.kt` вернуть `ApplyOutcome.Unsupported` вместо `Skipped` для: версии протокола выше `SyncProtocol.CURRENT_PROTOCOL_VERSION`, отсутствующего документа (`null` и `JsonNull`), payload, не являющегося `JsonObject`, и `SerializationException` при декодировании
+- [X] T013 [US1] В `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/PullEventHandler.kt` вернуть `ApplyOutcome.Unsupported` для версии протокола выше `SyncProtocol.CURRENT_PROTOCOL_VERSION`; согласно #3793 выделить `Corrupt` для отсутствующего документа, payload вне JSON-объекта и ошибки декодирования. Оба исхода удерживают cursor.
 - [X] T014 [US1] В том же файле оставить ошибки хранилища в `ApplyOutcome.Failed` — произвольные исключения хранилища нельзя объявлять `Unsupported`, иначе временная ошибка станет «клиент не умеет»
 - [X] T015 [US1] Добавить `PullStep.Unsupported(reason)` и `PullStep.Superseded` в `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/PullPhase.kt`; сопоставить `ApplyOutcome.Unsupported` → `PullStep.Unsupported` в `applyEvent()`
 - [X] T016 [US1] В `pullPages()` (`shared/src/commonMain/kotlin/com/singularity/todo/core/sync/PullPhase.kt`) остановить обработку страницы на первом `PullStep.Unsupported`: события после него не применяются, курсор остаётся на последнем подтверждённом событии

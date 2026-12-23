@@ -424,11 +424,14 @@ kotlin {
         compileSdk {
             version =
                 release(
-                    libs.versions.sdk.compile
+                    libs.versions.sdk.compile.major
                         .get()
                         .toInt(),
                 ) {
-                    minorApiLevel = 1
+                    minorApiLevel =
+                        libs.versions.sdk.compile.minor
+                            .get()
+                            .toInt()
                 }
         }
         minSdk =

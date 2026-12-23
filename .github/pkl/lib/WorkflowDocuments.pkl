@@ -1,0 +1,21 @@
+//===----------------------------------------------------------------------===//
+// The YAML of the workflows, read by the Pantry.
+//
+// The Pantry package `pkl.pipe` reads YAML from its standard input and hands
+// it to an expression. This module is that package with one job: it reads the
+// YAML of the generated workflows and of the local Composite Actions, and
+// renders them as JSON, so that a script can walk the documents instead of
+// parsing YAML by hand.
+//
+// The reason the repository reads its own YAML this way is that the YAML is
+// generated: the parser that reads it is the same implementation that writes
+// it, and the version of it is the version the generator pins.
+//
+// The scripts that use it pass the documents on standard input, one document
+// per file, separated by the `---` of a YAML stream. The marker document in
+// front of every file names the file, so that a script can tell which
+// document came from where.
+//===----------------------------------------------------------------------===//
+module sing.workflows.WorkflowDocuments
+
+amends "package://pkg.pkl-lang.org/pkl-pantry/pkl.pipe@1.0.5#/yaml.pkl"

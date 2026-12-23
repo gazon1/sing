@@ -123,17 +123,10 @@ class ApplyOutcomeArmsTest {
     @Test
     fun `ApplyOutcome has exactly the arms that describe the cursor decision`() {
         assertEquals(
-            listOf("Applied", "Failed", "Skipped", "Unsupported"),
+            listOf("Applied", "Corrupt", "Failed", "Skipped", "Unsupported"),
             arms,
-            "The arms are not a list of outcomes to report — they are the answer to " +
-                "'could trying again ever help', which is what decides the cursor. A new " +
-                "arm has to answer that question, and a fifth one means one of the four " +
-                "no longer means what this test says it means.\n\n" +
-                "The fourth arm is `Unsupported` (#3760): the event was delivered, this " +
-                "build cannot read it, and nobody will send it again — so neither " +
-                "'skipped' (the sender repeats it) nor 'failed' (a retry might work) " +
-                "describes it. The cursor holds at it, and the server offers it again " +
-                "until a build that can read it applies it.",
+            "Corrupt holds the cursor and records a diagnostic; Unsupported holds it without " +
+                "classifying a future protocol as malformed. Skipped is a deliberate consumption.",
         )
     }
 

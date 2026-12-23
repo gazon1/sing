@@ -156,3 +156,7 @@ class MainTest(unittest.TestCase):
         for path in sorted(cw.WORKFLOWS.glob("*.yml")):
             findings.extend(cw.check_workflow(path))
         self.assertEqual([], findings, findings)
+
+
+if __name__ == '__main__':
+    unittest.main()

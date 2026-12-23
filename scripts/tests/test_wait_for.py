@@ -323,3 +323,7 @@ class OptionsTest(unittest.TestCase):
 
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("usage: ./wait-for", result.stdout)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -76,3 +76,7 @@ class ForeignInstallTest(unittest.TestCase):
             f"this checkout's install must pass the gate: {result.stdout}{result.stderr}",
         )
         self.assertNotIn("FOREIGN", result.stdout + result.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -60,6 +60,12 @@ class SyncStatus01ScenarioTest {
             sync.setStatus(SyncEngineStatus.NoConnection)
             awaitTagTextEquals(TestTags.Sync.SYNC_NOW_ROW, "Offline")
 
+            sync.setStatus(SyncEngineStatus.ChangeRejected)
+            awaitTagTextEquals(TestTags.Sync.SYNC_NOW_ROW, "Changes not accepted")
+
+            sync.setStatus(SyncEngineStatus.Pending)
+            awaitTagTextEquals(TestTags.Sync.SYNC_NOW_ROW, "Changes waiting to sync")
+
             sync.setStatus(SyncEngineStatus.Failure(AppError.Network("the sync server is unreachable")))
             awaitTagTextEquals(TestTags.Sync.SYNC_NOW_ROW, "Error")
 

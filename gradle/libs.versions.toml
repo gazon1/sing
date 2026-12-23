@@ -5,7 +5,16 @@ kotlin-serialization = "1.13.0"
 
 # Android SDK — "android" prefix avoided: library keys like androidx-android-* would shadow
 # the version accessor. Using "sdk" prefix so accessor is libs.versions.sdk.compile.
-sdk-compile = "37"
+#
+# The compile SDK has a MAJOR and a MINOR, and both live here: compose 1.13.0
+# refuses to be consumed by a module that compiles against 37.0 and asks for
+# 37.1 instead. A module that sets only `compileSdk` therefore compiles
+# against the wrong platform version, and the failure lands on its
+# dependencies instead of on its own code. The two keys form the group
+# `libs.versions.sdk.compile`, so the accessor of the major version is
+# `libs.versions.sdk.compile.major`.
+sdk-compile-major = "37"
+sdk-compile-minor = "1"
 sdk-min = "26"
 sdk-target = "36"
 

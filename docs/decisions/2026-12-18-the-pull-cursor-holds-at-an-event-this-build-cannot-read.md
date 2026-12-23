@@ -14,6 +14,19 @@ issue: "#3760"
 > specification is the source of truth for this part of the protocol; this file is
 > the record of the decision and of why it was taken.
 
+## Reconciliation with the diagnostic shelf (#3793, PR #3684)
+
+The cursor hold applies to both Unsupported and Corrupt. Corrupt has its own
+outcome for an absent or malformed document in a supported protocol. The
+diagnostic shelf transaction retains that event's original payload and
+identity and increments the delivery counter on redelivery. Its success
+reports sync.unsupported_event and still holds the cursor; a failed write or
+trim reports sync.pull_stalled. Unknown types and future protocols remain
+Unsupported. In either case later events wait and the successful-sync mark
+stays unchanged. The diagnostic row has no role in cursor acknowledgement.
+This clarifies the historical decision of 2026-12-17 without changing the
+server protocol or shelf schema.
+
 ## Context
 
 The pull cursor answers one question: may the client move past an event it has

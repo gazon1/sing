@@ -1,0 +1,76 @@
+// Scorecard supply-chain security.
+//
+// Adapted from the official template:
+// https://github.com/actions/starter-workflows/blob/main/code-scanning/scorecard.yml
+// The template is the maintained one; this file is that file with the
+// placeholders resolved, the action versions pinned to a release, and the
+// trigger set written down.
+//
+// Scorecard answers "how trustworthy is this repository's supply chain":
+// branch protection, pinned dependencies, signed releases, fuzzing, and the
+// rest. It reads the repository and the workflow definitions — it does not
+// build the project, so it does not duplicate the test pipeline.
+
+amends "../lib/Workflow.pkl"
+
+import "../lib/Policy.pkl" as Policy
+
+name = "Scorecard supply-chain security"
+
+on {
+  schedule {
+    // After the nightly chain (01:00–04:00 UTC) and after CodeQL's Monday
+    // slot (05:00), so a supply-chain scan never competes with a build.
+    new {
+      cron = "0 6 * * 1"
+    }
+  }
+  push {
+    branches {
+      "main"
+    }
+  }
+  workflow_dispatch = module.bareTrigger()
+}
+
+// Declare default permissions as read only.
+permissions = "read-all"
+
+jobs {
+  ["analysis"] {
+    name = "Scorecard analysis"
+    `runs-on` = "ubuntu-24.04"
+    permissions {
+      // Needed to upload the results to the code-scanning dashboard.
+      `security-events` = "write"
+      // Needed to publish results and get a badge.
+      `id-token` = "write"
+      contents = "read"
+    }
+    steps {
+      Policy.checkoutWithName("Checkout code")
+      new {
+        name = "Run analysis"
+        uses = "ossf/scorecard-action"
+        with {
+          ["results_file"] = "results.sarif"
+          ["results_format"] = "sarif"
+          ["publish_results"] = true
+        }
+      }
+      Policy.uploadArtifact(new Policy.ArtifactUpload {
+  artifactName = "SARIF file"
+  path = "results.sarif"
+  retentionDays = 5
+  stepName = "Upload artifact"
+})
+      new {
+        name = "Upload to code-scanning"
+        uses = "github/codeql-action/upload-sarif"
+        with {
+          ["sarif_file"] = "results.sarif"
+        }
+      }
+    }
+  }
+}

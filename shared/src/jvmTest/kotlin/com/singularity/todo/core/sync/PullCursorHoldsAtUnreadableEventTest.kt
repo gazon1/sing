@@ -86,6 +86,7 @@ class PullCursorHoldsAtUnreadableEventTest {
                 getHandlers = { mapOf(DocType.Task to recorder.handler) },
                 scope = phaseScope,
                 hlcFactory = FakeHlcFactory(),
+                deadLetterDao = FakeSyncDeadLetterDao(),
             )
         return phase to phaseScope
     }

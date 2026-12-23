@@ -18,6 +18,7 @@ mod tests    '.just/tests'
 mod ci       '.just/ci'
 mod scripts  '.just/scripts'
 mod traceability '.just/traceability'
+mod pkl-workflows '.just/pkl-workflows'
 
 set shell := ["bash", "-uc"]
 set unstable
@@ -126,6 +127,15 @@ alias trace-carrier  := traceability::trace-carrier
 alias bench  := scripts::bench
 alias rd     := scripts::refresh-decisions
 alias baseline := scripts::baseline-composition
+
+# ----- Workflow shortcuts -----
+# The workflows under .github/workflows/ are generated from .github/pkl/. The
+# generate recipe writes them; the check recipe only reports that they are
+# stale, and that is the one CI runs.
+alias workflows       := pkl-workflows::generate
+alias workflows-check := pkl-workflows::check
+alias workflows-test  := pkl-workflows::test
+alias actions-lock    := pkl-workflows::lock
 
 # ==============================================================================
 # 🔧 Setup

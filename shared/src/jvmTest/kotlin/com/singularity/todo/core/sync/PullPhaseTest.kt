@@ -23,6 +23,7 @@ import kotlinx.serialization.serializer
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -63,6 +64,7 @@ class PullPhaseTest {
         scopeProvider: FakeSyncScopeProvider = FakeSyncScopeProvider(testScopeObj),
         taskRepo: FakeTaskRepository = FakeTaskRepository(),
         shadow: FakeSyncShadowDao? = null,
+        deadLetterDao: SyncDeadLetterDao = FakeSyncDeadLetterDao(),
     ): Pair<PullPhase, AutoCloseableCoroutineScope> {
         val writer = fakeSyncDocumentWriter(tasks = taskRepo)
         val state = SyncEngineState(log, NoOpCrashReportingPort())
@@ -99,6 +101,7 @@ class PullPhaseTest {
                 getHandlers = { handlers },
                 scope = phaseScope,
                 hlcFactory = FakeHlcFactory(),
+                deadLetterDao = deadLetterDao,
                 shadowDao = shadow,
             )
         return p to phaseScope
@@ -161,6 +164,7 @@ class PullPhaseTest {
                     getHandlers = { emptyMap() },
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
+                    deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)
@@ -207,6 +211,7 @@ class PullPhaseTest {
                     getHandlers = { mapOf(DocType.Task to EntityApply { ApplyOutcome.Applied }) },
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
+                    deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)
@@ -255,6 +260,7 @@ class PullPhaseTest {
                     getHandlers = { emptyMap() }, // No handler for TagGroup.
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
+                    deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)
@@ -297,6 +303,7 @@ class PullPhaseTest {
                     getHandlers = { emptyMap() },
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
+                    deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
             p.pull(testScopeObj, sinceLsn = 5)
@@ -338,6 +345,7 @@ class PullPhaseTest {
                     getHandlers = { emptyMap() },
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
+                    deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
             p.pull(testScopeObj, sinceLsn = 0)
@@ -375,6 +383,7 @@ class PullPhaseTest {
                     getHandlers = { mapOf(DocType.Task to EntityApply { ApplyOutcome.Applied }) },
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
+                    deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)
@@ -416,6 +425,7 @@ class PullPhaseTest {
                     getHandlers = { mapOf(DocType.Task to EntityApply { ApplyOutcome.Applied }) },
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
+                    deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)
@@ -463,6 +473,7 @@ class PullPhaseTest {
                     getHandlers = { mapOf(DocType.Task to EntityApply { ApplyOutcome.Applied }) },
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
+                    deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
             p.pull(scope, sinceLsn = 0)
@@ -470,6 +481,26 @@ class PullPhaseTest {
             phaseScope.close()
 
             assertEquals(10L, stateRepo.lastLsn(scope))
+        }
+
+    /**
+     * A fatal error is not a transport failure, and is not converted into one.
+     *
+     * `VirtualMachineError` and its kin are not recoverable: converting one into an
+     * ordinary failed pull would report it as a network problem and let the cycle
+     * carry on as if the account were merely out of reach. The error escapes the
+     * conversion boundary instead — the same rule the push phase follows.
+     */
+    @Test
+    fun `a fatal error escapes the failure conversion`() =
+        runTest {
+            val api = FakeSyncApiClient()
+            api.failWith = FatalPullError("the heap is gone")
+            val (p, phaseScope) = phase(api = api)
+
+            assertFailsWith<FatalPullError> { p.pull(testScopeObj, sinceLsn = 0) }
+            advanceUntilIdle()
+            phaseScope.close()
         }
 
     // ─── API failure ────────────────────────────────────────────────────────
@@ -497,6 +528,7 @@ class PullPhaseTest {
                     getHandlers = { emptyMap() },
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
+                    deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)
@@ -532,6 +564,7 @@ class PullPhaseTest {
                     getHandlers = { mapOf(DocType.Task to EntityApply { ApplyOutcome.Applied }) },
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
+                    deadLetterDao = FakeSyncDeadLetterDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)
@@ -607,4 +640,7 @@ class PullPhaseTest {
             assertNotNull(row, "a shadow should be created on pull")
             assertNull(row!!.inFlightJson, "no in-flight state for a freshly pulled entity")
         }
+
+    /** A stand-in for a fatal JVM error. Never an actual OOM - see the test above. */
+    private class FatalPullError(message: String) : Error(message)
 }
