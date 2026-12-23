@@ -193,6 +193,7 @@ class ProfileRecoveryAfterLegacyUpgradeTest {
                 scope = phaseScope,
                 hlcFactory = FakeHlcFactory(),
                 deadLetterDao = FakeSyncDeadLetterDao(),
+                shadowDao = FakeSyncShadowDao(),
             )
         return phase to phaseScope
     }

@@ -284,8 +284,20 @@ fun syncModule(): org.koin.core.module.Module =
  * The engine, and the three collaborators that must share its
  * [SyncEngineState] — the outbox write path, the push phase and the pull phase.
  * Built in that order because each of the last three reads `state.phases`.
+ *
+ * ## Why this is `internal` and not `private`
+ *
+ * This is the one place the production graph assembles the sync engine, and it is
+ * the place a required dependency can be left out: the pull phase is built here,
+ * and a collaborator that is not handed to it is missing in production while every
+ * test -- which builds its own engine -- stays green (#2241).
+ *
+ * So the function is reachable from the tests, and the test that exercises the
+ * production composition path drives *this* function rather than a copy of it. A
+ * private function would have left the only production assembly unreachable, which
+ * is the state the regression test exists to end.
  */
-private fun Scope.syncEngine(): SyncEngine {
+internal fun Scope.syncEngine(): SyncEngine {
     val state =
         SyncEngineState(
             log = Logger.withTag("SyncEngine"),
@@ -335,6 +347,12 @@ private fun Scope.syncEngine(): SyncEngine {
             // remote change this device could not read would be lost with no
             // row to find it by.
             deadLetterDao = get(),
+            // The shadow of what the server holds, kept current on pull. Without
+            // it the next push diffs against an empty base, and a lost-race
+            // revert restores a stale document instead of the server's own.
+            // The parameter is required, so this argument cannot be forgotten:
+            // it was, and the pull silently skipped the refresh (#2241).
+            shadowDao = get(),
         )
     return SyncEngine(
         log = Logger.withTag("SyncEngine"),

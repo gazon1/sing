@@ -87,6 +87,7 @@ class PullCursorHoldsAtUnreadableEventTest {
                 scope = phaseScope,
                 hlcFactory = FakeHlcFactory(),
                 deadLetterDao = FakeSyncDeadLetterDao(),
+                shadowDao = FakeSyncShadowDao(),
             )
         return phase to phaseScope
     }

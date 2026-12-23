@@ -59,9 +59,16 @@ internal class PullPhase(
     /**
      * The shadow of what the server holds, kept current on pull so a lost-race
      * revert restores the server's state (and its claims) rather than a stale
-     * snapshot. Nullable so callers that do not need the shadow (tests) can omit it.
+     * snapshot.
+     *
+     * Required, and not nullable: the shadow is the base the next push diffs
+     * against, and a pull without one leaves that diff taken against nothing. It
+     * used to be nullable with a default, and the production graph left it out --
+     * so the pull silently skipped the shadow refresh while every test, which
+     * built its own phase, passed. A missing shadow has to be a compile error
+     * rather than a default nobody notices.
      */
-    private val shadowDao: SyncShadowDao? = null,
+    private val shadowDao: SyncShadowDao,
 ) {
     private val log = Logger.withTag("PullPhase")
 
@@ -241,7 +248,6 @@ internal class PullPhase(
         event: SyncEvent,
         scope: SyncScope,
     ): Boolean {
-        val dao = shadowDao ?: return true
         val data = event.data as? JsonObject ?: return true
         if (event.eventType == SyncEventType.DELETED) return true
         // A document of an account-scoped type — a profile — belongs to the account,
@@ -265,7 +271,7 @@ internal class PullPhase(
         // The account scope has no profile row to ask about — it belongs to the
         // account itself — so the liveness guard inside the operation answers it
         // for the account scope and asks about the profile row for the rest.
-        return dao.confirmPulledEntity(
+        return shadowDao.confirmPulledEntity(
             ownerId = shadowScope.ownerId,
             profileId = shadowScope.profileId,
             entityType = event.entityType.key,

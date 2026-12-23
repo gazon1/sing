@@ -131,6 +131,7 @@ class SyncEngineTest {
                         scope = engineScope,
                         hlcFactory = FakeHlcFactory(),
                         deadLetterDao = FakeSyncDeadLetterDao(),
+                        shadowDao = shadow,
                     ),
                 bootstrapper = null,
                 syncAuthBridge = fakeSyncAuthBridge(auth),
