@@ -2,9 +2,6 @@
 
 package com.singularity.todo.feature.nav
 
-import androidx.compose.runtime.mutableStateOf
-import androidx.navigation3.runtime.NavBackStack
-import androidx.navigation3.runtime.NavKey
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
@@ -24,28 +21,23 @@ import kotlin.test.assertTrue
  */
 @Tag("fast")
 class Nav3StateReselectTest {
-    private val start: NavKey = AppDestination.AgendaGraph(AgendaStartRoute.Today)
-    private val other: NavKey = AppDestination.NotesGraph()
+    private val start: AppNavKey = AppDestination.AgendaGraph(AgendaStartRoute.Today)
+    private val other: AppNavKey = AppDestination.NotesGraph()
 
-    private fun state(vararg routes: NavKey): Nav3State {
-        val all = listOf(start) + routes
-        return Nav3State(
-            startRoute = start,
-            topLevelRouteState = mutableStateOf(start),
-            backStacks = all.associateWith { NavBackStack(it) },
-        )
-    }
+    private fun state(vararg routes: AppNavKey): Nav3State =
+        Nav3StateBuilder(startRoute = start)
+            .apply { routes.forEach { tab(it) } }
+            .build()
 
     // ── Construction invariants ────────────────────────────────────────────
 
     @Test
     fun `startRoute must have a back stack`() {
         assertFailsWith<IllegalArgumentException> {
-            Nav3State(
-                startRoute = start,
-                topLevelRouteState = mutableStateOf(start),
-                backStacks = mapOf(other to NavBackStack(other)),
-            )
+            Nav3StateBuilder(startRoute = start)
+                .tab(other)
+                .withoutStartTab()
+                .build()
         }
     }
 
@@ -54,12 +46,7 @@ class Nav3StateReselectTest {
         // Rotation restores the tab the user was on, and the restored route is the one the
         // shell has to show. (`Nav3StateFactory.android.kt` keeps that tab through
         // `rememberSaveable`.) Pinning "must equal startRoute" would forbid the restore.
-        val s =
-            Nav3State(
-                startRoute = start,
-                topLevelRouteState = mutableStateOf(other),
-                backStacks = mapOf(start to NavBackStack(start), other to NavBackStack(other)),
-            )
+        val s = Nav3StateBuilder(startRoute = start).tab(other).active(other).build()
 
         assertEquals(other, s.topLevelRoute, "the restored tab is the active one")
         assertEquals(start, s.startRoute, "startRoute is still the root, restored or not")
@@ -72,11 +59,10 @@ class Nav3StateReselectTest {
         val unknown = AppDestination.CalendarGraph()
 
         assertFailsWith<IllegalArgumentException> {
-            Nav3State(
-                startRoute = start,
-                topLevelRouteState = mutableStateOf(unknown),
-                backStacks = mapOf(start to NavBackStack(start), other to NavBackStack(other)),
-            )
+            Nav3StateBuilder(startRoute = start)
+                .tab(other)
+                .active(unknown)
+                .build()
         }
     }
 

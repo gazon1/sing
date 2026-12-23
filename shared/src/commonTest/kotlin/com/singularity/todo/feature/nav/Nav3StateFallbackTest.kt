@@ -1,7 +1,5 @@
 package com.singularity.todo.feature.nav
 
-import androidx.compose.runtime.mutableStateOf
-import androidx.navigation3.runtime.NavBackStack
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -15,12 +13,7 @@ class Nav3StateFallbackTest {
 
     @Test
     fun `goBack reseeds an empty stack instead of leaving it empty`() {
-        val state =
-            Nav3State(
-                startRoute = today,
-                topLevelRouteState = mutableStateOf(today),
-                backStacks = mapOf(today to NavBackStack(today)),
-            )
+        val state = Nav3StateBuilder(startRoute = today).build()
         val navigator = Navigator(state)
         state.requireBackStackFor(today).clear()
         assertFalse(navigator.goBack())
@@ -29,23 +22,13 @@ class Nav3StateFallbackTest {
 
     @Test
     fun `goBack returns false at ultimate root`() {
-        val state =
-            Nav3State(
-                startRoute = today,
-                topLevelRouteState = mutableStateOf(today),
-                backStacks = mapOf(today to NavBackStack(today)),
-            )
+        val state = Nav3StateBuilder(startRoute = today).build()
         assertFalse(Navigator(state).goBack())
     }
 
     @Test
     fun `goBack pops a nested screen and returns true`() {
-        val state =
-            Nav3State(
-                startRoute = today,
-                topLevelRouteState = mutableStateOf(today),
-                backStacks = mapOf(today to NavBackStack(today)),
-            )
+        val state = Nav3StateBuilder(startRoute = today).build()
         state.requireBackStackFor(today).add(AppDestination.Settings)
         assertTrue(Navigator(state).goBack())
         assertEquals(listOf(today), state.requireBackStackFor(today).toList())
@@ -53,12 +36,7 @@ class Nav3StateFallbackTest {
 
     @Test
     fun `goBack after deep link returns to previous tab`() {
-        val state =
-            Nav3State(
-                startRoute = today,
-                topLevelRouteState = mutableStateOf(today),
-                backStacks = mapOf(today to NavBackStack(today), upcoming to NavBackStack(upcoming)),
-            )
+        val state = Nav3StateBuilder(startRoute = today).tab(upcoming).build()
         state.openDeepLink(
             com.singularity.todo.feature.nav.deeplink
                 .DeepLinkTarget(upcoming, AppDestination.Settings),
@@ -71,12 +49,7 @@ class Nav3StateFallbackTest {
 
     @Test
     fun `goBack reseeds an empty previous stack when switching tabs`() {
-        val state =
-            Nav3State(
-                startRoute = today,
-                topLevelRouteState = mutableStateOf(today),
-                backStacks = mapOf(today to NavBackStack(today), upcoming to NavBackStack(upcoming)),
-            )
+        val state = Nav3StateBuilder(startRoute = today).tab(upcoming).build()
         // The previous tab's stack is empty: it must be reseeded, not left blank.
         state.requireBackStackFor(today).clear()
         state.setPreviousTopLevelRoute(today)
@@ -88,16 +61,8 @@ class Nav3StateFallbackTest {
 
     @Test
     fun `goBack reseeds the active stack after popping a stack that held no tab key`() {
-        val state =
-            Nav3State(
-                startRoute = today,
-                topLevelRouteState = mutableStateOf(today),
-                backStacks = mapOf(today to NavBackStack(today), upcoming to NavBackStack(upcoming)),
-            )
-        state.topLevelRoute = upcoming
+        val state = Nav3StateBuilder(startRoute = today).malformedTab(upcoming).active(upcoming).build()
         // The malformed stack the fallback exists for: a nested screen without the tab key.
-        state.requireBackStackFor(upcoming).clear()
-        state.requireBackStackFor(upcoming).add(AppDestination.Settings)
 
         assertTrue(Navigator(state).goBack())
 
@@ -110,12 +75,7 @@ class Nav3StateFallbackTest {
     @Test
     fun `canGoBack answers whether a back press navigates`() {
         // The ultimate root: one tab key, no nested screen, and the previous tab is this tab.
-        val root =
-            Nav3State(
-                startRoute = today,
-                topLevelRouteState = mutableStateOf(today),
-                backStacks = mapOf(today to NavBackStack(today)),
-            )
+        val root = Nav3StateBuilder(startRoute = today).build()
         root.setPreviousTopLevelRoute(today)
         assertFalse(Navigator(root).canGoBack())
 
@@ -124,47 +84,23 @@ class Nav3StateFallbackTest {
         assertFalse(Navigator(root).canGoBack())
 
         // A nested screen on top of the active stack: back navigates.
-        val nested =
-            Nav3State(
-                startRoute = today,
-                topLevelRouteState = mutableStateOf(today),
-                backStacks = mapOf(today to NavBackStack(today)),
-            )
-        nested.requireBackStackFor(today).add(AppDestination.Settings)
+        val nested = Nav3StateBuilder(startRoute = today).tab(today, AppDestination.Settings).build()
         assertTrue(Navigator(nested).canGoBack())
 
         // A distinct previous tab: back returns to that tab.
-        val withPreviousTab =
-            Nav3State(
-                startRoute = today,
-                topLevelRouteState = mutableStateOf(today),
-                backStacks = mapOf(today to NavBackStack(today), upcoming to NavBackStack(upcoming)),
-            )
+        val withPreviousTab = Nav3StateBuilder(startRoute = today).tab(upcoming).build()
         withPreviousTab.setPreviousTopLevelRoute(upcoming)
         assertTrue(Navigator(withPreviousTab).canGoBack())
 
         // Malformed single-element non-tab-key active stack: back pops/reseeds.
-        val malformed =
-            Nav3State(
-                startRoute = today,
-                topLevelRouteState = mutableStateOf(today),
-                backStacks = mapOf(today to NavBackStack(today), upcoming to NavBackStack(upcoming)),
-            )
-        malformed.topLevelRoute = upcoming
+        val malformed = Nav3StateBuilder(startRoute = today).malformedTab(upcoming).active(upcoming).build()
         malformed.setPreviousTopLevelRoute(upcoming) // previous == top: only the non-tab top makes it navigable
-        malformed.requireBackStackFor(upcoming).clear()
-        malformed.requireBackStackFor(upcoming).add(AppDestination.Settings)
         assertTrue(Navigator(malformed).canGoBack())
     }
 
     @Test
     fun `goBack switches to previous tab and returns true`() {
-        val state =
-            Nav3State(
-                startRoute = today,
-                topLevelRouteState = mutableStateOf(today),
-                backStacks = mapOf(today to NavBackStack(today), upcoming to NavBackStack(upcoming)),
-            )
+        val state = Nav3StateBuilder(startRoute = today).tab(upcoming).build()
         // simulate a tab switch: previous becomes today, current becomes upcoming
         state.setPreviousTopLevelRoute(today)
         state.topLevelRoute = upcoming

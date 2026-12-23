@@ -2,13 +2,12 @@
 
 package com.singularity.todo.feature.tasks.presentation.nav
 
-import androidx.compose.runtime.mutableStateOf
-import androidx.navigation3.runtime.NavBackStack
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.coroutines.testScope
 import com.singularity.todo.feature.nav.AgendaStartRoute
 import com.singularity.todo.feature.nav.AppDestination
 import com.singularity.todo.feature.nav.Nav3State
+import com.singularity.todo.feature.nav.Nav3StateBuilder
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -164,23 +163,11 @@ private val TASK_TWO = TaskId("t2")
  * them holds a task detail of its own.
  */
 private fun twoStackState(): Nav3State =
-    Nav3State(
-        startRoute = START_ROUTE,
-        topLevelRouteState = mutableStateOf(TOP_LEVEL_ROUTE),
-        backStacks =
-            mapOf(
-                START_ROUTE to
-                    NavBackStack(
-                        START_ROUTE,
-                        AppDestination.TasksGraph(AppDestination.TasksStartRoute.Detail(TASK_ONE)),
-                    ),
-                TOP_LEVEL_ROUTE to
-                    NavBackStack(
-                        TOP_LEVEL_ROUTE,
-                        AppDestination.TasksGraph(AppDestination.TasksStartRoute.Detail(TASK_TWO)),
-                    ),
-            ),
-    )
+    Nav3StateBuilder(startRoute = START_ROUTE)
+        .tab(START_ROUTE, AppDestination.TasksGraph(AppDestination.TasksStartRoute.Detail(TASK_ONE)))
+        .tab(TOP_LEVEL_ROUTE, AppDestination.TasksGraph(AppDestination.TasksStartRoute.Detail(TASK_TWO)))
+        .active(TOP_LEVEL_ROUTE)
+        .build()
 
 /**
  * A detail of its own task, with its own scope.

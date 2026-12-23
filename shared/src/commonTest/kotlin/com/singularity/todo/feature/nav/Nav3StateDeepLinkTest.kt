@@ -1,7 +1,5 @@
 package com.singularity.todo.feature.nav
 
-import androidx.compose.runtime.mutableStateOf
-import androidx.navigation3.runtime.NavBackStack
 import com.singularity.todo.feature.nav.deeplink.DeepLinkTarget
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import org.junit.jupiter.api.Tag
@@ -24,15 +22,9 @@ class Nav3StateDeepLinkTest {
     private val statistics: AppNavKey = AppDestination.Statistics
 
     private fun state(): Nav3State =
-        Nav3State(
-            startRoute = today,
-            topLevelRouteState = mutableStateOf(today),
-            backStacks =
-                mapOf(
-                    today to NavBackStack(today),
-                    statistics to NavBackStack(statistics),
-                ),
-        )
+        Nav3StateBuilder(startRoute = today)
+            .tab(statistics)
+            .build()
 
     private fun detail(id: String): AppDestination =
         AppDestination.TasksGraph(AppDestination.TasksStartRoute.Detail(TaskId(id)))
