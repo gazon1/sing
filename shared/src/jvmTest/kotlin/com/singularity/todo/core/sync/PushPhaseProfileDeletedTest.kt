@@ -76,7 +76,7 @@ class PushPhaseProfileDeletedTest {
         return p to phaseScope
     }
 
-    private suspend fun outboxRow(
+    private fun outboxRow(
         patchId: String,
         ownerId: String = "owner-push",
         profileId: String = "profile-1",
