@@ -368,9 +368,9 @@ COVERAGE_OFF = '-Pcoverage.enabled=false'
 #: `scripts/tests/test_test_impact_map.py` holds it to that: every test
 #: source set of the repository has to be named here.
 #:
-#: The instrumented source sets (`androidTest`) are NOT here: they run on a
-#: device, in their own lane, and the map answers about the tests a developer
-#: runs on the host.
+#: The application instrumented source sets (`androidTest`) run in their own
+#: lane. The shared device-test source set participates in impact selection;
+#: its JUnit 4 tests run on a device, outside the tagged host populations.
 TEST_SOURCE_DIRS: dict[str, str] = {
     'shared/src/commonTest': 'shared',
     'core-database/src/commonTest': 'core-database',
@@ -380,6 +380,7 @@ TEST_SOURCE_DIRS: dict[str, str] = {
     'mvi-consumer/src/jvmTest': 'mvi-consumer',
     'shared/src/jvmTest': 'shared',
     'shared/src/androidHostTest': 'shared',
+    'shared/src/androidDeviceTest': 'shared',
     'desktopApp/src/jvmTest': 'desktopApp',
     'mcp-server/src/test': 'mcp-server',
     'androidApp/src/test': 'androidApp',
@@ -505,6 +506,7 @@ SOURCE_SET_TASKS: dict[str, str] = {
     'mvi-consumer/src/jvmTest': ':mvi-consumer:jvmTest',
     'shared/src/jvmTest': ':shared:jvmTest',
     'shared/src/androidHostTest': ':shared:testAndroidHostTest',
+    'shared/src/androidDeviceTest': ':shared:connectedAndroidDeviceTest',
     'desktopApp/src/jvmTest': ':desktopApp:test',
     'mcp-server/src/test': ':mcp-server:test',
     'adr-core/src/jvmTest': ':adr-core:jvmTest',
