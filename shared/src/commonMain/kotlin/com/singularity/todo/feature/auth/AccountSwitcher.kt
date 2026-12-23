@@ -4,6 +4,7 @@ import com.singularity.todo.core.auth.AuthDomain
 import com.singularity.todo.core.auth.AuthRepository
 import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.error.AppError
+import com.singularity.todo.core.error.original
 import com.singularity.todo.core.error.runCatchingResult
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.sync.SyncOutcome
@@ -13,7 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Replacing the signed-in account: deliver, then erase, then sign in.
+ * Replacing the signed-in account: deliver, then sign in, then erase.
  *
  * ## Why this is a separate entry point and not a flag on sign-out
  *
@@ -32,7 +33,26 @@ import kotlinx.coroutines.flow.asStateFlow
  * destroy them locally before anything had sent them, and no later cycle could recover
  * them — they only ever existed on this device. So the queue goes out first, under the
  * departing account's own session, and only a delivery that did not fail is followed by
- * an erase.
+ * the rest of the switch.
+ *
+ * ## The sign-in comes before the erase
+ *
+ * The erase is irreversible and the sign-in is not. A wrong password, a provider that is
+ * down, a network that is not there — any of them can make the sign-in fail, and a
+ * sign-in that failed *after* the erase left the user signed in to their old account
+ * with its data gone: the account they were using, emptied, and nothing to go back to.
+ * So the provider is asked whether the new credentials are good before anything is
+ * destroyed.
+ *
+ * The format check that precedes the switch is not a substitute for that. It proves the
+ * address looks like an address and the password looks like a password; it cannot prove
+ * that the password opens an account, that the account exists, or that the provider can
+ * be reached. Only the sign-in can prove those, so only the sign-in may stand between
+ * the user and the erase.
+ *
+ * The order is therefore delivery, sign-in, erase — and not sign-in, delivery, erase:
+ * the queued work belongs to the departing account and has to go out under the session
+ * that owns it, and a session that has already been replaced cannot send it.
  *
  * ## The cycle is held still for the whole of it
  *
@@ -49,13 +69,22 @@ import kotlinx.coroutines.flow.asStateFlow
  * the gate the sync cycle itself goes through, so every other caller of the cycle — the
  * periodic driver, the pull-to-refresh gesture, the background job — is held by it too.
  *
- * ## Why a refused switch is the common case on a plane
+ * ## When the switch is refused
  *
- * `authRepository.signIn` after the erase can still fail — a wrong password, a provider
- * that is down — and then the user would be signed out of their old account with its data
- * gone. That ordering is the reason the credentials are validated **before** anything is
- * erased, while the old session is still intact and can be restored. See
- * `2026-10-05-switching-users-delivers-then-erases-the-departing-user`.
+ * A refused switch is the common case on a plane: there is no network, the provider
+ * cannot be reached, or the password is wrong. Every one of those is a refusal, and a
+ * refusal leaves the device as it was — signed in to the same account, with the same
+ * local data — because the erase is the last step and it only runs once the sign-in has
+ * succeeded.
+ *
+ * The one failure that is not a clean refusal is the erase itself. The sign-in has
+ * already happened by then, so the device is signed in to the new account and the
+ * departing account's rows are still on disk. That is reported as a failure whose
+ * message says what is true, and the transaction that removes the rows rolls back, so
+ * nothing is half erased.
+ *
+ * See `2026-10-05-switching-users-delivers-then-erases-the-departing-user` and
+ * `2026-12-23-the-switch-signs-in-before-it-erases`.
  *
  * @param progress what the switch is doing, so a slow step cannot be mistaken for a
  * hang. See [SwitchStep].
@@ -73,9 +102,15 @@ class AccountSwitcher(
     /**
      * Signs [email] in, replacing the current account and erasing the one it replaces.
      *
-     * Nothing is erased unless the new credentials are accepted **and** the departing
-     * account's queued work has been delivered. Any failure leaves the device exactly as
-     * it was, still signed in to the same account with the same local data.
+     * Nothing is erased unless the departing account's queued work has been delivered
+     * **and** the provider has accepted the new credentials. Every failure before the
+     * erase leaves the device exactly as it was, still signed in to the same account with
+     * the same local data.
+     *
+     * The erase itself can fail, and that failure is not clean: the sign-in has already
+     * happened by then, so the device is signed in to the new account while the
+     * departing account's rows are still there. The operation reports a failure and says
+     * so — the erase runs in one transaction, so a failure leaves nothing half erased.
      */
     suspend fun switchTo(
         email: String,
@@ -94,7 +129,7 @@ class AccountSwitcher(
         // Each step is a separate function so that the sequence reads top to bottom and
         // the early return lives in one place per step rather than in the middle of the
         // one that follows it. The order is the design: credentials, then delivery, then
-        // the erase, then the new session — and the delivery, the erase and the sign-in
+        // the new session, then the erase — and the delivery, the sign-in and the erase
         // happen with the sync cycle held still.
         //
         // `fold` rather than `mapCatching`: the chain has to short-circuit on failure,
@@ -117,8 +152,12 @@ class AccountSwitcher(
     }
 
     /**
-     * Validates before anything irreversible, so a wrong password cannot leave the
-     * device signed out of an account whose data it has just erased.
+     * Checks the shape of the credentials before the switch starts.
+     *
+     * This is a cheap local check, not an authentication: it rejects an address that is
+     * not an address and a password that cannot be one, without a round trip. What
+     * protects the departing account's data is the sign-in that comes later — this check
+     * only keeps nonsense off the network.
      */
     private fun validateCredentials(
         email: String,
@@ -135,10 +174,12 @@ class AccountSwitcher(
      * The switch, with the sync cycle held still.
      *
      * The barrier delivers the departing account's queued work under the session that
-     * owns it, and then keeps the cycle still while the account is erased and the new
-     * one signed in. The delivery is the step that cannot be reordered — erasing first
-     * would destroy edits that exist nowhere but this device — and the barrier is what
-     * keeps a cycle from running between the delivery and the erase.
+     * owns it, and then keeps the cycle still while the new account is signed in and the
+     * departing one is erased. The delivery is the step that cannot be reordered —
+     * erasing first would destroy edits that exist nowhere but this device — and the
+     * sign-in cannot be moved after the erase, because the erase cannot be undone and the
+     * sign-in can fail. The barrier is what keeps a cycle from running between the
+     * delivery and the erase.
      */
     private suspend fun runExclusiveSwitch(
         departing: UserId,
@@ -151,14 +192,27 @@ class AccountSwitcher(
             if (failure != null) {
                 Result.failure(failure)
             } else {
-                erase(departing).fold(
-                    onSuccess = { signIn(email, password) },
+                // Sign in before erasing. The erase is the only irreversible step, and a
+                // sign-in that failed after it left the user signed in to their old
+                // account with its data gone. The owner to erase was captured before the
+                // sign-in, because afterwards the current session is the *new* account
+                // and reading it would erase the wrong one.
+                signIn(email, password).fold(
+                    onSuccess = { erase(departing) },
                     onFailure = { Result.failure(it) },
                 )
             }
         }
     }
 
+    /**
+     * The erase, and the one failure that means the switch is only half done.
+     *
+     * The sign-in has already happened by the time this runs, so a failure here is not
+     * "the switch did not happen": the device is signed in to the new account and the
+     * departing account's rows are still on disk. The message says exactly that, because
+     * a message claiming the user was still signed in to the old account would be false.
+     */
     private suspend fun erase(departing: UserId): Result<Unit> {
         val resolved = resolver.resolve(departing)
         val (_, eraseCounts) = calculator.compute(resolved)
@@ -169,8 +223,26 @@ class AccountSwitcher(
         return runCatchingResult {
             eraser.erase(resolved)
             Unit
-        }
+        }.fold(
+            onSuccess = { Result.success(Unit) },
+            onFailure = { failure -> Result.failure(cleanupFailure(failure)) },
+        )
     }
+
+    /**
+     * The failure of the erase, said in terms of what is true afterwards.
+     *
+     * The cause is the original throwable rather than the [AppError] the run captured it
+     * in, so the stack trace of the transaction that failed is the one a crash report
+     * reads.
+     */
+    private fun cleanupFailure(failure: Throwable): AppError =
+        AppError.Persistence(
+            message =
+                "Signed in to the new account, but the previous account's local data could not be removed",
+            code = "auth.switch_cleanup_failed",
+            cause = (failure as? AppError)?.original() ?: failure,
+        )
 
     /**
      * `getOrThrow()` is what makes this a step rather than a no-op.
@@ -178,8 +250,9 @@ class AccountSwitcher(
      * `runCatchingResult` only catches a *thrown* throwable. Wrapping a call that
      * returns `Result<Unit>` gives `Result<Result<Unit>>`: the inner failure is a
      * successful block returning a failed value, so the chain would sail through it and
-     * report the whole switch as done — with the departing account's data erased and
-     * nobody signed in. Throwing first is what turns the inner failure into a real one.
+     * report the whole switch as done — with nobody signed in and the departing
+     * account's data still on disk. Throwing first is what turns the inner failure into
+     * a real one.
      */
     private suspend fun signIn(
         email: String,
@@ -269,11 +342,17 @@ sealed interface SwitchStep {
     data object Done : SwitchStep
 
     /**
-     * The switch did not happen, and why.
+     * The switch did not complete, and why.
      *
      * A state rather than a thrown error because the refusal is an ordinary outcome — a
      * device with no network is the common case — and a screen that has to render it is
      * better served by a value it can draw than by an exception it has to catch.
+     *
+     * Most refusals leave the device exactly as it was: signed in to the same account,
+     * with the same local data. One does not — the erase can fail after the sign-in has
+     * succeeded, and then the device is signed in to the new account while the departing
+     * account's rows are still there. The reason carries that distinction, so a screen
+     * that renders it says what is true.
      */
     data class Refused(val reason: AppError) : SwitchStep
 }

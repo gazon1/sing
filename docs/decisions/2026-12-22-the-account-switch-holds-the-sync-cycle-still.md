@@ -46,7 +46,9 @@ until the operation that asked for the barrier has returned — whether it succe
 failed or was cancelled.
 
 The barrier reaches the switch through one new method on the public `SyncRepository`:
-`withExclusiveCycle`. The switch's delivery, erase and sign-in run inside it. The
+`withExclusiveCycle`. The switch's delivery, sign-in and erase run inside it. The
+order of those three is the switch's own decision, and it is delivery, sign-in, erase
+(`2026-12-23-the-switch-signs-in-before-it-erases`). The
 ordinary `request()` contract is unchanged: a request during a cycle is still answered
 by that cycle, and the follow-up it leaves behind is still one follow-up.
 
