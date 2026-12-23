@@ -160,6 +160,15 @@ class Nav3State internal constructor(
      * Inbox recomposed `AgendaScreen(AgendaPresets.Inbox)` but reused the boot-time
      * `AgendaViewModel`, so no tab ever re-evaluated its own sections.
      *
+     * **The recovery of an empty stack.** The active stack is repaired *before* the
+     * entries are built: an empty active stack is reseeded with the active route, so
+     * the selected tab stays the tab the display shows. The start route is the last
+     * resort — it is used only when the active route has no back stack at all, never
+     * to override a selected tab that can be recovered. The recovery happens first
+     * because the entries are built from the stacks as they are: a stack repaired
+     * afterwards would leave the display with the empty list it was given, and
+     * `NavDisplay` throws "NavDisplay entries cannot be empty" on an empty list.
+     *
      * @param entryProvider A function that returns a [NavEntry] for each route key.
      * @param entryDecorators Additional [NavEntryDecorator]s to apply.
      */
@@ -169,6 +178,46 @@ class Nav3State internal constructor(
         entryDecorators: ImmutableList<androidx.navigation3.runtime.NavEntryDecorator<NavKey>>,
     ): List<NavEntry<NavKey>> {
         val viewModelStoreDecorator = rememberViewModelStoreNavEntryDecorator<NavKey>()
+
+        // The recovery, before the entries are built.
+        //
+        // The entries are built from the stacks as they are NOW. A stack repaired
+        // after the entries were built would leave the display with the empty list
+        // it was given — and `NavDisplay` throws "NavDisplay entries cannot be
+        // empty" on an empty list.
+        //
+        // An empty ACTIVE stack is the shell's failure in two shapes:
+        //
+        //  - the tree is empty (the start stack is empty too) — the display has
+        //    nothing to draw;
+        //  - the start stack still holds entries — the flattened list ends with
+        //    the START tab's entries, so the display draws the start tab while the
+        //    user is on another one.
+        //
+        // Reseeding the active stack with the ACTIVE route fixes both: the route
+        // and the stack that was reseeded agree, and the active stack's entry is
+        // last in the flattened list — the one the display shows.
+        val activeStack = backStackFor(topLevelRoute)
+        val startStack = backStackFor(startRoute)
+        if (activeStack?.isEmpty() != false && startStack?.isEmpty() != false) {
+            // The one place that knows the tree is about to be empty. The report is built
+            // now — before the reseed below changes the answer — and recorded once the
+            // composition applies, so a discarded composition cannot log a state that is
+            // already gone.
+            val blankTree = blankTreeReport(this)
+            SideEffect { logBlankTree(blankTree) }
+        }
+        when {
+            // The selected tab keeps the display: the active route is what the stack
+            // is reseeded with, so the route and the stack agree.
+            activeStack != null && activeStack.isEmpty() -> activeStack.add(topLevelRoute)
+
+            // The active route has no back stack at all: the start route is the last
+            // resort — it is the one route the state is guaranteed to have a stack
+            // for.
+            activeStack == null && startStack != null && startStack.isEmpty() -> startStack.add(startRoute)
+        }
+
         val decoratedEntries =
             backStacks.mapValues { (_, stack) ->
                 val decorators =
@@ -193,24 +242,11 @@ class Nav3State internal constructor(
                 decoratedEntries[it]
                     ?: emptyList()
             }
-        // Fallback: never yield an empty entry list, which would render a blank
-        // shell. If every resolved stack is empty, reseed the start stack and
-        // return its entries.
-        return if (result.isEmpty()) {
-            // The one place that knows the tree is about to be empty. The report is built
-            // now — before the reseed below changes the answer — and recorded once the
-            // composition applies, so a discarded composition cannot log a state that is
-            // already gone.
-            val blankTree = blankTreeReport(this)
-            SideEffect { logBlankTree(blankTree) }
-            val startStack = backStackFor(startRoute)
-            if (startStack != null && startStack.isEmpty()) {
-                startStack.add(startRoute)
-            }
-            decoratedEntries[startRoute] ?: emptyList()
-        } else {
-            result
-        }
+        // The recovery above makes an empty list impossible: the active stack holds
+        // its own route, or — when the active route has no stack at all — the start
+        // stack does. `NavDisplay` throws on an empty list, so this is a hard
+        // invariant, not a nicety.
+        return result.ifEmpty { decoratedEntries[startRoute].orEmpty() }
     }
 
     // Targeted, not "all non-empty stacks": every back stack is seeded with its key at
