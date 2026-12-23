@@ -16,6 +16,7 @@ import com.google.adk.kt.tools.ToolContext
 import com.google.adk.kt.types.Content
 import com.google.adk.kt.types.FunctionCall
 import com.google.adk.kt.types.FunctionDeclaration
+import com.google.adk.kt.types.FunctionResponse
 import com.google.adk.kt.types.Part
 import com.google.adk.kt.types.Role
 import com.google.adk.kt.types.Schema
@@ -46,6 +47,10 @@ import kotlin.time.Instant
  *
  * So the runtime is driven here the way ADK drives it - a real [InMemoryRunner] and a scripted
  * model that records every request - and every claim is made about the request the model received.
+ *
+ * Two things are proved here, and they are not the same thing: the events of the *current*
+ * invocation stay together, and an *earlier* tool pair does not necessarily survive the window.
+ * A count of events knows nothing about where a pair begins and where it ends.
  *
  * The runtime under test configures **no compaction and no rewind**: [InMemoryRunner] takes an
  * agent and nothing else, so nothing summarises the events that fall out of the window, and
@@ -157,7 +162,7 @@ class AdkFilteredSessionRunnerTest {
         }
 
     @Test
-    fun `a tool call and its answer stay together even in the narrowest window`() =
+    fun `a tool call and its answer of the current run stay together even in the narrowest window`() =
         runTest {
             val harness = Harness()
             harness.event("one", 1_000)
@@ -181,7 +186,7 @@ class AdkFilteredSessionRunnerTest {
         }
 
     @Test
-    fun `every tool round keeps its call and its answer together`() =
+    fun `every tool round of the current run keeps its call and its answer together`() =
         runTest {
             val harness = Harness()
             harness.model.script(callTo("echo", "one", "call-1"))
@@ -215,6 +220,61 @@ class AdkFilteredSessionRunnerTest {
                 "and both answers: a window of one event never splits a pair",
             )
             assertEquals(listOf("one", "two"), harness.tool.calls)
+        }
+
+    /**
+     * The boundary of the window does not care about tool pairs.
+     *
+     * The two tests above are about the *current* run: the events of the invocation are appended
+     * to the view as they happen, so a window of one event still holds the call and its answer.
+     * A pair that was completed *before* the run is a different matter - the window counts
+     * events, and the count can end between the two halves of a pair that is already history.
+     *
+     * This is what makes that visible: the pair is saved before the run, the window ends between
+     * its halves, and the request shows what is left of it. Nothing here is a defect of the
+     * adapter - the adapter applies the filters ADK applies - it is the limit of counting events.
+     */
+    @Test
+    fun `a window can cut an earlier tool pair in half`() =
+        runTest {
+            val harness = Harness()
+            // A pair that was completed before this run: the call and its answer.
+            harness.event("hello", 1_000)
+            harness.toolCallEvent("call-1", "one")
+            harness.toolResponseEvent("call-1", "one")
+            // Three events after the pair, so that a window of four ends between its two halves.
+            harness.event("all done", 4_000)
+            harness.event("later one", 5_000)
+            harness.event("later two", 6_000)
+            harness.model.script(modelText("answer"))
+
+            harness.run("again", GetSessionConfig(numRecentEvents = 4))
+
+            val request = harness.model.requests.single()
+            assertTrue(
+                request.parts().none { it.functionCall?.name == "echo" },
+                "the call is out of the window: the last four events of six start at the answer",
+            )
+            assertTrue(
+                request.parts().none { it.functionResponse?.name == "echo" },
+                "and what is left of the pair is no longer a pair: an answer without its call is not an answer",
+            )
+            assertTrue(
+                request.texts().any { it.contains("echo") },
+                "the answer of the earlier call still reaches the model, as text rather than as a response",
+            )
+
+            val memory = harness.memory()
+            assertEquals(
+                1,
+                memory.events.count { it.functionCalls().isNotEmpty() },
+                "the memory keeps the call of the pair",
+            )
+            assertEquals(
+                1,
+                memory.events.count { it.functionResponses().isNotEmpty() },
+                "and its answer: the window lost the pair from the model, not from the conversation",
+            )
         }
 
     @Test
@@ -347,6 +407,64 @@ class AdkFilteredSessionRunnerTest {
 
         /** The texts the memory holds, in order. */
         suspend fun memoryTexts(): List<String> = memory().events.map { it.contentText() }
+
+        /** A tool call of the conversation, as the runtime would have written it. */
+        suspend fun toolCallEvent(
+            id: String,
+            argument: String,
+        ) {
+            service.appendEvent(
+                memory(),
+                Event(
+                    author = AdkNames.AGENT,
+                    content =
+                        Content(
+                            role = Role.MODEL,
+                            parts =
+                                listOf(
+                                    Part(
+                                        functionCall =
+                                            FunctionCall(
+                                                id = id,
+                                                name = "echo",
+                                                args = mapOf("text" to argument),
+                                            ),
+                                    ),
+                                ),
+                        ),
+                    timestamp = 2_000,
+                ),
+            )
+        }
+
+        /** The answer of a tool call, as the runtime would have written it. */
+        suspend fun toolResponseEvent(
+            id: String,
+            argument: String,
+        ) {
+            service.appendEvent(
+                memory(),
+                Event(
+                    author = AdkNames.AGENT,
+                    content =
+                        Content(
+                            role = Role.MODEL,
+                            parts =
+                                listOf(
+                                    Part(
+                                        functionResponse =
+                                            FunctionResponse(
+                                                id = id,
+                                                name = "echo",
+                                                response = mapOf("echo" to argument),
+                                            ),
+                                    ),
+                                ),
+                        ),
+                    timestamp = 3_000,
+                ),
+            )
+        }
 
         suspend fun run(
             message: String,
