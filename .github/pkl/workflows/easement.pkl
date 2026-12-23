@@ -1,0 +1,85 @@
+amends "../lib/Workflow.pkl"
+
+import "../lib/Policy.pkl" as Policy
+
+name = "easement"
+
+on {
+  pull_request = module.bareTrigger()
+  push {
+    branches {
+      "main"
+    }
+  }
+}
+
+jobs {
+  ["check"] {
+    // The name is the status context the branch protection requires. Without
+    // it the context would be the job id, "check", which says nothing about
+    // what the check is.
+    name = "easement"
+    `runs-on` = "ubuntu-latest"
+    steps {
+      Policy.checkoutWithFullHistory()
+      // easement indexes Python through `scip-python`; without it the check exits 2
+      // before reading a single file, which is what made the job red on every PR.
+      new {
+        uses = "actions/setup-node"
+        with {
+          ["node-version"] = 22
+        }
+      }
+      new {
+        name = "Install the Python indexer easement delegates to"
+        run = "npm install -g @sourcegraph/scip-python"
+      }
+      // The version resolver delegates to mise, so the runner needs the same
+      // binary a developer has before it can answer which easement release to
+      // install. Installing the pinned tools here also verifies mise.toml is
+      // usable by this job, rather than handing the action an empty version.
+      new {
+        uses = "jdx/mise-action"
+        with {
+          ["install"] = true
+          ["cache"] = true
+        }
+      }
+      new {
+        id = "easement-version"
+        name = "Read the pinned easement version out of mise.toml"
+        run =
+"""
+          set -euo pipefail
+          version="$(python3 scripts/toolchain-version.py 'github:mokevnin/easement')" || exit 1
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+          """
+      }
+      // Upstream, not the fork this job used to call: the fix for a duplicated
+      // declaration across components (mokevnin/easement#114) shipped upstream
+      // in 0.6.4, so the fork that carried it is no longer needed.
+      //
+      // Two references below, two different things. The `uses:` tag pins the
+      // Action implementation — the composite action and the install.sh it
+      // runs. The `version:` input pins the binary that gets installed and
+      // then judged. Upstream's install.sh is generic across releases: it
+      // takes the version, downloads that release's archive, and verifies it
+      // against that release's sha256.sum. The action tag therefore does not
+      // constrain the binary version, and the two are allowed to differ.
+      //
+      // The binary's version is not written out here: it lives in mise.toml,
+      // the one place this repository writes a tool version down, and
+      // scripts/toolchain-version.py reads it from there — the same way the
+      // ktlint installer does. A version written in two places drifts, and the
+      // gate that drifts is the one that stops being the gate a laptop runs.
+      new {
+        uses = "mokevnin/easement"
+        with {
+          ["version"] = "${{ steps.easement-version.outputs.version }}"
+          ["diff"] = "origin/main"
+        }
+      }
+    }
+  }
+}

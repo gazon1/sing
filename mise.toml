@@ -36,7 +36,7 @@ buf = "1.76.0"
 # See docs/decisions/2026-12-15-the-hooks-are-installed-per-worktree.md.
 # The pkl CLI, which hk shells out to: `hk` reads hk.pkl through it and
 # refuses to start without it ("install pkl cli to use pkl config files").
-pkl = "0.28.2"
+pkl = "0.33.2"
 rumdl = "0.3.2"
 # Upstream, not a fork: the fix for a duplicated declaration across components
 # (mokevnin/easement#114) shipped upstream in 0.6.4, so the fork this pin used to

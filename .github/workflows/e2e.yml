@@ -1,98 +1,56 @@
+# Generated from Pkl. DO NOT EDIT.
 name: E2E (Maestro)
-
-# Replaces maestro-smoke.yml, maestro-nightly.yml and the maestro-smoke job of
-# ci.yml. One workflow, one APK build, arithmetic sharding.
-#
-#   PR labelled `run-maestro` -> smoke  (re-runs on every new push while labelled)
-#   push to main               -> smoke
-#   nightly cron               -> full
-#   manual                     -> either
-#
-# Both suites run on the shard count config/docs/e2e-shards.txt gives them: the
-# smoke suite is the tag-selected subset, and one shard of it used to cost more
-# than one shard of the full suite — the pull-request path was the slowest
-# thing in the workflow, and it was called the minimal one.
-#
-# The APK is built ONCE here and shared by every shard. Before this, the debug APK
-# was assembled about six times across ci.yml and the four nightly shards.
-
-on:
+'on':
+  push:
+    branches:
+    - main
+    tags:
+    - v*
+  pull_request:
+    types:
+    - labeled
+    - synchronize
+    branches:
+    - main
   schedule:
-    # Nightly full suite at 02:00 UTC
-    - cron: "0 2 * * *"
+  - cron: 0 2 * * *
   workflow_dispatch:
     inputs:
       suite:
-        description: "smoke = the tagged subset, full = every automatable flow; shards per config/docs/e2e-shards.txt"
-        type: choice
-        options: [smoke, full]
+        description: smoke = the tagged subset, full = every automatable flow; shards per config/docs/e2e-shards.txt
         default: smoke
-  pull_request:
-    branches: [main]
-    types: [labeled, synchronize]
-  push:
-    branches: [main]
-    tags: ["v*"]
-    # Smoke on every push to main, full suite only on schedule or tags
-
+        type: choice
+        options:
+        - smoke
+        - full
+env:
+  MAESTRO_VERSION: ${{ vars.MAESTRO_VERSION || '2.10.0' }}
+  EMULATOR_GPU_MODE: ${{ vars.EMULATOR_GPU_MODE || 'off' }}
 concurrency:
-  # `github.workflow` is load-bearing, not decoration. Maestro flows and
-  # instrumented tests are two separate emulator fleets, but both used to land in
-  # one group: `emulator-<pr number>` on a pull_request and `emulator-<ref>` on
-  # everything else. With `cancel-in-progress: true` for pull_request they did not
-  # merely queue — they cancelled each other. On PR 740 (labelled `run-maestro`
-  # only) the `Android device tests` run started, skipped its `plan` job for
-  # lacking the `run-device-tests` label, and cancelled the in-progress Maestro run
-  # on its way out: both emulator workflows ended up doing nothing, silently.
-  # On main the same collision just serialises them, delaying instrumented tests
-  # behind a Maestro run by up to an hour.
   group: emulator-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 permissions:
   contents: read
-
-env:
-  # Repository variable (set by Renovate / manually), e.g. the version you run locally
-  # (`maestro --version`). Falls back to .maestro-version if the variable is unset —
-  # needed because a Renovate PR that removes the variable would otherwise break
-  # every CI run until the next PR adds it back.
-  MAESTRO_VERSION: ${{ vars.MAESTRO_VERSION || '2.10.0' }}
-  # Unified GPU mode for both e2e.yml and android-device-tests.yml.
-  # Set via repo variable EMULATOR_GPU_MODE (swiftshader_indirect or off).
-  # Defaults to off (current stable config for Maestro flows).
-  EMULATOR_GPU_MODE: ${{ vars.EMULATOR_GPU_MODE || 'off' }}
-
 jobs:
-  # Validates every id: selector in every Maestro flow against TestTags.kt.
-  # All flows now use stable id: selectors; this check is fully blocking.
   validate-selectors:
-    needs: [plan]
+    needs:
+    - plan
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v4
-        with:
-          install: true
-      - name: Validate Maestro selectors
-        run: |
-          uv sync --project scripts/src --locked
-          uv run --project scripts/src python scripts/ci/validate-maestro-selectors.py
-
-  # Decides suite and shard count in one place, so the matrix is arithmetic rather
-  # than four hand-maintained job entries.
-  #
-  # The shard count comes from config/docs/e2e-shards.txt, not from a literal
-  # here. It used to be written in this job, and a local reproduction of a red
-  # shard had to guess it — a guess of 3 against a nightly that used 4 runs
-  # different flows, because the shard is `index % shards`. The same file tells
-  # `scripts/e2e-shard-plan.py` which flows a shard holds, so the nightly and
-  # the reproduction cannot drift apart.
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
+    - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+      with:
+        install: true
+    - name: Validate Maestro selectors
+      run: |
+        uv sync --project scripts/src --locked
+        uv run --project scripts/src python scripts/ci/validate-maestro-selectors.py
   plan:
-    if: >-
-      github.event_name != 'pull_request' ||
-      (contains(github.event.pull_request.labels.*.name, 'run-maestro') &&
+    if: |-
+      github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'run-maestro') &&
        (github.event.action != 'labeled' || github.event.label.name == 'run-maestro'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -100,596 +58,370 @@ jobs:
       suite: ${{ steps.p.outputs.suite }}
       shards: ${{ steps.p.outputs.shards }}
     steps:
-      # The shard count comes from config/docs/e2e-shards.txt, so the job that
-      # builds the matrix has to be able to read that file — and a job that
-      # reads a file needs the checkout. It ran without one until the plan
-      # moved out of the workflow: the old plan was a literal in a shell line,
-      # and the new one is a file the repository owns.
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: |
-            config/docs/e2e-shards.txt
-            scripts/e2e-shard-plan.py
-          sparse-checkout-cone-mode: false
-      - id: p
-        env:
-          EVENT: ${{ github.event_name }}
-          INPUT_SUITE: ${{ inputs.suite }}
-        run: |
-          suite=smoke
-          [ "$EVENT" = schedule ] && suite=full
-          [ "$EVENT" = workflow_dispatch ] && suite=$INPUT_SUITE
-          shards=$(python3 scripts/e2e-shard-plan.py --suite "$suite" --matrix)
-          echo "suite=$suite" >> "$GITHUB_OUTPUT"
-          echo "shards=$shards" >> "$GITHUB_OUTPUT"
-
-  # The smoke suite's size is a Maestro invariant, not a generic tree
-  # invariant: the number written in Maestro/CONVENTIONS.md against the
-  # number of flows the `smoke` tag selects, and the largest smoke shard
-  # against the largest full-suite shard.
-  #
-  # It belongs to this workflow, which owns the flows and the shard plan.
-  # The same command runs in ci.yml, but only when one of its inputs
-  # changes; here it runs on the nightly and the manual Maestro runs, so the
-  # relationship is checked even when nothing changed.
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
+        sparse-checkout: |
+          config/docs/e2e-shards.txt
+          scripts/e2e-shard-plan.py
+        sparse-checkout-cone-mode: false
+    - id: p
+      env:
+        EVENT: ${{ github.event_name }}
+        INPUT_SUITE: ${{ inputs.suite }}
+      run: |
+        suite=smoke
+        [ "$EVENT" = schedule ] && suite=full
+        [ "$EVENT" = workflow_dispatch ] && suite=$INPUT_SUITE
+        shards=$(python3 scripts/e2e-shard-plan.py --suite "$suite" --matrix)
+        echo "suite=$suite" >> "$GITHUB_OUTPUT"
+        echo "shards=$shards" >> "$GITHUB_OUTPUT"
   smoke-suite:
-    needs: [plan]
+    needs:
+    - plan
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v4
-        with:
-          install: true
-      - name: Maestro smoke suite matches the doc
-        run: |
-          uv sync --project scripts/src --locked
-          uv run --project scripts/src python scripts/check-maestro-smoke-suite.py
-
-  # The one place the debug APK the shards install is assembled. ci.yml's
-  # `android` free leg used to assemble the same APK for the same commit — one
-  # APK, built twice, in two workflows, on two runners, each with its own
-  # Gradle build cache — and it now compiles only
-  # (docs/decisions/2026-10-06-ci-single-gate-registry-and-leaf-split.md).
-  #
-  # The artifact this job uploads is what every shard below installs, so the
-  # build happens once per commit and the shards share it.
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
+    - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+      with:
+        install: true
+    - name: Maestro smoke suite matches the doc
+      run: |
+        uv sync --project scripts/src --locked
+        uv run --project scripts/src python scripts/check-maestro-smoke-suite.py
   build-apk:
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: ./.github/actions/setup-jvm-gradle
-        with:
-          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
-
-      # The APK compiles the Android target, so the declared platform must exist.
-      - uses: ./.github/actions/setup-android-sdk
-
-      # Provide dummy Supabase credentials so `buildTimeSupabaseConfig()` (which reads
-      # BuildConfig.SUPABASE_URL / SUPABASE_ANON_KEY via reflection) finds non-null
-      # values.  Without this, the app shows "SUPABASE_URL" error on the auth screen
-      # and "Continue Offline" cannot initialise the anonymous session.
-      # The values are not real — anonymous sign-in works offline without a server.
-      - name: Create local.properties with Supabase credentials
-        run: |
-          cat > local.properties << 'EOF'
-          supabase.url=https://placeholder.supabase.co
-          supabase.anonKey=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBsYWNlaG9sZGVyIiwicm9sZSI6ImFub24iLCJpYXQiOjE2NDAxMDEwMDAwLCJleHAiOjE5NTU2NzUwMDAwfQ.placeholder
-          EOF
-
-      # -PTEST_AUTH_BYPASS=true: the test stubs module overrides AuthRepository and
-      # SupabaseClientProvider so the app starts directly into the agenda screen with a
-      # fake signed-in session. No Supabase server or network call is needed, which is
-      # exactly what a smoke test that clears the app state requires.
-      - run: ./gradlew :androidApp:assembleDebug -PTEST_AUTH_BYPASS=true
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: e2e-apk
-          path: androidApp/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 1
-
-  # Sets up the AVD once and shares it across all matrix shards.
-  # AVD image caching via actions/cache speeds up warm runs.
-  #
-  # This is a job-level `uses:`, not a step. A reusable workflow is invoked from
-  # `jobs.<id>.uses`; putting it in a step's `uses:` asks GitHub to resolve
-  # `.github/workflows/_setup-avd.yml` as a *local action*, which is not one —
-  # the run dies with "Can't find 'action.yml' ... Did you forget to run
-  # actions/checkout", before a single line of setup executes. The job cannot
-  # declare `runs-on`, `steps` or `outputs` alongside `uses:`; results arrive
-  # through `needs.setup-avd.outputs.*`, declared by the called workflow.
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
+    - uses: ./.github/actions/setup-jvm-gradle
+      with:
+        cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+    - uses: ./.github/actions/setup-android-sdk
+    - name: Create local.properties with Supabase credentials
+      run: |
+        cat > local.properties << 'EOF'
+        supabase.url=https://placeholder.supabase.co
+        supabase.anonKey=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBsYWNlaG9sZGVyIiwicm9sZSI6ImFub24iLCJpYXQiOjE2NDAxMDEwMDAwLCJleHAiOjE5NTU2NzUwMDAwfQ.placeholder
+        EOF
+    - run: ./gradlew :androidApp:assembleDebug -PTEST_AUTH_BYPASS=true
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: e2e-apk
+        path: androidApp/build/outputs/apk/debug/*.apk
+        if-no-files-found: error
+        retention-days: 1
   setup-avd:
-    needs: [plan]
+    needs:
+    - plan
     uses: ./.github/workflows/_setup-avd.yml
     with:
       avd_name: singularity-api36
       system_image: system-images;android-36;google_apis;x86_64
       device: pixel_6
-
   e2e:
     name: e2e (${{ needs.plan.outputs.suite }}, shard ${{ matrix.shard }})
-    needs: [plan, build-apk, setup-avd]
+    needs:
+    - plan
+    - build-apk
+    - setup-avd
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
-      fail-fast: false
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+      fail-fast: false
     env:
       SUITE: ${{ needs.plan.outputs.suite }}
       SHARD: ${{ matrix.shard }}
       SHARDS: ${{ strategy.job-total }}
     steps:
-      # The id is what lets the steps below say "the checkout succeeded" —
-      # they run after a cancellation, and a runner with no checkout has no
-      # reports to index.
-      - uses: actions/checkout@v7
-        id: checkout
-
-      # KVM has to be enabled on *this* runner, not on the runner that produced
-      # the AVD. The setup job enables it for itself; that enabling does not
-      # travel with a cache, and the two jobs run on different machines.
-      #
-      # Without this the emulator binary is found, the AVD is created, and the
-      # emulator then dies with "x86_64 emulation currently requires hardware
-      # acceleration! … This user doesn't have permissions to use KVM
-      # (/dev/kvm)" — a failure that reads like a missing emulator and is
-      # neither.
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
-            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-      # Runners do not share a filesystem, so everything `setup-avd` installed and
-      # created died with that job: the Maestro shard started on a runner where
-      # /usr/local/lib/android/sdk/emulator did not exist, and the AVD the setup job
-      # had just created was not there either. These four paths and this key are the
-      # transport.
-      #
-      # The key and the SDK root are the producer's own outputs, read verbatim.
-      # They used to be re-assembled here out of `${{ env.ANDROID_HOME }}` and a
-      # hand-written key — and the `env` context does not carry the runner's own
-      # environment variables, so the paths expanded to `/system-images`,
-      # `/emulator` and `/platform-tools` at the filesystem root. The cache
-      # therefore restored nothing, the shard had no emulator binary, and all
-      # four shards of run 39253664636 died with "'emulator' binary not found in
-      # PATH" within a second of each other.
-      #
-      # `actions/cache/restore`, not `actions/cache`, because a shard must never
-      # write an entry: keys are immutable, and four shards racing to save the
-      # same key each log a misleading "another job is creating it".
-      - name: Restore AVD and SDK cache
-        id: cache-avd
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ${{ needs.setup-avd.outputs.sdk_root }}/system-images
-            ${{ needs.setup-avd.outputs.sdk_root }}/emulator
-          key: ${{ needs.setup-avd.outputs.cache_key }}
-          restore-keys: |
-            ${{ needs.setup-avd.outputs.cache_key_prefix }}
-
-      # What the cache carried, and whether it carried anything at all. The
-      # payload sizes are printed by scripts/ci/provision-avd.py further down,
-      # which reports the same two paths the producer caches; this line ties
-      # those sizes to the restore, so a diff between two runs shows a cache
-      # that grew. The producer's own log carries the same report, because the
-      # producer runs the same script.
-      - name: Report the cache transport
-        env:
-          CACHE_KEY: ${{ needs.setup-avd.outputs.cache_key }}
-          CACHE_HIT: ${{ steps.cache-avd.outputs.cache-hit }}
-        run: |
-          echo "cache-transport: key=$CACHE_KEY hit=${CACHE_HIT:-false}"
-
-      # Maestro needs a JDK; the runner image has none the CLI can rely on.
-      - uses: actions/setup-java@v6
-        with:
-          java-version: 21
-          distribution: zulu
-
-      # TODO(verify): the major must match the `actions/upload-artifact` used above.
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          name: e2e-apk
-          path: apk
-
-      # The version is passed to the installer as MAESTRO_VERSION. Checking the
-      # variable and then running an unpinned `curl | bash` would assert a pin and
-      # install whatever is newest — the same shape as a gate that is configured and
-      # never applied.
-      - name: Install Maestro (pinned)
-        run: |
-          : "${MAESTRO_VERSION:?set the repository variable MAESTRO_VERSION}"
-          MAESTRO_VERSION="$MAESTRO_VERSION" bash -c "$(curl -fsSL https://get.maestro.mobile.dev)"
-          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
-
-      # loguru, pydantic and click — the emulator module's own dependencies.
-      # Needed by run_maestro_e2e.py which calls `python3 -m emulator`.
-      - uses: ./.github/actions/setup-python-tools
-      # api-level 36 matches targetSdk in gradle/libs.versions.toml (sdk-target).
-      # EMULATOR_GPU_MODE defaults to off (sidesteps gfxstream crash); Maestro
-      # drives through the accessibility layer and never composites. SwiftShader
-      # performance impact tracked in ADR 2026-10-18; unify via #723.
-      - name: Set AVD environment
-        run: |
-          # One grouped redirect per file (SC2129): several separate appends to the
-          # same file re-open it once per line, which is what shellcheck rejects.
-          # ANDROID_AVD_HOME is an environment variable, not an executable path, so
-          # it goes to GITHUB_ENV; the three tool directories go to GITHUB_PATH.
-          sdk_root="${{ needs.setup-avd.outputs.sdk_root }}"
-          echo "ANDROID_AVD_HOME=${{ needs.setup-avd.outputs.android_avd_home }}" >> "$GITHUB_ENV"
-          {
-            echo "$sdk_root/emulator"
-            echo "$sdk_root/platform-tools"
-            echo "$sdk_root/build-tools/37.0.0"
-          } >> "$GITHUB_PATH"
-
-      # The cache above is an optimisation, not a guarantee: an entry can be
-      # evicted, and the entry written before the paths were fixed holds nothing.
-      # This step is the guarantee. It is a no-op when the cache did its job
-      # (the emulator, the system image and the AVD are all there) and provisions
-      # them when it did not, so "the cache was evicted" costs a few minutes
-      # instead of four red shards. The producer runs the same script, so both
-      # sides agree on what "provisioned" means.
-      - name: Ensure the emulator and the AVD are present
-        env:
-          AVD_NAME: ${{ needs.setup-avd.outputs.avd_name }}
-          SYSTEM_IMAGE: ${{ needs.setup-avd.outputs.system_image }}
-          DEVICE: ${{ needs.setup-avd.outputs.device }}
-          SDK_ROOT: ${{ needs.setup-avd.outputs.sdk_root }}
-          ANDROID_AVD_HOME: ${{ needs.setup-avd.outputs.android_avd_home }}
-        run: python3 scripts/ci/provision-avd.py
-
-      # The whole lifecycle (boot + APK install + Maestro run) lives in
-      # run_maestro_e2e.py so the emulator stays up for the full duration.
-      - name: Run Maestro E2E
-        # The id is what the evidence index reads the outcome from: the
-        # job's own status is the status of the WHOLE job, and a job that
-        # failed at the upload step would report the flows as failed.
-        id: maestro
-        env:
-          EMULATOR_EXTRA_FLAGS: -no-window -gpu ${{ env.EMULATOR_GPU_MODE }} -no-audio -prop persist.sys.locale=ru-RU
-          EMULATOR_TIMEOUT: 600
-          # The AVD the emulator module boots. It defaults to "Medium_Phone",
-          # an AVD this workflow never creates — so without this the module
-          # would have booted the right binary against the wrong AVD, and the
-          # failure would have looked like a boot problem rather than a
-          # misnamed one.
-          AVD: ${{ needs.setup-avd.outputs.avd_name }}
-        # `--suite full` is the automated suite: the runner excludes flows
-        # tagged `manual`/`auth-live`, which need a build/environment CI does
-        # not have. They stay in the catalogue and run by hand — the contract
-        # is in Maestro/CONVENTIONS.md.
-        run: |
-          python3 scripts/run-maestro-e2e.py \
-            --apk apk \
-            --suite "$SUITE" \
-            --shard "$SHARD" \
-            --shards "$SHARDS"
-
-      # Uploaded unconditionally, and from build/maestro-results/ rather than only
-      # ~/.maestro/tests/. A result set that exists solely when something broke
-      # cannot answer "which flow passed on abc1234".
-      - name: Process Maestro results
-        run: |
-          # Run traceability to normalise JUnit XML and produce the result matrix.
-          # --maestro: include Maestro XML from build/maestro-results/
-          # --targets android: Maestro flows are Android-only
-          # --partial: smoke/regression tags mean this is a filtered run, not a full suite
-          # --commit: annotate the matrix with this SHA for traceability
-          python3 -m traceability results \
-            --maestro \
-            --targets android \
-            --partial \
-            --commit "${{ github.sha }}" \
-            --out-dir build/traceability
-
-      # The index of what this shard produced.
-      #
-      # A flow's JUnit result, its screenshots and its logcat live together
-      # under the flow's own name, and this step is what says so: a failing
-      # flow points at the directory that holds its picture of the screen and
-      # at the report that says what it asserted.
-      #
-      # The environment file the runner wrote (`environment.json`) says which
-      # shard this was, on what device, with which APK, at which commit. A
-      # suite runs as several shards, and "the flows of shard 2 failed" is not
-      # a fact about the suite — it is a fact about one piece of it, and a
-      # reader who cannot tell the pieces apart is looking at a part and
-      # calling it the whole.
-      - name: Index the evidence of this shard
-        # `always()` and not `!cancelled()`: the evidence of a cancelled
-        # shard is part of what a reader needs, and the reporter has a
-        # `cancelled` outcome for precisely that. The guard is the checkout:
-        # a runner with no checkout has no reports to index.
-        if: ${{ always() && steps.checkout.outcome == 'success' }}
-        run: |
-          case "${{ steps.maestro.outcome }}" in
-            success) outcome=passed ;;
-            failure) outcome=failed ;;
-            cancelled) outcome=cancelled ;;
-            skipped) outcome=not_run ;;
-            *) outcome=unknown ;;
-          esac
-          python3 scripts/test-evidence.py \
-            --root . \
-            --profile e2e \
-            --task-outcome "$outcome" \
-            --commit "${{ github.sha }}" \
-            --run-id "${{ github.run_id }}" \
-            --metadata "run_attempt=${{ github.run_attempt }}" \
-            --metadata "shard=${{ matrix.shard }}/${{ strategy.job-total }}" \
-            --metadata "suite=${{ needs.plan.outputs.suite }}" \
-            --metadata-file build/maestro-results/environment.json \
-            --summary \
-            --out-dir build/maestro-results/evidence
-
-      # The shard plan compares the shards by TIME when the flows have been
-      # measured, and by COUNT when they have not. The measurements exist in
-      # the JUnit reports this job just produced, so the step folds them into
-      # the floor file and prints that file into the job summary: the floor is
-      # a decision somebody makes, and the decision needs the number in front
-      # of them. Nothing here commits the file — a floor that changed itself
-      # would be a floor nobody decided.
-      #
-      # The file holds the SHORTEST time each flow has ever been measured at,
-      # not the time of this run, and the heading says so: a reader who takes
-      # a floor for this run's number plans against the wrong thing.
-      #
-      # A failed recording does NOT fail the job — the job's work is the flows,
-      # and a job that turns red over a side file blocks a pull request for
-      # nothing. It is not swallowed either: the status goes to the log and to
-      # the summary, where the reader of the summary sees it.
-      - name: Record the flow timings
-        if: ${{ !cancelled() }}
-        run: |
-          set +e
-          python3 scripts/maestro-flow-timings.py --record --results build/maestro-results/
-          status=$?
-          set -e
+    - id: checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
+    - name: Enable KVM
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+          | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+    - name: Restore AVD and SDK cache
+      id: cache-avd
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: |
+          ${{ needs.setup-avd.outputs.sdk_root }}/system-images
+          ${{ needs.setup-avd.outputs.sdk_root }}/emulator
+        key: ${{ needs.setup-avd.outputs.cache_key }}
+        restore-keys: |
+          ${{ needs.setup-avd.outputs.cache_key_prefix }}
+    - name: Report the cache transport
+      env:
+        CACHE_KEY: ${{ needs.setup-avd.outputs.cache_key }}
+        CACHE_HIT: ${{ steps.cache-avd.outputs.cache-hit }}
+      run: |
+        echo "cache-transport: key=$CACHE_KEY hit=${CACHE_HIT:-false}"
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+      with:
+        java-version: 21
+        distribution: zulu
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: e2e-apk
+        path: apk
+    - name: Install Maestro (pinned)
+      run: |
+        : "${MAESTRO_VERSION:?set the repository variable MAESTRO_VERSION}"
+        MAESTRO_VERSION="$MAESTRO_VERSION" bash -c "$(curl -fsSL https://get.maestro.mobile.dev)"
+        echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+    - uses: ./.github/actions/setup-python-tools
+    - name: Set AVD environment
+      run: |
+        # One grouped redirect per file (SC2129): several separate appends to the
+        # same file re-open it once per line, which is what shellcheck rejects.
+        # ANDROID_AVD_HOME is an environment variable, not an executable path, so
+        # it goes to GITHUB_ENV; the three tool directories go to GITHUB_PATH.
+        sdk_root="${{ needs.setup-avd.outputs.sdk_root }}"
+        echo "ANDROID_AVD_HOME=${{ needs.setup-avd.outputs.android_avd_home }}" >> "$GITHUB_ENV"
+        {
+          echo "$sdk_root/emulator"
+          echo "$sdk_root/platform-tools"
+          echo "$sdk_root/build-tools/37.0.0"
+        } >> "$GITHUB_PATH"
+    - name: Ensure the emulator and the AVD are present
+      env:
+        AVD_NAME: ${{ needs.setup-avd.outputs.avd_name }}
+        SYSTEM_IMAGE: ${{ needs.setup-avd.outputs.system_image }}
+        DEVICE: ${{ needs.setup-avd.outputs.device }}
+        SDK_ROOT: ${{ needs.setup-avd.outputs.sdk_root }}
+        ANDROID_AVD_HOME: ${{ needs.setup-avd.outputs.android_avd_home }}
+      run: python3 scripts/ci/provision-avd.py
+    - name: Run Maestro E2E
+      id: maestro
+      env:
+        EMULATOR_EXTRA_FLAGS: -no-window -gpu ${{ env.EMULATOR_GPU_MODE }} -no-audio -prop persist.sys.locale=ru-RU
+        EMULATOR_TIMEOUT: 600
+        AVD: ${{ needs.setup-avd.outputs.avd_name }}
+      run: |
+        python3 scripts/run-maestro-e2e.py \
+          --apk apk \
+          --suite "$SUITE" \
+          --shard "$SHARD" \
+          --shards "$SHARDS"
+    - name: Process Maestro results
+      run: |
+        # Run traceability to normalise JUnit XML and produce the result matrix.
+        # --maestro: include Maestro XML from build/maestro-results/
+        # --targets android: Maestro flows are Android-only
+        # --partial: smoke/regression tags mean this is a filtered run, not a full suite
+        # --commit: annotate the matrix with this SHA for traceability
+        python3 -m traceability results \
+          --maestro \
+          --targets android \
+          --partial \
+          --commit "${{ github.sha }}" \
+          --out-dir build/traceability
+    - name: Index the evidence of this shard
+      if: ${{ always() && steps.checkout.outcome == 'success' }}
+      run: |
+        case "${{ steps.maestro.outcome }}" in
+          success) outcome=passed ;;
+          failure) outcome=failed ;;
+          cancelled) outcome=cancelled ;;
+          skipped) outcome=not_run ;;
+          *) outcome=unknown ;;
+        esac
+        python3 scripts/test-evidence.py \
+          --root . \
+          --profile e2e \
+          --task-outcome "$outcome" \
+          --commit "${{ github.sha }}" \
+          --run-id "${{ github.run_id }}" \
+          --metadata "run_attempt=${{ github.run_attempt }}" \
+          --metadata "shard=${{ matrix.shard }}/${{ strategy.job-total }}" \
+          --metadata "suite=${{ needs.plan.outputs.suite }}" \
+          --metadata-file build/maestro-results/environment.json \
+          --summary \
+          --out-dir build/maestro-results/evidence
+    - name: Record the flow timings
+      if: ${{ !cancelled() }}
+      run: |
+        set +e
+        python3 scripts/maestro-flow-timings.py --record --results build/maestro-results/
+        status=$?
+        set -e
+        if [ "$status" -ne 0 ]; then
+          echo "the timings could not be recorded (exit $status) — the file below is the one that was committed" >&2
+        fi
+        {
+          echo "### Maestro flow floors (the shortest time each flow has ever been measured at — not this run)"
+          echo
+          echo '```'
+          cat config/docs/maestro-flow-timings.txt
+          echo '```'
           if [ "$status" -ne 0 ]; then
-            echo "the timings could not be recorded (exit $status) — the file below is the one that was committed" >&2
-          fi
-          {
-            echo "### Maestro flow floors (the shortest time each flow has ever been measured at — not this run)"
             echo
-            echo '```'
-            cat config/docs/maestro-flow-timings.txt
-            echo '```'
-            if [ "$status" -ne 0 ]; then
-              echo
-              echo "the timings could not be recorded (exit $status)"
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload JUnit results
-        if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: maestro-junit-${{ needs.plan.outputs.suite }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: build/maestro-results/
-          if-no-files-found: warn
-          retention-days: 14
-
-      # The index and the manifest of this shard's evidence. The name carries
-      # the suite, the shard, the run id AND the attempt: two shards of the
-      # same suite in the same run are two artifacts, not one written twice,
-      # and a re-run of the workflow keeps the first attempt's evidence.
-      - name: Upload the evidence index
-        if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: maestro-evidence-${{ needs.plan.outputs.suite }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: build/maestro-results/evidence/
-          if-no-files-found: warn
-          retention-days: 14
-
-      - name: Upload traceability result matrix
-        if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: traceability-matrix-${{ needs.plan.outputs.suite }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: build/traceability/
-          if-no-files-found: warn
-          retention-days: 14
-
-      # No year in the glob: the old path `~/.maestro/tests/**/2026-*/` stops
-      # matching on 1 January 2027 and the failure evidence stops being collected.
-      - name: Upload Maestro screenshots / logs on failure
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: maestro-failures-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ~/.maestro/tests/**
-          if-no-files-found: ignore
-          retention-days: 7
-
-      # E2E smoke instability tracked in #721.
-      # Owner: gazon1. Migration to scripts/src/emulator unblocks full recovery loop.
-      - name: Post advisory warning on failure
-        if: failure()
-        run: |
-          echo "::warning::E2E smoke failed. This is an advisory gate — it does not block release." && echo "::warning::See https://github.com/gazon1/sing/issues/721 (owner: gazon1)"
-
-  # The run's own verdict, measured. The e2e job above already fails when a
-  # flow fails; this job says how much debt there is, groups it by cause, and
-  # fails when the debt grew past the floor the repository owns
-  # (config/docs/maestro-failure-floor.txt).
-  #
-  # It runs after the shards, on their combined reports. The floor is a number
-  # for the whole suite, so the measurement has to be the whole suite: a gate
-  # that ran inside one of the four nightly shards would measure a quarter of
-  # the suite against the whole suite's floor and pass on debt it could not
-  # see.
+            echo "the timings could not be recorded (exit $status)"
+          fi
+        } >> "$GITHUB_STEP_SUMMARY"
+    - name: Upload JUnit results
+      if: ${{ always() && steps.checkout.outcome == 'success' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: maestro-junit-${{ needs.plan.outputs.suite }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: build/maestro-results/
+        if-no-files-found: warn
+        retention-days: 14
+    - name: Upload the evidence index
+      if: ${{ always() && steps.checkout.outcome == 'success' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: maestro-evidence-${{ needs.plan.outputs.suite }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: build/maestro-results/evidence/
+        if-no-files-found: warn
+        retention-days: 14
+    - name: Upload traceability result matrix
+      if: ${{ always() && steps.checkout.outcome == 'success' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: traceability-matrix-${{ needs.plan.outputs.suite }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: build/traceability/
+        if-no-files-found: warn
+        retention-days: 14
+    - name: Upload Maestro screenshots / logs on failure
+      if: failure()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: maestro-failures-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ~/.maestro/tests/**
+        if-no-files-found: ignore
+        retention-days: 7
+    - name: Post advisory warning on failure
+      if: failure()
+      run: |
+        echo "::warning::E2E smoke failed. This is an advisory gate — it does not block release." && echo "::warning::See https://github.com/gazon1/sing/issues/721 (owner: gazon1)"
   maestro-results:
-    needs: [plan, e2e]
-    # always() so that a red shard still gets measured — the measurement
-    # matters most when the run failed. needs.plan.result so that a skipped
-    # plan (a pull request without the run-maestro label) skips this job
-    # instead of downloading nothing and failing on it, and
-    # needs.e2e.result so that a skipped shard job (the APK build failed, so
-    # there was no run to measure) skips it too.
     if: ${{ always() && !cancelled() && needs.plan.result == 'success' && needs.e2e.result != 'skipped' }}
+    needs:
+    - plan
+    - e2e
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: ./.github/actions/setup-python-tools
-      - name: Collect the shards' reports
-        uses: actions/download-artifact@v8.0.2
-        with:
-          pattern: maestro-junit-${{ needs.plan.outputs.suite }}-*
-          path: build/maestro-results
-          merge-multiple: true
-
-      - name: Maestro results gate
-        run: python3 scripts/ci/check-maestro-results.py --scope "${{ needs.plan.outputs.suite }}"
-
-  # Translates the shards' JUnit reports into Allure results for the same run:
-  # the shadow phase of the rollout in
-  # docs/decisions/2026-11-10-maestro-allure-integration-contract.md. The results
-  # are produced and uploaded, nothing is published, and they are never merged
-  # with the JVM tier's own results.
-  #
-  # One directory per artifact, not one merged directory: `environment.json` and
-  # `run-summary.json` are per shard, and the merged download above lets them
-  # overwrite each other. A shard that produced nothing is absent from the
-  # download, which the converter reports as an incomplete shard set rather than
-  # as a run that passed.
-  #
-  # The download is pinned to THIS attempt. A re-run of the failed jobs keeps
-  # attempt 1's artifacts, so the broad pattern would feed the converter two
-  # executions of the same flow: a duplicate finding, and — because a pass never
-  # replaces a failure — the old failure presented as this attempt's result.
-  # Pinning the attempt converts only the re-run shards (an incomplete set in the
-  # manifest), or produces no second-attempt conversion at all when this job
-  # itself succeeded first. Both are the contract's answers: shards are never
-  # merged across attempts.
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
+    - uses: ./.github/actions/setup-python-tools
+    - name: Collect the shards' reports
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: maestro-junit-${{ needs.plan.outputs.suite }}-*
+        path: build/maestro-results
+        merge-multiple: true
+    - name: Maestro results gate
+      run: python3 scripts/ci/check-maestro-results.py --scope "${{ needs.plan.outputs.suite }}"
   maestro-allure:
-    needs: [plan, e2e]
-    # `always()` without `!cancelled()`: a whole-run cancel normally never starts
-    # this queued job, but cancelling one matrix leg leaves the run live, and its
-    # reports are the record of what it reached. An empty set is then "nothing to
-    # convert", not a failure.
     if: ${{ always() && needs.plan.result == 'success' && needs.e2e.result != 'skipped' }}
+    needs:
+    - plan
+    - e2e
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: ./.github/actions/setup-python-tools
-      # Advisory: no artifacts is a state, not a failure — a cancelled run may
-      # have uploaded none, and a re-run of this job alone has no reports under
-      # this attempt. The step below decides what that means.
-      - name: Collect the shards' reports (advisory)
-        continue-on-error: true
-        uses: actions/download-artifact@v8.0.2
-        with:
-          pattern: maestro-junit-${{ needs.plan.outputs.suite }}-*-${{ github.run_id }}-${{ github.run_attempt }}
-          path: build/maestro-shards
-
-      # Advisory: the APK is hashed, not assumed. `apk_sha256` is one of the
-      # identity fields the converter requires before a run may be published,
-      # and this is the same artifact every shard installed. It is kept ONE day
-      # and the reports fourteen, so this download can be legitimately absent
-      # when only the conversion is re-run later; a converter run without the
-      # hash still describes the run and is not publishable.
-      - name: Download the APK (advisory)
-        continue-on-error: true
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: e2e-apk
-          path: apk
-
-      - name: Convert to Allure results
-        env:
-          SUITE: ${{ needs.plan.outputs.suite }}
-        run: |
-          # The job's status is not the run's verdict: an ancillary step
-          # (traceability, an upload) can fail while every flow passed, and the
-          # evidence index reports the flows' own outcome. `auto` reads
-          # passed/failed from the results, exactly as that index does.
-          case "${{ needs.e2e.result }}" in
-            success|failure) outcome=auto ;;
-            cancelled) outcome=cancelled ;;
-            *) outcome=unknown ;;
-          esac
-          # Two APKs would make the hash a two-line string, which the converter
-          # accepts as "known" identity and records as fact.
-          apk_count=$(find apk -maxdepth 1 -name '*.apk' 2>/dev/null | wc -l || true)
-          if [ "$apk_count" -gt 1 ]; then
-            echo "expected at most one APK, found $apk_count:" >&2
-            find apk -maxdepth 1 -name '*.apk' >&2
-            exit 1
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
+    - uses: ./.github/actions/setup-python-tools
+    - name: Collect the shards' reports (advisory)
+      continue-on-error: true
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: maestro-junit-${{ needs.plan.outputs.suite }}-*-${{ github.run_id }}-${{ github.run_attempt }}
+        path: build/maestro-shards
+    - name: Download the APK (advisory)
+      continue-on-error: true
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: e2e-apk
+        path: apk
+    - name: Convert to Allure results
+      env:
+        SUITE: ${{ needs.plan.outputs.suite }}
+      run: |
+        # The job's status is not the run's verdict: an ancillary step
+        # (traceability, an upload) can fail while every flow passed, and the
+        # evidence index reports the flows' own outcome. `auto` reads
+        # passed/failed from the results, exactly as that index does.
+        case "${{ needs.e2e.result }}" in
+          success|failure) outcome=auto ;;
+          cancelled) outcome=cancelled ;;
+          *) outcome=unknown ;;
+        esac
+        # Two APKs would make the hash a two-line string, which the converter
+        # accepts as "known" identity and records as fact.
+        apk_count=$(find apk -maxdepth 1 -name '*.apk' 2>/dev/null | wc -l || true)
+        if [ "$apk_count" -gt 1 ]; then
+          echo "expected at most one APK, found $apk_count:" >&2
+          find apk -maxdepth 1 -name '*.apk' >&2
+          exit 1
+        fi
+        apk_sha=$(sha256sum apk/*.apk 2>/dev/null | cut -d' ' -f1) || true
+        shards=()
+        for directory in build/maestro-shards/*/; do
+          [ -d "$directory" ] || continue
+          shards+=(--results "$directory")
+        done
+        if [ "${#shards[@]}" -eq 0 ]; then
+          # Nothing to convert is a state for a cancelled run and for a re-run
+          # of this job alone, which has no reports under this attempt. A
+          # first-attempt failure with no reports is an anomaly worth a
+          # failure; a success run with none is caught by the results gate.
+          if [ "${{ needs.e2e.result }}" != "failure" ] || [ "${{ github.run_attempt }}" != "1" ]; then
+            echo "nothing to convert for attempt ${{ github.run_attempt }}" >&2
+            exit 0
           fi
-          apk_sha=$(sha256sum apk/*.apk 2>/dev/null | cut -d' ' -f1) || true
-          shards=()
-          for directory in build/maestro-shards/*/; do
-            [ -d "$directory" ] || continue
-            shards+=(--results "$directory")
-          done
-          if [ "${#shards[@]}" -eq 0 ]; then
-            # Nothing to convert is a state for a cancelled run and for a re-run
-            # of this job alone, which has no reports under this attempt. A
-            # first-attempt failure with no reports is an anomaly worth a
-            # failure; a success run with none is caught by the results gate.
-            if [ "${{ needs.e2e.result }}" != "failure" ] || [ "${{ github.run_attempt }}" != "1" ]; then
-              echo "nothing to convert for attempt ${{ github.run_attempt }}" >&2
-              exit 0
-            fi
-            echo "no shard reports for attempt ${{ github.run_attempt }} — the conversion has no input" >&2
-            exit 1
-          fi
-          python3 scripts/maestro-allure.py "${shards[@]}" \
-            --scope "$SUITE" \
-            --out build/maestro-allure-results \
-            --run-id "${{ github.run_id }}" \
-            --run-number "${{ github.run_number }}" \
-            --run-attempt "${{ github.run_attempt }}" \
-            --commit "${{ github.sha }}" \
-            --maestro-version "$MAESTRO_VERSION" \
-            --apk-sha256 "$apk_sha" \
-            --task-outcome "$outcome"
-
-      # Outlives the JUnit artifacts it is derived from (30 days against 14): once
-      # the reports that fed it expire, this is the surviving evidence. The name
-      # carries the attempt, so a re-run cannot overwrite the first attempt's
-      # conversion. `always()` and `warn`: a conversion that died wrote no report,
-      # and the absence is the finding, not a second failure of the upload.
-      - name: Upload the Allure results
-        if: ${{ always() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: maestro-allure-results-${{ needs.plan.outputs.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: build/maestro-allure-results/
-          if-no-files-found: warn
-          retention-days: 30
-
-  # Nobody reads a red cron run. Open an issue instead, so the nightly failure has
-  # somewhere to land other than a scrollback buffer.
+          echo "no shard reports for attempt ${{ github.run_attempt }} — the conversion has no input" >&2
+          exit 1
+        fi
+        python3 scripts/maestro-allure.py "${shards[@]}" \
+          --scope "$SUITE" \
+          --out build/maestro-allure-results \
+          --run-id "${{ github.run_id }}" \
+          --run-number "${{ github.run_number }}" \
+          --run-attempt "${{ github.run_attempt }}" \
+          --commit "${{ github.sha }}" \
+          --maestro-version "$MAESTRO_VERSION" \
+          --apk-sha256 "$apk_sha" \
+          --task-outcome "$outcome"
+    - name: Upload the Allure results
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: maestro-allure-results-${{ needs.plan.outputs.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: build/maestro-allure-results/
+        if-no-files-found: warn
+        retention-days: 30
   nightly-alert:
     if: ${{ failure() && github.event_name == 'schedule' }}
-    # `maestro-allure` too: a conversion that only fails is a red cron nobody
-    # reads, which is the case this job exists for.
-    needs: [e2e, maestro-allure]
+    needs:
+    - e2e
+    - maestro-allure
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       issues: write
     steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          gh issue create \
-            --title "Nightly Maestro failed ($(date -u +%F))" \
-            --body "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+    - env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        gh issue create \
+          --title "Nightly Maestro failed ($(date -u +%F))" \
+          --body "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
