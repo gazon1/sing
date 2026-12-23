@@ -68,8 +68,9 @@ Option 2, with the rollout answer **NO-GO**.
 
 The adapter is implemented and proved: `AdkSessionService` returns a detached view for a
 non-null config - the selected events, a state of its own - and every event that ends a run is
-written to the view *and* to the canonical history, exactly once each. `RunConfig.sessionLoadConfig`
-stays unset in production.
+written to the view *and* to the canonical history, exactly once each, for as long as that
+history is still the history of the conversation. `RunConfig.sessionLoadConfig` stays unset in
+production.
 
 The measurements say why. A window of 32, 64 or 128 events does what it says - the prompt
 shrinks by the size of the events it drops - and it costs a copy of the state and the filtered
@@ -83,12 +84,35 @@ to the milliseconds the prompt takes to build. The prompt is the saving; the mem
 
 And the semantics are the reason to wait. A window of events cannot keep an older correction,
 and Sing's runtime configures no compaction, so nothing summarises the events that fall out of
-the window: they are simply not there. The current turn survives the window (the invocation is
-appended to the view as it happens, so a tool call and its answer stay together), but the
-conversation before it does not.
+the window: they are simply not there. The current turn survives the window - the invocation is
+appended to the view as it happens, so a tool call and its answer stay together - but the
+conversation before it does not, and neither does an older tool pair.
 
-A safe bound therefore needs a policy, not a number: what is compacted, into what, and what the
-model is told about the summary. That is a separate decision, and it is not made here.
+### What the tests prove, and what they do not
+
+Four things are easy to confuse here, and the tests keep them apart:
+
+- **The canonical history stays whole.** Every event that ends a run is written to the canonical
+  history exactly once, in order, and the history of a filtered run equals the history of an
+  unfiltered one. A window changes what the model sees, never what the conversation holds.
+- **The current invocation stays whole.** The events of the invocation being run are appended to
+  the view as they happen, so a tool call and its answer are both in the request that answers the
+  call, even in a window of one event. That is a property of *how the run writes*, not of the
+  window.
+- **An earlier tool pair need not survive.** A window counts events, and the count can end between
+  the two halves of a pair that was completed before the run. The test says so explicitly: with a
+  window of four over six events, the call is out of the window while its answer is in it, and
+  ADK 2.2.0 then hands the model that answer as plain context text rather than as a response. The
+  pair is not a pair any more. The adapter is not at fault - it applies the filters ADK applies -
+  but the guarantee "a tool call and its answer stay together" holds for the current invocation
+  and **not** for arbitrary historical pairs.
+- **An old correction does not survive.** A window of two events cannot keep what the user said
+  four events ago, and no window size fixes that.
+
+The consequence is the point of this decision: **counting events is not a context policy.** It
+bounds the prompt, and it bounds it by cutting the conversation at an arbitrary place. A safe bound
+needs a policy about what is compacted, into what, and what the model is told about the summary.
+That is a separate decision, and it is not made here.
 
 ## Rationale
 
@@ -99,8 +123,10 @@ The service and runner tests are what turned that into a decision. They show tha
 applies the filters the way ADK's own `InMemorySessionService` applies them - the last N events
 first, then the inclusive timestamp - and that a filtered load is a detached view of the stored
 session. They also show that the canonical history survives a filtered run whole and without
-duplicates, and they show the limit: a correction from outside the window does not reach the
-model, and no window size fixes that.
+duplicates, and they show the limits: a correction from outside the window does not reach the
+model, and no window size fixes that; and a window can end between the two halves of a tool pair
+that was completed before the run, so the answer of that pair arrives as text rather than as a
+response.
 
 The benchmark was kept separate from the semantics on purpose. It measures the adapter under a
 known synthetic shape: how much prompt a window saves, what the copy costs, and how much memory
@@ -124,6 +150,11 @@ The work that the decision rests on:
 - `temp:` state reaches the run and nobody else; the rest of the delta reaches both the view and
   the canonical state, once each.
 - A partial event is not history, in a view as in the canonical session.
+- A view belongs to the session it was cut from. A view of a deleted conversation cannot write
+  into the conversation that took its name: the event stays in the view and goes nowhere else,
+  and the link between the two is dropped with the deleted session.
+- The current invocation stays whole; an earlier tool pair need not. Counting events is not a
+  context policy, and no number of events turns it into one.
 - A window narrows what a run sees, not what a session holds: a session that does not exist yet is
   created fresh, and a fresh session has no history to narrow.
 - ADK asks a window to hold the whole in-progress invocation, the latest compaction event and any
