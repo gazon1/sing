@@ -349,15 +349,63 @@ internal object PklValues {
             }
 
             is String -> {
-                "\"" +
-                    value
-                        .replace("\\", "\\\\")
-                        .replace("\"", "\\\"")
-                        .replace("\n", "\\n")
-                        .replace("\r", "\\r")
-                        .replace("\t", "\\t")
-                        .replace("$", "\\$") +
-                    "\""
+                val builder = StringBuilder()
+                builder.append('"')
+                value.forEach { char ->
+                    when (char) {
+                        '\\' -> {
+                            builder.append("\\\\")
+                        }
+
+                        '"' -> {
+                            builder.append("\\\"")
+                        }
+
+                        '\n' -> {
+                            builder.append("\\n")
+                        }
+
+                        '\r' -> {
+                            builder.append("\\r")
+                        }
+
+                        '\t' -> {
+                            builder.append("\\t")
+                        }
+
+                        '\b' -> {
+                            builder.append("\\b")
+                        }
+
+                        '\u000C' -> {
+                            builder.append("\\u000C")
+                        }
+
+                        '$' -> {
+                            builder.append("\\$")
+                        }
+
+                        '\u2028' -> {
+                            builder.append("\\u2028")
+                        }
+
+                        '\u2029' -> {
+                            builder.append("\\u2029")
+                        }
+
+                        else -> {
+                            val code = char.code
+                            if (code < 0x20 || (code in 0x7F..0x9F)) {
+                                builder.append("\\u")
+                                builder.append(code.toString(16).padStart(4, '0'))
+                            } else {
+                                builder.append(char)
+                            }
+                        }
+                    }
+                }
+                builder.append('"')
+                builder.toString()
             }
 
             else -> {

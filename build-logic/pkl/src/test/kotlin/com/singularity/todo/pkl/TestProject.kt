@@ -105,6 +105,15 @@ class TestProject(
     /** Runs the build and returns its output. */
     fun output(vararg arguments: String): String = runner(*arguments).build().output
 
+    /** Runs the build with [environment] as the build's environment. */
+    fun outputReplacingEnvironment(
+        environment: Map<String, String>,
+        vararg arguments: String,
+    ): String {
+        val runner = runner(*arguments)
+        return runner.withEnvironment(environment).build().output
+    }
+
     /** Runs the build with [environment] added to the environment of the build. */
     fun outputWithEnvironment(
         environment: Map<String, String>,

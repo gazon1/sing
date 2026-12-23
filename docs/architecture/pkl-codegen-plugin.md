@@ -303,6 +303,30 @@ proved to be Kotlin that a compilation accepts, not Kotlin that looks right.
 The CI runs it in the toolchain lane — the lane that a change of the build
 logic selects.
 
+## Standalone and composite runs
+
+`build-logic/pkl` has its own `settings.gradle.kts` and is therefore runnable on
+its own as well as through the root composite build:
+
+- **Composite run** (the normal case): the root build includes `build-logic/pkl`
+  in `pluginManagement` and the plugin is resolved from the included build.
+- **Standalone run**: `./gradlew -p build-logic/pkl test` runs the plugin's own
+  suite directly, using the nested `settings.gradle.kts`.
+
+Because the standalone build has its own settings boundary, it also has its own
+`gradle/gradle-daemon-jvm.properties`. The two files must agree: the root one
+governs the daemon of the composite build, and the nested one governs the daemon
+of a standalone run. `DaemonJvmParityTest` reads both with `java.util.Properties`
+and fails when vendor, version, or any `toolchainUrl.*` entry differs. The
+daemon JVM criteria are therefore not a copy to edit independently — they are
+one policy, kept in two places because the two builds have two settings
+boundaries.
+
+`jvmToolchain(21)` in `build-logic/pkl/build.gradle.kts` is a separate
+mechanism: it selects the JVM the plugin itself compiles with, while the daemon
+JVM criteria select the JVM the Gradle daemon runs on. Changing one does not
+change the other.
+
 ## Links
 
 - `build-logic/pkl/` — the plugin
