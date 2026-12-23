@@ -132,6 +132,20 @@ class PklCodegenPluginTest {
     }
 
     @Test
+    fun `every task that runs the Pkl tools declares the JVM identity as an input`() {
+        val wiring = wiring()
+        val inputs = wiring["taskInputs"]!!.split(";").associate { it.substringBefore(":") to it.substringAfter(":") }
+
+        listOf("generateAppConfig", "evaluateAppConfig", "checkAppConfigPolicy").forEach { task ->
+            val declared = inputs[task]!!.split(",")
+            assertTrue(
+                "javaToolchain" in declared,
+                "$task does not declare javaToolchain as an input: $declared",
+            )
+        }
+    }
+
+    @Test
     fun `the generation writes the types, the values and the evaluated module`() {
         val project = project()
         project.build("generateAppConfig", "evaluateAppConfig", "generateAppConfigValues")
@@ -181,6 +195,40 @@ class PklCodegenPluginTest {
             values.contains("public val config: AppConfig"),
             "the generated values do not carry an instance of the generated type: $values",
         )
+    }
+
+    @Test
+    fun `a generated string value round-trips control characters through compilation`() {
+        val project = project()
+        val raw = "A\nB\rC\tD\"E\\F\$G\bH\u000C I\u0000\u0001\u001F\u007F\u0085\u2028\u2029Z"
+        project.write(
+            "config/parts/Llm.pkl",
+            """
+            module com.singularity.todo.core.config.Llm
+
+            /// The model the client uses when the user has no preference.
+            defaultModelId: String(length > 0) = ${pklString(raw)}
+
+            /// The endpoint of the provider.
+            openAiBaseUrl: String(length > 0) = "https://api.openai.com/v1"
+            """.trimIndent() + "\n",
+        )
+
+        project.build("generateAppConfig", "evaluateAppConfig", "generateAppConfigValues", "compileKotlinJvm")
+
+        val values = File(project.outputDir, "values/com/singularity/todo/core/config/AppConfigValues.kt").readText()
+        val expectedLiteral =
+            "\"A\\nB\\rC\\tD\\\"E\\\\F\\\$G\\bH\\u000C I\\u0000\\u0001\\u001f\\u007f\\u0085\\u2028\\u2029Z\""
+        assertTrue(
+            values.contains("public const val LLM_DEFAULT_MODEL_ID: String = $expectedLiteral"),
+            "the generated Kotlin does not carry the escaped literal: $values",
+        )
+
+        val classes = File(project.dir, "build/classes/kotlin/jvm/main")
+        val loader = java.net.URLClassLoader(arrayOf(classes.toURI().toURL()), javaClass.classLoader)
+        val valuesClass = Class.forName("com.singularity.todo.core.config.AppConfigValues", true, loader)
+        val actual = valuesClass.getDeclaredField("LLM_DEFAULT_MODEL_ID").get(null) as String
+        assertEquals(raw, actual, "the compiled constant does not round-trip the original value")
     }
 
     @Test
@@ -401,6 +449,47 @@ class PklCodegenPluginTest {
     }
 
     @Test
+    fun `the real Pkl process does not see unrelated or JVM-tuning environment variables`() {
+        val project = project()
+        val marker = "PKL_SHOULD_NOT_SEE_THIS"
+        val output =
+            project.outputReplacingEnvironment(
+                System.getenv() +
+                    mapOf(
+                        TestProject.ALLOWLIST_VARIABLE to "test-identifier",
+                        "APP_CONFIG_NOT_APPROVED" to marker,
+                        "PKL_RANDOM_UNRELATED" to marker,
+                        // JVM-tuning vars are present in the build process
+                        // environment; the Pkl child must still run with the
+                        // replaced (approved-only) environment.
+                        "JAVA_TOOL_OPTIONS" to "-Djava.awt.headless=true",
+                        "JDK_JAVA_OPTIONS" to "-Djava.awt.headless=true",
+                        "_JAVA_OPTIONS" to "-Djava.awt.headless=true",
+                    ),
+                "generateAppConfig",
+                "evaluateAppConfig",
+                "generateAppConfigValues",
+            )
+
+        assertTrue(!output.contains("FAILED"), "the Pkl process failed under an unrelated environment: $output")
+        val values = File(project.outputDir, "values/com/singularity/todo/core/config/AppConfigValues.kt").readText()
+        assertTrue(
+            values.contains("\"test-identifier\""),
+            "the approved value did not reach the generated Kotlin: $values",
+        )
+        assertFalse(values.contains(marker), "the generated values captured an unapproved environment value: $values")
+        val evaluated = File(project.outputDir, "AppConfig.json").readText()
+        assertTrue(
+            evaluated.contains("\"test-identifier\""),
+            "the approved value did not reach the evaluated module: $evaluated",
+        )
+        assertFalse(
+            evaluated.contains(marker),
+            "the evaluated module captured an unapproved environment value: $evaluated",
+        )
+    }
+
+    @Test
     fun `a failed generation leaves the previous output alone`() {
         val project = project()
         project.build("generateAppConfig")
@@ -598,6 +687,45 @@ class PklCodegenPluginTest {
         configurationName: String = "AppConfig",
         directory: String = "project",
     ): TestProject = TestProject(File(dir, directory), TestProject.toolsJar(), buildCache, configurationName)
+
+    /** A Pkl string literal that carries [value]. */
+    private fun pklString(value: String): String {
+        val builder = StringBuilder("\"")
+        value.forEach { char ->
+            when (char) {
+                '\\' -> {
+                    builder.append("\\\\")
+                }
+
+                '"' -> {
+                    builder.append("\\\"")
+                }
+
+                '\n' -> {
+                    builder.append("\\n")
+                }
+
+                '\r' -> {
+                    builder.append("\\r")
+                }
+
+                '\t' -> {
+                    builder.append("\\t")
+                }
+
+                else -> {
+                    val code = char.code
+                    if (code < 0x20 || code == 0x7F || (code in 0x80..0x9F) || code == 0x2028 || code == 0x2029) {
+                        builder.append("\\u{").append(code.toString(16)).append('}')
+                    } else {
+                        builder.append(char)
+                    }
+                }
+            }
+        }
+        builder.append('"')
+        return builder.toString()
+    }
 
     /** The wiring the probe found, as facts. */
     private fun wiring(

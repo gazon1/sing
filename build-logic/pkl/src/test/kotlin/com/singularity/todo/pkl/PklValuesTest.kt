@@ -307,6 +307,40 @@ class PklValuesTest {
     }
 
     @Test
+    fun `a string with control characters is rendered as a Kotlin string literal`() {
+        val source =
+            render(
+                TYPES,
+                """{"llm": {"defaultModelId": "A\nB\rC\tD\"E\\F${'$'}G\bH\fI\u0000\u0001\u001F\u007F\u0085\u2028\u2029Z", "openAiBaseUrl": "https://x"}}""",
+            )
+
+        val expectedLiteral =
+            "\"A\\nB\\rC\\tD\\\"E\\\\F\\\$G\\bH\\u" + "000CI\\u" + "0000\\u" + "0001\\u" + "001f\\u" + "007f\\u" +
+                "0085\\u" +
+                "2028\\u" +
+                "2029Z\""
+        assertTrue(
+            source.contains("public const val LLM_DEFAULT_MODEL_ID: String = $expectedLiteral"),
+            source,
+        )
+    }
+
+    @Test
+    fun `a string with line separators round-trips through rendering`() {
+        val source =
+            render(
+                TYPES,
+                """{"llm": {"defaultModelId": "left\u2028middle\u2029right", "openAiBaseUrl": "https://x"}}""",
+            )
+
+        val expectedLiteral = "\"left\\u" + "2028middle\\u" + "2029right\""
+        assertTrue(
+            source.contains("public const val LLM_DEFAULT_MODEL_ID: String = $expectedLiteral"),
+            source,
+        )
+    }
+
+    @Test
     fun `unique nested properties keep their own constants`() {
         val source = render(COLLIDING_TYPES, """{"foo": {"barBaz": "one"}}""")
 
