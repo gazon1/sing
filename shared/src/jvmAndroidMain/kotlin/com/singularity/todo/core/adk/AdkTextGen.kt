@@ -62,7 +62,11 @@ import java.util.UUID
  * The run decides whether the turn finished: a run that ends normally completes the turn, and a
  * run that failed or was cancelled does not. A provider error is therefore not an event but the
  * absence of the completion event — the same contract the app's own runtime had.
+ *
+ * The class is the DI-built adapter of the ADK runtime: it holds the collaborators the turn
+ * is made of, and each of them is one thing the turn cannot do without.
  */
+@Suppress("LongParameterList")
 internal class AdkTextGen(
     private val modelCatalog: ModelCatalogPort,
     private val provider: AdkProvider,
@@ -191,8 +195,12 @@ internal class AdkTextGen(
      * the call and not to the agent. The provider configuration is resolved here too, so the key
      * of the profile that is active NOW is the key the request carries, and a switch of profile
      * cannot leave a key behind in a singleton.
+     *
+     * The transport fails in more ways than one, and the turn names them all. The failure
+     * that is caught does not travel on as itself: it becomes the app's LlmFailure, which
+     * is the failure the caller of the turn is promised.
      */
-    @Suppress("TooGenericExceptionCaught") // the transport fails in more ways than one, and the turn names them all
+    @Suppress("TooGenericExceptionCaught", "SwallowedException")
     private fun runTurn(
         message: String,
         systemPrompt: String,
@@ -205,11 +213,7 @@ internal class AdkTextGen(
             // The retries the reader is told about. The channel is closed when the run is over,
             // so the flow of the retries ends with the run and not after it.
             val retries = Channel<AgentEvent>(Channel.UNLIMITED)
-            val diagnostics =
-                AgentTurnDiagnostics(
-                    providerId = config.provider.id,
-                    sink = agentErrorSink,
-                )
+            val diagnostics = AgentTurnDiagnostics(providerId = config.provider.id, sink = agentErrorSink)
             try {
                 val roundBound = RoundBound(MAX_ROUNDS)
                 val agent =

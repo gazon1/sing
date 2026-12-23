@@ -3,6 +3,8 @@ package com.singularity.todo.core.adk
 import co.touchlab.kermit.Logger
 import com.google.adk.kt.agents.CallbackContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -34,7 +36,10 @@ internal data class AgentErrorDiagnostic(
  * first attempt is not a retry, and a model call that was never retried is not one either.
  *
  * The record is best-effort observability: a sink that fails does not change what the
- * caller of the turn sees.
+ * caller of the turn sees. That holds for every exception the sink throws, including
+ * a cancellation it throws on its own — the turn keeps the outcome it had. A genuine
+ * cancellation of the turn's own coroutine is not swallowed: it is the coroutine that
+ * says so, and the coroutine is asked.
  */
 internal class AgentTurnDiagnostics(
     private val providerId: String,
@@ -57,7 +62,7 @@ internal class AgentTurnDiagnostics(
     }
 
     /** Records safe context from ADK's agent-error callback, then emits once. */
-    fun noteAgentError(
+    suspend fun noteAgentError(
         context: CallbackContext,
         error: Throwable,
     ) {
@@ -69,12 +74,17 @@ internal class AgentTurnDiagnostics(
     }
 
     /** Emits a diagnostic for a turn failure when the callback did not report it. */
-    fun reportFailure(error: Throwable) {
+    suspend fun reportFailure(error: Throwable) {
         if (error.isCancellation()) return
         emit(error)
     }
 
-    private fun emit(
+    // The sink is not the turn's business: every way it can fail is swallowed here, and the
+    // turn keeps the outcome it had. `NoSwallowedCancellation` is off for the same reason —
+    // a cancellation the sink throws on its own is not the turn's own cancellation, and the
+    // coroutine of the turn is the only one that may cancel the turn.
+    @Suppress("TooGenericExceptionCaught", "NoSwallowedCancellation")
+    private suspend fun emit(
         error: Throwable,
         agentNameOverride: String? = null,
     ) {
@@ -91,9 +101,11 @@ internal class AgentTurnDiagnostics(
             )
         try {
             sink(record)
-        } catch (cancellation: CancellationException) {
-            // A cancellation is control flow, not a broken sink: it is not swallowed.
-            throw cancellation
+        } catch (_: CancellationException) {
+            // The sink threw a cancellation of its own. The turn's own outcome is not
+            // the sink's to change, so the exception is dropped — unless the coroutine
+            // that carries the turn is really cancelled, and then it says so again.
+            currentCoroutineContext().ensureActive()
         } catch (_: Exception) {
             // Best-effort observability: a sink that fails must not replace the original
             // agent failure, nor turn a finished turn into a failed one.

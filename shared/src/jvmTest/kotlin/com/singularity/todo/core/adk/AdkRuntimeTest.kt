@@ -24,7 +24,9 @@ import com.singularity.todo.test.fakes.FakeSettingsRepository
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +50,7 @@ import org.junit.jupiter.api.Tag
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -62,8 +65,13 @@ import kotlin.test.assertTrue
  * cancellation are ADK's own. What this test watches is the seam — the endpoint the transport
  * talks to, what the transport sends, what the app's events say — because that is where the
  * app's own behaviour lives now.
+ *
+ * The behaviours of this seam are many — the events, the tools, the retries, the failures
+ * and the cancellation — and they share the same fixtures: splitting them over several
+ * classes would scatter those fixtures to satisfy a line count.
  */
 @Tag("fast")
+@Suppress("LargeClass")
 class AdkRuntimeTest {
     /** A tool the model may call: it records what it was called with. */
     private class RecordingTool(
@@ -424,6 +432,75 @@ class AdkRuntimeTest {
             assertEquals("Hello.", text)
             assertEquals(1, events.count { it is AgentEvent.TurnCompleted })
             assertEquals(0, sinkCalls.get(), "a finished turn is not a failure and must not be recorded")
+        }
+
+    @Test
+    fun `diagnostic sink cancellation does not replace the original agent failure`() =
+        runTest {
+            val settings = settings()
+            val sinkCalls = AtomicInteger(0)
+            val events = mutableListOf<AgentEvent>()
+            endpoint.answer("""{"error":{"message":"bad request"}}""", status = 400)
+
+            // The sink throws a cancellation of its own. The turn was not cancelled:
+            // the cancellation belongs to the sink, and the sink does not own the turn.
+            val failure =
+                assertFailsWith<LlmFailure> {
+                    overTheWire {
+                        textGen(
+                            settings = settings,
+                            agentErrorSink = {
+                                sinkCalls.incrementAndGet()
+                                throw CancellationException("a cancellation the sink saw on its own")
+                            },
+                        ).streamChat("Hi").collect { events += it }
+                    }
+                }
+
+            assertEquals(LlmFailure.Kind.INVALID_REQUEST, failure.kind)
+            assertEquals(400, failure.status)
+            assertEquals(1, sinkCalls.get(), "the sink must not be called again for its own failure")
+            assertTrue(events.none { it is AgentEvent.TurnCompleted })
+        }
+
+    @Test
+    fun `a real cancellation is not swallowed by the diagnostic recorder`() =
+        runTest {
+            val sinkCalls = AtomicInteger(0)
+            val jobRef = AtomicReference<Job?>(null)
+            val diagnostics =
+                AgentTurnDiagnostics(
+                    providerId = "openai",
+                    sink = {
+                        sinkCalls.incrementAndGet()
+                        // The turn's own coroutine is cancelled while the sink is running.
+                        jobRef.get()?.cancel()
+                        throw CancellationException("a cancellation the sink saw on its own")
+                    },
+                )
+            val failure = LlmFailure(LlmFailure.Kind.PROVIDER, message = "The model endpoint refused the request.")
+            val surfaced = CompletableDeferred<Throwable>()
+
+            val job =
+                launch(start = CoroutineStart.LAZY) {
+                    try {
+                        diagnostics.reportFailure(failure)
+                    } catch (cancellation: CancellationException) {
+                        surfaced.complete(cancellation)
+                        throw cancellation
+                    }
+                }
+            jobRef.set(job)
+            job.start()
+            job.join()
+
+            assertTrue(job.isCancelled, "the cancellation of the turn must reach the caller")
+            assertEquals(1, sinkCalls.get(), "the record is claimed once, even when the sink fails")
+            val cause = surfaced.await()
+            assertFalse(
+                cause.message.orEmpty().contains("a cancellation the sink saw on its own"),
+                "the cancellation of the coroutine is the one that surfaces, not the sink's own: $cause",
+            )
         }
 
     @Test
@@ -1131,7 +1208,7 @@ class AdkRuntimeTest {
             assertNull(overTheWire { withTimeoutOrNull(1_000) { job.join() } })
             job.cancelAndJoin()
 
-            assertTrue(job.isCancelled)
+            assertTrue(job.isCancelled, "the cancellation reaches the caller; it is not an LlmFailure")
             assertEquals(1, endpoint.received.size)
             assertTrue(events.none { it is AgentEvent.Retry || it is AgentEvent.TurnCompleted })
             assertTrue(diagnostics.isEmpty(), "cancellation must not be recorded as an agent error: $diagnostics")
