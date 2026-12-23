@@ -397,4 +397,3 @@ function perRefConcurrency(prefix: String(!isEmpty), cancelInProgress: Boolean):
     group = "\(prefix)-${{ github.ref }}"
     `cancel-in-progress` = cancelInProgress
   }
-
