@@ -91,7 +91,11 @@ class OwnerCountsCalculator(private val database: AppDatabase) {
             }
 
         val outboxSync = database.syncOutboxDao().countForOwner(resolved.ownerId)
-        val deadLetterSync = database.syncDeadLetterDao().countForOwner(resolved.ownerId)
+        val shelf = database.syncDeadLetterDao()
+        val deadLetterSync = shelf.countForOwner(resolved.ownerId)
+        // The two kinds of shelved row are counted apart: the summary a person
+        // reads before erasing says what it will actually remove.
+        val deadLetterInboundSync = shelf.countInboundForOwner(resolved.ownerId)
         val shadowSync = database.syncShadowDao().countForOwner(resolved.ownerId)
 
         val eraseCounts =
@@ -107,6 +111,7 @@ class OwnerCountsCalculator(private val database: AppDatabase) {
                 agendaViews = agendaViews,
                 outbox = outboxSync,
                 deadLetter = deadLetterSync,
+                deadLetterInbound = deadLetterInboundSync,
                 shadows = shadowSync,
                 tagRefs = tagRefs,
                 dependencies = dependencies,

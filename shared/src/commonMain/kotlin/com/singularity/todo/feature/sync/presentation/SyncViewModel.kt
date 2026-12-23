@@ -12,12 +12,14 @@ import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.core.sync.SyncScope
 import com.singularity.todo.core.sync.SyncScopeProvider
 import com.singularity.todo.core.sync.SyncStateRepository
+import com.singularity.todo.core.sync.withPending
 import com.singularity.todo.core.ui.AppMviDiagnostics
 import com.singularity.todo.core.ui.MviIntent
 import com.singularity.todo.core.ui.MviViewModel
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -141,33 +143,34 @@ class SyncViewModel(
     init {
         // Observe sync engine status
         vmScope.launch {
-            repository.status.collect { status ->
-                val previous = currentState.status
-                updateState { it.copy(status = status) }
+            combine(repository.status, repository.pendingSync) { status, pending -> status.withPending(pending) }
+                .collect { status ->
+                    val previous = currentState.status
+                    updateState { it.copy(status = status) }
 
-                // Enable snackbar after first transition away from running state
-                if (previous.isRunning() && !status.isRunning()) {
-                    allowSnackbarOnFailure = true
-                    if (status !is SyncEngineStatus.Failure && !currentState.isLoading && deviceRegistry != null) {
-                        vmScope.launch { loadDevices() }
-                    }
-                }
-                if (status.isRunning()) {
-                    allowSnackbarOnFailure = false
-                }
-
-                // Show error as snackbar after non-running completion
-                if (!status.isRunning() && allowSnackbarOnFailure) {
-                    val err = (status as? SyncEngineStatus.Failure)?.error
-                    if (err != null) {
-                        // Only set errorMessage if not already showing a connection-test result
-                        if (currentState.connectionTestResult == null) {
-                            updateState { it.copy(errorMessage = err.message ?: "Sync failed") }
+                    // Enable snackbar after first transition away from running state
+                    if (previous.isRunning() && !status.isRunning()) {
+                        allowSnackbarOnFailure = true
+                        if (status !is SyncEngineStatus.Failure && !currentState.isLoading && deviceRegistry != null) {
+                            vmScope.launch { loadDevices() }
                         }
                     }
-                    // else: successful completion — no error to show
+                    if (status.isRunning()) {
+                        allowSnackbarOnFailure = false
+                    }
+
+                    // Show error as snackbar after non-running completion
+                    if (!status.isRunning() && allowSnackbarOnFailure) {
+                        val err = (status as? SyncEngineStatus.Failure)?.error
+                        if (err != null) {
+                            // Only set errorMessage if not already showing a connection-test result
+                            if (currentState.connectionTestResult == null) {
+                                updateState { it.copy(errorMessage = err.message ?: "Sync failed") }
+                            }
+                        }
+                        // else: successful completion — no error to show
+                    }
                 }
-            }
         }
 
         // Observe the settings of whichever scope is current.

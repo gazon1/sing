@@ -139,3 +139,7 @@ class SplitTest(unittest.TestCase):
         expected, unexpected = COMPARE.split([difference], SELECTOR)
         self.assertEqual(expected, [])
         self.assertEqual([d.path for d in unexpected], ['README.md'])
+
+
+if __name__ == '__main__':
+    unittest.main()

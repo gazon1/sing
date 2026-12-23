@@ -13,6 +13,7 @@ import com.singularity.todo.core.platform.TimeZoneProvider
 import com.singularity.todo.core.platform.todayAt
 import com.singularity.todo.core.settings.ThemeMode
 import com.singularity.todo.core.ui.LocalHaptic
+import com.singularity.todo.core.ui.components.PendingSyncProvider
 import com.singularity.todo.core.ui.preview.noopClick
 import com.singularity.todo.core.ui.text.LocalInternalLinkHandler
 import com.singularity.todo.core.ui.text.TextLink
@@ -138,7 +139,9 @@ actual fun AppContent(
             LocalHaptic provides koinInject(),
         ) {
             AuthGuard(koinInject()) {
-                PlatformShell(state, navigator, navCallbacks)
+                PendingSyncProvider {
+                    PlatformShell(state, navigator, navCallbacks)
+                }
             }
         }
     }

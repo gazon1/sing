@@ -1,5 +1,6 @@
 package com.singularity.todo.arch
 
+import com.singularity.todo.core.sync.DocType
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,6 +41,46 @@ import kotlin.test.fail
  */
 @Tag("fast")
 class ScopedWriteQueryIsolationTest {
+    @Test
+    fun `every profile scoped document upsert checks its target inside the write transaction`() {
+        val repositories =
+            mapOf(
+                DocType.Task to ("TaskRepositoryImpl.kt" to "task.userId"),
+                DocType.Note to ("NotesRepositoryImpl.kt" to "note.userId"),
+                DocType.Project to ("ProjectsRepositoryImpl.kt" to "document.project.userId"),
+                DocType.Tag to ("TagsRepositoryImpl.kt" to "tag.userId"),
+                DocType.TagGroup to ("TagGroupRepositoryImpl.kt" to "tagGroup.userId"),
+                DocType.TimeEntry to ("TimeTrackingRepositoryImpl.kt" to "entry.userId"),
+            )
+        assertEquals(DocType.entries.filterNot { it.isAccountScoped }.toSet(), repositories.keys)
+
+        repositories.forEach { (type, repository) ->
+            val (fileName, userId) = repository
+            val source = KotlinText.stripComments(SourceScan.fileNamed(fileName).readText())
+            val method =
+                Regex("""override\s+suspend\s+fun\s+upsert\s*\(""").find(source)
+                    ?: fail("$type has no production upsert in $fileName")
+            val open = source.indexOf('{', method.range.last)
+            val head = source.substring(method.range.last, open)
+            assertTrue("override" !in head, "$type upsert has no body in $fileName")
+            val methodBody = SourceScan.bodyOf(source, open) ?: fail("$type upsert has no body in $fileName")
+            val body =
+                if (head.trimEnd().endsWith("unitOfWork.write")) {
+                    methodBody
+                } else {
+                    val transaction =
+                        Regex("""unitOfWork\.write\s*\{""").find(methodBody)
+                            ?: fail("$type upsert has no write transaction in $fileName")
+                    SourceScan.bodyOf(methodBody, transaction.range.last)
+                        ?: fail("$type upsert has no balanced transaction in $fileName")
+                }
+            assertTrue(
+                body.trimStart().startsWith("currentUser.assertScopeAlive($userId)"),
+                "$type must validate the document's own profile before writing, inside its transaction",
+            )
+        }
+    }
+
     @Test
     fun rule_accepts_a_scoped_update() {
         assertTrue(
@@ -285,8 +326,21 @@ class ScopedWriteQueryIsolationTest {
                 // exists to catch — and it caught it. #209.
                 "DELETE FROM sync_outbox" to
                     "full outbox drain after a successful push — deliberately cross-profile",
-                "DELETE FROM sync_dead_letter WHERE patch_id = :id" to
-                    "same transport queue, same absence of a user dimension; patch_id is a UUID",
+                // `DELETE FROM sync_dead_letter WHERE patch_id = :id` used to sit here,
+                // allowlisted on the grounds that a UUID cannot collide across profiles.
+                // It is gone rather than re-allowlisted: the statement now refuses the
+                // shelf's inbound keys as well, so the only row it can remove is a patch
+                // this device queued itself — the narrower statement is allowlisted below.
+                // Keeping the entry would have been a stale allowlist entry, which is
+                // exactly what `every_allowlist_entry_is_still_present` exists to catch.
+                // The outbound-only delete of the same queue: the same absence of a user
+                // dimension, and narrower rather than wider — patch_id is this device's
+                // own UUID, and the statement refuses the shelf's inbound keys, so the
+                // only row it can remove is a patch this device queued itself.
+                "DELETE FROM sync_dead_letter WHERE patch_id = :id AND patch_id NOT LIKE 'pull:%'" to
+                    "the same queue and the same absence of a user dimension, narrowed: " +
+                    "patch_id is this device's own UUID and the statement refuses the " +
+                    "shelf's inbound keys, so it can only remove a patch this device queued",
                 "DELETE FROM sync_dead_letter" to
                     "full dead-letter drain — deliberately cross-profile",
                 "DELETE FROM sync_shadow" to

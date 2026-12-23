@@ -2,12 +2,14 @@ package com.singularity.todo.test.helpers
 
 import com.singularity.todo.core.auth.AuthRepository
 import com.singularity.todo.core.auth.Session
+import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.AppDatabaseFactory
 import com.singularity.todo.core.database.RoomUnitOfWork
 import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.database.contract.createSqlDriver
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.observability.reportingScope
 import com.singularity.todo.core.sync.SyncApiClient
 import com.singularity.todo.core.sync.SyncDeviceApi
 import com.singularity.todo.core.sync.SyncOutcome
@@ -31,6 +33,9 @@ import org.koin.dsl.module
 import java.io.Closeable
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -318,6 +323,14 @@ class TwoInstanceHarness private constructor(
         const val DEFAULT_ACCOUNT: String = "two-instance-account"
 
         /**
+         * How long a closed instance waits for its background scopes to finish.
+         *
+         * The wait is a safety belt, not a schedule: the scopes are cancelled
+         * first and normally finish within milliseconds.
+         */
+        private const val SCOPE_SETTLE_TIMEOUT_SECONDS: Long = 10
+
+        /**
          * Starts two instances against one shared server.
          *
          * Returns only when both graphs' profile-scoped identity has settled:
@@ -382,6 +395,9 @@ class TwoInstanceHarness private constructor(
         ): Instance {
             val databaseFile = File(tempDir, "instance-$name.db")
             val database = AppDatabaseFactory.build(createSqlDriver(), databaseFile.absolutePath)
+            // The background scopes this graph creates, so the instance can wait
+            // for them before the database file goes away.
+            val scopes = CopyOnWriteArrayList<AutoCloseableCoroutineScope>()
             return try {
                 val overrides =
                     module {
@@ -398,6 +414,14 @@ class TwoInstanceHarness private constructor(
                         // binds FakeAuthRepository(), but binding it here makes the harness
                         // contract explicit regardless of module ordering.
                         single<AuthRepository> { FakeAuthRepository(sessionFor(account)) }
+                        // The production scope factory, tracked: `close()` cancels
+                        // these scopes and waits for them, and a scope that is only
+                        // cancelled is not finished — a Room flow collector can
+                        // still be inside a native SQLite call when the database
+                        // is closed underneath it.
+                        factory<AutoCloseableCoroutineScope> {
+                            reportingScope(get()).also { scopes += it }
+                        }
                     }
                 val application = buildDesktopAppKoin(overrides = overrides)
                 Instance(
@@ -414,6 +438,7 @@ class TwoInstanceHarness private constructor(
                         ),
                     application = application,
                     database = database,
+                    scopes = scopes,
                 )
             } catch (failure: Throwable) {
                 database.close()
@@ -442,10 +467,35 @@ class TwoInstanceHarness private constructor(
             val handle: InstanceHandle,
             val application: KoinApplication,
             val database: AppDatabase,
+            private val scopes: List<AutoCloseableCoroutineScope>,
         ) {
             fun close() {
                 application.close()
-                database.close()
+                // Closing the graph cancels its scopes, but cancellation is
+                // asynchronous: the sync runner's flow collector can still be
+                // inside a native SQLite step when the database is closed, and
+                // the file being closed under a running statement takes the
+                // whole JVM down with SIGSEGV inside sqlite3. Wait for the
+                // scopes to finish before the connection goes away.
+                scopes.forEach { it.job?.cancel() }
+                if (awaitScopes()) {
+                    database.close()
+                }
+            }
+
+            /**
+             * Waits for the graph's scopes to finish.
+             *
+             * Returns false when a scope did not settle in time — the database
+             * is then left open rather than closed under a running statement,
+             * because a leaked file is recoverable and a crashed JVM is not.
+             */
+            private fun awaitScopes(): Boolean {
+                val jobs = scopes.mapNotNull { it.job }
+                if (jobs.isEmpty()) return true
+                val settled = CountDownLatch(jobs.size)
+                jobs.forEach { job -> job.invokeOnCompletion { settled.countDown() } }
+                return settled.await(SCOPE_SETTLE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             }
         }
     }

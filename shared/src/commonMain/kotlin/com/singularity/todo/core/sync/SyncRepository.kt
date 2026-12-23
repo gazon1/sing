@@ -1,7 +1,9 @@
 package com.singularity.todo.core.sync
 
 import com.singularity.todo.core.error.AppError
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * Result of a connectivity test.
@@ -21,6 +23,9 @@ sealed interface ConnectionTestResult {
 interface SyncRepository : AutoCloseable {
     /** Current sync engine status. */
     val status: StateFlow<SyncEngineStatus>
+
+    /** Pending work is derived from the durable queue and the outbound shelf. */
+    val pendingSync: Flow<PendingSyncSnapshot> get() = flowOf(PendingSyncSnapshot())
 
     /** Last push result, or null before first push. */
     val lastPush: StateFlow<Result<PushSummary>?>
@@ -79,6 +84,31 @@ interface SyncRepository : AutoCloseable {
      * Runs one push + pull cycle.
      */
     suspend fun syncOnce(): SyncOutcome
+
+    /**
+     * Runs an operation that destroys an account with exclusive ownership of the
+     * sync cycle.
+     *
+     * The cycle is held still for the whole of [block]: the cycle that was already
+     * running is waited for, a request that was queued before the operation is
+     * served by the operation's own final cycle, and no cycle can start until
+     * [block] has returned. [block] receives the outcome of that final cycle — the
+     * delivery of the account that is about to be erased, run under the session
+     * that owns it.
+     *
+     * It exists because the operation is not one call. A switch delivers the
+     * departing account's work, erases its rows, and signs the new account in, and
+     * a cycle that runs between the delivery and the erase undoes the erase: it
+     * reads the incarnation the erase has just rotated, so the guard that rejects
+     * work captured before the erase does not reject it, and the departing
+     * account's documents come back. Only the owner of the cycle can promise that
+     * no cycle runs in between, which is why this is here and not a flag on the
+     * caller.
+     *
+     * @param block the operation, which receives the outcome of the final cycle.
+     * @return whatever [block] returns.
+     */
+    suspend fun <T> withExclusiveCycle(block: suspend (delivery: SyncOutcome) -> T): T
 
     /**
      * Starts periodic sync at the given [interval].

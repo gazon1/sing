@@ -42,20 +42,24 @@ client SHALL NOT come to depend on the shape of it.
 
 The client SHALL treat the code as permanent: it SHALL NOT retry the patch, and it
 SHALL shelve it on the dead-letter shelf under the account and profile that queued
-it, so the work is visible rather than destroyed. The shelf SHALL keep the profile
-the patch belongs to: a patch that says nothing about its scope SHALL take the scope
-of the outbox row it is shelved from, and a patch that names its own scope SHALL keep
-it.
+it, so the work is visible rather than destroyed. The refusal SHALL be filed as a
+terminal rejection, under the `reject:` key of the shelf: a plain-keyed shelf row is
+returnable, and a returned patch would be refused again for as long as the profile
+stays gone. The shelf SHALL keep the profile the patch belongs to: the shelf row
+SHALL carry the profile of the outbox row it is shelved from, and the payload SHALL be
+the patch as it was queued.
 
 The move to the shelf SHALL be ordered: the dead-letter row SHALL be written first,
 the in-flight marker SHALL be released second, and the outbox row SHALL be deleted
-last. The three stores are not one transaction, and no transaction is introduced for
-them: the order is what keeps the move safe, because nothing is given up before the
-patch is in a durable place. A failure to write the shelf SHALL leave the outbox row
-and the in-flight marker untouched; a failure to release the marker SHALL leave the
-outbox row in place; and a failure to delete the outbox row SHALL leave the shelved
-patch on the shelf. The move SHALL be repeatable: the shelf's insert is keyed by the
-patch id, so a repeated move lands on the same row rather than on a second one.
+last. The three stores SHALL be moved in one transaction, so both halves move together
+or not at all; the order above is the order a reader of a failure reasons about, and it
+keeps the move safe even where the three stores are not one transaction. Nothing is
+given up before the patch is in a durable place. A failure to write the shelf SHALL
+leave the outbox row and the in-flight marker untouched; a failure to release the
+marker SHALL leave the outbox row in place; and a failure to delete the outbox row
+SHALL leave the shelved patch on the shelf. The move SHALL be repeatable: the shelf's
+insert is keyed by the patch id, so a repeated move lands on the same row rather than
+on a second one.
 
 The move SHALL NOT lose the patch, and one patch id SHALL NOT end up on two
 dead-letter rows. A patch that is on the outbox and on the shelf at the same time —

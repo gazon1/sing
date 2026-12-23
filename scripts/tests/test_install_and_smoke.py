@@ -279,3 +279,7 @@ class HappyPathTest(unittest.TestCase):
             ],
             runner.calls,
         )
+
+
+if __name__ == '__main__':
+    unittest.main()

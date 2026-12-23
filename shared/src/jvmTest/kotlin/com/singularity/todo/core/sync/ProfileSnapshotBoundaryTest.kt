@@ -80,6 +80,7 @@ class ProfileSnapshotBoundaryTest {
                 },
                 scope = phaseScope,
                 hlcFactory = FakeHlcFactory(),
+                deadLetterDao = FakeSyncDeadLetterDao(),
             )
         return phase to phaseScope
     }

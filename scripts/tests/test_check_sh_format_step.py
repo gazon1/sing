@@ -171,3 +171,7 @@ class FormatStepTest(unittest.TestCase):
                     output,
                     "the report must name the file that carries the defect",
                 )
+
+
+if __name__ == '__main__':
+    unittest.main()

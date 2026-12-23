@@ -31,6 +31,15 @@ import kotlin.test.assertTrue
  *   between the two loses nothing;
  * - the repeatability of the move: the patch id is what makes a second move
  *   land on the same row instead of a second row.
+ *
+ * ## The key the row is filed under
+ *
+ * `profile_deleted` is a **terminal** refusal: the id of a deleted profile is
+ * never given back, so the same bytes would be refused again. A terminal
+ * refusal is filed under the `reject:` key, and a row under that key is never
+ * returned to the queue on its own -- a plain-keyed row would be returned by
+ * the next reachable cycle and refused again, for as long as the profile stays
+ * gone. See ADR `2026-12-21-a-terminally-rejected-change-is-kept-and-never-resent`.
  */
 @Tag("fast")
 class PushPhaseDeadLetterTest {
@@ -60,7 +69,9 @@ class PushPhaseDeadLetterTest {
                 monoNow = { System.currentTimeMillis() },
                 phases = phases,
                 writerProvider = { fakeSyncDocumentWriter() },
-                retryPolicy = PatchRetryPolicy(),
+                // The refusal is terminal, so the retry budget is never spent on it;
+                // the numbers only have to be a real policy.
+                retryPolicy = PatchRetryPolicy(baseDelayMs = 1, maxDelayMs = 1, maxAttempts = 3),
                 scope = phaseScope,
             )
         return p to phaseScope
@@ -132,10 +143,10 @@ class PushPhaseDeadLetterTest {
      *
      * A patch that says nothing about its scope is a patch that was queued
      * before the scope was a field of the patch. The outbox row is the only
-     * thing left that says which profile it belonged to, and the shelf keeps
-     * the payload as it is -- so without the scope being filled in, the shelved
-     * patch would no longer say which profile it belongs to, and putting it
-     * back where it came from would be guesswork.
+     * thing left that says which profile it belonged to, and the shelf row
+     * carries that profile in its own column -- so putting the patch back
+     * where it came from is not guesswork. The payload itself is kept as it
+     * was queued: it is the user's patch, byte for byte.
      */
     @Test
     fun `a shelved legacy patch keeps the profile it was queued under`() =
@@ -187,12 +198,18 @@ class PushPhaseDeadLetterTest {
             phaseScope.close()
 
             assertEquals(1, dead.rows.size)
-            val shelved = StableJson.decodeFromString<DeltaPatch>(dead.rows.first().payload)
+            val shelvedRow = dead.rows.first()
             assertEquals(
                 "profile-1",
-                shelved.profileId,
-                "the shelved patch must say which profile it belongs to",
+                shelvedRow.profileId,
+                "the shelved row must say which profile the patch was queued under",
             )
+            assertEquals(
+                SyncDeadLetterEntity.rejectedKey("p1"),
+                shelvedRow.patchId,
+                "a terminal refusal is filed under the rejected key",
+            )
+            val shelved = StableJson.decodeFromString<DeltaPatch>(shelvedRow.payload)
             // Nothing else about the patch is lost.
             assertEquals("p1", shelved.patchId)
             assertEquals("entity-p1", shelved.entityId)
@@ -278,7 +295,7 @@ class PushPhaseDeadLetterTest {
             val outbox =
                 object : FakeSyncOutboxDao() {
                     override suspend fun delete(id: String) {
-                        shelvedAtDelete = dead.rows.any { it.patchId == id }
+                        shelvedAtDelete = dead.rows.any { it.patchId == SyncDeadLetterEntity.rejectedKey(id) }
                         super.delete(id)
                     }
                 }
@@ -360,10 +377,19 @@ class PushPhaseDeadLetterTest {
             val shelved = dead.rows.first()
             assertEquals("owner-push", shelved.ownerId)
             assertEquals(SyncProtocol.PROFILE_DELETED, shelved.lastError)
+            assertEquals(
+                SyncDeadLetterEntity.rejectedKey("p1"),
+                shelved.patchId,
+                "the row is filed under the rejected key, and there is only one of them",
+            )
             val payload = StableJson.decodeFromString<DeltaPatch>(shelved.payload)
             assertEquals("p1", payload.patchId)
             assertEquals("entity-p1", payload.entityId)
-            assertEquals("profile-1", payload.profileId, "the shelved patch keeps the scope it was queued under")
+            assertEquals(
+                "profile-1",
+                shelved.profileId,
+                "the shelved row keeps the scope the patch was queued under",
+            )
         }
 
     /**

@@ -44,7 +44,7 @@ kotlin {
     android {
         namespace = "com.singularity.mvi.consumer"
         compileSdk =
-            libs.versions.sdk.compile
+            libs.versions.sdk.compile.major
                 .get()
                 .toInt()
         minSdk =

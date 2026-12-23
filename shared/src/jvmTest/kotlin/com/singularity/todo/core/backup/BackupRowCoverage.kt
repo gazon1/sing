@@ -263,6 +263,10 @@ internal val tablesWithoutABackupRow: Map<String, String> =
             "the sync engine's own state — its cursor, not the account's data",
         "sync_shadow" to
             "the shadow the sync keeps of a row it has already sent — the sync's own bookkeeping",
+        "profile_incarnations" to
+            "local profile lifetime identities — restoration must create fresh identities",
+        "sync_owner_incarnations" to
+            "local account lifetime identities — erase rotates them and backup cannot restore them",
         "remote_configs" to
             "the configuration the server hands out — the server's data, not the account's",
         "remote_config_cache" to

@@ -2,6 +2,7 @@ package com.singularity.todo.test.fakes
 
 import com.singularity.todo.core.refresh.CompletedTaskArchiver
 import com.singularity.todo.core.sync.ConnectionTestResult
+import com.singularity.todo.core.sync.PendingSyncSnapshot
 import com.singularity.todo.core.sync.PullSummary
 import com.singularity.todo.core.sync.PushSummary
 import com.singularity.todo.core.sync.SyncEngineStatus
@@ -93,6 +94,13 @@ class FakeSyncRepository(var outcome: SyncOutcome = COMPLETED, private val log: 
     private val _status = MutableStateFlow<SyncEngineStatus>(SyncEngineStatus.Idle)
     override val status: StateFlow<SyncEngineStatus> = _status
 
+    private val _pendingSync = MutableStateFlow(PendingSyncSnapshot())
+    override val pendingSync: StateFlow<PendingSyncSnapshot> = _pendingSync
+
+    fun setPendingSync(pending: PendingSyncSnapshot) {
+        _pendingSync.value = pending
+    }
+
     /**
      * Reports the given state as the engine's status, so a test can drive the
      * indicator through the states it has to render.
@@ -132,6 +140,15 @@ class FakeSyncRepository(var outcome: SyncOutcome = COMPLETED, private val log: 
         throwsOnCall?.let { throw it }
         return outcome
     }
+
+    /**
+     * The barrier, answered with the scripted outcome.
+     *
+     * There is no cycle here to hold still, so the delivery is the one [syncOnce]
+     * would have produced — and it is recorded the same way, because a test that
+     * asks for the barrier is asking for a delivery.
+     */
+    override suspend fun <T> withExclusiveCycle(block: suspend (delivery: SyncOutcome) -> T): T = block(syncOnce())
 
     override fun startScheduledSync(interval: Duration) {
         scheduledIntervals += interval

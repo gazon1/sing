@@ -226,7 +226,7 @@ class SyncBootstrapperDispatchTest {
         }
 
     @Test
-    fun `an event with no document is unsupported, not applied`() =
+    fun `an event with no document is corrupt`() =
         runTest {
             // The decision itself, where it is made. `SyncEnginePullTest` covers what the
             // engine does with each outcome; this covers that a payload-less event
@@ -246,11 +246,11 @@ class SyncBootstrapperDispatchTest {
                     },
                 )
 
-            assertIs<ApplyOutcome.Unsupported>(outcome, "no document means it was never applied")
+            assertIs<ApplyOutcome.Corrupt>(outcome, "no document means it was never applied")
         }
 
     @Test
-    fun `an event whose payload is not a document is unsupported, not applied`() =
+    fun `an event whose payload is not a document is corrupt`() =
         runTest {
             val engine = bootstrapped(this)
             val handler = engine.handlers.getValue(DocType.Task)
@@ -265,7 +265,7 @@ class SyncBootstrapperDispatchTest {
                     },
                 )
 
-            assertIs<ApplyOutcome.Unsupported>(outcome)
+            assertIs<ApplyOutcome.Corrupt>(outcome)
         }
 
     @Test
