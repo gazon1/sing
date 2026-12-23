@@ -135,8 +135,8 @@ class AccountSwitcherEraseFailureTest {
         return object : UnitOfWork by transaction {
             override suspend fun <R> write(block: suspend () -> R): R =
                 transaction.write {
-                    block()
-                    throw IllegalStateException("the erase failed")
+                    val erased = block()
+                    error("the erase failed after it removed the rows: $erased")
                 }
         }
     }
