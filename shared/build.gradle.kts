@@ -2042,6 +2042,12 @@ afterEvaluate {
         // set's own classes only (Robolectric platform seams).
         include(
             "com/singularity/todo/core/adk/AdkCancellationAndroidTest.class",
+            // The Android half of the tool-surface parity: the toolbox the agent is
+            // given on Android against the catalogue it declares. The class was in the
+            // tree and in no run -- a check that never runs is not a check, and the
+            // Android list is a file of its own, so a tool wired here and forgotten on
+            // the JVM was invisible to every gate.
+            "com/singularity/todo/core/adk/AdkToolSetWiringTest.class",
             "com/singularity/todo/mcp/ToolSurfaceWiringTest.class",
             "com/singularity/todo/core/di/AndroidGraphResolutionTest.class",
             "com/singularity/todo/core/notifications/AndroidNotifierTest.class",
