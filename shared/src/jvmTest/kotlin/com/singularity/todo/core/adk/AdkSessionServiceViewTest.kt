@@ -326,6 +326,50 @@ class AdkSessionServiceViewTest {
             assertEquals(listOf("after the deletion"), view.events.map { it.contentText() })
         }
 
+    @Test
+    fun `a stale view cannot append into a recreated session`() =
+        runTest {
+            val service = AdkSessionService()
+            val first = service.createSession(key)
+            service.appendEvent(first, event("before the deletion", 1_000))
+            val view = service.getSession(key, GetSessionConfig(numRecentEvents = 1))!!
+
+            service.deleteSession(key)
+            val second = service.createSession(key)
+            assertNotSame(first, second, "the name is taken again by a different session")
+
+            service.appendEvent(view, event("from the stale view", 2_000))
+
+            assertEquals(
+                emptyList(),
+                second.events.map { it.contentText() },
+                "the event of a stale view belongs to the session that is gone, not to the one that took its name",
+            )
+            assertEquals(
+                listOf("before the deletion", "from the stale view"),
+                view.events.map { it.contentText() },
+                "the view keeps working: the run that holds it is not interrupted",
+            )
+        }
+
+    @Test
+    fun `a deleted conversation leaves no link behind`() =
+        runTest {
+            val service = AdkSessionService()
+            service.createSession(key)
+            service.getSession(key, GetSessionConfig(numRecentEvents = 1))
+
+            assertEquals(1, service.trackedViewCount(), "the view knows the session it was cut from")
+
+            service.deleteSession(key)
+
+            assertEquals(
+                0,
+                service.trackedViewCount(),
+                "a deleted conversation leaves no link behind: nothing keeps it alive",
+            )
+        }
+
     /** An event of the conversation, with the moment it happened. */
     private fun event(
         text: String,

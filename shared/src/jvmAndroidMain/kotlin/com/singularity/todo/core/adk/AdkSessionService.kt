@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.IdentityHashMap
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Instant
@@ -54,7 +55,8 @@ import kotlin.time.Instant
  *
  * The view is what the model sees; the memory is what the conversation is. Nothing is dropped
  * from the memory because a run looked at a narrower window, and nothing the run adds to the view
- * is lost: every event that ends the run is written to both, once.
+ * is lost: every event that ends the run is written to both, once — as long as the memory behind
+ * the view is still the memory of that conversation.
  *
  * A window narrows what a run sees, not what a session holds: a session that does not exist yet is
  * created fresh, and a fresh session has no history to narrow.
@@ -65,6 +67,16 @@ internal class AdkSessionService(
 ) : SessionService {
     private val mutex = Mutex()
     private val sessions = mutableMapOf<SessionKey, Session>()
+
+    /**
+     * The session each detached view was cut from, by identity.
+     *
+     * A key names a conversation; an instance names a *life*. A view can outlive the session it
+     * came from - the conversation is deleted and its name is taken again - and such a view must
+     * not write into the session that took the name. The identity of the session it was cut from
+     * is therefore remembered, and the link is dropped when that session is gone.
+     */
+    private val viewOrigins = IdentityHashMap<Session, Session>()
 
     init {
         // A named session lives as long as its local conversation does. Only the identities
@@ -78,7 +90,7 @@ internal class AdkSessionService(
                         for (key in candidates) {
                             // The observation may predate a newly created conversation. Confirm
                             // its absence/changed owner against the current row before releasing it.
-                            if (conversations.ownerOfConversation(key.roomId()) != key.userId) sessions.remove(key)
+                            if (conversations.ownerOfConversation(key.roomId()) != key.userId) forget(key)
                         }
                     }
                 }
@@ -120,7 +132,11 @@ internal class AdkSessionService(
         mutex.withLock {
             val memory = sessions[key] ?: return@withLock null
             // No config, no view: the run gets the memory itself, as it always did.
-            if (config == null) memory else memory.viewOf(config)
+            if (config == null) {
+                memory
+            } else {
+                memory.viewOf(config).also { viewOrigins[it] = memory }
+            }
         }
 
     /**
@@ -133,6 +149,10 @@ internal class AdkSessionService(
      * What ADK does not know about is a **view**: the session it is given may be a narrow copy of
      * the memory. The event is therefore written to both — to the view, so the run sees what it
      * just did, and to the memory, so the conversation keeps everything — exactly once each.
+     *
+     * The memory is found by identity, not by name: a view belongs to the session it was cut
+     * from, and a conversation whose session was deleted and then created anew is a different
+     * session under the same name. Such a view writes to itself and to nobody else.
      */
     override suspend fun appendEvent(
         session: Session,
@@ -142,7 +162,12 @@ internal class AdkSessionService(
         if (event.partial) return event
 
         return mutex.withLock {
+            // The session this view was cut from, or the session itself when it is not a view.
+            val origin = viewOrigins[session] ?: session
             val memory = sessions[session.key]
+            // The memory behind the view - but only while it is still the memory behind it. A view
+            // of a deleted session, whose name has been taken again, writes to nobody.
+            val history = memory?.takeIf { it === origin && it !== session }
 
             // The run's own session: `temp:` lives here, and nowhere else.
             session.state.applyTempDelta(event.actions.stateDelta)
@@ -152,10 +177,10 @@ internal class AdkSessionService(
             session.lastUpdateTime = Instant.fromEpochMilliseconds(event.timestamp)
 
             // The memory behind the view: the same event, the same order, the same state.
-            if (memory != null && memory !== session) {
-                memory.state.applyDelta(event.actions.stateDelta)
-                memory.events.add(event)
-                memory.lastUpdateTime = Instant.fromEpochMilliseconds(event.timestamp)
+            if (history != null) {
+                history.state.applyDelta(event.actions.stateDelta)
+                history.events.add(event)
+                history.lastUpdateTime = Instant.fromEpochMilliseconds(event.timestamp)
             }
 
             event
@@ -171,7 +196,7 @@ internal class AdkSessionService(
         }
 
     override suspend fun deleteSession(key: SessionKey) {
-        mutex.withLock { sessions.remove(key) }
+        mutex.withLock { forget(key) }
     }
 
     override suspend fun listEvents(key: SessionKey): ListEventsResponse =
@@ -180,10 +205,30 @@ internal class AdkSessionService(
     /** A deletion or ownership change racing creation must not resurrect the old session. */
     private suspend fun checkConversationOwner(key: SessionKey) {
         if (conversations != null && conversations.ownerOfConversation(key.roomId()) != key.userId) {
-            sessions.remove(key)
+            forget(key)
             error("The local conversation no longer belongs to this profile.")
         }
     }
+
+    /**
+     * Drops a session and every link that pointed at it.
+     *
+     * The link is what tells a view which session it belongs to. Once the session is gone the
+     * link is worth nothing and holding it would keep a deleted conversation alive in memory.
+     */
+    private fun forget(key: SessionKey) {
+        sessions.remove(key)?.let { session ->
+            viewOrigins.entries.removeIf { it.value === session }
+        }
+    }
+
+    /**
+     * The number of detached views still linked to a session.
+     *
+     * Test-only: the links are an implementation detail, and this is the only way to see that a
+     * deleted conversation leaves none of them behind.
+     */
+    internal suspend fun trackedViewCount(): Int = mutex.withLock { viewOrigins.size }
 
     private fun SessionKey.roomId(): String = requireNotNull(id).removePrefix("chat-")
 
