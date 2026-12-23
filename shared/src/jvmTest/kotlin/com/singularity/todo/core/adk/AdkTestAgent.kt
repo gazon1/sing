@@ -100,6 +100,11 @@ internal class AdkAgentRun(
  * prove something weaker: it would prove that the tool proposes, not that the agent's path
  * to the tool cannot write.
  *
+ * The agent is built the way the app builds it, down to what a failed tool call looks
+ * like: the app's own [AdkToolErrorHandler] is the callback ADK asks what to tell the
+ * model. A test that left the callback out would see a different failure than the user
+ * sees, and would prove nothing about the boundary the agent really has.
+ *
  * @param toolbox the tools the agent is given -- the app's own toolbox, or one tool of it.
  * @param script what the model answers, one answer per request.
  * @param flags the kill switches, read every time the tools are asked for. A provider and
@@ -120,6 +125,9 @@ internal suspend fun runAdkSession(
             model = model,
             instruction = Instruction("You are the in-app agent."),
             toolsets = listOf(toolSet),
+            // What a failed tool call looks like to the model is ADK's callback, and the
+            // app's own handler is what fills it -- the same one the app's turn uses.
+            onToolErrorCallbacks = listOf(AdkToolErrorHandler()),
         )
     val runner = InMemoryRunner(agent = agent, appName = AdkNames.APP)
     val events =
