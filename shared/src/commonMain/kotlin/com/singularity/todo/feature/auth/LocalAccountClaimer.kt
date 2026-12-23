@@ -39,12 +39,13 @@ import kotlinx.coroutines.flow.channelFlow
  *
  * ## Why a failed transfer returns the user to their local session
  *
- * The transfer is not atomic (see [OwnerScopedReassigner]), so a failure can leave rows
- * split across two owners. Signing the user out and back in locally is the honest
- * response: they keep everything they had, the account they just typed is closed
- * cleanly, and nothing is claimed half-way. The alternative — staying signed in to an
- * account whose data is missing rows — is a state the user cannot recover from and
- * cannot even see.
+ * The transfer is one transaction (see [OwnerScopedReassigner]), so a failure leaves the
+ * database exactly as it was — but the account has already been signed in, and the
+ * device is left holding credentials for an account the user could not attach to.
+ * Signing the user out and back in locally is the honest response: they keep
+ * everything they had, the account they just typed is closed cleanly, and nothing is
+ * claimed half-way. The alternative — staying signed in to an account whose data is
+ * missing rows — is a state the user cannot recover from and cannot even see.
  */
 class LocalAccountClaimer(
     private val authRepository: AuthRepository,

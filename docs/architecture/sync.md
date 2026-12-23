@@ -18,6 +18,8 @@
 
 ## Overview
 
+The [reliable synchronization specification](../../specs/017-reliable-calendar-sync/spec.md) explains the guarantees in user terms; this reference describes their current implementation.
+
 This file describes sync as it is today. The reusable boundary it is
 moving towards — two modules, a contract and an engine — is written down in
 `docs/architecture/sync-module-boundary.md` (ADR
@@ -423,6 +425,11 @@ protocol version:
   client does not support advance `nextLsn` instead of pinning the cursor, and
   `hasMore` says whether any window remains. A supported event that stalls the
   pull still holds the cursor before it.
+- Corrupt documents are recorded diagnostically in the inbound shelf. The
+  write and trim are atomic and redelivery increments the count of the original
+  row. Both Corrupt and Unsupported stop the pull before the event, even after
+  successful diagnostic storage. Subsequent events and the successful-sync mark
+  wait until the blocking event can be applied (#3793).
 - Because a legacy client's cursor can pass profile events it never received,
   the new client fetches `sync_profile_snapshot()` once per process before the
   feed. The owner-scoped snapshot includes live profile documents and tombstones,
@@ -442,6 +449,15 @@ protocol version:
   skipped as "covered by the snapshot" while the snapshot does not carry it.
   The lock is per account, so two accounts never wait for each other. See ADR
   `2026-12-18-the-owner-lock-serializes-sync-writes-and-the-profile-snapshot.md`.
+- All six profile-scoped remote document upserts check the document's target
+  profile inside the repository's write transaction. Time-entry upsert
+  failures propagate to the pull handler, so the cursor cannot advance over a
+  refused document.
+- Account erase deletes `sync_state` by owner, alongside outbox, shadow and
+  shelf metadata. Claiming a local account deletes the previous owner's
+  state and preserves the authenticated account's existing cursor and
+  settings. Profile deletion and account-wide erase atomicity have their own
+  remaining work (#3713 and #3743).
 - `sync_devices` is the account's device registry, keyed by
   `(owner_id, device_id)`. Its RPCs derive `owner_id` from `auth.uid()`:
   `sync_register_device` upserts the installation's name, platform, app version,
@@ -516,9 +532,10 @@ So the cursor **holds** there:
 | `Applied` | the row was written | advances |
 | `Skipped` | unusable, but the sender repairs and re-pushes it | advances |
 | `Failed` | a transient write failure — a retry may help | holds |
-| `Unsupported` | this build cannot read it, and nobody will send it again | holds |
+| `Unsupported` | this build cannot read the protocol or type | holds |
+| `Corrupt` | absent or malformed document, recorded on the diagnostic shelf | holds |
 
-An `Unsupported` event stops the pull: the events after it are newer than it,
+An `Unsupported` or `Corrupt` event stops the pull: the events after it are newer than it,
 and applying them over a hole would leave a state no ordering of the feed could
 explain. The pull fails with the code `sync.unsupported_event` — a standing
 condition about the server (this app is too old; an app update ends it), as
@@ -581,28 +598,32 @@ entity for a `profile` patch and the patch's scope for every other type, and the
 - On the client `profile_deleted` is a **terminal error** — it is in
   `SyncProtocol.TERMINAL_ERRORS`, so `PatchResult.isRetriable` is false for it.
   `PushPhase` reads the code before the retriable branch and moves the patch to the
-  dead-letter store. The move is **ordered**: the dead-letter row is written first,
-  then the in-flight shadow is released under the **row's** scope, and only then is
-  the outbox row deleted. The three stores are not one transaction, so the order is
-  what makes the move safe — nothing is given up before the patch is in a durable
-  place. A shelf write that fails leaves the queue row and the in-flight marker
-  untouched, and the next cycle shelves the patch again (the shelf's insert is keyed
-  by the patch id, so the repeat lands on the same row rather than a second one).
+  dead-letter store, filed as a **terminal rejection** under the `reject:` key — a
+  plain-keyed shelf row is returnable, and a returned patch would be refused again for
+  as long as the profile stays gone. The move is **ordered**: the dead-letter row is
+  written first, then the in-flight shadow is released under the **row's** scope, and
+  only then is the outbox row deleted. The three stores are moved in **one
+  transaction**, so the change is never in neither of them; the order is what a reader
+  of a failure reasons about, and it keeps the move safe where the stores are not one
+  transaction — nothing is given up before the patch is in a durable place. A shelf
+  write that fails leaves the queue row and the in-flight marker untouched, and the
+  next cycle shelves the patch again (the shelf's insert is keyed by the patch id, so
+  the repeat lands on the same row rather than a second one).
   A patch may therefore be on both sides for a while — the queue and the shelf hold
   it at the same time. That duplication is acceptable: it is the price of not
   throwing the work away, and the next cycle settles it. What is not acceptable is
   the patch being lost, or one patch id holding two rows on the shelf — the shelf's
   key is the patch id, so a patch has exactly one row there.
-  The work is visible to a human and is not retried until the retry budget runs out.
+  The work is visible to a human and is never offered to the server again.
   The shelf keeps what a recovery surface will need: the patch id, the owner, the
   reason the server refused, and the payload — the patch itself, with the profile it
   belongs to. No replay is implemented here; putting a shelved patch back is
   follow-up work (#3550).
-- The shelved patch keeps the profile it was queued under. A patch that says nothing
-  about its scope — a patch queued before the scope was a field of the patch — gets
-  the scope of the outbox row it is shelved from, so the shelf never holds a patch
-  that has lost the profile it belongs to. A patch that names its own scope keeps
-  it.
+- The shelved patch keeps the profile it was queued under. The shelf row carries the
+  profile of the outbox row it was shelved from in its own `profile_id` column, so the
+  shelf never holds a patch that has lost the profile it belongs to — even when the
+  payload itself says nothing about its scope, as a patch queued before the scope was
+  a field of the patch does. The payload is the patch as it was queued.
 
 **The account's writes are serialized.** `sync_batch_apply` takes the owner advisory
 lock that `sync_profile_snapshot` takes, and holds it until its transaction ends.

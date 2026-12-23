@@ -128,36 +128,47 @@ account.
 
 **The client shelves the patch instead of retrying it.** `profile_deleted` is a
 terminal error: it is in `SyncProtocol.TERMINAL_ERRORS`, so `PatchResult.isRetriable`
-is false for it. `PushPhase` reads the code before the retriable branch and moves the
-patch to the dead-letter store — a dead-letter row written, the in-flight shadow
-released under the **row's** scope, the outbox row deleted — so the work is visible
-to a human and is not retried until the retry budget is spent. The row is not applied
-and not deleted from the server's point of view: it never lands.
+is false for it. `PushPhase` reads the code before the retriable branch and files the
+patch as a **terminal rejection**: a dead-letter row written under the `reject:` key,
+the in-flight shadow released under the **row's** scope, the outbox row deleted — so
+the work is visible to a human and is never offered to the server again. The row is not
+applied and not deleted from the server's point of view: it never lands.
+
+The `reject:` key is what makes «never again» true, and it is the reason the refusal
+is filed as a terminal rejection rather than as an exhausted patch. A plain-keyed
+shelf row is **returnable**: the next reachable cycle puts it back on the queue, and
+the server — which still holds the tombstone — refuses it again, for as long as the
+profile stays gone. The refusal would be asked over and over. See ADR
+`2026-12-21-a-terminally-rejected-change-is-kept-and-never-resent`.
 
 **The shelved patch keeps the profile it was queued under.** The dead-letter row
-carries the owner, and the payload it carries is the patch itself. A patch that says
-nothing about its scope — a patch that was queued before the scope was a field of the
-patch — would therefore be shelved without saying which profile it belongs to, and
-putting it back where it came from would be guesswork. So the payload is normalized on
-the way to the shelf: a patch whose scope is missing gets the scope of the outbox row
-it is shelved from, and a patch that names its own scope keeps it. The row's own
-profile is the source, not the profile that happens to be active when the refusal
-arrives.
+carries the owner, and the payload it carries is the patch itself. The profile is kept
+in the shelf row's own `profile_id` column — the outbox row is the only thing left
+that says which profile a patch was queued under, so the row's profile travels with it
+and putting the patch back where it came from is not guesswork. The payload is the
+patch as it was queued, byte for byte: the row's profile is the source, not the profile
+that happens to be active when the refusal arrives.
 
 **The move is ordered, and it is repeatable: the shelf, then the marker, then the
 queue.** The dead-letter row is written first, the in-flight shadow is released
-second, and the outbox row is deleted last. The three stores are not one
-transaction, and no transaction is introduced for them: the order is what makes the
-move safe. Nothing is given up before the patch is in a durable place — the shelf is
-that place, so it is written first; the marker says that nothing is in flight, and
-that is only true once the patch is on the shelf rather than in the queue, so it is
-released second; and the queue is the last copy of the user's work until the shelf
-holds it, so it is emptied last. The other order — release the marker, then write
-the shelf — leaves the local sync state half changed when the write fails: the queue
-still holds the patch, the shelf does not, and the marker says that nothing is in
-flight. A failure between any two of the three leaves the patch on both sides, and
-the next cycle shelves it again — the shelf's insert replaces the row of the same
-patch id, so the repeated move lands on the same row rather than a second one.
+second, and the outbox row is deleted last. Nothing is given up before the patch is
+in a durable place — the shelf is that place, so it is written first; the marker says
+that nothing is in flight, and that is only true once the patch is on the shelf rather
+than in the queue, so it is released second; and the queue is the last copy of the
+user's work until the shelf holds it, so it is emptied last. The other order — release
+the marker, then write the shelf — leaves the local sync state half changed when the
+write fails: the queue still holds the patch, the shelf does not, and the marker says
+that nothing is in flight.
+
+The three stores are moved **in one transaction**, so the order above is not what
+makes the move safe — the transaction is. A transfer that wrote the shelf row first
+and deleted the outbox row second could lose the change between the two statements;
+one that deleted first and wrote second could lose it the other way round. Both halves
+move together or not at all. The order of the statements is kept anyway, because it is
+what a reader of a failure has to reason about: a failure between any two of the three
+leaves the patch on both sides, and the next cycle shelves it again — the shelf's
+insert replaces the row of the same patch id, so the repeated move lands on the same
+row rather than a second one.
 
 **The duplication is acceptable; the loss and the second row are not.** A patch that
 is on the queue and on the shelf at the same time is a patch that has not finished

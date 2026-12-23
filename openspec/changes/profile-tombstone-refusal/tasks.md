@@ -26,17 +26,18 @@
 
 - [x] Name the refusal: `SyncProtocol.PROFILE_DELETED`, and make it terminal so the
       retry loop cannot spend its budget on it.
-- [x] Shelf the refused patch on the dead-letter shelf instead of retrying it, with
-      the shadow released under the row's own scope.
-- [x] Keep the profile the patch belongs to on the shelf: a patch that says nothing
-      about its scope gets the scope of the outbox row it is shelved from, and a
-      patch that names its own scope keeps it.
+- [x] Shelf the refused patch on the dead-letter shelf instead of retrying it, filed
+      as a terminal rejection under the `reject:` key — a plain-keyed row would be
+      returned to the queue and refused again — with the shadow released under the
+      row's own scope.
+- [x] Keep the profile the patch belongs to on the shelf: the shelf row carries the
+      profile of the outbox row it is shelved from, and the payload is the patch as it
+      was queued.
 - [x] Order the move to the shelf: the dead-letter row is written first, the
       in-flight marker is released second, and the outbox row is deleted last. The
-      three stores are not one transaction, so nothing is given up before the patch
-      is in a durable place — a failed shelf write leaves the queue row and the
-      marker untouched, and the repeat is safe because the shelf's insert is keyed
-      by the patch id.
+      three stores are moved in one transaction, so the change is never in neither of
+      them; the order is kept because it is what a reader of a failure reasons about,
+      and the repeat is safe because the shelf's insert is keyed by the patch id.
 
 ## Verification
 

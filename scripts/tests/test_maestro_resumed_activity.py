@@ -189,3 +189,7 @@ class TheWaitIsNotASleepTest(unittest.TestCase):
                 _device.wait_for_main_activity_resumed("serial", timeout=2),
             )
         self.assertEqual(slept.call_count, 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

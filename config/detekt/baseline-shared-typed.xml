@@ -127,9 +127,7 @@
     <ID>ElseCaseInsteadOfExhaustiveWhen:SelectorMatcher.kt:when (bucket) { RelativeBucket.Overdue -&gt; { TaskComputed.isOverdue(task, today) } RelativeBucket.NoDate -&gt; { task.dueDate == null } // The open-ended bucket is a strict lower bound, not a range: completed // tasks keep their due date, and "tomorrow or later" is about the date, // not about whether the work is still open. The range's far edge is a // sentinel; this branch is the rule. RelativeBucket.Future -&gt; { val dueDate = task.dueDate dueDate != null &amp;&amp; dueDate &gt; today } else -&gt; { val dueDate = task.dueDate dueDate != null &amp;&amp; dueDate &gt;= range.from &amp;&amp; dueDate &lt;= range.to } }</ID>
     <ID>ElseCaseInsteadOfExhaustiveWhen:SelectorParameterSheet.kt:when (template) { is SelectorTemplate.ByTags -&gt; { tags.map { SelectorOption(it.id.value, it.name) } } is SelectorTemplate.ByProjects -&gt; { val live = projects.filterNot { it.isDeleted } live.map { SelectorOption(it.id.value, it.name) } } is SelectorTemplate.ByPriority -&gt; { TaskPriority.entries.map { SelectorOption(it.name, it.name) } } is SelectorTemplate.ByStatus -&gt; { TaskStatus.entries.map { SelectorOption(it.name, it.name) } } // Fixed templates never open this sheet; the catalogue is the fallback so a // future parameterized type cannot resolve to a silently empty picker. else -&gt; { emptyList() } }</ID>
     <ID>ElseCaseInsteadOfExhaustiveWhen:SettingsScreen.kt:when (aiTestResult) { is AiTestResult.Ok -&gt; AiStatusColors.Ok is AiTestResult.Error -&gt; AiStatusColors.Error else -&gt; AiStatusColors.Unknown }</ID>
-    <ID>ElseCaseInsteadOfExhaustiveWhen:SharedSyncServer.kt:SharedSyncServer.ServerRow$when (current) { null -&gt; emptyList() is JsonArray -&gt; current.toList() else -&gt; return false }</ID>
     <ID>ElseCaseInsteadOfExhaustiveWhen:SimpleFilterMapper.kt:SimpleFilterMapper$when (c) { is Condition.And -&gt; c.parts.flatMap { flattenCondition(it) } else -&gt; listOf(c) }</ID>
-    <ID>ElseCaseInsteadOfExhaustiveWhen:SyncButton.kt:when (status) { is SyncEngineStatus.Failure -&gt; MaterialTheme.colorScheme.error is SyncEngineStatus.NoConnection -&gt; MaterialTheme.colorScheme.outline else -&gt; MaterialTheme.colorScheme.onSurface }</ID>
     <ID>ElseCaseInsteadOfExhaustiveWhen:TagsScreen.kt:when (val sheet = overlay.sheet) { is TagDialog.Rename -&gt; sheet.tag is TagDialog.RenamePending -&gt; loadedTags?.firstOrNull { it.id == sheet.tagId } else -&gt; null }</ID>
     <ID>ElseCaseInsteadOfExhaustiveWhen:TaskDetailEditor.kt:when (event) { is AttachmentsUiEvent.UndoDelete -&gt; { notifications.send( Notification.Undo( title = "Attachment deleted", actionLabel = "Undo", onAction = { attachmentsVm.onIntent( AttachmentsIntent.RestoreAttachment(event.attachmentId), ) }, ), ) } else -&gt; {} }</ID>
     <ID>ElseCaseInsteadOfExhaustiveWhen:TaskDomain.kt:TaskDomain$when (filter.bucket) { RelativeBucket.Overdue -&gt; { TaskComputed.isOverdue(task, filter.today) } RelativeBucket.NoDate -&gt; { task.dueDate == null &amp;&amp; !task.isTrashed } else -&gt; { val dueDate = task.dueDate dueDate != null &amp;&amp; dueDate &gt;= range.from &amp;&amp; dueDate &lt;= range.to &amp;&amp; !task.isTrashed } }</ID>
@@ -140,7 +138,6 @@
     <ID>ElseCaseInsteadOfExhaustiveWhen:TextRenderer.kt:when (tone) { UiNode.Tone.Error -&gt; GenUiToneColors.Error UiNode.Tone.Warning -&gt; GenUiToneColors.Warning UiNode.Tone.Positive -&gt; GenUiToneColors.Positive else -&gt; Color.Unspecified }</ID>
     <ID>ElseCaseInsteadOfExhaustiveWhen:TimeTrackingSection.kt:when (state) { is TaskTimeSlotState.Running -&gt; 1 is TaskTimeSlotState.Loaded -&gt; state.entries.size else -&gt; 0 }</ID>
     <ID>ElseCaseInsteadOfExhaustiveWhen:TimeTrackingSection.kt:when (state) { is TaskTimeSlotState.Running -&gt; { FilterChip( selected = true, onClick = onStop, modifier = Modifier.testTag(TestTags.TimeTracking.STOP), label = { Text("Stop") }, leadingIcon = { Icon( imageVector = Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(16.dp), ) }, ) } is TaskTimeSlotState.Error -&gt; { // The refusal is *shown*, not swallowed. Without this the // state exists, the write reports it, and the chip still // reads Start — so the user clicks and the only evidence // is a log nobody reads. Rendering it also makes the // failure assertable, which is what unblocks a desktop // carrier for `TASK-TIME-01`: under the anonymous harness // `startEntry` cannot succeed, and "it was refused // because there is no signed-in user" is a true and // useful thing to assert. SelectableText( text = state.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag(TestTags.TimeTracking.ERROR), ) } else -&gt; { FilterChip( selected = false, onClick = onStart, modifier = Modifier.testTag(TestTags.TimeTracking.START), label = { Text("Start") }, leadingIcon = { Icon( imageVector = Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp), ) }, ) } }</ID>
-    <ID>ElseCaseInsteadOfExhaustiveWhen:ToolCallLoop.kt:ToolCallLoop$when (frame) { is StreamFrame.TextDelta -&gt; { text.append(frame.text) onText(frame.text) } is StreamFrame.ToolCallComplete -&gt; { // A call without an identifier cannot be answered: the outcome of a call // is matched to the call by identifier, and a generated one would not // match what the model was told it asked for. So the identifier is // settled here, once, and used on both sides. val id = frame.id ?: "${callPrefix}_call_$callSeq" callSeq++ calls += PendingCall( id = id, call = MessagePart.Tool.Call(id = id, tool = frame.name, args = frame.content), ) } else -&gt; { Unit } }</ID>
     <ID>ElseCaseInsteadOfExhaustiveWhen:ToolSurfaceWiringTest.kt:ToolSurfaceWiringTest$when (entry.writeBehavior) { WriteBehavior.DIRECT_WRITE_EXCEPTION -&gt; { assertTrue( !entry.exceptionReason.isNullOrBlank(), "${entry.name} writes directly and says nothing about why it sits " + "outside the proposal pipeline", ) } else -&gt; { assertTrue( entry.exceptionReason == null, "${entry.name} is ${entry.writeBehavior} and still carries an " + "exception reason", ) } }</ID>
     <ID>EmptyFunctionBlock:AgendaViewModelTest.kt:AgendaViewModelTest.&lt;no name provided&gt;${}</ID>
     <ID>EmptyFunctionBlock:NoopCalendarSyncRepositoryImpl.kt:NoopCalendarSyncRepositoryImpl${}</ID>
@@ -199,7 +196,6 @@
     <ID>InjectDispatcher:HlcFactoryPersistenceTest.kt:HlcFactoryPersistenceTest$Unconfined</ID>
     <ID>InjectDispatcher:JvmNotifierTest.kt:JvmNotifierTest$Unconfined</ID>
     <ID>InjectDispatcher:JvmOAuthRedirectSocket.kt:JvmOAuthRedirectSocket$IO</ID>
-    <ID>InjectDispatcher:JvmReminderSchedulerCapabilityTest.kt:JvmReminderSchedulerCapabilityTest$Unconfined</ID>
     <ID>InjectDispatcher:JvmSecureStorage.kt:JvmSecureStorage$IO</ID>
     <ID>InjectDispatcher:NotePreviewTest.kt:NotePreviewTest$Unconfined</ID>
     <ID>InjectDispatcher:PlatformModule.android.kt:IO</ID>
@@ -405,6 +401,7 @@
     <ID>NoRealDelayInTest:ProjectEditorViewModelTest.kt:ProjectEditorViewModelTest$delay(5_000)</ID>
     <ID>NoRealDelayInTest:ScreenInspectorRuntimeTest.kt:ScreenInspectorRuntimeTest$sleep(20)</ID>
     <ID>NoRealDelayInTest:ScreenInspectorRuntimeTest.kt:ScreenInspectorRuntimeTest$sleep(25)</ID>
+    <ID>NoRealDelayInTest:StandardProcessRunnerTest.kt:StandardProcessRunnerTest$sleep(10)</ID>
     <ID>NoStateIn:AttachmentsViewModel.kt:AttachmentsViewModel$repository.watchByTask(taskId).stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())</ID>
     <ID>ObjectLiteralToLambda:InspectorHostOptInTest.kt:InspectorHostOptInTest$object : ToolServerKoinStartup { override fun start(fixedProfileId: String?) = Unit }</ID>
     <ID>PackageNaming:LlmUseCase.kt:package com.singularity.todo.feature.ai.use_cases</ID>
@@ -421,13 +418,11 @@
     <ID>RedundantSuspendModifier:FtsOrderingPerformanceHarness.kt:suspend</ID>
     <ID>RedundantSuspendModifier:JvmNotifierTest.kt:JvmNotifierTest.RecordingRunner$suspend</ID>
     <ID>RedundantSuspendModifier:JvmReminderFireCommandTest.kt:JvmReminderFireCommandTest.RecordingRunner$suspend</ID>
-    <ID>RedundantSuspendModifier:JvmReminderSchedulerCapabilityTest.kt:JvmReminderSchedulerCapabilityTest.RecordingRunner$suspend</ID>
     <ID>RedundantSuspendModifier:PopulatedUpgradeTest.kt:PopulatedUpgradeTest$suspend</ID>
     <ID>RedundantSuspendModifier:ProcessTreeTest.kt:ProcessTreeTest$suspend</ID>
     <ID>RedundantSuspendModifier:PushPhaseTest.kt:PushPhaseTest$suspend</ID>
     <ID>RedundantSuspendModifier:RemoteBackupService.kt:RemoteBackupServiceImpl$suspend</ID>
     <ID>RedundantSuspendModifier:SearchQueryResolver.kt:DefaultSearchQueryResolver$suspend</ID>
-    <ID>RedundantSuspendModifier:SharedSyncServer.kt:SharedSyncServer$suspend</ID>
     <ID>RedundantSuspendModifier:SyncCoordinatorCoalescingTest.kt:SyncCoordinatorCoalescingTest.CycleRecorder$suspend</ID>
     <ID>RedundantSuspendModifier:SyncDocumentWriter.kt:SyncDocumentWriter$suspend</ID>
     <ID>RedundantSuspendModifier:TestVmInfrastructure.kt:TestVmContext$suspend</ID>
@@ -445,8 +440,6 @@
     <ID>TooGenericExceptionCaught:GenerateChecklistTool.kt:GenerateChecklistTool$e: Exception</ID>
     <ID>TooGenericExceptionCaught:ImproveNoteTool.kt:ImproveNoteTool$e: Exception</ID>
     <ID>TooGenericExceptionCaught:NotePreview.kt:NotePreview$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:PullPhase.kt:PullPhase$e: Throwable</ID>
-    <ID>TooGenericExceptionCaught:PushPhase.kt:PushPhase$e: Throwable</ID>
     <ID>TooGenericExceptionCaught:RemoteConfigCacheRepositoryImpl.kt:RemoteConfigCacheRepositoryImpl$e: Throwable</ID>
     <ID>TooGenericExceptionCaught:RemoteConfigSnapshot.kt:RemoteConfigSnapshot.Companion$e: Throwable</ID>
     <ID>TooGenericExceptionCaught:RewriteNoteTool.kt:RewriteNoteTool$e: Exception</ID>
@@ -456,7 +449,6 @@
     <ID>TooGenericExceptionCaught:SummarizeNoteTool.kt:SummarizeNoteTool$e: Exception</ID>
     <ID>TooGenericExceptionCaught:SyncOutboxWorker.kt:SyncOutboxWorker$e: Exception</ID>
     <ID>TooGenericExceptionCaught:SyncViewModel.kt:SyncViewModel$e: Throwable</ID>
-    <ID>TooGenericExceptionCaught:ToolFactories.kt:&lt;no name provided&gt;$e: Exception</ID>
     <ID>TooManyFunctions:NotesRepository.kt:NotesRepository : GenericUserScopedRepositorySoftDeletable</ID>
     <ID>TooManyFunctions:ProjectDetailActions.kt:ProjectDetailActions</ID>
     <ID>TooManyFunctions:ProjectsRepositoryImpl.kt:ProjectsRepositoryImpl : ProjectsRepository</ID>
@@ -734,7 +726,6 @@
     <ID>UnusedPrivateFunction:TextViewerScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun TextViewerTooLargePreview</ID>
     <ID>UnusedPrivateFunction:TextViewerScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun TextViewerUnavailablePreview</ID>
     <ID>UnusedPrivateFunction:TimeEntryEditorSheet.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun TimeEntryEditorSheetPreview</ID>
-    <ID>UnusedPrivateFunction:ToolCallLoopTest.kt:ToolCallLoopTest$private fun textOf: String</ID>
     <ID>UnusedPrivateFunction:WorkScheduleSettingsScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun WorkScheduleSettingsScreenDarkPreview</ID>
     <ID>UnusedPrivateFunction:WorkScheduleSettingsScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun WorkScheduleSettingsScreenLightPreview</ID>
     <ID>UnusedPrivateFunction:WorkScheduleSettingsScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun WorkScheduleSettingsScreenShortDayPreview</ID>
@@ -790,8 +781,6 @@
     <ID>UnusedPrivateProperty:TaskRepositoryImpl.kt:TaskRepositoryImpl$val</ID>
     <ID>UnusedPrivateProperty:TestAuthStubs.kt:StubAuthRepository$/** * The restore, started as soon as the stub is built. * * A property initializer rather than a `launch` in an `init` block: both * start during construction, but the initializer runs after the fields * above are assigned, so the restore can never observe a half-built stub. * The job is held so the restore can be reasoned about from the field. */ private val restoreJob = scope.launch { restoreSession() }</ID>
     <ID>UnusedPrivateProperty:TestAuthStubs.kt:StubAuthRepository$val</ID>
-    <ID>UnusedPrivateProperty:ToolCallLoop.kt:ToolCallLoop$val</ID>
-    <ID>UnusedPrivateProperty:ToolRegistrar.kt:ToolRegistrar$val</ID>
     <ID>UnusedVariable:A2uiCatalog.kt:A2uiCatalog$val parent: A2uiComponentSchema = components[parentKind] ?: return false</ID>
     <ID>UnusedVariable:AppVersionGateViewModelTest.kt:AppVersionGateViewModelTest$val vm = AppVersionGateViewModel( remoteConfigPort = HangingRemoteConfigPort(), appVersion = CURRENT, updateUrl = UPDATE_URL, scope = scope, )</ID>
     <ID>UnusedVariable:AppVersionGateViewModelTest.kt:AppVersionGateViewModelTest$vm</ID>
@@ -872,7 +861,6 @@
     <ID>UseCheckOrError:EncryptedArchiveStreamTest.kt:EncryptedArchiveStreamTest.&lt;no name provided&gt;$throw IllegalStateException("the disk fell over")</ID>
     <ID>UseCheckOrError:FakeArchiveCrypto.kt:FakeArchiveCrypto$throw IllegalStateException("the ciphertext is too short to be sealed")</ID>
     <ID>UseCheckOrError:FakeFailingDraftStore.kt:FakeFailingDraftStore$throw IllegalStateException("the store is down")</ID>
-    <ID>UseCheckOrError:FakeReminderScheduler.kt:FakeReminderScheduler$throw IllegalStateException("alarm could not be armed (test)")</ID>
     <ID>UseCheckOrError:FakeRemoteConfigApiClient.kt:FakeRemoteConfigApiClient$throw IllegalStateException("config server down")</ID>
     <ID>UseCheckOrError:FakeRemoteConfigCacheDao.kt:FakeRemoteConfigCacheDao$throw IllegalStateException("cache unavailable")</ID>
     <ID>UseCheckOrError:FakeTaskSeriesMutations.kt:FakeTaskSeriesMutations$throw IllegalStateException( "Task ${taskId.value} is already in a series: ${held.value}", )</ID>
@@ -919,9 +907,7 @@
     <ID>UseCheckOrError:TagGroupRepositoryImpl.kt:TagGroupRepositoryImpl$throw IllegalStateException("TagGroup $id vanished between soft delete and sync")</ID>
     <ID>UseCheckOrError:TaskAiSlot.kt:TaskAiSlot$throw IllegalStateException("$label use case not available")</ID>
     <ID>UseCheckOrError:TaskWriter.kt:TaskWriter$throw IllegalStateException( "Task ${taskId.value} is already in a series: ${held.value}", )</ID>
-    <ID>UseCheckOrError:ToolCallActivityTest.kt:FailingTool$throw IllegalStateException("the tool broke")</ID>
     <ID>UseCheckOrError:ToolCallLogTest.kt:ToolCallLogTest.FailingLog$throw IllegalStateException("the disk is full")</ID>
-    <ID>UseCheckOrError:ToolCallLoopTest.kt:ToolCallLoopTest.&lt;no name provided&gt;$throw IllegalStateException("no")</ID>
     <ID>UseCheckOrError:TransportFailureTest.kt:TransportFailureTest.&lt;no name provided&gt;$throw IllegalStateException("something nobody named")</ID>
     <ID>UseCheckOrError:TreeVisitor.kt:throw IllegalStateException( "Cycle detected during depth-first traversal. " + "Node was revisited.", )</ID>
     <ID>UseCheckOrError:UpdateTaskSeries.kt:UpdateTaskSeriesUseCase$throw IllegalStateException( "The rule of a series changed, but there is no materialiser to re-plan its window", )</ID>
@@ -993,7 +979,6 @@
     <ID>UseOrEmpty:ProjectDetailViewModel.kt:ProjectDetailViewModel$project.description ?: ""</ID>
     <ID>UseOrEmpty:ProjectEditorScreen.kt:state.errorMessage ?: ""</ID>
     <ID>UseOrEmpty:ProjectEditorViewModel.kt:ProjectEditorViewModel$project.description ?: ""</ID>
-    <ID>UseOrEmpty:PushPhase.kt:PushPhase$activeScope ?.let { s -&gt; phases.localStorage("sync.outbox.read", "read the pending changes") { outboxDao.getPending(nowMillis, s.ownerId, s.profileId) } }?.getOrElse { error -&gt; phases.pushFailed(error.toAppError(), 0) return Result.failure(error) } ?: emptyList()</ID>
     <ID>UseOrEmpty:RecentEmojiStore.kt:RecentEmojiStore$raw ?.split(SEPARATOR) ?.map { unescape(it) } ?.let { normalizeRecentEmoji(it) } ?: emptyList()</ID>
     <ID>UseOrEmpty:RestoreAttachmentPlan.kt:att.mimeType?.substringAfterLast('/') ?: ""</ID>
     <ID>UseOrEmpty:SavedAgendaViewModel.kt:SavedAgendaViewModel$decodeSections(view.sectionsJson) ?: emptyList()</ID>

@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -125,15 +126,20 @@ class SyncCoordinatorCoalescingTest {
         }
 
     @Test
-    fun `a request arriving during a cycle is served by the follow-up, not dropped`() =
+    fun `a request during a cycle receives its completion and queues one follow-up`() =
         runTest {
             val gate = CompletableDeferred<Unit>()
+            val followUp = CompletableDeferred<Unit>()
             var started = 0
             val coordinator =
                 SyncCoordinator(
                     runCycle = {
                         started++
-                        if (started == 1) gate.await()
+                        if (started == 1) {
+                            gate.await()
+                        } else {
+                            followUp.await()
+                        }
                         success
                     },
                     scope = scope(),
@@ -143,19 +149,23 @@ class SyncCoordinatorCoalescingTest {
             runCurrent()
             assertEquals(1, started, "first cycle should be in flight")
 
-            // A request lands mid-cycle. It must not be answered by the cycle that is
-            // already running — it needs a cycle of its own, and the conflated channel
-            // guarantees exactly one.
+            // A request lands mid-cycle. The conflated channel retains one
+            // follow-up, but the caller can observe the current cycle's completion.
             val second = async { coordinator.request() }
             runCurrent()
             assertTrue(!second.isCompleted, "the mid-cycle request was answered by the running cycle")
 
             gate.complete(Unit)
-            advanceUntilIdle()
+            runCurrent()
 
             assertEquals(2, started)
-            assertIs<SyncOutcome.Completed>(first.await())
-            assertIs<SyncOutcome.Completed>(second.await())
+            assertTrue(first.isCompleted)
+            assertTrue(second.isCompleted)
+            assertEquals(success, first.await())
+            assertEquals(success, second.await())
+
+            followUp.complete(Unit)
+            advanceUntilIdle()
         }
 
     @Test
@@ -232,5 +242,43 @@ class SyncCoordinatorCoalescingTest {
 
             // Without the release, this suspends forever.
             assertIs<SyncOutcome.NothingToDo>(waiter.await())
+        }
+
+    /**
+     * A cycle that finishes *after* the coordinator was closed must not strand a waiter.
+     *
+     * The close publishes the release sentinel on the completed-cycle counter, and the
+     * in-flight cycle still bumps that counter when it finishes. If the bump is not
+     * guarded, the counter moves past the sentinel and a waiter that has not yet looked
+     * at it sees a value that is not "after" the one it is waiting for — and it waits
+     * forever, in a coordinator that is already closed and will never run another cycle.
+     *
+     * The ordering is deterministic: the cycle's completion is queued first and the
+     * close second, so the counter is bumped before the waiter reads it.
+     */
+    @Test
+    fun `a waiter survives a cycle that completes after the coordinator closed`() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val coordinator =
+                SyncCoordinator(
+                    runCycle = {
+                        gate.await()
+                        success
+                    },
+                    scope = scope(),
+                )
+
+            val waiter = async { coordinator.request() }
+            runCurrent()
+            assertTrue(!waiter.isCompleted)
+
+            gate.complete(Unit)
+            coordinator.close()
+            advanceUntilIdle()
+
+            // Without the release, this suspends forever: the cycle is over and the
+            // coordinator is closed, so no further completion can arrive.
+            assertIs<SyncOutcome.NothingToDo>(withTimeout(1_000) { waiter.await() })
         }
 }

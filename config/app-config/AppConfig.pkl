@@ -21,10 +21,16 @@ module com.singularity.todo.core.config.AppConfig
 
 import "parts/Google.pkl"
 import "parts/Llm.pkl"
+import "parts/Sync.pkl"
 import "parts/Supabase.pkl"
 
 /// The defaults of the language-model client.
 llm: Llm = new Llm {}
+
+/// The budget of the background sync work: how long an exchange may take,
+/// how many times a refused change is tried, and how many unreadable remote
+/// events are kept.
+sync: Sync = new Sync {}
 
 /// The build-time Supabase configuration, when the build supplies one.
 supabase: Supabase = new Supabase {}

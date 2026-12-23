@@ -143,6 +143,10 @@ fun calendarSyncModule(): Module =
         // The id is taken from `CurrentUser.current` rather than a `UserId` binding, because
         // there is no `UserId` in the graph: the id is a property of the session, and
         // `CurrentUser` is the one place that already knows how to derive it.
+        // The client is not passed in: the event source builds the one it reads and
+        // writes with, and that client carries the safe-read retry policy. The graph's
+        // shared client has no policy at all, so handing that one over would quietly
+        // switch the retry off.
         factory<CalendarEventSource> {
             GoogleCalendarEventSource(
                 accessTokens = get(),

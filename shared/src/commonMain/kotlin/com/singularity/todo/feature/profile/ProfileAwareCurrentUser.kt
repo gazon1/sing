@@ -163,11 +163,8 @@ open class ProfileAwareCurrentUser(
      * account id, with no profile in front of it — so it is alive as long as
      * the account is. A named profile is alive as long as its row is.
      */
-    override suspend fun isScopeAlive(scopedUserId: UserId): Boolean {
-        val profileId = syncScopeForScopedUserId(scopedUserId).profileId
-        if (profileId == ProfileId.default.value) return true
-        return profileRepository.get(ProfileId.fromString(profileId)) != null
-    }
+    override suspend fun isScopeAlive(scopedUserId: UserId): Boolean =
+        profileRepository.isScopeAlive(syncScopeForScopedUserId(scopedUserId))
 
     /**
      * The **un-scoped** userId, derived from the session.

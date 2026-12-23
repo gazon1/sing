@@ -82,3 +82,7 @@ class MarkerTest(unittest.TestCase):
 
     def test_an_empty_log_is_not_a_reuse(self):
         self.assertFalse(GATE._reused(''))
+
+
+if __name__ == '__main__':
+    unittest.main()

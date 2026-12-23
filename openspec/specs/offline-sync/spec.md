@@ -117,21 +117,35 @@ SHALL retain all of its queued changes.
 
 ### Requirement: REQ-OS-007
 
-A document type with no registered local handler SHALL NOT advance the download cursor,
-and the number of such events SHALL be reported to the caller.
+A document type with no registered local handler SHALL stop the pull before that event
+and the failure SHALL be reported to the caller.
+
+An unsupported protocol version or unknown event type SHALL stop the pull before the
+event. A corrupt document SHALL be recorded on the diagnostic shelf, and SHALL stop
+the pull before the event whether the shelf transaction succeeds or fails. A stalled
+pull SHALL leave the last-successful-sync timestamp unchanged and SHALL NOT apply later
+events. Redelivery of a corrupt event SHALL preserve the original diagnostic payload
+and identity and increment the delivery count in the receiving scope.
 
 #### Scenario: Server knows a type the client does not
 
 - The server returns an event for a document type this client version cannot apply
 - The download cursor is not advanced past that event
-- The sync result reports at least one unapplied event
+- The sync result reports a stalled pull
 
-#### Scenario: Unapplied events do not block progress forever
+#### Scenario: Unapplied events block later events until recovery
 
-- A client that cannot apply a type is retried and reports the unapplied count on
-  every cycle
+- A client that cannot apply a type is retried and reports a stall on every cycle
 - Documents of types it *can* apply, that arrive after the unappliable one, are not
   silently consumed by the same cycle
+
+#### Scenario: A corrupt event is recorded and redelivered
+
+- A malformed document arrives before a later readable event
+- The shelf transaction records the original diagnostic, and the pull reports failure
+- The cursor remains before the malformed document and the later event is unapplied
+- The next pull receives the malformed document and increments the same row's delivery count
+- If the shelf transaction fails, the pull reports the failure and still holds the cursor
 
 ---
 

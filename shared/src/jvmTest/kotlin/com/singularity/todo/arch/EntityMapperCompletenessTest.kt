@@ -743,6 +743,20 @@ private val UNMAPPED_ENTITIES =
             "no mapper to be incomplete. Every write is a whole-row " +
             "@Insert(REPLACE) that sets all five columns, so no column can be left " +
             "unchecked and reset.",
+        "OwnerIncarnation" to
+            "the identity of an account's local sync history, not domain data: a " +
+            "row names the owner and the token that says which incarnation the " +
+            "device still trusts. The sync engine reads it as a row and reasons " +
+            "about it as a lifetime, so there is no domain model behind it and no " +
+            "mapper to be incomplete. Every write is a narrow INSERT/UPDATE that " +
+            "names every column it changes, so no column can be left unchecked and " +
+            "reset.",
+        "ProfileIncarnation" to
+            "the identity of one local profile, not domain data: the same lifetime " +
+            "idea as OwnerIncarnation, one row per profile, deleted with the " +
+            "profile it belongs to. It is written by narrow INSERT/UPDATE statements " +
+            "that name every column they change, so the 'unchecked column is reset " +
+            "by @Upsert' rule this gate protects against does not apply to it.",
     )
 
 /**

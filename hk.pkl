@@ -556,7 +556,7 @@ hooks {
         // actually refused. Static assertions cannot prove a guard's condition, and this
         // hook is where a warm daemon already exists.
         // ADR_CLI_DISTRIBUTION_GRADLE arms the other Gradle-backed control: that the ADR
-        // CLI distribution builds from a clean checkout and validates the corpus with it.
+        // CLI distribution builds from a clean checkout and reads the corpus with it.
         check = "env INSPECTOR_RELEASE_BOUNDARY_GRADLE=1 ADR_CLI_DISTRIBUTION_GRADLE=1 python3 -m unittest discover -s scripts/tests"
       }
 

@@ -123,6 +123,13 @@ exact list rather than a `LIKE` — a suffix match cannot tell `prof/u1` from `e
 - [x] `shared/` Report progress during the switch so it cannot be mistaken for a hang.
       **Test:** `SwitchStep` names each step — validating, delivering, erasing, signing in,
       refused, done — and is exposed as a `StateFlow` a screen can render.
+- [x] `shared/` Hold the sync cycle still for the whole of the switch, so a cycle queued
+      before the switch cannot run between the delivery and the erase. **Test:**
+      `AccountSwitcherEraseRaceTest` — the departing account's document does not come
+      back after the erase — and `SyncCoordinatorAccountSwitchBarrierTest`, which covers
+      the barrier itself: the running cycle is waited for, a queued request is served by
+      the switch's own cycle, and a failed or cancelled switch leaves the coordinator
+      usable.
 - [ ] `shared/` The erase itself is still not atomic: `withTransaction` does not exist in
       `commonMain`, so the deletes are separate statements and a failure part-way leaves
       the owner's rows partly erased. The ordering guarantees only that no account's data
