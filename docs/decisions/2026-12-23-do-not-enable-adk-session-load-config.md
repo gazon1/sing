@@ -126,6 +126,11 @@ The work that the decision rests on:
 - A partial event is not history, in a view as in the canonical session.
 - A window narrows what a run sees, not what a session holds: a session that does not exist yet is
   created fresh, and a fresh session has no history to narrow.
+- ADK asks a window to hold the whole in-progress invocation, the latest compaction event and any
+  active rewind target. Sing's runtime configures neither compaction nor rewind - ADK 2.2.0's
+  `InMemoryRunner` has no such knobs, and the app sets none - so those boundaries do not exist
+  today. The day one of them is enabled, a window must carry it, and that is a change to the
+  adapter rather than a larger number.
 - **Production keeps `RunConfig.sessionLoadConfig` unset.** No event count is a production
   default, and the adapter is not wired into the chat path.
 - A window is a bound on the prompt, never on the memory. Any future claim of a memory saving
