@@ -1,0 +1,49 @@
+// The entry point of the workflow generation.
+//
+// Every workflow this repository runs has a source next to this file; the
+// list below is the file set the generator writes. A workflow that is not
+// listed here is not generated, and a file that is listed here but does not
+// exist fails the generation.
+module sing.workflows.Index
+
+import "workflows/_setup-avd.pkl" as W_setup_avd
+import "workflows/afk-label-cleanup.pkl" as Wafk_label_cleanup
+import "workflows/android-device-tests.pkl" as Wandroid_device_tests
+import "workflows/autofix.pkl" as Wautofix
+import "workflows/ci.pkl" as Wci
+import "workflows/codeql.pkl" as Wcodeql
+import "workflows/e2e.pkl" as We2e
+import "workflows/easement.pkl" as Weasement
+import "workflows/flake.pkl" as Wflake
+import "workflows/ops-3827-production-release.pkl" as Wops_3827_production_release
+import "workflows/osv-scanner.pkl" as Wosv_scanner
+import "workflows/pr-cache-cleanup.pkl" as Wpr_cache_cleanup
+import "workflows/prune-stale-branches.pkl" as Wprune_stale_branches
+import "workflows/release.pkl" as Wrelease
+import "workflows/scorecard.pkl" as Wscorecard
+import "workflows/semantic-release.pkl" as Wsemantic_release
+import "workflows/store-screenshots.pkl" as Wstore_screenshots
+import "workflows/supabase-migrations.pkl" as Wsupabase_migrations
+
+output {
+  files = new {
+    ["workflows/_setup-avd.yml"] = W_setup_avd.output
+    ["workflows/afk-label-cleanup.yml"] = Wafk_label_cleanup.output
+    ["workflows/android-device-tests.yml"] = Wandroid_device_tests.output
+    ["workflows/autofix.yml"] = Wautofix.output
+    ["workflows/ci.yml"] = Wci.output
+    ["workflows/codeql.yml"] = Wcodeql.output
+    ["workflows/e2e.yml"] = We2e.output
+    ["workflows/easement.yml"] = Weasement.output
+    ["workflows/flake.yml"] = Wflake.output
+    ["workflows/ops-3827-production-release.yml"] = Wops_3827_production_release.output
+    ["workflows/osv-scanner.yml"] = Wosv_scanner.output
+    ["workflows/pr-cache-cleanup.yml"] = Wpr_cache_cleanup.output
+    ["workflows/prune-stale-branches.yml"] = Wprune_stale_branches.output
+    ["workflows/release.yml"] = Wrelease.output
+    ["workflows/scorecard.yml"] = Wscorecard.output
+    ["workflows/semantic-release.yml"] = Wsemantic_release.output
+    ["workflows/store-screenshots.yml"] = Wstore_screenshots.output
+    ["workflows/supabase-migrations.yml"] = Wsupabase_migrations.output
+  }
+}

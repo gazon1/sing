@@ -1,0 +1,45 @@
+amends "../lib/Workflow.pkl"
+
+import "../lib/Policy.pkl" as Policy
+
+name = "OSV-Scanner"
+
+on {
+  schedule {
+    new {
+      cron = "0 2 * * *"
+    }
+  }
+  pull_request {
+    branches {
+      "main"
+    }
+  }
+  push {
+    branches {
+      "main"
+    }
+  }
+  workflow_dispatch = module.bareTrigger()
+}
+
+permissions {
+  contents = "read"
+  `security-events` = "write"
+}
+
+jobs {
+  ["osv"] {
+    `runs-on` = "ubuntu-24.04"
+    steps {
+      Policy.checkout()
+      // Advisory: the scanner reports vulnerabilities, it does not gate the build.
+      // A finding opens an issue instead; the step name says so for the next reader.
+      new {
+        name = "Advisory: OSV vulnerability scan (non-blocking)"
+        uses = "google/osv-scanner-action/osv-scanner-action"
+        `continue-on-error` = true
+      }
+    }
+  }
+}
