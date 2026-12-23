@@ -4,9 +4,6 @@ import co.touchlab.kermit.Logger
 import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.coroutines.testScope
 import com.singularity.todo.core.ids.UserId
-import com.singularity.todo.core.observability.NoOpCrashReportingPort
-import com.singularity.todo.core.sync.work.FakeHlcFactory
-import com.singularity.todo.core.sync.work.FakeSyncWorkScheduler
 import com.singularity.todo.test.helpers.MutableClock
 import kotlinx.coroutines.test.TestScope
 
@@ -36,39 +33,22 @@ internal fun pullTestEngine(
     deadLetterDao: SyncDeadLetterDao = FakeSyncDeadLetterDao(),
 ): SyncEngine {
     val engineScope = testScope(scope.backgroundScope)
-    val state = SyncEngineState(log, NoOpCrashReportingPort())
     val outboxDao = FakeSyncOutboxDao()
-    val outboxService =
-        OutboxService(
-            outboxDao = outboxDao,
-            patchBuilder = productionPatchBuilder(),
-            scopeProvider = scopeProvider,
-            engineState = state,
-            monoNow = { clock.now().toEpochMilliseconds() },
-        )
-    return SyncEngine(
-        log = log,
+    return buildTestSyncEngine(
         api = api,
         authRepository = auth,
-        idGenerator = SequentialIdGenerator(),
-        stateRepository = stateRepository,
-        scopeProvider = scopeProvider,
-        shadowDao = FakeSyncShadowDao(),
-        patchBuilder = productionPatchBuilder(),
-        outboxService = outboxService,
-        _outboxDao = outboxDao,
-        _deadLetterDao = deadLetterDao,
-        writerProvider = { fakeSyncDocumentWriter() },
-        scheduler = FakeSyncWorkScheduler(),
         // `backgroundScope`, not the test scope. The engine's init collects the auth
         // session forever, so a scope parented to the test's own job would leave an
         // active child at the end of the test body — which `runTest` reports as
         // UncompletedCoroutinesError after a full minute of waiting.
-        clock = clock,
         scope = engineScope,
-        crashReporter = NoOpCrashReportingPort(),
+        scopeProvider = scopeProvider,
+        log = log,
+        clock = clock,
+        stateRepository = stateRepository,
+        outboxDao = outboxDao,
+        deadLetterDao = deadLetterDao,
         syncAuthBridge = fakeSyncAuthBridge(auth),
-        hlcFactory = FakeHlcFactory(),
     )
 }
 

@@ -9,8 +9,6 @@ import com.singularity.todo.core.ids.TimeEntryId
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
 import com.singularity.todo.core.serialization.StableJson
-import com.singularity.todo.core.sync.work.FakeHlcFactory
-import com.singularity.todo.core.sync.work.FakeSyncWorkScheduler
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskDocument
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -97,25 +95,16 @@ class SyncBootstrapperDispatchTest {
                 monoNow = { clock.now().toEpochMilliseconds() },
             )
         val engine =
-            SyncEngine(
-                log = log,
+            buildTestSyncEngine(
                 api = api,
                 authRepository = auth,
-                idGenerator = SequentialIdGenerator(),
-                stateRepository = stateRepository,
-                scopeProvider = FakeSyncScopeProvider(SyncScope("owner-1", "profile-1")),
-                shadowDao = FakeSyncShadowDao(),
-                patchBuilder = productionPatchBuilder(),
-                outboxService = outboxService,
-                _outboxDao = outboxDao,
-                _deadLetterDao = FakeSyncDeadLetterDao(),
-                syncAuthBridge = fakeSyncAuthBridge(auth),
-                writerProvider = { fakeSyncDocumentWriter() },
-                scheduler = FakeSyncWorkScheduler(),
-                clock = clock,
                 scope = engineScope,
-                crashReporter = NoOpCrashReportingPort(),
-                hlcFactory = FakeHlcFactory(),
+                scopeProvider = FakeSyncScopeProvider(SyncScope("owner-1", "profile-1")),
+                log = log,
+                stateRepository = stateRepository,
+                outboxService = outboxService,
+                outboxDao = outboxDao,
+                clock = clock,
             )
         val writer =
             fakeSyncDocumentWriter(
@@ -348,25 +337,16 @@ class SyncBootstrapperDispatchTest {
                     monoNow = { clock.now().toEpochMilliseconds() },
                 )
             val engine =
-                SyncEngine(
-                    log = log,
+                buildTestSyncEngine(
                     api = api,
                     authRepository = auth,
-                    idGenerator = SequentialIdGenerator(),
-                    stateRepository = FakeSyncStateRepository(),
-                    scopeProvider = FakeSyncScopeProvider(SyncScope("owner-1", "profile-1")),
-                    shadowDao = FakeSyncShadowDao(),
-                    patchBuilder = productionPatchBuilder(),
-                    outboxService = outboxService,
-                    _outboxDao = outboxDao,
-                    _deadLetterDao = FakeSyncDeadLetterDao(),
-                    syncAuthBridge = fakeSyncAuthBridge(auth),
-                    writerProvider = { fakeSyncDocumentWriter() },
-                    scheduler = FakeSyncWorkScheduler(),
-                    clock = clock,
                     scope = engineScope,
-                    crashReporter = NoOpCrashReportingPort(),
-                    hlcFactory = FakeHlcFactory(),
+                    scopeProvider = FakeSyncScopeProvider(SyncScope("owner-1", "profile-1")),
+                    log = log,
+                    stateRepository = FakeSyncStateRepository(),
+                    outboxService = outboxService,
+                    outboxDao = outboxDao,
+                    clock = clock,
                 )
 
             val outcome = engine.syncOnce()

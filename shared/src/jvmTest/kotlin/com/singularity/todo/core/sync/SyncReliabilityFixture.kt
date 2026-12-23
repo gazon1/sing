@@ -7,8 +7,6 @@ import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
-import com.singularity.todo.core.sync.work.FakeHlcFactory
-import com.singularity.todo.core.sync.work.FakeSyncWorkScheduler
 import com.singularity.todo.test.helpers.MutableClock
 import kotlinx.coroutines.test.TestScope
 
@@ -50,31 +48,26 @@ internal class SyncReliabilityFixture : AutoCloseable {
                 engineState = state,
                 monoNow = { clock.now().toEpochMilliseconds() },
             )
-        return SyncEngine(
-            log = log,
+        return buildTestSyncEngine(
             api = api,
             authRepository = auth,
-            idGenerator = SequentialIdGenerator(),
+            scope = scope,
+            scopeProvider = scopes,
+            log = log,
+            clock = clock,
+            state = state,
             stateRepository =
                 RoomSyncStateRepository(
                     database.syncStateDao(),
                     FakeSyncPrefs(),
                     SequentialIdGenerator(),
                 ),
-            scopeProvider = scopes,
             shadowDao = database.syncShadowDao(),
             patchBuilder = patchBuilder,
             outboxService = outbox,
-            _outboxDao = database.syncOutboxDao(),
-            _deadLetterDao = deadLetterDao,
-            syncAuthBridge = fakeSyncAuthBridge(auth),
+            outboxDao = database.syncOutboxDao(),
+            deadLetterDao = deadLetterDao,
             writerProvider = writer,
-            scheduler = FakeSyncWorkScheduler(),
-            clock = clock,
-            scope = scope,
-            crashReporter = NoOpCrashReportingPort(),
-            hlcFactory = FakeHlcFactory(),
-            state = state,
         )
     }
 

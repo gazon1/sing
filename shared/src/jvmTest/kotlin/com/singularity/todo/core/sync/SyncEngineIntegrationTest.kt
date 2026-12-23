@@ -7,8 +7,6 @@ import com.singularity.todo.core.coroutines.testScope
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
 import com.singularity.todo.core.serialization.StableJson
-import com.singularity.todo.core.sync.work.FakeHlcFactory
-import com.singularity.todo.core.sync.work.FakeSyncWorkScheduler
 import com.singularity.todo.test.helpers.MutableClock
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -78,57 +76,20 @@ class SyncEngineIntegrationTest {
                 monoNow = { clock.now().toEpochMilliseconds() },
             )
         val engine =
-            SyncEngine(
-                log = log,
+            buildTestSyncEngine(
                 api = api,
                 authRepository = auth,
-                idGenerator = SequentialIdGenerator(),
-                stateRepository = stateRepo,
+                scope = engineScope,
                 scopeProvider = scopeProvider,
+                log = log,
+                clock = clock,
+                state = state,
+                stateRepository = stateRepo,
                 shadowDao = shadow,
                 patchBuilder = productionPatchBuilder(shadow),
                 outboxService = outboxService,
-                _outboxDao = outbox,
-                _deadLetterDao = FakeSyncDeadLetterDao(),
-                writerProvider = { fakeSyncDocumentWriter() },
-                scheduler = FakeSyncWorkScheduler(),
-                clock = clock,
-                scope = engineScope,
-                crashReporter = NoOpCrashReportingPort(),
-                hlcFactory = FakeHlcFactory(),
-                state = state,
-                pushPhase =
-                    PushPhase(
-                        api = api,
-                        authRepository = auth,
-                        outboxDao = outbox,
-                        deadLetterDao = FakeSyncDeadLetterDao(),
-                        shadowDao = shadow,
-                        idGenerator = SequentialIdGenerator(),
-                        scopeProvider = scopeProvider,
-                        patchBuilder = productionPatchBuilder(shadow),
-                        monoNow = { clock.now().toEpochMilliseconds() },
-                        phases = state.phases,
-                        writerProvider = { fakeSyncDocumentWriter() },
-                        retryPolicy = SyncWorkBudget.patchRetryPolicy,
-                        scope = engineScope,
-                    ),
-                pullPhase =
-                    PullPhase(
-                        api = api,
-                        authRepository = auth,
-                        stateRepository = stateRepo,
-                        clock = clock,
-                        scopeProvider = scopeProvider,
-                        phases = state.phases,
-                        getHandlers = { emptyMap() },
-                        scope = engineScope,
-                        hlcFactory = FakeHlcFactory(),
-                        deadLetterDao = FakeSyncDeadLetterDao(),
-                        shadowDao = shadow,
-                    ),
-                bootstrapper = null,
-                syncAuthBridge = fakeSyncAuthBridge(auth),
+                outboxDao = outbox,
+                pullHandlers = { emptyMap() },
             )
         return engine to engineScope
     }

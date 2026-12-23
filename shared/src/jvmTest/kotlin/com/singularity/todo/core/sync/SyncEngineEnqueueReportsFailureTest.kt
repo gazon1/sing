@@ -7,8 +7,6 @@ import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.coroutines.testScope
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.observability.CrashReportingPort
-import com.singularity.todo.core.sync.work.FakeHlcFactory
-import com.singularity.todo.core.sync.work.FakeSyncWorkScheduler
 import com.singularity.todo.test.fakes.RecordingCrashReportingPort
 import com.singularity.todo.test.helpers.MutableClock
 import kotlinx.coroutines.test.TestScope
@@ -82,34 +80,16 @@ class SyncEngineEnqueueReportsFailureTest {
             FakeSyncAuthRepository(
                 Session.SignedIn(UserId.generate(), "t@x.com", "access", "refresh"),
             )
-        val state = SyncEngineState(log, crashReporter)
-        val outboxService =
-            OutboxService(
-                outboxDao = outbox,
-                patchBuilder = productionPatchBuilder(FakeSyncShadowDao()),
-                scopeProvider = FakeSyncScopeProvider(SyncScope("owner-enqueue", "profile-1")),
-                engineState = state,
-                monoNow = { clock.now().toEpochMilliseconds() },
-            )
-        return SyncEngine(
-            log = log,
+        return buildTestSyncEngine(
             api = FakeSyncApiClient(),
             authRepository = auth,
-            idGenerator = SequentialIdGenerator(),
-            stateRepository = FakeSyncStateRepository(),
-            scopeProvider = FakeSyncScopeProvider(SyncScope("owner-enqueue", "profile-1")),
-            shadowDao = FakeSyncShadowDao(),
-            patchBuilder = productionPatchBuilder(FakeSyncShadowDao()),
-            outboxService = outboxService,
-            _outboxDao = outbox,
-            _deadLetterDao = FakeSyncDeadLetterDao(),
-            syncAuthBridge = fakeSyncAuthBridge(auth),
-            writerProvider = { fakeSyncDocumentWriter() },
-            scheduler = FakeSyncWorkScheduler(),
-            clock = clock,
             scope = engineScope,
+            scopeProvider = FakeSyncScopeProvider(SyncScope("owner-enqueue", "profile-1")),
+            log = log,
+            clock = clock,
             crashReporter = crashReporter,
-            hlcFactory = FakeHlcFactory(),
+            outboxDao = outbox,
+            syncAuthBridge = fakeSyncAuthBridge(auth),
         )
     }
 
